@@ -880,9 +880,17 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
     let id = |row: usize| ObjectId::parse(&ids[row]).ok_or_else(|| StoreError::Format(format!("{OBJECTS}: row {row} has id '{}'", ids[row])));
     let needs = |row: usize, what: &str| StoreError::Format(format!("{OBJECTS}: {} '{}' (row {row}) has no {what}", kinds[row], names[row]));
 
-    // Meshes are checked as they're made (closed and wound for a solid), so they're built across cores.
+    // Meshes are checked as they're made (closed and wound for a solid), so they're built across cores. Rows the save
+    // pointed at the same mesh (a solid and its copy taken into a table, decision 0110) share one again, built once: as
+    // saved, so the next save places them as this file holds them, and a copy costs no memory until it changes.
     let mesh_rows: Vec<usize> = (0..rows).filter(|&r| kinds[r] == "surface" || kinds[r] == "solid").collect();
-    let made = in_parallel(mesh_rows.clone(), |row| -> Result<Body, StoreError> {
+    let mesh_key = |row: usize| (kinds[row].clone(), mesh[row].clone(), vertex_start[row], vertex_count[row], triangle_start[row], triangle_count[row], crossings[row].clone());
+    let mut first_of = HashMap::new();
+    for &row in &mesh_rows {
+        first_of.entry(mesh_key(row)).or_insert(row);
+    }
+    let firsts: Vec<usize> = mesh_rows.iter().copied().filter(|&row| first_of.get(&mesh_key(row)) == Some(&row)).collect();
+    let made = in_parallel(firsts.clone(), |row| -> Result<Body, StoreError> {
         let stem = mesh[row].as_ref().ok_or_else(|| needs(row, "mesh"))?;
         let (vertices, triangles) = mesh_parts.get(stem).ok_or_else(|| StoreError::Format(format!("{stem} is not in the manifest")))?;
         let (vs, vc, ts, tc) = (
@@ -914,7 +922,10 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
             })
         })
     });
-    let mut made: HashMap<usize, Result<Body, StoreError>> = mesh_rows.into_iter().zip(made).collect();
+    let mut by_first: HashMap<usize, Body> = HashMap::with_capacity(firsts.len());
+    for (row, body) in firsts.into_iter().zip(made) {
+        by_first.insert(row, body?);
+    }
 
     for row in 0..rows {
         let body = match kinds[row].as_str() {
@@ -926,7 +937,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                 }
                 Body::String(Polyline { vertices, closed: closed[row].ok_or_else(|| needs(row, "closed"))? })
             }
-            "surface" | "solid" => made.remove(&row).expect("built above")?,
+            "surface" | "solid" => by_first[&first_of[&mesh_key(row)]].clone(),
             "grid" => {
                 let entry = grid[row].as_ref().ok_or_else(|| needs(row, "grid entry"))?;
                 let shape = (origin_x[row], origin_y[row], cell_x[row], cell_y[row], cols[row], grid_rows[row]);

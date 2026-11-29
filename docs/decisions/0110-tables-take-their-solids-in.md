@@ -68,11 +68,41 @@ Tests (`crates/zd-commands/tests/table_take_in.rs`): two blocks of strip 3, 100 
 - The workflow demo (`testdata/synthetic/workflow_demo.py`) takes Base's blocks into a table by copy and runs it: its ROM
   totals match the recorded Base figures to 0.1, and a design block deleted leaves them unchanged.
 
+## Built: first slice, app
+
+- **New case takes its blocks in** (`CasesBar`, Tables side, + then New case): the layer and filter as before, then Copy
+  in or Move in, and Interrogate (ticked by default). It runs `table.take_in` onto `<case> solids`, `solid.interrogate`
+  on the coal (by `material`; every block where none says), then the reserves dataflow, each its own undo. A name whose
+  own layer is taken is refused before anything runs.
+- **Copy case** of a case with its own layer copies its solids in again onto the copy's own layer, so editing one case's
+  solids never moves the other's, then saves the setup's tables, add-ons, sources and dataflows after it on the copy.
+- **The layer tree** marks a table's own layer with a table icon, its tip naming the table (`own_layer` on a table's row
+  of the project summary, `LayerEntry.owner`).
+- **The Setup** of such a case shows its own solids (how many, on which layer) in place of the layers and filter, with
+  the seam model it's ordered by and **Interrogate its coal**: a new geology model comes in that way, matched by seam
+  name, and the case is out of date until it runs.
+
+Tests: `app/tests/layerTree.test.mjs` (the own layer marked with its table, the design layer with none) and
+`newCase.test.mjs` (the own layer's name; the coal picked by material, every block where none says). The `--case` bench
+check makes New case on the demo's `9 blocks` and checks it says the blocks were copied onto `Check new solids` and
+their coal interrogated, and that its Setup shows its own solids with Interrogate.
+
+## Fixed: a project with many copies wouldn't open
+
+The demo saved after its take-in (1,815 copies) was refused on opening: "meshes/g00007-vertices.parquet is missing from
+the file". A save writes a shared mesh once, but opening gave each object a mesh of its own, so the open planned 3,630
+meshes in more groups (1,000 a group) than the file holds. The 8-copy test fitted one group and didn't see it. Opening now
+shares a mesh again between the rows the save pointed at it (`read_project` in `zdp.rs`), so the next save places them as
+the file holds them and a copy costs no memory after a reopen either. A file saved before the fix opens with it.
+
+Test: 600 blocks and their 600 copies saved, opened (every copy sharing its block's mesh again) and saved again with the
+same mesh bytes; refused as above without the fix.
+
 ## Known limits
 
 - Take in again (what's added, gone and changed by block name, entered fields kept) isn't built: a new design goes into
   a new table for now.
 - Levels with their positions in order (point 1) and named ranges wait for their workstreams. The table's levels are its
   dataflow's, as now.
-- The app has no take-in form yet; it comes in the next PR, with the table's layer marked as its own in the layer tree.
+- A case made before 0110 still follows its layer; only a new case takes its solids in.
 - Copies keep their blocks' names, so a name is unique within a table, not across the project.

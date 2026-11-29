@@ -133,6 +133,9 @@ pub struct ObjectSummary {
     /// The table holding the Objects table's calculated columns (Table setup plan, decision 9): not a table to list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     objects_own: bool,
+    /// A table's own layer (decision 0110): the solids it took in, the only ones it reads. Tables only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own_layer: Option<zd_core::LayerId>,
 }
 
 fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
@@ -155,6 +158,10 @@ fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
         vertices_local,
         closed,
         objects_own: matches!(&object.body, Body::Table(t) if t.objects),
+        own_layer: match &object.body {
+            Body::Table(t) => t.setup.as_ref().and_then(|s| s.own_layer),
+            _ => None,
+        },
     }
 }
 

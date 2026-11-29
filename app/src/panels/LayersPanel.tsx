@@ -1,4 +1,4 @@
-import { Filter } from 'lucide-react';
+import { Filter, Table2 } from 'lucide-react';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type Colouring, concealed, type Layer, layerAttributes, layerOpacityOf, lookOf } from '@/bridge';
 import { Button } from '@/design-system/ui/button';
@@ -106,7 +106,7 @@ interface LayerRowProps {
   onFilter: () => void;
 }
 
-function LayerRow({ entry: { layer, objects, hidden, concealed: notShowing, picked, filter }, renaming, onRenamed, onFilter }: LayerRowProps) {
+function LayerRow({ entry: { layer, objects, hidden, concealed: notShowing, picked, filter, owner }, renaming, onRenamed, onFilter }: LayerRowProps) {
   const { summary, activeLayer, setActiveLayer, setLayerVisible, setObjectsVisible, sectionOpen } = useWorkspace();
   const active = layer.name === activeLayer;
   const count = objects.length;
@@ -131,6 +131,11 @@ function LayerRow({ entry: { layer, objects, hidden, concealed: notShowing, pick
       <Check checked={tick} onClick={(e) => e.stopPropagation()} onChange={(checked) => tickLayer(checked)} label={`Show ${layer.name}`} />
       <Swatch layer={layer} />
       {renaming ? <RenameBox layer={layer} onDone={onRenamed} /> : <span className={cn('min-w-0 shrink-0 truncate', active && 'text-primary')} style={{ maxWidth: '55%' }}>{layer.name}</span>}
+      {owner && (
+        <span className="grid size-4 shrink-0 place-items-center text-muted-foreground" data-slot="layer-owner" data-owner={owner} title={`${owner}'s own solids: the only ones that table reads. Edit, copy or move them as any solid; cutting the design again doesn't change them`}>
+          <Table2 className="size-3" />
+        </span>
+      )}
       {picked > 0 && (
         <span className="shrink-0 text-primary tabular-nums" title={`${fmt(picked)} of what's on it picked`}>
           {fmt(picked)} picked

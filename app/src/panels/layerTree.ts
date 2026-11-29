@@ -46,6 +46,8 @@ export interface LayerEntry {
   all: number;
   /** Its own filter, if it has one. */
   filter: Record<string, string> | null;
+  /** The table it's the own layer of (decision 0110): the solids that table took in, the only ones it reads. */
+  owner: string | null;
 }
 
 /**
@@ -54,10 +56,12 @@ export interface LayerEntry {
  */
 export function layerEntries(layers: readonly Layer[], objects: readonly ObjectSummary[], selection: ReadonlySet<string>, filters: Record<string, Record<string, string>> = {}): LayerEntry[] {
   const held = new Map<string, ObjectSummary[]>();
+  const owners = new Map<string, string>();
   for (const object of objects) {
     const on = held.get(object.layer);
     if (on) on.push(object);
     else held.set(object.layer, [object]);
+    if (object.own_layer) owners.set(object.own_layer, object.name);
   }
   return layers.flatMap((layer) => {
     const all = held.get(layer.id) ?? [];
@@ -72,6 +76,7 @@ export function layerEntries(layers: readonly Layer[], objects: readonly ObjectS
         picked: shown.filter((o) => selection.has(o.id)).length,
         all: all.length,
         filter: filters[layer.id] ?? null,
+        owner: owners.get(layer.id) ?? null,
       },
     ];
   });

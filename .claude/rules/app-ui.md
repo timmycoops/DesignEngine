@@ -64,7 +64,7 @@ Moved from CLAUDE.md. Decisions: 0026 (one layer tree), 0043 (colour by RL), 007
 shortcuts), 0087 (layers only), 0089 (lists in the app's look), 0091 (in place or as new), 0092 (tools ask in turn).
 
 The shell is docks round the view (`docs/decisions/0076-docks-and-workflow-tabs.md`, the Build Plan's "UI improvements
-plan" tab): the layer tree on the left, a row a layer saying what's on it by kind and never a row an object, what isn't
+plan" tab): the layer tree on the left, a row a layer saying what's on it by kind and never a row an object (a table's own layer marked as that table's, 0110), what isn't
 drawn (face designs, workflows, parameter tables, dataflows, reserves tables) found in its own tab's list with Rename and
 Delete there, an object hidden or shown from the view's right-click in Select, and found by name in the Objects table
 (`docs/decisions/0087-layers-only.md`); on the right one tool slot, a tool at a time, over Properties (`dock: 'inspector'`;
@@ -77,7 +77,7 @@ table goes through `setDraft`, never a store of its own. Its layout is 0106's: o
 the case's dataflows as a chain with Setup; the cases are the list's and Run the top row's, 0108, the open case's figures and the balance), the flow across the width
 as the step list, then the step, the units table and the block map side by side to the foot of the dock (folding under
 each other under 1,400 and 1,000 px, by the tab's own width); each part said once, help in tips, not lines. Run (the top row's `CaseRun`) lists the case's dataflows (`case_state`) and runs them by
-`reserves.run` and `table.run_dataflow`, as Python's `run_case` does, each its own undo; a row dataflow opens in the same tab from the chain. Its cases (`CasesBar`) make New case, Copy case and Add a dataflow
+`reserves.run` and `table.run_dataflow`, as Python's `run_case` does, each its own undo; a row dataflow opens in the same tab from the chain. Its cases (`CasesBar`) make New case (its blocks taken in, copied or moved onto the case's own layer and their coal interrogated, `table.take_in`, 0110; Copy case of such a case copies its solids in again), Copy case and Add a dataflow
 from existing commands, each its own undo, and its Setup (`CaseSetup`) is the old Setup tab fixed to the case open, its own view in place of the working area with Done (0107): it has no Run, a change putting the case out of date for Run to run. Tables holds every table, picked from its Table list: Objects, then each reserves table, one grid
 for both (`docs/decisions/0099-tables-and-scripts.md`). A new panel names its dock in `PANELS` (`app/src/workspace/Workspace.tsx`) and opens
 through `showPanel`; it never adds a column or a row of its own, and the view keeps its room. The view has no tab strip,

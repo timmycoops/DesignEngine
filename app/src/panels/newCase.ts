@@ -19,6 +19,19 @@ export function blocksFitting(solids: readonly { id: string; layer: string }[], 
   return solids.filter((s, i) => s.layer === layer && whenFits(when, attributes[i] ?? {})).map((s) => s.id);
 }
 
+/** A case's own layer (decision 0110): where `table.take_in` puts the solids it takes in, named for the case. */
+export const ownLayerName = (name: string) => `${name.trim()} solids`;
+
+/**
+ * The blocks Interrogate writes onto when a case takes its solids in (decision 0110): the coal, by each one's `material`,
+ * as the demo interrogates; every block where none says its material.
+ */
+export function coalOf(ids: readonly string[], attributes: readonly Attributes[]): string[] {
+  const material = (a: Attributes | undefined) => String(a?.material ?? '').trim().toLowerCase();
+  if (!ids.some((_, i) => material(attributes[i]) !== '')) return [...ids];
+  return ids.filter((_, i) => material(attributes[i]) === 'coal');
+}
+
 /** A headline figure's change against Base: `+1.2 %`, `−0.4 %`; nothing for Base itself, or where either has none. */
 export function againstBase(value: number | null, base: number | null, isBase: boolean): string {
   if (isBase || value === null || base === null || base === 0) return '';
