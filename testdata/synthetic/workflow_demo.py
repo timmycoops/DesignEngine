@@ -334,8 +334,10 @@ def main():
     again = rom_of(taken)
     assert again == first, ("cutting the design again moved the table taken in", first, again)
     print("   the design cut again (a block deleted): the table taken in unchanged")
-    s.undo()
-    s.undo()
+    # Back to the demo as it was (the delete, both runs and the take-in undone), so the app's checks open it as before.
+    for _ in range(4):
+        s.undo()
+    assert not s.objects(layer="11 taken in") and len(s.objects(layer="9 blocks", kind="solid")) == len(blocks)
 
     for layer in s.layers():
         s.set_layer_visible(layer["name"], layer["name"] in SHOWN)

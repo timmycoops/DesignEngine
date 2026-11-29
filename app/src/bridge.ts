@@ -323,6 +323,8 @@ export interface ObjectSummary {
   closed?: boolean | null;
   /** The table holding the Objects table's calculated columns (Table setup plan, decision 9): never listed as a table. */
   objects_own?: boolean;
+  /** A table's own layer's id (decision 0110): the solids it took in, the only ones it reads. Tables only. */
+  own_layer?: string;
 }
 
 export interface ProjectSummary {
@@ -1637,6 +1639,8 @@ export interface TableSetup {
   add_ons?: string[];
   tables?: string[];
   blocks: { layers?: string[]; filter?: Record<string, string>; ids?: string[] };
+  /** The table's own layer (decision 0110): the solids it took in, the only ones it reads. */
+  own_layer?: string;
   model?: string;
   stack?: string[];
   parameters?: ParameterTable;

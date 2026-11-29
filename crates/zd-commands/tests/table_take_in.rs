@@ -340,3 +340,36 @@ fn copies_cost_no_file_space_and_come_back_as_the_table_s_own() {
     drop(opened);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Past one mesh group (1,000 meshes a group in the `.zdp`): 600 blocks and their 600 copies saved as 600 meshes, and on
+/// opening the copies share their blocks' meshes again, so the file opens (it was refused: the open planned 1,200 meshes
+/// in two groups against the one the file holds) and saves again as it was.
+#[test]
+fn a_project_with_more_copies_than_one_mesh_group_opens_and_saves_again() {
+    let dir = std::env::temp_dir().join(format!("zd-take-in-many-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = session();
+    for i in 0..600 {
+        box_solid(&mut s, &format!("3_B{i}_U"), 100.0 * i as f64, (16.0, 20.0), json!({ "strip": 3.0, "block": format!("B{i}"), "horizon": "U", "material": "coal", "seam": "U", "rd": 1.4, "ash": 10.0 }));
+    }
+    let flow = dataflow(&mut s);
+    take_in(&mut s, flow, "Many", "copy");
+    let path = dir.join("many.zdp");
+    s.save(&path).unwrap();
+    let mut opened = Session::open(&path).unwrap();
+    let own = layer(&opened, "Many solids");
+    let design = layer(&opened, "blocks");
+    let copies = solids_on(&opened, own);
+    assert_eq!((copies.len(), solids_on(&opened, design).len()), (600, 600));
+    let shared = copies.iter().filter(|&&c| {
+        let name = &opened.project().object(c).unwrap().name;
+        let block = opened.project().objects().find(|o| o.layer == design && &o.name == name).unwrap().id;
+        Arc::ptr_eq(&mesh(&opened, c), &mesh(&opened, block))
+    });
+    assert_eq!(shared.count(), 600, "every copy shares its block's mesh again");
+    let again = dir.join("again.zdp");
+    opened.save(&again).unwrap();
+    assert_eq!(vertex_bytes(&again), vertex_bytes(&path), "saved again as it was");
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+}

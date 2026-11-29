@@ -2,7 +2,7 @@
 // and filter, and a headline figure's change against Base. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { againstBase, blocksFitting, freeName, headlineWords } from '../src/panels/newCase.ts';
+import { againstBase, blocksFitting, coalOf, freeName, headlineWords, ownLayerName } from '../src/panels/newCase.ts';
 
 test('a free name: as asked, else numbered', () => {
   assert.equal(freeName('Reserves Tight loss', ['Reserves Base']), 'Reserves Tight loss');
@@ -32,4 +32,11 @@ test('a figure against Base', () => {
   assert.equal(headlineWords(7.6123, 2), '7.61');
   assert.equal(headlineWords(9234489.4, 0), '9,234,489');
   assert.equal(headlineWords(null, 0), '—');
+});
+
+test("a case's own layer, and the blocks it interrogates on taking them in (decision 0110)", () => {
+  assert.equal(ownLayerName(' Strip 3 '), 'Strip 3 solids');
+  const ids = ['ob', 'u', 'ul', 'l'];
+  assert.deepEqual(coalOf(ids, [{ material: 'waste' }, { material: 'coal' }, { material: 'Waste' }, { material: 'Coal ' }]), ['u', 'l'], 'the coal alone');
+  assert.deepEqual(coalOf(ids, [{}, { seam: 'U' }, {}, {}]), ids, 'every block where none says its material');
 });

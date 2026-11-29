@@ -1,10 +1,12 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { type FieldSource, type SetupView, type TableSetup, tableSetupView } from '@/bridge';
+import { type FieldSource, objectsAttributes, type SetupView, type TableSetup, tableSetupView } from '@/bridge';
 import { CellInput, Disclosure, FilterInput, IconButton, ok, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
+import type { Attributes } from '../filters';
+import { coalOf } from './newCase';
 import { countWords, foldsNames } from './reservesCase';
 
 /**
@@ -223,6 +225,77 @@ function AddFrom({ label, choices, onAdd }: { label: string; choices: { id: stri
   );
 }
 
+/**
+ * A case that took its solids in (decision 0110): they're on its own layer and it reads nothing else, so there's no
+ * layer or filter to pick. Interrogate writes the seam model's grids onto its coal again, as the first take-in did: a new
+ * geology model comes in this way, matched by seam name, and the case is out of date until it runs.
+ */
+function OwnSolids({ view, save }: { view: SetupView; save: Save }) {
+  const { summary, runRecord } = useWorkspace();
+  const objects = summary?.objects ?? [];
+  const own = view.setup.own_layer ?? '';
+  const layer = (summary?.layers ?? []).find((l) => l.id === own);
+  const solids = objects.filter((o) => o.kind === 'solid' && o.layer === own);
+  const models = objects.filter((o) => o.kind === 'seam_model');
+  const [said, setSaid] = useState<Said | null>(null);
+  const [busy, setBusy] = useState(false);
+  const interrogate = async () => {
+    const model = view.model?.id;
+    if (!model) return;
+    setBusy(true);
+    setSaid(null);
+    try {
+      const ids = solids.map((s) => s.id);
+      const coal = coalOf(ids, (await objectsAttributes(ids)) as Attributes[]);
+      const reply = await runRecord('solid.interrogate', { solids: coal, model });
+      setSaid(reply.error ? refused(reply.error) : ok(`${coal.length} coal blocks of ${view.table.name} interrogated with ${view.model?.name}: the case is out of date until it's run from Run.`));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SetupPart n={1} title="Its own solids" line="The solids this case took in, on a layer of its own: the only ones it reads. Cutting the design again doesn't change them." slot="setup-run-on">
+      <div data-slot="setup-own-solids" data-layer={layer?.name ?? ''}>
+        {solids.length} solid{solids.length === 1 ? '' : 's'} on <span className="font-medium">{layer?.name ?? 'a layer since deleted'}</span>. Edit, copy or move them as any solid; a solid copied onto the layer is
+        read at the next run.
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground">Ordered by</span>
+        <Select
+          className="h-6 w-56"
+          aria-label="Seam model"
+          value={view.model?.id ?? ''}
+          onChange={(e) =>
+            void save((s) => {
+              if (e.target.value) s.model = e.target.value;
+              else delete s.model;
+            }, 'Seam model')
+          }
+        >
+          {view.stack.length > 0 && <option value="">the stack: {view.stack.join(', ')}</option>}
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </Select>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-6 px-2"
+          disabled={busy || !view.model || solids.length === 0}
+          onClick={() => void interrogate()}
+          data-slot="setup-interrogate"
+          title={view.model ? `Each coal block's seam grids averaged over it and written onto it, matched by its seam name, from ${view.model.name}` : 'Order the case by a seam model first'}
+        >
+          {busy ? 'Interrogating…' : 'Interrogate its coal'}
+        </Button>
+      </div>
+      <SaidLine said={said} oneLine slot="setup-interrogate-said" />
+    </SetupPart>
+  );
+}
+
 function RunOn({ view, save }: { view: SetupView; save: Save }) {
   const { summary } = useWorkspace();
   const layers = summary?.layers ?? [];
@@ -234,6 +307,7 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
   const filter = Object.entries(b.filter);
   const [newAttribute, setNewAttribute] = useState('');
   const fromTable = !!view.setup.input;
+  if (view.setup.own_layer) return <OwnSolids view={view} save={save} />;
   return (
     <SetupPart n={1} title="Blocks it runs on" line="Which block solids fill the case, and the seam order they're read in. A block added to a picked layer is taken up at the next run." slot="setup-run-on">
       <div className="flex items-center gap-2">

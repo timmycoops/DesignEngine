@@ -54,3 +54,10 @@ test("a layer's row counts what's hidden and what a filter leaves out apart, and
   assert.deepEqual([rows[0].hidden, rows[0].concealed, rows[0].filter], [2, 3, { volume: '<500' }], 'two hidden, three not showing');
   assert.deepEqual([rows[1].concealed, rows[1].filter], [0, null]);
 });
+
+test("a table's own layer is marked with the table that reads it (decision 0110)", () => {
+  const layers = ['blocks', 'Strip 3 solids', 'reserves'].map(layer);
+  const objects = [object('solid', 'blocks'), object('solid', 'Strip 3 solids'), { ...object('table', 'reserves'), name: 'Strip 3', own_layer: 'Strip 3 solids' }, object('table', 'reserves')];
+  const rows = layerEntries(layers, objects, new Set());
+  assert.deepEqual(rows.map((r) => [r.layer.id, r.owner]), [['blocks', null], ['Strip 3 solids', 'Strip 3']], 'the design layer is no table\'s; a layer of tables only has no row');
+});

@@ -571,7 +571,16 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     return t.startsWith('0 ') ? null : t;
   }, 15_000);
   document.querySelector<HTMLElement>('[data-slot="new-case-make"]')?.click();
-  const fresh = await until(() => rowOf('Check new'), 180_000);
+  // Its pill shows once the case is taken in (0110), before the run fills it: wait for its figures.
+  const fresh = await until(() => (figure('Check new', 'rom_coal') > 0 ? rowOf('Check new') : null), 180_000);
   expect('New case runs the dataflow on the blocks picked and lists Check new', !!fresh && figure('Check new', 'rom_coal') > 0, { blocks: blocksSaid, said: said7(), rom: figure('Check new', 'rom_coal') });
+  // Taken in (decision 0110): copied onto its own layer, its coal interrogated, and its Setup says it reads only those.
+  const madeSaid = await until(() => (/copied onto Check new solids/.test(said7()) ? said7() : null), 10_000);
+  expect('New case takes its blocks in, copied onto Check new solids, its coal interrogated', /copied onto Check new solids, \d+ coal blocks interrogated/.test(madeSaid ?? ''), said7());
+  document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
+  const own = await until(() => document.querySelector<HTMLElement>('[data-slot="setup-own-solids"]'), 10_000);
+  expect("Check new's Setup shows its own solids, not a layer to pick", own?.dataset.layer === 'Check new solids' && !!document.querySelector('[data-slot="setup-interrogate"]'), own?.textContent);
+  await picture?.('case-setup-own-solids');
+  document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
   return { ...results, failures };
 }
