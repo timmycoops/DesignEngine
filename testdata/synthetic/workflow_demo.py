@@ -309,6 +309,34 @@ def main():
     print(f"   reserves.run alone on Base: {len(blocks)} blocks in {(time.perf_counter() - started) * 1000:.0f} ms; {record['messages'][0]}")
     s.undo()
 
+    # A table that takes its solids in (Build Plan "Table model", point 4): Base's blocks copied onto its own layer and run
+    # there give the recorded totals, and the design cut again (a block deleted) changes nothing in it.
+    started = time.perf_counter()
+    s.run("table.take_in", name="Taken in", layers=["9 blocks"], dataflow=flow, model=model, layer="11 taken in")
+    took = (time.perf_counter() - started) * 1000
+    taken = s.objects(layer="11 taken in", kind="table")[0]["id"]
+    own = s.objects(layer="Taken in solids", kind="solid")
+    started = time.perf_counter()
+    s.run_table(taken)
+    print(f"   table.take_in: {len(own)} solids copied onto 'Taken in solids' in {took:.0f} ms, run there in {(time.perf_counter() - started) * 1000:.0f} ms")
+
+    def rom_of(table):
+        cols = s.object(table)["columns"]
+        under = lambda *parts: sum(v for v in cols.get(chr(92).join(parts), []) if v is not None)
+        return {"ROM coal m3": under("ROM", "Coal", "volume"), "ROM coal t": under("ROM", "Coal", "tonnes"), "ROM waste m3": under("ROM", "Waste", "volume"),
+                "out of model m3": under("Summary", "Out of model", "volume"), "clean coal m3": under("ROM", "Clean coal", "volume")}
+
+    first = rom_of(taken)
+    moved = [f"{name}: {first[name]:,.1f}, recorded {was:,.1f}" for name, was in RECORDED["Base"].items() if abs(first[name] - was) > 0.1]
+    assert len(own) == len(blocks) and not moved, "the table taken in differs from Base:\n  " + "\n  ".join(moved)
+    s.run("object.delete", object=blocks[0])
+    s.run_table(taken)
+    again = rom_of(taken)
+    assert again == first, ("cutting the design again moved the table taken in", first, again)
+    print("   the design cut again (a block deleted): the table taken in unchanged")
+    s.undo()
+    s.undo()
+
     for layer in s.layers():
         s.set_layer_visible(layer["name"], layer["name"] in SHOWN)
     path = folder / "Workflow demo.zdp"

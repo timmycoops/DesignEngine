@@ -229,6 +229,11 @@ pub struct TableSetup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tables: Option<Vec<crate::ObjectId>>,
     pub blocks: BlockPick,
+    /// The table's own layer (Build Plan "Table model", point 4): the solids taken in from the design by `table.take_in`,
+    /// copied or moved there, and the only ones it reads. `blocks` picks this layer alone, so cutting the design again
+    /// changes nothing in the table; a solid edited, copied or moved on it is the table's own and is read on its next run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_layer: Option<crate::LayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<crate::ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

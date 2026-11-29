@@ -31,8 +31,9 @@ pub enum Change {
     },
     /// Deletes an object by adding a tombstone revision; undo brings it back.
     Delete { id: ObjectId, base: u32 },
-    /// A new layer. Creating a layer that already exists is an error.
-    CreateLayer { name: String, colour: Option<[u8; 3]> },
+    /// A new layer. Creating a layer that already exists is an error. `id` names it up front, so a change in the same
+    /// run can point at it (a table's own layer, `table.take_in`); none, a new id.
+    CreateLayer { name: String, colour: Option<[u8; 3]>, id: Option<LayerId> },
     /// A layer's new name or colour. Fields left `None` carry over.
     ReviseLayer { id: LayerId, name: Option<String>, colour: Option<[u8; 3]> },
     /// Removes a layer, which must hold nothing once this run's changes are counted.
@@ -611,11 +612,12 @@ struct Staged<'a> {
 impl Staged<'_> {
     fn stage(&mut self, change: Change) -> Result<(), ProjectError> {
         match change {
-            Change::CreateLayer { name, colour } => {
-                if self.layer_id(&name).is_some() {
+            Change::CreateLayer { name, colour, id } => {
+                let taken = id.is_some_and(|id| self.project.layers.iter().chain(&self.layers).any(|l| l.id == id));
+                if self.layer_id(&name).is_some() || taken {
                     return Err(ProjectError::DuplicateLayer(name));
                 }
-                self.add_layer(name, colour)?;
+                self.add_layer(name, colour, id)?;
             }
             Change::ReviseLayer { id, name, colour } => {
                 let (place, before) = self.existing_layer(id)?;
@@ -703,14 +705,14 @@ impl Staged<'_> {
     fn layer_or_create(&mut self, name: String) -> Result<LayerId, ProjectError> {
         match self.layer_id(&name) {
             Some(id) => Ok(id),
-            None => self.add_layer(name, None),
+            None => self.add_layer(name, None, None),
         }
     }
 
-    fn add_layer(&mut self, name: String, colour: Option<[u8; 3]>) -> Result<LayerId, ProjectError> {
+    fn add_layer(&mut self, name: String, colour: Option<[u8; 3]>, id: Option<LayerId>) -> Result<LayerId, ProjectError> {
         non_empty(&name)?;
         let n = self.project.layers.len() + self.layers.len();
-        let layer = Layer { id: LayerId::new(), name, colour: colour.unwrap_or(LAYER_COLOURS[n % LAYER_COLOURS.len()]), visible: true };
+        let layer = Layer { id: id.unwrap_or_default(), name, colour: colour.unwrap_or(LAYER_COLOURS[n % LAYER_COLOURS.len()]), visible: true };
         let id = layer.id;
         self.layers.push(layer);
         Ok(id)
@@ -795,7 +797,27 @@ mod tests {
             p.apply(RunId::new(), vec![Change::revise_body(p.object(id).unwrap(), solid_body)]).unwrap_err(),
             ProjectError::KindChanged(id)
         );
-        assert_eq!(p.apply(RunId::new(), vec![Change::CreateLayer { name: "design".into(), colour: None }]).unwrap_err(), ProjectError::DuplicateLayer("design".into()));
+        assert_eq!(p.apply(RunId::new(), vec![Change::CreateLayer { name: "design".into(), colour: None, id: None }]).unwrap_err(), ProjectError::DuplicateLayer("design".into()));
+    }
+
+    /// A layer named up front (a table's own layer, `table.take_in`): an object created on it by name in the same run lands
+    /// there, the id taken twice is refused, and undo takes the layer away.
+    #[test]
+    fn a_layer_given_its_id_up_front_is_the_one_made() {
+        let mut p = Project::new();
+        let own = LayerId::new();
+        let body = Body::Grid(Arc::new(crate::Grid::from_fn([0.0, 0.0], [1.0, 1.0], 2, 2, |_, _| 0.0)));
+        let applied = p
+            .apply(RunId::new(), vec![
+                Change::CreateLayer { name: "Strip 3 solids".into(), colour: None, id: Some(own) },
+                Change::Create { name: "g".into(), layer: "Strip 3 solids".into(), attributes: Attributes::new(), body },
+            ])
+            .unwrap();
+        assert_eq!(p.layer_named("Strip 3 solids").map(|l| l.id), Some(own));
+        assert_eq!(p.object(applied.changes[0].id).unwrap().layer, own);
+        assert_eq!(p.apply(RunId::new(), vec![Change::CreateLayer { name: "another".into(), colour: None, id: Some(own) }]).unwrap_err(), ProjectError::DuplicateLayer("another".into()));
+        p.undo();
+        assert!(p.layer_named("Strip 3 solids").is_none());
     }
 
     /// Live objects as (id, revision, name, vertices), in creation order.

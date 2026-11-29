@@ -28,7 +28,7 @@ impl Command for Reports {
         let read = inputs.object(p.object)?;
         let line = Polyline { vertices: vec![[650_000.0, 7_450_000.0, 96.5], [650_100.0, 7_450_000.0, 97.25]], closed: false };
         let mut outcome = Outcome::new(vec![
-            Change::CreateLayer { name: "made".into(), colour: None },
+            Change::CreateLayer { name: "made".into(), colour: None, id: None },
             Change::Revise { id: read.id, base: read.revision, name: Some("toe, read".into()), layer: None, attributes: None, body: None },
             Change::Create { name: "crest".into(), layer: "made".into(), attributes: Attributes::new(), body: Body::String(line) },
         ])

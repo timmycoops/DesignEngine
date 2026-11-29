@@ -82,7 +82,7 @@ pub fn seam_model() -> SeamModel {
 /// grid with nulls, a seam model, a deleted object, and a hidden layer with its own colour.
 pub fn sample_project() -> Project {
     let mut p = Project::new();
-    p.apply(RunId::new(), vec![Change::CreateLayer { name: "geology".into(), colour: Some([10, 20, 30]) }]).unwrap();
+    p.apply(RunId::new(), vec![Change::CreateLayer { name: "geology".into(), colour: Some([10, 20, 30]), id: None }]).unwrap();
     let topo = Grid::from_fn([E, N], [5.0, 5.0], 31, 21, |x, y| 200.0 + ((x - E) / 37.0).sin() + ((y - N) / 23.0).cos() / 3.0);
     let mut roof = Grid::from_fn([E, N], [5.0, 5.0], 31, 21, |x, y| 150.0 - 0.04 * (x - E) + (y - N) * 1e-7);
     roof.z[17] = f64::NAN;
