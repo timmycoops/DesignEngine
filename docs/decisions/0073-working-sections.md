@@ -201,3 +201,11 @@ The demo pit sets coal's rules to min parting 0.5 m, ratio 1, minimum 0.3 m and 
 - The run took 9 ms.
 
 Still to come: PIT B's working sections against Spry's, by counts and differences only (0070, workstream 6).
+
+## Fixed 2026-11-29: a seam's benches left unjoined
+
+With `join_benches` off, so a later step can work bench by bench (the waste allocation by bench), a seam's benches lie
+ply on ply with no parting between them, and the run stopped with an engine error where two plies met. They now meet
+with an empty parting that never breaks a section and always joins, so the benches form one working section as joined
+they would, with no test to show in the workings. Test: B2's U in two 2 m benches, 10,000 m³ each, one section U; B1's
+unbenched U 20,000 m³; every column balanced. The workflow demo joins its benches, so its totals don't move.

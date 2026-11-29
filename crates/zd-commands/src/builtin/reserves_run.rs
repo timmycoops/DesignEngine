@@ -2152,6 +2152,11 @@ fn working_sections(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), 
     let mut items: Vec<Item> = Vec::new();
     for &i in &active {
         if is_ply(run, i) {
+            // Plies one on another (a seam's benches not joined) meet with no parting: an empty one between them,
+            // which never breaks a group and always joins by the strip ratio.
+            if matches!(items.last(), Some(Item::Ply(_))) {
+                items.push(Item::Waste(Vec::new()));
+            }
             items.push(Item::Ply(i));
         } else if let Some(Item::Waste(w)) = items.last_mut() {
             w.push(i);
@@ -2170,6 +2175,7 @@ fn working_sections(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), 
     for (k, item) in items.iter().enumerate() {
         match item {
             Item::Ply(_) => current.push(item.clone()),
+            Item::Waste(w) if w.is_empty() => current.push(item.clone()),
             Item::Waste(w) => {
                 let between = matches!(items.get(k.wrapping_sub(1)), Some(Item::Ply(_))) && matches!(items.get(k + 1), Some(Item::Ply(_)));
                 let discarded = w.iter().any(|&i| run.column.units()[i].became.as_ref().is_some_and(|b| b.kind == BecameKind::Discarded));
@@ -2229,7 +2235,8 @@ fn working_sections(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), 
                 let joins = ply_volume * threshold >= parting_volume;
                 let mut on = run.ids(parting);
                 on.push(run.column.units()[*ply].id);
-                run.work(&on, || {
+                // Plies one on another join with no test to say.
+                run.work(if parting.is_empty() { &[] } else { &on }, || {
                     let ply_words = run.words_of(*ply);
                     let sum = format!(
                         "{ply_words} {} m³ × {} {} = {} m³ {} parting {} m³",

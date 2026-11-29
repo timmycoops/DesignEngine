@@ -746,6 +746,27 @@ fn working_sections_form_by_the_seam_rules_in_spry_order() {
     assert!(said.iter().any(|t| t == "3 units coal formed into working sections, 31500.0 m3"), "{said:?}");
 }
 
+/// A seam's benches left unjoined (`join_benches` off, so a later step can work bench by bench): B2's U in two 2 m
+/// benches lies ply on ply with no parting between, and the two form one working section, U, as joined they would: each
+/// bench's 10,000 m³ in it under the same section, B1's unbenched U 20,000 m³, and every column balanced. Before, two
+/// plies meeting stopped the run with an engine error.
+#[test]
+fn a_seam_s_benches_unjoined_form_one_working_section() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = flow(&mut s, json!([{ "step": "initialise" }, { "step": "working_sections" }]), "when material,when seam,rd (t/m3),min_parting (m),ws_strip_ratio,min_coal_thickness (m)\nwaste,,2.3,,,\ncoal,,,0.5,0.5,0.3\n");
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
+    let t = table(&s, created(&record)[0]);
+    let ws = |at: usize| value(&t, at, "Working section\\Coal\\volume");
+    let id = |at: usize| texts(&t, "Working section\\id")[at].clone();
+    let (top, bottom) = (leaf(&t, "B2", "U", Some("18")), leaf(&t, "B2", "U", Some("16")));
+    assert!(close(ws(top).unwrap(), 10_000.0) && close(ws(bottom).unwrap(), 10_000.0), "{:?} {:?}", ws(top), ws(bottom));
+    assert_eq!(id(top), id(bottom), "one section");
+    assert_eq!(texts(&t, "Working section\\name")[top].as_deref(), Some("U"));
+    assert!(close(ws(leaf(&t, "B1", "U", None)).unwrap(), 20_000.0));
+    assert!(record.messages[0].contains("every column balanced to 0.0e0"), "{}", record.messages[0]);
+}
+
 /// Forced splits: A named A1 and B named B1 split section A-B into A, with the parting (which goes with the ply above),
 /// and B.
 #[test]
