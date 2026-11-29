@@ -630,7 +630,13 @@ impl Command for RunReserves {
         let into = match p.table {
             Some(id) => {
                 let object = inputs.object(id)?.clone();
-                let Body::Table(_) = &object.body else { return Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: object.kind() }) };
+                let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: object.kind() }) };
+                // A table with its own layer (Table model, point 4) reads its own solids alone, never the design's.
+                if let Some(own) = t.setup.as_ref().and_then(|s| s.own_layer)
+                    && let Some(off) = p.blocks.iter().filter_map(|&b| inputs.object(b).ok()).find(|o| o.layer != own)
+                {
+                    return Err(CommandError::Invalid(format!("{} isn't one of {}'s own solids: a table reads only the solids on its own layer, so take it in first", off.name, object.name)));
+                }
                 let case = crate::reserves_view::case_of(&object.attributes);
                 prepared.columns.retain(|k, _| k.case == case && k.path.starts_with(&p.only));
                 if prepared.columns.is_empty() {
@@ -654,7 +660,7 @@ impl Command for RunReserves {
         let when = if p.table.is_some() { format!("{}, run again", utc_words(now)) } else { utc_words(now) };
         // What fills each table it makes (Table setup plan, decision 1): kept with the table, so Run again runs it.
         let objects: Vec<&Arc<Object>> = inputs.objects().collect();
-        let setup = zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons.clone(), tables: p.tables.clone(), blocks: zd_core::BlockPick::of_blocks(objects.iter().copied(), &p.blocks), model: p.model, stack: p.stack.clone(), parameters: p.parameters.clone(), sources: p.sources.clone(), input: p.input.clone(), row_dataflows: Vec::new() };
+        let setup = zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons.clone(), tables: p.tables.clone(), blocks: zd_core::BlockPick::of_blocks(objects.iter().copied(), &p.blocks), model: p.model, stack: p.stack.clone(), parameters: p.parameters.clone(), sources: p.sources.clone(), input: p.input.clone(), row_dataflows: Vec::new(), own_layer: None };
         let mut out = outcome(&prepared, p, ran, stopped, started, &when, &setup);
         // Read from a table (decision 12 of 0099): its volumes are imported, not of record, and the run says so.
         if let Some(from) = &prepared.imported_from {
@@ -3728,7 +3734,7 @@ pub fn setup_of(project: &zd_core::Project, log: &[crate::LogEntry], table: Obje
     let p: RunReservesParams = serde_json::from_value(record.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))?;
     let blocks: Vec<ObjectId> = p.blocks.into_iter().filter(|id| project.object(*id).is_some()).collect();
     let all: Vec<&Arc<Object>> = project.objects().collect();
-    Ok(zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons, tables: p.tables, blocks: zd_core::BlockPick::of_blocks(all.iter().copied(), &blocks), model: p.model, stack: p.stack, parameters: p.parameters, sources: p.sources, input: p.input, row_dataflows: Vec::new() })
+    Ok(zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons, tables: p.tables, blocks: zd_core::BlockPick::of_blocks(all.iter().copied(), &blocks), model: p.model, stack: p.stack, parameters: p.parameters, sources: p.sources, input: p.input, row_dataflows: Vec::new(), own_layer: None })
 }
 
 /// The reserves run that last wrote a table: the run its revision came from, or where a person has since entered values
@@ -3769,6 +3775,16 @@ fn run_for_column<'a>(log: &'a [crate::LogEntry], latest: zd_core::RunId, column
     Some(at)
 }
 
+/// A table's levels and their defaults, as its `levels` attribute holds them, so a leaf can be matched to its solids as the
+/// run placed them (decision 0075).
+pub(crate) fn levels_words(dataflow: &Dataflow) -> String {
+    let levels = dataflow.levels.iter().map(|l| match &l.default {
+        Some(d) => format!("{}={d}", l.attribute),
+        None => l.attribute.clone(),
+    });
+    levels.collect::<Vec<_>>().join(";")
+}
+
 fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: Vec<Stopped>, started: Instant, when: &str, setup: &zd_core::TableSetup) -> Outcome {
     let mut cases: BTreeMap<&str, Vec<&Ran>> = BTreeMap::new();
     for r in &ran {
@@ -3781,12 +3797,7 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
         table.setup = Some(setup.clone());
         let rows = table.rows();
         let name = p.name.replace("{dataflow}", &prepared.name).replace("{case}", case);
-        // Its levels and their defaults, so a leaf can be matched to its solids as the run placed them (decision 0075).
-        let levels = prepared.dataflow.levels.iter().map(|l| match &l.default {
-            Some(d) => format!("{}={d}", l.attribute),
-            None => l.attribute.clone(),
-        });
-        let attributes: Attributes = [("levels".to_string(), AttrValue::Text(levels.collect::<Vec<_>>().join(";")))].into_iter().collect();
+        let attributes: Attributes = [("levels".to_string(), AttrValue::Text(levels_words(&prepared.dataflow)))].into_iter().collect();
         changes.push(Change::Create { name: name.clone(), layer: p.layer.clone(), attributes, body: Body::Table(Arc::new(table)) });
         messages.push(format!("{name}: {} block{}, {rows} lea{}", of.len(), plural(of.len()), if rows == 1 { "f" } else { "ves" }));
     }

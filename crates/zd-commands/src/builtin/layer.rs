@@ -33,7 +33,7 @@ impl Command for CreateLayer {
     }
 
     fn run(&self, _inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
-        Ok(Outcome::new(vec![Change::CreateLayer { name: p.name.clone(), colour: p.colour }]))
+        Ok(Outcome::new(vec![Change::CreateLayer { name: p.name.clone(), colour: p.colour, id: None }]))
     }
 }
 

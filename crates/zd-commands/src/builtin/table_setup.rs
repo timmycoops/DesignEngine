@@ -38,6 +38,14 @@ impl Command for SaveTableSetup {
             return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::Table, found: object.kind() });
         };
         let s = &p.setup;
+        // A table with its own layer (Table model, point 4) keeps it, and its setup picks that layer alone.
+        if let Some(own) = table.setup.as_ref().and_then(|old| old.own_layer) {
+            let alone = s.blocks.layers == [own] && s.blocks.ids.is_empty();
+            if s.own_layer != Some(own) || !alone || s.input.is_some() {
+                let layer = inputs.project().layer(own).map_or_else(|| "its own layer".to_string(), |l| l.name.clone());
+                return Err(CommandError::Invalid(format!("{} reads only the solids on {layer}: its setup can't pick other blocks or a table in their place", object.name)));
+            }
+        }
         let flow = inputs.object(s.dataflow)?;
         if !matches!(flow.body, Body::Dataflow(_)) {
             return Err(CommandError::WrongKind { id: s.dataflow, expected: ObjectKind::Dataflow, found: flow.kind() });

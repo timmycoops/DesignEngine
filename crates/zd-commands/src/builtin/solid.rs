@@ -1360,7 +1360,7 @@ mod tests {
         let mut changes = vec![
             made("clean", cube(30.0)),
             Change::Create { name: "imported".into(), layer: "made".into(), attributes: Attributes::new(), body: Body::Solid(searched) },
-            Change::CreateLayer { name: "other".into(), colour: None },
+            Change::CreateLayer { name: "other".into(), colour: None, id: None },
         ];
         let mut notes = Vec::new();
         check_solids_made(&mut changes, &mut notes).unwrap();
