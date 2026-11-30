@@ -4,7 +4,7 @@
  * so the tests can run it.
  */
 
-import type { Grid, GridColumn, GridRow } from '../bridge';
+import type { Basis, FieldRule, Grid, GridColumn, GridRow } from '../bridge';
 import { decimals } from './reservesTable.ts';
 import { fmt } from './format.ts';
 
@@ -40,7 +40,41 @@ export function heldText(row: GridRow, one: string, many: string): string {
 }
 
 /** A column's header: its last part, and its folders above it when it has any, for its tip. */
-export const columnTip = (c: GridColumn) => [...c.folders, c.label].join(' \\ ') + (c.unit ? ` (${c.unit})` : '');
+export const columnTip = (c: GridColumn) =>
+  [...c.folders, c.label].join(' \\ ') +
+  (c.unit ? ` (${c.unit})` : '') +
+  `: ${KIND_WORDS[c.kind]}` +
+  (c.rule ? `, ${ruleWords(c.rule)}` : '') +
+  (c.basis ? `, ${BASIS_WORDS[c.basis]}` : '');
+
+/** A field's kind in words (Nodes and fields plan, decision 8). */
+export const KIND_WORDS: Record<GridColumn['kind'], string> = { written: 'written by a run', source: "from the table's input", entered: 'entered by a person', calculated: 'calculated' };
+
+/** A basis in words and as a header's short tag (Fields and levels in the app plan, decision 2). */
+export const BASIS_WORDS: Record<Basis, string> = { in_situ: 'in situ', air_dried: 'air dried', as_received: 'as received', dry: 'dry' };
+export const BASIS_TAGS: Record<Basis, string> = { in_situ: 'is', air_dried: 'ad', as_received: 'ar', dry: 'db' };
+
+/** A rule in a planner's words, as the engine says it. */
+export function ruleWords(r: FieldRule): string {
+  const weight = (w: { field: string; times?: string }) => (w.times ? `${w.field} × ${w.times}` : w.field);
+  switch (r.by) {
+    case 'sum':
+      return 'adds up';
+    case 'weighted_by':
+      return `weighted by ${weight(r)}`;
+    case 'approximate':
+      return `approximate, weighted by ${weight(r)}`;
+    case 'same':
+      return r.total === 'largest' ? 'same for all of it, the largest shown' : r.total === 'smallest' ? 'same for all of it, the smallest shown' : r.total === 'words' ? 'same for all of it, the words listed' : 'same for all of it';
+    case 'ratio':
+      return `worked out again, ${r.of} over ${r.per}`;
+    case 'from_inputs':
+      return 'worked out again from its inputs';
+  }
+}
+
+/** Whether a header should flag a missing basis: a tonnage, or a quality weighted with a factor. */
+export const needsBasis = (c: GridColumn) => !c.text && !c.basis && c.kind !== 'calculated' && (c.unit === 't' || ((c.rule?.by === 'weighted_by' || c.rule?.by === 'approximate') && !!c.rule.times));
 
 /** The rows shown as CSV, exact values: each row's kind, depth, label and leaves, then a column a field. */
 export function gridCsv(grid: Grid): string {

@@ -118,6 +118,9 @@ pub struct Session {
     saved_log_len: usize,
     /// What opening did beyond reading: grid folders found beside the project and relinked, or not found.
     open_notes: Vec<String>,
+    /// What opening converted (Table model, decision 10): a line a table saved before, said on its own (Fields and levels
+    /// in the app plan, decision 6).
+    converted: Vec<String>,
 }
 
 /// A save taken from a session in an instant, to write while the session carries on (decision 0058): the project as
@@ -264,7 +267,7 @@ fn zdp_path(path: &Path) -> PathBuf {
 
 impl Session {
     pub fn new(registry: Registry) -> Self {
-        Session { project: Arc::new(Project::new()), registry: Arc::new(registry), log: Vec::new(), store: None, saved_log_len: 0, open_notes: Vec::new() }
+        Session { project: Arc::new(Project::new()), registry: Arc::new(registry), log: Vec::new(), store: None, saved_log_len: 0, open_notes: Vec::new(), converted: Vec::new() }
     }
 
     /// A new project with the engine's own commands.
@@ -295,7 +298,7 @@ impl Session {
         log.push(LogEntry::Opened { path: path.display().to_string(), at_unix_ms: now_ms() });
         // An old folder hasn't been saved as a file yet; a file just read has nothing new to save.
         let saved_log_len = if store.is_some() { log.len() } else { 0 };
-        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: converted };
+        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: Vec::new(), converted };
         session.relink_beside(&links, path);
         session.rename_older_fields();
         Ok(session)
@@ -353,6 +356,11 @@ impl Session {
     /// found neither where they were nor beside it.
     pub fn open_notes(&self) -> &[String] {
         &self.open_notes
+    }
+
+    /// What opening converted: a line a table saved before this build (Table model, decision 10), counts and field names.
+    pub fn converted(&self) -> &[String] {
+        &self.converted
     }
 
     /// Every seam model's grid files checked where they are now: missing, or changed since the model was built.

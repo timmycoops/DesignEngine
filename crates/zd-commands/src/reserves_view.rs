@@ -144,6 +144,63 @@ pub fn horizon_order(project: &zd_core::Project, table: &Table) -> Vec<String> {
     }
 }
 
+/// One field of a table as the Fields dialog shows it (Fields and levels in the app plan, decision 3).
+#[derive(Clone, Debug, Serialize)]
+pub struct FieldView {
+    pub name: String,
+    pub unit: String,
+    pub kind: zd_core::ColumnKind,
+    pub text: bool,
+    pub rule: Option<zd_core::FieldRule>,
+    pub basis: Option<zd_core::Basis>,
+    /// A tonnage or weighted quality with no basis.
+    pub needs_basis: bool,
+    /// Adds up, so it can be a weight.
+    pub adds_up: bool,
+}
+
+/// A table's levels and fields for the app's Levels and Fields dialogs (Fields and levels in the app plan, decisions 3
+/// to 5): its levels with their positions (as the table keeps them, or as the guess would make them), the positions a
+/// run added since they were set, the words columns that could be a level, every field, its fraction sets, and the
+/// horizons top down its setup stacks them in.
+#[derive(Clone, Debug, Serialize)]
+pub struct TableModelView {
+    pub levels: Vec<zd_core::TableLevel>,
+    pub new_positions: Vec<(String, String)>,
+    pub words: Vec<String>,
+    pub fields: Vec<FieldView>,
+    pub fraction_sets: Vec<zd_core::FractionSet>,
+    pub horizons: Vec<String>,
+}
+
+pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView {
+    let mut kept = table.clone();
+    let new_positions = kept.sync_levels();
+    let field = |c: &zd_core::TableColumn| FieldView {
+        name: c.name.clone(),
+        unit: c.unit.clone(),
+        kind: c.kind,
+        text: matches!(c.values, ColumnValues::Text(_)),
+        rule: c.rule.clone(),
+        basis: c.basis,
+        needs_basis: zd_core::table_model::needs_basis(c),
+        adds_up: c.rule == Some(zd_core::FieldRule::AddsUp),
+    };
+    let mut fields: Vec<FieldView> = table.columns.iter().map(field).collect();
+    fields.extend(table.calculated.iter().map(|c| FieldView {
+        name: c.name.clone(),
+        unit: c.unit.clone(),
+        kind: zd_core::ColumnKind::Calculated,
+        text: false,
+        rule: Some(c.rule.clone()),
+        basis: None,
+        needs_basis: false,
+        adds_up: false,
+    }));
+    let words = table.columns.iter().filter(|c| !c.name.contains('\\') && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
+    TableModelView { levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
+}
+
 /// Each node of a table with the nodes next to it, by name.
 pub fn neighbours(project: &zd_core::Project, table: &Table) -> Vec<NodeNeighbours> {
     let names = table.node_names();

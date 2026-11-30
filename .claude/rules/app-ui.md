@@ -44,6 +44,9 @@ changes the map here first, in its own decision.
   - A workflow: one document.
   - Shaping design outputs for a dataflow: a prepared input, under Inputs.
   - The Objects table: under the view on Design; read by Inputs on Tables.
+  - A table's levels and fields: Levels… and Fields… on the table's bar on Tables (an imported or reserves table), a
+    header's right-click opening Fields at that field (`LevelsDialog`, `FieldsDialog`, decision 0111, 1b); what opening
+    converted said in its own message (`OpeningChanged`), never in Geology links.
   - Design scenarios: layers and workflow cases on Design. A case on Tables names the input it reads.
 - **The look:** light by default, dark as a setting saved on the machine (View controls, Look). Panels take their
   colours from the tokens in `app.css` (`:root` light, `.dark` dark); the view's colours are read from `view` in

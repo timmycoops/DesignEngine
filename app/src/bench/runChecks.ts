@@ -30,6 +30,7 @@ import { loadStaged } from '../viewport/load';
 import { takePalettePictures, takePictures } from './pictures';
 import { checkDataflow } from './dataflowCheck';
 import { checkCase } from './caseCheck';
+import { checkFields } from './fieldsCheck';
 import { checkSectionGuide } from './sectionGuideCheck';
 import { checkClicks } from './clicksCheck';
 import { checkStringEdits } from './stringEditsCheck';
@@ -117,6 +118,8 @@ export async function runChecks(
       results.select = await checkSelect(viewport, log, show, selection);
     } else if (config.shell) {
       results.shell = await checkShell(viewport, log, dock, show, section, config.pictures ? { project: config.dataflow } : null);
+    } else if (config.fields) {
+      results.fields = await checkFields(config.fields, log, show, dock, config.pictures ? viewport : null);
     } else if (config.case) {
       results.case = await checkCase(config.case, log, show, dock, config.pictures ? viewport : null);
     } else if (config.dataflow) {

@@ -23,6 +23,7 @@ fn main() {
             commands::project_summary,
             commands::object_details,
             commands::run_command,
+            commands::table_model,
             commands::run_workflow,
             commands::add_waste_allocation,
             commands::parameters_read_by,

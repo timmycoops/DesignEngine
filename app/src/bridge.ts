@@ -1184,11 +1184,55 @@ export interface ModelLinks {
 export interface LinksReply {
   /** What opening did: models relinked to grid folders found beside the project, and folders found neither way. */
   notes: string[];
+  /** What opening converted, a line a table saved before (Fields and levels in the app plan, decision 6). */
+  converted: string[];
   models: ModelLinks[];
 }
 
 /** Every seam model's grids checked where they are now. */
 export const checkLinks = () => invoke<LinksReply>('check_links');
+
+/** One of a table's levels and its positions in order (Nodes and fields plan, decision 1). */
+export interface TableLevel {
+  name: string;
+  positions?: string[];
+}
+
+/** A table's fraction set: washability by density fraction (decision 6). */
+export interface FractionSet {
+  name: string;
+  cuts: number[];
+  qualities?: string[];
+}
+
+/** One field as the Fields dialog shows it (Fields and levels in the app plan, decision 3). */
+export interface FieldView {
+  name: string;
+  unit: string;
+  kind: 'written' | 'source' | 'entered' | 'calculated';
+  text: boolean;
+  rule: FieldRule | null;
+  basis: Basis | null;
+  /** A tonnage or weighted quality with no basis. */
+  needs_basis: boolean;
+  /** Adds up, so it can be a weight. */
+  adds_up: boolean;
+}
+
+/** A table's levels and fields for the Levels and Fields dialogs. */
+export interface TableModelView {
+  levels: TableLevel[];
+  /** Positions a run added since the levels were set: [level, word]. */
+  new_positions: [string, string][];
+  /** Words columns that could be a level. */
+  words: string[];
+  fields: FieldView[];
+  fraction_sets: FractionSet[];
+  /** The horizons top down the table's setup stacks them in. */
+  horizons: string[];
+}
+
+export const tableModel = (table: string) => invoke<TableModelView>('table_model', { table });
 /** Saves to `path` (a `.zdp` file), or to the file last opened or saved. */
 export const saveProject = (path?: string) => invoke<SaveReply>('save_project', { path: path ?? null });
 export const setLayerVisible = async (layer: string, visible: boolean) =>
@@ -1958,6 +2002,8 @@ export interface BenchConfig {
   dataflow: string | null;
   /** With `--case <project.zdp>`, the Reserves case tab driven: a setting typed and the case read as it runs again. */
   case: string | null;
+  /** With `--fields <project.zdp>`, a table's Fields and Levels dialogs driven (Fields and levels in the app plan). */
+  fields: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */
