@@ -491,7 +491,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const crumbs: { label: string; path: string[] }[] =[{ label: 'All', path: [] }, ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   return (
-    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table">
+    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table" data-table={tableId}>
       <div className="flex w-52 shrink-0 flex-col border-r border-border">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
           {picker}

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { type Basis, type FieldRule, type FieldView, type FractionSet, tableModel, type TableModelView } from '@/bridge';
 import { Check, DialogList, KitDialog, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
+import { cn } from 'cn';
 import { BASIS_WORDS, KIND_WORDS } from './tableGrid';
 import { besideName, folderOf, fullName, lastOf, ruleFor } from './tableFields';
 
@@ -100,12 +101,15 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
         <td className="px-2 py-0.5 whitespace-nowrap" title={f.name}>
           {label}
         </td>
-        <td className="px-2 py-0.5 text-muted-foreground">{KIND_WORDS[f.kind]}</td>
+        <td className="px-2 py-0.5 whitespace-nowrap text-muted-foreground" title={KIND_WORDS[f.kind]}>
+          {f.kind}
+        </td>
         <td className="px-2 py-0.5">
           {f.text ? (
             <span className="text-muted-foreground">words</span>
           ) : (
             <Select
+              className="h-6 w-44"
               aria-label={`${f.name}: how it splits and adds`}
               value={rule?.by ?? ''}
               onChange={(e) => change(f.name, { rule: ruleFor(e.target.value as By, rule, f.name, weights) })}
@@ -119,10 +123,32 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
             </Select>
           )}
         </td>
+        <td className="px-2 py-0.5">
+          {f.text || f.kind === 'calculated' ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <Select
+              aria-label={`${f.name}: its basis`}
+              className={cn('h-6 w-32', !n.basis && f.needs_basis && 'border-warning text-warning')}
+              value={n.basis ?? ''}
+              onChange={(e) => change(f.name, { basis: (e.target.value || null) as Basis | null })}
+            >
+              <option value="">{f.needs_basis ? '— set' : '—'}</option>
+              {BASES.map((b) => (
+                <option key={b} value={b}>
+                  {BASIS_WORDS[b]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </td>
+        <td className="px-2 py-0.5">
+          <TextInput size="sm" className="w-16" label={`${f.name}: its unit`} value={n.unit} onChange={(u) => change(f.name, { unit: u })} />
+        </td>
         <td className="px-2 py-0.5 whitespace-nowrap">
           {weight && (
             <span className="flex items-center gap-1">
-              <Select aria-label={`${f.name}: weighted by`} value={fullName(f.name, weight.field)} onChange={(e) => change(f.name, { rule: { ...weight, field: besideName(f.name, e.target.value) } })}>
+              <Select className="h-6 w-48" aria-label={`${f.name}: weighted by`} value={fullName(f.name, weight.field)} onChange={(e) => change(f.name, { rule: { ...weight, field: besideName(f.name, e.target.value) } })}>
                 {[...new Set([...weights, fullName(f.name, weight.field)])].map((w) => (
                   <option key={w} value={w}>
                     {w}
@@ -131,6 +157,7 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
               </Select>
               ×
               <Select
+                className="h-6 w-48"
                 aria-label={`${f.name}: the weight's factor`}
                 value={weight.times ? fullName(f.name, weight.times) : ''}
                 onChange={(e) => change(f.name, { rule: { ...weight, times: e.target.value ? besideName(f.name, e.target.value) : undefined } })}
@@ -147,7 +174,7 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
           {rule?.by === 'same' && (
             <span className="flex items-center gap-1 text-muted-foreground">
               total shows
-              <Select aria-label={`${f.name}: what its total shows`} value={rule.total ?? 'nothing'} onChange={(e) => change(f.name, { rule: { by: 'same', total: e.target.value as (typeof TOTALS)[number] } })}>
+              <Select className="h-6 w-32" aria-label={`${f.name}: what its total shows`} value={rule.total ?? 'nothing'} onChange={(e) => change(f.name, { rule: { by: 'same', total: e.target.value as (typeof TOTALS)[number] } })}>
                 {TOTALS.map((t) => (
                   <option key={t} value={t}>
                     {TOTAL_WORDS[t]}
@@ -162,28 +189,6 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
             </span>
           )}
           {rule?.by === 'from_inputs' && <span className="text-muted-foreground">its formula on the group</span>}
-        </td>
-        <td className="px-2 py-0.5">
-          {f.text || f.kind === 'calculated' ? (
-            <span className="text-muted-foreground">—</span>
-          ) : (
-            <Select
-              aria-label={`${f.name}: its basis`}
-              className={!n.basis && f.needs_basis ? 'border-warning text-warning' : undefined}
-              value={n.basis ?? ''}
-              onChange={(e) => change(f.name, { basis: (e.target.value || null) as Basis | null })}
-            >
-              <option value="">{f.needs_basis ? '— set' : '—'}</option>
-              {BASES.map((b) => (
-                <option key={b} value={b}>
-                  {BASIS_WORDS[b]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </td>
-        <td className="px-2 py-0.5">
-          <TextInput size="sm" className="w-16" label={`${f.name}: its unit`} value={n.unit} onChange={(u) => change(f.name, { unit: u })} />
         </td>
       </tr>
     );
@@ -229,10 +234,10 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
         />
       )}
       <DialogList className="max-h-[56vh]">
-        <table className="w-full border-separate border-spacing-0" data-slot="fields-list">
+        <table className="border-separate border-spacing-0" data-slot="fields-list">
           <thead className="sticky top-0 bg-card text-left text-muted-foreground">
             <tr>
-              {['Field', 'Kind', 'Splits and adds', 'Weighted by / total', 'Basis', 'Unit'].map((h) => (
+              {['Field', 'Kind', 'Splits and adds', 'Basis', 'Unit', 'Weighted by / total'].map((h) => (
                 <th key={h} className="border-b px-2 py-1 font-medium">
                   {h}
                 </th>

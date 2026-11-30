@@ -185,8 +185,15 @@ The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Ti
   - The bench check `--fields <project.zdp>` (`app/src/bench/fieldsCheck.ts`) drives both dialogs on the workflow demo
     made by main's build: the conversion lines, the header tags, a basis set and its tag gone, a weight on a field's own
     volume refused and said, a fraction set added, the blocks dragged into another order, each undone, with pictures.
-    Not yet run: on 30 November the app, started unattended, never drew a frame (its window not on show), so the check
-    never began. Run it at the desk before merging.
+    Run at the desk on 30 November: all 17 steps pass. Opening says a line for each of the two tables; the Base grid's
+    headers carry 85 basis tags, 8 source and 18 basis?; Fields opens with the 18 first; air dried set on
+    Imported\Coal\tonnes takes, its tag goes (18 to 17) and undo takes it off; Imported\Waste\volume weighted by itself
+    is refused, named, nothing written; Wash added with 7 fractions F1.30 to S2.00; the last of 15 blocks dragged first
+    is kept and undone. Getting there found three things in the check, not the app: `--pictures` sent any check not on
+    its list to the scenery pictures (`--fields` added to it), a new worktree has no `bench/out` for the results, and
+    hidden panels of the other tables answered the check's first button (its looks and clicks now stay in the Base
+    table's panel, which says its table, `data-table`). The Fields list puts basis and unit before the weight, so they
+    stay in view.
 - Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
   synthetic demo and on the golden pit (counts only), and time the rewritten steps on the large mine (140k blocks)
   against today's run, before the old built-in steps go.
