@@ -82,7 +82,10 @@ fn own_changes(project: &Project, table: &Object, refs: &RecipeRefs, owner: Obje
             other => other.clone(),
         };
         let name = unique_name(project, o.kind(), &format!("{} ({label})", o.name), &mut chosen);
-        creates.push(Change::CreateAs { id: to, name, layer: layer_name(project, o), attributes: owned(&o.attributes, owner), body });
+        // Where it came from, so the table's last run, which read the original, is judged against it (0112).
+        let mut attributes = owned(&o.attributes, owner);
+        attributes.insert(COPIED_FROM.into(), AttrValue::Text(from.to_string()));
+        creates.push(Change::CreateAs { id: to, name, layer: layer_name(project, o), attributes, body });
     }
     for id in kept_ids {
         let o = project.object(id).expect("a recipe object");

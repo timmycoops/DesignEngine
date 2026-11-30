@@ -14,7 +14,8 @@ pub const OWNER: &str = "owner";
 /// The library item a table's object was added from, and its revision: a note, not a link (decision 5).
 pub const LIBRARY_ITEM: &str = "library_item";
 pub const LIBRARY_REVISION: &str = "library_revision";
-/// The table a table was copied from (decision 8).
+/// The table a table was copied from (decision 8), or the dataflow or parameter table a table's own copy was made from
+/// (0112), so what the table's last run read can be found again in what it reads now.
 pub const COPIED_FROM: &str = "copied_from";
 /// Kept in the project's own library: an object no table owns, kept for adding from (decision 3, b).
 pub const IN_LIBRARY: &str = "library";
@@ -95,6 +96,34 @@ pub fn recipe_of(project: &Project, table: &Table) -> RecipeRefs {
     r
 }
 
+/// Points a table's setup at new ids where `map` names them.
+pub fn repoint_setup(s: &mut crate::TableSetup, map: &BTreeMap<ObjectId, ObjectId>) {
+    let at = |id: &mut ObjectId| {
+        if let Some(n) = map.get(id) {
+            *id = *n;
+        }
+    };
+    at(&mut s.dataflow);
+    s.add_ons.iter_mut().flatten().for_each(at);
+    s.tables.iter_mut().flatten().for_each(at);
+    for row in &mut s.row_dataflows {
+        at(&mut row.dataflow);
+        row.tables.iter_mut().flatten().for_each(at);
+    }
+}
+
+/// A table's own copies, each to what it was copied from: to read what the table's last run read in what it reads now.
+pub fn copied_from(project: &Project, table: ObjectId) -> BTreeMap<ObjectId, ObjectId> {
+    project
+        .objects()
+        .filter(|o| owner_of(&o.attributes) == Some(table) && matches!(o.body, crate::Body::Dataflow(_) | crate::Body::ParameterTable(_)))
+        .filter_map(|o| match o.attributes.get(COPIED_FROM) {
+            Some(AttrValue::Text(t)) => ObjectId::parse(t).map(|from| (o.id, from)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Points a table's setup and calculated columns at new ids where `map` names them.
 pub fn repoint_table(table: &mut Table, map: &BTreeMap<ObjectId, ObjectId>) {
     let at = |id: &mut ObjectId| {
@@ -103,13 +132,7 @@ pub fn repoint_table(table: &mut Table, map: &BTreeMap<ObjectId, ObjectId>) {
         }
     };
     if let Some(s) = &mut table.setup {
-        at(&mut s.dataflow);
-        s.add_ons.iter_mut().flatten().for_each(at);
-        s.tables.iter_mut().flatten().for_each(at);
-        for row in &mut s.row_dataflows {
-            at(&mut row.dataflow);
-            row.tables.iter_mut().flatten().for_each(at);
-        }
+        repoint_setup(s, map);
     }
     for c in &mut table.calculated {
         c.parameters.iter_mut().for_each(at);

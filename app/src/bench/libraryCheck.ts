@@ -7,7 +7,7 @@
 import type { DockviewApi } from 'dockview-react';
 import { openProject, type ProjectSummary, tableRecipe, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
-import { setLibraryFile } from '../workspace/libraryFile';
+import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
@@ -54,6 +54,20 @@ export async function checkLibrary(path: string, log: (line: string) => void, sh
     : null;
   const api = dock();
   if (!api) return { error: 'no dock' };
+  log(`library: opening ${path}`);
+  // A library file of its own beside the project, so a run never writes into one Tim uses; a second run adds revisions.
+  const library = path.replace(/\.zdp$/i, '') + ' check.zdlib';
+  const was = libraryFile();
+  setLibraryFile(library);
+  try {
+    return await driven(path, log, show, api, picture);
+  } finally {
+    // The machine's own library file put back: the setting is the app's, kept on the machine, not the check's.
+    setLibraryFile(was);
+  }
+}
+
+async function driven(path: string, log: (line: string) => void, show: Show, api: DockviewApi, picture: ((name: string) => Promise<void>) | null) {
   const results: Record<string, unknown> = {};
   const failures: string[] = [];
   const expect = (what: string, ok: boolean, detail?: unknown) => {
@@ -61,11 +75,6 @@ export async function checkLibrary(path: string, log: (line: string) => void, sh
     if (!ok) failures.push(what);
     log(`library: ${what}: ${ok ? 'yes' : 'NO'}${detail === undefined ? '' : ` (${JSON.stringify(detail)})`}`);
   };
-
-  log(`library: opening ${path}`);
-  // A library file of its own beside the project, so a run never writes into one Tim uses; a second run adds revisions.
-  const library = path.replace(/\.zdp$/i, '') + ' check.zdlib';
-  setLibraryFile(library);
   const summary = await openProject(path);
   await show(summary);
   await wait(800);
@@ -88,6 +97,9 @@ export async function checkLibrary(path: string, log: (line: string) => void, sh
   const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
   const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
   expect('a table opens on its grid', !!bar && bar.dataset.view === 'grid' && !!grid);
+  // Its recipe made its own as the project opened changes no number: nothing said to have changed since its run.
+  await wait(1500);
+  expect('a table whose recipe became its own as the project opened is up to date', !q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-slot="table-changed"]`), q('[data-slot="table-changed"]')?.textContent?.slice(0, 120));
   await picture?.('library-1-grid');
   viewButton('Parameters')?.click();
   const own = await until(() => {
@@ -143,9 +155,11 @@ export async function checkLibrary(path: string, log: (line: string) => void, sh
   const updateButton = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].find((o) => o.dataset.id === fromLibrary?.id)?.parentElement?.querySelector<HTMLElement>('[data-slot="own-object-update"]'), 15_000);
   updateButton?.click();
   const changes = await until(() => q('[data-slot="library-changes"]'), 10_000);
-  expect('Update from library shows what the library changed and what the table did', !!changes, changes?.textContent?.slice(0, 80));
+  // Nothing changed in the library since it was added: said so, with nothing to take.
+  const head = q('[data-slot="library-changes-head"]');
+  expect('Update from library says the table is up to date with the library, nothing to take', !!changes && head?.dataset.nothing === 'yes' && !q('[data-slot="library-update-make"]'), head?.textContent?.slice(0, 80));
   await picture?.('library-5-update');
-  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="library-changes"] button')].find((b) => b.textContent === 'Not now')?.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="library-changes"] button')].find((b) => b.textContent === 'Close' || b.textContent === 'Not now')?.click();
 
   // Copy Base, then compare the copy with it: the same.
   row('case', 'Reserves Base')?.click();

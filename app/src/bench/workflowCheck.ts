@@ -238,7 +238,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     const settings = saved.measures.kind === 'workflow' ? saved.measures.workflow.cases?.[0]?.settings : undefined;
     expect('the box saved as what the case changes', JSON.stringify(settings) === JSON.stringify({ 2: { rl: 60 } }), settings);
     const beforeCases = await projectSummary();
-    const casesRan = await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 cases')));
+    const casesRan = await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 options')));
     expect('Run all cases pressed', casesRan !== null, casesRan);
     const now = await projectSummary();
     const layerId = (name: string) => now.layers.find((l) => l.name === name)?.id;
@@ -262,7 +262,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     await press(labelled('Up', 3));
     await wait(600);
     expect('a pause as step 2', panelText('workflow').includes('Steps (3)'));
-    await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 cases')));
+    await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 options')));
     const pausedText = panelText('workflow');
     expect('Run all cases stops at the pause in Base, and says 60 is still to run', pausedText.includes('Paused at step 2') && pausedText.includes('Still to run: 60'), pausedText.slice(-300));
     const carryOn = buttons().find((b) => b.textContent?.trim() === 'Continue from step 3, then 60');

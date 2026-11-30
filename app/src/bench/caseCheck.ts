@@ -385,7 +385,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     return until(() => listRow('Check haulage'), 10_000);
   };
   const row = await opened2();
-  expect('Open another dataflow lists the case in run order', !!row && [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow).join(',') === 'Reserves,Check haulage', [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow));
+  expect('Open another dataflow lists the case in run order', !!row && [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow?.replace(/ \(Reserves Base\)$/, '')).join(',') === 'Reserves,Check haulage', [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow));
   expect('the new row dataflow is out of date: it has not run', row?.dataset.upToDate === 'no' && (row.textContent ?? '').includes("hasn't run"), row?.textContent);
   expect('its range and settings are said', (row?.textContent ?? '').includes('strip 1-3') && (row?.textContent ?? '').includes('Check haul distances'), row?.textContent);
   await picture?.('case-dataflows');
@@ -397,7 +397,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect("Run what's out of date runs the row dataflow alone", !!ranSaid && ranSaid.startsWith('Ran Check haulage on'), ranSaid);
   const upToDate = await until(() => {
     const r = listRow('Check haulage');
-    return r?.dataset.upToDate === 'yes' && listRow('Reserves')?.dataset.upToDate === 'yes' ? r : null;
+    // The reserves dataflow is Base's own copy since its recipe became its own (0111): "Reserves (Reserves Base)".
+    const reserves = document.querySelector<HTMLElement>('[data-slot="case-dataflow-row"][data-dataflow^="Reserves"]');
+    return r?.dataset.upToDate === 'yes' && reserves?.dataset.upToDate === 'yes' ? r : null;
   }, 15_000);
   expect('then both are up to date', !!upToDate);
   // The case's dataflows are a chain on the header (decision 3): a click on one opens it.
@@ -501,7 +503,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const items = [...document.querySelectorAll<HTMLElement>('[data-slot="setup-row-dataflows"] [data-item]')].map((e) => e.dataset.item);
     return items.length >= 2 ? items : null;
   }, 15_000);
-  expect("the case's Setup lists its dataflows after the reserves one, in run order", JSON.stringify(afterIt) === JSON.stringify(['Check haulage', 'Check added']), afterIt);
+  expect("the case's Setup lists its dataflows after the reserves one, in run order", afterIt?.length === 2 && !!afterIt[0]?.startsWith('Check haulage') && afterIt[1] === 'Check added', afterIt);
   await picture?.('case-way-in');
 
   // The Setup as its own view (Case setup and unit plan, decisions 1 to 4).

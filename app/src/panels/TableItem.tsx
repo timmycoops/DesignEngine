@@ -409,6 +409,8 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
     setSaid(reply.error || !reply.record ? refused(reply.error ?? 'not updated') : ok(reply.record.messages.join(' ') || 'updated'));
     setUpdating(null);
   };
+  // The library has nothing this table hasn't: its revision the one taken and none of its rows changed since.
+  const nothing = !!changes && changes.from === changes.to && changes.library.length === 0 && changes.both.length === 0;
   return (
     <div className="shrink-0 border-b border-border px-2 py-1" data-slot="own-objects" data-table={table}>
       <div className="flex flex-wrap items-center gap-1">
@@ -432,18 +434,20 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
       <SaidLine said={said} oneLine slot="own-objects-said" />
       {changes && (
         <div className="mt-1 rounded border border-border p-1.5" data-slot="library-changes">
-          <div>
-            {changes.item}: revision {changes.from} to {changes.to}
+          <div data-slot="library-changes-head" data-nothing={nothing ? 'yes' : 'no'}>
+            {nothing ? `${changes.item}: up to date with the library's revision ${changes.to}, nothing to take` : `${changes.item}: revision ${changes.from} to ${changes.to}`}
           </div>
           <Changed words="The library changed, taken" rows={changes.library} />
           <Changed words="This table changed, kept" rows={changes.local} />
           <Changed words="Both changed, kept as this table has them" rows={changes.both} tone="text-warning" />
           <div className="mt-1 flex gap-2">
-            <PanelButton row variant="default" onClick={() => void update()} data-slot="library-update-make">
-              Take the library's
-            </PanelButton>
+            {!nothing && (
+              <PanelButton row variant="default" onClick={() => void update()} data-slot="library-update-make">
+                Take the library's
+              </PanelButton>
+            )}
             <PanelButton row onClick={() => setUpdating(null)}>
-              Not now
+              {nothing ? 'Close' : 'Not now'}
             </PanelButton>
           </div>
         </div>

@@ -58,7 +58,38 @@ tables), and a library holds the standard ones to add to a table. The list had t
     preview, Update from library, Copy table and Compare), with `--pictures`. The `--case`, `--dataflow`, `--fields`,
     `--shell` and `--workflow` checks follow the new list.
 
+- Found by the bench at the desk (1 December) and fixed on the same branch:
+  - A table whose recipe became its own (as a project opened, or New table) said its dataflow and assumptions had
+    changed since its run, and the top row counted it out of date: its run had read the shared originals, and marking
+    them as the library's revised them. What a run read is now judged against what the table reads now
+    (`read_since`, behind both the grid's line and the case's state): an original it no longer names is passed over, a
+    revision made only by `table.own_recipe` changes no number, and its own copy is said once anything else edits it.
+    Each copy now carries `copied_from`, its original, so the case's setup check and the Recipe read the run's settings
+    on the copies (`onto_own_copies`): a setting typed in the Recipe is drafted on the table's own table and runs live.
+  - Open in the case and Show in the case opened the table on its grid: they now open its Recipe.
+  - Update from library offered "Take the library's" with nothing to take: it now says the table is up to date with
+    that revision.
+  - The top row's picker shared the label "Table" with the Reserves table's own picker: it is "Table to run".
+  - Tests: `recipe_library.rs` adds `a_table_owning_its_recipe_after_its_run_is_up_to_date` (kept as its own, copied
+    for it, the copy noting its original, an edit to the original said only where it's read) and, in the open test, both
+    tables up to date after conversion, Base's column reading its own dataflow and assumptions, and an edit to its own
+    copy said by name.
+
+- Bench at the desk, release build of this branch, a fresh workflow demo for each:
+
+  | Check | Result |
+  |---|---|
+  | `--library --pictures` | 16 of 16 |
+  | `--case` | 72 of 72 (main's build: 65 of 72) |
+  | `--dataflow` | 56 of 59; the three left fail on main's build too (a folder and the stage groups in Properties, the balance check's own test) |
+  | `--fields` | 17 of 17 |
+  | `--shell` | 72 of 72 |
+  | `--workflow` | 54 of 54 |
+
 ## Known limits
+
+- A table converted by a build before this fix (opened and saved since 1b) has copies without `copied_from`: the top
+  row says its setup changed, and a setting typed in its Recipe doesn't run live, until it runs again, once.
 
 - The library file is one a machine; a site library shared over a network drive is the same file pointed at from each
   machine, with no locking beyond the write beside then swap.

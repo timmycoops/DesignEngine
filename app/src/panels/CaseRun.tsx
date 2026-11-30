@@ -91,7 +91,7 @@ export function CaseRun() {
   return (
     <div className="ml-3 flex min-w-0 items-center gap-2 text-xs" data-slot="case-run" data-case={table.table}>
       <span className="text-muted-foreground">Table</span>
-      <Select value={table.table} aria-label="Table" data-slot="case-pick" className="h-6 w-40" onChange={(e) => setCase(e.target.value)}>
+      <Select value={table.table} aria-label="Table to run" data-slot="case-pick" className="h-6 w-40" onChange={(e) => setCase(e.target.value)}>
         {cases.heads.map((h) => (
           <option key={h.table} value={h.table}>
             {h.name}

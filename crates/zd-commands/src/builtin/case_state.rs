@@ -85,16 +85,18 @@ fn setup_before(log: &[LogEntry], table: ObjectId, before: usize, undone: &HashS
     })
 }
 
-/// What a run read that's changed or gone since, by name, the table itself aside.
-fn inputs_changed(project: &zd_core::Project, r: &RunRecord, table: ObjectId) -> Vec<String> {
-    let mut out = Vec::new();
-    for input in r.inputs.iter().filter(|i| i.id != table) {
-        match project.object(input.id) {
-            Some(o) if o.revision != input.revision => out.push(format!("{} changed", o.name)),
-            None => out.push("something it read is gone".to_string()),
-            _ => {}
-        }
-    }
+/// What a run read that's changed or gone since, by name, the table itself aside, judged against what the table reads
+/// now (`read_since`); `copies` for the reserves run, its own copies of what it read checked too.
+fn inputs_changed(project: &zd_core::Project, log: &[LogEntry], r: &RunRecord, table: ObjectId, copies: bool) -> Vec<String> {
+    use super::reserves_run::{ReadSince, read_since};
+    let Some(object) = project.object(table) else { return Vec::new() };
+    let mut out: Vec<String> = read_since(project, log, r, object, copies)
+        .into_iter()
+        .map(|read| match read {
+            ReadSince::Block(name) | ReadSince::Other(name) => format!("{name} changed"),
+            ReadSince::Gone => "something it read is gone".to_string(),
+        })
+        .collect();
     out.dedup();
     out
 }
@@ -126,6 +128,10 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
     // Where each dataflow's last run is in the log, for "ran after it".
     let mut positions: Vec<Option<usize>> = Vec::new();
 
+    // A table's own copies, each to its original: its runs before it owned them read the originals (0112).
+    let copies = zd_core::recipe::copied_from(project, table);
+    let was = |id: ObjectId| copies.get(&id).copied().unwrap_or(id);
+
     // The reserves dataflow: the run that last wrote the table.
     let record = super::reserves_run::table_run(log, object).filter(|r| !undone.contains(&r.run));
     let mut why = Vec::new();
@@ -155,15 +161,21 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
                         why.push(format!("{dropped} block{} no longer picked by the setup", plural(dropped)));
                     }
                 }
-                let same = p.dataflow == setup.dataflow
-                    && p.model == setup.model
-                    && p.stack == setup.stack
-                    && p.parameters == setup.parameters
-                    && p.add_ons == setup.add_ons
-                    && p.sources == setup.sources
-                    && p.tables == setup.tables
-                    && p.input == setup.input;
-                if !same {
+                let same = |setup: &TableSetup| {
+                    p.dataflow == setup.dataflow
+                        && p.model == setup.model
+                        && p.stack == setup.stack
+                        && p.parameters == setup.parameters
+                        && p.add_ons == setup.add_ons
+                        && p.sources == setup.sources
+                        && p.tables == setup.tables
+                        && p.input == setup.input
+                };
+                // A run before the table owned its recipe read the originals: the setup with its own copies put back to
+                // what they were copied from is the same setup (0112).
+                let mut before_copies = setup.clone();
+                zd_core::recipe::repoint_setup(&mut before_copies, &copies);
+                if !same(&setup) && !same(&before_copies) {
                     why.push("its setup changed since it ran".to_string());
                 }
             }
@@ -185,15 +197,15 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
     // Its row dataflows, each against its own last run and those above it.
     for listed in &setup.row_dataflows {
         let last = log.iter().enumerate().rev().find_map(|(i, e)| match e {
-            LogEntry::Run(r) if row_run_of(r, table, listed.dataflow) && !undone.contains(&r.run) => Some((i, r)),
+            LogEntry::Run(r) if (row_run_of(r, table, listed.dataflow) || row_run_of(r, table, was(listed.dataflow))) && !undone.contains(&r.run) => Some((i, r)),
             _ => None,
         });
         let mut why = Vec::new();
         match last {
             None => why.push("it hasn't run on this table".to_string()),
             Some((i, r)) => {
-                why.extend(inputs_changed(project, r, table));
-                if let Some(then) = setup_before(log, table, i, &undone).and_then(|s| s.row_dataflows.into_iter().find(|d| d.dataflow == listed.dataflow))
+                why.extend(inputs_changed(project, log, r, table, false));
+                if let Some(then) = setup_before(log, table, i, &undone).and_then(|s| s.row_dataflows.into_iter().find(|d| d.dataflow == listed.dataflow || d.dataflow == was(listed.dataflow)))
                     && (then.range != listed.range || then.tables != listed.tables)
                 {
                     why.push(if then.range != listed.range { "its range changed since it ran" } else { "its settings tables changed since it ran" }.to_string());

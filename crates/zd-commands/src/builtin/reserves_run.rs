@@ -1939,17 +1939,15 @@ fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], get: &dyn Fn
     let wrote = run_for_column(log, record.run, node).unwrap_or(record);
     let mut p: RunReservesParams = if std::ptr::eq(wrote, record) { p } else { serde_json::from_value(wrote.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))? };
     let record = wrote;
+    // A run before the table owned its recipe named the originals; its own copies are what it reads now (0112).
+    onto_own_copies(project, table, &mut p);
     let mut changed: Vec<String> = Vec::new();
     let mut gone = 0;
-    for input in &record.inputs {
-        // The table itself, revised by a run again into it, isn't a change to what it was made from.
-        if input.id == table {
-            continue;
-        }
-        match project.object(input.id) {
-            Some(o) if o.revision != input.revision => changed.push(o.name.clone()),
-            None => gone += 1,
-            _ => {}
+    // The table itself, revised by a run again into it, isn't a change to what it was made from.
+    for read in read_since(project, log, record, object, true) {
+        match read {
+            ReadSince::Block(name) | ReadSince::Other(name) => changed.push(name),
+            ReadSince::Gone => gone += 1,
         }
     }
     if gone > 0 {
@@ -3685,23 +3683,82 @@ pub fn changed_since(project: &zd_core::Project, log: &[crate::LogEntry], table:
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let record = table_run(log, object).ok_or_else(|| CommandError::Invalid(format!("{} wasn't made by a reserves run in this project's log", object.name)))?;
     let mut changed = ChangedSince::default();
-    for input in &record.inputs {
-        if input.id == table {
-            continue;
-        }
-        match project.object(input.id) {
-            Some(o) if o.revision != input.revision => {
-                if matches!(o.body, Body::Solid(_)) {
-                    changed.blocks += 1;
-                } else {
-                    changed.others.push(o.name.clone());
-                }
-            }
-            None => changed.gone += 1,
-            _ => {}
+    for read in read_since(project, log, record, object, true) {
+        match read {
+            ReadSince::Block(_) => changed.blocks += 1,
+            ReadSince::Other(name) => changed.others.push(name),
+            ReadSince::Gone => changed.gone += 1,
         }
     }
     Ok(changed)
+}
+
+/// One thing a table's run read that has changed or gone since: a block or anything else, by name, or one gone.
+pub(crate) enum ReadSince {
+    Block(String),
+    Other(String),
+    Gone,
+}
+
+/// A run's settings read against the table's own copies (0112): a run before the table owned its recipe named the
+/// originals; its own copies, the same until edited, are what the table reads now, and what its edits are drafted on.
+pub(crate) fn onto_own_copies(project: &zd_core::Project, table: ObjectId, p: &mut RunReservesParams) {
+    let forward: BTreeMap<ObjectId, ObjectId> = zd_core::recipe::copied_from(project, table).into_iter().map(|(copy, from)| (from, copy)).collect();
+    let at = |id: &mut ObjectId| {
+        if let Some(n) = forward.get(id) {
+            *id = *n;
+        }
+    };
+    at(&mut p.dataflow);
+    p.add_ons.iter_mut().flatten().for_each(at);
+    p.tables.iter_mut().flatten().for_each(at);
+}
+
+/// What a table's run read that has changed or gone since, judged against what the table reads now (0111 and 0112): a
+/// dataflow or parameter table it no longer names (its own copy took its place) is passed over, and a revision made only
+/// by `table.own_recipe` (an object kept as the table's own, its owner set and its dataflow pointed at the copies)
+/// changes no number. So a shared original marked as the library's as a project opened isn't said. With `copies`, for
+/// the reserves run, each recipe object the table names that the run didn't read (its own copy) is said once anything
+/// but the copying has revised it since the run.
+pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], record: &crate::RunRecord, table: &Object, copies: bool) -> Vec<ReadSince> {
+    let now: std::collections::BTreeSet<ObjectId> = match &table.body {
+        Body::Table(t) => zd_core::recipe::recipe_of(project, t).all().collect(),
+        _ => Default::default(),
+    };
+    let made_by = |o: &Object| {
+        log.iter().rev().find_map(|e| match e {
+            crate::LogEntry::Run(r) if r.run == o.provenance => Some(r.command.as_str()),
+            _ => None,
+        })
+    };
+    let owning = |o: &Object| made_by(o) == Some(super::OwnRecipe::NAME);
+    let recipe = |o: &Object| matches!(o.body, Body::Dataflow(_) | Body::ParameterTable(_));
+    let mut out = Vec::new();
+    for input in record.inputs.iter().filter(|i| i.id != table.id) {
+        match project.object(input.id) {
+            Some(o) if recipe(o) && !now.contains(&o.id) => {}
+            Some(o) if o.revision == input.revision => {}
+            Some(o) if matches!(o.body, Body::Solid(_)) => out.push(ReadSince::Block(o.name.clone())),
+            Some(o) if o.revision == input.revision + 1 && owning(o) => {}
+            Some(o) => out.push(ReadSince::Other(o.name.clone())),
+            None => out.push(ReadSince::Gone),
+        }
+    }
+    if copies {
+        let read: std::collections::BTreeSet<ObjectId> = record.inputs.iter().map(|i| i.id).collect();
+        let after = log.iter().position(|e| matches!(e, crate::LogEntry::Run(r) if r.run == record.run)).unwrap_or(log.len());
+        let since = |o: &Object| log[after..].iter().any(|e| matches!(e, crate::LogEntry::Run(r) if r.run == o.provenance));
+        let copy_of_read = |o: &Object| match o.attributes.get(zd_core::recipe::COPIED_FROM) {
+            Some(zd_core::AttrValue::Text(t)) => ObjectId::parse(t).is_some_and(|from| read.contains(&from)),
+            _ => false,
+        };
+        for o in now.iter().filter(|id| !read.contains(id)).filter_map(|id| project.object(*id)) {
+            if copy_of_read(o) && !owning(o) && since(o) {
+                out.push(ReadSince::Other(o.name.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// The settings to run a reserves table's blocks under `only` again into it (decision 0085): its own run's, read from the
