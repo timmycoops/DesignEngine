@@ -72,7 +72,7 @@ export function CaseRun() {
   if (!table)
     return (
       <span className="ml-3 text-xs text-muted-foreground" data-slot="case-run" data-case="">
-        No case yet: Cases, then + New case.
+        No table yet: a table's Recipe, then + New table.
       </span>
     );
   const run = async (what: 'stale' | 'all' | DataflowState) => {
@@ -90,8 +90,8 @@ export function CaseRun() {
   const stale = toRun(state?.dataflows ?? [], false);
   return (
     <div className="ml-3 flex min-w-0 items-center gap-2 text-xs" data-slot="case-run" data-case={table.table}>
-      <span className="text-muted-foreground">Case</span>
-      <Select value={table.table} aria-label="Case" data-slot="case-pick" className="h-6 w-40" onChange={(e) => setCase(e.target.value)}>
+      <span className="text-muted-foreground">Table</span>
+      <Select value={table.table} aria-label="Table to run" data-slot="case-pick" className="h-6 w-40" onChange={(e) => setCase(e.target.value)}>
         {cases.heads.map((h) => (
           <option key={h.table} value={h.table}>
             {h.name}

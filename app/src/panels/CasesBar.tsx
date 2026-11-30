@@ -1,6 +1,6 @@
-import { Copy, Plus, Table2, Workflow } from 'lucide-react';
+import { Plus, Table2, Workflow } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type CaseHeadline, caseHeadlines, type Dataflow, dataflowStarter, objectDetails, objectsAttributes, type ParameterTable, reservesRerunParams, tableSetupView } from '@/bridge';
+import { type CaseHeadline, caseHeadlines, type Dataflow, dataflowStarter, objectDetails, objectsAttributes, reservesRerunParams, tableSetupView } from '@/bridge';
 import { CellInput, Check, Choice, FilterInput, MENU_SURFACE, ok, refused, type Said, SaidLine, Select } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
@@ -19,7 +19,7 @@ import { againstBase, blocksFitting, coalOf, EMPTY_ROW_DATAFLOW, freeName, HEADL
  * Add a dataflow puts an empty row dataflow, or a copy of one, after the case's.
  */
 
-type Form = 'new' | 'copy' | 'add' | 'every' | null;
+type Form = 'new' | 'add' | 'every' | null;
 type Reply = { record?: { outputs: { id: string; change: string }[] }; error?: string };
 
 /** The cases' headline figures, read again whenever anything moves, and the form open under the header. */
@@ -116,7 +116,7 @@ export function CasePills({ cases, tables, open, more, onOpen, pills = true }: {
   );
 }
 
-/** + on the header: New case, Copy case, Add a dataflow, Every case's figures (decision 2). */
+/** + on the header: New table, Add a dataflow, Every table's figures (decision 2; Copy table is on the table's bar, 0112). */
 function MoreMenu({ form, busy, open, onPick }: { form: Form; busy: boolean; open: string | null; onPick: (f: Exclude<Form, null>) => void }) {
   const [shown, setShown] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
@@ -139,15 +139,14 @@ function MoreMenu({ form, busy, open, onPick }: { form: Form; busy: boolean; ope
   );
   return (
     <span className="relative" ref={box} onKeyDown={(e) => e.key === 'Escape' && shown && (e.stopPropagation(), setShown(false))}>
-      <Button size="sm" variant="outline" className="h-6 w-6 p-0" onClick={() => setShown((s) => !s)} title="New case, Copy case, Add a dataflow, every case's figures" aria-label="New case, Copy case, Add a dataflow" data-slot="case-more">
+      <Button size="sm" variant="outline" className="h-6 w-6 p-0" onClick={() => setShown((s) => !s)} title="New table, Add a dataflow, every table's figures" aria-label="New table, Add a dataflow" data-slot="case-more">
         <Plus className="size-3.5" />
       </Button>
       {shown && (
         <div className={cn(MENU_SURFACE, 'absolute top-7 left-0 z-30 w-52')} data-slot="case-more-menu">
-          {item('new', 'case-new', <Plus className="size-3" />, 'New case', false)}
-          {item('copy', 'case-copy', <Copy className="size-3" />, 'Copy case', true)}
+          {item('new', 'case-new', <Plus className="size-3" />, 'New table', false)}
           {item('add', 'case-add-dataflow', <Workflow className="size-3" />, 'Add a dataflow', true)}
-          {item('every', 'case-every', <Table2 className="size-3" />, "Every case's figures", false)}
+          {item('every', 'case-every', <Table2 className="size-3" />, "Every table's figures", false)}
         </div>
       )}
     </span>
@@ -188,7 +187,7 @@ export function CaseForms({ cases, open, onOpen, onOpenDataflow }: { cases: Case
         <table className="border-collapse tabular-nums" data-slot="cases-table">
           <thead>
             <tr className="text-muted-foreground">
-              <th className="pr-3 text-left font-normal">Case, against {base?.name ?? 'Base'}</th>
+              <th className="pr-3 text-left font-normal">Table, against {base?.name ?? 'Base'}</th>
               {HEADLINES.map((h) => (
                 <th key={h.key} className="px-2 text-right font-normal">
                   {h.label} ({h.unit})
@@ -220,56 +219,6 @@ export function CaseForms({ cases, open, onOpen, onOpenDataflow }: { cases: Case
         </table>
       )}
       {form === 'new' && <NewCase busy={busy} names={names} onMake={(run) => void go(() => run(made))} onOpen={onOpen} />}
-      {form === 'copy' && (
-        <CopyCase
-          busy={busy}
-          from={heads.find((h) => h.table === open) ?? null}
-          names={names}
-          onMake={(name, copyTables) =>
-            void go(async () => {
-              if (!open) throw new Error('Open a case to copy first');
-              const setup = await tableSetupView(open);
-              let tables = setup.setup.tables;
-              if (copyTables) {
-                tables = [];
-                for (const t of setup.tables) {
-                  const d = await objectDetails(t.id);
-                  if (d.measures.kind !== 'parameter_table') throw new Error(`${t.name} isn't a parameter table`);
-                  tables.push(made(await runRecord('parameters.save', { name: freeName(`${t.name} (${name})`, names), content: d.measures.parameters as ParameterTable }), 'table'));
-                }
-              }
-              const ownLayer = (summary?.layers ?? []).find((l) => l.id === setup.setup.own_layer);
-              if (ownLayer) {
-                // A case with its own solids (decision 0110): the copy takes its own copy of them, so editing one case's
-                // solids never moves the other; the copies share their meshes, so they cost nothing until they change.
-                const s = setup.setup;
-                const taken = await runRecord('table.take_in', { name, layers: [ownLayer.name], how: 'copy', dataflow: s.dataflow, ...(s.model ? { model: s.model } : { stack: s.stack ?? [] }), layer: 'reserves' });
-                if (taken.error || !taken.record) throw new Error(taken.error ?? 'nothing taken in');
-                const createdIds = taken.record.outputs.filter((o) => o.change === 'created').map((o) => o.id);
-                const id = createdIds[createdIds.length - 1];
-                if (!id) throw new Error('no table made');
-                const now = await tableSetupView(id);
-                const kept = { add_ons: s.add_ons, tables: tables ?? s.tables, parameters: s.parameters, sources: s.sources, row_dataflows: s.row_dataflows };
-                const saved = await runRecord('table.setup', { table: id, setup: { ...now.setup, ...Object.fromEntries(Object.entries(kept).filter(([, v]) => v !== undefined)) } });
-                if (saved.error) throw new Error(saved.error);
-                ranInto(await runRecord('reserves.run', await reservesRerunParams(id, [])));
-                onOpen(id);
-                return `${name} made from ${setup.table.name}, its solids copied onto ${ownLayerName(name)}${copyTables ? ', its settings tables copied' : ', sharing its settings tables'}.`;
-              }
-              const p = await reservesRerunParams(open, []);
-              const id = made(await runRecord('reserves.run', { ...p, table: null, previous: null, only: [], name, ...(tables ? { tables } : {}) }), 'table');
-              // Its dataflows after the reserves one, as the case copied has them, out of date until run.
-              if ((setup.setup.row_dataflows ?? []).length > 0) {
-                const now = await tableSetupView(id);
-                const reply = await runRecord('table.setup', { table: id, setup: { ...now.setup, row_dataflows: setup.setup.row_dataflows } });
-                if (reply.error) throw new Error(reply.error);
-              }
-              onOpen(id);
-              return `${name} made from ${setup.table.name}${copyTables ? ', its settings tables copied' : ', sharing its settings tables'}.`;
-            })
-          }
-        />
-      )}
       {form === 'add' && (
         <AddDataflow
           busy={busy}
@@ -282,14 +231,14 @@ export function CaseForms({ cases, open, onOpen, onOpenDataflow }: { cases: Case
                 if (d.measures.kind !== 'dataflow') throw new Error('that is not a dataflow');
                 content = d.measures.dataflow as Dataflow;
               }
-              if (!open) throw new Error('Open a case to add a dataflow to first');
+              if (!open) throw new Error('Open a table to add a dataflow to first');
               const id = made(await runRecord('dataflow.save', { name, content }), 'dataflow');
               const now = await tableSetupView(open);
               const reply = await runRecord('table.setup', { table: open, setup: { ...now.setup, row_dataflows: [...(now.setup.row_dataflows ?? []), { dataflow: id, ...(Object.keys(range).length ? { range } : {}) }] } });
               if (reply.error) throw new Error(reply.error);
               onOpenDataflow(id);
               if (!from) openTool('params', `show:${id}`);
-              return from ? `${name} added after the case's dataflows, out of date until it runs.` : `${name} added with one step to write over: its fields and steps are in the Parameters tab.`;
+              return from ? `${name} added after the table's dataflows, out of date until it runs.` : `${name} added with one step to write over: its fields and steps are in the table's Parameters.`;
             })
           }
         />
@@ -319,7 +268,7 @@ function NewCase({ busy, names, onMake, onOpen }: { busy: boolean; names: string
     };
   }, [objects.length]);
   // A name no object has, nor a case's own layer already (decision 0110).
-  const [name, setName] = useState(() => freeName('Reserves New case', [...names, ...layerNames.filter((l) => l.endsWith(' solids')).map((l) => l.slice(0, -' solids'.length))]));
+  const [name, setName] = useState(() => freeName('Reserves New table', [...names, ...layerNames.filter((l) => l.endsWith(' solids')).map((l) => l.slice(0, -' solids'.length))]));
   const [layer, setLayer] = useState(layers[layers.length - 1]?.id ?? '');
   const [when, setWhen] = useState<When>({});
   const [how, setHow] = useState<'copy' | 'move'>('copy');
@@ -344,7 +293,7 @@ function NewCase({ busy, names, onMake, onOpen }: { busy: boolean; names: string
     onMake(async () => {
       if (picked.length === 0) throw new Error('No blocks on that layer fit the filter');
       if (!model) throw new Error('Pick the seam model the blocks were cut from');
-      if (layerTaken) throw new Error(`The layer ${own} is taken: give the case another name`);
+      if (layerTaken) throw new Error(`The layer ${own} is taken: give the table another name`);
       let dataflow = flow;
       if (starter) dataflow = (await dataflowStarter(model, freeName('Reserves', names))).dataflow;
       // Taken in (decision 0110): copied or moved onto the case's own layer, the only solids it reads from now on.
@@ -362,13 +311,16 @@ function NewCase({ busy, names, onMake, onOpen }: { busy: boolean; names: string
         if (reply.error) throw new Error(`taken in, but Interrogate refused: ${reply.error}`);
       }
       ranInto(await runRecord('reserves.run', await reservesRerunParams(id, [])));
+      // Its recipe its own at once (Recipe and library plan, decision 2): a starter made for it kept, one shared copied.
+      const owned = await runRecord('table.own_recipe', { table: id });
+      if (owned.error) throw new Error(`made and run, but its recipe isn't its own yet: ${owned.error}`);
       onOpen(id);
       const interrogated = interrogate && coal.length > 0 ? `, ${coal.length} coal blocks interrogated` : '';
       return `${name} made on ${picked.length} blocks, ${how === 'copy' ? 'copied' : 'moved'} onto ${own}${interrogated}${starter ? ', with the starter dataflow and its settings table' : ''}.`;
     });
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded border border-border p-1.5" data-slot="new-case-form">
-      <CellInput className="w-48 border-input" value={name} label="The new case's name" onChange={setName} />
+      <CellInput className="w-48 border-input" value={name} label="The new table's name" onChange={setName} />
       <span className="text-muted-foreground">takes in</span>
       <Select className="h-6 w-40" aria-label="The layer of blocks it runs on" value={layer} onChange={(e) => setLayer(e.target.value)}>
         {layers.map((l) => (
@@ -381,8 +333,8 @@ function NewCase({ busy, names, onMake, onOpen }: { busy: boolean; names: string
       <span className="text-muted-foreground" data-slot="new-case-blocks">
         {picked.length} blocks
       </span>
-      <span data-slot="new-case-how" title={`Onto ${own}, the only solids the case reads: cutting the design again doesn't change it. A copy leaves the design as it was; a move takes the blocks off ${fromLayer}`}>
-        <Choice value={how} options={['copy', 'move'] as const} labels={{ copy: 'Copy in', move: 'Move in' }} onChange={setHow} label="Copy the blocks onto the case's own layer, or move them there" />
+      <span data-slot="new-case-how" title={`Onto ${own}, the only solids the table reads: cutting the design again doesn't change it. A copy leaves the design as it was; a move takes the blocks off ${fromLayer}`}>
+        <Choice value={how} options={['copy', 'move'] as const} labels={{ copy: 'Copy in', move: 'Move in' }} onChange={setHow} label="Copy the blocks onto the table's own layer, or move them there" />
       </span>
       <Select className="h-6 w-36" aria-label="The seam model" value={model} onChange={(e) => setModel(e.target.value)}>
         {models.map((m) => (
@@ -403,27 +355,8 @@ function NewCase({ busy, names, onMake, onOpen }: { busy: boolean; names: string
           </option>
         ))}
       </Select>
-      <Button size="sm" className="h-6 px-2" disabled={busy || picked.length === 0 || !name.trim() || layerTaken} onClick={make} data-slot="new-case-make" title={layerTaken ? `The layer ${own} is taken: give the case another name` : undefined}>
-        {busy ? 'Making…' : 'Make the case'}
-      </Button>
-    </div>
-  );
-}
-
-/** Copy case: a name, and whether its settings tables are copied (else shared). */
-function CopyCase({ busy, from, names, onMake }: { busy: boolean; from: CaseHeadline | null; names: string[]; onMake: (name: string, copyTables: boolean) => void }) {
-  const [name, setName] = useState(() => freeName(`${from?.name ?? 'Reserves'} copy`, names));
-  const [copyTables, setCopyTables] = useState(false);
-  return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded border border-border p-1.5" data-slot="copy-case-form">
-      <span className="text-muted-foreground">{from?.name ?? 'The case'} as</span>
-      <CellInput className="w-48 border-input" value={name} label="The copy's name" onChange={setName} />
-      <label className="flex items-center gap-1">
-        <Check checked={copyTables} onChange={(v) => setCopyTables(v)} label="Copy its settings tables" />
-        Copy its settings tables (else the copy shares them)
-      </label>
-      <Button size="sm" className="h-6 px-2" disabled={busy || !name.trim() || !from} onClick={() => onMake(name.trim(), copyTables)} data-slot="copy-case-make">
-        {busy ? 'Copying…' : 'Copy the case'}
+      <Button size="sm" className="h-6 px-2" disabled={busy || picked.length === 0 || !name.trim() || layerTaken} onClick={make} data-slot="new-case-make" title={layerTaken ? `The layer ${own} is taken: give the table another name` : undefined}>
+        {busy ? 'Making…' : 'Make the table'}
       </Button>
     </div>
   );

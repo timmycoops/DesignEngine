@@ -4,13 +4,14 @@ import { ObjectMenu, PanelHead } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
-import { itemNow, type ListRow, listOf, OBJECTS, onItem, openItem, popBack, popOut, poppedNow, SECTIONS, type Section } from '@/workspace/tablesSide';
+import { isLibraryItem, itemNow, LIBRARY_PREFIX, type ListRow, listOf, OBJECTS, onItem, openItem, paramNow, popBack, popOut, poppedNow, SECTIONS, type Section, showParam, tableViewNow } from '@/workspace/tablesSide';
 import { PortalRoot } from '@/design-system/portalRoot';
 import { BlockTable } from './BlockTablePanel';
 import { useCases } from './CasesBar';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
+import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -28,16 +29,20 @@ const foldedAtStart = () => {
 };
 
 /**
- * The Tables side (decision 0108, workstream 4), one panel filling the window: a list down the left in the order the work
- * flows (1 Inputs, 2 Cases, 3 Dataflows, 4 Parameters, 5 Results, 6 Schedule), and the item picked in the middle. The case
- * is run from the top row. The case and the parameters stay in the page once opened, as they hold where you were and any
- * edit not yet saved.
+ * The Tables side (decision 0108, workstream 4; decision 0112), one panel filling the window: a list down the left in the
+ * order the work flows (1 Inputs, 2 Tables, 3 Library, 4 Schedule), and the item picked in the middle. A table opens on
+ * its grid, with its recipe a step at a time and its own parameters a switch away; the library holds what tables are
+ * made from. The table is run from the top row. The recipe and the parameters stay in the page once opened, as they hold
+ * where you were and any edit not yet saved.
  */
 export function TablesSidePanel() {
   const { summary } = useWorkspace();
   const cases = useCases();
   const open = useSyncExternalStore(onItem, itemNow);
-  const rows = useMemo(() => listOf(summary?.objects ?? [], cases.heads), [summary, cases.heads]);
+  const library = useLibraryItems();
+  const rows = useMemo(() => listOf(summary?.objects ?? [], cases.heads, library.items.map((i) => ({ name: i.name, kind: i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind, revision: i.revision }))), [summary, cases.heads, library.items]);
+  const view = useSyncExternalStore(onItem, tableViewNow);
+  const param = useSyncExternalStore(onItem, paramNow);
   // An item with nothing picked yet shows its section's first: Base for a case or a result.
   const firstOf = (section: Section) => {
     const base = section === 'case' || section === 'results' ? cases.base?.table : undefined;
@@ -47,13 +52,19 @@ export function TablesSidePanel() {
   const id = open.id && known(open.section, open.id) ? open.id : firstOf(open.section);
   const section = open.section;
 
-  // The case and the parameters are kept in the page once seen (their place in a step, their edits), the rest made as asked.
+  // The table open, if one is; its own parameter tables and dataflows, the one shown in its Parameters.
+  const table = section === 'case' && id ? (summary?.objects ?? []).find((o) => o.id === id) : undefined;
+  const own = useOwnObjects(table?.id ?? null);
+  const ownShown = own.find((o) => o.id === param)?.id ?? own[0]?.id ?? null;
+  const editorOn = (section === 'dataflows' && !isLibraryItem(id)) || (section === 'case' && view === 'parameters');
+  const editorShows = section === 'dataflows' ? id : section === 'case' && view === 'parameters' ? ownShown : null;
+  // The recipe and the parameters are kept in the page once seen (their place in a step, their edits), the rest made as asked.
   const [seen, setSeen] = useState<Set<'case' | 'params'>>(new Set());
-  const keeps = section === 'case' ? 'case' : section === 'params' || section === 'dataflows' ? 'params' : null;
+  const keeps = section === 'case' && view === 'recipe' ? 'case' : editorOn ? 'params' : null;
   useEffect(() => {
     if (keeps && !seen.has(keeps)) setSeen(new Set([...seen, keeps]));
   }, [keeps]);
-  const caseShown = section === 'case' || section === 'results' ? id : null;
+  const caseShown = section === 'case' ? id : null;
   // The list folds to its six numbers, for the room a case's three columns want on a narrow window.
   const [foldedByHand, setFolded] = useState(foldedAtStart);
   // Narrower than this, as in a small window of its own, the list folds by itself: the item wants the room.
@@ -147,33 +158,41 @@ export function TablesSidePanel() {
                     row={r}
                     lit={section === r.section && id === r.id}
                     head={r.section === 'case' && r.id ? heads.get(r.id) : undefined}
-                    object={(r.section === 'dataflows' || r.section === 'params') && r.id ? byId.get(r.id) : undefined}
+                    object={r.section === 'dataflows' && r.id ? byId.get(r.id) : undefined}
                   />
                 ))}
-              {s.id === 'case' && cases.heads.length === 0 && <div className="px-3 text-muted-foreground">none yet: + in a case's header, or New case</div>}
+              {s.id === 'case' && cases.heads.length === 0 && <div className="px-3 text-muted-foreground">none yet: + in a table's Recipe, then New table</div>}
               {s.id === 'dataflows' && (
-                <button type="button" className={cn('block w-full truncate py-0.5 pl-3 text-left text-muted-foreground hover:bg-accent hover:text-foreground', section === 'dataflows' && id === NEW_SCRIPT && 'bg-selection text-primary')} onClick={() => openItem('dataflows', NEW_SCRIPT)} data-slot="new-script">
-                  + New script
-                </button>
+                <>
+                  <button type="button" className={cn('block w-full truncate py-0.5 pl-3 text-left text-muted-foreground hover:bg-accent hover:text-foreground', section === 'dataflows' && id === NEW_SCRIPT && 'bg-selection text-primary')} onClick={() => openItem('dataflows', NEW_SCRIPT)} data-slot="new-script">
+                    + New script
+                  </button>
+                  <LibraryFileLine />
+                  {library.error && <div className="px-3 text-[11px] text-destructive">{library.error}</div>}
+                </>
               )}
             </div>
           ))}
         </nav>
         <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
           {section === 'inputs' && (id === OBJECTS || !id ? <BlockTable /> : <ReservesTable key={id} tableId={id} picker={null} onDeleted={() => openItem('inputs', OBJECTS)} />)}
-          {section === 'results' && id && <ReservesTable key={id} tableId={id} picker={null} onDeleted={() => openItem('results', null)} />}
-          {section === 'results' && !id && <Empty words="No results yet: a case's run makes its reserves table." />}
+          {section === 'case' && table && <TableBar table={table} view={view} />}
+          {section === 'case' && !table && cases.heads.length === 0 && <Empty words="No table yet. A table is made from a block layer with New table (Recipe's +, on a table already there) or the workflow on Design, or from Python." />}
+          {section === 'case' && table && view === 'grid' && <ReservesTable key={table.id} tableId={table.id} picker={null} onDeleted={() => openItem('case', null)} />}
+          {section === 'case' && table && view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={showParam} />}
+          {section === 'dataflows' && isLibraryItem(id) && id && <LibraryItemView key={id} name={id.slice(LIBRARY_PREFIX.length)} />}
           {section === 'schedule' && <Schedule />}
           {seen.has('case') && (
-            <div className={cn('min-h-0 flex-1', section !== 'case' && 'hidden')}>
-              {cases.heads.length > 0 ? <ReservesCasePanel caseTable={section === 'case' ? id : caseShown} /> : <Empty words="No case yet. A case is a reserves table: make one from a block layer with New case (the + in a case's header) or from Python." />}
+            <div className={cn('min-h-0 flex-1', !(section === 'case' && view === 'recipe') && 'hidden')}>
+              {cases.heads.length > 0 && <ReservesCasePanel caseTable={caseShown} />}
             </div>
           )}
           {seen.has('params') && (
-            <div className={cn('min-h-0 flex-1', section !== 'params' && section !== 'dataflows' && 'hidden')}>
-              <Parameters shown={section === 'params' || section === 'dataflows' ? id : null} list={false} />
+            <div className={cn('min-h-0 flex-1', !editorOn && 'hidden')}>
+              <Parameters shown={editorOn ? editorShows : null} list={false} />
             </div>
           )}
+          {section === 'case' && table && view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: open the project again, or Add from library." />}
         </main>
       </div>
     </PortalRoot.Provider>

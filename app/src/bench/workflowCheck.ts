@@ -188,10 +188,10 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     // with its case; one undo takes both back.
     await press(labelled('Take this step out', 3));
     expect('the pause taken out', panelText('workflow').includes('Steps (2)'));
-    typeInto('New case name', '60');
+    typeInto('New design option name', '60');
     await wait(200);
     await press(button('Add'));
-    const caseList = document.querySelector<HTMLSelectElement>('select[aria-label="Case"]');
+    const caseList = document.querySelector<HTMLSelectElement>('select[aria-label="Design option"]');
     expect('the new case is picked', caseList?.value === '60', caseList?.value);
     // The kit's select (decision 0089): its choices open in the app's own list, the one it holds ticked; a click picks
     // one, ↓ and Enter another, Esc closes it, and the system's list never opens.
@@ -238,7 +238,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     const settings = saved.measures.kind === 'workflow' ? saved.measures.workflow.cases?.[0]?.settings : undefined;
     expect('the box saved as what the case changes', JSON.stringify(settings) === JSON.stringify({ 2: { rl: 60 } }), settings);
     const beforeCases = await projectSummary();
-    const casesRan = await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 cases')));
+    const casesRan = await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 options')));
     expect('Run all cases pressed', casesRan !== null, casesRan);
     const now = await projectSummary();
     const layerId = (name: string) => now.layers.find((l) => l.name === name)?.id;
@@ -262,7 +262,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     await press(labelled('Up', 3));
     await wait(600);
     expect('a pause as step 2', panelText('workflow').includes('Steps (3)'));
-    await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 cases')));
+    await press(buttons().find((b) => b.textContent?.trim().startsWith('Run all 2 options')));
     const pausedText = panelText('workflow');
     expect('Run all cases stops at the pause in Base, and says 60 is still to run', pausedText.includes('Paused at step 2') && pausedText.includes('Still to run: 60'), pausedText.slice(-300));
     const carryOn = buttons().find((b) => b.textContent?.trim() === 'Continue from step 3, then 60');
@@ -297,7 +297,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     };
     showPanel(api, 'workflow');
     await wait(300);
-    choose('Case', 'Base');
+    choose('Design option', 'Base');
     // The canvas is in the workflow's own document, beside its steps (decision 0108).
     showPanel(api, 'workflow');
     await wait(1000);

@@ -79,7 +79,7 @@ import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
 import { Ribbon, type StageId } from './workspace/Ribbon';
 import { rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
-import { openItem } from './workspace/tablesSide';
+import { openItem, setTableView } from './workspace/tablesSide';
 import { OpeningChanged } from './panels/OpeningChanged';
 import { askFields } from './panels/fieldsAsk';
 import type { Side } from './tools';
@@ -499,13 +499,15 @@ export default function App() {
   // plan, workstream 7), asked for from the Reserves table's Open in the case.
   const [notebookOf, setNotebookOf] = useState<{ table: string; node: string[]; n: number; edited: NotebookEdit | null } | null>(null);
   const openNotebook = useCallback((table: string, node: string[]) => {
-    // The case opened in the Tables side's list (decision 0108, workstream 4).
+    // The table opened in the Tables side's list (decision 0108, workstream 4), on its Recipe (0112).
     openItem('case', table);
+    setTableView('recipe');
     if (dockRef.current) showPanel(dockRef.current, 'case');
     setNotebookOf((was) => ({ table, node, n: (was?.n ?? 0) + 1, edited: null }));
   }, []);
   // A formula's step in the Reserves case tab, run on the formula as it's typed (decision 0081, point 7).
   const runInNotebook = useCallback((edited: NotebookEdit | null) => {
+    setTableView('recipe');
     if (dockRef.current) showPanel(dockRef.current, 'case');
     setNotebookOf((was) => ({ table: was?.table ?? '', node: was?.node ?? [], n: (was?.n ?? 0) + 1, edited }));
   }, []);

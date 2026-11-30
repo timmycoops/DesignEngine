@@ -805,6 +805,73 @@ pub async fn solids_table(objects: Vec<ObjectId>, state: State<'_, AppState>) ->
     .await?
 }
 
+/// A library file's items, the latest revision of each (Recipe and library plan, decision 4).
+#[tauri::command]
+pub async fn library_items(library: String) -> Result<Vec<zd_core::recipe::LibraryItem>, String> {
+    blocking(move || {
+        let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
+        Ok(lib.latest().into_iter().cloned().collect())
+    })
+    .await?
+}
+
+/// Add from library previewed: each key's place and the rows that would come in and be left out (decision 5).
+#[tauri::command]
+pub async fn library_add_preview(table: ObjectId, library: String, item: String, map: std::collections::BTreeMap<String, Option<String>>, state: State<'_, AppState>) -> Result<zd_commands::builtin::AddPreview, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
+        let app = app.lock().unwrap();
+        zd_commands::builtin::library_add_preview(app.session.project(), table, &lib, &item, None, &map)
+    })
+    .await?
+}
+
+/// Save to library (decision 7): one of a table's objects, or its whole recipe; the revision written.
+#[tauri::command]
+pub async fn library_save(library: String, table: ObjectId, object: Option<ObjectId>, name: String, note: String, state: State<'_, AppState>) -> Result<u32, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::library_save(app.session.project(), &library, table, object, &name, &note)
+    })
+    .await?
+}
+
+/// What Update from library would do to one of a table's parameter tables (decision 6).
+#[tauri::command]
+pub async fn library_changes(object: ObjectId, library: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::LibraryChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
+        let app = app.lock().unwrap();
+        zd_commands::builtin::library_changes(app.session.project(), object, &lib).map(|(c, _)| c)
+    })
+    .await?
+}
+
+/// Two tables compared (decision 8).
+#[tauri::command]
+pub async fn table_compare(a: ObjectId, b: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TableComparison, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_compare(app.session.project(), a, b)
+    })
+    .await?
+}
+
+/// A table's recipe objects, each with its library note (decision 1).
+#[tauri::command]
+pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::OwnObject>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_recipe(app.session.project(), table)
+    })
+    .await?
+}
+
 /// A table's levels and fields for the Levels and Fields dialogs (Fields and levels in the app plan).
 #[tauri::command]
 pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {
@@ -2271,6 +2338,8 @@ pub struct BenchConfig {
     case: Option<String>,
     /// With `--fields <project.zdp>`, a table's Fields and Levels dialogs driven (Fields and levels in the app plan).
     fields: Option<String>,
+    /// With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b).
+    library: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2330,6 +2399,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         dataflow: args.iter().position(|a| a == "--dataflow").and_then(|i| args.get(i + 1)).cloned(),
         case: args.iter().position(|a| a == "--case").and_then(|i| args.get(i + 1)).cloned(),
         fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
+        library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

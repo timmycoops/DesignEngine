@@ -70,7 +70,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   if (!base) return { ...results, failures };
 
   showPanel(api, 'results');
-  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="results"][data-id="${base.id}"]`)))?.click();
+  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="case"][data-id="${base.id}"]`)))?.click();
   const panel = await until(() => document.querySelector<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`));
   expect('Results shows the Base table', !!panel);
   within_panel = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;

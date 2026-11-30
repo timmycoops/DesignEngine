@@ -1233,6 +1233,59 @@ export interface TableModelView {
 }
 
 export const tableModel = (table: string) => invoke<TableModelView>('table_model', { table });
+
+/** A library file's item (Recipe and library plan, decision 4): its name, what it's for, its revision and what it holds. */
+export interface LibraryItem {
+  name: string;
+  note?: string;
+  revision: number;
+  saved?: string;
+  body: { kind: 'parameter_table' | 'dataflow' | 'recipe' } & Record<string, unknown>;
+}
+/** What a library item is, in words: as the engine's `LibraryItem::kind`. */
+export const libraryKind = (i: LibraryItem) => (i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind);
+/** Add from library previewed (decision 5): each key and where it goes, what it could go to, the rows in and left out. */
+export interface AddPreview {
+  item: string;
+  revision: number;
+  kind: string;
+  note: string;
+  keys: { key: string; to: string | null }[];
+  choices: string[];
+  rows_in: number;
+  rows_left: string[];
+}
+/** What Update from library would do (decision 6): rows the library changed, the table changed, and both. */
+export interface LibraryChanges {
+  item: string;
+  from: number;
+  to: number;
+  library: string[];
+  local: string[];
+  both: string[];
+}
+/** Two tables compared (decision 8): the recipe's differences, then the totals that differ. */
+export interface TableComparison {
+  recipe: string[];
+  totals: { field: string; a: number | null; b: number | null }[];
+}
+/** One of a table's recipe objects (decision 1): its own or not, and the library item it came from. */
+export interface OwnObject {
+  id: string;
+  name: string;
+  kind: string;
+  library_item: string | null;
+  library_revision: number | null;
+  owned: boolean;
+}
+/** A library file's items, the latest of each; an empty list for a file not made yet. */
+export const libraryItems = (library: string) => invoke<LibraryItem[]>('library_items', { library });
+export const libraryAddPreview = (table: string, library: string, item: string, map: Record<string, string | null>) => invoke<AddPreview>('library_add_preview', { table, library, item, map });
+/** Save to library (decision 7): one of the table's objects, or with none its whole recipe; the revision written. */
+export const librarySave = (library: string, table: string, object: string | null, name: string, note: string) => invoke<number>('library_save', { library, table, object, name, note });
+export const libraryChanges = (object: string, library: string) => invoke<LibraryChanges>('library_changes', { object, library });
+export const tableCompare = (a: string, b: string) => invoke<TableComparison>('table_compare', { a, b });
+export const tableRecipe = (table: string) => invoke<OwnObject[]>('table_recipe', { table });
 /** Saves to `path` (a `.zdp` file), or to the file last opened or saved. */
 export const saveProject = (path?: string) => invoke<SaveReply>('save_project', { path: path ?? null });
 export const setLayerVisible = async (layer: string, visible: boolean) =>
@@ -2004,6 +2057,8 @@ export interface BenchConfig {
   case: string | null;
   /** With `--fields <project.zdp>`, a table's Fields and Levels dialogs driven (Fields and levels in the app plan). */
   fields: string | null;
+  /** With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b). */
+  library: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

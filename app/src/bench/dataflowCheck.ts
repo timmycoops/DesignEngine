@@ -9,6 +9,7 @@ import { calcTrace, concealed, objectDetails, objectsAttributes, openProject, pr
 import type { Viewport } from '../viewport/Viewport';
 import { windowPicture } from './windowPicture';
 import { showPanel } from '../workspace/Workspace';
+import { setTableView } from '../workspace/tablesSide';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,9 +47,11 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
    * Picks an object in its own tab's list (the Parameters tab's for a table or dataflow, the Reserves table tab's for a
    * results table), then Show in Properties on its menu, and gives back the page's text once Properties has it.
    */
+  let notShown = '';
   const shown = async (name: string, waitFor: string) => {
+    notShown = '';
     const object = summary.objects.find((o) => o.name === name && ['parameter_table', 'dataflow', 'table'].includes(o.kind));
-    if (!object) return null;
+    if (!object) return ((notShown = 'not in the project'), null);
     if (object.kind === 'table') {
       showPanel(api, 'restable');
       let pick: HTMLSelectElement | null = null;
@@ -61,13 +64,14 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(pick, object.id);
       pick.dispatchEvent(new Event('change', { bubbles: true }));
     } else {
-      showPanel(api, 'params');
+      // One no table owns is in the Library (0112): its row there, opened in the one Parameters editor.
+      showPanel(api, 'dataflows');
       let item: HTMLElement | null = null;
       for (let k = 0; k < 50 && !item; k++) {
-        item = document.querySelector<HTMLElement>(`[data-slot="parameters-item"][data-name="${CSS.escape(name)}"]`);
+        item = document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="dataflows"][data-name="${CSS.escape(name)}"]`);
         if (!item) await wait(100);
       }
-      if (!item) return null;
+      if (!item) return ((notShown = 'no row in the Library'), null);
       item.click();
     }
     // The menu beside it: in the Tables side's list, on the row picked once it's lit (decision 0108, workstream 4); for a
@@ -75,7 +79,8 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     const triggerOf = () =>
       object.kind === 'table'
         ? document.querySelector<HTMLElement>('[data-tool-panel="reserves-table"] [data-slot="object-menu"]')
-        : (document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-name="${CSS.escape(name)}"]`)?.parentElement?.querySelector<HTMLElement>('[data-slot="object-menu"]') ?? null);
+        : // Its own row once it's lit, so the menu found is its own and not the last one's (0112: the Library's rows).
+          (document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-name="${CSS.escape(name)}"][aria-current="true"]`)?.parentElement?.querySelector<HTMLElement>('[data-slot="object-menu"]') ?? null);
     let trigger: HTMLElement | null = null;
     for (let k = 0; k < 50 && !trigger; k++) {
       trigger = triggerOf();
@@ -90,7 +95,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
       showIt = [...document.querySelectorAll<HTMLElement>('[data-slot="object-menu-items"] [role="menuitem"]')].filter((m) => m.textContent?.trim() === 'Show in Properties').at(-1);
       if (!showIt) await wait(100);
     }
-    if (!showIt) return null;
+    if (!showIt) return ((notShown = trigger ? 'no Show in Properties on its menu' : 'no menu beside its row'), null);
     showIt.click();
     for (let k = 0; k < 30 && menus() > 0; k++) await wait(100);
     for (let k = 0; k < 50 && !(document.body.textContent ?? '').includes(waitFor); k++) await wait(100);
@@ -100,11 +105,9 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   const table = await shown('Reserves assumptions', 'Read top down');
   expect('a parameter table shows its filters, values and rows', !!table && table.includes('Filters on') && table.includes('when material') && table.includes('min_parting (m)') && table.includes('Save as CSV'));
   const flow = await shown('Reserves', 'Adds up');
-  expect(
-    'a dataflow shows its steps, its parameter table by name and its fields',
-    // The starter's formulas after initialise, qualities weighed by air-dried tonnes Spry's way (decision 0077, 7c).
-    !!flow && flow.includes('small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections') && flow.includes('rom, rom_qualities, final') && flow.includes('Reserves assumptions') && flow.includes('by tonnes (tonnes_ad_per_m3)') && flow.includes('attribute mis'),
-  );
+  // The starter's formulas after initialise, qualities weighed by air-dried tonnes Spry's way (decision 0077, 7c).
+  const flowParts = ['small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections', 'rom, rom_qualities, final', 'Reserves assumptions', 'by tonnes (tonnes_ad_per_m3)', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
+  expect('a dataflow shows its steps, its parameter table by name and its fields', !!flow && flowParts.every(([, ok]) => ok), { found: !!flow, why: notShown, parts: flowParts });
   const base = await shown('Reserves Base', 'Insitu by seam');
   for (let k = 0; k < 50 && !(document.body.textContent ?? '').includes('Working section by seam'); k++) await wait(100);
   const parts = ['Reserves table', 'Imported by seam', 'Insitu by seam', 'Insitu by bench', 'Working section by seam', 'Loss by seam', 'Dilution by seam', 'ROM by seam', 'Scheduled by seam', 'Clean coal by seam', 'Total', '6,461,308', 'tonnes ad t'].map((w) => [w, !!(document.body.textContent ?? '').includes(w)] as const);
@@ -691,6 +694,14 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
 
 type Expect = (what: string, ok: boolean, detail?: unknown) => void;
 
+/** One of the open table's own objects picked on its Parameters' line (0112), as a planner picks it. */
+async function ownChip(name: string) {
+  const chip = () => document.querySelector<HTMLElement>(`[data-slot="own-object"][data-name="${CSS.escape(name)}"]`);
+  for (let k = 0; k < 50 && !chip(); k++) await wait(100);
+  chip()?.click();
+  await wait(200);
+}
+
 /**
  * Open in the case (decision 0075, 5b; the Reserves case tab since the Reserves case plan's workstream 7 took the Dataflow
  * tab out) on block 3_B1 of the Base table: the case tab opens on the Base table, the block picked on the map. This step
@@ -708,8 +719,9 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
   expect('Open in the case opens the Reserves case tab on the block, no Dataflow or Setup tab left', picked() === 'Pit 3 B1' && !tabs.includes('Dataflow') && !tabs.includes('Setup'), { picked: picked(), tabs });
   const pane = () => tab()?.querySelector<HTMLElement>('[data-slot="step-pane"]') ?? null;
   const pick = async (step: string) => {
-    tab()?.querySelector<HTMLElement>(`[data-slot="case-step"][data-step="${step}"]`)?.click();
+    // Pressed again each second until the pane is on it: the case may still be drawing the block it was opened on.
     for (let k = 0; k < 100 && pane()?.dataset.step !== step; k++) {
+      if (k % 10 === 0) tab()?.querySelector<HTMLElement>(`[data-slot="case-step"][data-step="${step}"]`)?.click();
       if (!pane()) tab()?.querySelector<HTMLButtonElement>('[data-slot="case-unit-by-unit"] button')?.click();
       await wait(100);
     }
@@ -720,13 +732,14 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
   for (let k = 0; k < 100 && !pane()?.querySelector('[data-ran="yes"]'); k++) await wait(100);
   const ran = pane()?.querySelectorAll('[data-slot="cell-code"] [data-ran="yes"]').length ?? 0;
   const code = pane()?.querySelector('[data-slot="cell-code"]')?.textContent ?? '';
-  expect('densities unit by unit shows its formula, the lines that ran on the unit followed and rd_is set', ran > 3 && code.includes('in_situ_rd(') && /rd_is = [\d.]+/.test(code), { ran });
+  const why = pane()?.querySelector('[data-slot="cell-in"]')?.textContent?.slice(0, 160) ?? '';
+  expect('densities unit by unit shows its formula, the lines that ran on the unit followed and rd_is set', ran > 3 && code.includes('in_situ_rd(') && /rd_is = [\d.]+/.test(code), { ran, in: why });
 
   // rom_dilution: the settings it read for the unit followed, with where each came from; its workings.
   await pick('rom_dilution');
   for (let k = 0; k < 100 && !pane()?.querySelector('[data-slot="working"]'); k++) await wait(100);
   const reads = [...(pane()?.querySelectorAll<HTMLElement>('[data-slot="cell-read"]') ?? [])].map((r) => r.textContent ?? '');
-  const named = ['roof_dilution', 'floor_dilution', 'edge_dilution', 'other_dilution'].every((n) => reads.some((r) => r.startsWith(n) && /\(Reserves assumptions, column \d+\)/.test(r)));
+  const named = ['roof_dilution', 'floor_dilution', 'edge_dilution', 'other_dilution'].every((n) => reads.some((r) => r.startsWith(n) && /\(Reserves assumptions( \(Reserves Base\))?, column \d+\)/.test(r)));
   const workings = [...(pane()?.querySelectorAll<HTMLElement>('[data-slot="working"]') ?? [])].map((w) => w.dataset.what);
   expect('rom_dilution unit by unit shows the four dilution settings it read and where each came from, and its workings', named && workings.some((w) => w?.endsWith('dilution')), { reads: reads.length, workings });
   await picture?.('case-unit-by-unit');
@@ -749,12 +762,12 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
  * revision and an undo puts it back.
  */
 async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect: Expect, show: Show, picture: Picture) {
-  const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions');
+  // Base's own assumptions, the ones the picked solid's values come from since its recipe became its own (0112).
+  const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions (Reserves Base)');
   if (!assumptions) return expect('the demo has its assumptions table', false);
   showPanel(api, 'params');
   const panel = () => document.querySelector<HTMLElement>('[data-tool-panel="parameters"]');
-  for (let k = 0; k < 50 && !panel(); k++) await wait(100);
-  panel()?.querySelector<HTMLButtonElement>('[data-slot="parameters-item"][data-name="Reserves assumptions"]')?.click();
+  await ownChip('Reserves assumptions (Reserves Base)');
   for (let k = 0; k < 50 && !panel()?.querySelector('[data-slot="parameters-grid"]'); k++) await wait(100);
   const details = await objectDetails(assumptions.id);
   if (details.measures.kind !== 'parameter_table') return expect('the assumptions open as a parameter table', false);
@@ -819,7 +832,8 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
  */
 async function checkFormulas(expect: Expect, picture: Picture, api: DockviewApi) {
   const panel = () => document.querySelector<HTMLElement>('[data-tool-panel="parameters"]');
-  panel()?.querySelector<HTMLButtonElement>('[data-slot="parameters-item"][data-name="Reserves"]')?.click();
+  // Base's own dataflow, the one its case runs (0112): opened in Base's Parameters.
+  panel()?.querySelector<HTMLButtonElement>('[data-slot="parameters-item"][data-name="Reserves (Reserves Base)"]')?.click();
   for (let k = 0; k < 50 && !panel()?.querySelector('[data-formula="yes"]'); k++) await wait(100);
   const formulas = [...(panel()?.querySelectorAll<HTMLElement>('[data-formula="yes"]') ?? [])].map((e) => e.dataset.step);
   expect('the dataflow lists its starter formulas', JSON.stringify(formulas) === JSON.stringify(['fill_size', 'limits', 'densities', 'discard', 'rom_qualities']), formulas);
@@ -876,7 +890,7 @@ async function checkFormulas(expect: Expect, picture: Picture, api: DockviewApi)
   const kept = (view && panel()?.contains(view.dom) ? view : null)?.state.doc.toString() ?? '';
   expect('the Parameters tab, put behind the case tab, still holds the edit', kept.includes('rd_is = 2 * in_situ_rd('));
   button('Discard')?.click();
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   for (let k = 0; k < 100 && onEdits(); k++) await wait(100);
   expect('Discard in the Parameters tab runs the case on the saved formula again', !onEdits());
 }
@@ -888,14 +902,14 @@ async function checkFormulas(expect: Expect, picture: Picture, api: DockviewApi)
  * balances (decision 0086). Three undos put the demo back.
  */
 async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show, picture: Picture, api: DockviewApi) {
-  const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions');
-  if (!assumptions) return;
+  // Base's own assumptions, the ones its case reads since its recipe became its own (0112).
+  const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions (Reserves Base)');
+  if (!assumptions) return expect("Base owns its assumptions", false);
   const nb = () => document.querySelector<HTMLElement>('[data-tool-panel="case"]');
   const params = () => document.querySelector<HTMLElement>('[data-tool-panel="parameters"]');
   const pressIn = (root: HTMLElement | null, label: string) => [...(root?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === label)?.click();
   showPanel(api, 'params');
-  for (let k = 0; k < 50 && !params(); k++) await wait(100);
-  params()?.querySelector<HTMLButtonElement>('[data-slot="parameters-item"][data-name="Reserves assumptions"]')?.click();
+  await ownChip('Reserves assumptions (Reserves Base)');
   for (let k = 0; k < 50 && !params()?.querySelector('[data-slot="parameters-grid"]'); k++) await wait(100);
   const details = await objectDetails(assumptions.id);
   if (details.measures.kind !== 'parameter_table') return;
@@ -908,7 +922,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   await wait(400);
   pressIn(params(), 'Save');
   await wait(300);
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   // Out of date is marked on the dataflow's link, why in its tip (Case tab layout plan, decision 3).
   const changed = () => nb()?.querySelector('[data-slot="case-open-state"]')?.getAttribute('title') ?? '';
   for (let k = 0; k < 100 && !changed().includes('Reserves assumptions'); k++) await wait(100);
@@ -1008,7 +1022,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
     { byLeaf, byBlock, title: title.slice(0, 60) },
   );
 
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   await wait(300);
   await show(await undo());
   await show(await undo());

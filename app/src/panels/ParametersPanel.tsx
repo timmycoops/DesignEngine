@@ -5,7 +5,7 @@ import { CellInput, Choice, IconButton, ObjectMenu, ok, PanelButton, refused, ty
 import { ProjectScriptEditor } from './ProjectScriptEditor';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { openItem, sectionOf } from '@/workspace/tablesSide';
+import { openObject } from '@/workspace/tablesSide';
 import {
   ADD_UP_LABELS,
   ADD_UPS,
@@ -92,11 +92,11 @@ export function Parameters({ shown = null, list = true }: { shown?: string | nul
     }
   }, [toolAsk]);
   const object = id === NEW_SCRIPT ? null : (objects.find((o) => o.id === id) ?? objects.find((o) => o.kind === 'parameter_table') ?? objects[0] ?? null);
-  // One opened here another way (a Setup's Edit, a setting's cell) is the one the Tables side's list shows lit.
+  // One opened here another way (a Setup's Edit, a setting's cell) is the one the Tables side shows: in the table that
+  // owns it, else in the Library (decision 0112).
   useEffect(() => {
     const asked = objects.find((o) => o.id === id);
-    const section = asked && sectionOf(asked.kind, false);
-    if (!list && shown && asked && section && asked.id !== shown) openItem(section, asked.id);
+    if (!list && shown && asked && asked.id !== shown) openObject(asked);
   }, [id]);
 
   if (!object && id !== NEW_SCRIPT) {

@@ -4,8 +4,10 @@
 //! assumptions, 115,000 t) over the L seam from RL 12 to 15 (coal, 15,000 m³ at RD 1.5). Two tables run on one dataflow
 //! and one assumptions table, as projects made before this workstream did.
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
-use zd_commands::builtin::{library_changes, library_save, rerun_params, table_compare};
+use zd_commands::builtin::{Unsaved, case_state, changed_since, library_add_preview, library_changes, library_save, rerun_params, table_column, table_compare, table_recipe};
 use zd_commands::{RunRecord, Session};
 use zd_core::recipe::{IN_LIBRARY, LIBRARY_ITEM, LIBRARY_REVISION, Library, LibraryBody, LibraryItem, owner_of};
 use zd_core::{AttrValue, Body, ChangeKind, ColumnValues, ObjectId, ParameterTable, Table};
@@ -97,6 +99,14 @@ fn two_tables(s: &mut Session) -> (ObjectId, ObjectId, ObjectId) {
     (a, b, flow)
 }
 
+/// What a table says has changed since its run (the grid's line), and why its reserves dataflow is out of date (the
+/// Recipe's and the top row's), both empty when it's up to date.
+fn out_of_date(s: &Session, id: ObjectId) -> (Vec<String>, Vec<String>) {
+    let changed = changed_since(s.project(), s.log(), id).unwrap();
+    let state = case_state(s.project(), s.log(), id).unwrap();
+    (changed.others, state.dataflows.into_iter().flat_map(|d| d.why).collect())
+}
+
 fn temp(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("zd-recipe-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -135,6 +145,14 @@ fn tables_sharing_a_recipe_get_their_own_on_open_and_their_numbers_stay() {
     let (pa, pb) = (da.parameters[0], db.parameters[0]);
     assert!(pa != pb && owner(pa) == Some(a) && owner(pb) == Some(b));
     assert_eq!(s.project().object(pa).unwrap().name, "assumptions (Base)");
+    // Nothing a number comes from changed: the copies are what the runs read, the originals only marked as the library's.
+    assert_eq!(out_of_date(&s, a), (vec![], vec![]), "Base up to date after its recipe became its own");
+    assert_eq!(out_of_date(&s, b), (vec![], vec![]), "Roads 50m up to date after its recipe became its own");
+    // Base's column opened (the Recipe) reads its own copies, so a setting typed there is one the table reads.
+    let node: Vec<String> = ["Pit", "1", "B1"].map(String::from).to_vec();
+    let opened = table_column(s.project(), s.log(), a, &node, &Unsaved::default()).unwrap();
+    assert_eq!((opened.dataflow_id, opened.table_ids.clone()), (fa, vec![Some(pa)]), "its own dataflow and assumptions");
+    assert!(opened.changed.is_empty(), "{:?}", opened.changed);
 
     // Running both again gives the same numbers, bit for bit.
     run_again(&mut s, a);
@@ -143,6 +161,10 @@ fn tables_sharing_a_recipe_get_their_own_on_open_and_their_numbers_stay() {
 
     // Base's own waste RD changed: only Base moves.
     s.run("parameters.save", json!({ "table": pa, "name": "assumptions (Base)", "csv": "when material,rd (t/m3)\nwaste,2.5\n" })).unwrap();
+    let (changed, why) = out_of_date(&s, a);
+    assert_eq!(changed, vec!["assumptions (Base)".to_string()], "its own copy edited: said by name");
+    assert!(why.iter().any(|w| w == "assumptions (Base) changed"), "{why:?}");
+    assert_eq!(out_of_date(&s, b), (vec![], vec![]), "Roads 50m's own wasn't touched");
     run_again(&mut s, a);
     run_again(&mut s, b);
     assert!((total(&table(&s, a), WASTE_TONNES) - 4.0 * 50_000.0 * 2.5).abs() < 1e-6);
@@ -154,6 +176,31 @@ fn tables_sharing_a_recipe_get_their_own_on_open_and_their_numbers_stay() {
     assert!(again.converted().is_empty(), "{:?}", again.converted());
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_table_owning_its_recipe_after_its_run_is_up_to_date() {
+    // New table (0112): the table is run, then `table.own_recipe` keeps what only it reads as its own (its owner set, a
+    // revision with no number changed), and copies what another table reads too.
+    let mut s = Session::with_builtins();
+    let ids = pit(&mut s);
+    let flow = reserves(&mut s);
+    let a = created(&s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves", "name": "Base" })).unwrap())[0];
+    let record = s.run("table.own_recipe", json!({ "table": a })).unwrap();
+    assert!(said(&record).contains("0 copied for it and 2 kept as its own"), "{}", said(&record));
+    assert_eq!(out_of_date(&s, a), (vec![], vec![]), "kept as its own: up to date");
+    let b = created(&s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves", "name": "Roads 50m" })).unwrap())[0];
+    let record = s.run("table.own_recipe", json!({ "table": b })).unwrap();
+    assert!(said(&record).contains("2 copied for it"), "{}", said(&record));
+    assert_eq!(out_of_date(&s, b), (vec![], vec![]), "copied for it: up to date");
+    let copy = table(&s, b).setup.unwrap().dataflow;
+    assert_eq!(s.project().object(copy).unwrap().attributes.get(zd_core::recipe::COPIED_FROM), Some(&AttrValue::Text(flow.to_string())), "the copy says what it was copied from");
+    // Base's assumptions (the original, kept as its own) edited: Base is out of date; Roads 50m, on its own copy, isn't.
+    let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
+    let assumptions = d.parameters[0];
+    s.run("parameters.save", json!({ "table": assumptions, "name": "assumptions", "csv": "when material,rd (t/m3)\nwaste,2.5\n" })).unwrap();
+    assert_eq!(out_of_date(&s, a).0, vec!["assumptions".to_string()]);
+    assert_eq!(out_of_date(&s, b), (vec![], vec![]));
 }
 
 /// Site mining factors: 10 rows by strip and seam, 2 by ply.
@@ -172,6 +219,17 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     lib.add(LibraryItem { name: "Site mining factors".into(), note: "the site's".into(), revision: 0, saved: String::new(), body: LibraryBody::ParameterTable { table: (**t).clone() } });
     zd_io::write_library(&lib_path, &lib).unwrap();
 
+    // Previewed first (the app's Add from library, 0112): strip and seam found by name, ply mapped to nothing, its two
+    // rows listed as left out; nothing changed.
+    let revision = s.project().object(a).unwrap().revision;
+    let unmapped: BTreeMap<String, Option<String>> = [("ply".to_string(), None)].into();
+    let preview = library_add_preview(s.project(), a, &lib, "Site mining factors", None, &unmapped).unwrap();
+    assert_eq!((preview.revision, preview.kind.as_str(), preview.rows_in), (1, "parameter table", 10));
+    assert_eq!(preview.rows_left, vec!["ply=L2a".to_string(), "ply=L2b".to_string()]);
+    assert_eq!(preview.keys.iter().map(|k| (k.key.as_str(), k.to.as_deref())).collect::<Vec<_>>(), vec![("strip", Some("strip")), ("seam", Some("seam")), ("ply", None)]);
+    assert!(preview.choices.iter().any(|c| c == "strip") && preview.choices.iter().any(|c| c == "seam"));
+    assert_eq!(s.project().object(a).unwrap().revision, revision, "a preview changes nothing");
+
     let record = s.run("library.add", json!({ "table": a, "library": lib_path.to_string_lossy(), "item": "Site mining factors", "map": { "ply": null } })).unwrap();
     let words = said(&record);
     assert!(words.contains("Site mining factors rev 1 added 10 rows as its own parameter table"), "{words}");
@@ -183,6 +241,12 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     assert_eq!(o.attributes.get(LIBRARY_ITEM), Some(&AttrValue::Text("Site mining factors".into())));
     let Body::ParameterTable(copy) = &o.body else { panic!() };
     assert_eq!((copy.rows.len(), copy.filters.clone()), (10, vec!["strip".to_string(), "seam".to_string()]));
+    // The table's recipe as its Parameters lists it: every object its own, the added one noting the item and revision.
+    let recipe = table_recipe(s.project(), a).unwrap();
+    assert!(recipe.iter().all(|o| o.owned), "{recipe:?}");
+    let noted = recipe.iter().find(|o| o.id == added).unwrap();
+    assert_eq!((noted.kind.as_str(), noted.library_item.as_deref(), noted.library_revision), ("parameter table", Some("Site mining factors"), Some(1)));
+    assert!(recipe.iter().any(|o| o.kind == "dataflow"));
     assert!(s.run("library.add", json!({ "table": a, "library": lib_path.to_string_lossy(), "item": "Nothing" })).unwrap_err().to_string().contains("the library has no Nothing"));
     let _ = std::fs::remove_dir_all(&dir);
 }

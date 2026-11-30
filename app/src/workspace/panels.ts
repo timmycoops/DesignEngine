@@ -44,9 +44,10 @@ export const PANELS: readonly { id: PanelId; title: string; dock: Dock; size: nu
   // in the middle, and its items, each one tool for Find a command.
   { id: 'tables', title: 'Tables side', dock: 'results', size: 520, side: 'tables' },
   { id: 'inputs', title: 'Inputs', dock: 'item', size: 0, side: 'tables' },
-  // A reserves table's case a step at a time (Reserves case plan, decision 8).
-  { id: 'case', title: 'Cases', dock: 'item', size: 0, side: 'tables' },
-  { id: 'dataflows', title: 'Dataflows', dock: 'item', size: 0, side: 'tables' },
+  // The tables, each its grid, its recipe a step at a time and its own parameters (decision 0112), and the library.
+  { id: 'case', title: 'Table', dock: 'item', size: 0, side: 'tables' },
+  { id: 'dataflows', title: 'Library', dock: 'item', size: 0, side: 'tables' },
+  // Not listed: asked for, they open in the table open (its Parameters, its grid), else the Library.
   { id: 'params', title: 'Parameters', dock: 'item', size: 0, side: 'tables' },
   { id: 'results', title: 'Results', dock: 'item', size: 0, side: 'tables' },
   { id: 'schedule', title: 'Schedule', dock: 'item', size: 0, side: 'tables' },

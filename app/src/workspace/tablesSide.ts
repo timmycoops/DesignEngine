@@ -6,17 +6,26 @@
  * and a tool asked for from anywhere (Find a command, a Setup's Edit) opens its item.
  */
 
-/** The list's sections, in the order the work flows. */
+/**
+ * The list's sections (decision 0112): Inputs, Tables, Library and Schedule. `case` is the Tables section and
+ * `dataflows` the Library, their ids kept from before; `params` and `results` aren't listed: a table's own parameters
+ * and its grid open inside it, and asking for either opens the table.
+ */
 export type Section = 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
 
 export const SECTIONS: readonly { id: Section; title: string; tip: string }[] = [
-  { id: 'inputs', title: 'Inputs', tip: "What a case reads from Design: the Objects table, and any table imported in the solids' place" },
-  { id: 'case', title: 'Cases', tip: 'Each reserves case a step at a time: what each step reads and does to the whole case' },
-  { id: 'dataflows', title: 'Dataflows', tip: 'The dataflows a case runs, and the scripts their formulas load' },
-  { id: 'params', title: 'Parameters', tip: 'The settings tables every number comes from' },
-  { id: 'results', title: 'Results', tip: "Each case's reserves table, grouped by strip, block or seam" },
-  { id: 'schedule', title: 'Schedule', tip: "The schedule quantities a case's run gives, for the scheduler (0100): not built yet" },
+  { id: 'inputs', title: 'Inputs', tip: "What a table reads from Design: the Objects table, and any table imported in the solids' place" },
+  { id: 'case', title: 'Tables', tip: 'Each table: its grid, its recipe a step at a time, and its own parameters' },
+  { id: 'dataflows', title: 'Library', tip: "Standard parameter tables, dataflows and recipes to add to a table; the project's own not yet a table's; and the scripts formulas load" },
+  { id: 'schedule', title: 'Schedule', tip: "The schedule quantities a table's run gives, for the scheduler (0100): not built yet" },
 ];
+
+/** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
+export type TableView = 'grid' | 'recipe' | 'parameters';
+
+/** A library file's item as the list shows it, its id in the list `lib:` and its name. */
+export const LIBRARY_PREFIX = 'lib:';
+export const isLibraryItem = (id: string | null | undefined) => !!id && id.startsWith(LIBRARY_PREFIX);
 
 /** An item of the list: its section, and the object it shows (none for the Objects table and the Schedule). */
 export interface Item {
@@ -32,6 +41,7 @@ interface Listed {
   name: string;
   kind: string;
   objects_own?: boolean;
+  attributes?: Record<string, unknown>;
 }
 
 /** A row of the list, as the panel draws it. */
@@ -43,34 +53,54 @@ export interface ListRow {
   note: string;
 }
 
+/** Whether an object belongs to a table (Recipe and library plan, decision 1). */
+export const ownerOf = (o: Listed): string | null => (typeof o.attributes?.owner === 'string' ? (o.attributes.owner as string) : null);
+
 /**
- * The list from the project's objects and its cases (the reserves tables): inputs (the Objects table, then any other
- * table, such as one imported from a CSV), cases, dataflows and scripts, parameter tables, a reserves table for each case,
- * and the schedule's place.
+ * The list from the project's objects, its tables and the library file's items (decision 0112): inputs (the Objects
+ * table, then any other table, such as one imported from a CSV), the tables, the library (the project's dataflows and
+ * parameter tables no table owns, its scripts, then the library file's items) and the schedule's place.
  */
-export function listOf(objects: readonly Listed[], cases: readonly { table: string; name: string; base: boolean }[]): ListRow[] {
+export function listOf(objects: readonly Listed[], cases: readonly { table: string; name: string; base: boolean }[], library: readonly { name: string; kind: string; revision: number }[] = []): ListRow[] {
   const isCase = new Set(cases.map((c) => c.table));
   const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own);
   const rows: ListRow[] = [{ section: 'inputs', id: OBJECTS, name: 'Objects table', note: 'the solids' }];
   for (const t of tables) if (!isCase.has(t.id)) rows.push({ section: 'inputs', id: t.id, name: t.name, note: 'table' });
-  for (const c of cases) rows.push({ section: 'case', id: c.table, name: c.name, note: c.base ? 'Base' : '' });
-  for (const o of objects) if (o.kind === 'dataflow') rows.push({ section: 'dataflows', id: o.id, name: o.name, note: '' });
+  for (const c of cases) rows.push({ section: 'case', id: c.table, name: c.name, note: '' });
+  const free = objects.filter((o) => (o.kind === 'dataflow' || o.kind === 'parameter_table') && !ownerOf(o));
+  for (const o of free) rows.push({ section: 'dataflows', id: o.id, name: o.name, note: o.attributes?.library === 'yes' ? 'in the project' : o.kind === 'dataflow' ? 'dataflow' : 'parameter table' });
   for (const o of objects) if (o.kind === 'script') rows.push({ section: 'dataflows', id: o.id, name: o.name, note: 'script' });
-  for (const o of objects) if (o.kind === 'parameter_table') rows.push({ section: 'params', id: o.id, name: o.name, note: '' });
-  for (const c of cases) rows.push({ section: 'results', id: c.table, name: c.name, note: 'reserves table' });
+  for (const i of library) rows.push({ section: 'dataflows', id: `${LIBRARY_PREFIX}${i.name}`, name: i.name, note: `${i.kind} r${i.revision}` });
   rows.push({ section: 'schedule', id: null, name: 'Schedule quantities', note: 'not built' });
   return rows;
 }
 
-/** The section an object opens in, from its kind; a table opens as a case if it's one, else as an input. */
+/** The section an object opens in, from its kind: a table as a table if it's run from a recipe, else as an input. */
 export function sectionOf(kind: string, isCase: boolean): Section | null {
-  if (kind === 'dataflow' || kind === 'script') return 'dataflows';
-  if (kind === 'parameter_table') return 'params';
+  if (kind === 'dataflow' || kind === 'script' || kind === 'parameter_table') return 'dataflows';
   if (kind === 'table') return isCase ? 'case' : 'inputs';
   return null;
 }
 
 let open: Item = { section: 'case', id: null };
+let view: TableView = 'grid';
+/** The parameter table or dataflow shown in the open table's Parameters, one it owns. */
+let param: string | null = null;
+/** How the table open is shown. */
+export const tableViewNow = (): TableView => view;
+/** The table's own parameter table or dataflow shown in its Parameters. */
+export const paramNow = (): string | null => param;
+/** Shows one of the open table's own in its Parameters. */
+export function showParam(id: string) {
+  param = id;
+  view = 'parameters';
+  for (const f of listeners) f();
+}
+/** Shows the table open as its grid, its recipe or its own parameters. */
+export function setTableView(to: TableView) {
+  view = to;
+  for (const f of listeners) f();
+}
 /** The case the top row runs: the last case or result opened. */
 let caseNow: string | null = null;
 const listeners = new Set<() => void>();
@@ -86,11 +116,39 @@ export const caseOpen = (): string | null => caseNow;
  * section showed last.
  */
 export function openItem(section: Section, id: string | null = null) {
+  // A result is a table's grid now, opened in Tables (decision 0112).
+  if (section === 'results') {
+    view = 'grid';
+    section = 'case';
+  }
+  // Parameters asked for: the open table's own, in its Parameters; with no table open, the Library.
+  if (section === 'params') {
+    if (caseNow) {
+      if (id) param = id;
+      view = 'parameters';
+      section = 'case';
+      id = caseNow;
+    } else section = 'dataflows';
+  }
   const kept = id ?? (open.section === section ? open.id : (last.get(section) ?? null));
   open = { section, id: kept };
   if (kept) last.set(section, kept);
-  if ((section === 'case' || section === 'results') && kept) caseNow = kept;
+  if (section === 'case' && kept) caseNow = kept;
   for (const f of listeners) f();
+}
+
+/**
+ * Opens a parameter table, dataflow or script where it lives (decision 0112): one a table owns in that table's
+ * Parameters, the rest in the Library.
+ */
+export function openObject(o: Listed) {
+  const owner = ownerOf(o);
+  if (owner && o.kind !== 'script') {
+    param = o.id;
+    view = 'parameters';
+    return openItem('case', owner);
+  }
+  openItem('dataflows', o.id);
 }
 
 /** The case the top row runs, set from the top row: its case opened too, where a case or a result is open. */
@@ -134,6 +192,8 @@ export const popBack = () => popper?.back();
 /** For the tests: back to as it starts. */
 export function resetItems() {
   open = { section: 'case', id: null };
+  view = 'grid';
+  param = null;
   caseNow = null;
   last.clear();
   popped = false;

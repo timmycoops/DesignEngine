@@ -1,0 +1,183 @@
+// `--library <project.zdp>`: the Tables side's tables and library driven as Tim would (Recipe and library plan,
+// workstream 2b; decision 0112). The project (the demo pit saved by testdata/synthetic/workflow_demo.py) is opened and
+// its tables made their own; the list read (Tables and Library, no table's own objects in the Library); the Base table
+// opened on its grid, then its Parameters and its Recipe; one of its parameter tables saved to a library file beside the
+// project; added to the other table, its keys mapped and its rows previewed; Update from library opened; Base copied and
+// compared with the copy. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
+import type { DockviewApi } from 'dockview-react';
+import { openProject, type ProjectSummary, tableRecipe, writePicture } from '../bridge';
+import type { Viewport } from '../viewport/Viewport';
+import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
+import { setTableView } from '../workspace/tablesSide';
+import { showPanel } from '../workspace/Workspace';
+import { windowPicture } from './windowPicture';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Show = (summary: ProjectSummary) => Promise<void> | undefined;
+
+async function until<T>(get: () => T | null | undefined | false, ms = 30_000): Promise<T | null> {
+  for (let k = 0; k < ms / 100; k++) {
+    const got = get();
+    if (got) return got;
+    await wait(100);
+  }
+  return null;
+}
+
+const shown = (e: Element | null | undefined) => !!e && (e as HTMLElement).offsetParent !== null;
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
+const said = () => q('[data-slot="table-said"]')?.textContent ?? '';
+const pick = (sel: HTMLSelectElement | null, value: string) => {
+  if (!sel) return false;
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(sel, value);
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+};
+const typeIn = async (label: string, text: string) => {
+  const box = await until(() => q<HTMLInputElement>(`input[aria-label="${CSS.escape(label)}"]`));
+  if (!box) return false;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(box, text);
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(100);
+  return true;
+};
+const row = (section: string, name: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="tables-item"][data-section="${section}"]`)].find((r) => r.dataset.name === name) ?? null;
+/** One of the table bar's view buttons: Grid, Recipe or Parameters. */
+const viewButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-bar"] button')].find((b) => b.textContent?.trim() === words) ?? null;
+
+export async function checkLibrary(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
+  const picture = viewport
+    ? async (name: string) => {
+        await wait(600);
+        log(`library: ${await writePicture(name, await windowPicture(viewport))}`);
+      }
+    : null;
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+  log(`library: opening ${path}`);
+  // A library file of its own beside the project, so a run never writes into one Tim uses; a second run adds revisions.
+  const library = path.replace(/\.zdp$/i, '') + ' check.zdlib';
+  const was = libraryFile();
+  setLibraryFile(library);
+  try {
+    return await driven(path, log, show, api, picture);
+  } finally {
+    // The machine's own library file put back: the setting is the app's, kept on the machine, not the check's.
+    setLibraryFile(was);
+  }
+}
+
+async function driven(path: string, log: (line: string) => void, show: Show, api: DockviewApi, picture: ((name: string) => Promise<void>) | null) {
+  const results: Record<string, unknown> = {};
+  const failures: string[] = [];
+  const expect = (what: string, ok: boolean, detail?: unknown) => {
+    results[what] = detail === undefined ? ok : { ok, detail };
+    if (!ok) failures.push(what);
+    log(`library: ${what}: ${ok ? 'yes' : 'NO'}${detail === undefined ? '' : ` (${JSON.stringify(detail)})`}`);
+  };
+  const summary = await openProject(path);
+  await show(summary);
+  await wait(800);
+  const base = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves Base');
+  const other = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves 50m');
+  expect('the project holds the Base and 50m tables', !!base && !!other);
+  if (!base || !other) return { ...results, failures };
+
+  // The list: Inputs, Tables, Library, Schedule; a table's own objects are not in the Library.
+  showPanel(api, 'case');
+  await until(() => row('case', 'Reserves Base'), 15_000);
+  const sections = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section"]')].map((e) => e.dataset.section);
+  const heads = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section-head"]')].map((e) => e.textContent?.replace(/^\d+ · /, '').replace('from Design', '').trim());
+  const libraryRows = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-item"][data-section="dataflows"]')].map((r) => r.dataset.name ?? '');
+  expect('the list is Inputs, Tables, Library and Schedule', sections.join() === 'inputs,case,dataflows,schedule' && heads.join() === 'Inputs,Tables,Library,Schedule', { sections, heads });
+  expect("no table's own dataflow or parameter table is in the Library", !libraryRows.some((n) => n.endsWith('(Reserves Base)') || n.endsWith('(Reserves 50m)')), { rows: libraryRows.length });
+
+  // Base on its grid, then its Parameters, then its Recipe.
+  row('case', 'Reserves Base')?.click();
+  const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
+  const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
+  expect('a table opens on its grid', !!bar && bar.dataset.view === 'grid' && !!grid);
+  // Its recipe made its own as the project opened changes no number: nothing said to have changed since its run.
+  await wait(1500);
+  expect('a table whose recipe became its own as the project opened is up to date', !q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-slot="table-changed"]`), q('[data-slot="table-changed"]')?.textContent?.slice(0, 120));
+  await picture?.('library-1-grid');
+  viewButton('Parameters')?.click();
+  const own = await until(() => {
+    const o = [...document.querySelectorAll<HTMLElement>('[data-slot="own-objects"] [data-slot="own-object"]')];
+    return o.length >= 2 ? o : null;
+  }, 15_000);
+  const editor = await until(() => shown(q('[data-tool-panel="parameters"]')), 10_000);
+  expect('Parameters lists its own objects, every one its own, the first in the editor', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor, { own: own?.length ?? 0 });
+  await picture?.('library-2-parameters');
+  viewButton('Recipe')?.click();
+  const recipe = await until(() => shown(q('[data-tool-panel="case"]')), 20_000);
+  expect('Recipe shows the table a step at a time', !!recipe);
+  setTableView('grid');
+
+  // Save one of its parameter tables to the library.
+  const assumptions = (await tableRecipe(base.id)).find((o) => o.owned && o.kind === 'parameter table');
+  expect('Base owns a parameter table', !!assumptions, assumptions?.name);
+  q('[data-slot="table-save"]')?.click();
+  const what = await until(() => q<HTMLSelectElement>('select[aria-label="What to save"]'));
+  pick(what, assumptions?.id ?? '');
+  await wait(300);
+  await typeIn('Its name in the library: a new name, or one there already for its next revision', 'Check assumptions');
+  await typeIn("What it's for", 'The bench check');
+  q('[data-slot="save-library-make"]')?.click();
+  const saved = await until(() => (/saved to .* revision (\d+)/.exec(said()) ? said() : null), 15_000);
+  expect('Save to library writes the next revision and says so', !!saved, saved);
+  const listed = await until(() => row('dataflows', 'Check assumptions'), 10_000);
+  expect("the library's item is listed under Library", !!listed, listed?.dataset.id);
+  await picture?.('library-3-saved');
+
+  // Add it to the 50m table: keys mapped, rows previewed, added.
+  row('case', 'Reserves 50m')?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === other.id, 10_000);
+  q('[data-slot="table-add"]')?.click();
+  const item = await until(() => q<HTMLSelectElement>('select[aria-label="The library item"]'));
+  pick(item, 'Check assumptions');
+  const rowsSaid = await until(() => q('[data-slot="add-library-rows"]'), 15_000);
+  expect('Add from library previews the rows coming in', Number(rowsSaid?.dataset.in) > 0, { in: rowsSaid?.dataset.in, left: rowsSaid?.dataset.left, keys: document.querySelectorAll('[data-slot="add-library-keys"] [data-key]').length });
+  await picture?.('library-4-add');
+  q('[data-slot="add-library-make"]')?.click();
+  const fromLibrary = await (async () => {
+    for (let k = 0; k < 150; k++) {
+      const got = (await tableRecipe(other.id)).find((o) => o.library_item === 'Check assumptions');
+      if (got) return got;
+      await wait(100);
+    }
+    return null;
+  })();
+  expect('the table owns a copy noting the item and its revision', !!fromLibrary && fromLibrary.owned && (fromLibrary.library_revision ?? 0) >= 1, { said: said().slice(0, 120), revision: fromLibrary?.library_revision });
+
+  // Update from library: what would change, row by row.
+  viewButton('Parameters')?.click();
+  const updateButton = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].find((o) => o.dataset.id === fromLibrary?.id)?.parentElement?.querySelector<HTMLElement>('[data-slot="own-object-update"]'), 15_000);
+  updateButton?.click();
+  const changes = await until(() => q('[data-slot="library-changes"]'), 10_000);
+  // Nothing changed in the library since it was added: said so, with nothing to take.
+  const head = q('[data-slot="library-changes-head"]');
+  expect('Update from library says the table is up to date with the library, nothing to take', !!changes && head?.dataset.nothing === 'yes' && !q('[data-slot="library-update-make"]'), head?.textContent?.slice(0, 80));
+  await picture?.('library-5-update');
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="library-changes"] button')].find((b) => b.textContent === 'Close' || b.textContent === 'Not now')?.click();
+
+  // Copy Base, then compare the copy with it: the same.
+  row('case', 'Reserves Base')?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === base.id, 10_000);
+  q('[data-slot="table-copy"]')?.click();
+  await typeIn("The copy's name", 'Check copy');
+  q('[data-slot="copy-table-make"]')?.click();
+  const copied = await until(() => (row('case', 'Check copy')?.getAttribute('aria-current') === 'true' ? row('case', 'Check copy') : null), 60_000);
+  expect('Copy table makes Check copy and opens it', !!copied, said().slice(0, 120));
+  q('[data-slot="table-compare"]')?.click();
+  const same = await until(() => q('[data-slot="compare-same"]') ?? q('[data-slot="compare-recipe"]') ?? q('[data-slot="compare-totals"]'), 20_000);
+  expect('Compare finds the copy the same as Base', same?.dataset.slot === 'compare-same', { slot: same?.dataset.slot, lines: same?.querySelectorAll('li, tr').length });
+  await picture?.('library-6-compare');
+
+  // The library's item opened from the list.
+  row('dataflows', 'Check assumptions')?.click();
+  const view = await until(() => q('[data-slot="library-item"]'), 10_000);
+  expect('a library item opens with Add to a table', view?.dataset.name === 'Check assumptions' && !!q('[data-slot="add-library-form"]'));
+  await picture?.('library-7-item');
+  return { ...results, failures };
+}
