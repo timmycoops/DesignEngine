@@ -183,8 +183,17 @@ pub enum LibraryBody {
     /// A dataflow with what it reads, by name, since ids differ from project to project: its parameter tables and
     /// lookups, its add-ons, and the scripts it loads.
     Dataflow { flow: LibraryFlow },
-    /// A whole recipe: the dataflow, the parameter tables the table's setup reads in order, and the levels it expects.
-    Recipe { flow: LibraryFlow, tables: Vec<NamedTable>, levels: Vec<String> },
+    /// A whole recipe: the dataflow, the parameter tables the table's setup reads in order, the levels it expects, and
+    /// the table's ranges (0113), their words naming other ranges by name, since ids differ from table to table.
+    Recipe {
+        flow: LibraryFlow,
+        tables: Vec<NamedTable>,
+        levels: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ranges: Vec<crate::Range>,
+    },
+    /// A range (0113): its words, other ranges named by name, or the nodes it picked.
+    Range { range: crate::Range },
 }
 
 /// A parameter table and its name.
@@ -231,6 +240,7 @@ impl LibraryItem {
             LibraryBody::ParameterTable { .. } => "parameter table",
             LibraryBody::Dataflow { .. } => "dataflow",
             LibraryBody::Recipe { .. } => "recipe",
+            LibraryBody::Range { .. } => "range",
         }
     }
 }

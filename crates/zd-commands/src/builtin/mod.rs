@@ -46,6 +46,7 @@ mod read_by;
 mod setup_view;
 mod object_script;
 mod recipe;
+mod ranges;
 mod table_fields;
 mod table_import;
 mod brief;
@@ -99,6 +100,7 @@ pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, cas
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, RunRowDataflow, RunRowDataflowParams, check_case, row_columns_of, row_flow, row_flows, run_row_flow};
 pub use object_script::{ObjectScript, ObjectScriptParams};
 pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, read_library, table_compare, write_library};
+pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
@@ -210,6 +212,10 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, SetTableFields);
     registry.register(Module::Reserves, AddFractionSet);
     registry.register(Module::Reserves, OwnRecipe);
+    registry.register(Module::Reserves, SaveRange);
+    registry.register(Module::Reserves, RenameRange);
+    registry.register(Module::Reserves, DeleteRange);
+    registry.register(Module::Reserves, MakeRanges);
     registry.register(Module::Reserves, LibraryAdd);
     registry.register(Module::Reserves, LibraryUpdate);
     registry.register(Module::Reserves, CopyTable);

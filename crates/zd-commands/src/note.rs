@@ -169,6 +169,7 @@ codes! {
     ImportedVolumes = "reserves.imported_volumes", "A reserves run read from a table, not block solids: its volumes are imported, not the volumes of record (engine rule 9)";
     RowsStopped = "table.rows_stopped", "Rows a case's row dataflow stopped on, by step, the first named with its line: its columns left empty on them, the rest run";
     TableCheckOut = "table.check_out", "A mine's own check, check() or required() in a table script, that leaves are out of: each leaf named by its levels, with how far out or what it's missing";
+    RangeNodesMissing = "table.range_nodes_missing", "Nodes a range picked that the table no longer has: kept on the range and listed, never dropped";
     WorkflowPicked = "workflow.picked", "A workflow step's input that is the objects as picked, as no rule finds them";
     ObjectSolidsDeleted = "object.solids_deleted", "Solids deleted, with their volume, so a report can account for it";
 }

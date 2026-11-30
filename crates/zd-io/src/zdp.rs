@@ -308,6 +308,9 @@ struct TableAt {
     /// Its fraction sets (decision 6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fraction_sets: Vec<zd_core::FractionSet>,
+    /// Its ranges (decision 0113).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ranges: Vec<zd_core::Range>,
 }
 
 #[derive(Clone)]
@@ -567,6 +570,7 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     objects: table.objects,
                     levels: table.levels.clone(),
                     fraction_sets: table.fraction_sets.clone(),
+                    ranges: table.ranges.clone(),
                 };
                 Placed::Json(serde_json::to_string(&at).map_err(|e| StoreError::Format(e.to_string()))?)
             }
@@ -1002,7 +1006,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                         }
                         columns
                         };
-                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets };
+                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges };
                         let done = zd_core::convert_table(&mut table);
                         if !done.is_empty() {
                             converted.push(done.words(&names[row]));

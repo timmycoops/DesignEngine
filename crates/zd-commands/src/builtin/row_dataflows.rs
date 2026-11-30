@@ -247,7 +247,15 @@ fn run_row_flow_keeping(
     t.columns.retain(|c| !own.contains(&c.name.as_str()));
     let n = t.rows();
     let keys = filter_keys(f);
-    let in_range: Vec<usize> = (0..n).filter(|&r| zd_core::filter_fits(&f.range, &row_attributes_of(&t, r, Some(&keys)))).collect();
+    // Its range may name the table's ranges (0113): the rows they hold. One the table hasn't is refused, never run on
+    // nothing.
+    zd_core::ranges::check(&t.ranges, &f.range, None).map_err(|e| format!("{}'s range: {e}", f.name))?;
+    for s in &f.flow.steps {
+        if let Some(formula) = &s.formula {
+            zd_core::ranges::check(&t.ranges, &formula.when, None).map_err(|e| format!("{}'s step {}: {e}", f.name, s.step))?;
+        }
+    }
+    let in_range: Vec<usize> = zd_core::leaves::rows_fitting(&t, &f.range);
     let mut ran = RowsRan { rows: in_range.len(), outside: n - in_range.len(), ..Default::default() };
     // Its own columns, empty, numbers with their unit and rule, words after.
     let mut values: BTreeMap<String, Vec<Option<f64>>> = BTreeMap::new();
@@ -278,7 +286,8 @@ fn run_row_flow_keeping(
         }
         done += 1;
         if let Some(formula) = &s.formula {
-            let rows: Vec<usize> = in_range.iter().copied().filter(|&r| zd_core::filter_fits(&formula.when, &row_attributes_of(&t, r, Some(&keys)))).collect();
+            let fits: std::collections::HashSet<usize> = zd_core::leaves::rows_fitting(&t, &formula.when).into_iter().collect();
+            let rows: Vec<usize> = in_range.iter().copied().filter(|r| fits.contains(r)).collect();
             run_formula_step(&t, f, &s.step, &formula.script, &rows, &keys, &libraries, &lookups, &mut values, &mut words, &mut ran)?;
         } else if let Some(table_step) = &s.table {
             let script = super::table_script::compile_table_script(&table_step.script, libraries.clone()).map_err(|e| format!("the table script step {}: {e}", s.step))?;
@@ -660,8 +669,7 @@ pub fn row_dataflow_at_step(project: &zd_core::Project, table: ObjectId, dataflo
         said: ran_all.said.iter().filter(|l| mine(l)).cloned().collect(),
         ..RowsRan::default()
     };
-    let keys = filter_keys(&f);
-    let in_range: Vec<usize> = (0..t.rows()).filter(|&r| zd_core::filter_fits(&f.range, &row_attributes_of(t, r, Some(&keys)))).collect();
+    let in_range: Vec<usize> = zd_core::leaves::rows_fitting(t, &f.range);
     let steps = on
         .iter()
         .map(|s| RowStepInfo {

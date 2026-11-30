@@ -173,7 +173,7 @@ pub fn map_keys(t: &ParameterTable, map: &BTreeMap<String, Option<String>>) -> (
 /// add-ons, its scripts (one missing added, shared; one differing left as the project has it and said), and the
 /// dataflow pointing at them. Returns the dataflow's new id and the add-ons'.
 #[allow(clippy::too_many_arguments)]
-fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &LibraryItem, map: &BTreeMap<String, Option<String>>, chosen: &mut BTreeSet<String>, changes: &mut Vec<Change>, said: &mut Vec<String>) -> (ObjectId, Vec<ObjectId>) {
+fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &LibraryItem, map: &BTreeMap<String, Option<String>>, ranges: &[zd_core::Range], chosen: &mut BTreeSet<String>, changes: &mut Vec<Change>, said: &mut Vec<String>) -> (ObjectId, Vec<ObjectId>) {
     let mut ids: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let by_name = |name: &str| flow.names.iter().filter(|(_, n)| n.eq_ignore_ascii_case(name)).map(|(id, _)| *id).collect::<Vec<_>>();
     let mark = |a: &mut Attributes| {
@@ -214,7 +214,7 @@ fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &L
     }
     let mut add_ons = Vec::new();
     for a in &flow.add_ons {
-        let (id, _) = flow_changes(project, a, owner, from, map, chosen, changes, said);
+        let (id, _) = flow_changes(project, a, owner, from, map, ranges, chosen, changes, said);
         for old in by_name(&a.name) {
             ids.insert(old, id);
         }
@@ -222,6 +222,16 @@ fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &L
     }
     let mut d = flow.dataflow.clone();
     recipe::repoint_dataflow(&mut d, &ids);
+    // Its steps' filters name ranges by name in the library (0113): the table's by id here; one it hasn't is said, and
+    // a run refuses the step until the table has it.
+    for step in &mut d.steps {
+        if let Some(f) = &mut step.formula {
+            match zd_core::ranges::to_ids(ranges, &f.when) {
+                Ok(w) => f.when = w,
+                Err(e) => said.push(format!("{}'s step {}: {e}", flow.name, step.step)),
+            }
+        }
+    }
     let id = ObjectId::new();
     let mut a = owned(&Attributes::new(), owner);
     mark(&mut a);
@@ -295,13 +305,19 @@ impl Command for LibraryAdd {
                 format!("{rows} rows as its own parameter table")
             }
             LibraryBody::Dataflow { flow } => {
-                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &mut chosen, &mut changes, &mut said);
+                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &table.ranges, &mut chosen, &mut changes, &mut said);
                 s.dataflow = id;
                 s.add_ons = (!add_ons.is_empty()).then_some(add_ons);
                 "as its dataflow".to_string()
             }
-            LibraryBody::Recipe { flow, tables, levels } => {
-                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &mut chosen, &mut changes, &mut said);
+            LibraryBody::Recipe { flow, tables, levels, ranges } => {
+                // Its ranges first, so its steps' filters find them (0113).
+                for r in ranges {
+                    let (name, left) = add_range(&mut next.ranges, r, &p.map);
+                    said.extend(left.into_iter().map(|l| format!("range {name}: {l}")));
+                }
+                let s = next.setup.as_mut().expect("a setup");
+                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &next.ranges.clone(), &mut chosen, &mut changes, &mut said);
                 s.dataflow = id;
                 s.add_ons = (!add_ons.is_empty()).then_some(add_ons);
                 let mut list = Vec::new();
@@ -324,6 +340,11 @@ impl Command for LibraryAdd {
                     said.push(format!("the recipe expects levels {} and this table has {}", levels.join(" › "), have.join(" › ")));
                 }
                 "as its recipe".to_string()
+            }
+            LibraryBody::Range { range } => {
+                let (name, left) = add_range(&mut next.ranges, range, &p.map);
+                said.extend(left);
+                format!("as its range {name}")
             }
         };
         changes.push(Change::revise_body(object, Body::Table(Arc::new(next))));
@@ -366,6 +387,7 @@ fn library_table(item: &LibraryItem, name: &str) -> Option<ParameterTable> {
             }
             all.into_iter().find(|t| name.to_lowercase().starts_with(&t.name.to_lowercase())).map(|t| t.table.clone())
         }
+        LibraryBody::Range { .. } => None,
     }
 }
 
@@ -502,7 +524,14 @@ fn flow_of(project: &Project, id: ObjectId) -> Result<LibraryFlow, String> {
         names.insert(a, f.name.clone());
         add_ons.push(f);
     }
-    Ok(LibraryFlow { name: base(&o.name), dataflow: (**d).clone(), names, tables, add_ons, scripts })
+    // Its steps' filters naming its table's ranges by name, since ids differ from table to table (0113).
+    let mut dataflow = (**d).clone();
+    if let Some(Body::Table(t)) = recipe::owner_of(&o.attributes).and_then(|t| project.object(t)).map(|t| &t.body) {
+        for f in dataflow.steps.iter_mut().filter_map(|s| s.formula.as_mut()) {
+            f.when = zd_core::ranges::to_names(&t.ranges, &f.when);
+        }
+    }
+    Ok(LibraryFlow { name: base(&o.name), dataflow, names, tables, add_ons, scripts })
 }
 
 /// Save to library (decision 7): one of a table's parameter tables or its dataflow, or with `object` none its whole
@@ -513,7 +542,10 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
     if name.trim().is_empty() {
         return Err("a library item needs a name".into());
     }
+    // A range by name: its words naming other ranges by name, as the library keeps them (0113).
+    let portable = |r: &zd_core::Range| zd_core::Range { words: zd_core::ranges::to_names(&tb.ranges, &r.words), ..r.clone() };
     let body = match object {
+        Some(id) if tb.ranges.iter().any(|r| r.id == id) => LibraryBody::Range { range: portable(tb.ranges.iter().find(|r| r.id == id).expect("found")) },
         Some(id) => {
             let o = project.object(id).ok_or("no such object")?;
             match &o.body {
@@ -534,7 +566,7 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
                     tables.push(NamedTable { name: base, table: (**pt).clone() });
                 }
             }
-            LibraryBody::Recipe { flow, tables, levels: tb.level_names() }
+            LibraryBody::Recipe { flow, tables, levels: tb.level_names(), ranges: tb.ranges.iter().map(portable).collect() }
         }
     };
     let mut library = zd_io::read_library(path).map_err(|e| e.to_string())?;
@@ -664,6 +696,19 @@ pub fn table_compare(project: &Project, a: ObjectId, b: ObjectId) -> Result<Tabl
     };
     let ((oa, ta), (ob, tb)) = (get(a)?, get(b)?);
     let mut out = TableComparison::default();
+    // Its ranges first (0113, decision 2), by name: one only on one table, or one whose words or nodes differ.
+    for x in &ta.ranges {
+        match tb.ranges.iter().find(|y| y.name.eq_ignore_ascii_case(&x.name)) {
+            Some(y) if x.words_said(&ta.ranges) != y.words_said(&tb.ranges) || x.nodes != y.nodes => {
+                out.recipe.push(format!("range {}: {} against {}", x.name, x.words_said(&ta.ranges), y.words_said(&tb.ranges)));
+            }
+            Some(_) => {}
+            None => out.recipe.push(format!("range {} only in {}", x.name, oa.name)),
+        }
+    }
+    for y in tb.ranges.iter().filter(|y| !ta.ranges.iter().any(|x| x.name.eq_ignore_ascii_case(&y.name))) {
+        out.recipe.push(format!("range {} only in {}", y.name, ob.name));
+    }
     let (ra, rb) = (recipe::recipe_of(project, ta), recipe::recipe_of(project, tb));
     let pt = |id: ObjectId| match project.object(id).map(|o| (&o.name, &o.body)) {
         Some((n, Body::ParameterTable(t))) => Some((n.clone(), (**t).clone())),
@@ -767,7 +812,51 @@ fn item_tables(item: &LibraryItem) -> Vec<&ParameterTable> {
         LibraryBody::ParameterTable { table } => vec![table],
         LibraryBody::Dataflow { flow } => flow.tables.iter().map(|t| &t.table).collect(),
         LibraryBody::Recipe { flow, tables, .. } => flow.tables.iter().chain(tables).map(|t| &t.table).collect(),
+        LibraryBody::Range { .. } => Vec::new(),
     }
+}
+
+/// The ranges a library item holds (0113).
+fn item_ranges(item: &LibraryItem) -> Vec<&zd_core::Range> {
+    match &item.body {
+        LibraryBody::Range { range } => vec![range],
+        LibraryBody::Recipe { ranges, .. } => ranges.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A library range added to a table's ranges (0113, decision 2): its words' keys mapped as Add from library maps a
+/// parameter table's, a word for a key not in this table left out and said; the ranges it names found by name; a name
+/// the table has already given a number. Returns its name and what was left out.
+fn add_range(ranges: &mut Vec<zd_core::Range>, from: &zd_core::Range, map: &BTreeMap<String, Option<String>>) -> (String, Vec<String>) {
+    let mut left = Vec::new();
+    let mut words = BTreeMap::new();
+    for (k, v) in &from.words {
+        if k.eq_ignore_ascii_case(zd_core::ranges::RANGE_KEY) {
+            match zd_core::ranges::to_ids(ranges, &BTreeMap::from([(k.clone(), v.clone())])) {
+                Ok(w) => words.extend(w),
+                Err(e) => left.push(format!("{e}, so it names none")),
+            }
+            continue;
+        }
+        match map.iter().find(|(m, _)| m.eq_ignore_ascii_case(k)) {
+            Some((_, Some(to))) => {
+                words.insert(to.clone(), v.clone());
+            }
+            Some((_, None)) => left.push(format!("{k}: {v} left out, not in this table")),
+            None => {
+                words.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let mut name = from.name.clone();
+    let mut n = 2;
+    while ranges.iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
+        name = format!("{} ({n})", from.name);
+        n += 1;
+    }
+    ranges.push(zd_core::Range { id: ObjectId::new(), name: name.clone(), words, nodes: from.nodes.clone() });
+    (name, left)
 }
 
 /// Add from library previewed: each key put where `map` says, else where the table has it by name, else not in this
@@ -780,6 +869,18 @@ pub fn library_add_preview(project: &Project, table: ObjectId, library: &Library
     let mut keys: Vec<KeyMap> = Vec::new();
     for pt in item_tables(it) {
         for f in &pt.filters {
+            if keys.iter().any(|k| k.key.eq_ignore_ascii_case(f)) {
+                continue;
+            }
+            let to = match map.iter().find(|(k, _)| k.eq_ignore_ascii_case(f)) {
+                Some((_, v)) => v.clone(),
+                None => choices.iter().find(|c| c.eq_ignore_ascii_case(f)).cloned(),
+            };
+            keys.push(KeyMap { key: f.clone(), to });
+        }
+    }
+    for r in item_ranges(it) {
+        for f in r.words.keys().filter(|k| !k.eq_ignore_ascii_case(zd_core::ranges::RANGE_KEY)) {
             if keys.iter().any(|k| k.key.eq_ignore_ascii_case(f)) {
                 continue;
             }

@@ -226,9 +226,10 @@ pub fn setup_view(project: &Project, log: &[crate::LogEntry], table: ObjectId) -
     let all: Vec<&Arc<Object>> = project.objects().collect();
     let blocks = BlocksView {
         layers: setup.blocks.layers.iter().map(|&l| (l, project.layer(l).map_or_else(|| "a layer since deleted".to_string(), |x| x.name.clone()))).collect(),
-        filter: setup.blocks.filter.clone(),
+        // Ranges said by name (0113).
+        filter: zd_core::ranges::to_names(&t.ranges, &setup.blocks.filter),
         named: setup.blocks.ids.len(),
-        picked: setup.blocks.resolve(all.iter().copied()).len(),
+        picked: setup.blocks.resolve_in(all.iter().copied(), &zd_core::Ranges::of(t, &object.attributes)).len(),
     };
 
     let mut fields: Vec<FieldView> = Vec::new();

@@ -77,6 +77,9 @@ fn registry_lists_every_builtin_with_a_spec() {
             "object.trim",
             "parameters.export_csv",
             "parameters.save",
+            "range.delete",
+            "range.rename",
+            "range.save",
             "reserves.run",
             "script.save",
             "seam.build_model",
@@ -135,7 +138,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "surface.from_mesh",
             "surface.import",
             "surface.merge",
-            "surface.triangulate", "table.calculate", "table.copy", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.own_recipe", "table.remove_column", "table.run_dataflow", "table.script", "table.setup", "table.take_in", "table.update_records",
+            "surface.triangulate", "table.calculate", "table.copy", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.make_ranges", "table.own_recipe", "table.remove_column", "table.run_dataflow", "table.script", "table.setup", "table.take_in", "table.update_records",
             "workflow.save",
         ]
     );

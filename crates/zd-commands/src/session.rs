@@ -302,7 +302,31 @@ impl Session {
         session.relink_beside(&links, path);
         session.rename_older_fields();
         session.own_older_recipes();
+        session.make_older_ranges();
         Ok(session)
+    }
+
+    /// A table's filters kept before ranges (decision 0113, point 8) made its ranges as the project opens, by a
+    /// `table.make_ranges` run each, logged and undone like any other, and said with what opening converted.
+    fn make_older_ranges(&mut self) {
+        let tables: Vec<(ObjectId, String)> = self
+            .project
+            .objects()
+            .filter_map(|o| match &o.body {
+                Body::Table(t) if crate::builtin::has_old_filters(t) => Some((o.id, o.name.clone())),
+                _ => None,
+            })
+            .collect();
+        for (id, name) in tables {
+            match self.run("table.make_ranges", serde_json::json!({ "table": id })) {
+                Ok(record) => {
+                    let said = record.notes.first().map(|n| n.text.clone()).unwrap_or_default();
+                    let said = said.strip_prefix(&format!("{name}: ")).unwrap_or(&said).to_string();
+                    self.converted.push(format!("{name}: {said}, as the project opened; save to keep it"));
+                }
+                Err(e) => self.converted.push(format!("{name}: its filters as ranges as the project opened, not done: {e}")),
+            }
+        }
     }
 
     /// Dataflows saved with a field's old name (`builtin::RENAMED_FIELDS`) renamed as the project opens, each by a
