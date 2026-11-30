@@ -58,7 +58,8 @@ pub struct GridColumn {
     pub folders: Vec<String>,
     pub unit: String,
     pub text: bool,
-    pub add_up: Option<AddUp>,
+    pub rule: Option<zd_core::FieldRule>,
+    pub basis: Option<zd_core::Basis>,
     /// Written by a run, entered by a person, or calculated (decisions 2 and 6): only an entered column's cells are typed in.
     pub kind: zd_core::ColumnKind,
     /// A calculated column's script and how it adds up, for its editor.
@@ -128,13 +129,13 @@ pub struct Grid {
 fn grid_column(c: &TableColumn) -> GridColumn {
     let mut parts: Vec<String> = c.name.split('\\').map(str::to_string).collect();
     let label = parts.pop().unwrap_or_default();
-    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: matches!(c.values, ColumnValues::Text(_)), add_up: c.add_up.clone(), kind: c.kind, calculated: None }
+    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: matches!(c.values, ColumnValues::Text(_)), rule: c.rule.clone(), basis: c.basis, kind: c.kind, calculated: None }
 }
 
 fn calc_column(c: &zd_core::CalculatedColumn) -> GridColumn {
     let mut parts: Vec<String> = c.name.split('\\').map(str::to_string).collect();
     let label = parts.pop().unwrap_or_default();
-    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: false, add_up: None, kind: zd_core::ColumnKind::Calculated, calculated: Some(c.clone()) }
+    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: false, rule: Some(c.rule.clone()), basis: None, kind: zd_core::ColumnKind::Calculated, calculated: Some(c.clone()) }
 }
 
 /// The table as a grid: a total row, a subtotal a group of each `group` column under its parent, and the leaves under
@@ -253,7 +254,7 @@ impl Build<'_> {
         let depth = path.len();
         if depth < self.group.len() {
             let mut children: Vec<(String, Vec<usize>, Vec<Option<Cell>>)> =
-                children_of(&self.group[depth], &self.words[depth], leaves).into_iter().map(|(w, under)| {
+                children_of(Some(self.table), &self.group[depth], &self.words[depth], leaves).into_iter().map(|(w, under)| {
                     let cells = self.cells(&under);
                     (w, under, cells)
                 }).collect();
@@ -417,7 +418,7 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
             let mut c = TableColumn::number(&k, "", values.collect());
             if Some(k.as_str()) == density {
                 c.unit = "t/m3".into();
-                c.add_up = Some(AddUp::Volume);
+                c.rule = Some(AddUp::Volume.into());
             }
             c
         } else {
@@ -431,7 +432,7 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
         };
         columns.push(column);
     }
-    Table { columns, calculated: Vec::new(), setup: None, objects: false }
+    Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }
 }
 
 #[cfg(test)]
@@ -454,6 +455,7 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         }
     }
 

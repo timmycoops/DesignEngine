@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use zd_core::{AttrValue, Body, CalcAddUp, CalculatedColumn, Project};
+use zd_core::{AttrValue, Body, CalculatedColumn, Project};
 
 use super::brief::{BriefFor, ScriptKind};
 use super::formulas::FormulaProblem;
@@ -51,7 +51,7 @@ fn problems_of(e: &str) -> Vec<FormulaProblem> {
 
 fn calculated(b: &BriefFor) -> CalculatedColumn {
     let name = if b.name.trim().is_empty() { "value".to_string() } else { b.name.trim().to_string() };
-    CalculatedColumn { name, unit: String::new(), script: b.source.clone(), adds: CalcAddUp::Sum, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
+    CalculatedColumn { name, unit: String::new(), script: b.source.clone(), rule: zd_core::FieldRule::AddsUp, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
 }
 
 fn calc_table(project: &Project, b: &BriefFor) -> Result<zd_core::Table, CommandError> {

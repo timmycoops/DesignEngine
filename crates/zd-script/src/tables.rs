@@ -21,7 +21,7 @@ use starlark::values::list::{AllocList, UnpackList};
 use starlark::values::none::NoneOr;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, UnpackValue, Value, ValueLike};
 use starlark_derive::{starlark_module, starlark_value};
-use zd_core::{ColumnValues, Table, TableColumn};
+use zd_core::{ColumnValues, FieldRule, Table, TableColumn};
 use zd_reserves::AddUp;
 
 /// What the engine does for a table script, in Rust: a number column added up over some rows by its own rule (as the grid
@@ -122,7 +122,7 @@ fn take(table: &Table, rows: &[usize]) -> Table {
             ..c.clone()
         })
         .collect();
-    Table { columns, calculated: Vec::new(), setup: None, objects: false }
+    Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }
 }
 
 /// A column's cell for Starlark.
@@ -217,7 +217,7 @@ fn column_from<'v>(name: &str, unit: &str, add_up: Option<AddUp>, items: &[Value
         }
     }
     let mut c = TableColumn::number(name, unit, out);
-    c.add_up = add_up;
+    c.rule = add_up.map(Into::into);
     Ok(c)
 }
 
@@ -296,7 +296,7 @@ fn table_methods(builder: &mut MethodsBuilder) {
             let values = match &c.values {
                 ColumnValues::Number(_) => {
                     let v: Vec<Option<f64>> = groups.iter().map(|(_, rows)| this.work.add_up(&this.table, &c.name, rows)).collect();
-                    if c.add_up.is_none() && v.iter().all(Option::is_none) && !groups.is_empty() {
+                    if c.rule.is_none() && v.iter().all(Option::is_none) && !groups.is_empty() {
                         note(&this.notes, format!("{} has no rule to add up by, so it's empty in the groups: give it one, t.with_column(name, values, adds=\"sum\")", c.name));
                     }
                     ColumnValues::Number(v)
@@ -314,7 +314,7 @@ fn table_methods(builder: &mut MethodsBuilder) {
             };
             columns.push(TableColumn { values, ..c.clone() });
         }
-        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false }))
+        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }))
     }
 
     /// A number column added up over every row by its own rule; None where no row has a value.
@@ -395,25 +395,28 @@ fn table_methods(builder: &mut MethodsBuilder) {
                 ColumnValues::Text(v) => ColumnValues::Text(rows.iter().map(|r| r.and_then(|r| v[r].clone())).collect()),
             };
             // A rule naming columns beside it names them with the prefix too.
-            let add_up = c.add_up.clone().map(|a| match a {
-                AddUp::Mass { density } if !prefix.is_empty() && !density.contains('\\') => AddUp::Mass { density: format!("{prefix}{density}") },
-                AddUp::Ratio { of, per } if !prefix.is_empty() => AddUp::Ratio { of: format!("{prefix}{of}"), per: format!("{prefix}{per}") },
+            let named = |n: &str| if prefix.is_empty() || n.contains('\\') { n.to_string() } else { format!("{prefix}{n}") };
+            let weight = |w: &zd_core::WeightBy| zd_core::WeightBy { field: named(&w.field), times: w.times.as_deref().map(named) };
+            let rule = c.rule.clone().map(|r| match r {
+                FieldRule::WeightedBy(w) => FieldRule::WeightedBy(weight(&w)),
+                FieldRule::Approximate(w) => FieldRule::Approximate(weight(&w)),
+                FieldRule::Ratio { of, per } => FieldRule::Ratio { of: named(&of), per: named(&per) },
                 other => other,
             });
-            columns.push(TableColumn { name: format!("{prefix}{}", c.name), add_up, values, ..c.clone() });
+            columns.push(TableColumn { name: format!("{prefix}{}", c.name), rule, values, ..c.clone() });
         }
         let unmatched = matched.iter().filter(|m| m.is_none()).count();
         if unmatched > 0 {
             note(&this.notes, format!("{unmatched} of {}'s {} rows had no row in {} with the same {}", this.name, this.table.rows(), other.name, on.join(", ")));
         }
-        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false }))
+        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }))
     }
 
     /// Only these columns, in this order.
     fn select<'v>(this: &TableHandle, columns: Value<'v>) -> anyhow::Result<TableHandle> {
         let wanted = names(columns, "select's columns")?;
         let columns = wanted.iter().map(|n| this.column(n).cloned()).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false }))
+        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }))
     }
 
     /// Every column but these.
@@ -423,7 +426,7 @@ fn table_methods(builder: &mut MethodsBuilder) {
             this.column(n)?;
         }
         let columns = this.table.columns.iter().filter(|c| !gone.contains(&c.name)).cloned().collect();
-        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false }))
+        Ok(this.made(&this.name, Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }))
     }
 
     /// Columns renamed, `{"old": "new"}`.
@@ -559,6 +562,6 @@ pub(crate) fn table_globals(builder: &mut GlobalsBuilder) {
                 anyhow::bail!("units or adds name {n}, which isn't one of the new table's columns");
             }
         }
-        Ok(TableHandle { name: name.to_string(), table: Arc::new(Table { columns: out, calculated: Vec::new(), setup: None, objects: false }), work: run.work.clone(), notes: run.notes.clone() })
+        Ok(TableHandle { name: name.to_string(), table: Arc::new(Table { columns: out, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }), work: run.work.clone(), notes: run.notes.clone() })
     }
 }

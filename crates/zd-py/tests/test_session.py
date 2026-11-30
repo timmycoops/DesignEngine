@@ -279,10 +279,37 @@ def a_case_is_kept_at_a_step(s, table, assumptions):
     assert "coal,,10" in s.object(assumptions)["csv"], "the edit wasn't saved"
 
 
+def a_table_keeps_its_levels_and_fields(tmp):
+    """Table model, Nodes and fields plan: a CSV of 2 strips x 3 blocks x 3 horizons taken in as a table, its blocks put
+    in a site's own order, its ash weighted by tonnes on an air-dried basis, the nodes next to S3_B2_U, and all of it
+    kept through a save and reopen with nothing to convert."""
+    s = zd.Session()
+    lines = ["strip,block,seam,volume (m3),tonnes (t),ash (%)"]
+    ash = 10
+    for strip in ("S3", "S4"):
+        for block in ("B1", "B2", "B3"):
+            for seam in ("OB", "U", "L"):
+                lines.append(f"{strip},{block},{seam},1000,1400,{ash}")
+                ash += 1
+    table = s.run("table.import", name="Blocks", csv="\n".join(lines) + "\n")["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "strip"}, {"name": "block", "positions": ["B3", "B2", "B1"]}, {"name": "seam"}])
+    s.run("table.fields", table=table, fields=[{"name": "ash", "rule": {"by": "weighted_by", "field": "tonnes"}, "basis": "air_dried"}])
+    nodes = {n["node"]: n for n in s.neighbours(table)}
+    mid = nodes["S3_B2_U"]
+    assert (mid["above"], mid["below"], mid["next"], mid["before"]) == ("S3_B2_OB", "S3_B2_L", "S3_B1_U", "S3_B3_U"), mid
+    assert nodes["S4_B3_OB"]["before"] is None and nodes["S4_B3_OB"]["above"] is None, nodes["S4_B3_OB"]
+    path = os.path.join(tmp, "levels and fields.zdp")
+    s.save(path)
+    again = zd.Session.open(path)
+    assert again.open_notes == [], again.open_notes
+    assert again.neighbours(table) == s.neighbours(table)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
         the_gate_open_list_run_read(tmp, original)
+        a_table_keeps_its_levels_and_fields(tmp)
     a_workflow_is_captured_and_run_again()
     several_strings_are_one_run()
     pieces_are_joined_into_one()

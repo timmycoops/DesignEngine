@@ -623,29 +623,50 @@ export const objectsAttributes = (objects: string[]) => invoke<Record<string, bo
 /** Each solid's own volume and every attribute, in the order asked, for the block table; null volume if it's gone. */
 export const solidsTable = (objects: string[]) => invoke<{ volume: number | null; attributes: Record<string, boolean | number | string> }[]>('solids_table', { objects });
 
-/** A column of a grid (Tables and scripts plan, decision 1): its full name, last part, folders, unit and rule. */
+/** What a weighted field is weighted by (Table model, Nodes and fields plan, decision 4): a field that adds up, times a
+ * factor on each node where one is named (volume × rd is tonnes). */
+export interface WeightBy {
+  field: string;
+  times?: string;
+}
+
+/** How a table's field splits and adds (Nodes and fields plan, decision 3): one rule a field, written or calculated. */
+export type FieldRule =
+  | { by: 'sum' }
+  | ({ by: 'weighted_by' } & WeightBy)
+  | { by: 'same'; total?: 'largest' | 'smallest' | 'words' | 'nothing' }
+  | { by: 'ratio'; of: string; per: string }
+  | { by: 'from_inputs' }
+  | ({ by: 'approximate' } & WeightBy);
+
+/** The basis a tonnage or quality is on (decision 5). */
+export type Basis = 'in_situ' | 'air_dried' | 'as_received' | 'dry';
+
+/** A column of a grid (Tables and scripts plan, decision 1): its full name, last part, folders, unit, rule and basis. */
 export interface GridColumn {
   name: string;
   label: string;
   folders: string[];
   unit: string;
   text: boolean;
-  add_up: AddUp | null;
-  /** Written by a run, entered by a person, or calculated: only an entered column's cells are typed in (decision 2). */
-  kind: 'written' | 'entered' | 'calculated';
+  rule: FieldRule | null;
+  basis?: Basis | null;
+  /** Written by a run, from its input (source), entered by a person, or calculated: only an entered column's cells are
+   * typed in (decision 2). */
+  kind: 'written' | 'source' | 'entered' | 'calculated';
   /** A calculated column's script and rule, for its editor (decision 6). */
   calculated?: CalculatedColumn;
 }
 
-/** How a calculated column adds up over a group (decision 6): from the group's own inputs, or its rows' values by a rule. */
-export type CalcAddUp = { by: 'from_inputs' | 'sum' | 'max' | 'min' } | { by: 'weighted_by'; column: string };
 
 /** A column worked out from each row by a formula, `def formula(row, p): row.name = …`, kept as its script. */
 export interface CalculatedColumn {
   name: string;
   unit?: string;
   script: string;
-  adds: CalcAddUp;
+  /** How it adds up over a group (decision 6, the Nodes and fields plan's one rule): worked out again from the group's
+   * own inputs, or its rows' values by a rule. */
+  rule: FieldRule;
   /** The parameter tables its `p` reads, by id, in order. */
   parameters?: string[];
 }
@@ -1100,7 +1121,7 @@ export interface RowColumnAt {
   field: string;
   column: string;
   unit: string;
-  add_up: ColumnField['add_up'] | null;
+  rule: FieldRule | null;
   words: boolean;
   before: number | null;
   after: number | null;

@@ -488,7 +488,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     // A calculated column (decision 6): waste over coal by volume, from each group's own inputs. Every strip's is its
     // own waste volume over its coal volume, the total the pit's; traced on a leaf it sets itself; one undo takes it off.
     const ratioScript = 'def formula(row):\n    row.waste_to_coal = row["Insitu\\\\Waste\\\\volume"] / row["Insitu\\\\Coal\\\\volume"]\n';
-    const ratioColumn = { name: 'waste_to_coal', unit: 'm3/m3', script: ratioScript, adds: { by: 'from_inputs' as const } };
+    const ratioColumn = { name: 'waste_to_coal', unit: 'm3/m3', script: ratioScript, rule: { by: 'from_inputs' as const } };
     await runCommand('table.calculate', { table: baseTable.id, column: ratioColumn });
     started = performance.now();
     const byStripCalc = await tableGrid({ of: 'table', table: baseTable.id }, { group: ['pit', 'strip'], open: [['Pit']], columns: ['waste_to_coal', 'Insitu\\Waste\\volume', 'Insitu\\Coal\\volume'] });
@@ -513,7 +513,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     // A script of the project (decision 9) loaded by a calculated column: every strip's ratio its own waste over coal;
     // in the Parameters tab, + New script opens one whose starter checks clean. Two undos take it all off.
     await runCommand('script.save', { name: 'waste', source: 'def ratio(w, c):\n    return w / c if c else None\n' });
-    const loadingColumn = { name: 'by_script', script: 'load("waste", "ratio")\ndef formula(row):\n    row.by_script = ratio(row["Insitu\\\\Waste\\\\volume"], row["Insitu\\\\Coal\\\\volume"])\n', adds: { by: 'from_inputs' as const } };
+    const loadingColumn = { name: 'by_script', script: 'load("waste", "ratio")\ndef formula(row):\n    row.by_script = ratio(row["Insitu\\\\Waste\\\\volume"], row["Insitu\\\\Coal\\\\volume"])\n', rule: { by: 'from_inputs' as const } };
     await runCommand('table.calculate', { table: baseTable.id, column: loadingColumn });
     const byScript = await tableGrid({ of: 'table', table: baseTable.id }, { group: ['pit', 'strip'], open: [['Pit']], columns: ['by_script', 'Insitu\\Waste\\volume', 'Insitu\\Coal\\volume'] });
     const scriptRows = byScript.rows.filter((r) => r.kind !== 'leaf');

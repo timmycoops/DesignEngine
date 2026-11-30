@@ -258,7 +258,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             script: "def formula(row):
     row.ash_doubled = row.ash * 2
 ".into(),
-            adds: zd_core::CalcAddUp::WeightedBy { column: "volume".into() },
+            rule: zd_core::FieldRule::WeightedBy(zd_core::WeightBy::field("volume")),
             parameters: vec![],
             scripts: vec![],
             lookups: vec![],
@@ -283,9 +283,10 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             row_dataflows: vec![zd_core::RowDataflow { dataflow: zd_core::ObjectId::new(), tables: Some(vec![zd_core::ObjectId::new()]), range: [("strip".to_string(), "1-6".to_string())].into() }],
         }),
         objects: false,
+        ..Default::default()
     };
     // The Objects table's own calculated columns (Table setup plan, decision 9): a table of no rows, marked.
-    let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), setup: None, objects: true };
+    let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), setup: None, objects: true, ..Default::default() };
     p.apply(RunId::new(), vec![Change::Create { name: "assumptions".into(), layer: "parameters".into(), attributes: Attributes::new(), body: Body::ParameterTable(Arc::new(parameters)) }])
         .unwrap();
     let table_id = named(&p, "assumptions").id;
@@ -328,7 +329,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     assert_eq!(t.column("comment").unwrap().kind, zd_core::ColumnKind::Entered, "an entered column stays entered");
     assert_eq!(t.column("ash").unwrap().kind, zd_core::ColumnKind::Written);
     assert_eq!(t.calculated.len(), 1, "a calculated column comes back with its script and rule");
-    assert_eq!(t.calculated[0].adds, zd_core::CalcAddUp::WeightedBy { column: "volume".into() });
+    assert_eq!(t.calculated[0].rule, zd_core::FieldRule::WeightedBy(zd_core::WeightBy::field("volume")));
     let Body::Dataflow(d) = &named(&back, "reserves").body else { panic!("a dataflow") };
     assert_eq!(d.parameters, [table_id]);
     let id = named(&p, "Base in situ").id;

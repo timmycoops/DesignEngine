@@ -1,7 +1,7 @@
 //! `table.import`: a CSV read into a table of the project (the Build Plan's "Tables and scripts plan", decision 12), so a
 //! Deswik or Vulcan reserves export, or blocks with a site's own attribute names, can be run through a dataflow by a
 //! mapping. Its first line names the columns (a unit in brackets, `Vol (m3)`); a column whose every filled cell is a
-//! number is numbers, the rest words. The columns are entered, as a person brings them in: no run wrote them. A column
+//! number is numbers, the rest words. The columns are Source, the table's input (Table model, decision 8): changed by importing again, not typed over. A column
 //! in cubic metres or tonnes adds up by summing; the others have no rule until a script gives one.
 
 use std::sync::Arc;
@@ -57,10 +57,13 @@ pub fn table_of_csv(csv: &str) -> Result<Table, String> {
             }
             _ => TableColumn::text(name, cells.iter().map(|c| Some(c.trim().to_string()).filter(|w| !w.is_empty())).collect()),
         };
-        columns.push(column.entered());
+        let mut column = column;
+        column.kind = zd_core::ColumnKind::Source;
+        columns.push(column);
     }
-    let table = Table { columns, ..Table::default() };
+    let mut table = Table { columns, ..Table::default() };
     table.check()?;
+    zd_core::table_model::settle_written(&mut table);
     Ok(table)
 }
 
@@ -116,8 +119,8 @@ mod tests {
         assert!(matches!(t.column("Strip").unwrap().values, ColumnValues::Number(_)));
         assert!(matches!(t.column("Blk").unwrap().values, ColumnValues::Text(_)));
         let vol = t.column("Vol").unwrap();
-        assert_eq!((vol.unit.as_str(), vol.add_up.is_some()), ("m3", true), "cubic metres sum");
-        assert!(t.column("RD_ad").unwrap().add_up.is_none(), "no rule until a script gives one");
+        assert_eq!((vol.unit.as_str(), vol.rule.is_some()), ("m3", true), "cubic metres sum");
+        assert!(t.column("RD_ad").unwrap().rule.is_none(), "no rule until a script gives one");
         assert!(table_of_csv("a,b\n").is_err(), "a header and no rows");
     }
 }

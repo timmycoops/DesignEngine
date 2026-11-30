@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, Change, ColumnKind, ColumnValues, ObjectId, ObjectKind, Table, TableColumn};
+use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Table, TableColumn};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
 
@@ -174,7 +174,7 @@ impl Command for EnterInTable {
         }
         let mut t: Table = (**table).clone();
         let at = match t.columns.iter().position(|c| c.name == name) {
-            Some(at) if t.columns[at].kind == ColumnKind::Written => {
+            Some(at) if t.columns[at].kind.is_written() => {
                 return Err(CommandError::Invalid(format!("{name} was written by the run: a reserve is changed through its blocks, its parameter rows or a formula, never typed over")));
             }
             Some(at) => at,
@@ -246,7 +246,7 @@ impl Command for RemoveColumn {
             t.calculated.remove(at);
         } else {
             let at = table.columns.iter().position(|c| c.name == p.column).ok_or_else(|| CommandError::Invalid(format!("{} has no column {}", object.name, p.column)))?;
-            if table.columns[at].kind == ColumnKind::Written {
+            if table.columns[at].kind.is_written() {
                 return Err(CommandError::Invalid(format!("{} was written by the run: only a column entered by hand, or calculated, comes out", p.column)));
             }
             t.columns.remove(at);
@@ -333,10 +333,14 @@ impl Command for CalculateInTable {
         if table.column(name).is_some() {
             return Err(CommandError::Invalid(format!("{name} is a column of the table's values already: name the calculated column something else")));
         }
-        if let zd_core::CalcAddUp::WeightedBy { column } = &c.adds
-            && !matches!(table.column(column).map(|t| &t.values), Some(ColumnValues::Number(_)))
-        {
-            return Err(CommandError::Invalid(format!("{name} is weighted by {column}, which isn't a column of numbers in the table")));
+        if let Some(w) = c.rule.weight() {
+            let column = table.beside(name, &w.field).unwrap_or(&w.field);
+            if !matches!(table.column(column).map(|t| &t.values), Some(ColumnValues::Number(_))) {
+                return Err(CommandError::Invalid(format!("{name} is weighted by {column}, which isn't a column of numbers in the table")));
+            }
+            if table.column(column).and_then(|t| t.rule.as_ref()) != Some(&zd_core::FieldRule::AddsUp) {
+                return Err(CommandError::Invalid(format!("{name} can't be weighted by {column}: a weight has to add up (tonnes, a volume), and {column} doesn't")));
+            }
         }
         // Its parameter tables read as the run reads them, each recorded as an input; the scripts it loads bound by name.
         for &id in &c.parameters {

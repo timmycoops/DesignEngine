@@ -229,8 +229,8 @@ fn each_block_s_horizons_and_benches_are_written_in_situ_with_their_own_values()
     assert_eq!(missing, ["9 in situ pieces with no length: no block attribute or parameter row gave it", "4 in situ pieces with no ash: no block attribute or parameter row gave it"], "these blocks were never measured");
     assert!(record.notes.iter().all(|n| n.severity < Severity::Warning), "{:?}", record.notes);
     // How each column adds up goes with it, for any summary.
-    assert_eq!(t.column(&at(COAL, "ash")).unwrap().add_up, Some(zd_reserves::AddUp::Mass { density: "rd".into() }));
-    assert_eq!(t.column(&at(COAL, "thickness")).unwrap().add_up, None, "a thickness doesn't add up across leaves");
+    assert_eq!(t.column(&at(COAL, "ash")).unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Mass { density: "rd".into() })));
+    assert_eq!(t.column(&at(COAL, "thickness")).unwrap().rule, None, "a thickness doesn't add up across leaves");
 }
 
 /// The levels are the dataflow's: here pit, strip, block and seam, no bench, each block in pit West, so B2's U benches
@@ -532,7 +532,7 @@ fn coal_is_written_on_the_in_situ_basis_by_preston_sanders() {
         assert!(close(value(&t, b, &at(COAL, "tonnes")).unwrap(), 10_000.0 * dis(rd)), "bench {bench}");
     }
     assert!(close(value(&t, u, &at(WASTE, "tonnes")).unwrap(), 115_000.0) && close(value(&t, u, &at(WASTE, "rd_rom")).unwrap(), 2.3));
-    assert_eq!(t.column(&at(COAL, "ash_is")).unwrap().add_up, Some(zd_reserves::AddUp::Mass { density: at(COAL, "rd_is") }));
+    assert_eq!(t.column(&at(COAL, "ash_is")).unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Mass { density: at(COAL, "rd_is") })));
 }
 
 /// The notebook's formula cells (decision 0081): `densities` traced on B1's U (RD 1.4, Mad 3 %, Mis 8 %) sets rd_is to
@@ -2080,7 +2080,7 @@ fn a_run_writes_each_block_s_width_dip_and_centroid() {
     let a = (0..t.rows()).find(|&i| value(&t, i, &at(COAL, "volume")).is_some_and(|v| close(v, 10_000.0))).expect("A's leaf");
     assert!(close(value(&t, a, &at(COAL, "centroid_z")).unwrap(), 39.0));
     let col = |name: &str| t.column(&at(WASTE, name)).unwrap();
-    assert!(col("dip").add_up.is_none() && col("width").add_up.is_none() && col("centroid_z").add_up.is_some());
+    assert!(col("dip").rule.is_none() && col("width").rule.is_none() && col("centroid_z").rule.is_some());
     assert_eq!((col("dip").unit.as_str(), col("centroid_z").unit.as_str()), ("deg", "m"));
 }
 
@@ -3865,7 +3865,7 @@ fn a_dataflow_runs_on_a_table_through_a_mapping_and_says_its_volumes_are_importe
     let from_table = created(&ran)[0];
     let (a, b) = (table(&s, solids), table(&s, from_table));
     let mut compared = 0;
-    for c in a.columns.iter().filter(|c| c.add_up == Some(zd_reserves::AddUp::Sum) && ["Imported\\", "Insitu\\", "ROM\\"].iter().any(|f| c.name.starts_with(f))) {
+    for c in a.columns.iter().filter(|c| c.rule == Some(zd_core::FieldRule::AddsUp) && ["Imported\\", "Insitu\\", "ROM\\"].iter().any(|f| c.name.starts_with(f))) {
         let (x, y) = (total(&a, &c.name), total(&b, &c.name));
         assert!((x - y).abs() <= 1e-9 * x.abs().max(1.0), "{}: {x} from solids, {y} from the table", c.name);
         compared += 1;

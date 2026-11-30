@@ -95,7 +95,7 @@ fn groups_under(by: &[String], words: &[Vec<String>], path: Vec<String>, rows: &
         out.push((path, rows.to_vec()));
         return;
     }
-    for (word, under) in crate::reserves_view::children_of(&by[depth], &words[depth], rows) {
+    for (word, under) in crate::reserves_view::children_of(None, &by[depth], &words[depth], rows) {
         let mut p = path.clone();
         p.push(word);
         groups_under(by, words, p, &under, out);
