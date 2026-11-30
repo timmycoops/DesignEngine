@@ -33,7 +33,7 @@ Priorities, in order: **correctness of geometry and volumes**, **speed**, **feel
 | Package manager (JS) | pnpm |
 | Zips | `zip` crate, deflate only (`docs/decisions/0019-solids-by-the-thousand.md`) |
 | Deswik XML | `quick-xml` and `base64` (`docs/decisions/0036-deswik-drawings.md`) |
-| Formulas | Starlark (`starlark` crate 0.14.2, patched in `vendor/starlark` to leave serde_json's `arbitrary_precision` off) in `zd-script`: the arithmetic and tests a site edits, kept in the dataflow; what moves material between units stays built in (`docs/decisions/0077-formulas-in-starlark.md`) |
+| Formulas | Starlark (`starlark` crate 0.14.2, patched in `vendor/starlark` to leave serde_json's `arbitrary_precision` off) in `zd-script`: the arithmetic and tests a site edits, kept in the dataflow; the move itself stays built in, while what moves and how much is a step a site edits: material changes only through engine functions (`measure`, `move`, `dig`, `wash`) (`docs/decisions/0077-formulas-in-starlark.md`, `docs/decisions/0111-the-table-model.md`) |
 | Scheduling | `zd-sched`: HiGHS through the `highs` crate for the blender's linear programmes, `rayon` for cases in parallel, `rust_xlsxwriter` for Excel output, `chrono` direct, Apache ECharts for charts and Gantts, each added when its workstream lands (`docs/decisions/0100-scheduler.md`) |
 
 ## Engine rules (non-negotiable)
