@@ -430,7 +430,7 @@ impl PySession {
     /// found neither where they were nor beside it.
     #[getter]
     fn open_notes(&self) -> Vec<String> {
-        self.inner.open_notes().to_vec()
+        self.inner.open_notes().iter().chain(self.inner.converted()).cloned().collect()
     }
 
     /// Shows or hides a layer by name, as its tick in the app does: display state, saved with the project, not a run

@@ -758,6 +758,11 @@ pub fn settle_written(table: &mut Table) -> Vec<(String, String)> {
     table.sync_levels()
 }
 
+/// Whether a field is a tonnage or a weighted quality with no basis, so a planner should set one (decision 5).
+pub fn needs_basis(c: &TableColumn) -> bool {
+    c.basis.is_none() && matches!(c.values, ColumnValues::Number(_)) && (c.unit == "t" || c.rule.as_ref().is_some_and(|r| r.weight().is_some_and(|w| w.times.is_some())))
+}
+
 /// Converts a table saved before this workstream (decision 10): its levels kept from the guess with their positions,
 /// what came from the input marked Source, a basis where the name or weight says it plainly. Rules were read already
 /// (`RuleFile`). Does nothing to a table that keeps its own levels.

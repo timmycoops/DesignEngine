@@ -161,6 +161,39 @@ The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Ti
     seam › bench kept, 24 fields marked Source, a basis set on 199, and 18 tonnages left for the planner to set (tonnes
     worked with a density whose name doesn't say its basis, in the Loss, Dilution, Working section and other folders).
     The large pit and PIT B were not compared: neither file holds a reserves table until its workflow is run.
+- **Workstream 1b, the app** (the Build Plan's "Fields and levels in the app plan", all eight decisions agreed by Tim on
+  30 November, "Yes, all eight"):
+  - A table's bar on the Tables side (an imported table under Inputs, a reserves table under Results) has **Levels…**
+    and **Fields…**, the latter with the count of fields needing a basis; a header's right-click opens Fields at that
+    field. The Objects table has neither: it isn't a stored table, its columns are the solids' attributes.
+  - Each header carries, after its unit, its basis (is, ad, ar, db), ≈ for an approximate field, *source* for a column
+    from the input, and an orange *basis?* on a tonnage or quality with none; its tip says its kind and rule in words.
+  - `FieldsDialog`: every field grouped by folder, those needing a basis first; its kind shown; how it splits and adds,
+    its weight (the fields that add up) × a factor, or what its total shows; its basis; its unit; one Set, one
+    `table.fields`, one undo; a refusal said with the field named. + Fraction set adds a set's empty columns.
+  - `LevelsDialog`: levels moved, taken out or added from a words column; positions dragged into order, Natural order,
+    From the seam model (its setup's stack or model) and Top down; positions a run added flagged new; one Set, one
+    `table.levels`.
+  - **What opening changed**: the session keeps what opening converted apart from the geology notes
+    (`Session::converted`, `check_links`'s `converted`); the app says it in its own message, each table's line with Set
+    them…, which opens that table under Results with Fields filtered to its fields needing a basis. Python's
+    `open_notes` lists both.
+  - The shell's `table_model` gives the dialogs a table's levels (kept, or as the guess makes them), the positions a run
+    added since, its words columns, every field, its fraction sets and its setup's horizons.
+  - Tests: `tests/tableFields.test.mjs` (positions in natural, bench and model order; a weight's name beside its field;
+    a rule's kind changed; what opening says of a table); the app bench check `--fields` (below).
+  - The bench check `--fields <project.zdp>` (`app/src/bench/fieldsCheck.ts`) drives both dialogs on the workflow demo
+    made by main's build: the conversion lines, the header tags, a basis set and its tag gone, a weight on a field's own
+    volume refused and said, a fraction set added, the blocks dragged into another order, each undone, with pictures.
+    Run at the desk on 30 November: all 17 steps pass. Opening says a line for each of the two tables; the Base grid's
+    headers carry 85 basis tags, 8 source and 18 basis?; Fields opens with the 18 first; air dried set on
+    Imported\Coal\tonnes takes, its tag goes (18 to 17) and undo takes it off; Imported\Waste\volume weighted by itself
+    is refused, named, nothing written; Wash added with 7 fractions F1.30 to S2.00; the last of 15 blocks dragged first
+    is kept and undone. Getting there found three things in the check, not the app: `--pictures` sent any check not on
+    its list to the scenery pictures (`--fields` added to it), a new worktree has no `bench/out` for the results, and
+    hidden panels of the other tables answered the check's first button (its looks and clicks now stay in the Base
+    table's panel, which says its table, `data-table`). The Fields list puts basis and unit before the weight, so they
+    stay in view.
 - Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
   synthetic demo and on the golden pit (counts only), and time the rewritten steps on the large mine (140k blocks)
   against today's run, before the old built-in steps go.

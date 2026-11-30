@@ -80,6 +80,8 @@ import { FindCommand } from './workspace/FindCommand';
 import { Ribbon, type StageId } from './workspace/Ribbon';
 import { rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
 import { openItem } from './workspace/tablesSide';
+import { OpeningChanged } from './panels/OpeningChanged';
+import { askFields } from './panels/fieldsAsk';
 import type { Side } from './tools';
 import type { ToolUse } from './workspace/ToolMenu';
 import type { WorksOn } from './panels/worksOn';
@@ -155,6 +157,8 @@ export default function App() {
   const [viewportHost] = useState(() => Object.assign(document.createElement('div'), { className: 'viewport-host' }));
   const [hostMounted, setHostMounted] = useState(false);
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
+  // What opening converted (Fields and levels in the app plan, decision 6), shown once as the project opens.
+  const [opening, setOpening] = useState<string[] | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<FrameStats | null>(null);
   const [backend, setBackend] = useState('starting…');
@@ -836,7 +840,9 @@ export default function App() {
    * `asked` is the menu's Relink geology, which says so when everything is where it was.
    */
   const relinkGeology = async (asked: boolean) => {
-    const { notes, models } = await checkLinks();
+    const { notes, converted, models } = await checkLinks();
+    // What opening converted, said on its own (Fields and levels in the app plan, decision 6).
+    if (!asked && converted.length > 0) setOpening(converted);
     const lost = new Map<string, { missing: number; files: number; models: ModelLinks[] }>();
     for (const m of models)
       for (const f of m.folders.filter((f) => f.missing > 0)) {
@@ -1545,6 +1551,18 @@ export default function App() {
       <DeswikImportDialog file={deswikFile} onCancel={() => setDeswikFile(null)} onImport={importDeswik} />
       <DeswikImportDialog file={spryFile} source={SPRY} onCancel={() => setSpryFile(null)} onImport={importSpry} />
       <RepairDialog meshes={notSolids} onLeave={() => setNotSolids(null)} onFix={fixNotSolids} />
+      <OpeningChanged
+        lines={opening}
+        onClose={() => setOpening(null)}
+        onSet={(name) => {
+          const table = summary?.objects.find((o) => o.kind === 'table' && o.name === name);
+          setOpening(null);
+          if (!table) return;
+          openItem('results', table.id);
+          if (dockRef.current) showPanel(dockRef.current, 'results');
+          askFields(table.id, true);
+        }}
+      />
       <ExportSolidsDialog
         solids={solidsOut?.solids ?? null}
         layerName={(solid) => summary?.layers.find((l) => l.id === solid.layer)?.name ?? ''}

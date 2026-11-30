@@ -12,7 +12,10 @@ import { fmt } from './format';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
-import { changedWords, type Entry, gridCsv, groupsKept, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
+import { FieldsDialog } from './FieldsDialog';
+import { LevelsDialog } from './LevelsDialog';
+import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
+import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 
 /**
  * The reserves table (decision 0075, workstream 5a of 0070), the fields as rows as Tim asked: a node picked in the tree on
@@ -139,6 +142,19 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const [updating, setUpdating] = useState(false);
   /** A calculated column open in its editor (decision 6): the one changed, or a new one. */
   const [calcOpen, setCalcOpen] = useState<{ editing: CalculatedColumn | null } | null>(null);
+  // The table's Fields and Levels dialogs (Fields and levels in the app plan, decisions 1, 3 and 5), and an ask for
+  // Fields from What opening changed (decision 6).
+  const [fieldsOpen, setFieldsOpen] = useState<{ focus?: string; needs?: boolean } | null>(null);
+  const [levelsOpen, setLevelsOpen] = useState(false);
+  const needing = useMemo(() => (grid?.every ?? []).filter(needsBasis).length, [grid]);
+  useEffect(() => {
+    const take = () => {
+      const ask = takeFieldsAsk(tableId);
+      if (ask) setFieldsOpen({ needs: ask.needs });
+    };
+    take();
+    return onFieldsAsk(take);
+  }, [tableId]);
   /** The leaf picked in the grid, by its row: what a calculated column's formula runs on. */
   const [pickedRow, setPickedRow] = useState<{ row: number; label: string } | null>(null);
   /**
@@ -475,7 +491,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const crumbs: { label: string; path: string[] }[] =[{ label: 'All', path: [] }, ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   return (
-    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table">
+    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table" data-table={tableId}>
       <div className="flex w-52 shrink-0 flex-col border-r border-border">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
           {picker}
@@ -626,6 +642,21 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
             <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={!breakdown} title={view === 'grid' ? 'The grid as shown, its groups and the leaves opened, as CSV, exact values' : "This node's breakdown as CSV, exact values"} onClick={saveCsv}>
               <Download className="size-3.5" /> CSV
             </Button>
+            <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={!table} title="The table's levels top down and each one's positions in order: the tree, breakdown and grid follow them" onClick={() => setLevelsOpen(true)} data-slot="open-levels">
+              Levels…
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              disabled={!table}
+              title="How each field splits and adds, its basis and unit, set in one go; a header's right-click opens it at that field"
+              onClick={() => setFieldsOpen({})}
+              data-slot="open-fields"
+            >
+              Fields…
+              {needing > 0 && <span className="rounded border border-warning px-1 text-[10px] text-warning" title={`${needing} tonnages or qualities with no basis`}>{needing}</span>}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -638,6 +669,8 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
           </span>
         </div>
         {error && <div className="px-2 py-1 text-destructive">{error}</div>}
+        {fieldsOpen && table && <FieldsDialog table={table.id} name={table.name} focus={fieldsOpen.focus} needsOnly={fieldsOpen.needs} onClose={() => setFieldsOpen(null)} />}
+        {levelsOpen && table && <LevelsDialog table={table.id} name={table.name} onClose={() => setLevelsOpen(false)} />}
         {updating && table && (
           <UpdateRecords target={{ of: 'table', table: table.id }} keys={[...levelsNow, 'case']} what={['leaf', 'leaves']} onClose={() => setUpdating(false)} />
         )}
@@ -685,6 +718,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
               onEdit={(c, cells) => void enter(c, cells)}
               onRemove={(c) => void removeColumn(c)}
               onEditCalc={(c) => c.calculated && setCalcOpen({ editing: c.calculated })}
+              onField={(c) => setFieldsOpen({ focus: c.name })}
             />
           </div>
         )}

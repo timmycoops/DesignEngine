@@ -539,6 +539,8 @@ pub async fn open_project(path: String, state: State<'_, AppState>) -> Result<Pr
 pub struct LinksReply {
     /// Seam models relinked to grid folders found beside the project when it opened, and folders found neither way.
     notes: Vec<String>,
+    /// What opening converted, a line a table saved before (Fields and levels in the app plan, decision 6).
+    converted: Vec<String>,
     models: Vec<ModelLinks>,
 }
 
@@ -548,7 +550,7 @@ pub struct LinksReply {
 pub async fn check_links(state: State<'_, AppState>) -> Result<LinksReply, String> {
     let app = state.app.clone();
     blocking(move || {
-        let (notes, models) = {
+        let (notes, converted, models) = {
             let app = app.lock().unwrap();
             let models: Vec<(ObjectId, String, Arc<SeamModel>)> = app
                 .session
@@ -559,10 +561,10 @@ pub async fn check_links(state: State<'_, AppState>) -> Result<LinksReply, Strin
                     _ => None,
                 })
                 .collect();
-            (app.session.open_notes().to_vec(), models)
+            (app.session.open_notes().to_vec(), app.session.converted().to_vec(), models)
         };
         let models = models.into_iter().map(|(object, name, model)| ModelLinks { object, name, check: check_grid_links(&model) }).collect();
-        Ok(LinksReply { notes, models })
+        Ok(LinksReply { notes, converted, models })
     })
     .await?
 }
@@ -799,6 +801,21 @@ pub async fn solids_table(objects: Vec<ObjectId>, state: State<'_, AppState>) ->
                 None => SolidRow { volume: None, attributes: Attributes::default() },
             })
             .collect())
+    })
+    .await?
+}
+
+/// A table's levels and fields for the Levels and Fields dialogs (Fields and levels in the app plan).
+#[tauri::command]
+pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let project = app.session.project();
+        match &project.object(table).ok_or("no such object")?.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::table_model(project, t)),
+            _ => Err("not a table".to_string()),
+        }
     })
     .await?
 }
@@ -2252,6 +2269,8 @@ pub struct BenchConfig {
     /// With `--case <project.zdp>`, the Reserves case tab opened on the project's first reserves table, a setting typed
     /// and the whole case read back as it runs again (Reserves case plan, workstream 4).
     case: Option<String>,
+    /// With `--fields <project.zdp>`, a table's Fields and Levels dialogs driven (Fields and levels in the app plan).
+    fields: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2310,6 +2329,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         workflow: args.iter().any(|a| a == "--workflow"),
         dataflow: args.iter().position(|a| a == "--dataflow").and_then(|i| args.get(i + 1)).cloned(),
         case: args.iter().position(|a| a == "--case").and_then(|i| args.get(i + 1)).cloned(),
+        fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

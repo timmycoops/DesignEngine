@@ -4,7 +4,7 @@ import { EditableCell } from '@/design-system/kit';
 import { ROW_HEIGHT, useRowWindow } from '@/design-system/DataTable';
 import { cn } from 'cn';
 import { fmt } from './format';
-import { cellText, columnTip, heldText, pastedLines, type Sort } from './tableGrid';
+import { BASIS_TAGS, BASIS_WORDS, cellText, columnTip, heldText, needsBasis, pastedLines, type Sort } from './tableGrid';
 import { unitLabel } from './reservesTable';
 
 /**
@@ -29,6 +29,7 @@ export function TableGrid({
   onEdit,
   onRemove,
   onEditCalc,
+  onField,
 }: {
   grid: Grid;
   sort: Sort;
@@ -48,6 +49,8 @@ export function TableGrid({
   onRemove?: (column: GridColumn) => void;
   /** A calculated column's formula opened (decision 6). */
   onEditCalc?: (column: GridColumn) => void;
+  /** A header's right-click: its field's settings opened (Fields and levels in the app plan, decision 1). */
+  onField?: (column: GridColumn) => void;
 }) {
   // A column pasted from this leaf down: it and the leaves after it, as shown, one value each.
   const pasteDown = (from: GridRow, column: GridColumn, text: string) => {
@@ -73,11 +76,20 @@ export function TableGrid({
                 className={cn('min-w-24 cursor-pointer border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap select-none hover:text-foreground', c.kind === 'entered' && 'text-edited', c.kind === 'calculated' && 'italic')}
                 data-kind={c.kind}
                 onClick={() => onSort(c.name)}
+                onContextMenu={
+                  onField
+                    ? (e) => {
+                        e.preventDefault();
+                        onField(c);
+                      }
+                    : undefined
+                }
               >
                 <span className="inline-flex items-center gap-0.5">
                   {c.folders.length > 0 && <span className="font-normal text-muted-foreground">{c.folders.join(' ')}</span>}
                   {c.label}
                   {c.unit && <span className="font-normal text-muted-foreground">{unitLabel(c.unit)}</span>}
+                  <FieldTags column={c} />
                   {sort?.column === c.name && (sort.descending ? <ChevronDown className="size-3" /> : <ChevronUp className="size-3" />)}
                   {c.kind === 'calculated' && onEditCalc && (
                     <button
@@ -181,5 +193,37 @@ export function TableGrid({
         </div>
       )}
     </div>
+  );
+}
+
+/** A header's tags after its unit (Fields and levels in the app plan, decision 2): its basis, ≈ for an approximate field,
+ * source for one from the table's input, and basis? where a tonnage or quality has none. */
+function FieldTags({ column: c }: { column: GridColumn }) {
+  const tag = 'ml-0.5 rounded border px-1 text-[10px] leading-4 font-semibold';
+  const approx = c.rule?.by === 'approximate';
+  return (
+    <>
+      {c.kind === 'source' && (
+        <span className={cn(tag, 'border-border text-muted-foreground')} data-tag="source" title="From the table's input: changed by taking it in again, not typed over">
+          source
+        </span>
+      )}
+      {c.basis && (
+        <span className={cn(tag, 'border-border text-muted-foreground')} data-tag="basis" title={`On an ${BASIS_WORDS[c.basis]} basis${approx ? '; approximate: it doesn\'t blend linearly' : ''}`}>
+          {approx ? '≈ ' : ''}
+          {BASIS_TAGS[c.basis]}
+        </span>
+      )}
+      {!c.basis && approx && (
+        <span className={cn(tag, 'border-border text-muted-foreground')} data-tag="approximate" title="Approximate: it doesn't blend linearly">
+          ≈
+        </span>
+      )}
+      {needsBasis(c) && (
+        <span className={cn(tag, 'border-warning text-warning')} data-tag="needs-basis" title="A tonnage or quality with no basis: set it in Fields…">
+          basis?
+        </span>
+      )}
+    </>
   );
 }
