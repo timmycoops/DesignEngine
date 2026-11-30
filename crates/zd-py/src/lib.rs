@@ -241,6 +241,21 @@ impl PySession {
         to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's ranges (decision 0113): each with its words (other ranges by name) or the nodes it picked, the nodes it
+    /// holds now by name, the picked keys gone, and where it's used. Saved, renamed and deleted by `range.save`,
+    /// `range.rename` and `range.delete`.
+    fn table_ranges(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let r = zd_commands::builtin::table_ranges(self.inner.project(), object_id(table)?).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// The nodes one of a table's ranges holds now, by name (decision 0113), the range by its name or id.
+    fn range_nodes(&self, table: &str, range: &str) -> PyResult<Vec<String>> {
+        let all = zd_commands::builtin::table_ranges(self.inner.project(), object_id(table)?).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let found = all.into_iter().find(|r| r.name.eq_ignore_ascii_case(range) || r.id.to_string() == range).ok_or_else(|| CommandError::new_err(format!("the table has no range {range}")))?;
+        Ok(found.nodes)
+    }
+
     /// Runs a reserves table again from its setup (decisions 0085, and the Table setup plan's 1 and 6): every block of
     /// its case the setup picks, or those under `only` (`["Pit", "3", "B1"]`), into the table in place. The run's record.
     #[pyo3(signature = (table, only=None))]

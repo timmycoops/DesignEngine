@@ -124,6 +124,7 @@ fn save_add_on(inputs: &Inputs<'_>, p: &SaveDataflowParams) -> Result<Outcome, C
         }
     }
     let mut bound = d.clone();
+    ranges_by_id(inputs, p.dataflow, &mut bound)?;
     bound.scripts = scripts;
     bound.lookups = lookups;
     bound.lookup_names = named.into_iter().map(|(n, _)| n).collect();
@@ -198,6 +199,25 @@ pub struct SaveDataflowParams {
     pub dataflow: Option<ObjectId>,
     pub name: String,
     pub content: Dataflow,
+}
+
+/// A dataflow's steps' filters with the ranges they name kept by id (0113, decision 4), read from the table that owns the
+/// dataflow: refused where a range isn't that table's, or the dataflow is no table's own.
+fn ranges_by_id(inputs: &Inputs<'_>, dataflow: Option<ObjectId>, d: &mut zd_core::Dataflow) -> Result<(), CommandError> {
+    if !d.steps.iter().filter_map(|s| s.formula.as_ref()).any(|f| zd_core::ranges::names_a_range(&f.when)) {
+        return Ok(());
+    }
+    let owner = dataflow.and_then(|id| inputs.project().object(id)).and_then(|o| zd_core::recipe::owner_of(&o.attributes));
+    let Some(table) = owner.and_then(|id| inputs.project().object(id)) else {
+        return Err(CommandError::Invalid("a step names a range, and ranges are a table's: save it as a table's own dataflow".into()));
+    };
+    let Body::Table(t) = &table.body else { return Ok(()) };
+    for step in &mut d.steps {
+        if let Some(f) = &mut step.formula {
+            f.when = zd_core::ranges::to_ids(&t.ranges, &f.when).map_err(|e| CommandError::Invalid(format!("step {}: {e}", step.step)))?;
+        }
+    }
+    Ok(())
 }
 
 impl Command for SaveDataflow {
@@ -281,6 +301,7 @@ impl Command for SaveDataflow {
         // Table script steps (decision 11 of 0099) compile too, and sit after the final writes.
         super::check_table_steps(d, &built_in, &declared.libraries).map_err(CommandError::Invalid)?;
         let mut bound = own.clone();
+        ranges_by_id(inputs, p.dataflow, &mut bound)?;
         bound.scripts = scripts;
         bound.lookups = lookups;
         bound.lookup_names = own_named.into_iter().map(|(n, _)| n).collect();

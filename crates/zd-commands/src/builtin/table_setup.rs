@@ -37,7 +37,14 @@ impl Command for SaveTableSetup {
         let Body::Table(table) = &object.body else {
             return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::Table, found: object.kind() });
         };
-        let s = &p.setup;
+        // Ranges named by name kept by id (0113, decision 4), each one the table has.
+        let mut named = p.setup.clone();
+        let ids = |w: &std::collections::BTreeMap<String, String>| zd_core::ranges::to_ids(&table.ranges, w).map_err(|e| CommandError::Invalid(format!("the setup's filter: {e}")));
+        named.blocks.filter = ids(&named.blocks.filter)?;
+        for row in &mut named.row_dataflows {
+            row.range = ids(&row.range)?;
+        }
+        let s = &named;
         // A table with its own layer (Table model, point 4) keeps it, and its setup picks that layer alone.
         if let Some(own) = table.setup.as_ref().and_then(|old| old.own_layer) {
             let alone = s.blocks.layers == [own] && s.blocks.ids.is_empty();
@@ -107,7 +114,7 @@ impl Command for SaveTableSetup {
             let change = Change::Revise { id: p.table, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(next))) };
             return Ok(Outcome::new(vec![change]).message(format!("saved {}'s setup: {said}, run by {}", object.name, flow.name)));
         }
-        let picked = s.blocks.resolve(inputs.objects());
+        let picked = s.blocks.resolve_in(inputs.objects(), &zd_core::Ranges::of(table, &object.attributes));
         if picked.is_empty() {
             return Err(CommandError::Invalid("the setup picks no blocks: name their layers (and a filter), or the blocks themselves".into()));
         }

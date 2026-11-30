@@ -113,6 +113,9 @@ impl Command for TakeIn {
             None if p.stack.iter().all(|h| h.trim().is_empty()) => return Err(CommandError::Invalid("a table orders each column by a seam model, or by a stack of horizons top down: give one".into())),
             None => {}
         }
+        if zd_core::ranges::names_a_range(&p.filter) {
+            return Err(CommandError::Invalid("a new table has no ranges yet: take its solids in by the filter's words, which it keeps as its range Taken in".into()));
+        }
         let picked = picked_solids(inputs, p)?;
         // Moving solids off another table's own layer would take them from that table: copy them instead.
         if p.how == TakeHow::Move {
@@ -143,7 +146,10 @@ impl Command for TakeIn {
             input: None,
             row_dataflows: Vec::new(),
         };
-        let table = Table { setup: Some(setup), ..Table::default() };
+        // The words it took its solids in by, kept as its range Taken in (0113), for Take in again to read (workstream 4).
+        let words: BTreeMap<String, String> = p.filter.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let ranges = if words.is_empty() { Vec::new() } else { vec![zd_core::Range { id: ObjectId::new(), name: "Taken in".into(), words, nodes: Vec::new() }] };
+        let table = Table { setup: Some(setup), ranges, ..Table::default() };
         let mut attributes: Attributes = [("levels".to_string(), AttrValue::Text(super::reserves_run::levels_words(dataflow)))].into_iter().collect();
         if let Some(case) = case {
             attributes.insert("case".into(), AttrValue::Text(case));

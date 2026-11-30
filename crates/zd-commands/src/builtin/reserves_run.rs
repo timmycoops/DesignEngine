@@ -182,6 +182,8 @@ pub struct ColumnRun<'a> {
     attributes: Vec<Attributes>,
     tables: &'a [Arc<ParameterTable>],
     dataflow: &'a Dataflow,
+    /// The ranges its steps' filters name (0113).
+    ranges: &'a RunRanges,
     rows: Vec<Piece>,
     /// The attributes of the levels below the column, top down: what a piece's leaf is read from.
     lower: &'a [String],
@@ -466,8 +468,25 @@ struct Ran {
 }
 
 /// What a dataflow run reads, settled once before the columns run.
+/// A table's ranges as a run reads them (decision 0113): what its steps' filters may name, with the levels and defaults
+/// a picked node is read by.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RunRanges {
+    ranges: Vec<zd_core::Range>,
+    levels: Vec<String>,
+    defaults: Vec<(String, String)>,
+}
+
+impl RunRanges {
+    pub(crate) fn view(&self) -> zd_core::Ranges<'_> {
+        zd_core::Ranges { ranges: &self.ranges, levels: self.levels.clone(), defaults: self.defaults.clone() }
+    }
+}
+
 pub(crate) struct Prepared {
     name: String,
+    /// The ranges its steps' filters name (0113): the table it runs into, else the table that owns its dataflow.
+    ranges: RunRanges,
     /// The worked examples of a dataflow being edited that don't hold, said: it runs anyway (decision 0081).
     failing: Vec<String>,
     dataflow: Arc<Dataflow>,
@@ -709,6 +728,26 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         None => dataflow.clone(),
     };
     let dataflow = &dataflow;
+    // The ranges its steps' filters may name (0113), read only where one names a range: the table it runs into, else the
+    // table that owns the dataflow.
+    let ranges = if dataflow.steps.iter().filter_map(|s| s.formula.as_ref()).any(|f| zd_core::ranges::names_a_range(&f.when)) {
+        let owner = p.table.or_else(|| get(p.dataflow).ok().and_then(|o| zd_core::recipe::owner_of(&o.attributes)));
+        match owner.and_then(|id| get(id).ok()) {
+            Some(o) => match &o.body {
+                Body::Table(t) => RunRanges { ranges: t.ranges.clone(), levels: zd_core::leaves::levels(t), defaults: zd_core::leaves::level_defaults(&o.attributes) },
+                _ => RunRanges::default(),
+            },
+            None => return Err(CommandError::Invalid(format!("a step of {name} names a range, and it runs into no table that has ranges"))),
+        }
+    } else {
+        RunRanges::default()
+    };
+    // A step naming a range its table hasn't is refused, never run on nothing.
+    for step in &dataflow.steps {
+        if let Some(f) = &step.formula {
+            zd_core::ranges::check(&ranges.ranges, &f.when, None).map_err(|e| CommandError::Invalid(format!("{name}'s step {}: {e}", step.step)))?;
+        }
+    }
     let mut audit_add_ons = Vec::new();
     let mut step_from = BTreeMap::new();
     let dataflow: Arc<Dataflow> = if add_on_ids.is_empty() {
@@ -871,7 +910,7 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
     }
     let audit_tables = audit_tables.join("; ");
     let audit_dataflow = format!("{name} as edited");
-    Ok(Prepared { name: name.to_string(), failing, dataflow: dataflow.clone(), fields, tables, horizons, steps, table_steps, declared, upper, lower, columns, unplaced, audit_dataflow, audit_tables, audit_add_ons, step_from, imported, imported_from })
+    Ok(Prepared { name: name.to_string(), ranges, failing, dataflow: dataflow.clone(), fields, tables, horizons, steps, table_steps, declared, upper, lower, columns, unplaced, audit_dataflow, audit_tables, audit_add_ons, step_from, imported, imported_from })
 }
 
 /// A value from the parameter tables, read in order.
@@ -1233,6 +1272,7 @@ fn begin_column<'a>(prepared: &'a Prepared, key: &ColumnKey, blocks: &[Arc<Objec
         attributes,
         tables: &prepared.tables,
         dataflow: &prepared.dataflow,
+        ranges: &prepared.ranges,
         rows: Vec::new(),
         lower: &prepared.lower,
         upper: &prepared.upper,
@@ -1545,6 +1585,7 @@ fn formula_input(run: &ColumnRun<'_>, step: &DataflowStep, declared: &zd_script:
 /// The units a formula step's filter takes, top down: matched on each unit's labels and its block's attributes.
 fn formula_fits(run: &ColumnRun<'_>, step: &DataflowStep) -> Vec<usize> {
     let when = step.formula.as_ref().map(|f| f.when.clone()).unwrap_or_default();
+    let ranges = run.ranges.view();
     (0..run.column.len())
         .filter(|&at| {
             let u = &run.column.units()[at];
@@ -1554,7 +1595,7 @@ fn formula_fits(run: &ColumnRun<'_>, step: &DataflowStep) -> Vec<usize> {
                     attributes.insert(k.to_string(), AttrValue::Text(v));
                 }
             }
-            zd_core::filter_fits(&when, &attributes)
+            ranges.fits(&when, &attributes)
         })
         .collect()
 }
@@ -3659,7 +3700,7 @@ pub(crate) fn merge_rerun(old: &Table, new: &Table, upper: &[String], case: &str
             TableColumn { name: like.name.clone(), unit: newest.unit.clone(), rule: newest.rule.clone(), basis: newest.basis, kind: like.kind, values }
         })
         .collect();
-    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone() }, lost)
+    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone() }, lost)
 }
 
 /// What a reserves table was made from that has changed since (decision 4 of 0099): its blocks revised since the run
@@ -3744,6 +3785,21 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
             None => out.push(ReadSince::Gone),
         }
     }
+    // A range its steps or its row range name, changed since (0113, decision 9).
+    let dataflow = record.params.get("dataflow").and_then(|v| serde_json::from_value::<ObjectId>(v.clone()).ok());
+    let mut dataflow = dataflow;
+    if let (Some(d), Body::Table(_)) = (dataflow, &table.body) {
+        // A run before the table owned its recipe named the original: its own copy is what it reads now.
+        let forward: BTreeMap<ObjectId, ObjectId> = zd_core::recipe::copied_from(project, table.id).into_iter().map(|(copy, from)| (from, copy)).collect();
+        dataflow = Some(forward.get(&d).copied().unwrap_or(d));
+    }
+    let row_range = match (&table.body, dataflow) {
+        (Body::Table(t), Some(d)) if !copies => t.setup.as_ref().and_then(|s| s.row_dataflows.iter().find(|r| r.dataflow == d)).map(|r| r.range.clone()),
+        _ => None,
+    };
+    for name in super::ranges_changed_since(project, log, record, table, dataflow, row_range.as_ref()) {
+        out.push(ReadSince::Other(name));
+    }
     if copies {
         let read: std::collections::BTreeSet<ObjectId> = record.inputs.iter().map(|i| i.id).collect();
         let after = log.iter().position(|e| matches!(e, crate::LogEntry::Run(r) if r.run == record.run)).unwrap_or(log.len());
@@ -3767,7 +3823,12 @@ pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: 
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let record = table_run(log, object);
     let setup = setup_of(project, log, table)?;
-    let blocks = if setup.input.is_some() { Vec::new() } else { setup.blocks.resolve(project.objects()) };
+    // Its Input by a range of its own (0113).
+    let ranges = match &object.body {
+        Body::Table(t) => zd_core::Ranges::of(t, &object.attributes),
+        _ => zd_core::Ranges::none(),
+    };
+    let blocks = if setup.input.is_some() { Vec::new() } else { setup.blocks.resolve_in(project.objects(), &ranges) };
     if blocks.is_empty() && setup.input.is_none() {
         return Err(CommandError::Invalid(format!("{}'s setup picks no blocks: nothing to run again", object.name)));
     }

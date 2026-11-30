@@ -164,12 +164,17 @@ impl BlockPick {
     /// The project's solids it picks, in the project's order: exactly its ids that are still there, or every solid on its
     /// layers that fits its filter.
     pub fn resolve<'a>(&self, objects: impl IntoIterator<Item = &'a std::sync::Arc<crate::Object>>) -> Vec<crate::ObjectId> {
+        self.resolve_in(objects, &crate::Ranges::none())
+    }
+
+    /// As [`BlockPick::resolve`], its filter naming the table's ranges (decision 0113): the Input by a range.
+    pub fn resolve_in<'a>(&self, objects: impl IntoIterator<Item = &'a std::sync::Arc<crate::Object>>, ranges: &crate::Ranges<'_>) -> Vec<crate::ObjectId> {
         let solids = objects.into_iter().filter(|o| matches!(o.body, crate::Body::Solid(_)));
         if !self.ids.is_empty() {
             let there: Vec<crate::ObjectId> = solids.map(|o| o.id).collect();
             return self.ids.iter().copied().filter(|id| there.contains(id)).collect();
         }
-        solids.filter(|o| self.layers.contains(&o.layer) && crate::filter_fits(&self.filter, &o.attributes)).map(|o| o.id).collect()
+        solids.filter(|o| self.layers.contains(&o.layer) && ranges.fits(&self.filter, &o.attributes)).map(|o| o.id).collect()
     }
 
     /// The pick a run's blocks make: their layers where they're every solid on them, else exactly these.
@@ -296,6 +301,9 @@ pub struct Table {
     /// the Objects table shows, one a project, kept as any table is so each change is a revision and undone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub objects: bool,
+    /// Its ranges (decision 0113): named filters, defined once and used by name in its setup, steps and looks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<crate::Range>,
 }
 
 impl Table {

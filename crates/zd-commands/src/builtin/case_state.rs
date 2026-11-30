@@ -45,7 +45,7 @@ impl CaseState {
 }
 
 /// The runs the log has undone and not redone since.
-fn undone(log: &[LogEntry]) -> HashSet<RunId> {
+pub(crate) fn undone(log: &[LogEntry]) -> HashSet<RunId> {
     let mut out = HashSet::new();
     for e in log {
         match e {
@@ -149,7 +149,11 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
             if let Ok(p) = serde_json::from_value::<super::RunReservesParams>(r.params.clone()) {
                 if setup.input.is_none() {
                     let ran: HashSet<ObjectId> = p.blocks.iter().copied().collect();
-                    let picked: HashSet<ObjectId> = setup.blocks.resolve(project.objects()).into_iter().collect();
+                    let ranges = match &object.body {
+                        Body::Table(t) => zd_core::Ranges::of(t, &object.attributes),
+                        _ => zd_core::Ranges::none(),
+                    };
+                    let picked: HashSet<ObjectId> = setup.blocks.resolve_in(project.objects(), &ranges).into_iter().collect();
                     let added = picked.iter().filter(|id| !ran.contains(id)).count();
                     if added > 0 {
                         why.push(format!("{added} block{} added to what the setup picks", plural(added)));
@@ -205,10 +209,19 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
             None => why.push("it hasn't run on this table".to_string()),
             Some((i, r)) => {
                 why.extend(inputs_changed(project, log, r, table, false));
-                if let Some(then) = setup_before(log, table, i, &undone).and_then(|s| s.row_dataflows.into_iter().find(|d| d.dataflow == listed.dataflow || d.dataflow == was(listed.dataflow)))
-                    && (then.range != listed.range || then.tables != listed.tables)
-                {
-                    why.push(if then.range != listed.range { "its range changed since it ran" } else { "its settings tables changed since it ran" }.to_string());
+                // A range that holds the same rows hasn't changed (0113: words made a range as the project opened), and
+                // tables that are the copies of those it read aren't others.
+                let rows_of = |w: &std::collections::BTreeMap<String, String>| match &object.body {
+                    Body::Table(t) => zd_core::leaves::rows_fitting(t, w),
+                    _ => Vec::new(),
+                };
+                let back = |v: &Option<Vec<ObjectId>>| v.as_ref().map(|v| v.iter().map(|&id| was(id)).collect::<Vec<_>>());
+                if let Some(then) = setup_before(log, table, i, &undone).and_then(|s| s.row_dataflows.into_iter().find(|d| d.dataflow == listed.dataflow || d.dataflow == was(listed.dataflow))) {
+                    let range_moved = then.range != listed.range && rows_of(&then.range) != rows_of(&listed.range);
+                    let tables_moved = then.tables != listed.tables && back(&then.tables) != back(&listed.tables);
+                    if range_moved || tables_moved {
+                        why.push(if range_moved { "its range changed since it ran" } else { "its settings tables changed since it ran" }.to_string());
+                    }
                 }
                 for (above, state) in positions.iter().zip(&out) {
                     match above {

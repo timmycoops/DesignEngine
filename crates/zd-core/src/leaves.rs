@@ -42,8 +42,13 @@ pub fn case_of(attributes: &Attributes) -> String {
 /// The leaves (rows) a filter keeps, in order: every leaf with no filter. A filter names the table's columns as attributes,
 /// a level (`seam: U, M`, `strip: 1-5`) or a field by its folders (`Insitu\Coal\thickness: <0.3`), the name's case aside;
 /// a number is compared as one, words as words, as every filter reads them (decision 0088). A column the table hasn't is
-/// a value that isn't there.
+/// a value that isn't there. `range` names the table's ranges (0113): one of them must hold the row too.
 pub fn rows_fitting(table: &Table, when: &BTreeMap<String, String>) -> Vec<usize> {
+    crate::ranges::rows_named_at(table, when, 0)
+}
+
+/// The rows the words keep, ranges aside.
+pub(crate) fn rows_by_words(table: &Table, when: &BTreeMap<String, String>) -> Vec<usize> {
     let lists: Vec<(Option<&ColumnValues>, &str)> = when
         .iter()
         .filter(|(_, list)| !list.trim().is_empty())

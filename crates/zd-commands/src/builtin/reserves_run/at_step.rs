@@ -56,6 +56,7 @@ impl ColumnState {
             attributes: self.attributes,
             tables: &prepared.tables,
             dataflow: &prepared.dataflow,
+            ranges: &prepared.ranges,
             rows: self.rows,
             lower: &prepared.lower,
             upper: &prepared.upper,
