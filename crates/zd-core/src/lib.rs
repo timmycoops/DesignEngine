@@ -18,6 +18,7 @@ mod mesh;
 mod object;
 mod parameters;
 mod project;
+pub mod recipe;
 mod seam;
 mod table;
 pub mod table_model;

@@ -211,6 +211,36 @@ impl PySession {
         to_py(py, &serde_json::to_value(zd_commands::reserves_view::neighbours(project, t)).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A library file's items, the latest revision of each (Recipe and library plan, decision 4): name, kind, revision
+    /// and what it's for.
+    fn library_items(&self, py: Python<'_>, library: &str) -> PyResult<Py<PyAny>> {
+        let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
+        let items: Vec<serde_json::Value> = lib.latest().iter().map(|i| json!({ "name": i.name, "kind": i.kind(), "revision": i.revision, "note": i.note })).collect();
+        to_py(py, &json!(items))
+    }
+
+    /// Saves one of a table's parameter tables or its dataflow (`object`), or its whole recipe, to a library file as
+    /// the next revision of `name` (decision 7). Returns that revision. The project isn't changed.
+    #[pyo3(signature = (library, table, name, object=None, note=""))]
+    fn library_save(&self, library: &str, table: &str, name: &str, object: Option<&str>, note: &str) -> PyResult<u32> {
+        let object = object.map(object_id).transpose()?;
+        zd_commands::builtin::library_save(self.inner.project(), library, object_id(table)?, object, name, note).map_err(CommandError::new_err)
+    }
+
+    /// What Update from library would do to one of a table's parameter tables (decision 6): the library's changes
+    /// since the revision it came from, the table's own, and rows both changed.
+    fn library_changes(&self, py: Python<'_>, object: &str, library: &str) -> PyResult<Py<PyAny>> {
+        let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
+        let (changes, _) = zd_commands::builtin::library_changes(self.inner.project(), object_id(object)?, &lib).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(changes).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// Two tables compared (decision 8): what differs in their recipes, then the totals that differ.
+    fn table_compare(&self, py: Python<'_>, a: &str, b: &str) -> PyResult<Py<PyAny>> {
+        let c = zd_commands::builtin::table_compare(self.inner.project(), object_id(a)?, object_id(b)?).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// Runs a reserves table again from its setup (decisions 0085, and the Table setup plan's 1 and 6): every block of
     /// its case the setup picks, or those under `only` (`["Pit", "3", "B1"]`), into the table in place. The run's record.
     #[pyo3(signature = (table, only=None))]

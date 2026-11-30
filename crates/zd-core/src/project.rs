@@ -19,6 +19,10 @@ use crate::{Attributes, Body, Layer, LayerId, Object, ObjectId, RunId, object_fi
 pub enum Change {
     /// A new object on the named layer; the layer is created if it does not exist.
     Create { name: String, layer: String, attributes: Attributes, body: Body },
+    /// A new object with an id the run chose, so other changes in the same run can point at it (a table's own copy of
+    /// a parameter table its setup names, the Build Plan's "Recipe and library plan"). An id already in the project, or
+    /// made earlier in the run, is refused.
+    CreateAs { id: ObjectId, name: String, layer: String, attributes: Attributes, body: Body },
     /// The next revision of an object. Fields left `None` carry over. `base` is the revision the
     /// command read, so a change worked out from a stale revision is refused.
     Revise {
@@ -74,6 +78,8 @@ pub struct Applied {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectError {
     MissingObject(ObjectId),
+    /// An object made with an id that's already taken.
+    DuplicateId(ObjectId),
     Deleted(ObjectId),
     /// The command read revision `base`, but the object has moved on to `current`.
     Stale { id: ObjectId, base: u32, current: u32 },
@@ -94,6 +100,7 @@ impl fmt::Display for ProjectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ProjectError::MissingObject(id) => write!(f, "no object {id}"),
+            ProjectError::DuplicateId(id) => write!(f, "object {id} already exists"),
             ProjectError::Deleted(id) => write!(f, "object {id} has been deleted"),
             ProjectError::Stale { id, base, current } => {
                 write!(f, "object {id} is at revision {current}, but the command read revision {base}")
@@ -638,6 +645,17 @@ impl Staged<'_> {
                     return Err(ProjectError::LayerInUse(before.name));
                 }
                 self.layer_edits.push(LayerEdit { place, before, after: None });
+            }
+            Change::CreateAs { id, name, layer, attributes, body } => {
+                non_empty(&name)?;
+                if self.project.object(id).is_some() || self.entries.iter().any(|(e, _)| *e == id) {
+                    return Err(ProjectError::DuplicateId(id));
+                }
+                let layer = self.layer_or_create(layer)?;
+                self.touched.insert(id);
+                let object = Object { id, revision: 1, name: name.clone(), layer, provenance: self.run, attributes, body };
+                self.entries.push((id, Entry { revision: 1, object: Some(Arc::new(object)) }));
+                self.applied.changes.push(AppliedChange { id, revision: 1, change: ChangeKind::Created, name });
             }
             Change::Create { name, layer, attributes, body } => {
                 non_empty(&name)?;

@@ -121,6 +121,30 @@ The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Ti
 9. **The column engine keeps its own rule until workstream 5**; a run writes each column with the rule converted.
 10. **Opening an older project converts it and says so**, saved in the new form only when saved.
 
+## Workstream 2: the recipe on the table and the library
+
+The Build Plan's "Recipe and library plan" sub-tab, all eleven decisions agreed by Tim on 30 November ("Yes, all
+eleven"; decision 3 as recommended, a library file with one in the project when none is set):
+
+1. **A table's recipe is objects it owns**: its dataflows and parameter tables stay project objects, so editors, drafts
+   and undo work, each marked as the table's (`owner`).
+2. **Shared today, own copies on open**: a table sharing one gets its own copy, the original kept in the library, and
+   the numbers stay the same.
+3. **The library is a file** (`.zdlib`) every project points at, set once on the machine; with none set, objects kept in
+   the project's own library.
+4. **It holds** parameter tables, dataflows with the scripts they load, ranges (once workstream 3 makes them) and
+   whole recipes, each named, with what it's for and revisions.
+5. **Add from library maps keys first**; a row keyed by something the table hasn't is listed and left out; the copy
+   notes the item and revision it came from, a note and not a link.
+6. **Update from library** shows the library's changes and the table's own, row by row, then takes the library's and
+   keeps the table's; one undo.
+7. **Save to library**: an object or the whole recipe, a new name or the next revision.
+8. **Copy table and Compare**: a copy with its own solids and recipe, remembering where it came from; Compare lists the
+   recipe's differences, then the totals.
+9. **The Cases section goes** and the Tables side lists Tables and Library (2b, its own record for the map).
+10. **Scripts stay shared**, one a project; a library item carries the ones it loads.
+11. **Out of date from its own recipe** only.
+
 ## Built
 
 - Point 4's first slice, take in: 0110 (#309, #310).
@@ -194,6 +218,36 @@ The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Ti
     hidden panels of the other tables answered the check's first button (its looks and clicks now stay in the Base
     table's panel, which says its table, `data-table`). The Fields list puts basis and unit before the weight, so they
     stay in view.
+- **Workstream 2a, engine and Python** (Recipe and library plan):
+  - `zd_core::recipe`: `owner_of`, `in_library`, `recipe_of` (a table's dataflows, add-ons, row dataflows and the
+    parameter tables they and its calculated columns read), `users`, `repoint_table`, `repoint_dataflow`; the library's
+    data (`Library`, `LibraryItem`, `LibraryBody`: a parameter table, a dataflow with its tables, add-ons and scripts by
+    name, or a whole recipe with its levels).
+  - `Change::CreateAs`: an object made with an id the run chose, so a run can make copies and point at them at once.
+  - `zd_io::read_library` and `write_library`: the `.zdlib` file, a zip of one `library.json`, written beside then
+    swapped in.
+  - Commands, each one undo: `table.own_recipe` (one only it names kept as its own, one others name copied for it,
+    `shared` naming what was shared when a project opened); `library.add` (keys mapped, a key mapped to `null` leaving
+    its rows out and listed; a recipe with no table list of its own runs on its dataflow's); `library.update` (a
+    parameter table's rows: the library's changed rows taken, the table's own kept, rows changed in both kept as the
+    table has them and said); `table.copy` (its recipe, its own layer of solids and their meshes shared, `copied_from`).
+  - Without changing the project: `library_save`, `library_changes`, `table_compare` (recipe lines first, then the
+    totals that differ).
+  - Opening: every table running on something it doesn't own gets its own (`Session::own_older_recipes`, logged runs);
+    the shared originals no table names any more are kept in the project's library; each said with what opening
+    converted.
+  - Python: `library_items`, `library_save`, `library_changes`, `table_compare`; the commands through `run`.
+- Tests (`crates/zd-commands/tests/recipe_library.rs`, 5): two tables on one dataflow and one assumptions table, saved
+  and opened: each its own dataflow and assumptions (`assumptions (Base)`), the originals in the project's library,
+  both run again bit for bit the same, Base's waste RD to 2.5 moving Base's waste tonnes to 500,000 t and not Roads
+  50m's, and nothing more to convert when opened again; Site mining factors added with ply not in the table, 10 rows
+  added and `ply=L2a; ply=L2b` listed; an update taking the library's U (0.12) and keeping the table's own L (0.07),
+  rev 1 to 2, undone; a copy with the same numbers, Compare empty, then after the copy's waste RD changes
+  `assumptions: material=waste, rd 2.3 → 2.5` first and the waste tonnes 460,000 against 500,000; a recipe saved
+  (revisions 1 and 2) and added to the other table, which runs the same. `zd-io`'s library file read back the same.
+  Python `a_table_owns_its_recipe_and_the_library_keeps_it`.
+- The workflow demo made by main's build, opened by this one: converted in 252 ms, its two tables run again on their
+  own recipes, both the same bit for bit. PIT B's files hold no reserves tables until their workflows run.
 - Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
   synthetic demo and on the golden pit (counts only), and time the rewritten steps on the large mine (140k blocks)
   against today's run, before the old built-in steps go.
@@ -201,6 +255,12 @@ The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Ti
   and `wash`, the balance shown every month and period tables cut from the log, timed on the large mine.
 
 ## Known limits
+
+- A table a run makes now (`reserves.run`, `table.take_in`) still names the dataflow it was run from; it gets its own
+  the next time the project opens, or by `table.own_recipe`. 2b's New table makes it its own at once.
+- Update from library goes row by row for a parameter table only; a dataflow from the library is added again rather
+  than updated in place.
+- Compare pairs parameter tables by name without the table's name after it, and dataflow steps by their place.
 
 - Starlark is slower than Rust. Steps run once a case, not once a move, but a case that changes a parameter reruns its
   steps, so the large-mine timing decides whether a step stays in Starlark.
