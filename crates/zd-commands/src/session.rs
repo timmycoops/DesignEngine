@@ -281,12 +281,12 @@ impl Session {
     pub fn open_with(registry: Registry, path: impl AsRef<Path>) -> Result<Session, CommandError> {
         let path = path.as_ref();
         let store_error = |e: zd_io::StoreError| CommandError::Store(e.to_string());
-        let (project, run_log, links, store) = if path.is_dir() {
+        let (project, run_log, links, store, converted) = if path.is_dir() {
             let opened = ProjectStore::open(path).map_err(store_error)?;
-            (opened.project, opened.run_log, Vec::new(), None)
+            (opened.project, opened.run_log, Vec::new(), None, Vec::new())
         } else {
             let (store, read) = ZdpStore::open(path).map_err(store_error)?;
-            (read.project, read.run_log, read.links, Some(Arc::new(Mutex::new(store))))
+            (read.project, read.run_log, read.links, Some(Arc::new(Mutex::new(store))), read.converted)
         };
         let mut log: Vec<LogEntry> = match run_log.as_deref().filter(|t| !t.is_empty()) {
             Some(text) => serde_json::from_str(text).map_err(|e| CommandError::Store(format!("run log: {e}")))?,
@@ -295,7 +295,7 @@ impl Session {
         log.push(LogEntry::Opened { path: path.display().to_string(), at_unix_ms: now_ms() });
         // An old folder hasn't been saved as a file yet; a file just read has nothing new to save.
         let saved_log_len = if store.is_some() { log.len() } else { 0 };
-        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: Vec::new() };
+        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: converted };
         session.relink_beside(&links, path);
         session.rename_older_fields();
         Ok(session)

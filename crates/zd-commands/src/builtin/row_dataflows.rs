@@ -263,10 +263,10 @@ fn run_row_flow_keeping(
     let put = |t: &mut Table, values: &BTreeMap<String, Vec<Option<f64>>>, words: &BTreeMap<String, Vec<Option<String>>>| {
         t.columns.retain(|c| !own.contains(&c.name.as_str()));
         for d in &f.flow.fields {
-            t.columns.push(TableColumn { name: column_of(&d.field.name), unit: unit_of(d), add_up: Some(d.field.add_up.clone()), kind: ColumnKind::Written, values: ColumnValues::Number(values[&d.field.name].clone()) });
+            t.columns.push(TableColumn { name: column_of(&d.field.name), unit: unit_of(d), rule: Some((&d.field.add_up).into()), basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values[&d.field.name].clone()) });
         }
         for w in &f.flow.words {
-            t.columns.push(TableColumn { name: column_of(&w.name), unit: String::new(), add_up: None, kind: ColumnKind::Written, values: ColumnValues::Text(words[&w.name].clone()) });
+            t.columns.push(TableColumn { name: column_of(&w.name), unit: String::new(), rule: None, basis: None, kind: ColumnKind::Written, values: ColumnValues::Text(words[&w.name].clone()) });
         }
     };
     let snapshot = |t: &Table| t.columns.iter().filter(|c| own.contains(&c.name.as_str())).cloned().collect::<Vec<_>>();
@@ -562,7 +562,7 @@ pub struct RowColumnAt {
     pub field: String,
     pub column: String,
     pub unit: String,
-    pub add_up: Option<zd_reserves::AddUp>,
+    pub rule: Option<zd_core::FieldRule>,
     pub words: bool,
     pub before: Option<f64>,
     pub after: Option<f64>,
@@ -684,7 +684,7 @@ pub fn row_dataflow_at_step(project: &zd_core::Project, table: ObjectId, dataflo
                 field: field.clone(),
                 column: column.clone(),
                 unit: c.map(|c| c.unit.clone()).unwrap_or_default(),
-                add_up: c.and_then(|c| c.add_up.clone()),
+                rule: c.and_then(|c| c.rule.clone()),
                 words,
                 before: total(&before),
                 after: total(&after),

@@ -45,6 +45,7 @@ mod case_state;
 mod read_by;
 mod setup_view;
 mod object_script;
+mod table_fields;
 mod table_import;
 mod brief;
 mod script_try;
@@ -96,6 +97,7 @@ pub use table_take_in::{TakeHow, TakeIn, TakeInParams};
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, RunRowDataflow, RunRowDataflowParams, check_case, row_columns_of, row_flow, row_flows, run_row_flow};
 pub use object_script::{ObjectScript, ObjectScriptParams};
+pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
@@ -202,6 +204,9 @@ pub fn register_all(registry: &mut Registry) {
     // Reserves: parameters, dataflows and their formulas, reserves runs.
     registry.register(Module::Reserves, SaveParameters);
     registry.register(Module::Reserves, SaveTableSetup);
+    registry.register(Module::Reserves, SetTableLevels);
+    registry.register(Module::Reserves, SetTableFields);
+    registry.register(Module::Reserves, AddFractionSet);
     registry.register(Module::Reserves, TakeIn);
     registry.register(Module::Reserves, ObjectScript);
     registry.register(Module::Reserves, ImportTable);

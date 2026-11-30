@@ -1,6 +1,6 @@
 import { Play, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { type CalcAddUp, type CalcCheck, type CalculatedColumn, calcCheck, calcParameters, calcTrace, type FormulaTrace } from '@/bridge';
+import { type CalcCheck, type CalculatedColumn, calcCheck, calcParameters, calcTrace, type FieldRule, type FormulaTrace } from '@/bridge';
 import { Choice, Field, refused, type Said, SaidLine, ScriptEditor, Select, TextInput } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
@@ -9,7 +9,16 @@ import { formulaNames, useParameterTables, useProjectScripts } from './scriptNam
 import { starterScript } from './tableGrid';
 import { CopyForAi } from './CopyForAi';
 
-type By = CalcAddUp['by'];
+type By = 'from_inputs' | 'sum' | 'max' | 'min' | 'weighted_by';
+
+/** The editor's choice for a column's rule: the largest or smallest of one the same for all of it. */
+const byOf = (rule: FieldRule | undefined): By => {
+  if (!rule) return 'from_inputs';
+  if (rule.by === 'same') return rule.total === 'smallest' ? 'min' : 'max';
+  if (rule.by === 'approximate') return 'weighted_by';
+  if (rule.by === 'ratio') return 'from_inputs';
+  return rule.by;
+};
 const BYS: readonly By[] = ['from_inputs', 'sum', 'max', 'min', 'weighted_by'];
 const BY_LABELS: Record<By, string> = { from_inputs: 'From its inputs', sum: 'Sum', max: 'Largest', min: 'Smallest', weighted_by: 'Weighted by' };
 
@@ -42,8 +51,8 @@ export function CalculatedEditor({
   const first = table ? 'strip_ratio' : 'coal_tonnes';
   const [name, setName] = useState(editing?.name ?? first);
   const [unit, setUnit] = useState(editing?.unit ?? '');
-  const [by, setBy] = useState<By>(editing?.adds.by ?? 'from_inputs');
-  const [weight, setWeight] = useState<string>(editing?.adds.by === 'weighted_by' ? editing.adds.column : (numbers[0] ?? ''));
+  const [by, setBy] = useState<By>(byOf(editing?.rule));
+  const [weight, setWeight] = useState<string>(editing?.rule.by === 'weighted_by' ? editing.rule.field : (numbers[0] ?? ''));
   const [script, setScript] = useState(editing?.script ?? (table ? starterScript(first) : `def formula(row, p):
     # A solid's row of the Objects table: its attributes and measures, worked when shown, never stored.
     row.${first} = row.volume * row.rd
@@ -58,8 +67,9 @@ export function CalculatedEditor({
     if (!editing) void calcParameters(table).then((list) => setParameters(list.map(([id]) => id)));
   }, []);
 
-  const adds: CalcAddUp = by === 'weighted_by' ? { by, column: weight } : { by };
-  const column: CalculatedColumn = useMemo(() => ({ name: name.trim(), unit: unit.trim(), script, adds, parameters }), [name, unit, script, by, weight, parameters]);
+  const rule: FieldRule =
+    by === 'weighted_by' ? { by, field: weight } : by === 'max' ? { by: 'same', total: 'largest' } : by === 'min' ? { by: 'same', total: 'smallest' } : { by };
+  const column: CalculatedColumn = useMemo(() => ({ name: name.trim(), unit: unit.trim(), script, rule, parameters }), [name, unit, script, by, weight, parameters]);
   // Checked as it's typed: each problem on its line.
   useEffect(() => {
     let live = true;

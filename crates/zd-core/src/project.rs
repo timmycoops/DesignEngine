@@ -1024,11 +1024,12 @@ mod tests {
                     TableColumn::text("block", t(&["B1", "B1", "B1", "B2"])),
                     TableColumn::text("seam", t(&["U", "U", "L", "U"])),
                     TableColumn::text("bench", t(&["100", "110", "", ""])),
-                    TableColumn { name: "Insitu\\Coal\\volume".into(), unit: "m3".into(), add_up: None, kind: crate::ColumnKind::Written, values: ColumnValues::Number(coal.map(Some).to_vec()) },
+                    TableColumn { name: "Insitu\\Coal\\volume".into(), unit: "m3".into(), rule: None, basis: None, kind: crate::ColumnKind::Written, values: ColumnValues::Number(coal.map(Some).to_vec()) },
                 ],
                 calculated: Vec::new(),
                 setup: None,
                 objects: false,
+                ..Default::default()
             }))
         };
         let solid = || Body::Solid(Solid::new(TriMesh::new(vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])).unwrap());

@@ -200,6 +200,17 @@ impl PySession {
         to_py(py, &serde_json::to_value(view).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// Each node of a table with the nodes next to it, by name (Table model, Nodes and fields plan, decision 7): above
+    /// and below in its column, in the seam model's or stack's order, and the next and the one before along the strip.
+    fn neighbours(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        let project = self.inner.project();
+        let Some(zd_core::Body::Table(t)) = project.object(id).map(|o| &o.body) else {
+            return Err(PyValueError::new_err(format!("{table} is not a table")));
+        };
+        to_py(py, &serde_json::to_value(zd_commands::reserves_view::neighbours(project, t)).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// Runs a reserves table again from its setup (decisions 0085, and the Table setup plan's 1 and 6): every block of
     /// its case the setup picks, or those under `only` (`["Pit", "3", "B1"]`), into the table in place. The run's record.
     #[pyo3(signature = (table, only=None))]

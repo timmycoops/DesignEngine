@@ -1906,10 +1906,10 @@ fn step_units(prepared: &Prepared, step: usize, keys: &[&ColumnKey], ran: Vec<Re
         if names.contains(&f.name.as_str()) {
             continue;
         }
-        table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), add_up: Some(f.add_up.clone()), kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
+        table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), rule: Some((&f.add_up).into()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
     }
     let step_name = if step == 0 { "as input".to_string() } else { prepared.steps[step - 1].0.clone() };
-    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), setup: None, objects: false } }
+    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() } }
 }
 
 /// A table's column made ready to run: the dataflow prepared with the table's own run's parameters, the column's key,
@@ -3347,7 +3347,7 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
             // summary shows neither.
             // So is a block's dip (decision 0086): the Reserves table tab adds these up by block.
             let across = if matches!(f.kind, FieldKind::Thickness | FieldKind::Area | FieldKind::Length) || f.name == "dip" { None } else { Some(f.add_up.clone()) };
-            push(TableColumn { name: format!("{folder}\\{}", f.name), unit: unit_of_field(f).to_string(), add_up: across, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(value(i)) });
+            push(TableColumn { name: format!("{folder}\\{}", f.name), unit: unit_of_field(f).to_string(), rule: across.map(Into::into), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(value(i)) });
         }
         let tonnes = |d: usize| added.iter().map(|a| a.as_ref().map(|a| a[v] * a[d]).filter(|x| x.is_finite())).collect::<Vec<_>>();
         let named = |n: &str| format!("{folder}\\{n}");
@@ -3402,7 +3402,7 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
     for (name, words) in audit {
         columns.push(TableColumn::text(&format!("Summary\\Audit\\{name}"), leaves.iter().map(|_| Some(words.clone()).filter(|w| !w.is_empty())).collect()));
     }
-    Table { columns, calculated: Vec::new(), setup: None, objects: false }
+    Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }
 }
 
 /// A leaf's pieces by the folder they were written to.
@@ -3429,7 +3429,7 @@ fn schedule_columns(prepared: &Prepared, leaves: &[(&Folders, &BTreeMap<usize, f
             })
             .collect();
         if values.iter().any(Option::is_some) {
-            columns.push(TableColumn { name: format!("Scheduled\\{}", f.name), unit: unit_of_schedule_field(f).to_string(), add_up: Some(f.add_up.clone()), kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(values) });
+            columns.push(TableColumn { name: format!("Scheduled\\{}", f.name), unit: unit_of_schedule_field(f).to_string(), rule: Some((&f.add_up).into()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(values) });
         }
     }
     columns
@@ -3583,7 +3583,12 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
     if merged.setup.is_none() {
         merged.setup = new.setup.clone();
     }
+    let added = zd_core::table_model::settle_written(&mut merged);
     let kept = merged.rows() - new.rows();
+    if !added.is_empty() {
+        let words: Vec<String> = added.iter().map(|(level, w)| format!("{level} {w}")).collect();
+        out.notes.push(Note::info(format!("{}: new position{} added at the end of {} level{}: {}", object.name, plural(added.len()), if added.len() == 1 { "its" } else { "their" }, plural(added.len()), words.join(", "))));
+    }
     out.changes = vec![Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(merged))) }];
     let under = if p.only.is_empty() { "every block".to_string() } else { p.only.join(" › ") };
     out.notes.push(Note::info(format!("{}: {under} run again, {} lea{} written, {kept} kept as they were", object.name, new.rows(), if new.rows() == 1 { "f" } else { "ves" })));
@@ -3653,10 +3658,10 @@ pub(crate) fn merge_rerun(old: &Table, new: &Table, upper: &[String], case: &str
                 }
             };
             let newest = from_new.unwrap_or(like);
-            TableColumn { name: like.name.clone(), unit: newest.unit.clone(), add_up: newest.add_up.clone(), kind: like.kind, values }
+            TableColumn { name: like.name.clone(), unit: newest.unit.clone(), rule: newest.rule.clone(), basis: newest.basis, kind: like.kind, values }
         })
         .collect();
-    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects }, lost)
+    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone() }, lost)
 }
 
 /// What a reserves table was made from that has changed since (decision 4 of 0099): its blocks revised since the run
@@ -3802,6 +3807,7 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
     for (case, of) in &cases {
         let mut table = table_of(prepared, of, when);
         table.setup = Some(setup.clone());
+        zd_core::table_model::settle_written(&mut table);
         let rows = table.rows();
         let name = p.name.replace("{dataflow}", &prepared.name).replace("{case}", case);
         let attributes: Attributes = [("levels".to_string(), AttrValue::Text(levels_words(&prepared.dataflow)))].into_iter().collect();

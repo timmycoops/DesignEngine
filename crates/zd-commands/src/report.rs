@@ -639,22 +639,7 @@ fn block_row(o: &Object, density: Option<&str>, qualities: &[String], column: &s
     }
 }
 
-/// The blocks by bench (decision 0071): a row a bench, top down by its RL, `above` before the numbers and `below` after,
-/// and the blocks with no bench last; none at all where no block has one.
-/// Where a bench sorts, top down: above the levels first, then the numbers highest first, then below them, then none.
-pub(crate) fn bench_place(n: &str) -> (u8, f64) {
-    if n.is_empty() {
-        (3, 0.0)
-    } else if let Ok(rl) = n.parse::<f64>() {
-        (1, -rl)
-    } else if let Some(rl) = n.strip_prefix("above ").and_then(|r| r.parse::<f64>().ok()) {
-        (0, -rl)
-    } else if let Some(rl) = n.strip_prefix("below ").and_then(|r| r.parse::<f64>().ok()) {
-        (2, -rl)
-    } else {
-        (2, 0.0)
-    }
-}
+pub(crate) use zd_core::table_model::bench_place;
 
 /// A reserves table summed by its top folders (decision 0074). A field's column is its folder path, as
 /// `Insitu\Coal\volume`: the top folder is a stage, the folders between it and the field a material or a kind of loss.
@@ -685,7 +670,7 @@ pub fn reserves_figures(name: &str, table: &Table) -> ReservesFigures {
     type Stage = (String, Vec<String>, Vec<(String, String)>);
     let mut stages: Vec<Stage> = Vec::new();
     for c in &table.columns {
-        let (Some(_), ColumnValues::Number(_)) = (&c.add_up, &c.values) else { continue };
+        let (Some(_), ColumnValues::Number(_)) = (&c.rule, &c.values) else { continue };
         let parts: Vec<&str> = c.name.split('\\').collect();
         if parts.len() < 2 {
             continue;
@@ -944,6 +929,7 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         };
         let f = reserves_figures("Reserves Base", &table);
         assert_eq!(f.writes.iter().map(|w| w.write.as_str()).collect::<Vec<_>>(), ["Insitu", "Loss"]);

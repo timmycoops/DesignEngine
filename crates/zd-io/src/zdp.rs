@@ -136,6 +136,9 @@ pub struct ReadProject {
     /// Where its seam models' grid folders were when it was saved.
     pub links: Vec<FolderLink>,
     pub ms: f64,
+    /// What opening it converted (Table model, decision 10): a line a table saved before this build, counts and field
+    /// names only. The file keeps its old form until it's saved.
+    pub converted: Vec<String>,
 }
 
 /// A folder a seam model reads its grids from, where it was when the project was saved: as the model gives it, and
@@ -299,6 +302,12 @@ struct TableAt {
     /// The Objects table's own calculated columns' holder (Table setup plan, decision 9).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     objects: bool,
+    /// Its levels with their positions (Table model, decision 1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    levels: Vec<zd_core::TableLevel>,
+    /// Its fraction sets (decision 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fraction_sets: Vec<zd_core::FractionSet>,
 }
 
 #[derive(Clone)]
@@ -550,7 +559,15 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                 if !entry.is_empty() {
                     grid_jobs.push(Job { name: entry.clone(), key: None, work: Work::Table { table: table.clone() } });
                 }
-                let at = TableAt { entry, columns: table.headers(), calculated: table.calculated.clone(), setup: table.setup.clone(), objects: table.objects };
+                let at = TableAt {
+                    entry,
+                    columns: table.headers(),
+                    calculated: table.calculated.clone(),
+                    setup: table.setup.clone(),
+                    objects: table.objects,
+                    levels: table.levels.clone(),
+                    fraction_sets: table.fraction_sets.clone(),
+                };
                 Placed::Json(serde_json::to_string(&at).map_err(|e| StoreError::Format(e.to_string()))?)
             }
         };
@@ -927,6 +944,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
         by_first.insert(row, body?);
     }
 
+    let mut converted = Vec::new();
     for row in 0..rows {
         let body = match kinds[row].as_str() {
             "string" => {
@@ -976,7 +994,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                             .iter()
                             .map(|h| {
                                 let values = if h.text { ColumnValues::Text(values.strs_opt(&h.name)?) } else { ColumnValues::Number(values.f64s_opt(&h.name)?) };
-                                Ok(TableColumn { name: h.name.clone(), unit: h.unit.clone(), add_up: h.add_up.clone(), kind: h.kind, values })
+                                Ok(TableColumn { name: h.name.clone(), unit: h.unit.clone(), rule: h.rule.clone(), basis: h.basis, kind: h.kind, values })
                             })
                             .collect::<Result<Vec<_>, StoreError>>()?;
                         if columns.first().is_some_and(|c: &TableColumn| c.values.len() != values.rows()) {
@@ -984,7 +1002,12 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                         }
                         columns
                         };
-                        Body::Table(Arc::new(ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects }))
+                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets };
+                        let done = zd_core::convert_table(&mut table);
+                        if !done.is_empty() {
+                            converted.push(done.words(&names[row]));
+                        }
+                        Body::Table(Arc::new(table))
                     }
                     _ => Body::Workflow(Arc::new(serde_json::from_str::<Workflow>(json).map_err(bad)?)),
                 }
@@ -1004,7 +1027,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
         });
     }
     let project = Project::from_saved(manifest.layers, built).map_err(StoreError::Project)?.with_hidden(manifest.hidden).with_display(manifest.display);
-    Ok(ReadProject { project, run_log, links: manifest.links, ms: start.elapsed().as_secs_f64() * 1e3 })
+    Ok(ReadProject { project, run_log, links: manifest.links, ms: start.elapsed().as_secs_f64() * 1e3, converted })
 }
 
 /// One attribute group's objects and their attributes, read straight from the table's arrays: each name is looked
@@ -1061,7 +1084,9 @@ fn attribute_group(name: &str, table: &Table, rows: usize) -> Result<Vec<(usize,
 fn same_column(a: &TableColumn, b: &TableColumn) -> bool {
     a.name == b.name
         && a.unit == b.unit
-        && a.add_up == b.add_up
+        && a.rule == b.rule
+        && a.basis == b.basis
+        && a.kind == b.kind
         && match (&a.values, &b.values) {
             (ColumnValues::Number(p), ColumnValues::Number(q)) => p.iter().map(|v| v.map(f64::to_bits)).eq(q.iter().map(|v| v.map(f64::to_bits))),
             (ColumnValues::Text(p), ColumnValues::Text(q)) => p == q,

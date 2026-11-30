@@ -5,12 +5,10 @@
 //! Every value is added up from the table's leaves by the column's own rule (sum, by volume, by mass, largest,
 //! smallest), the weight found beside it, so a parent here is what the run's own add-up gives.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 use zd_core::{AttrValue, Attributes, ColumnValues, Table};
-use zd_reserves::AddUp;
 
 pub use zd_core::leaves::{case_of, leaf_of, level_defaults, levels};
 
@@ -33,7 +31,7 @@ pub fn tree(table: &Table) -> TreeNode {
 pub fn tree_where(table: &Table, when: &BTreeMap<String, String>) -> TreeNode {
     let levels = levels(table);
     let words = level_words(table, &levels);
-    node(&levels, &words, Vec::new(), "All".into(), &rows_fitting(table, when))
+    node(table, &levels, &words, Vec::new(), "All".into(), &rows_fitting(table, when))
 }
 
 pub use zd_core::leaves::rows_fitting;
@@ -62,15 +60,15 @@ pub fn filter_rows(table: &Table) -> Vec<Attributes> {
         .collect()
 }
 
-fn node(levels: &[String], words: &[Vec<String>], path: Vec<String>, label: String, leaves: &[usize]) -> TreeNode {
+fn node(table: &Table, levels: &[String], words: &[Vec<String>], path: Vec<String>, label: String, leaves: &[usize]) -> TreeNode {
     let depth = path.len();
     let children = if depth < levels.len() {
-        children_of(&levels[depth], &words[depth], leaves)
+        children_of(Some(table), &levels[depth], &words[depth], leaves)
             .into_iter()
             .map(|(value, under)| {
                 let mut p = path.clone();
                 p.push(value.clone());
-                node(levels, words, p, label_of(&value), &under)
+                node(table, levels, words, p, label_of(&value), &under)
             })
             .collect()
     } else {
@@ -94,9 +92,10 @@ fn level_words(table: &Table, levels: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// A node's children at `level`: each value with the leaves holding it. A seam keeps the stack's order, as the run wrote
-/// it, top down; a bench goes top down by its RL; any other level in natural order (B2 before B10).
-pub(crate) fn children_of(level: &str, words: &[String], leaves: &[usize]) -> Vec<(String, Vec<usize>)> {
+/// A node's children at `level`: each value with the leaves holding it. In the order of the level's positions where the
+/// table keeps them (Table model, decision 1); else a seam keeps the stack's order, as the run wrote it, top down; a bench
+/// goes top down by its RL; any other level in natural order (B2 before B10).
+pub(crate) fn children_of(table: Option<&Table>, level: &str, words: &[String], leaves: &[usize]) -> Vec<(String, Vec<usize>)> {
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
     for &i in leaves {
         match groups.iter_mut().find(|(w, _)| *w == words[i]) {
@@ -104,9 +103,11 @@ pub(crate) fn children_of(level: &str, words: &[String], leaves: &[usize]) -> Ve
             None => groups.push((words[i].clone(), vec![i])),
         }
     }
-    if level.eq_ignore_ascii_case("bench") {
+    if let Some(t) = table.filter(|t| t.positions(level).is_some()) {
+        groups.sort_by(|a, b| t.level_order(level, &a.0, &b.0));
+    } else if level.eq_ignore_ascii_case("bench") {
         groups.sort_by(|a, b| {
-            let (x, y) = (crate::report::bench_place(&a.0), crate::report::bench_place(&b.0));
+            let (x, y) = (zd_core::table_model::bench_place(&a.0), zd_core::table_model::bench_place(&b.0));
             x.0.cmp(&y.0).then(x.1.total_cmp(&y.1))
         });
     } else if !level.eq_ignore_ascii_case("seam") {
@@ -117,40 +118,42 @@ pub(crate) fn children_of(level: &str, words: &[String], leaves: &[usize]) -> Ve
     groups
 }
 
-/// Natural order: runs of digits compared as numbers, so 2 comes before 10 and B2 before B10.
-pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let (mut m, mut n) = (String::new(), String::new());
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    m.push(c);
-                    x.next();
-                }
-                while let Some(c) = y.peek().copied().filter(char::is_ascii_digit) {
-                    n.push(c);
-                    y.next();
-                }
-                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
-                let order = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            (Some(p), Some(q)) => {
-                let order = p.to_ascii_lowercase().cmp(&q.to_ascii_lowercase());
-                if order != Ordering::Equal {
-                    return order;
-                }
-                x.next();
-                y.next();
-            }
-        }
+pub use zd_core::table_model::natural;
+
+/// A node and the nodes next to it, by name (Nodes and fields plan, decision 7): above and below in its column, the next
+/// and the one before along the strip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NodeNeighbours {
+    pub node: String,
+    pub above: Option<String>,
+    pub below: Option<String>,
+    pub next: Option<String>,
+    pub before: Option<String>,
+}
+
+/// The horizons top down a table's columns stack in: its setup's stack, else its seam model's horizons, else none (the
+/// seam level's own positions then).
+pub fn horizon_order(project: &zd_core::Project, table: &Table) -> Vec<String> {
+    let Some(setup) = &table.setup else { return Vec::new() };
+    if !setup.stack.is_empty() {
+        return setup.stack.clone();
     }
+    match setup.model.and_then(|id| project.object(id)).map(|o| &o.body) {
+        Some(zd_core::Body::SeamModel(m)) => m.horizons.iter().map(|h| h.code.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Each node of a table with the nodes next to it, by name.
+pub fn neighbours(project: &zd_core::Project, table: &Table) -> Vec<NodeNeighbours> {
+    let names = table.node_names();
+    let name = |i: Option<usize>| i.map(|i| names[i].clone());
+    table
+        .neighbours(&horizon_order(project, table))
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| NodeNeighbours { node: names[i].clone(), above: name(n.above), below: name(n.below), next: name(n.next), before: name(n.before) })
+        .collect()
 }
 
 /// One column of a breakdown: the node's total, or one of its children (and, where a child is opened, its children after
@@ -205,7 +208,7 @@ pub fn breakdown(table: &Table, node: &[String], open: &[Vec<String>]) -> Result
 pub fn breakdown_where(table: &Table, node: &[String], open: &[Vec<String>], when: &BTreeMap<String, String>) -> Result<Breakdown, String> {
     let (levels, words, mut columns, mut sets) = node_column(table, node, when)?;
     let under = sets[0].clone();
-    add_children(&levels, &words, node, &under, 1, open, &mut columns, &mut sets);
+    add_children(table, &levels, &words, node, &under, 1, open, &mut columns, &mut sets);
     let fields = fields_of(table, &sets);
     Ok(Breakdown { levels, node: node.to_vec(), columns, fields, hidden: 0 })
 }
@@ -223,7 +226,7 @@ pub fn breakdown_leaves_where(table: &Table, node: &[String], when: &BTreeMap<St
     let (levels, words, mut columns, mut sets) = node_column(table, node, when)?;
     let under = sets[0].clone();
     let mut leaves = Vec::new();
-    leaves_in_order(&levels, &words, node, &under, &mut leaves);
+    leaves_in_order(table, &levels, &words, node, &under, &mut leaves);
     let hidden = leaves.len().saturating_sub(LEAVES_SHOWN);
     for (path, rows) in leaves.into_iter().take(LEAVES_SHOWN) {
         let below: Vec<&str> = path[node.len()..].iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
@@ -236,16 +239,16 @@ pub fn breakdown_leaves_where(table: &Table, node: &[String], when: &BTreeMap<St
 }
 
 /// Every leaf under `path`, with its rows, in the tree's order.
-fn leaves_in_order(levels: &[String], words: &[Vec<String>], path: &[String], rows: &[usize], out: &mut Vec<(Vec<String>, Vec<usize>)>) {
+fn leaves_in_order(table: &Table, levels: &[String], words: &[Vec<String>], path: &[String], rows: &[usize], out: &mut Vec<(Vec<String>, Vec<usize>)>) {
     let at = path.len();
     if at >= levels.len() {
         out.push((path.to_vec(), rows.to_vec()));
         return;
     }
-    for (value, under) in children_of(&levels[at], &words[at], rows) {
+    for (value, under) in children_of(Some(table), &levels[at], &words[at], rows) {
         let mut p = path.to_vec();
         p.push(value);
-        leaves_in_order(levels, words, &p, &under, out);
+        leaves_in_order(table, levels, words, &p, &under, out);
     }
 }
 
@@ -296,19 +299,19 @@ fn fields_of(table: &Table, sets: &[Vec<usize>]) -> Vec<BreakdownField> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_children(levels: &[String], words: &[Vec<String>], path: &[String], leaves: &[usize], depth: usize, open: &[Vec<String>], columns: &mut Vec<BreakdownColumn>, sets: &mut Vec<Vec<usize>>) {
+fn add_children(table: &Table, levels: &[String], words: &[Vec<String>], path: &[String], leaves: &[usize], depth: usize, open: &[Vec<String>], columns: &mut Vec<BreakdownColumn>, sets: &mut Vec<Vec<usize>>) {
     let at = path.len();
     if at >= levels.len() {
         return;
     }
-    for (value, under) in children_of(&levels[at], &words[at], leaves) {
+    for (value, under) in children_of(Some(table), &levels[at], &words[at], leaves) {
         let mut p = path.to_vec();
         p.push(value.clone());
         let opened = open.contains(&p) && at + 1 < levels.len();
         columns.push(BreakdownColumn { label: label_of(&value), path: p.clone(), depth, leaves: under.len(), opens: at + 1 < levels.len(), open: opened });
         sets.push(under.clone());
         if opened {
-            add_children(levels, words, &p, &under, depth + 1, open, columns, sets);
+            add_children(table, levels, words, &p, &under, depth + 1, open, columns, sets);
         }
     }
 }
@@ -384,51 +387,14 @@ fn seam_order(table: &Table) -> HashMap<String, usize> {
 /// path); the largest or smallest. None where no leaf has a value, or no weight.
 pub fn add_up_column(table: &Table, name: &str, leaves: &[usize]) -> Option<f64> {
     let column = table.column(name)?;
-    if column.add_up.is_none()
+    if column.rule.is_none()
         && let ColumnValues::Number(v) = &column.values
         && let Some(kind) = Geometry::of(name)
     {
         return add_up_geometry(table, name, v, kind, leaves);
     }
-    let (Some(rule), ColumnValues::Number(v)) = (&column.add_up, &column.values) else { return None };
-    let folder = name.rsplit_once('\\').map_or("", |(f, _)| f);
-    let beside = |field: &str| -> Option<&Vec<Option<f64>>> {
-        let path = if field.contains('\\') || folder.is_empty() { field.to_string() } else { format!("{folder}\\{field}") };
-        match &table.column(&path)?.values {
-            ColumnValues::Number(v) => Some(v),
-            _ => None,
-        }
-    };
-    let volume = beside("volume");
-    let weighted = |w: &dyn Fn(usize) -> Option<f64>| {
-        let (mut sum, mut total) = (0.0, 0.0);
-        for &i in leaves {
-            let (Some(x), Some(w)) = (v[i], w(i)) else { continue };
-            if w != 0.0 {
-                sum += w * x;
-                total += w;
-            }
-        }
-        (total != 0.0).then(|| sum / total)
-    };
-    match rule {
-        AddUp::Sum => {
-            let values: Vec<f64> = leaves.iter().filter_map(|&i| v[i]).collect();
-            (!values.is_empty()).then(|| values.iter().sum())
-        }
-        AddUp::Volume => weighted(&|i| volume.and_then(|vol| vol[i])),
-        AddUp::Mass { density } => {
-            let d = beside(density);
-            weighted(&|i| Some(volume?[i]? * d?[i]?))
-        }
-        AddUp::Ratio { of, per } => {
-            let (Some(of), Some(per)) = (beside(of), beside(per)) else { return None };
-            let (top, bottom): (f64, f64) = leaves.iter().map(|&i| (of[i].unwrap_or(0.0), per[i].unwrap_or(0.0))).fold((0.0, 0.0), |(a, b), (x, y)| (a + x, b + y));
-            (bottom != 0.0).then(|| top / bottom)
-        }
-        AddUp::Max => leaves.iter().filter_map(|&i| v[i]).reduce(f64::max),
-        AddUp::Min => leaves.iter().filter_map(|&i| v[i]).reduce(f64::min),
-    }
+    let (Some(rule), ColumnValues::Number(v)) = (&column.rule, &column.values) else { return None };
+    zd_core::table_model::total(table, name, rule, v, leaves)
 }
 
 /// Every breakdown column's leaves summed for one field, to check a parent equals its children: the node's value and the
@@ -565,6 +531,7 @@ fn add_up_geometry(table: &Table, name: &str, v: &[Option<f64>], kind: Geometry,
 #[cfg(test)]
 mod tests {
     use zd_core::TableColumn;
+    use zd_reserves::AddUp;
 
     use super::*;
 
@@ -594,6 +561,7 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         }
     }
 
@@ -615,6 +583,7 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         };
         let words = |node: &[&str], column: &str| {
             let node: Vec<String> = node.iter().map(|w| w.to_string()).collect();
@@ -731,9 +700,9 @@ mod tests {
     #[test]
     fn thickness_area_and_length_add_up_by_block() {
         let mut t = table();
-        t.columns.push(TableColumn { name: "ROM\\Coal\\thickness".into(), unit: "m".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[3.0, 2.0, 1.5, 4.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\length".into(), unit: "m".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[100.0, 100.0, 100.0, 120.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\thickness".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[3.0, 2.0, 1.5, 4.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\length".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[100.0, 100.0, 100.0, 120.0])) });
         let at = |name: &str, leaves: &[usize]| add_up_column(&t, &format!("ROM\\Coal\\{name}"), leaves);
         assert_eq!(at("thickness", &[1]), Some(2.0), "a bench its own");
         assert_eq!((at("thickness", &[0, 1]), at("area", &[0, 1])), (Some(5.0), Some(1_000.0)), "U in B10, its benches stacked");
@@ -749,9 +718,9 @@ mod tests {
     #[test]
     fn width_and_dip_are_a_block_s_own_area_weighted_above() {
         let mut t = table();
-        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\width".into(), unit: "m".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[50.0, 50.0, 50.0, 30.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\dip".into(), unit: "deg".into(), add_up: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[4.0, 4.0, 4.0, 8.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\width".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[50.0, 50.0, 50.0, 30.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\dip".into(), unit: "deg".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[4.0, 4.0, 4.0, 8.0])) });
         let at = |name: &str, leaves: &[usize]| add_up_column(&t, &format!("ROM\\Coal\\{name}"), leaves).unwrap();
         assert_eq!((at("width", &[0, 1, 2]), at("dip", &[0, 1, 2])), (50.0, 4.0), "B10 its own");
         assert!((at("width", &[0, 1, 2, 3]) - (50.0 * 1_200.0 + 30.0 * 3_000.0) / 4_200.0).abs() < 1e-12);

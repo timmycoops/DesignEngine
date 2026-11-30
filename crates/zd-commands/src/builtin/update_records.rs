@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, Change, ColumnKind, ColumnValues, ObjectId, Project, Table, TableColumn, attribute_ci, attribute_word, csv_cells};
+use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, Project, Table, TableColumn, attribute_ci, attribute_word, csv_cells};
 
 use super::attributes::NOT_TYPED;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
@@ -291,7 +291,7 @@ fn table_changes(
         let (name, unit) = (&file.names[c], &file.units[c]);
         let numbers = file.rows.iter().all(|r| r[c].is_empty() || r[c].parse::<f64>().is_ok());
         match t.columns.iter().find(|tc| tc.name.eq_ignore_ascii_case(name)) {
-            Some(tc) if tc.kind == ColumnKind::Written => report.refused.push(format!("{} was written by the run: a reserve is changed through its blocks, its parameter rows or a formula, never by a file", tc.name)),
+            Some(tc) if tc.kind.is_written() => report.refused.push(format!("{} was written by the run: a reserve is changed through its blocks, its parameter rows or a formula, never by a file", tc.name)),
             Some(tc) => {
                 if !unit.is_empty() && !tc.unit.is_empty() && !unit.eq_ignore_ascii_case(&tc.unit) {
                     report.refused.push(format!("the file's {name} is in {unit}, the table's in {}", tc.unit));

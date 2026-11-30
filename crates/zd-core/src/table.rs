@@ -3,7 +3,7 @@
 //! report reads these, so a metric a step adds reaches the report as a new column.
 
 use serde::{Deserialize, Serialize};
-use zd_reserves::AddUp;
+use crate::table_model::{Basis, FieldRule, FractionSet, TableLevel};
 
 /// A column's values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,29 +34,41 @@ pub enum ColumnKind {
     #[default]
     Written,
     Entered,
+    /// From the table's input (Table model, decision 8): a solid's volume and attributes, a CSV's column, an interrogated
+    /// quality. Kept as a run writes it.
+    Source,
     /// Worked out from the row when shown (decision 6): a table's grid says a calculated column is one. A column of
     /// values is never calculated; its script is a [`CalculatedColumn`].
     Calculated,
 }
 
 impl ColumnKind {
+    /// Made by a run: written by a step, or from its input (Source). A run replaces it; a person never types over it.
     pub fn is_written(&self) -> bool {
+        matches!(self, ColumnKind::Written | ColumnKind::Source)
+    }
+
+    /// Written by a step: the kind a column has unless it says otherwise.
+    pub fn is_plain_written(&self) -> bool {
         *self == ColumnKind::Written
     }
 }
 
-/// One column: its name, its unit, how it adds up over rows, what made it, and its values.
+/// One column: its name, its unit, how it splits and adds, its basis, what made it, and its values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableColumn {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
-    /// How the column adds up over rows (a dataflow field's rule), so a report totals a new metric right without
-    /// knowing it; none for a label.
+    /// How the field splits and adds (Table model, decision 3), so a report totals a new metric right without knowing
+    /// it; none for a label. Read from `add_up` in a table saved before.
+    #[serde(default, alias = "add_up", skip_serializing_if = "Option::is_none")]
+    pub rule: Option<FieldRule>,
+    /// The basis a tonnage or quality is on (decision 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add_up: Option<AddUp>,
+    pub basis: Option<Basis>,
     /// Written by a run, or entered by a person. Named `made` in JSON: `kind` is the values' own tag (numbers or words).
-    #[serde(rename = "made", default, skip_serializing_if = "ColumnKind::is_written")]
+    #[serde(rename = "made", default, skip_serializing_if = "ColumnKind::is_plain_written")]
     pub kind: ColumnKind,
     #[serde(flatten)]
     pub values: ColumnValues,
@@ -64,16 +76,22 @@ pub struct TableColumn {
 
 impl TableColumn {
     pub fn number(name: &str, unit: &str, values: Vec<Option<f64>>) -> Self {
-        TableColumn { name: name.to_string(), unit: unit.to_string(), add_up: None, kind: ColumnKind::Written, values: ColumnValues::Number(values) }
+        TableColumn { name: name.to_string(), unit: unit.to_string(), rule: None, basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values) }
     }
 
-    /// A number column that adds up by a rule.
-    pub fn adding(name: &str, unit: &str, add_up: AddUp, values: Vec<Option<f64>>) -> Self {
-        TableColumn { name: name.to_string(), unit: unit.to_string(), add_up: Some(add_up), kind: ColumnKind::Written, values: ColumnValues::Number(values) }
+    /// A number column that adds up by a rule (a field's rule, or the column engine's, converted).
+    pub fn adding(name: &str, unit: &str, rule: impl Into<FieldRule>, values: Vec<Option<f64>>) -> Self {
+        TableColumn { name: name.to_string(), unit: unit.to_string(), rule: Some(rule.into()), basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values) }
     }
 
     pub fn text(name: &str, values: Vec<Option<String>>) -> Self {
-        TableColumn { name: name.to_string(), unit: String::new(), add_up: None, kind: ColumnKind::Written, values: ColumnValues::Text(values) }
+        TableColumn { name: name.to_string(), unit: String::new(), rule: None, basis: None, kind: ColumnKind::Written, values: ColumnValues::Text(values) }
+    }
+
+    /// The column on a basis.
+    pub fn on(mut self, basis: Basis) -> Self {
+        self.basis = Some(basis);
+        self
     }
 
     /// The column marked as entered by a person (decision 2 of 0099).
@@ -93,27 +111,12 @@ pub struct ColumnHeader {
     /// Words rather than numbers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text: bool,
+    #[serde(default, alias = "add_up", skip_serializing_if = "Option::is_none")]
+    pub rule: Option<FieldRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add_up: Option<AddUp>,
-    #[serde(default, skip_serializing_if = "ColumnKind::is_written")]
+    pub basis: Option<Basis>,
+    #[serde(default, skip_serializing_if = "ColumnKind::is_plain_written")]
     pub kind: ColumnKind,
-}
-
-/// How a calculated column adds up over a group of rows (Tables and scripts plan, decision 6).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "by")]
-pub enum CalcAddUp {
-    /// Worked again on the group's own inputs, each added up by its rule: a ratio's way, so a strip's strip ratio is its
-    /// waste over its coal, never an average of its blocks'.
-    FromInputs,
-    /// Worked on each row, then summed: a test on each leaf (tonnes where ash is under 12).
-    Sum,
-    /// Worked on each row, then the largest.
-    Max,
-    /// Worked on each row, then the smallest.
-    Min,
-    /// Worked on each row, then averaged weighted by a column of the table (a quality by its tonnes).
-    WeightedBy { column: String },
 }
 
 /// A column worked out from each row by a script, when it's shown, never kept as numbers (decision 6): a formula that
@@ -125,7 +128,10 @@ pub struct CalculatedColumn {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
     pub script: String,
-    pub adds: CalcAddUp,
+    /// How it adds up over a group of rows (Table model, decision 3): worked out again from the group's inputs (a
+    /// ratio), added up, the largest or smallest, or weighted. Read from `adds` in a table saved before.
+    #[serde(alias = "adds")]
+    pub rule: FieldRule,
     /// The parameter tables `p` reads, in order: a row's value is the first row of them that fits its words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<crate::ObjectId>,
@@ -279,6 +285,13 @@ pub struct Table {
     /// What fills it, for a reserves table (Table setup plan, decision 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<TableSetup>,
+    /// Its levels, top down, each with its positions in order (Table model, decision 1). None in a table saved before
+    /// until it's converted on open; [`Table::level_names`] guesses them then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<TableLevel>,
+    /// Its fraction sets (decision 6): washability by density fraction, each fraction's columns in the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fraction_sets: Vec<FractionSet>,
     /// The Objects table's own (Table setup plan, decision 9): a table of no rows holding only the calculated columns
     /// the Objects table shows, one a project, kept as any table is so each change is a revision and undone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -321,7 +334,7 @@ impl Table {
 
     /// The columns' names, units and kinds.
     pub fn headers(&self) -> Vec<ColumnHeader> {
-        self.columns.iter().map(|c| ColumnHeader { name: c.name.clone(), unit: c.unit.clone(), text: matches!(c.values, ColumnValues::Text(_)), add_up: c.add_up.clone(), kind: c.kind }).collect()
+        self.columns.iter().map(|c| ColumnHeader { name: c.name.clone(), unit: c.unit.clone(), text: matches!(c.values, ColumnValues::Text(_)), rule: c.rule.clone(), basis: c.basis, kind: c.kind }).collect()
     }
 }
 
@@ -339,10 +352,11 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         };
         t.check().unwrap();
         assert_eq!(t.rows(), 2);
-        assert_eq!(t.headers()[1], ColumnHeader { name: "volume".into(), unit: "m3".into(), text: false, add_up: None, kind: ColumnKind::Written });
+        assert_eq!(t.headers()[1], ColumnHeader { name: "volume".into(), unit: "m3".into(), text: false, rule: None, basis: None, kind: ColumnKind::Written });
         let json = serde_json::to_string(&t).unwrap();
         assert_eq!(serde_json::from_str::<Table>(&json).unwrap(), t);
         // An entered column says so beside its values' own kind, and comes back entered.

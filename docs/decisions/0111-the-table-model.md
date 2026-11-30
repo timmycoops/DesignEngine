@@ -99,10 +99,69 @@ The workstreams, in order, are on the tab: 1 nodes and fields (with the field ru
 neighbours); 2 the recipe on the table and the library; 3 ranges; 4 take in (first slice built, 0110); 5 steps and the
 engine; 6 looks; 7 ready for the schedule, starting with a spike.
 
+## Workstream 1: nodes and fields
+
+The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Tim on 30 November ("Yes, all ten"):
+
+1. **Levels kept on the table**, each with its positions in order, edited in one place; a word a run or import brings
+   that isn't listed is added at the end in that level's order and said, never dropped.
+2. **Unique node names; the key never changes.** A node's name is its `name` column, else its levels' words joined by
+   `_` without the top levels every node shares (`3_B1_U`); its key is its name and its place in the levels. Two nodes
+   of one name are refused, both named; a block renamed or cut again is removed and added.
+3. **One rule a field, five kinds**, replacing the column engine's `AddUp` on a table and a calculated column's
+   `CalcAddUp`: adds up; weighted by; same for all of it (the largest, the smallest, the words or nothing shown); worked
+   out again (a ratio of two sums, or a calculated column's formula on the group's inputs); approximate.
+4. **A weight is a field that adds up, times a factor where named**, so volume × RD is tonnes. A weight that doesn't add
+   up, or isn't there, is refused with the field named.
+5. **A basis on tonnages and qualities**: in situ, air dried, as received or dry.
+6. **Fraction sets: the shape now**; filling and moving them in workstream 5.
+7. **Neighbours from the levels and the seam order**: above and below in a column by the seam model's or stack's order,
+   along the strip by the block level's positions. By solids touching in plan waits for the scheduler (0100 B1).
+8. **A Source kind** for what came from the input.
+9. **The column engine keeps its own rule until workstream 5**; a run writes each column with the rule converted.
+10. **Opening an older project converts it and says so**, saved in the new form only when saved.
+
 ## Built
 
 - Point 4's first slice, take in: 0110 (#309, #310).
-- Nothing else yet. Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
+- **Workstream 1a, engine and Python** (Nodes and fields plan):
+  - `zd_core::table_model`: `FieldRule`, `WeightBy`, `SameTotal`, `Basis`, `TableLevel`, `FractionSet`; on `Table`
+    `levels`, `fraction_sets`, `level_names`, `positions`, `level_order`, `sync_levels`, `set_levels`, `node_names`,
+    `node_keys`, `check_nodes`, `node_changes`, `neighbours`, `check_rules`, `add_fraction_set`; `total` (one sum by
+    rule for the reserves view, reports and calculated columns); `settle_written` (a run's or import's table: Imported
+    columns Source, a basis where its name or weight says it plainly, levels kept); `convert_table` and `Converted`.
+  - `TableColumn` and `ColumnHeader` carry `rule` and `basis` (read from `add_up` in a file saved before);
+    `CalculatedColumn` carries `rule` (read from `adds`); `ColumnKind::Source`, which `is_written` counts as made by a
+    run. A rule is written `{"by": "sum" | "weighted_by" | "same" | "ratio" | "from_inputs" | "approximate"}` and
+    today's `volume`, `mass`, `max` and `min` are read as the same rules.
+  - The project file keeps a table's levels and fraction sets; opening one saved before converts its tables and puts a
+    line a table in the session's open notes (counts and field names, no values). A `.zdproj` folder isn't converted:
+    its tables keep the guess until saved as a `.zdp` and opened again.
+  - Commands `table.levels`, `table.fields`, `table.fraction_set`, each the table's next revision; the reserves view's
+    `neighbours` and `horizon_order`; the tree, breakdown and grid follow a level's positions. A reserves run settles
+    its table and says new positions; `table.import` marks its columns Source.
+  - Python: `Session.neighbours(table)`; the commands through `run`; `open_notes` lists what was converted.
+  - The app's types follow (`FieldRule`, `Basis`, a calculated column's `rule`); its screens come in 1b.
+- Tests:
+  - `zd-core` `table_model` (11): by mass 104,000 / 5,900 = 17.627 % as today and 17.5 % by volume (1e-12); a strip
+    ratio of 6.0 from 150,000 bcm over 25,000 t, not the 7.5 average; same for all of it showing the largest (6°), the
+    smallest (30 %) and nothing; ash % as a weight refused, named, and a missing weight; rules read from a file saved
+    before; a fraction set F1.40 / 1.40-1.60 / S1.60 combining 600 t at 6.0 % and 900 t at 8.0 % into 1,500 t at 7.2 %;
+    neighbours on 2 strips × 3 blocks × 3 horizons (`3_B2_U`: `3_B2_OB` above, `3_B2_L` below, `3_B3_U` next, `3_B1_U`
+    before; strip 4 its own run); positions kept, a site's own block order, a new block added at the end and said; two
+    nodes named `3_B3_U` refused and a re-cut block removed and added; a table saved before converted with every total
+    the same bit for bit and its note; 140,000 leaves × 60 fields converted in 355 ms (debug build).
+  - `zd-commands` `table_model`: a CSV taken in (Source, levels kept), blocks in a site's order with the tree following,
+    ash weighted by tonnes (18.5 %), refusals, undo, a fraction set, `3_B2_U`'s neighbours, and a save and reopen that
+    keeps everything with nothing to convert.
+  - Python `a_table_keeps_its_levels_and_fields`: the same through `zd`.
+  - Conversion changes nothing: the workflow demo made by main's build (1,815 blocks, the Reserves Base and Reserves 50m
+    tables), opened by main's build and by this one, every node of each tree in order and every number field's total
+    there compared bit for bit: 2,388,278 lines each, 0 different. Opening it says, a table: levels pit › strip › block ›
+    seam › bench kept, 24 fields marked Source, a basis set on 199, and 18 tonnages left for the planner to set (tonnes
+    worked with a density whose name doesn't say its basis, in the Loss, Dilution, Working section and other folders).
+    The large pit and PIT B were not compared: neither file holds a reserves table until its workflow is run.
+- Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
   synthetic demo and on the golden pit (counts only), and time the rewritten steps on the large mine (140k blocks)
   against today's run, before the old built-in steps go.
 - The spike before the scheduler: one strip dug over 12 months through a stockpile and a simple wash with `dig`, `move`

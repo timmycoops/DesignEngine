@@ -15,7 +15,7 @@ struct Sums;
 impl TableWork for Sums {
     fn add_up(&self, table: &Table, column: &str, rows: &[usize]) -> Option<f64> {
         let c = table.column(column)?;
-        let (Some(AddUp::Sum), zd_core::ColumnValues::Number(v)) = (&c.add_up, &c.values) else { return None };
+        let (Some(zd_core::FieldRule::AddsUp), zd_core::ColumnValues::Number(v)) = (&c.rule, &c.values) else { return None };
         let x: Vec<f64> = rows.iter().filter_map(|&r| v[r]).collect();
         (!x.is_empty()).then(|| x.iter().sum())
     }
@@ -54,6 +54,7 @@ fn blocks() -> Table {
         calculated: Vec::new(),
         setup: None,
         objects: false,
+        ..Default::default()
     }
 }
 
@@ -68,6 +69,7 @@ fn vulcan() -> Table {
         calculated: Vec::new(),
         setup: None,
         objects: false,
+        ..Default::default()
     }
 }
 
@@ -206,6 +208,7 @@ fn every_table_script_in_the_reference_compiles_and_the_shares_add_to_one() {
         calculated: Vec::new(),
         setup: None,
         objects: false,
+        ..Default::default()
     };
     let ran = TableScript::compile(share, Default::default()).unwrap().run(TableInput { name: "Base".into(), table: Arc::new(t), tables: Vec::new(), parameters: values([]), work: Arc::new(Sums), lookups: Default::default() }).unwrap();
     assert_eq!(numbers(&ran.table, "strip_coal_share"), [Some(0.25), Some(0.75), Some(1.0)]);
@@ -231,6 +234,7 @@ fn processes() -> Table {
         calculated: Vec::new(),
         setup: None,
         objects: false,
+        ..Default::default()
     }
 }
 

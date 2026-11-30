@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use zd_core::{AttrValue, Attributes, CalcAddUp, CalculatedColumn, ColumnValues, ObjectId, ParamValue, ParameterTable, Table};
+use zd_core::{AttrValue, Attributes, CalculatedColumn, FieldRule, ColumnValues, ObjectId, ParamValue, ParameterTable, Table};
 use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Problem, ScriptValue, UnitInput, Values};
 
 use crate::builtin::{FormulaTraceView, TraceLineView};
@@ -207,32 +207,15 @@ pub fn leaf_values(table: &Table, calc: &Calc<'_>, rows: &[usize], label: &dyn F
 
 /// A group's value: worked again on its own inputs, or its rows' values added up by the column's rule.
 pub fn group_value(table: &Table, calc: &Calc<'_>, rows: &[usize], values: &[Option<f64>]) -> Option<f64> {
-    let each = || rows.iter().filter_map(|&r| values[r]);
-    match &calc.column.adds {
-        CalcAddUp::FromInputs => {
+    match &calc.column.rule {
+        FieldRule::FromInputs => {
             if rows.is_empty() {
                 return None;
             }
             let input = ColumnInput { units: vec![group_unit(table, calc, rows)], ..Default::default() };
             calc.formula.run(&input, &[0]).ok().and_then(|sets| number(sets.first().and_then(|s| s.get(&calc.column.name))))
         }
-        CalcAddUp::Sum => {
-            let v: Vec<f64> = each().collect();
-            (!v.is_empty()).then(|| v.iter().sum())
-        }
-        CalcAddUp::Max => each().reduce(f64::max),
-        CalcAddUp::Min => each().reduce(f64::min),
-        CalcAddUp::WeightedBy { column } => {
-            let Some(ColumnValues::Number(w)) = table.column(column).map(|c| &c.values) else { return None };
-            let (mut sum, mut total) = (0.0, 0.0);
-            for &r in rows {
-                if let (Some(x), Some(w)) = (values[r], w[r]) {
-                    sum += x * w;
-                    total += w;
-                }
-            }
-            (total != 0.0).then(|| sum / total)
-        }
+        rule => zd_core::table_model::total(table, &calc.column.name, rule, values, rows),
     }
 }
 
@@ -330,11 +313,12 @@ mod tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         }
     }
 
-    fn calc(name: &str, script: &str, adds: CalcAddUp) -> CalculatedColumn {
-        CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), adds, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
+    fn calc(name: &str, script: &str, adds: zd_core::FieldRule) -> CalculatedColumn {
+        CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), rule: adds, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
     }
 
     const RATIO: &str = "def formula(row):\n    row.strip_ratio = row[\"Insitu\\\\Waste\\\\volume\"] / row[\"Insitu\\\\Coal\\\\tonnes\"]\n";
@@ -353,7 +337,7 @@ mod tests {
     #[test]
     fn a_ratio_adds_up_from_the_group_s_own_inputs_not_its_rows() {
         let mut t = made_up();
-        t.calculated.push(calc("strip_ratio", RATIO, CalcAddUp::FromInputs));
+        t.calculated.push(calc("strip_ratio", RATIO, zd_core::FieldRule::FromInputs));
         let g = grid_with(&t, &GridAsk { group: vec!["strip".into()], open: vec![vec!["1".into()]], columns: vec!["strip_ratio".into()], ..Default::default() }, &none).unwrap();
         let ratios: Vec<(String, Option<f64>)> = g.rows.iter().map(|r| (r.label.clone(), numbers(&r.cells)[0])).collect();
         // Strip 1: 400 / 60 = 6.67, not the average 8 of its blocks' 10 and 6. B3 has no coal: no value, said.
@@ -372,9 +356,9 @@ mod tests {
     fn a_test_on_each_row_is_added_up_by_its_rule() {
         let mut t = made_up();
         let low = "def formula(row):\n    ash = row[\"Insitu\\\\Coal\\\\ash\"]\n    row.low_ash = row[\"Insitu\\\\Coal\\\\tonnes\"] if ash < 12 else 0\n";
-        t.calculated.push(calc("low_ash", low, CalcAddUp::Sum));
-        t.calculated.push(calc("ash_by_tonnes", "def formula(row):\n    row.ash_by_tonnes = row[\"Insitu\\\\Coal\\\\ash\"]\n", CalcAddUp::WeightedBy { column: "Insitu\\Coal\\tonnes".into() }));
-        t.calculated.push(calc("most_ash", "def formula(row):\n    row.most_ash = row[\"Insitu\\\\Coal\\\\ash\"]\n", CalcAddUp::Max));
+        t.calculated.push(calc("low_ash", low, zd_core::FieldRule::AddsUp));
+        t.calculated.push(calc("ash_by_tonnes", "def formula(row):\n    row.ash_by_tonnes = row[\"Insitu\\\\Coal\\\\ash\"]\n", zd_core::FieldRule::WeightedBy(zd_core::WeightBy::field("Insitu\\Coal\\tonnes"))));
+        t.calculated.push(calc("most_ash", "def formula(row):\n    row.most_ash = row[\"Insitu\\\\Coal\\\\ash\"]\n", zd_core::FieldRule::Same(zd_core::SameTotal::Largest)));
         let g = grid_with(&t, &GridAsk { group: vec!["strip".into()], columns: vec!["low_ash".into(), "ash_by_tonnes".into(), "most_ash".into()], ..Default::default() }, &none).unwrap();
         let strip1 = numbers(&g.rows[1].cells);
         // 10 t under 12 % and 0; ash by tonnes (10 × 10 + 20 × 50) / 60; the largest 20.
@@ -390,7 +374,7 @@ mod tests {
         let id = ObjectId::new();
         let object = Arc::new(zd_core::Object { id, revision: 1, name: "prices".into(), layer: zd_core::LayerId::new(), provenance: zd_core::RunId::new(), attributes: Default::default(), body: zd_core::Body::ParameterTable(prices) });
         let lookup = |asked: ObjectId| (asked == id).then(|| object.clone());
-        let mut value = calc("value", "def formula(row, p):\n    row.value = row[\"Insitu\\\\Coal\\\\tonnes\"] * p.price\n", CalcAddUp::Sum);
+        let mut value = calc("value", "def formula(row, p):\n    row.value = row[\"Insitu\\\\Coal\\\\tonnes\"] * p.price\n", zd_core::FieldRule::AddsUp);
         value.parameters = vec![id];
         t.calculated.push(value);
         let g = grid_with(&t, &GridAsk { columns: vec!["value".into()], ..Default::default() }, &lookup).unwrap();
@@ -402,17 +386,17 @@ mod tests {
     #[test]
     fn a_formula_is_checked_and_traced_as_the_dataflow_s_are() {
         let t = made_up();
-        let wrong = calc("strip_ratio", "def formula(row):\n    row.strip_ratio = row.Insitu_volume\n", CalcAddUp::FromInputs);
+        let wrong = calc("strip_ratio", "def formula(row):\n    row.strip_ratio = row.Insitu_volume\n", zd_core::FieldRule::FromInputs);
         let checked = check(&t, &wrong, &none);
         assert_eq!(checked.problems.len(), 1);
         assert_eq!(checked.problems[0].line, Some(2));
-        let never = calc("strip_ratio", "def formula(row):\n    x = 1\n", CalcAddUp::FromInputs);
+        let never = calc("strip_ratio", "def formula(row):\n    x = 1\n", zd_core::FieldRule::FromInputs);
         assert!(check(&t, &never, &none).problems[0].message.contains("never sets `row.strip_ratio`"));
-        assert!(check(&t, &calc("strip_ratio", RATIO, CalcAddUp::FromInputs), &none).problems.is_empty());
+        assert!(check(&t, &calc("strip_ratio", RATIO, zd_core::FieldRule::FromInputs), &none).problems.is_empty());
         assert!(checked.names.fields.iter().any(|(n, u)| n == "Insitu\\Coal\\tonnes" && u == "t"));
         assert_eq!(checked.names.labels, ["strip", "block", "seam"]);
 
-        let ratio = calc("strip_ratio", RATIO, CalcAddUp::FromInputs);
+        let ratio = calc("strip_ratio", RATIO, zd_core::FieldRule::FromInputs);
         let c = compile(&t, &ratio, &none).unwrap();
         let traced = trace_row(&t, &c, 1, "1 B2 U");
         assert_eq!(traced.sets, [("strip_ratio".to_string(), "6".to_string())]);
@@ -443,8 +427,9 @@ mod batch_tests {
             calculated: Vec::new(),
             setup: None,
             objects: false,
+            ..Default::default()
         };
-        let c = CalculatedColumn { name: "ratio".into(), unit: String::new(), script: "def formula(row):\n    row.ratio = row.waste / row.coal\n".into(), adds: CalcAddUp::Sum, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() };
+        let c = CalculatedColumn { name: "ratio".into(), unit: String::new(), script: "def formula(row):\n    row.ratio = row.waste / row.coal\n".into(), rule: zd_core::FieldRule::AddsUp, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() };
         let none = |_: ObjectId| -> Option<Arc<zd_core::Object>> { None };
         let calc = compile(&t, &c, &none).unwrap();
         let (values, said) = leaf_values(&t, &calc, &rows, &|r| format!("B{r}"));

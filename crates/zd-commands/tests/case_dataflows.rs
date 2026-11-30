@@ -221,7 +221,7 @@ fn a_row_dataflow_runs_on_the_rows_in_its_range_from_its_own_settings() {
     let total: f64 = tkm.iter().flatten().sum();
     assert!(close(total, 337_500.0), "{total}");
     // Its columns add up by their fields' rules.
-    assert_eq!(t.column("Haulage\\tkm").unwrap().add_up, Some(zd_reserves::AddUp::Sum));
+    assert_eq!(t.column("Haulage\\tkm").unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Sum)));
 }
 
 /// Two dataflows writing one column, a dataflow reading a column of one below it, a column the reserves run writes, and
