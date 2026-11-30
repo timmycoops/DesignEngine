@@ -298,17 +298,17 @@ export function WorkflowPanel() {
 
       {chosen && workflow && (
         <ToolSection
-          title="Cases"
+          title="Design options"
           aside={
             cases.length > 0 ? (
-              <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={busy} title="Base and every case from their first steps, each on its own layers, as one undo" onClick={() => void runAll()}>
-                <Layers className="size-3.5" /> Run all {columns.length} cases
+              <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={busy} title="Base and every design option from their first steps, each on its own layers, as one undo" onClick={() => void runAll()}>
+                <Layers className="size-3.5" /> Run all {columns.length} options
               </Button>
             ) : undefined
           }
         >
-          <Field label="Case" hint="Run runs this one; the steps show what it made">
-            <Select value={caseName} aria-label="Case" onChange={(e) => pickCase(e.target.value)}>
+          <Field label="Design option" hint="Run runs this one; the steps show what it made">
+            <Select value={caseName} aria-label="Design option" onChange={(e) => pickCase(e.target.value)}>
               {columns.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -317,7 +317,7 @@ export function WorkflowPanel() {
             </Select>
             {caseName !== BASE && (
               <IconButton
-                label={`Take case ${caseName} out (what it made stays, on its own layers)`}
+                label={`Take design option ${caseName} out (what it made stays, on its own layers)`}
                 onClick={() => {
                   pickCase(BASE);
                   void save({ ...workflow, cases: cases.filter((c) => c.name !== caseName) });
@@ -327,8 +327,8 @@ export function WorkflowPanel() {
               </IconButton>
             )}
           </Field>
-          <Field label="New case" hint="The steps as Base, on layers named for it, until you change a step's settings">
-            <TextInput className="w-28" value={newCase} placeholder="50m" label="New case name" onChange={(value) => setNewCase(value)} onKeyDown={(e) => e.key === 'Enter' && addCase()} />
+          <Field label="New design option" hint="The steps as Base, on layers named for it, until you change a step's settings">
+            <TextInput className="w-28" value={newCase} placeholder="50m" label="New design option name" onChange={(value) => setNewCase(value)} onKeyDown={(e) => e.key === 'Enter' && addCase()} />
             <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!newCase.trim() || columns.some((c) => c.toLowerCase() === newCase.trim().toLowerCase())} onClick={addCase}>
               <Plus className="size-3.5" /> Add
             </Button>

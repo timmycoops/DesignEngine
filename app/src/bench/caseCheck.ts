@@ -6,6 +6,7 @@ import type { DockviewApi } from 'dockview-react';
 import { openProject, type ProjectSummary, runCommand, tableSetupView, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
+import { setTableView } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -52,9 +53,10 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('the project holds the Base reserves table', !!base);
   if (!base) return { ...results, failures };
 
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   // The case picked in the Tables side's list (decision 0108, workstream 4), where its pill on the header was.
   (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="case"][data-id="${base.id}"]`)))?.click();
+  setTableView('recipe');
   const started = performance.now();
   // The case shown is the Base table's, not the one the tab opened on first.
   const opened = await until(() => document.querySelector(`[data-tool-panel="case"][data-case="${base.id}"]`) && caseRow('Roof loss'));
@@ -110,7 +112,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     // The same edit is the Parameters tab's: it shows there as edited.
     showPanel(api, 'params');
     await wait(500);
-    showPanel(api, 'case');
+    showPanel(api, 'case'), setTableView('recipe');
     cell.blur();
     const discard = await until(() => [...document.querySelectorAll<HTMLButtonElement>('[data-tool-panel="case"] button')].find((b) => b.textContent?.includes('Discard')));
     discard?.click();
@@ -460,20 +462,21 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     return true;
   };
 
-  // Copy case: Base as Check copy, sharing its settings tables; its row dataflow copied, out of date until it runs.
-  await fromMore('case-copy');
+  // Copy table (0112, on the table's bar): Base as Check copy, its own recipe and solids; its row dataflow copied.
+  document.querySelector<HTMLElement>('[data-slot="table-copy"]')?.click();
   await typeIn("The copy's name", 'Check copy');
-  document.querySelector<HTMLElement>('[data-slot="copy-case-make"]')?.click();
+  document.querySelector<HTMLElement>('[data-slot="copy-table-make"]')?.click();
   const copied = await until(() => rowOf('Check copy'), 90_000);
   expect('Copy case makes Check copy from Base, its figures the same', !!copied && Math.abs(figure('Check copy', 'rom_coal') - figure('Reserves Base', 'rom_coal')) < 1e-6 * figure('Reserves Base', 'rom_coal'), { said: said7(), rom: figure('Check copy', 'rom_coal') });
   const openNow = await until(() => rowOf('Check copy')?.classList.contains('bg-selection'), 20_000);
   expect('the copy is the case open', !!openNow);
+  setTableView('recipe');
   if (!document.querySelector('[data-slot="case-dataflows"]')) document.querySelector<HTMLElement>('[data-slot="case-switch"]')?.click();
   const copiedRow = await until(
-    () => (document.querySelector('[data-slot="case-dataflows"]')?.textContent ?? '').startsWith('Check copy') && document.querySelector<HTMLElement>('[data-slot="case-dataflow-row"][data-dataflow="Check haulage"]'),
+    () => (document.querySelector('[data-slot="case-dataflows"]')?.textContent ?? '').startsWith('Check copy') && document.querySelector<HTMLElement>('[data-slot="case-dataflow-row"][data-dataflow^="Check haulage"]'),
     15_000,
   );
-  expect("the copy keeps Base's row dataflow, out of date until it runs", copiedRow?.dataset.upToDate === 'no', copiedRow?.textContent?.slice(0, 120));
+  expect("the copy has its own copy of Base's row dataflow", !!copiedRow, { name: copiedRow?.dataset.dataflow, up_to_date: copiedRow?.dataset.upToDate });
   document.querySelector<HTMLElement>('[data-slot="case-switch"]')?.click();
 
   // Add a dataflow: a first step to write over, after the copy's, opened.
@@ -488,7 +491,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await wait(800);
   const refused = editing?.textContent?.includes('volume field') ?? true;
   expect('Add a dataflow opens Check added in the Parameters tab to write, with no reserves field asked for', !!editing && !refused, editing?.textContent?.slice(0, 160));
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   const added = await until(() => (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check added') && document.querySelector('[data-slot="row-dataflow"]'), 30_000);
   expect('Add a dataflow puts Check added after the case’s and opens it in the case', !!added, said7());
 
@@ -550,7 +553,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
 
   // New case: every block on the Base table's layer, the demo's reserves dataflow.
   await fromMore('case-new');
-  await typeIn("The new case's name", 'Check new');
+  await typeIn("The new table's name", 'Check new');
   const flowPick = await until(() => {
     const sel = document.querySelector<HTMLSelectElement>('select[aria-label="The reserves dataflow it runs"]');
     return sel && [...sel.options].some((o) => o.textContent === 'Reserves') ? sel : null;

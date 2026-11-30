@@ -1,0 +1,522 @@
+import { save } from '@tauri-apps/plugin-dialog';
+import { BookDown, BookUp, Copy, GitCompare } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
+import { CellInput, Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { cn } from 'cn';
+import { useWorkspace } from '@/workspace/context';
+import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
+import { openItem, setTableView, type TableView } from '@/workspace/tablesSide';
+import { freeName } from './newCase';
+
+/**
+ * A table opened on the Tables side (decision 0112): its name, how it's shown (its grid, its recipe a step at a time, or
+ * its own parameters), and what's done to it whole: Copy table, Compare with another, Save to library and Add from
+ * library (Recipe and library plan, decisions 5, 7 and 8). Each form opens under the bar, one at a time.
+ */
+type Form = 'copy' | 'compare' | 'save' | 'add' | null;
+
+const VIEWS: readonly TableView[] = ['grid', 'recipe', 'parameters'];
+const VIEW_WORDS: Record<TableView, string> = { grid: 'Grid', recipe: 'Recipe', parameters: 'Parameters' };
+
+export function TableBar({ table, view }: { table: { id: string; name: string }; view: TableView }) {
+  const [form, setForm] = useState<Form>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  useEffect(() => {
+    setForm(null);
+    setSaid(null);
+  }, [table.id]);
+  const pick = (f: Exclude<Form, null>) => (setSaid(null), setForm(form === f ? null : f));
+  const done = (s: Said) => (setSaid(s), s.tone === 'ok' && setForm(null));
+  const button = (f: Exclude<Form, null>, icon: React.ReactNode, words: string, tip: string) => (
+    <PanelButton row variant={form === f ? 'default' : 'outline'} onClick={() => pick(f)} title={tip} data-slot={`table-${f}`}>
+      {icon} {words}
+    </PanelButton>
+  );
+  return (
+    <div className="shrink-0 border-b border-border" data-slot="table-bar" data-table={table.id} data-view={view}>
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
+        <span className="max-w-64 truncate font-semibold" title={table.name} data-slot="table-name">
+          {table.name}
+        </span>
+        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table as its grid, its recipe a step at a time, or its own parameters" />
+        <span className="ml-auto flex flex-wrap items-center gap-1">
+          {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}
+          {button('compare', <GitCompare className="size-3" />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals")}
+          {button('save', <BookUp className="size-3" />, 'Save to library…', 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision')}
+          {button('add', <BookDown className="size-3" />, 'Add from library…', "A library item copied into this table, its keys mapped to the table's levels first")}
+        </span>
+      </div>
+      <SaidLine said={said} oneLine className="px-2 pb-1" slot="table-said" />
+      {form === 'copy' && <CopyTable table={table} onDone={done} />}
+      {form === 'compare' && <CompareTables table={table} />}
+      {form === 'save' && <SaveToLibrary table={table} onDone={done} />}
+      {form === 'add' && <AddFromLibrary table={table.id} onDone={done} />}
+    </div>
+  );
+}
+
+const FORM = 'mx-2 mb-1.5 flex flex-wrap items-center gap-2 rounded border border-border p-1.5';
+
+/** Copy table (decision 8): a name; the copy opened. */
+function CopyTable({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
+  const { summary, runRecord } = useWorkspace();
+  const names = (summary?.objects ?? []).map((o) => o.name);
+  const [name, setName] = useState(() => freeName(`${table.name} copy`, names));
+  const [busy, setBusy] = useState(false);
+  const make = async () => {
+    setBusy(true);
+    try {
+      const reply = await runRecord('table.copy', { table: table.id, name: name.trim() });
+      if (reply.error || !reply.record) throw new Error(reply.error ?? 'no copy made');
+      const made = reply.record.outputs.filter((o) => o.change === 'created');
+      const id = made[made.length - 1]?.id;
+      if (id) openItem('case', id);
+      onDone(ok(reply.record.messages.join(' ') || `${name} made`));
+    } catch (e) {
+      onDone(refused(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={FORM} data-slot="copy-table-form">
+      <span className="text-muted-foreground">{table.name} as</span>
+      <CellInput className="w-56 border-input" value={name} label="The copy's name" onChange={setName} />
+      <span className="text-muted-foreground">with its own solids and recipe</span>
+      <PanelButton row variant="default" disabled={busy || !name.trim()} onClick={() => void make()} data-slot="copy-table-make">
+        {busy ? 'Copying…' : 'Copy the table'}
+      </PanelButton>
+    </div>
+  );
+}
+
+const number = (v: number | null) => (v === null ? '–' : v.toLocaleString('en-AU', { maximumFractionDigits: 2 }));
+
+/** Compare (decision 8): another table, then the recipe's differences and the totals that differ. */
+function CompareTables({ table }: { table: { id: string; name: string } }) {
+  const { summary } = useWorkspace();
+  const others = (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own && o.id !== table.id);
+  const [other, setOther] = useState(() => {
+    const from = (summary?.objects ?? []).find((o) => o.id === table.id)?.attributes.copied_from;
+    return others.find((o) => o.id === from)?.id ?? others[0]?.id ?? '';
+  });
+  const [got, setGot] = useState<TableComparison | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    setGot(null);
+    setError(null);
+    if (other)
+      void tableCompare(table.id, other)
+        .then((c) => current && setGot(c))
+        .catch((e) => current && setError(String(e)));
+    return () => {
+      current = false;
+    };
+  }, [table.id, other]);
+  const otherName = others.find((o) => o.id === other)?.name ?? 'the other';
+  return (
+    <div className="mx-2 mb-1.5 rounded border border-border p-1.5" data-slot="compare-form">
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground">{table.name} against</span>
+        <Select className="h-6 w-56" aria-label="The table to compare with" value={other} onChange={(e) => setOther(e.target.value)}>
+          {others.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </Select>
+      </div>
+      {others.length === 0 && <div className="mt-1 text-muted-foreground">No other table to compare with.</div>}
+      {error && <div className="mt-1 text-destructive">{error}</div>}
+      {got && got.recipe.length === 0 && got.totals.length === 0 && (
+        <div className="mt-1 text-ok" data-slot="compare-same">
+          The same recipe and the same totals.
+        </div>
+      )}
+      {got && got.recipe.length > 0 && (
+        <ul className="mt-1 list-disc pl-5" data-slot="compare-recipe">
+          {got.recipe.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {got && got.totals.length > 0 && (
+        <table className="mt-1 border-collapse tabular-nums" data-slot="compare-totals">
+          <thead>
+            <tr className="text-muted-foreground">
+              <th className="pr-3 text-left font-normal">Total that differs</th>
+              <th className="px-2 text-right font-normal">{table.name}</th>
+              <th className="px-2 text-right font-normal">{otherName}</th>
+              <th className="px-2 text-right font-normal">Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {got.totals.map((t) => (
+              <tr key={t.field} data-field={t.field}>
+                <td className="pr-3">{t.field}</td>
+                <td className="px-2 text-right">{number(t.a)}</td>
+                <td className="px-2 text-right">{number(t.b)}</td>
+                <td className="px-2 text-right">{t.a !== null && t.b !== null ? number(t.a - t.b) : '–'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** The library file, asked for where none is set yet: a new or existing `.zdlib`, remembered on this machine. */
+export async function chooseLibraryFile(): Promise<string | null> {
+  const path = await save({ title: 'The library file every project points at', filters: [{ name: 'Library', extensions: ['zdlib'] }] });
+  if (!path) return null;
+  setLibraryFile(path);
+  return path;
+}
+
+/** Save to library (decision 7): the whole recipe or one of the table's own objects, a name and what it's for. */
+function SaveToLibrary({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
+  const library = useLibraryFile();
+  const own = useOwnObjects(table.id).filter((o) => o.owned);
+  const [object, setObject] = useState('');
+  const picked = own.find((o) => o.id === object);
+  const plain = (n: string) => n.replace(` (${table.name})`, '');
+  const [name, setName] = useState(`${table.name} recipe`);
+  useEffect(() => setName(picked ? (picked.library_item ?? plain(picked.name)) : `${table.name} recipe`), [object]);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const write = async () => {
+    setBusy(true);
+    try {
+      const path = library ?? (await chooseLibraryFile());
+      if (!path) throw new Error('No library file: pick one to save into');
+      const revision = await librarySave(path, table.id, object || null, name.trim(), note.trim());
+      window.dispatchEvent(new Event(LIBRARY_CHANGED));
+      onDone(ok(`${name.trim()} saved to ${fileName(path)}, revision ${revision}.`));
+    } catch (e) {
+      onDone(refused(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={FORM} data-slot="save-library-form">
+      <Select className="h-6 w-56" aria-label="What to save" value={object} onChange={(e) => setObject(e.target.value)}>
+        <option value="">The whole recipe</option>
+        {own.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name} ({o.kind})
+          </option>
+        ))}
+      </Select>
+      <span className="text-muted-foreground">as</span>
+      <CellInput className="w-48 border-input" value={name} label="Its name in the library: a new name, or one there already for its next revision" onChange={setName} />
+      <CellInput className="w-64 border-input" value={note} label="What it's for" onChange={setNote} />
+      <span className="text-muted-foreground" data-slot="save-library-file">
+        into {library ? fileName(library) : 'a library file to pick'}
+      </span>
+      <PanelButton row variant="default" disabled={busy || !name.trim()} onClick={() => void write()} data-slot="save-library-make">
+        {busy ? 'Saving…' : 'Save to library'}
+      </PanelButton>
+    </div>
+  );
+}
+
+/** The library file's items, read again whenever the file changes. */
+export function useLibraryItems(): { items: LibraryItem[]; error: string | null } {
+  const library = useLibraryFile();
+  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const again = () => setTick((t) => t + 1);
+    window.addEventListener(LIBRARY_CHANGED, again);
+    return () => window.removeEventListener(LIBRARY_CHANGED, again);
+  }, []);
+  useEffect(() => {
+    let current = true;
+    setError(null);
+    if (!library) {
+      setItems([]);
+      return;
+    }
+    void libraryItems(library)
+      .then((i) => current && setItems(i))
+      .catch((e) => current && (setItems([]), setError(String(e))));
+    return () => {
+      current = false;
+    };
+  }, [library, tick]);
+  return { items, error };
+}
+/** Told when a save wrote the library file, so its lists read it again. */
+export const LIBRARY_CHANGED = 'zd-library-changed';
+
+/** A table's recipe objects, read again whenever anything moves. */
+export function useOwnObjects(table: string | null): OwnObject[] {
+  const { summary } = useWorkspace();
+  const [own, setOwn] = useState<OwnObject[]>([]);
+  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  useEffect(() => {
+    let current = true;
+    if (!table) return setOwn([]);
+    void tableRecipe(table)
+      .then((o) => current && setOwn(o))
+      .catch(() => current && setOwn([]));
+    return () => {
+      current = false;
+    };
+  }, [table, changed]);
+  return own;
+}
+
+/**
+ * Add from library (decision 5): an item, then its keys mapped to the table's levels or fields, each previewed (the rows
+ * that come in, and those keyed by something this table hasn't, left out and listed), then added, one undo.
+ */
+export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; item?: string; onDone: (s: Said) => void }) {
+  const { runRecord } = useWorkspace();
+  const library = useLibraryFile();
+  const { items, error } = useLibraryItems();
+  const [item, setItem] = useState(fixed ?? '');
+  useEffect(() => {
+    if (!item && items[0]) setItem(items[0].name);
+  }, [items]);
+  const [map, setMap] = useState<Record<string, string | null>>({});
+  useEffect(() => setMap({}), [item, table]);
+  const [preview, setPreview] = useState<AddPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    setPreview(null);
+    setPreviewError(null);
+    if (library && item)
+      void libraryAddPreview(table, library, item, map)
+        .then((p) => current && setPreview(p))
+        .catch((e) => current && setPreviewError(String(e)));
+    return () => {
+      current = false;
+    };
+  }, [library, item, table, JSON.stringify(map)]);
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    if (!library || !preview) return;
+    setBusy(true);
+    try {
+      const keys = Object.fromEntries(preview.keys.map((k) => [k.key, k.to]));
+      const reply = await runRecord('library.add', { table, library, item, map: keys });
+      if (reply.error || !reply.record) throw new Error(reply.error ?? 'nothing added');
+      onDone(ok(reply.record.messages.join(' ') || `${item} added`));
+    } catch (e) {
+      onDone(refused(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!library)
+    return (
+      <div className={FORM} data-slot="add-library-form">
+        <span className="text-muted-foreground">No library file set on this machine.</span>
+        <TextButton tone="primary" onClick={() => void chooseLibraryFile()}>
+          Choose one…
+        </TextButton>
+      </div>
+    );
+  return (
+    <div className="mx-2 mb-1.5 rounded border border-border p-1.5" data-slot="add-library-form">
+      <div className="flex flex-wrap items-center gap-2">
+        {!fixed && (
+          <Select className="h-6 w-64" aria-label="The library item" value={item} onChange={(e) => setItem(e.target.value)}>
+            {items.map((i) => (
+              <option key={i.name} value={i.name}>
+                {i.name} ({libraryKind(i)} r{i.revision})
+              </option>
+            ))}
+          </Select>
+        )}
+        {items.length === 0 && !error && <span className="text-muted-foreground">{fileName(library)} holds nothing yet: Save to library puts a table's recipe or one of its tables there.</span>}
+        {(error || previewError) && <span className="text-destructive">{error ?? previewError}</span>}
+        {preview?.note && <span className="text-muted-foreground">{preview.note}</span>}
+      </div>
+      {preview && preview.keys.length > 0 && (
+        <table className="mt-1 border-collapse" data-slot="add-library-keys">
+          <thead>
+            <tr className="text-muted-foreground">
+              <th className="pr-3 text-left font-normal">Its key</th>
+              <th className="text-left font-normal">This table's level or field</th>
+            </tr>
+          </thead>
+          <tbody>
+            {preview.keys.map((k) => (
+              <tr key={k.key} data-key={k.key}>
+                <td className="pr-3">{k.key}</td>
+                <td>
+                  <Select className="h-6 w-48" aria-label={`Where ${k.key} goes`} value={k.to ?? ''} onChange={(e) => setMap({ ...map, [k.key]: e.target.value || null })}>
+                    <option value="">Not in this table: rows left out</option>
+                    {preview.choices.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </Select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {preview && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span data-slot="add-library-rows" data-in={preview.rows_in} data-left={preview.rows_left.length}>
+            {preview.rows_in} rows come in
+            {preview.rows_left.length > 0 && <span className="text-warning">, {preview.rows_left.length} left out: {preview.rows_left.join('; ')}</span>}
+          </span>
+          <PanelButton row variant="default" disabled={busy} onClick={() => void add()} data-slot="add-library-make">
+            {busy ? 'Adding…' : `Add ${preview.item} r${preview.revision}`}
+          </PanelButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The table's Parameters (decision 0112): its own parameter tables and dataflows, each with the library item it came
+ * from, picked to open in the editor below; one from the library brought up to date row by row (decision 6).
+ */
+export function OwnObjects({ table, own, shown, onShow }: { table: string; own: OwnObject[]; shown: string | null; onShow: (id: string) => void }) {
+  const { runRecord } = useWorkspace();
+  const library = useLibraryFile();
+  const [updating, setUpdating] = useState<string | null>(null);
+  const [changes, setChanges] = useState<LibraryChanges | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  useEffect(() => {
+    let current = true;
+    setChanges(null);
+    if (updating && library)
+      void libraryChanges(updating, library)
+        .then((c) => current && setChanges(c))
+        .catch((e) => current && setSaid(refused(String(e))));
+    return () => {
+      current = false;
+    };
+  }, [updating, library]);
+  const update = async () => {
+    if (!updating || !library) return;
+    const reply = await runRecord('library.update', { object: updating, library });
+    setSaid(reply.error || !reply.record ? refused(reply.error ?? 'not updated') : ok(reply.record.messages.join(' ') || 'updated'));
+    setUpdating(null);
+  };
+  return (
+    <div className="shrink-0 border-b border-border px-2 py-1" data-slot="own-objects" data-table={table}>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-muted-foreground">Its own</span>
+        {own.length === 0 && <span className="text-muted-foreground">nothing yet: a run's recipe becomes its own when the project opens</span>}
+        {own.map((o) => (
+          <span key={o.id} className={cn('flex items-center rounded border', o.id === shown ? 'border-primary bg-selection' : 'border-border')}>
+            <button type="button" className={cn('px-1.5 py-0.5 hover:bg-accent', o.id === shown && 'font-semibold text-primary')} onClick={() => onShow(o.id)} title={`${o.name}, a ${o.kind}${o.owned ? ', its own' : ', shared with another table'}${o.library_item ? `; from the library's ${o.library_item} r${o.library_revision ?? '?'}` : ''}`} data-slot="own-object" data-id={o.id} data-name={o.name} data-owned={o.owned ? 'yes' : 'no'}>
+              {o.name}
+              {o.library_item && <span className="ml-1 text-[10px] text-muted-foreground">r{o.library_revision}</span>}
+              {!o.owned && <span className="ml-1 text-[10px] text-warning">shared</span>}
+            </button>
+            {o.library_item && o.kind === 'parameter table' && (
+              <button type="button" className="border-l border-border px-1 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" disabled={!library} onClick={() => setUpdating(updating === o.id ? null : o.id)} title={library ? `What the library's latest ${o.library_item} changes` : 'Set a library file first'} data-slot="own-object-update">
+                Update…
+              </button>
+            )}
+          </span>
+        ))}
+      </div>
+      <SaidLine said={said} oneLine slot="own-objects-said" />
+      {changes && (
+        <div className="mt-1 rounded border border-border p-1.5" data-slot="library-changes">
+          <div>
+            {changes.item}: revision {changes.from} to {changes.to}
+          </div>
+          <Changed words="The library changed, taken" rows={changes.library} />
+          <Changed words="This table changed, kept" rows={changes.local} />
+          <Changed words="Both changed, kept as this table has them" rows={changes.both} tone="text-warning" />
+          <div className="mt-1 flex gap-2">
+            <PanelButton row variant="default" onClick={() => void update()} data-slot="library-update-make">
+              Take the library's
+            </PanelButton>
+            <PanelButton row onClick={() => setUpdating(null)}>
+              Not now
+            </PanelButton>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Changed({ words, rows, tone }: { words: string; rows: string[]; tone?: string }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className={tone}>
+      {words}: {rows.join('; ')}
+    </div>
+  );
+}
+
+/** A library file's item opened from the Library (decision 0112): what it holds, and Add to a table. */
+export function LibraryItemView({ name }: { name: string }) {
+  const { summary } = useWorkspace();
+  const { items, error } = useLibraryItems();
+  const library = useLibraryFile();
+  const item = items.find((i) => i.name === name);
+  const tables = (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own);
+  const [table, setTable] = useState(tables[0]?.id ?? '');
+  const [said, setSaid] = useState<Said | null>(null);
+  if (!item) return <div className="p-3 text-muted-foreground">{error ?? `${library ? fileName(library) : 'The library'} has no ${name}.`}</div>;
+  const body = item.body as { kind: string; table?: { name?: string }; flow?: { name: string; tables: { name: string }[] }; tables?: { name: string }[]; levels?: string[] };
+  const holds = [
+    body.flow && `the dataflow ${body.flow.name}`,
+    ...(body.flow?.tables ?? []).map((t) => `${t.name}`),
+    ...(body.tables ?? []).map((t) => `${t.name}`),
+  ].filter(Boolean);
+  return (
+    <div className="flex min-h-0 flex-col overflow-auto" data-slot="library-item" data-name={item.name}>
+      <div className="border-b border-border px-3 py-2">
+        <div className="font-semibold">
+          {item.name} <span className="font-normal text-muted-foreground">
+            {libraryKind(item)}, revision {item.revision}
+            {item.saved ? `, saved ${item.saved}` : ''}
+          </span>
+        </div>
+        {item.note && <div className="mt-0.5">{item.note}</div>}
+        {holds.length > 0 && <div className="mt-0.5 text-muted-foreground">Holds {holds.join(', ')}</div>}
+        {body.levels && body.levels.length > 0 && <div className="mt-0.5 text-muted-foreground">Expects levels {body.levels.join(', ')}</div>}
+      </div>
+      <div className="flex items-center gap-2 px-3 pt-2">
+        <span className="text-muted-foreground">Add to</span>
+        <Select className="h-6 w-56" aria-label="The table to add it to" value={table} onChange={(e) => setTable(e.target.value)}>
+          {tables.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <SaidLine said={said} oneLine className="px-3" slot="library-item-said" />
+      {table && <AddFromLibrary key={table} table={table} item={item.name} onDone={setSaid} />}
+    </div>
+  );
+}
+
+/** The library file under the Library's rows: which it is, and the way to set or change it. */
+export function LibraryFileLine() {
+  const library = useLibraryFile();
+  return (
+    <div className="flex items-center gap-1 py-0.5 pr-2 pl-3 text-[11px] text-muted-foreground" data-slot="library-file" data-file={library ?? ''}>
+      <span className="min-w-0 flex-1 truncate" title={library ?? 'No library file: the Library is this project’s own'}>
+        {library ? fileName(library) : 'No library file set'}
+      </span>
+      <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={() => void chooseLibraryFile()}>
+        {library ? 'Change…' : 'Choose…'}
+      </button>
+    </div>
+  );
+}

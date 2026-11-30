@@ -98,7 +98,7 @@ pub use table_take_in::{TakeHow, TakeIn, TakeInParams};
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, RunRowDataflow, RunRowDataflowParams, check_case, row_columns_of, row_flow, row_flows, run_row_flow};
 pub use object_script::{ObjectScript, ObjectScriptParams};
-pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, library_changes, library_save, map_keys, read_library, table_compare, write_library};
+pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, read_library, table_compare, write_library};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};

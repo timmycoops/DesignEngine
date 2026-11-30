@@ -4,8 +4,10 @@
 //! assumptions, 115,000 t) over the L seam from RL 12 to 15 (coal, 15,000 m³ at RD 1.5). Two tables run on one dataflow
 //! and one assumptions table, as projects made before this workstream did.
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
-use zd_commands::builtin::{library_changes, library_save, rerun_params, table_compare};
+use zd_commands::builtin::{library_add_preview, library_changes, library_save, rerun_params, table_compare, table_recipe};
 use zd_commands::{RunRecord, Session};
 use zd_core::recipe::{IN_LIBRARY, LIBRARY_ITEM, LIBRARY_REVISION, Library, LibraryBody, LibraryItem, owner_of};
 use zd_core::{AttrValue, Body, ChangeKind, ColumnValues, ObjectId, ParameterTable, Table};
@@ -172,6 +174,17 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     lib.add(LibraryItem { name: "Site mining factors".into(), note: "the site's".into(), revision: 0, saved: String::new(), body: LibraryBody::ParameterTable { table: (**t).clone() } });
     zd_io::write_library(&lib_path, &lib).unwrap();
 
+    // Previewed first (the app's Add from library, 0112): strip and seam found by name, ply mapped to nothing, its two
+    // rows listed as left out; nothing changed.
+    let revision = s.project().object(a).unwrap().revision;
+    let unmapped: BTreeMap<String, Option<String>> = [("ply".to_string(), None)].into();
+    let preview = library_add_preview(s.project(), a, &lib, "Site mining factors", None, &unmapped).unwrap();
+    assert_eq!((preview.revision, preview.kind.as_str(), preview.rows_in), (1, "parameter table", 10));
+    assert_eq!(preview.rows_left, vec!["ply=L2a".to_string(), "ply=L2b".to_string()]);
+    assert_eq!(preview.keys.iter().map(|k| (k.key.as_str(), k.to.as_deref())).collect::<Vec<_>>(), vec![("strip", Some("strip")), ("seam", Some("seam")), ("ply", None)]);
+    assert!(preview.choices.iter().any(|c| c == "strip") && preview.choices.iter().any(|c| c == "seam"));
+    assert_eq!(s.project().object(a).unwrap().revision, revision, "a preview changes nothing");
+
     let record = s.run("library.add", json!({ "table": a, "library": lib_path.to_string_lossy(), "item": "Site mining factors", "map": { "ply": null } })).unwrap();
     let words = said(&record);
     assert!(words.contains("Site mining factors rev 1 added 10 rows as its own parameter table"), "{words}");
@@ -183,6 +196,12 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     assert_eq!(o.attributes.get(LIBRARY_ITEM), Some(&AttrValue::Text("Site mining factors".into())));
     let Body::ParameterTable(copy) = &o.body else { panic!() };
     assert_eq!((copy.rows.len(), copy.filters.clone()), (10, vec!["strip".to_string(), "seam".to_string()]));
+    // The table's recipe as its Parameters lists it: every object its own, the added one noting the item and revision.
+    let recipe = table_recipe(s.project(), a).unwrap();
+    assert!(recipe.iter().all(|o| o.owned), "{recipe:?}");
+    let noted = recipe.iter().find(|o| o.id == added).unwrap();
+    assert_eq!((noted.kind.as_str(), noted.library_item.as_deref(), noted.library_revision), ("parameter table", Some("Site mining factors"), Some(1)));
+    assert!(recipe.iter().any(|o| o.kind == "dataflow"));
     assert!(s.run("library.add", json!({ "table": a, "library": lib_path.to_string_lossy(), "item": "Nothing" })).unwrap_err().to_string().contains("the library has no Nothing"));
     let _ = std::fs::remove_dir_all(&dir);
 }

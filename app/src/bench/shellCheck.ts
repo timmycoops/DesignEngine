@@ -172,8 +172,8 @@ export async function checkShell(
       Face: ['walls', 'face'],
       Reserves: ['geology', 'reserves:interrogate'],
       Blocks: ['solids', 'restable:objects'],
-      'Reserves table': ['tables', 'results'],
-      Parameters: ['tables', 'params'],
+      'Reserves table': ['tables', 'case'],
+      Parameters: ['tables', 'case'],
       Workflow: ['', 'workflow'],
     };
     /** An item of the Tables side's list (decision 0108, workstream 4): its section's first row. */
@@ -247,7 +247,7 @@ export async function checkShell(
     await goSide('tables');
     const sectionsListed = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section"]')].map((e) => e.dataset.section);
     const itemsOpened: Record<string, string> = {};
-    for (const section of ['inputs', 'case', 'dataflows', 'params', 'results', 'schedule']) {
+    for (const section of ['inputs', 'case', 'dataflows', 'schedule']) {
       await clickItem(section);
       const panel = document.querySelector<HTMLElement>('[data-tool-panel="tables-side"]');
       const view = panel?.querySelector<HTMLElement>('[data-slot="tables-item-view"]');
@@ -259,7 +259,7 @@ export async function checkShell(
     const toolRowAway = !shownEl(document.querySelector('[data-slot="tool-row"]'));
     expect(
       "the Tables side: its list down the chain, each item opening in the middle, Case and Run on the top row, no row of tools",
-      sectionsListed.join() === 'inputs,case,dataflows,params,results,schedule' && tablesWhole && runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => o.startsWith(`${s}:`) && !o.endsWith(':')),
+      sectionsListed.join() === 'inputs,case,dataflows,schedule' && tablesWhole && runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => o.startsWith(`${s}:`) && !o.endsWith(':')),
       { sections: sectionsListed, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
     );
     await goSide('design');
@@ -1246,6 +1246,7 @@ export async function checkShell(
       await picture('workflow-document', 'walls', [], ['workflow']);
       await picture('docks-reserves', 'geology', ['cut'], ['reserves:interrogate']);
       await picture('tables-case', 'tables', ['case']);
+      await picture('tables-library', 'tables', ['dataflows']);
       await picture('tables-inputs', 'tables', ['inputs']);
       await picture('tables-parameters', 'tables', ['params']);
       await picture('tables-results', 'tables', ['results']);

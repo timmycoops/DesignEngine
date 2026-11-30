@@ -67,8 +67,9 @@ export function usePickedWorkflow(): PickedWorkflow {
 }
 
 /**
- * A step's plain settings as the case picked has them: Base's are the step's own; a case's empty box reads as Base, its
- * value greyed in it, and what the case changes shows in blue. Emptied, a case's box goes back to Base.
+ * A step's plain settings as the design option picked has them (decision 0112: a workflow's cases are design options):
+ * Base's are the step's own; an option's empty box reads as Base, its value greyed in it, and what the option changes
+ * shows in blue. Emptied, an option's box goes back to Base.
  */
 export function StepSettings({ rows, hidden, caseName, revision, valueOf, set }: { rows: SettingRow[]; hidden: number; caseName: string; revision: number; valueOf: (row: SettingRow) => unknown; set: (row: SettingRow, text: string) => void }) {
   const inCase = caseName !== BASE;

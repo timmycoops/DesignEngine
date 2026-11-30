@@ -9,6 +9,7 @@ import { calcTrace, concealed, objectDetails, objectsAttributes, openProject, pr
 import type { Viewport } from '../viewport/Viewport';
 import { windowPicture } from './windowPicture';
 import { showPanel } from '../workspace/Workspace';
+import { setTableView } from '../workspace/tablesSide';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -876,7 +877,7 @@ async function checkFormulas(expect: Expect, picture: Picture, api: DockviewApi)
   const kept = (view && panel()?.contains(view.dom) ? view : null)?.state.doc.toString() ?? '';
   expect('the Parameters tab, put behind the case tab, still holds the edit', kept.includes('rd_is = 2 * in_situ_rd('));
   button('Discard')?.click();
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   for (let k = 0; k < 100 && onEdits(); k++) await wait(100);
   expect('Discard in the Parameters tab runs the case on the saved formula again', !onEdits());
 }
@@ -908,7 +909,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   await wait(400);
   pressIn(params(), 'Save');
   await wait(300);
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   // Out of date is marked on the dataflow's link, why in its tip (Case tab layout plan, decision 3).
   const changed = () => nb()?.querySelector('[data-slot="case-open-state"]')?.getAttribute('title') ?? '';
   for (let k = 0; k < 100 && !changed().includes('Reserves assumptions'); k++) await wait(100);
@@ -1008,7 +1009,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
     { byLeaf, byBlock, title: title.slice(0, 60) },
   );
 
-  showPanel(api, 'case');
+  showPanel(api, 'case'), setTableView('recipe');
   await wait(300);
   await show(await undo());
   await show(await undo());

@@ -22,11 +22,14 @@ changes the map here first, in its own decision.
   Properties under it. Under the view, the Objects table and the Run log.
 - **Tables:** no row of tools; one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`). Down its left
   the list (`listOf` in `workspace/tablesSide.ts`), in the order the work flows: 1 Inputs (the Objects table, then any
-  other table, such as one imported), 2 Cases, 3 Dataflows (and the scripts they load), 4 Parameters, 5 Results (each
-  case's reserves table), 6 Schedule (its place, not built); it folds to its six numbers for room. In the middle, the
-  item picked: the case a step at a time, the Parameters editor with no list of its own, a table's grid. Each section
-  is an item in `PANELS` (`dock: 'item'`), so Find a command and `showPanel` open it there; what's open and the case
-  the top row runs live in `tablesSide.ts`. The 3D view only on demand: Show in 3D on the case's picked block. The
+  other table, such as one imported), 2 Tables, 3 Library (the dataflows and parameter tables no table owns, the
+  scripts, the library file's items), 4 Schedule (its place, not built); it folds to its numbers for room (0112, no
+  cases). In the middle, the item picked: a table on its bar (`TableItem.tsx`) as its grid, its Recipe a step at a
+  time or its own Parameters in the one editor, with Copy table, Compare, Save to library and Add from library; a
+  library item; the Parameters editor for one the Library lists. Each section is an item in `PANELS`
+  (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the
+  table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table
+  owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
   picked unit opens under its row in the units table (0107).
 - **Both at once, by the pop-out** (0109): the switch reads Design · Tables, with no Both (taken out on Tim's word, 28
   Nov). To see the table work and the design together, the Tables side pops out into a window of its own, from the

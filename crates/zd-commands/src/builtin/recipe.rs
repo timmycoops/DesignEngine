@@ -719,3 +719,122 @@ pub fn table_compare(project: &Project, a: ObjectId, b: ObjectId) -> Result<Tabl
     }
     Ok(out)
 }
+
+/// One key of a library item's parameter tables and where Add from library would put it (decision 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyMap {
+    pub key: String,
+    /// The table's level or field it goes to, or none: not in this table.
+    pub to: Option<String>,
+}
+
+/// What Add from library would do (decision 5): the item, its keys and where each goes, what the table could take them
+/// as, the rows that would come in and those that would be left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AddPreview {
+    pub item: String,
+    pub revision: u32,
+    pub kind: String,
+    pub note: String,
+    pub keys: Vec<KeyMap>,
+    pub choices: Vec<String>,
+    pub rows_in: usize,
+    pub rows_left: Vec<String>,
+}
+
+/// The words a table's parameter rows can be keyed by: its levels, its words columns and what a run labels a unit by.
+fn key_choices(table: &Table) -> Vec<String> {
+    let mut out: Vec<String> = table.level_names();
+    for c in &table.columns {
+        if matches!(c.values, ColumnValues::Text(_)) && !c.name.contains('\\') && !out.iter().any(|o| o.eq_ignore_ascii_case(&c.name)) {
+            out.push(c.name.clone());
+        }
+    }
+    for l in zd_core::UNIT_LABELS {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(l)) {
+            out.push(l.to_string());
+        }
+    }
+    out
+}
+
+/// The parameter tables a library item holds.
+fn item_tables(item: &LibraryItem) -> Vec<&ParameterTable> {
+    match &item.body {
+        LibraryBody::ParameterTable { table } => vec![table],
+        LibraryBody::Dataflow { flow } => flow.tables.iter().map(|t| &t.table).collect(),
+        LibraryBody::Recipe { flow, tables, .. } => flow.tables.iter().chain(tables).map(|t| &t.table).collect(),
+    }
+}
+
+/// Add from library previewed: each key put where `map` says, else where the table has it by name, else not in this
+/// table; the rows that would come in and those left out.
+pub fn library_add_preview(project: &Project, table: ObjectId, library: &Library, item: &str, revision: Option<u32>, map: &BTreeMap<String, Option<String>>) -> Result<AddPreview, String> {
+    let o = project.object(table).ok_or("no such table")?;
+    let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
+    let it = library.item(item, revision).ok_or_else(|| format!("the library has no {item}"))?;
+    let choices = key_choices(t);
+    let mut keys: Vec<KeyMap> = Vec::new();
+    for pt in item_tables(it) {
+        for f in &pt.filters {
+            if keys.iter().any(|k| k.key.eq_ignore_ascii_case(f)) {
+                continue;
+            }
+            let to = match map.iter().find(|(k, _)| k.eq_ignore_ascii_case(f)) {
+                Some((_, v)) => v.clone(),
+                None => choices.iter().find(|c| c.eq_ignore_ascii_case(f)).cloned(),
+            };
+            keys.push(KeyMap { key: f.clone(), to });
+        }
+    }
+    let mapped: BTreeMap<String, Option<String>> = keys.iter().map(|k| (k.key.clone(), k.to.clone())).collect();
+    let (mut rows_in, mut rows_left) = (0, Vec::new());
+    for pt in item_tables(it) {
+        let (m, left) = map_keys(pt, &mapped);
+        rows_in += m.rows.len();
+        rows_left.extend(left);
+    }
+    Ok(AddPreview { item: it.name.clone(), revision: it.revision, kind: it.kind().to_string(), note: it.note.clone(), keys, choices, rows_in, rows_left })
+}
+
+/// One of a table's own recipe objects, for its Recipe and Parameters (decision 1): where it came from in the library,
+/// if it did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OwnObject {
+    pub id: ObjectId,
+    pub name: String,
+    pub kind: String,
+    pub library_item: Option<String>,
+    pub library_revision: Option<u32>,
+    pub owned: bool,
+}
+
+/// A table's recipe objects, its own first, each with its library note.
+pub fn table_recipe(project: &Project, table: ObjectId) -> Result<Vec<OwnObject>, String> {
+    let o = project.object(table).ok_or("no such table")?;
+    let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
+    let refs = recipe::recipe_of(project, t);
+    Ok(refs
+        .all()
+        .filter_map(|id| project.object(id))
+        .map(|x| OwnObject {
+            id: x.id,
+            name: x.name.clone(),
+            kind: match x.kind() {
+                ObjectKind::Dataflow => "dataflow".into(),
+                ObjectKind::ParameterTable => "parameter table".into(),
+                other => format!("{other:?}").to_lowercase(),
+            },
+            library_item: match x.attributes.get(LIBRARY_ITEM) {
+                Some(AttrValue::Text(t)) => Some(t.clone()),
+                _ => None,
+            },
+            library_revision: match x.attributes.get(LIBRARY_REVISION) {
+                Some(AttrValue::Number(r)) => Some(*r as u32),
+                _ => None,
+            },
+            owned: recipe::owner_of(&x.attributes) == Some(table),
+        })
+        .collect())
+}
+

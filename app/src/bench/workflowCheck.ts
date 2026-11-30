@@ -188,10 +188,10 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     // with its case; one undo takes both back.
     await press(labelled('Take this step out', 3));
     expect('the pause taken out', panelText('workflow').includes('Steps (2)'));
-    typeInto('New case name', '60');
+    typeInto('New design option name', '60');
     await wait(200);
     await press(button('Add'));
-    const caseList = document.querySelector<HTMLSelectElement>('select[aria-label="Case"]');
+    const caseList = document.querySelector<HTMLSelectElement>('select[aria-label="Design option"]');
     expect('the new case is picked', caseList?.value === '60', caseList?.value);
     // The kit's select (decision 0089): its choices open in the app's own list, the one it holds ticked; a click picks
     // one, ↓ and Enter another, Esc closes it, and the system's list never opens.
@@ -297,7 +297,7 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     };
     showPanel(api, 'workflow');
     await wait(300);
-    choose('Case', 'Base');
+    choose('Design option', 'Base');
     // The canvas is in the workflow's own document, beside its steps (decision 0108).
     showPanel(api, 'workflow');
     await wait(1000);

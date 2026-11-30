@@ -248,6 +248,10 @@ eleven"; decision 3 as recommended, a library file with one in the project when 
   Python `a_table_owns_its_recipe_and_the_library_keeps_it`.
 - The workflow demo made by main's build, opened by this one: converted in 252 ms, its two tables run again on their
   own recipes, both the same bit for bit. PIT B's files hold no reserves tables until their workflows run.
+- **Workstream 2b, the app** (Recipe and library plan): the Tables side lists Tables and Library, a table opens on its
+  grid with its Recipe and its own Parameters, and its bar carries Copy table, Compare, Save to library and Add from
+  library; Update from library on each parameter table from the library; New table owns its recipe at once. The map is
+  its own record, 0112, with what was built and tested.
 - Workstream 5 must show every block's tonnes and qualities matching today's run to 1e-9 on the
   synthetic demo and on the golden pit (counts only), and time the rewritten steps on the large mine (140k blocks)
   against today's run, before the old built-in steps go.
