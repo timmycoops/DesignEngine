@@ -244,7 +244,7 @@ fn changed_objects(changes: &[Change]) -> ChangedObjects {
         changes: changes
             .iter()
             .map(|c| match c {
-                Change::Create { .. } => (true, None),
+                Change::Create { .. } | Change::CreateAs { .. } => (true, None),
                 Change::Revise { id, .. } | Change::Delete { id, .. } => (true, Some(*id)),
                 _ => (false, None),
             })
@@ -301,6 +301,7 @@ impl Session {
         let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: Vec::new(), converted };
         session.relink_beside(&links, path);
         session.rename_older_fields();
+        session.own_older_recipes();
         Ok(session)
     }
 
@@ -321,6 +322,52 @@ impl Session {
             match self.run("dataflow.save", params) {
                 Ok(_) => self.open_notes.push(format!("{name}: a field renamed as the project opened ({}); save to keep it", said.join(", "))),
                 Err(e) => self.open_notes.push(format!("{name}: a field to rename as the project opened ({}), not done: {e}", said.join(", "))),
+            }
+        }
+    }
+
+    /// A table that runs on a dataflow or parameter table it doesn't own gets its own (the Build Plan's "Recipe and
+    /// library plan", decision 2), by a `table.own_recipe` run, logged and undone like any other. A shared object no
+    /// table names any more is kept in the project's library (decision 3, b). Each is said with what opening converted.
+    fn own_older_recipes(&mut self) {
+        use zd_core::recipe::{in_library, owner_of, recipe_of, users};
+        let named = users(&self.project);
+        let before: std::collections::BTreeSet<ObjectId> = named.keys().copied().collect();
+        let shared: Vec<ObjectId> = named.iter().filter(|(_, by)| by.len() > 1).map(|(id, _)| *id).collect();
+        let tables: Vec<(ObjectId, String)> = self
+            .project
+            .objects()
+            .filter_map(|o| match &o.body {
+                Body::Table(t) if t.setup.is_some() => {
+                    let refs = recipe_of(&self.project, t);
+                    let mine = |id: ObjectId| self.project.object(id).is_none_or(|x| owner_of(&x.attributes) == Some(o.id));
+                    (!refs.all().all(mine)).then(|| (o.id, o.name.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, name) in tables {
+            match self.run("table.own_recipe", serde_json::json!({ "table": id, "shared": shared })) {
+                Ok(record) => {
+                    let said = record.notes.first().map(|n| n.text.clone()).unwrap_or_default();
+                    let said = said.strip_prefix(&format!("{name}: ")).unwrap_or(&said).to_string();
+                    self.converted.push(format!("{name}: {said}, as the project opened; save to keep it"));
+                }
+                Err(e) => self.converted.push(format!("{name}: its own recipe as the project opened, not done: {e}")),
+            }
+        }
+        let now = users(&self.project);
+        let left: Vec<(ObjectId, String)> = before
+            .into_iter()
+            .filter(|id| !now.contains_key(id))
+            .filter_map(|id| self.project.object(id).filter(|o| owner_of(&o.attributes).is_none() && !in_library(&o.attributes)).map(|o| (id, o.name.clone())))
+            .collect();
+        if !left.is_empty() {
+            let cells: Vec<serde_json::Value> = left.iter().map(|(id, _)| serde_json::json!({ "object": id, "attribute": zd_core::recipe::IN_LIBRARY, "value": "yes" })).collect();
+            let names: Vec<&str> = left.iter().map(|(_, n)| n.as_str()).collect();
+            match self.run("object.set_attributes", serde_json::json!({ "cells": cells })) {
+                Ok(_) => self.converted.push(format!("{} shared dataflows and parameter tables kept in the project's library: {}", left.len(), names.join(", "))),
+                Err(e) => self.converted.push(format!("the shared dataflows and parameter tables ({}) weren't marked as the library's: {e}", names.join(", "))),
             }
         }
     }

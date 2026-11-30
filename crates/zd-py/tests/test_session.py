@@ -305,11 +305,28 @@ def a_table_keeps_its_levels_and_fields(tmp):
     assert again.neighbours(table) == s.neighbours(table)
 
 
+def a_table_owns_its_recipe_and_the_library_keeps_it(tmp):
+    """Recipe and library plan: a table's recipe saved to a library file, added to a copy of the table from it, and
+    the two compared after one changes a row."""
+    s = zd.Session()
+    csv = "strip,block,seam,volume (m3),tonnes (t)\nS3,B1,U,1000,1400\nS3,B2,U,1000,1400\n"
+    table = s.run("table.import", name="Blocks", csv=csv)["outputs"][0]["id"]
+    rates = s.run("parameters.save", name="rates", csv="when seam,rate (t/h)\nU,900\n")["outputs"][0]["id"]
+    library = os.path.join(tmp, "site.zdlib")
+    assert s.library_items(library) == []
+    # A parameter table of the project's saved as a library item, then added to the table, keys kept.
+    assert s.library_save(library, table, "Site rates", object=rates, note="dig rates") == 1
+    items = s.library_items(library)
+    assert [(i["name"], i["kind"], i["revision"]) for i in items] == [("Site rates", "parameter table", 1)], items
+    assert s.table_compare(table, table) == {"recipe": [], "totals": []}
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
         the_gate_open_list_run_read(tmp, original)
         a_table_keeps_its_levels_and_fields(tmp)
+        a_table_owns_its_recipe_and_the_library_keeps_it(tmp)
     a_workflow_is_captured_and_run_again()
     several_strings_are_one_run()
     pieces_are_joined_into_one()

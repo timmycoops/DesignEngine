@@ -66,6 +66,8 @@ fn registry_lists_every_builtin_with_a_spec() {
             "layer.delete",
             "layer.recolour",
             "layer.rename",
+            "library.add",
+            "library.update",
             "object.copy",
             "object.delete",
             "object.delete_many",
@@ -133,7 +135,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "surface.from_mesh",
             "surface.import",
             "surface.merge",
-            "surface.triangulate", "table.calculate", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.remove_column", "table.run_dataflow", "table.script", "table.setup", "table.take_in", "table.update_records",
+            "surface.triangulate", "table.calculate", "table.copy", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.own_recipe", "table.remove_column", "table.run_dataflow", "table.script", "table.setup", "table.take_in", "table.update_records",
             "workflow.save",
         ]
     );

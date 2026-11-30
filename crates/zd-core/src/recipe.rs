@@ -1,0 +1,242 @@
+//! A table's recipe and the library (decision 0111, workstream 2, the Build Plan's "Recipe and library plan"): the
+//! dataflows and parameter tables a table runs on, which it owns (decision 1), and the library items they're added from
+//! and saved to (decisions 3 to 7). A table's own objects stay project objects, so editors, drafts and undo work as they
+//! did; an attribute says whose they are.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{AttrValue, Attributes, Dataflow, ObjectId, ParameterTable, Project, Script, Table};
+
+/// The attribute naming the table an object belongs to.
+pub const OWNER: &str = "owner";
+/// The library item a table's object was added from, and its revision: a note, not a link (decision 5).
+pub const LIBRARY_ITEM: &str = "library_item";
+pub const LIBRARY_REVISION: &str = "library_revision";
+/// The table a table was copied from (decision 8).
+pub const COPIED_FROM: &str = "copied_from";
+/// Kept in the project's own library: an object no table owns, kept for adding from (decision 3, b).
+pub const IN_LIBRARY: &str = "library";
+
+/// The table an object belongs to, if any.
+pub fn owner_of(attributes: &Attributes) -> Option<ObjectId> {
+    match attributes.get(OWNER) {
+        Some(AttrValue::Text(t)) => ObjectId::parse(t),
+        _ => None,
+    }
+}
+
+/// Whether an object is kept in the project's own library.
+pub fn in_library(attributes: &Attributes) -> bool {
+    matches!(attributes.get(IN_LIBRARY), Some(AttrValue::Text(t)) if t == "yes")
+}
+
+/// The objects a table's recipe names: its dataflows (the reserves one, its add-ons, its row dataflows) and the
+/// parameter tables they and the table read, each once, in the order met. Scripts aren't in it: they stay shared
+/// (decision 10).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecipeRefs {
+    pub dataflows: Vec<ObjectId>,
+    pub tables: Vec<ObjectId>,
+}
+
+impl RecipeRefs {
+    pub fn all(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.dataflows.iter().chain(&self.tables).copied()
+    }
+}
+
+fn push(list: &mut Vec<ObjectId>, id: ObjectId) {
+    if !list.contains(&id) {
+        list.push(id);
+    }
+}
+
+/// A table's recipe as its setup and calculated columns name it, the dataflows' own parameter tables and lookups
+/// included.
+pub fn recipe_of(project: &Project, table: &Table) -> RecipeRefs {
+    let mut r = RecipeRefs::default();
+    let dataflow = |id: ObjectId| match project.object(id).map(|o| &o.body) {
+        Some(crate::Body::Dataflow(d)) => Some(d.clone()),
+        _ => None,
+    };
+    let read_flow = |r: &mut RecipeRefs, id: ObjectId| {
+        push(&mut r.dataflows, id);
+        if let Some(d) = dataflow(id) {
+            for &t in d.parameters.iter().chain(&d.lookups) {
+                push(&mut r.tables, t);
+            }
+            d.add_ons.clone()
+        } else {
+            Vec::new()
+        }
+    };
+    if let Some(s) = &table.setup {
+        let own_add_ons = read_flow(&mut r, s.dataflow);
+        for a in s.add_ons.clone().unwrap_or(own_add_ons) {
+            read_flow(&mut r, a);
+        }
+        for &t in s.tables.iter().flatten() {
+            push(&mut r.tables, t);
+        }
+        for row in &s.row_dataflows {
+            read_flow(&mut r, row.dataflow);
+            for &t in row.tables.iter().flatten() {
+                push(&mut r.tables, t);
+            }
+        }
+    }
+    for c in &table.calculated {
+        for &t in c.parameters.iter().chain(&c.lookups) {
+            push(&mut r.tables, t);
+        }
+    }
+    r
+}
+
+/// Points a table's setup and calculated columns at new ids where `map` names them.
+pub fn repoint_table(table: &mut Table, map: &BTreeMap<ObjectId, ObjectId>) {
+    let at = |id: &mut ObjectId| {
+        if let Some(n) = map.get(id) {
+            *id = *n;
+        }
+    };
+    if let Some(s) = &mut table.setup {
+        at(&mut s.dataflow);
+        s.add_ons.iter_mut().flatten().for_each(at);
+        s.tables.iter_mut().flatten().for_each(at);
+        for row in &mut s.row_dataflows {
+            at(&mut row.dataflow);
+            row.tables.iter_mut().flatten().for_each(at);
+        }
+    }
+    for c in &mut table.calculated {
+        c.parameters.iter_mut().for_each(at);
+        c.lookups.iter_mut().for_each(at);
+    }
+}
+
+/// Points a dataflow's parameter tables, lookups, add-ons and scripts at new ids where `map` names them.
+pub fn repoint_dataflow(d: &mut Dataflow, map: &BTreeMap<ObjectId, ObjectId>) {
+    let at = |id: &mut ObjectId| {
+        if let Some(n) = map.get(id) {
+            *id = *n;
+        }
+    };
+    d.parameters.iter_mut().for_each(at);
+    d.lookups.iter_mut().for_each(at);
+    d.add_ons.iter_mut().for_each(at);
+    d.scripts.iter_mut().for_each(at);
+}
+
+/// Every table of the project and the recipe objects each names.
+pub fn recipes(project: &Project) -> Vec<(ObjectId, RecipeRefs)> {
+    project
+        .objects()
+        .filter_map(|o| match &o.body {
+            crate::Body::Table(t) if t.setup.is_some() => Some((o.id, recipe_of(project, t))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many tables name each recipe object.
+pub fn users(project: &Project) -> BTreeMap<ObjectId, BTreeSet<ObjectId>> {
+    let mut out: BTreeMap<ObjectId, BTreeSet<ObjectId>> = BTreeMap::new();
+    for (table, refs) in recipes(project) {
+        for id in refs.all() {
+            out.entry(id).or_default().insert(table);
+        }
+    }
+    out
+}
+
+/// What a library item holds (decision 4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LibraryBody {
+    ParameterTable { table: ParameterTable },
+    /// A dataflow with what it reads, by name, since ids differ from project to project: its parameter tables and
+    /// lookups, its add-ons, and the scripts it loads.
+    Dataflow { flow: LibraryFlow },
+    /// A whole recipe: the dataflow, the parameter tables the table's setup reads in order, and the levels it expects.
+    Recipe { flow: LibraryFlow, tables: Vec<NamedTable>, levels: Vec<String> },
+}
+
+/// A parameter table and its name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedTable {
+    pub name: String,
+    pub table: ParameterTable,
+}
+
+/// A dataflow with what it reads, each by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryFlow {
+    pub name: String,
+    pub dataflow: Dataflow,
+    /// The names the dataflow's ids stood for, so they're found or made again where it's added.
+    pub names: BTreeMap<ObjectId, String>,
+    pub tables: Vec<NamedTable>,
+    pub add_ons: Vec<LibraryFlow>,
+    pub scripts: Vec<NamedScript>,
+}
+
+/// A script and its name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedScript {
+    pub name: String,
+    pub script: Script,
+}
+
+/// One revision of a library item (decision 4): its name, what it's for, its revision and when it was saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryItem {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub revision: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved: String,
+    pub body: LibraryBody,
+}
+
+impl LibraryItem {
+    pub fn kind(&self) -> &'static str {
+        match self.body {
+            LibraryBody::ParameterTable { .. } => "parameter table",
+            LibraryBody::Dataflow { .. } => "dataflow",
+            LibraryBody::Recipe { .. } => "recipe",
+        }
+    }
+}
+
+/// A library: every revision of every item (decision 3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Library {
+    pub items: Vec<LibraryItem>,
+}
+
+impl Library {
+    /// An item at a revision, or its latest.
+    pub fn item(&self, name: &str, revision: Option<u32>) -> Option<&LibraryItem> {
+        self.items.iter().filter(|i| i.name.eq_ignore_ascii_case(name) && revision.is_none_or(|r| i.revision == r)).max_by_key(|i| i.revision)
+    }
+
+    /// The latest revision of each item, by name.
+    pub fn latest(&self) -> Vec<&LibraryItem> {
+        let mut names: Vec<&str> = self.items.iter().map(|i| i.name.as_str()).collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names.iter().filter_map(|n| self.item(n, None)).collect()
+    }
+
+    /// Adds an item as the next revision of its name (the first is 1).
+    pub fn add(&mut self, mut item: LibraryItem) -> u32 {
+        item.revision = self.items.iter().filter(|i| i.name.eq_ignore_ascii_case(&item.name)).map(|i| i.revision).max().unwrap_or(0) + 1;
+        let r = item.revision;
+        self.items.push(item);
+        r
+    }
+}
