@@ -135,8 +135,9 @@ pub fn check_formula_steps_flagging(dataflow: &Dataflow, built_in: &[&str], decl
     Ok(compiled)
 }
 
-/// Every allocation step sits after `rom` and before the final writes, with a name of its own, and compiles against the
-/// dataflow's names (Waste allocation plan, decision 1). Said for the first that doesn't, with why.
+/// Every allocation (Move) step sits before the final writes, with a name of its own, and compiles against the
+/// dataflow's names (Waste allocation plan, decision 1; anywhere before `final` since decision 0115, so loss and dilution
+/// can sit after working sections and small volumes first). Said for the first that doesn't, with why.
 pub fn check_allocation_steps(dataflow: &Dataflow, built_in: &[&str], declared: &Declared) -> Result<Vec<(usize, zd_script::Allocation)>, String> {
     let mut last_built_in: Option<&str> = None;
     let mut compiled = Vec::new();
@@ -150,12 +151,8 @@ pub fn check_allocation_steps(dataflow: &Dataflow, built_in: &[&str], declared: 
         if built_in.contains(&s.step.as_str()) {
             return Err(format!("the allocation step {} has a built-in step's name: give it its own", s.step));
         }
-        if last_built_in != Some("rom") {
-            return Err(format!(
-                "the allocation step {} sits {}: an allocation step goes after rom, before the final writes",
-                s.step,
-                last_built_in.map_or("before any built-in step".to_string(), |b| format!("after {b}"))
-            ));
+        if last_built_in == Some("final") {
+            return Err(format!("the allocation step {} sits after final: a Move step goes before the final writes", s.step));
         }
         let allocation = zd_script::Allocation::compile(&a.script, declared.clone()).map_err(|problems| {
             let said: Vec<String> = problems.iter().map(|p| p.to_string()).collect();

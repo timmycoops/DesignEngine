@@ -3120,10 +3120,10 @@ fn a_dragline_system_splits_its_zones_by_method_factors_looked_up_by_zone() {
     assert_eq!(texts(&t, "Scheduled\\Waste\\zone")[a_row].as_deref(), Some("Zone 2; Zone 1"));
 }
 
-/// Where an allocation step may sit and what it may do (decisions 1 and 4): after rom and before final only, its
+/// Where an allocation step may sit and what it may do (decisions 1 and 4; 0115): anywhere before final, its
 /// script defining `allocate`; a split asking for more than the unit holds stops the block, said with the unit.
 #[test]
-fn an_allocation_step_sits_between_rom_and_final_and_a_bad_split_stops_the_block() {
+fn an_allocation_step_sits_before_final_and_a_bad_split_stops_the_block() {
     let mut s = session();
     let ids = allocation_column(&mut s, 30.0);
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
@@ -3139,8 +3139,14 @@ fn an_allocation_step_sits_between_rom_and_final_and_a_bad_split_stops_the_block
         })
     };
     let alloc = |script: &str| json!({ "step": "allocate", "allocation": { "script": script } });
-    let early = s.run("dataflow.save", json!({ "name": "Early", "content": flow_with(json!([{ "step": "initialise" }, alloc("def allocate(column):\n    pass\n"), { "step": "rom" }, { "step": "final" }])) })).unwrap_err();
-    assert!(early.to_string().contains("the allocation step allocate sits after initialise: an allocation step goes after rom, before the final writes"), "{early}");
+    let early = s.run("dataflow.save", json!({ "name": "Early", "content": flow_with(json!([{ "step": "initialise" }, alloc("def allocate(column):
+    pass
+"), { "step": "rom" }, { "step": "final" }])) }));
+    assert!(early.is_ok(), "a Move step may sit before rom since 0115: {early:?}");
+    let late = s.run("dataflow.save", json!({ "name": "Late", "content": flow_with(json!([{ "step": "initialise" }, { "step": "rom" }, { "step": "final" }, alloc("def allocate(column):
+    pass
+")])) })).unwrap_err();
+    assert!(late.to_string().contains("the allocation step allocate sits after final: a Move step goes before the final writes"), "{late}");
     let wrong = s.run("dataflow.save", json!({ "name": "Wrong", "content": flow_with(json!([{ "step": "initialise" }, { "step": "rom" }, alloc("def formula(unit):\n    pass\n"), { "step": "final" }])) })).unwrap_err();
     assert!(wrong.to_string().contains("the allocation step allocate: an allocation step defines its function as `def allocate(column, p):`"), "{wrong}");
     let greedy = "def allocate(column):\n    column.waste()[0].split_thickness(40)\n";
@@ -4108,4 +4114,143 @@ fn a_move_asking_for_more_than_is_there_stops_the_block() {
     let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
     let said = serde_json::to_string(&record.notes).unwrap();
     assert!(said.contains("move asks 3 m of A coal, which holds 2 m"), "{said}");
+}
+
+// Decision 0115, workstream 5b: the starter Move steps in place of the built-in small_volumes, rom_loss, rom_dilution
+// and rom_ash_cutoff give the same table, every number on every leaf to 1e-9 of it.
+
+/// The dataflow as a copy with its built-in steps replaced by the starter Move steps.
+fn starter_copy(s: &mut Session, flow: ObjectId) -> ObjectId {
+    let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
+    let mut d = (**d).clone();
+    let replaced = zd_commands::builtin::with_starter_steps(&mut d);
+    assert!(!replaced.is_empty(), "nothing to replace");
+    assert!(d.steps.iter().all(|x| !zd_commands::builtin::REPLACED_BY_STARTER_STEPS.contains(&x.step.as_str())));
+    created(&s.run("dataflow.save", json!({ "name": free_name(s.project(), "Starter steps"), "content": d })).unwrap())[0]
+}
+
+/// Every column of `a` in `b` and the other way, the same rows, words the same, numbers within 1e-9 of each other's
+/// size: the count of values that differ, and the first few.
+fn differences(a: &Table, b: &Table) -> (usize, Vec<String>) {
+    let mut out = Vec::new();
+    let mut n = 0;
+    assert_eq!(a.rows(), b.rows(), "the same leaves");
+    let names = |t: &Table| t.columns.iter().map(|c| c.name.clone()).collect::<std::collections::BTreeSet<_>>();
+    let (na, nb) = (names(a), names(b));
+    for missing in na.symmetric_difference(&nb) {
+        n += 1;
+        out.push(format!("only one has {missing}"));
+    }
+    for c in &a.columns {
+        let Some(d) = b.column(&c.name) else { continue };
+        // The audit names the dataflow each was run from, and when: the two are two dataflows, run apart.
+        if c.name == "Summary\\Audit\\dataflow" || c.name == "Summary\\Audit\\run" {
+            continue;
+        }
+        match (&c.values, &d.values) {
+            (ColumnValues::Number(x), ColumnValues::Number(y)) => {
+                for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                    let same = match (p, q) {
+                        (Some(p), Some(q)) => (p - q).abs() <= 1e-9 * p.abs().max(q.abs()).max(1.0) || (p.is_nan() && q.is_nan()),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same {
+                        n += 1;
+                        if out.len() < 8 {
+                            out.push(format!("{} row {i}: {p:?} against {q:?}", c.name));
+                        }
+                    }
+                }
+            }
+            (ColumnValues::Text(x), ColumnValues::Text(y)) => {
+                for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                    if p != q {
+                        n += 1;
+                        if out.len() < 8 {
+                            out.push(format!("{} row {i}: {p:?} against {q:?}", c.name));
+                        }
+                    }
+                }
+            }
+            _ => {
+                n += 1;
+                out.push(format!("{} is numbers in one and words in the other", c.name));
+            }
+        }
+    }
+    (n, out)
+}
+
+/// Runs a dataflow both ways on these blocks: the two tables, built-in first, and the starter run's record.
+fn both_ways(s: &mut Session, flow: ObjectId, ids: &[ObjectId], stack: &[&str]) -> (Table, Table, RunRecord) {
+    let starter = starter_copy(s, flow);
+    let a = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": stack, "layer": "reserves" })).unwrap();
+    let b = s.run("reserves.run", json!({ "dataflow": starter, "blocks": ids, "stack": stack, "layer": "reserves" })).unwrap();
+    assert!(!created(&b).is_empty(), "{:?}", b.notes);
+    (table(s, created(&a)[0]), table(s, created(&b)[0]), b)
+}
+
+fn assert_same(a: &Table, b: &Table, what: &str) {
+    let (n, first) = differences(a, b);
+    assert_eq!(n, 0, "{what}: {n} differ: {first:?}");
+}
+
+/// Roof, floor, edge and other loss, then roof, floor, edge and other dilution, ROM and final, with and without the
+/// ash cut-off rejecting B: the same table both ways. The starter run keeps its moves.
+#[test]
+fn the_starter_steps_give_the_built_in_steps_numbers_through_final() {
+    for cutoff in ["", "15"] {
+        let mut s = session();
+        let ids = loss_column(&mut s);
+        let flow = flow(&mut s, final_steps(), &dilution_csv([0.1, 0.2, 0.05, 2.0], [0.05, 0.1, 0.02, 1.0], cutoff));
+        let (a, b, record) = both_ways(&mut s, flow, &ids, &LOSS_STACK);
+        assert_same(&a, &b, &format!("cut-off {cutoff:?}"));
+        assert!(a.moves.is_empty() && !b.moves.is_empty(), "only the starter steps move");
+        assert!(b.moves.iter().any(|m| m.to.starts_with("dilution (roof)")) && b.moves.iter().any(|m| m.to.starts_with("loss (edge)")));
+        if cutoff == "15" {
+            assert!(b.moves.iter().any(|m| m.to == "high ash loss (rom ash)"), "B rejected");
+        }
+        assert!(record.messages[0].contains("every column balanced"), "{}", record.messages[0]);
+    }
+}
+
+/// A section too thin for its roof and floor loss (A, all thin loss) and one short of its edge and other loss; a waste
+/// too thin for its dilution, shared out, the losses sent into it returned; loss across a coal boundary where asked.
+#[test]
+fn the_starter_steps_give_the_built_in_steps_numbers_where_sections_are_short() {
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let thin = flow(&mut s, loss_steps(), &loss_csv(1.0, 1.5));
+    let (a, b, _) = both_ways(&mut s, thin, &ids, &LOSS_STACK);
+    assert_same(&a, &b, "thin for roof and floor");
+    let short_edge = flow(&mut s, loss_steps(), &loss_csv(0.1, 0.1).replace(",0.05,2\n", ",30,40\n"));
+    let (a, b, _) = both_ways(&mut s, short_edge, &ids, &LOSS_STACK);
+    assert_same(&a, &b, "short of edge and other");
+    assert!(b.moves.iter().any(|m| m.to.starts_with("thin loss (short of its edge and other loss)")), "{:?}", b.moves.iter().map(|m| &m.to).collect::<Vec<_>>());
+    let short_dilution = flow(&mut s, dilution_steps(), &dilution_csv([0.1, 0.1, 0.0, 0.0], [2.5, 3.0, 0.0, 0.0], ""));
+    let (a, b, _) = both_ways(&mut s, short_dilution, &ids, &LOSS_STACK);
+    assert_same(&a, &b, "a waste short of its dilution");
+    assert!(b.moves.iter().any(|m| m.to == "ground"), "the losses returned");
+
+    let mut s = session();
+    let ids = section_column(&mut s);
+    let csv = "when material,when seam,rd (t/m3),min_parting (m),ws_strip_ratio,min_coal_thickness (m),insitu_ash_cutoff (%),ws_split,roof_loss (m),floor_loss (m),edge_loss (m),other_loss (%),loss_between_coal\nwaste,,2.3,,,,,,,,,,\ncoal,A,,1,0.5,0.45,30,A1,0.1,0.1,0,0,yes\ncoal,B,,1,0.5,0.45,30,B1,0.1,0.1,0,0,\ncoal,,,1,0.5,0.45,30,,0.1,0.1,0,0,\n";
+    let between = flow(&mut s, loss_steps(), csv);
+    let (a, b, _) = both_ways(&mut s, between, &ids, &SECTION_STACK);
+    assert_same(&a, &b, "loss between coal");
+}
+
+/// Small volumes first, by a setting naming a site's own parameter column: the constant at the step's top names it.
+#[test]
+fn the_starter_small_volumes_step_reads_the_column_its_setting_names() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let steps = json!([{ "step": "small_volumes", "settings": { "min_volume": "smallest" } }, { "step": "initialise" }, { "step": "in_situ" }]);
+    let flow = flow(&mut s, steps, "when material,rd (t/m3),smallest (m3),underburden_thickness (m)\nwaste,2.3,6000,\n,,,0\n");
+    let (a, b, _) = both_ways(&mut s, flow, &ids, &STACK);
+    assert_same(&a, &b, "small volumes");
+    assert!(close(total(&b, "Small volume\\Waste\\volume"), 10_000.0));
+    let Body::Dataflow(d) = &s.project().objects().find(|o| o.name.starts_with("Starter steps")).unwrap().body else { panic!() };
+    assert!(d.steps[0].allocation.as_ref().unwrap().script.contains("MIN_VOLUME = \"smallest\""));
 }

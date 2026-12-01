@@ -204,6 +204,12 @@ def a_case_runs_its_dataflows_in_order():
     table = s.run("reserves.run", dataflow=reserves, blocks=blocks, stack=["OB", "L"], layer="reserves")["outputs"][0]["id"]
     # Decision 0115: no step moved anything, so no moves, and all 130,000 m3 (two blocks of 13 m over 5,000 m2) where it lay.
     assert s.moves(table) == [], s.moves(table)
+    # Decision 0115, 5b: a built-in rom_loss becomes the starter Move step `loss`, where it was; nothing else changes.
+    content = s.object(reserves)["dataflow"]
+    content["steps"].insert(1, {"step": "rom_loss"})
+    starter = s.starter_steps(content)
+    assert [x["step"] for x in starter["steps"]] == ["initialise", "loss", "final"], starter["steps"]
+    assert "def allocate(column, p):" in starter["steps"][1]["allocation"]["script"]
     balance = s.balance(table)
     assert balance["columns"] == 2 and balance["moves"] == 0 and abs(balance["ends"]["ground"] - 130_000.0) < 1e-6, balance
     distances = s.run("parameters.save", name="haul distances", csv="when strip,distance (km)\n1,2\n,5\n")["outputs"][0]["id"]

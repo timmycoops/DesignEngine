@@ -612,6 +612,7 @@ impl Allocation {
             column_parameters: input.column_parameters,
             next_block: input.next_block.map(Arc::new),
             previous_block: input.previous_block.map(Arc::new),
+            block_area: input.block_area,
         }
     }
 

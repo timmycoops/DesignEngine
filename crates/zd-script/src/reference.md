@@ -518,6 +518,13 @@ def allocate(column, p):
   nothing. It gives back the piece moved (None for 0), or the pieces top down for a list. Each move is kept on the table
   with its block, where it went, the step, the line and the parameter rows read, and the column must balance after the
   step.
+- `column.sections()`: the working sections and the waste between them, top down, as `working_sections` formed them,
+  each `.id`, `.coal`, `.name`, `.units` (those set aside left out) and `.area`; what they were when asked.
+  `column.rom_units(s)`: the units a ROM coal section holds now. `column.regroup(units, into=s)` puts units into another
+  working section (a thin section into the nearest waste); `waste=True` counts their section as waste (a rejected
+  section's partings). `u.became_kind` (`roof`, `parting`), `u.section_id`, `u.rom_id` and `u.block_name` read where a
+  unit is. The starter steps for small volumes, loss, dilution and the ROM ash cut-off are written with these, as a
+  site can read and edit them (`with_starter_steps`).
 - `column.next_block` and `column.previous_block`: the blocks either side along the strip, read only, as measured before
   any step ran: `.name`, `.block.strip`, and any field added up by its rule, `column.next_block.ash`. None at the ends.
 - `column.group_while("process", "zone", units=column.waste())`: runs of neighbouring units with the same values, a list

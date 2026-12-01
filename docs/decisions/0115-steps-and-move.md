@@ -86,15 +86,48 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
     volume at the end, as before); `balance` gives 76,003,157.442 m³ for each, the blocks' in situ, with the losses,
     dilution and underburden apart; Base runs in 89 ms. PIT B wasn't run: nothing it computes changes until 5b.
 
-## Known limits
+- Workstream 5b (`tables/starter-steps`), the starter steps:
+  - `builtin/starter_steps.rs`: the built-in `small_volumes`, `rom_loss` (with thin loss), `rom_dilution` and
+    `rom_ash_cutoff` written as Starlark Move steps `set_aside_small_volumes`, `loss`, `dilution` and `ash_cutoff`, line
+    for line Spry's way as the Rust was, each deciding what moves and how much and calling `column.move`. Each starts
+    with its settings as constants (`ROOF_LOSS = "roof_loss"`, from the built-in step's own settings). Where the Rust
+    quietly took what was there (a ply thinner than its own edge and other loss, a waste giving all it has), the step
+    says `min(wanted, there)`.
+  - `with_starter_steps(dataflow)` puts them in place of the built-in steps, each where it was and on or off as it was;
+    Python `starter_steps(content)`. Nothing converts a project yet: 5c does, once the list of steps is one.
+  - The engine calls they're written with: `column.sections()` (each section's id, coal or waste, name, units and area,
+    as the Rust's `sections_of`), `column.rom_units(s)`, `column.regroup(units, into= | waste=True)`, `column.field_names`,
+    `u.became_kind`, `u.section_id`, `u.rom_id`, `u.block_name`; `move`'s `into=` takes a section as it was when listed.
+  - A Move step may sit anywhere before `final` (small volumes first, loss and dilution after working sections); one
+    after `final` is refused.
+  - The pieces a step moves are written where the built-in steps wrote theirs, at the step: a coal loss under
+    `Loss\Roof` and the like, thin loss under `Loss\Thin`, dilution under `Dilution\Roof` and the like, high ROM ash loss
+    under `Loss\High ROM ash`, small volumes under `Small volume`; each said by where it went.
+- Tests, every value of both tables compared, numbers to 1e-9 of their size (the audit's words naming the dataflow and
+  the run left out):
+  - `zd-commands` (the loss, section and two-block columns): loss and dilution through `final` with no cut-off and with
+    B rejected at 15 %; A too thin for its roof and floor loss; a section short of its edge and other loss; a waste too
+    thin for its dilution, shared out and the losses sent into it returned; loss across a coal boundary where asked;
+    small volumes by a site's own column name. All the same.
+  - The workflow demo (this build, made fresh): Base 1,436 leaves, 651,944 values, Reserves 50m 2,847 leaves, 1,292,538
+    values: none different (largest relative difference 0); 2,102 and 4,171 moves; 0.11 s against 0.13 s (1.14×) and
+    0.20 s against 0.24 s (1.20×).
+  - PIT B (counts only): its 622 blocks measured, their coal interrogated, the starter dataflow made from its seam model
+    with the demo's loss, dilution and working-section rows and default moistures (its own aren't set up yet), in memory:
+    349 leaves, 199,628 values, none different; 787 moves; 0.04 s against 0.06 s.
+  - The large mine (140,220 blocks): 72,097 leaves, 30,569,128 values, none different; 542,897 moves; 17.81 s against
+    24.92 s, 1.40×, inside the 1.5× agreed.
+  - `testdata/synthetic/starter_steps_match.py <project.zdp> [--counts-only]` runs the comparison on any project.
+  - Python: `starter_steps` puts `loss` where `rom_loss` was.
 
-- A loss sent by `move` is written in ROM waste by `final`, but not under `Loss\…`, which the built-in `rom_loss` writes
-  itself; 5b moves the Loss and Dilution folders into the final write.
-- A Move step is today's allocation step, which may sit only after `rom` and before `final`; 5b lets it sit after
-  working sections, where loss and dilution go.
+## Known limits
 - No script can break the balance (a volume can't be set), so the check guards the built-in steps; the demo's run shows
   it passing.
 - The blocks along the strip are in the order of the last level's words, not yet the table's own positions (0111 ws1).
 - The parameter rows a move lists are those its step had read for that block or the column by the time it moved, not
   only those its own line used.
-- A table's moves go to the app with its other details; with every built-in step a Move step (5b), 5d sends them apart.
+- A table's moves go to the app with its other details; at half a million moves on the large mine, 5d sends them apart.
+- The starter steps say what they moved by where it went, not in the built-in steps' words, and a run's notebook shows
+  their trace, not the built-in steps' workings lines.
+- `working_sections` stays one engine call, which still labels discarded coal, thin coal and partings itself.
+- A table runs the built-in steps until 5c converts its list.

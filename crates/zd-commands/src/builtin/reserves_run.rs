@@ -1500,6 +1500,7 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
         ends: ends_of(run),
         next_block: run.neighbours.and_then(|n| n.0.clone()),
         previous_block: run.neighbours.and_then(|n| n.1.clone()),
+        block_area: run.block_area,
     };
     let (done, traced) = if trace {
         let (t, done) = allocation.trace(input);
@@ -1525,6 +1526,17 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
     for (unit, placed) in &done.placed {
         let at = run.column.position(*unit).ok_or("a unit went missing")?;
         place_onto(run, at, placed)?;
+    }
+    // The pieces a step moved written where today's built-in steps write them, at the step (decision 0115): a coal loss
+    // under Loss\Roof and the like, thin loss under Loss\Thin, dilution under Dilution\Roof and the like, high ROM ash
+    // loss under Loss\High ROM ash, a small volume under Small volume; each said by where it went.
+    let moved: std::collections::HashSet<UnitId> = done.moves.iter().map(|m| m.piece).collect();
+    if !moved.is_empty() {
+        write_pieces(run, |u| if moved.contains(&u.id) { moved_folder(u) } else { None }, |_| Vec::new());
+        for m in &done.moves {
+            let words = zd_reserves::Destination { into: None, ..m.to.clone() }.words();
+            run.said.count(format!("moved by {}: {words}", step.step), m.volume);
+        }
     }
     // Each move kept (decision 0115): its node, where it went and the node it went into, its BCM and tonnes, and the step,
     // line and parameter rows that did it.
@@ -3426,6 +3438,20 @@ fn plural(n: usize) -> &'static str {
 /// field's rule, with the field's unit. Where a folder holds an in situ density, its tonnes on the in situ basis, its
 /// air-dried tonnes and each quality on the in situ basis beside them; where only an RD, its tonnes on the RD's basis.
 /// A column with no value at all is left out.
+/// The folder a moved piece is written under at its step, as the built-in steps write theirs; none for a piece left in
+/// the ground or discarded, which `final` writes.
+fn moved_folder(u: &Unit) -> Option<String> {
+    let b = u.became.as_ref()?;
+    match b.kind {
+        BecameKind::Loss if is_coal(u) => Some(format!("Loss\\{}", title(&b.detail))),
+        BecameKind::ThinLoss if is_coal(u) => Some("Loss\\Thin".into()),
+        BecameKind::Dilution if b.detail != "parting" => Some(format!("Dilution\\{}", title(&b.detail))),
+        BecameKind::HighAshLoss => Some("Loss\\High ROM ash".into()),
+        BecameKind::SmallVolume => Some("Small volume".into()),
+        _ => None,
+    }
+}
+
 /// A block column in words, its case and levels: `Base › Pit › 3 › B1`, as a table's moves and ends name it.
 pub(crate) fn column_words(key: &ColumnKey) -> String {
     std::iter::once(key.case.as_str()).chain(key.path.iter().map(String::as_str)).collect::<Vec<_>>().join(" › ")
