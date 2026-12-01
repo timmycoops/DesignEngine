@@ -20,7 +20,7 @@ use zd_core::{
     AttrValue, Attributes, Body, Change, Dataflow, DataflowStep, FieldSource, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Table, TableColumn, attribute_ci,
     attribute_word,
 };
-use zd_reserves::{AddUp, Amount, Became, BecameKind, Bench, Column, ColumnKey, End, FieldKind, Fields, Labels, Origin, Unit, UnitId};
+use zd_reserves::{AddUp, Became, BecameKind, Bench, Column, ColumnKey, FieldKind, Fields, Labels, Origin, Unit, UnitId};
 
 use super::blocks::horizon_order;
 use super::formulas;
@@ -58,9 +58,9 @@ pub const OUT_OF_MODEL: &str = "out of model";
 /// The underburden's thickness where no parameter row gives one (m), as Spry's (decision 0073, point 4).
 pub const UNDERBURDEN_THICKNESS: f64 = 10.0;
 
-/// The steps a dataflow can name, in Spry's order, with what each does.
-pub const STEPS: [(&str, &str); 10] = [
-    ("small_volumes", "sets aside and writes each unit under its min_volume, never dropping it"),
+/// The built-in steps a dataflow can name, in Spry's order, with what each does. Small volumes, loss, dilution and the ROM
+/// ash cut-off are starter Move steps now (decision 0115, 5c-1), in `STARTER_ORDER`.
+pub const STEPS: [(&str, &str); 6] = [
     (
         "initialise",
         "puts the column in the seam model's stack order, a horizon's benches top down; checks thickness and area against max_thickness and max_area; adds underburden below the last coal where there's no waste; gives qualities their limits and defaults",
@@ -74,15 +74,6 @@ pub const STEPS: [(&str, &str); 10] = [
         "working_sections",
         "sets aside coal its discarded mark says (the starter's discard formula), forms working sections top down by min_parting, ws_strip_ratio and min_coal_thickness, splits them by ws_split, labels partings and thin coal, and writes each section",
     ),
-    (
-        "rom_loss",
-        "takes each working section's roof loss to the waste above and floor loss to the waste below (roof_loss, floor_loss m), edge loss (edge_loss m x the block's length x the ply's thickness) and other loss (other_loss %) to the waste above; a section short of its loss is thin loss",
-    ),
-    (
-        "rom_dilution",
-        "cuts each waste interval into floor dilution for the coal above, roof dilution for the coal below (floor_dilution, roof_dilution m), and edge and other dilution (edge_dilution m, other_dilution %) for the coal below; a waste too thin for them all is shared out and its losses go back, said",
-    ),
-    ("rom_ash_cutoff", "tests each ROM coal section's diluted air-dried ash once against rom_ash_cutoff; a section over it becomes high ROM ash loss, its dilution goes back to waste and its losses come back"),
     ("rom", "nothing built in: the stage the ROM formulas follow (the starter's rom_qualities: moistures, Mad alignment, negative qualities, ROM densities)"),
     (
         "final",
@@ -90,16 +81,16 @@ pub const STEPS: [(&str, &str); 10] = [
     ),
 ];
 
+/// Every step of the starter dataflow, in Spry's order: the built-in steps and, where the four the starter Move steps
+/// replaced stood, their names, replaced as the starter is made.
+const STARTER_ORDER: [&str; 10] = ["small_volumes", "initialise", "in_situ", "join_benches", "working_sections", "rom_loss", "rom_dilution", "rom_ash_cutoff", "rom", "final"];
+
 fn step_fn(name: &str) -> Option<StepFn> {
     match name {
-        "small_volumes" => Some(small_volumes),
         "initialise" => Some(initialise),
         "in_situ" => Some(in_situ),
         "join_benches" => Some(join_benches),
         "working_sections" => Some(working_sections),
-        "rom_loss" => Some(rom_loss),
-        "rom_dilution" => Some(rom_dilution),
-        "rom_ash_cutoff" => Some(rom_ash_cutoff),
         "rom" => Some(rom),
         "final" => Some(final_step),
         _ => None,
@@ -791,6 +782,13 @@ pub(crate) fn prepare(get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError
 ///
 /// With `flagging`, a dataflow being edited: a formula's worked example that fails is kept in `failing`, not refused.
 pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError>, p: &RunReservesParams, flagging: bool) -> Result<Prepared, CommandError> {
+    // A dataflow as given that still names a built-in step the starter steps replaced (one being edited, or given by a
+    // script) runs with the starter steps in their place (decision 0115, 5c-1): the same numbers.
+    let converted = {
+        let mut d = (**dataflow).clone();
+        (!zd_core::starter_steps::with_starter_steps(&mut d).is_empty()).then(|| Arc::new(d))
+    };
+    let dataflow = converted.as_ref().unwrap_or(dataflow);
     if dataflow.add_on {
         return Err(CommandError::Invalid(format!("{name} is an add-on: it runs with a main dataflow that lists it, or a table whose setup does")));
     }
@@ -1159,13 +1157,10 @@ fn builtin_fields_read(step: &DataflowStep, fields: &Fields) -> Vec<String> {
     let of_kind = |kind: FieldKind| list.iter().filter(move |f| f.kind == kind).map(|f| f.name.clone());
     let named = |setting: &str| fields.at(step.setting(setting)).ok().map(|i| list[i].name.clone());
     match step.step.as_str() {
-        "small_volumes" => vec![volume],
         "initialise" => std::iter::once(thickness).chain(of_kind(FieldKind::Area)).collect(),
         "in_situ" => named("rd_is").into_iter().collect(),
         "join_benches" => vec![volume, thickness],
         "working_sections" => named("discarded").into_iter().chain([thickness, volume]).collect(),
-        "rom_loss" | "rom_dilution" => [thickness, volume].into_iter().chain(of_kind(FieldKind::Area)).chain(named("length")).collect(),
-        "rom_ash_cutoff" => named("ash").into_iter().chain([volume]).collect(),
         "final" => std::iter::once(volume).chain(of_kind(FieldKind::Quality)).collect(),
         _ => Vec::new(),
     }
@@ -1513,11 +1508,15 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
     };
     let v = run.column.fields().volume();
     run.column = done.column;
+    // A split a move made is said as the move (decision 0115), not again as a split.
+    let moved_from: std::collections::HashSet<UnitId> = done.moves.iter().map(|m| m.from).collect();
     for split in &done.splits {
         let made: Vec<UnitId> = split.pieces.iter().flatten().copied().collect();
         let Some(at) = made.iter().find_map(|&id| run.column.position(id)) else { continue };
         let volume: f64 = made.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(v)).sum();
-        run.said.count(format!("split by {} into {} pieces", step.step, made.len()), volume);
+        if !moved_from.contains(&split.unit) {
+            run.said.count(format!("split by {} into {} pieces", step.step, made.len()), volume);
+        }
         run.work(&made, || {
             let pieces: Vec<String> = made.iter().filter_map(|&id| run.column.position(id)).map(|at| format!("{} m³", vol(run.column.units()[at].value(v)))).collect();
             Line::sum("split", format!("{} by {}: {}", run.words_of(at), split.how, pieces.join(" + ")), volume, "m³").then(format!("{} pieces, adding back to the unit", made.len()))
@@ -1534,8 +1533,7 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
     if !moved.is_empty() {
         write_pieces(run, |u| if moved.contains(&u.id) { moved_folder(u) } else { None }, |_| Vec::new());
         for m in &done.moves {
-            let words = zd_reserves::Destination { into: None, ..m.to.clone() }.words();
-            run.said.count(format!("moved by {}: {words}", step.step), m.volume);
+            run.said.count(move_words(&m.to), m.volume);
         }
     }
     // Each move kept (decision 0115): its node, where it went and the node it went into, its BCM and tonnes, and the step,
@@ -1585,6 +1583,14 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
     for text in &done.said {
         let column = run.column.key.words();
         run.said.name(&format!("printed by {}: {text}", step.step), &column);
+    }
+    for (what, detail) in &done.checks {
+        run.said.name(what, detail);
+    }
+    // What the step read, for a case kept at a step to run again from the first step that reads an edited setting
+    // (Reserves case plan, decision 9): a Move step's settings as a built-in step's were (0115, 5c-1).
+    for (_, name) in &done.read {
+        run.note_asked(name);
     }
     if run.reads.is_some() {
         let top = run.column.units().first().map(|u| u.id);
@@ -2186,26 +2192,6 @@ fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], get: &dyn Fn
     Ok(OpenedColumn { prepared, dataflow_id: p.dataflow, key, tables, table_ids, model, changed, unsaved })
 }
 
-/// `small_volumes`: each unit under the `min_volume` its parameter rows give set aside and written (decision 0073,
-/// point 1). Nothing is set aside where no row gives a minimum.
-fn small_volumes(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), String> {
-    let column = step.setting("min_volume");
-    let volume = run.column.fields().volume();
-    let small: Vec<usize> = (0..run.column.len())
-        .filter(|&at| {
-            let u = &run.column.units()[at];
-            !u.is_set_aside() && run.parameter(at, column).is_some_and(|min| u.value(volume) < min)
-        })
-        .collect();
-    for &at in &small {
-        let v = run.column.units()[at].value(volume);
-        run.column.label_became(at, Became { kind: BecameKind::SmallVolume, detail: String::new() });
-        run.said.count("set aside as small volumes".into(), v);
-    }
-    write_pieces(run, |u| u.became.as_ref().is_some_and(|b| b.kind == BecameKind::SmallVolume).then(|| "Small volume".into()), |_| Vec::new());
-    Ok(())
-}
-
 /// `initialise` (decision 0073, points 2 to 4): the stack order, benches top down; each unit's thickness and area
 /// checked against `max_thickness` and `max_area` (said, never changed: they're the solid's); underburden below the last
 /// coal where there's no waste there. Limits and defaults are the starter's `limits` formula now (decision 0077).
@@ -2576,396 +2562,9 @@ fn sections_of(run: &ColumnRun<'_>) -> Vec<Section> {
     out
 }
 
-/// Takes `volume` off the top or bottom of these units, splitting the last one it reaches: the pieces taken, top down.
-fn take_volume(run: &mut ColumnRun<'_>, units: &[UnitId], volume: f64, end: End) -> Result<Vec<UnitId>, String> {
-    let v = run.column.fields().volume();
-    let mut left = volume;
-    let mut taken = Vec::new();
-    let order: Vec<UnitId> = if end == End::Top { units.to_vec() } else { units.iter().rev().copied().collect() };
-    for id in order {
-        if left <= 0.0 {
-            break;
-        }
-        let at = run.column.position(id).ok_or("a unit went missing")?;
-        let has = run.column.units()[at].value(v);
-        if has <= left * (1.0 + 1e-12) {
-            taken.push(id);
-            left -= has;
-        } else {
-            let split = run.column.split(at, Amount::Volume(left), end).map_err(|e| e.to_string())?;
-            taken.push(run.column.units()[split.piece].id);
-            left = 0.0;
-        }
-    }
-    if end == End::Bottom {
-        taken.reverse();
-    }
-    Ok(taken)
-}
-
-/// Labels pieces as loss of a kind, sent to a section in ROM.
-fn send_loss(run: &mut ColumnRun<'_>, pieces: &[UnitId], kind: &str, to: &Section) {
-    for &id in pieces {
-        let Some(at) = run.column.position(id) else { continue };
-        run.column.label_became(at, Became { kind: BecameKind::Loss, detail: kind.into() });
-        run.column.unit_mut(at).rom = Some(Labels { material: if to.coal { "coal".into() } else { "waste".into() }, seam: to.name.clone(), id: Some(to.id) });
-    }
-}
-
-/// `rom_loss` (decision 0074, point 4), Spry's way. For each working section, top down:
-///
-/// - roof loss, `roof_loss` m (the largest of its plies') over its area (the largest of its units'), off its top into
-///   the section above; floor loss, `floor_loss` m, off its bottom into the section below (the underburden where it's the
-///   last coal); across a boundary with another coal section only where `loss_between_coal` is yes;
-/// - a section that doesn't hold its roof and floor loss is thin loss, all of it;
-/// - then, for each of its coal plies, edge loss (`edge_loss` m × the block's length × the ply's thickness) and other
-///   loss (`other_loss` % of the ply's volume) off its top into the nearest waste above; a section that doesn't hold
-///   them is thin loss.
-///
-/// The block's length is its `length` attribute (the step's setting names it), else the longer side of the smallest
-/// rectangle round it in plan. Each loss is written on the leaf it came from, under `Loss\Roof`, `Loss\Floor`,
-/// `Loss\Edge` and `Loss\Other`, coal alone as Spry writes it.
-fn rom_loss(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), String> {
-    let fields = run.column.fields();
-    let (v, thickness) = (fields.volume(), fields.thickness());
-    let area = fields.list().iter().position(|f| f.kind == FieldKind::Area);
-    let sections = sections_of(run);
-    let across = |run: &ColumnRun<'_>, at: usize| run.parameter_word(at, step.setting("loss_between_coal")).is_some_and(|t| matches!(t.to_lowercase().as_str(), "yes" | "y" | "true" | "1"));
-    for (k, s) in sections.iter().enumerate() {
-        if !s.coal {
-            continue;
-        }
-        let plies: Vec<usize> = s.units.iter().filter_map(|&id| run.column.position(id)).filter(|&at| is_coal(&run.column.units()[at])).collect();
-        let largest = |run: &ColumnRun<'_>, key: &str| -> Result<f64, String> {
-            let mut most: f64 = 0.0;
-            for &at in &plies {
-                let value = run.parameter(at, step.setting(key)).ok_or_else(|| format!("{} has no {} (no parameter row gives it)", run.name_of(at), step.setting(key)))?;
-                most = most.max(value);
-            }
-            Ok(most)
-        };
-        let (roof, floor, edge, other) = (largest(run, "roof_loss")?, largest(run, "floor_loss")?, largest(run, "edge_loss")?, largest(run, "other_loss")?);
-        let section_area = match area {
-            Some(a) => s.units.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(a)).fold(0.0, f64::max),
-            None => run.block_area,
-        };
-        let between = plies.first().is_some_and(|&at| across(run, at));
-        let above = k.checked_sub(1).map(|j| sections[j].clone()).filter(|a| !a.coal || between);
-        let below = sections.get(k + 1).cloned().filter(|b| !b.coal || between);
-        let (roof_v, floor_v) = (if above.is_some() { roof * section_area } else { 0.0 }, floor * section_area);
-        let held: f64 = s.units.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(v)).sum();
-        if floor_v > 0.0 && below.is_none() && sections.get(k + 1).is_none() {
-            return Err(format!("working section {} ({}) has no waste below it for its floor loss: the column ends in coal with no underburden", s.id, s.name));
-        }
-        let this = section_words(s);
-        run.work(&s.units, || match (&above, k) {
-            (Some(a), _) => Line::sum("roof loss", format!("{} {} m × area {} m²", step.setting("roof_loss"), set(roof), vol(section_area)), roof_v, "m³").then(format!("off the top of {this}, into {}", section_words(a))),
-            (None, 0) => Line::test("roof loss", format!("{} {} m", step.setting("roof_loss"), set(roof)), "none: no section above"),
-            (None, _) => Line::test("roof loss", format!("{} {} m", step.setting("roof_loss"), set(roof)), format!("none: the section above is coal, and {} isn't yes", step.setting("loss_between_coal"))),
-        });
-        run.work(&s.units, || {
-            let line = Line::sum("floor loss", format!("{} {} m × area {} m²", step.setting("floor_loss"), set(floor), vol(section_area)), floor_v, "m³");
-            match &below {
-                Some(b) => line.then(format!("off the bottom of {this}, into {}", section_words(b))),
-                None => line.then(format!("not taken: the section below is coal, and {} isn't yes", step.setting("loss_between_coal"))),
-            }
-        });
-        // Too thin for its roof and floor loss: thin loss, all of it.
-        let short = held <= roof_v + floor_v;
-        run.work(&s.units, || {
-            let sum = format!("{} m³ {} roof and floor loss {} m³", vol(held), if short { "≤" } else { ">" }, vol(roof_v + floor_v));
-            Line::test("section holds", sum, if short { "thin loss, all of it" } else { "it holds them" })
-        });
-        if short {
-            thin_section(run, s, &sections, k, "short of its roof and floor loss");
-            continue;
-        }
-        // Edge and other loss come from each ply as it stood before roof and floor loss, as Spry's do.
-        let mut asked = Vec::new();
-        let mut asked_lines: Vec<(UnitId, Line, Line)> = Vec::new();
-        for &at in &plies {
-            let length = if edge > 0.0 { length_of(run, at, step)? } else { 0.0 };
-            let u = &run.column.units()[at];
-            let (e, o) = (edge * length * u.value(thickness), other / 100.0 * u.value(v));
-            asked.push((u.id, e, o));
-            if run.workings.is_some() {
-                let edge_line = Line::sum("edge loss", format!("{} {} m × length {} m × thickness {} m", step.setting("edge_loss"), set(edge), vol(length), set(u.value(thickness))), e, "m³");
-                let other_line = Line::sum("other loss", format!("{} {} % × volume {} m³", step.setting("other_loss"), set(other), vol(u.value(v))), o, "m³");
-                asked_lines.push((u.id, edge_line, other_line));
-            }
-        }
-        let mut rest = s.units.clone();
-        if let Some(above) = &above
-            && roof_v > 0.0
-        {
-            let pieces = take_volume(run, &rest, roof_v, End::Top)?;
-            rest = units_left(run, &pieces, &rest);
-            send_loss(run, &pieces, "roof", above);
-            say_loss(run, &pieces, "roof");
-        }
-        if let Some(below) = &below
-            && floor_v > 0.0
-        {
-            let pieces = take_volume(run, &rest, floor_v, End::Bottom)?;
-            rest = units_left(run, &pieces, &rest);
-            send_loss(run, &pieces, "floor", below);
-            say_loss(run, &pieces, "floor");
-        }
-        // Edge and other loss, from each coal ply's top, into the nearest waste above.
-        let Some(waste_above) = sections[..k].iter().rev().find(|w| !w.coal).cloned() else {
-            for (id, e, o) in asked_lines {
-                run.work(&[id], || e.then("not taken: no waste above"));
-                run.work(&[id], || o.then("not taken: no waste above"));
-            }
-            continue;
-        };
-        let remaining: f64 = rest.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(v)).sum();
-        let wanted: f64 = asked.iter().map(|(_, e, o)| e + o).sum();
-        let into = format!("off its top, into {}", section_words(&waste_above));
-        for (id, e, o) in asked_lines {
-            run.work(&[id], || e.then(into.clone()));
-            run.work(&[id], || o.then(into.clone()));
-        }
-        if remaining <= wanted {
-            run.work(&s.units, || Line::test("section holds", format!("{} m³ ≤ edge and other loss {} m³", vol(remaining), vol(wanted)), "thin loss, all of it"));
-            thin_section(run, s, &sections, k, "short of its edge and other loss");
-            continue;
-        }
-        for (ply, e, o) in asked {
-            // What's left of the ply: the piece that kept its id, unless all of it went as roof or floor loss.
-            let in_rest: Vec<UnitId> = rest.iter().copied().filter(|&id| id == ply).collect();
-            if in_rest.is_empty() {
-                continue;
-            }
-            for (amount, kind) in [(e, "edge"), (o, "other")] {
-                if amount <= 0.0 {
-                    continue;
-                }
-                let pieces = take_volume(run, &in_rest, amount, End::Top)?;
-                send_loss(run, &pieces, kind, &waste_above);
-                say_loss(run, &pieces, kind);
-            }
-        }
-    }
-    // The writes: each loss on the leaf it came from, coal alone.
-    write_pieces(
-        run,
-        |u| match &u.became {
-            Some(b) if b.kind == BecameKind::Loss && is_coal(u) => Some(format!("Loss\\{}", title(&b.detail))),
-            Some(b) if b.kind == BecameKind::ThinLoss && b.detail.starts_with("short") && is_coal(u) => Some("Loss\\Thin".into()),
-            _ => None,
-        },
-        |_| Vec::new(),
-    );
-    Ok(())
-}
-
 /// A section in a working's words: `section 2 coal A-B`.
 fn section_words(s: &Section) -> String {
     format!("section {} {} {}", s.id, if s.coal { "coal" } else { "waste" }, s.name).trim_end().to_string()
-}
-
-/// The units of a section still in it after pieces were taken: what was `rest` less the pieces taken (a unit split keeps
-/// its id for what's left of it).
-fn units_left(run: &ColumnRun<'_>, pieces: &[UnitId], rest: &[UnitId]) -> Vec<UnitId> {
-    rest.iter().copied().filter(|id| !pieces.contains(id) && run.column.position(*id).is_some()).collect()
-}
-
-fn say_loss(run: &mut ColumnRun<'_>, pieces: &[UnitId], kind: &str) {
-    let v = run.column.fields().volume();
-    let volume: f64 = pieces.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(v)).sum();
-    run.said.count(format!("{kind} loss"), volume);
-}
-
-/// A section too thin for its loss: its coal thin loss and its partings waste again, all of it in the nearest waste (above,
-/// else below), as Spry.
-fn thin_section(run: &mut ColumnRun<'_>, s: &Section, sections: &[Section], k: usize, why: &str) {
-    let to = sections[..k].iter().rev().find(|w| !w.coal).or_else(|| sections[k + 1..].iter().find(|w| !w.coal)).cloned();
-    let v = run.column.fields().volume();
-    let mut volume = 0.0;
-    for &id in &s.units {
-        let Some(at) = run.column.position(id) else { continue };
-        let coal = is_coal(&run.column.units()[at]);
-        if coal {
-            volume += run.column.units()[at].value(v);
-            run.column.label_became(at, Became { kind: BecameKind::ThinLoss, detail: why.into() });
-        } else {
-            run.column.unit_mut(at).became = None;
-        }
-        if let Some(to) = &to {
-            run.column.unit_mut(at).section = Some(Labels { material: "waste".into(), seam: to.name.clone(), id: Some(to.id) });
-        }
-    }
-    run.said.count(format!("coal in a working section {why}, thin loss"), volume);
-}
-
-/// The largest of a coal section's plies' values of a setting; a ply no row gives it stops the block.
-fn largest_of(run: &ColumnRun<'_>, s: &Section, step: &DataflowStep, key: &str) -> Result<f64, String> {
-    let mut most: f64 = 0.0;
-    for &id in &s.units {
-        let Some(at) = run.column.position(id) else { continue };
-        if !is_coal(&run.column.units()[at]) || run.column.units()[at].became.is_some() {
-            continue;
-        }
-        let value = run.parameter(at, step.setting(key)).ok_or_else(|| format!("{} has no {} (no parameter row gives it)", run.name_of(at), step.setting(key)))?;
-        most = most.max(value);
-    }
-    Ok(most)
-}
-
-/// A section's area: the largest of its units' plan areas, else the column's largest block.
-fn section_area(run: &ColumnRun<'_>, s: &Section) -> f64 {
-    match run.column.fields().list().iter().position(|f| f.kind == FieldKind::Area) {
-        Some(a) => s.units.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(a)).fold(0.0, f64::max),
-        None => run.block_area,
-    }
-}
-
-/// A coal unit's length in plan, the dataflow's `length` field (the step's setting names it): what the interrogation
-/// measured on its block (decision 0074), or what the parameter rows correct it to. Asked for edge loss or dilution
-/// where there's none, the block stops.
-fn length_of(run: &ColumnRun<'_>, at: usize, step: &DataflowStep) -> Result<f64, String> {
-    let field = run.column.fields().at(step.setting("length")).map_err(|_| format!("the dataflow has no {} field for edge loss and dilution: add one, read from the blocks' measured length", step.setting("length")))?;
-    let length = run.column.units()[at].value(field);
-    if length.is_finite() { Ok(length) } else { Err(format!("{} has no {}: measure the blocks (solid.measure) or give one in a parameter row", run.name_of(at), step.setting("length"))) }
-}
-
-/// `rom_dilution` (decision 0074, point 6), Spry's way. Each waste interval, top down, gives dilution to the coal either
-/// side of it, cut in Spry's order: floor dilution for the coal above off its top (`floor_dilution` m, the largest of
-/// that section's plies', over its area); roof dilution for the coal below off its bottom (`roof_dilution` m); then
-/// edge dilution (`edge_dilution` m × the block's length × the ply's thickness) and other dilution (`other_dilution` %
-/// of the ply's volume) for every coal section below it down to the next waste. Where the waste can't give it all, each
-/// is shared out in proportion to what it holds, and the losses that were sent into that waste go back to their coal, as
-/// Spry's; ours says so, with the volumes. Each piece is labelled dilution of its kind, its ROM label the coal section it
-/// goes to, and written under `Dilution\Roof`, `\Floor`, `\Edge` and `\Other` on the leaf it was taken from.
-fn rom_dilution(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), String> {
-    let v = run.column.fields().volume();
-    let thickness = run.column.fields().thickness();
-    let sections = sections_of(run);
-    for (k, w) in sections.iter().enumerate() {
-        if w.coal {
-            continue;
-        }
-        let above = k.checked_sub(1).map(|j| sections[j].clone()).filter(|s| s.coal);
-        // The coal sections below this waste, down to the next waste.
-        let below: Vec<Section> = sections[k + 1..].iter().take_while(|s| s.coal).cloned().collect();
-        // Each ask: its kind, its volume, the coal section it's for, and its sum in words for the notebook.
-        let mut asks: Vec<(&'static str, f64, Section, String)> = Vec::new();
-        if let Some(a) = &above {
-            let (floor, area) = (largest_of(run, a, step, "floor_dilution")?, section_area(run, a));
-            asks.push(("floor", floor * area, a.clone(), format!("{} {} m × area {} m²", step.setting("floor_dilution"), set(floor), vol(area))));
-        }
-        if let Some(b) = below.first() {
-            let (roof, area) = (largest_of(run, b, step, "roof_dilution")?, section_area(run, b));
-            asks.push(("roof", roof * area, b.clone(), format!("{} {} m × area {} m²", step.setting("roof_dilution"), set(roof), vol(area))));
-        }
-        for b in &below {
-            let (edge, other) = (largest_of(run, b, step, "edge_dilution")?, largest_of(run, b, step, "other_dilution")?);
-            let (mut e, mut o) = (0.0, 0.0);
-            let (mut edge_terms, mut coal) = (Vec::new(), 0.0);
-            for &id in &b.units {
-                let Some(at) = run.column.position(id) else { continue };
-                let u = &run.column.units()[at];
-                if !is_coal(u) || u.became.is_some() {
-                    continue;
-                }
-                if edge > 0.0 {
-                    let length = length_of(run, at, step)?;
-                    e += edge * length * u.value(thickness);
-                    edge_terms.push(format!("length {} m × thickness {} m", vol(length), set(u.value(thickness))));
-                }
-                o += other / 100.0 * u.value(v);
-                coal += u.value(v);
-            }
-            let edge_sum = match edge_terms.as_slice() {
-                [one] => format!("{} {} m × {one}", step.setting("edge_dilution"), set(edge)),
-                many => format!("{} {} m × ({})", step.setting("edge_dilution"), set(edge), many.join(" + ")),
-            };
-            asks.push(("edge", e, b.clone(), edge_sum));
-            asks.push(("other", o, b.clone(), format!("{} {} % × coal {} m³", step.setting("other_dilution"), set(other), vol(coal))));
-        }
-        asks.retain(|(_, volume, _, _)| *volume > 0.0);
-        let total: f64 = asks.iter().map(|(_, volume, _, _)| volume).sum();
-        if total <= 0.0 {
-            continue;
-        }
-        let held: f64 = w.units.iter().filter_map(|&id| run.column.position(id)).map(|at| run.column.units()[at].value(v)).sum();
-        // Each ask on the waste's units and its coal section's, with where it's cut from: floor dilution off the top.
-        let interval = section_words(w);
-        let short = held < total * (1.0 - 1e-12);
-        let scale = if short { held / total } else { 1.0 };
-        for (kind, volume, to, sum) in &asks {
-            let mut on = w.units.clone();
-            on.extend(&to.units);
-            let end = if *kind == "floor" { "top" } else { "bottom" };
-            run.work(&on, || {
-                let line = Line::sum(&format!("{kind} dilution"), sum.clone(), *volume, "m³");
-                if short {
-                    line.then(format!("{} m³ of it, shared out, off the {end} of {interval}, into {}", vol(volume * scale), section_words(to)))
-                } else {
-                    line.then(format!("off the {end} of {interval}, into {}", section_words(to)))
-                }
-            });
-        }
-        if short {
-            run.work(&w.units, || Line::test("waste holds", format!("{} m³ < dilution asked {} m³", vol(held), vol(total)), "all of it given as dilution, shared out by what each asked; the losses sent into it go back to their coal"));
-            // Too thin: shared out, and the losses sent into it go back to their coal.
-            for ask in &mut asks {
-                ask.1 *= scale;
-            }
-            let mut returned = 0.0;
-            for i in 0..run.column.len() {
-                let u = &run.column.units()[i];
-                let sent_here = u.became.as_ref().is_some_and(|b| b.kind == BecameKind::Loss) && u.rom.as_ref().is_some_and(|r| r.id == Some(w.id));
-                if sent_here {
-                    returned += u.value(v);
-                    let unit = run.column.unit_mut(i);
-                    unit.became = None;
-                    unit.rom = None;
-                }
-            }
-            run.said.count("waste in intervals short of their dilution, all of it given as dilution shared out".into(), held);
-            if returned > 0.0 {
-                run.said.count("loss sent into waste short of its dilution, returned to its coal".into(), returned);
-            }
-            let first = w.units.iter().find_map(|&id| run.column.position(id)).map(|at| run.name_of(at)).unwrap_or_default();
-            run.said.name("short of their dilution (dilution shared out, losses sent there returned)", &format!("{first} ({:.1} of {:.1} m3 asked)", held, total));
-        }
-        // Floor dilution off the top; the rest off the bottom, roof first.
-        let mut rest = w.units.clone();
-        for (kind, volume, to, _) in asks.iter().filter(|(kind, _, _, _)| *kind == "floor") {
-            let pieces = take_volume(run, &rest, *volume, End::Top)?;
-            rest = units_left(run, &pieces, &rest);
-            send_dilution(run, &pieces, kind, to);
-        }
-        for (kind, volume, to, _) in asks.iter().filter(|(kind, _, _, _)| *kind != "floor") {
-            let pieces = take_volume(run, &rest, *volume, End::Bottom)?;
-            rest = units_left(run, &pieces, &rest);
-            send_dilution(run, &pieces, kind, to);
-        }
-    }
-    write_pieces(
-        run,
-        |u| match &u.became {
-            Some(b) if b.kind == BecameKind::Dilution && b.detail != "parting" => Some(format!("Dilution\\{}", title(&b.detail))),
-            _ => None,
-        },
-        |_| Vec::new(),
-    );
-    Ok(())
-}
-
-/// Labels pieces as dilution of a kind, sent to a coal section in ROM.
-fn send_dilution(run: &mut ColumnRun<'_>, pieces: &[UnitId], kind: &str, to: &Section) {
-    let v = run.column.fields().volume();
-    let mut volume = 0.0;
-    for &id in pieces {
-        let Some(at) = run.column.position(id) else { continue };
-        volume += run.column.units()[at].value(v);
-        run.column.label_became(at, Became { kind: BecameKind::Dilution, detail: kind.into() });
-        run.column.unit_mut(at).rom = Some(Labels { material: "coal".into(), seam: to.name.clone(), id: Some(to.id) });
-    }
-    run.said.count(format!("{kind} dilution"), volume);
 }
 
 /// What a ROM section holds: the units sent to it, and its own units not sent elsewhere or set aside.
@@ -2979,94 +2578,6 @@ fn rom_members(run: &ColumnRun<'_>, id: u32) -> Vec<usize> {
             }
         })
         .collect()
-}
-
-/// `rom_ash_cutoff` (decision 0074, point 7), once, as Spry. Each ROM coal section's ash, its air-dried ash averaged
-/// over its coal, partings and dilution by the field's rule (the step's `ash` setting names the field), against
-/// `rom_ash_cutoff` (the smallest of its plies'; none, no test). Over it, the section is rejected: its coal becomes high
-/// ROM ash loss, its dilution goes back to its waste, and the losses it sent to its neighbours come back as high ROM ash
-/// loss too. Each rejection is said with the ash and the cut-off; the coal is written under `Loss\High ROM ash` on its
-/// leaves.
-fn rom_ash_cutoff(run: &mut ColumnRun<'_>, step: &DataflowStep) -> Result<(), String> {
-    let Ok(ash) = run.column.fields().at(step.setting("ash")) else { return Ok(()) };
-    let v = run.column.fields().volume();
-    for s in sections_of(run).into_iter().filter(|s| s.coal) {
-        let mut cutoff = f64::INFINITY;
-        for &id in &s.units {
-            let Some(at) = run.column.position(id) else { continue };
-            if is_coal(&run.column.units()[at])
-                && let Some(c) = run.parameter(at, step.setting("rom_ash_cutoff"))
-            {
-                cutoff = cutoff.min(c);
-            }
-        }
-        let members = rom_members(run, s.id);
-        let on = run.ids(&members);
-        if !cutoff.is_finite() {
-            run.work(&on, || Line::test("ROM ash", format!("no {} for its coal", step.setting("rom_ash_cutoff")), "not tested"));
-            continue;
-        }
-        let rom_ash = run.column.add_up(members.iter().copied())[ash];
-        if !rom_ash.is_finite() {
-            run.work(&on, || Line::test("ROM ash", format!("no {} in the section", step.setting("ash")), "not tested"));
-            run.said.name("ROM section with no ash to test against its cut-off", &format!("{} section {}", run.name_of(members[0]), s.name));
-            continue;
-        }
-        let over = rom_ash > cutoff;
-        run.work(&on, || {
-            let sum = format!(
-                "{} {} %, over its coal, partings and dilution, {} {} {} %",
-                step.setting("ash"),
-                figure(rom_ash, 2),
-                if over { ">" } else { "≤" },
-                step.setting("rom_ash_cutoff"),
-                set(cutoff)
-            );
-            let then = if over { format!("{} rejected: its coal high ROM ash loss, its dilution back to its waste", section_words(&s)) } else { "kept".into() };
-            Line::test("ROM ash", sum, then)
-        });
-        if !over {
-            continue;
-        }
-        let mut volume = 0.0;
-        for i in 0..run.column.len() {
-            let u = &run.column.units()[i];
-            let from_here = u.section.as_ref().is_some_and(|x| x.id == Some(s.id));
-            let to_here = u.rom.as_ref().is_some_and(|r| r.id == Some(s.id));
-            let is_dilution = u.became.as_ref().is_some_and(|b| b.kind == BecameKind::Dilution && b.detail != "parting");
-            if to_here && is_dilution {
-                // Dilution back to its waste.
-                let unit = run.column.unit_mut(i);
-                unit.became = None;
-                unit.rom = None;
-            } else if from_here && is_coal(u) && (u.became.is_none() || u.became.as_ref().is_some_and(|b| b.kind == BecameKind::Loss)) {
-                volume += u.value(v);
-                let unit = run.column.unit_mut(i);
-                unit.became = Some(Became { kind: BecameKind::HighAshLoss, detail: "rom ash".into() });
-                unit.rom = None;
-            } else if from_here && !is_coal(u) {
-                let unit = run.column.unit_mut(i);
-                if unit.became.as_ref().is_some_and(|b| b.detail == "parting") {
-                    unit.became = None;
-                }
-                if let Some(section) = unit.section.as_mut() {
-                    section.material = "waste".into();
-                }
-            }
-        }
-        run.said.count("coal in a ROM section over its ash cut-off, high ROM ash loss".into(), volume);
-        let first = s.units.iter().find_map(|&id| run.column.position(id)).map(|at| run.name_of(at)).unwrap_or_default();
-        run.said.name("ROM section over its ash cut-off, rejected", &format!("{first} section {} ({rom_ash:.2} over {cutoff:.2})", s.name));
-    }
-    write_pieces(
-        run,
-        |u| match &u.became {
-            Some(b) if b.kind == BecameKind::HighAshLoss => Some("Loss\\High ROM ash".into()),
-            _ => None,
-        },
-        |_| Vec::new(),
-    );
-    Ok(())
 }
 
 /// The coal plies of a ROM coal section, top down: its coal in situ, nothing done to it.
@@ -3438,6 +2949,23 @@ fn plural(n: usize) -> &'static str {
 /// field's rule, with the field's unit. Where a folder holds an in situ density, its tonnes on the in situ basis, its
 /// air-dried tonnes and each quality on the in situ basis beside them; where only an RD, its tonnes on the RD's basis.
 /// A column with no value at all is left out.
+/// What a run says of a move, in the words the built-in steps said it (decision 0115): `roof loss`, `floor dilution`,
+/// `set aside as small volumes`; a piece sent back where it lay, `returned where it lay`.
+fn move_words(to: &zd_reserves::Destination) -> String {
+    let Some(b) = &to.became else { return "returned where it lay".into() };
+    let kind = b.detail.trim();
+    match b.kind {
+        BecameKind::Loss => format!("{kind} loss").trim().to_string(),
+        BecameKind::Dilution => format!("{kind} dilution").trim().to_string(),
+        BecameKind::ThinLoss if kind.is_empty() => "thin loss".into(),
+        BecameKind::ThinLoss => format!("coal in a working section {kind}, thin loss"),
+        BecameKind::HighAshLoss => "coal in a ROM section over its ash cut-off, high ROM ash loss".into(),
+        BecameKind::SmallVolume => "set aside as small volumes".into(),
+        BecameKind::Discarded if kind.is_empty() => "coal discarded".into(),
+        BecameKind::Discarded => format!("coal discarded, {kind}"),
+    }
+}
+
 /// The folder a moved piece is written under at its step, as the built-in steps write theirs; none for a piece left in
 /// the ground or discarded, which `final` writes.
 fn moved_folder(u: &Unit) -> Option<String> {
@@ -4263,9 +3791,9 @@ pub fn dataflow_starter(model: &zd_core::SeamModel) -> (ParameterTable, Dataflow
     fields.push(field("mrom", FieldKind::Moisture, AddUp::Mass { density: "rd_rom".into() }, FieldSource::Parameter { column: "mrom".into() }));
     // Working sections read the ash under the model's own code.
     let ash = ["ash", "as", "ash_ad", "asad"].into_iter().find(|a| qualities.iter().any(|q| q == a));
-    let steps = STEPS
+    let steps = STARTER_ORDER
         .iter()
-        .map(|(name, _)| {
+        .map(|name| {
             let mut step = DataflowStep::on(name);
             if let (true, Some(ash)) = (["working_sections", "rom_ash_cutoff"].contains(name), ash) {
                 step.settings.insert("ash".into(), ash.into());
@@ -4321,6 +3849,8 @@ pub fn dataflow_starter(model: &zd_core::SeamModel) -> (ParameterTable, Dataflow
     let table = ParameterTable { filters: vec!["material".into(), "seam".into()], columns, rows: vec![row("waste"), row("coal"), default] };
     let mut dataflow = Dataflow { levels: zd_core::default_levels(), fields, steps, ..Dataflow::default() };
     super::with_starter_formulas(&mut dataflow);
+    // Small volumes, loss, dilution and the ROM ash cut-off as starter Move steps a site reads and edits (0115).
+    zd_core::starter_steps::with_starter_steps(&mut dataflow);
     (table, dataflow)
 }
 

@@ -545,17 +545,14 @@ function InputMapping({ view, tables, save }: { view: SetupView; tables: { id: s
   );
 }
 
+/**
+ * The case's dataflow: one list of steps (decision 0115, 5c-1), add-ons folded in as a project opens. An add-on list
+ * that wouldn't fold (a step named twice) is still shown, and can be taken out; none is added.
+ */
 function Dataflows({ view, save }: { view: SetupView; save: Save }) {
-  const ownNote = view.own_add_ons ? (
-    <TextButton tone="primary" onClick={() => void save((s) => delete s.add_ons, "The dataflow's add-ons")}>
-      Use the dataflow's add-ons
-    </TextButton>
-  ) : (
-    <span className="text-muted-foreground">The dataflow's add-ons; a change makes them the table's own.</span>
-  );
   const setAddOns = (next: string[], what: string) => void save((s) => (s.add_ons = next), what);
   return (
-    <SetupPart n={2} title="The dataflow and its add-ons" line="The steps that work each block column: the main dataflow's, then each add-on's at its stage." slot="setup-dataflows">
+    <SetupPart n={2} title="The dataflow" line="The steps that work each block column, one list, in the order run." slot="setup-dataflows">
       <div className="flex items-center gap-2">
         <span className="text-muted-foreground">Main</span>
         <Select className="h-6 w-56" aria-label="Main dataflow" value={view.dataflow.id} onChange={(e) => void save((s) => (s.dataflow = e.target.value), 'Dataflow')}>
@@ -567,22 +564,21 @@ function Dataflows({ view, save }: { view: SetupView; save: Save }) {
         </Select>
         <span className="text-muted-foreground">r{view.dataflow.revision}</span>
       </div>
-      <div className="text-muted-foreground">Add-ons, run in turn at their stage:</div>
-      {view.add_ons.length === 0 && <div className="text-muted-foreground">None.</div>}
-      <Ordered
-        items={view.add_ons}
-        label={(a) => a.name}
-        render={(a) => (
-          <span className={cn(view.own_add_ons && 'text-edited', a.missing && 'text-destructive')}>
-            {a.name} <span className="text-muted-foreground">r{a.revision}</span>
-          </span>
-        )}
-        onChange={(next) => setAddOns(next.map((a) => a.id), 'Add-ons')}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <AddFrom label="+ Add an add-on" choices={view.add_on_choices.filter((c) => !view.add_ons.some((a) => a.id === c.id))} onAdd={(id) => setAddOns([...view.add_ons.map((a) => a.id), id], 'Add-on added')} />
-        {ownNote}
-      </div>
+      {view.add_ons.length > 0 && (
+        <>
+          <div className="text-warning">Add-ons that couldn't be folded into it, run at their stage:</div>
+          <Ordered
+            items={view.add_ons}
+            label={(a) => a.name}
+            render={(a) => (
+              <span className={cn(view.own_add_ons && 'text-edited', a.missing && 'text-destructive')}>
+                {a.name} <span className="text-muted-foreground">r{a.revision}</span>
+              </span>
+            )}
+            onChange={(next) => setAddOns(next.map((a) => a.id), 'Add-ons')}
+          />
+        </>
+      )}
     </SetupPart>
   );
 }

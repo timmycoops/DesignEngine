@@ -6,10 +6,10 @@ import { blockMap, caseFold, caseRows, changeWords, countWords, foldsNames, mapC
 
 const s = (step, kind = 'built_in', dataflow) => ({ step, kind, ...(dataflow ? { dataflow } : {}) });
 
-test('the steps go by stage as the run puts them: formulas with the next built-in step, after rom in ROM, an add-on its own', () => {
+test('the steps go by stage as the run puts them: formulas and Move steps with the next built-in step, after rom in ROM, an add-on its own', () => {
   const steps = [
     s('as input', 'input'),
-    s('small_volumes'),
+    s('set_aside_small_volumes', 'allocation'),
     s('initialise'),
     s('fill_size', 'formula'),
     s('limits', 'formula'),
@@ -17,7 +17,7 @@ test('the steps go by stage as the run puts them: formulas with the next built-i
     s('join_benches'),
     s('discard', 'formula'),
     s('working_sections'),
-    s('rom_loss'),
+    s('loss', 'allocation'),
     s('rom'),
     s('rom_qualities', 'formula'),
     s('split', 'allocation', 'wa'),
@@ -82,6 +82,8 @@ const read = (unit, column, table, row) => ({ unit, column, value: 0.1, text: nu
 
 test("a step's settings: a built-in step's as read, a formula's off its source", () => {
   assert.deepEqual(scriptSettings('def formula(u, p):\n    x = p.roof_loss * u.p.dip  # p.not_this\n    y = getattr(p, "ash_default", None)\n    z = getattr(p, name)\n'), ['roof_loss', 'dip', 'ash_default']);
+  // A starter Move step's settings, named in its top lines (decision 0115).
+  assert.deepEqual(scriptSettings('ROOF_LOSS = "roof_loss"\nFLOOR_LOSS = "floor_loss"\n\ndef allocate(column, p):\n    pass\n'), ['roof_loss', 'floor_loss']);
   const builtIn = { step: 'rom_loss', kind: 'built_in', reads: [read(2, 'roof_loss', 0, 0), read(3, 'roof_loss', 1, 1), read(2, 'floor_loss', 1, 1)], source: null };
   assert.deepEqual(stepSettings(builtIn), ['roof_loss', 'floor_loss']);
   assert.deepEqual([...suppliedFor(builtIn, 2)], [

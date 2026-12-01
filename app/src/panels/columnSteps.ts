@@ -130,7 +130,7 @@ export function valueText(value: number | null | undefined, unit: string): strin
   return new Intl.NumberFormat('en-AU', { minimumFractionDigits: decimals(unit), maximumFractionDigits: decimals(unit) }).format(value);
 }
 
-/** A step's name read out: `rom_dilution` is "rom dilution", the column as input as it is. */
+/** A step's name read out: `join_benches` is "join benches", the column as input as it is. */
 export function stepLabel(step: string): string {
   return step.replace(/_/g, ' ');
 }

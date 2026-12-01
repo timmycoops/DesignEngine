@@ -220,6 +220,29 @@ fn ranges_by_id(inputs: &Inputs<'_>, dataflow: Option<ObjectId>, d: &mut zd_core
     Ok(())
 }
 
+/// The dataflow as `dataflow.save` keeps it (decision 0115, 5c-1): its built-in small volumes, loss, dilution and ROM
+/// ash cut-off steps the starter steps, and, for a main dataflow, its add-ons folded in, none listed after.
+fn one_list(inputs: &Inputs<'_>, p: &SaveDataflowParams) -> Result<SaveDataflowParams, CommandError> {
+    let mut content = p.content.clone();
+    zd_core::starter_steps::with_starter_steps(&mut content);
+    if !content.add_on && !content.rows && !content.add_ons.is_empty() {
+        let mut add_ons: Vec<(String, Arc<zd_core::Dataflow>)> = Vec::new();
+        for &id in &content.add_ons {
+            if Some(id) == p.dataflow {
+                return Err(CommandError::Invalid("a dataflow can't run itself as an add-on".into()));
+            }
+            let object = inputs.object(id)?;
+            let Body::Dataflow(a) = &object.body else {
+                return Err(CommandError::WrongKind { id, expected: ObjectKind::Dataflow, found: object.kind() });
+            };
+            add_ons.push((object.name.clone(), a.clone()));
+        }
+        let pairs: Vec<(&str, &zd_core::Dataflow)> = add_ons.iter().map(|(n, a)| (n.as_str(), a.as_ref())).collect();
+        content = content.with_add_ons(&pairs).map_err(CommandError::Invalid)?;
+    }
+    Ok(SaveDataflowParams { dataflow: p.dataflow, name: p.name.clone(), content })
+}
+
 impl Command for SaveDataflow {
     type Params = SaveDataflowParams;
     const NAME: &'static str = "dataflow.save";
@@ -239,6 +262,9 @@ impl Command for SaveDataflow {
     }
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        // One list of steps (decision 0115, 5c-1): built-in steps the starter steps replace put in their place, and a main
+        // dataflow's add-ons folded in as its own steps, where a run put them, as it's saved.
+        let p = &one_list(inputs, p)?;
         let d = &p.content;
         d.check().map_err(CommandError::Invalid)?;
         // An add-on, or a row dataflow (Reserves case plan, decision 2): its scripts checked on their own here, against

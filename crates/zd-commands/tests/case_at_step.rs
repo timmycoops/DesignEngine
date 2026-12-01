@@ -95,6 +95,7 @@ fn csv(roof: f64, min_parting: f64, roof_dilution: f64) -> String {
 }
 
 const STEPS: [&str; 6] = ["initialise", "join_benches", "working_sections", "rom_loss", "rom_dilution", "final"];
+// Saved, `rom_loss` and `rom_dilution` become the starter Move steps `loss` and `dilution` (decision 0115, 5c-1).
 
 /// The pit, its settings table and dataflow (the starter's formulas in), and its reserves table made by a run.
 fn case(s: &mut Session) -> (ObjectId, ObjectId, ObjectId, Vec<ObjectId>) {
@@ -145,10 +146,10 @@ fn group(groups: &[zd_commands::builtin::Totals], name: &str) -> f64 {
 fn a_case_at_a_step_adds_up_what_the_step_did() {
     let mut s = session();
     let (table, _, _, _) = case(&mut s);
-    let case = open_at(&s, table, "rom_loss");
+    let case = open_at(&s, table, "loss");
     let t = case.totals();
-    assert_eq!(t.name, "rom_loss");
-    assert_eq!(t.steps[t.step - 1], "rom_loss");
+    assert_eq!(t.name, "loss");
+    assert_eq!(t.steps[t.step - 1], "loss");
     assert_eq!((t.columns, t.stopped.len()), (1, 0));
     assert_eq!(said(&t, "roof loss").0, 2);
     assert!(close(said(&t, "roof loss").1, 1_000.0) && close(said(&t, "floor loss").1, 2_000.0), "{:?}", t.said);
@@ -168,7 +169,7 @@ fn a_case_at_a_step_adds_up_what_the_step_did() {
     assert_eq!((did[0].path.join(" "), did[0].stopped.is_none()), ("Pit 1 B1".to_string(), true));
     assert!(close(did[0].moved, 3_525.0) && close(did[0].written, 3_525.0), "{did:?}");
     assert!(close(did[0].coal_before, 25_000.0) && close(did[0].coal_after, 21_475.0), "{did:?}");
-    assert_eq!(case.step_name(), "rom_loss");
+    assert_eq!(case.step_name(), "loss");
 }
 
 /// Roof 0.1 m to 0.15 m: only `rom_loss` runs again, from the columns kept before it; roof loss is 750 m³ a section,
@@ -178,13 +179,13 @@ fn a_case_at_a_step_adds_up_what_the_step_did() {
 fn an_edit_runs_again_from_the_first_step_that_reads_it() {
     let mut s = session();
     let (table, settings, _, _) = case(&mut s);
-    let mut case = open_at(&s, table, "rom_loss");
-    let k = case.step_number("rom_loss").unwrap();
+    let mut case = open_at(&s, table, "loss");
+    let k = case.step_number("loss").unwrap();
 
     case.rerun(s.project(), s.log(), &edited(settings, &csv(0.15, 1.0, 0.0))).unwrap();
     let t = case.totals();
     assert_eq!(t.ran_from, Some(k));
-    assert_eq!(t.ran.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["rom_loss"]);
+    assert_eq!(t.ran.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["loss"]);
     assert_eq!(said(&t, "roof loss").0, 2);
     assert!(close(said(&t, "roof loss").1, 1_500.0), "{:?}", t.said);
     assert!(close(group(&t.units, "coal"), 8_040.0 + 12_935.0), "{:?}", t.units);
@@ -192,10 +193,10 @@ fn an_edit_runs_again_from_the_first_step_that_reads_it() {
 
     // The same edit as a copy of the case as saved (the Reserves case tab's first edit): rom_loss alone, the saved case
     // left as it was.
-    let saved = open_at(&s, table, "rom_loss");
+    let saved = open_at(&s, table, "loss");
     let copy = saved.edited(s.project(), s.log(), &edited(settings, &csv(0.15, 1.0, 0.0))).unwrap();
     let t = copy.totals();
-    assert_eq!((t.ran_from, t.ran.iter().map(|r| r.name.as_str()).collect::<Vec<_>>()), (Some(k), vec!["rom_loss"]));
+    assert_eq!((t.ran_from, t.ran.iter().map(|r| r.name.as_str()).collect::<Vec<_>>()), (Some(k), vec!["loss"]));
     assert!(close(said(&t, "roof loss").1, 1_500.0) && close(said(&saved.totals(), "roof loss").1, 1_000.0));
 
     // A setting `rom_dilution`, after it, reads: nothing up to here reads it.
@@ -224,12 +225,13 @@ fn an_edit_runs_again_from_the_first_step_that_reads_it() {
 fn an_edited_step_runs_again_from_itself() {
     let mut s = session();
     let (table, settings, flow, _) = case(&mut s);
-    let mut case = open_at(&s, table, "rom_loss");
-    let k = case.step_number("rom_loss").unwrap();
+    let mut case = open_at(&s, table, "loss");
+    let k = case.step_number("loss").unwrap();
     let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
     let mut d = (**d).clone();
-    let step = d.steps.iter_mut().find(|st| st.step == "rom_loss").unwrap();
-    step.settings.insert("roof_loss".into(), "floor_loss".into());
+    let step = d.steps.iter_mut().find(|st| st.step == "loss").unwrap();
+    let a = step.allocation.as_mut().unwrap();
+    a.script = a.script.replace("ROOF_LOSS = \"roof_loss\"", "ROOF_LOSS = \"floor_loss\"");
     let mut unsaved = Unsaved { dataflow: Some(Arc::new(d)), tables: Vec::new() };
     case.rerun(s.project(), s.log(), &unsaved).unwrap();
     let t = case.totals();
@@ -270,7 +272,7 @@ fn word_columns(t: &Table) -> Vec<(String, Vec<Option<String>>)> {
 fn the_table_from_a_step_is_the_table_a_full_run_makes() {
     let mut s = session();
     let (table, settings, flow, ids) = case(&mut s);
-    let mut case = open_at(&s, table, "rom_loss");
+    let mut case = open_at(&s, table, "loss");
     case.rerun(s.project(), s.log(), &edited(settings, &csv(0.15, 1.0, 0.0))).unwrap();
     let from_step = case.table(s.project()).unwrap();
 
@@ -334,13 +336,13 @@ fn flow_volume(f: &zd_commands::builtin::FlowStep, material: &str, became: Optio
 fn the_flow_carries_the_case_through_every_step() {
     let mut s = session();
     let (table, settings, _, _) = case(&mut s);
-    let mut case = open_at(&s, table, "rom_loss");
-    let k = case.step_number("rom_loss").unwrap();
+    let mut case = open_at(&s, table, "loss");
+    let k = case.step_number("loss").unwrap();
     let steps = case.totals().steps.len();
     let flow = case.flow();
     assert_eq!(flow.iter().map(|f| f.step).collect::<Vec<_>>(), (0..=steps).collect::<Vec<_>>(), "every step, the blocks first");
     assert_eq!(flow[0].name, "as input");
-    assert_eq!(flow[k].name, "rom_loss");
+    assert_eq!(flow[k].name, "loss");
     assert!(close(flow_volume(&flow[0], "coal", None, ""), 25_000.0) && close(flow_volume(&flow[0], "waste", None, ""), 95_000.0), "{:?}", flow[0]);
     for f in &flow {
         let all: f64 = f.groups.iter().map(|g| g.volume).sum();

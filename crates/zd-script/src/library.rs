@@ -87,6 +87,15 @@ pub(crate) fn library(builder: &mut GlobalsBuilder) {
     }
 
     /// The square root; refused for a negative number.
+    /// A number in words to so many decimals, `fixed(16.3245, 2)` is "16.32" and `fixed(15, 2)` "15.00": for what a step
+    /// says (decision 0115), as Starlark's `%` has no `%.2f`.
+    fn fixed(x: UnpackFloat, #[starlark(default = 0)] places: i32) -> anyhow::Result<String> {
+        if !(0..=12).contains(&places) {
+            anyhow::bail!("fixed takes 0 to 12 places, not {places}");
+        }
+        Ok(format!("{:.*}", places as usize, x.0))
+    }
+
     fn sqrt(x: UnpackFloat) -> anyhow::Result<f64> {
         if x.0 < 0.0 {
             anyhow::bail!("sqrt of a negative number ({})", x.0);

@@ -1056,6 +1056,9 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
             body,
         });
     }
+    // One list of steps a table (decision 0115, 5c-1): built-in steps the starter steps replace, and add-ons, folded in
+    // as the file is read, at the same revisions.
+    converted.extend(zd_core::starter_steps::one_list_on_open(&mut built));
     let project = Project::from_saved(manifest.layers, built).map_err(StoreError::Project)?.with_hidden(manifest.hidden).with_display(manifest.display);
     Ok(ReadProject { project, run_log, links: manifest.links, ms: start.elapsed().as_secs_f64() * 1e3, converted })
 }

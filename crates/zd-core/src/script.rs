@@ -82,7 +82,8 @@ fn calls_in(source: &str, function: &str) -> Vec<(String, String)> {
 }
 
 /// The parameter columns a script reads through `p` (Table setup plan, decision 4): `p.min_burden`, `u.p.dip`,
-/// `getattr(p, "rd_default", None)`, each once in order. A name built as the script runs isn't seen.
+/// `getattr(p, "rd_default", None)`, and a starter Move step's settings named in its top lines (`ROOF_LOSS =
+/// "roof_loss"`, decision 0115), each once in order. A name built as the script runs isn't seen.
 pub fn parameters_read_in(source: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut add = |n: &str| {
@@ -92,6 +93,15 @@ pub fn parameters_read_in(source: &str) -> Vec<String> {
     };
     for line in source.lines() {
         let line = line.split('#').next().unwrap_or("");
+        if let Some((name, value)) = line.split_once('=')
+            && !name.is_empty()
+            && name.trim_end().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && let Some(column) = value.trim().strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+        {
+            add(column);
+            continue;
+        }
         let bytes = line.as_bytes();
         let mut from = 0;
         while let Some(at) = line[from..].find("p.").map(|a| a + from) {
@@ -183,6 +193,13 @@ pub fn loads_in(source: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A starter Move step's settings, named in its top lines (decision 0115), read as the parameters it reads.
+    #[test]
+    fn a_starter_step_s_settings_are_the_parameters_it_reads() {
+        let source = "ROOF_LOSS = \"roof_loss\"\nFLOOR_LOSS = \"floor_loss\"\nlower = \"not_a_setting\"\n\ndef allocate(column, p):\n    x = p.edge_loss\n";
+        assert_eq!(parameters_read_in(source), ["roof_loss", "floor_loss", "edge_loss"]);
+    }
 
     #[test]
     fn a_script_s_loads_are_read_off_its_source() {

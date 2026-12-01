@@ -4,7 +4,10 @@
 //! built-in steps do (the Steps plan's decision 8); `with_starter_steps` puts them in a dataflow in place of those.
 //! Where a built-in step quietly took what was there, a step here says so in its own code, `min(wanted, there)`.
 
-use zd_core::{AllocationStep, Dataflow, DataflowStep};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::{AllocationStep, Body, Dataflow, DataflowStep, Object, ObjectId};
 
 /// What each built-in step becomes: its name as a Move step, and the settings it reads, each a constant at the script's
 /// top naming the parameter column or field, as the built-in step's own settings named them.
@@ -213,6 +216,7 @@ def allocate(column, p):
             for u in column.units:
                 if u.became == "loss" and u.rom_id == w.id:
                     column.move(u, "ground", all=True)
+            column.say("short of their dilution (dilution shared out, losses sent there returned)", "%s (%s of %s m3 asked)" % (w.units[0].block_name, fixed(held, 1), fixed(total, 1)))
         # Floor dilution off the top; the rest off the bottom, roof first. What's left gives what it has.
         rest = list(w.units)
         for a in asks:
@@ -244,6 +248,7 @@ def allocate(column, p):
         rom_ash = column.total(ASH, units=column.rom_units(s))
         if rom_ash == None or not rom_ash > cutoff:
             continue
+        column.say("ROM section over its ash cut-off, rejected", "%s section %s (%s over %s)" % (s.units[0].block_name, s.name, fixed(rom_ash, 2), fixed(cutoff, 2)))
         for u in column.units:
             from_here = u.section_id == s.id
             if u.rom_id == s.id and u.became == "dilution" and u.became_kind != "parting":
@@ -286,4 +291,141 @@ pub fn with_starter_steps(d: &mut Dataflow) -> Vec<String> {
         replaced.push(built_in.to_string());
     }
     replaced
+}
+
+/// A project as it opens (decision 0115, 5c-1; the Steps plan's 5c decisions 2 to 4): every dataflow naming a built-in
+/// step the starter steps replace has them put in its place, and every dataflow's add-ons are folded into it as its own
+/// steps, where a run put them (before `final`, table scripts last), so a table's steps are one list. A table whose
+/// setup lists add-ons of its own has them folded into the dataflow it owns. Done as the file is read, at the same
+/// revisions, so nothing is out of date for it: the numbers are the same (5b). Gives back what it did, a line each, counts
+/// and names of no client's data. A dataflow whose add-ons won't fold (a step named twice, no `final`) is left as it was
+/// and said: a run still puts its add-ons in.
+pub fn one_list_on_open(objects: &mut [Object]) -> Vec<String> {
+    let mut said = Vec::new();
+    let mut converted = 0;
+    for o in objects.iter_mut() {
+        if let Body::Dataflow(d) = &o.body {
+            let mut c = (**d).clone();
+            if !with_starter_steps(&mut c).is_empty() {
+                o.body = Body::Dataflow(Arc::new(c));
+                converted += 1;
+            }
+        }
+    }
+    if converted > 0 {
+        said.push(format!("{converted} dataflow{}: the built-in small volumes, loss, dilution and ROM ash cut-off steps are starter steps now, the same numbers, each a script to read and edit", if converted == 1 { "" } else { "s" }));
+    }
+    // Which add-ons each main dataflow folds in: its own, or those of the table that owns it, where its setup lists some.
+    let flows: BTreeMap<ObjectId, (String, Arc<Dataflow>)> = objects
+        .iter()
+        .filter_map(|o| match &o.body {
+            Body::Dataflow(d) => Some((o.id, (o.name.clone(), d.clone()))),
+            _ => None,
+        })
+        .collect();
+    let mut fold: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    for (id, (_, d)) in &flows {
+        if !d.add_ons.is_empty() && !d.add_on && !d.rows {
+            fold.insert(*id, d.add_ons.clone());
+        }
+    }
+    let mut tables_folded: Vec<ObjectId> = Vec::new();
+    for o in objects.iter() {
+        let Body::Table(t) = &o.body else { continue };
+        let Some(setup) = &t.setup else { continue };
+        let Some(list) = &setup.add_ons else { continue };
+        let owned = objects.iter().find(|x| x.id == setup.dataflow).is_some_and(|x| crate::recipe::owner_of(&x.attributes) == Some(o.id));
+        if owned {
+            fold.insert(setup.dataflow, list.clone());
+            tables_folded.push(o.id);
+        }
+    }
+    let (mut folded, mut left) = (0, 0);
+    let mut done: Vec<ObjectId> = Vec::new();
+    for (id, add_ons) in &fold {
+        let Some((_, main)) = flows.get(id) else { continue };
+        let pairs: Option<Vec<(&str, &Dataflow)>> = add_ons.iter().map(|a| flows.get(a).map(|(n, d)| (n.as_str(), d.as_ref()))).collect();
+        match pairs.map(|p| main.with_add_ons(&p)) {
+            Some(Ok(merged)) => {
+                if let Some(o) = objects.iter_mut().find(|o| o.id == *id) {
+                    o.body = Body::Dataflow(Arc::new(merged));
+                }
+                folded += 1;
+                done.push(*id);
+            }
+            _ => left += 1,
+        }
+    }
+    // The tables whose own add-ons were folded no longer list them.
+    for o in objects.iter_mut() {
+        if !tables_folded.contains(&o.id) {
+            continue;
+        }
+        let Body::Table(t) = &o.body else { continue };
+        if !t.setup.as_ref().is_some_and(|s| done.contains(&s.dataflow)) {
+            continue;
+        }
+        let mut next = (**t).clone();
+        if let Some(s) = next.setup.as_mut() {
+            s.add_ons = None;
+        }
+        o.body = Body::Table(Arc::new(next));
+    }
+    if folded > 0 {
+        said.push(format!("{folded} dataflow{}: {} add-ons folded in as {} own steps, where a run put them", if folded == 1 { "" } else { "s" }, if folded == 1 { "its" } else { "their" }, if folded == 1 { "its" } else { "their" }));
+    }
+    if left > 0 {
+        said.push(format!("{left} dataflow{}'s add-ons couldn't be folded in (a step named twice, or no final): a run still puts them in", if left == 1 { "" } else { "s" }));
+    }
+    said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AttrValue, Attributes, LayerId, RunId, Table, TableSetup};
+
+    fn object(name: &str, attributes: Attributes, body: Body) -> Object {
+        Object { id: ObjectId::new(), revision: 3, name: name.into(), layer: LayerId::new(), provenance: RunId::new(), attributes, body }
+    }
+
+    fn flow(steps: &[&str], add_ons: Vec<ObjectId>) -> Dataflow {
+        Dataflow { steps: steps.iter().map(|s| DataflowStep::on(s)).collect(), add_ons, ..Dataflow::default() }
+    }
+
+    fn steps(o: &Object) -> Vec<String> {
+        let Body::Dataflow(d) = &o.body else { panic!("a dataflow") };
+        d.steps.iter().map(|s| s.step.clone()).collect()
+    }
+
+    /// A project saved before 0115 (5c-1): a main dataflow naming `rom_loss` and listing an add-on, and a table that owns
+    /// a second dataflow and lists the add-on in its setup. Opened: the built-in step is the starter's `loss`, each
+    /// add-on's step is the dataflow's own before `final`, nothing listed after, the revisions as they were.
+    #[test]
+    fn a_project_opens_with_one_list_of_steps() {
+        let add_on = Dataflow { steps: vec![DataflowStep::allocation("haul_split", "def allocate(column, p):\n    pass\n")], add_on: true, ..Dataflow::default() };
+        let a = object("Waste allocation", Attributes::new(), Body::Dataflow(Arc::new(add_on)));
+        let main = object("Reserves", Attributes::new(), Body::Dataflow(Arc::new(flow(&["initialise", "rom_loss", "rom", "final"], vec![a.id]))));
+        let mut owned_by = Attributes::new();
+        let table_id = ObjectId::new();
+        owned_by.insert(crate::recipe::OWNER.into(), AttrValue::Text(table_id.to_string()));
+        let own = object("Reserves (Base)", owned_by, Body::Dataflow(Arc::new(flow(&["initialise", "rom", "final"], Vec::new()))));
+        let setup: TableSetup = serde_json::from_value(serde_json::json!({ "dataflow": own.id, "add_ons": [a.id], "blocks": {} })).unwrap();
+        let mut table = object("Base", Attributes::new(), Body::Table(Arc::new(Table { setup: Some(setup), ..Table::default() })));
+        table.id = table_id;
+        let mut objects = vec![a, main, own, table];
+        let said = one_list_on_open(&mut objects);
+        assert_eq!(steps(&objects[1]), ["initialise", "loss", "rom", "haul_split", "final"]);
+        assert_eq!(steps(&objects[2]), ["initialise", "rom", "haul_split", "final"]);
+        let Body::Dataflow(d) = &objects[1].body else { panic!() };
+        assert!(d.add_ons.is_empty());
+        let Body::Table(t) = &objects[3].body else { panic!() };
+        assert_eq!(t.setup.as_ref().unwrap().add_ons, None);
+        assert!(objects.iter().all(|o| o.revision == 3), "at the same revisions");
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("1 dataflow: the built-in small volumes, loss, dilution and ROM ash cut-off steps are starter steps now"), "{said:?}");
+        assert!(said[1].starts_with("2 dataflows: their add-ons folded in"), "{said:?}");
+        // Opened again: nothing more to do.
+        assert!(one_list_on_open(&mut objects).is_empty());
+    }
 }

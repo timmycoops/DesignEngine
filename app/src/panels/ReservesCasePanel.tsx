@@ -143,7 +143,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
             setError(null);
             setLiveWhy(null);
             if (step === null) {
-              const named = v.saved.steps.indexOf('rom_loss');
+              const named = v.saved.steps.indexOf('loss');
               setStep(named >= 0 ? named + 1 : Math.min(1, v.saved.steps.length));
             }
           })
