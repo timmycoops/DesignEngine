@@ -502,7 +502,24 @@ def allocate(column, p):
   `column.intervals(ends="coal")` gives the coal sections the same way.
 - `column.take_from_top(units, 4.5)`, `column.take_from_bottom(units, 20)`: a thickness taken across as many of these
   units as it needs, the one it ends in split there; the pieces taken, top down. More than they hold is refused.
-- `column.after(u)`, `column.before(u)`: the unit below or above, None at the ends.
+- `column.after(u)`, `column.before(u)`: the unit below or above, None at the ends; `u.above` and `u.below` the same.
+- `column.move(u, "loss", kind="roof", into=ob, thickness=p.roof_loss)`: material moved (decision 0115), the one way a
+  step changes where material ends. A piece of the unit, or of a list of units from `end="top"` (the default) or
+  `end="bottom"`, whole units first and the last split, of `bcm=` (m³), `thickness=` (m), `share=` (of one unit, 0 to 1)
+  or `all=True`, sent to one of:
+  - `ground`: left where it lay, mined with what it lies in (a dilution sent back to its waste);
+  - `loss`, of a `kind=` (`roof`, `floor`, `edge`), `into=` a unit of the section beside it it's mined with;
+  - `dilution`, of a `kind=`, `into=` a unit of the coal section it goes into;
+  - `thin_loss`, `high_ash_loss`, `small_volume` or `discarded`.
+
+  The piece keeps its own density and qualities, so every total is right by its field's rule; the pieces and what's
+  left add back exactly. Refused, never trimmed: more than the units hold, below zero, no amount or two, a destination
+  that isn't one, dilution into waste. Ask for `min(wanted, there)` where less may be there. An amount of 0 moves
+  nothing. It gives back the piece moved (None for 0), or the pieces top down for a list. Each move is kept on the table
+  with its block, where it went, the step, the line and the parameter rows read, and the column must balance after the
+  step.
+- `column.next_block` and `column.previous_block`: the blocks either side along the strip, read only, as measured before
+  any step ran: `.name`, `.block.strip`, and any field added up by its rule, `column.next_block.ash`. None at the ends.
 - `column.group_while("process", "zone", units=column.waste())`: runs of neighbouring units with the same values, a list
   of lists (a blast is a run of waste with one blasting horizon).
 - `column.total("volume", units=[a, b])`: a field over units added up by its own rule.

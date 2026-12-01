@@ -75,6 +75,11 @@ pub struct TableColumn {
 }
 
 impl TableColumn {
+    /// A written column of either kind of values.
+    pub fn new(name: &str, unit: &str, values: ColumnValues) -> Self {
+        TableColumn { name: name.to_string(), unit: unit.to_string(), rule: None, basis: None, kind: ColumnKind::Written, values }
+    }
+
     pub fn number(name: &str, unit: &str, values: Vec<Option<f64>>) -> Self {
         TableColumn { name: name.to_string(), unit: unit.to_string(), rule: None, basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values) }
     }
@@ -321,6 +326,85 @@ pub struct Table {
     /// Its ranges (decision 0113): named filters, defined once and used by name in its setup, steps and looks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<crate::Range>,
+    /// The moves its last run's steps made (decision 0115), in the order made: a row a move, saved beside its columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<TableMove>,
+    /// Where each block column's material ended at its last run, by destination in words (`ground`, `loss (roof)`), in
+    /// BCM (decision 0115), by the column (its case and levels, `Base › Pit › 3 › B1`): in situ equals their sum. Empty for
+    /// a table no run made.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ends: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+}
+
+/// A move a step made (decision 0115, the Steps plan's decision 5): the node it came off, where it went (`dilution
+/// (roof) into 2 coal A`) and the node it went into, how much (BCM, and tonnes by its own density where the dataflow
+/// has one), and the step, script line and parameter rows that did it (`Loss settings r3 row 2: roof_loss`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableMove {
+    /// The block column it was made in, its case and levels: `Base › Pit › 3 › B1`.
+    #[serde(default)]
+    pub column: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
+    pub bcm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonnes: Option<f64>,
+    pub step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub read: String,
+}
+
+/// The column names a table's moves are kept under, as a table of their own beside its columns.
+pub const MOVE_COLUMNS: [&str; 9] = ["column", "from", "to", "into", "bcm", "tonnes", "step", "line", "read"];
+
+/// A table's moves as a table of their own, a row a move, to save beside its columns.
+pub fn moves_table(moves: &[TableMove]) -> Table {
+    let text = |f: &dyn Fn(&TableMove) -> Option<String>| ColumnValues::Text(moves.iter().map(f).collect());
+    let number = |f: &dyn Fn(&TableMove) -> Option<f64>| ColumnValues::Number(moves.iter().map(f).collect());
+    let values = [
+        text(&|m| Some(m.column.clone())),
+        text(&|m| Some(m.from.clone())),
+        text(&|m| Some(m.to.clone())),
+        text(&|m| m.into.clone()),
+        number(&|m| Some(m.bcm)),
+        number(&|m| m.tonnes),
+        text(&|m| Some(m.step.clone())),
+        number(&|m| m.line.map(f64::from)),
+        text(&|m| Some(m.read.clone()).filter(|r| !r.is_empty())),
+    ];
+    let columns = MOVE_COLUMNS.iter().zip(values).map(|(name, values)| TableColumn::new(name, "", values)).collect();
+    Table { columns, ..Table::default() }
+}
+
+/// A table's moves read back from the table they were saved as; a column missing reads as empty.
+pub fn moves_of(table: &Table) -> Vec<TableMove> {
+    let texts = |name: &str| match table.column(name).map(|c| &c.values) {
+        Some(ColumnValues::Text(v)) => v.clone(),
+        _ => vec![None; table.rows()],
+    };
+    let numbers = |name: &str| match table.column(name).map(|c| &c.values) {
+        Some(ColumnValues::Number(v)) => v.clone(),
+        _ => vec![None; table.rows()],
+    };
+    let (column, from, to, into, bcm, tonnes, step, line, read) = (texts("column"), texts("from"), texts("to"), texts("into"), numbers("bcm"), numbers("tonnes"), texts("step"), numbers("line"), texts("read"));
+    (0..table.rows())
+        .map(|i| TableMove {
+            column: column[i].clone().unwrap_or_default(),
+            from: from[i].clone().unwrap_or_default(),
+            to: to[i].clone().unwrap_or_default(),
+            into: into[i].clone(),
+            bcm: bcm[i].unwrap_or(f64::NAN),
+            tonnes: tonnes[i],
+            step: step[i].clone().unwrap_or_default(),
+            line: line[i].map(|x| x as u32),
+            read: read[i].clone().unwrap_or_default(),
+        })
+        .collect()
 }
 
 impl Table {

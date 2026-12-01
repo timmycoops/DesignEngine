@@ -33,7 +33,7 @@ use starlark::syntax::{AstModule, Dialect};
 use starlark::values::{OwnedFrozenValue, Value, ValueLike};
 use starlark::PrintHandler;
 
-pub use alloc::{Allocated, AllocationInput, Ends, SplitMade};
+pub use alloc::{Allocated, AllocationInput, Ends, MoveMade, NeighbourBlock, SplitMade};
 pub use handles::{Event, Placed};
 pub use lookups::Lookups;
 pub use tables::{TableWork, add_up_from_words};
@@ -601,7 +601,7 @@ impl Allocation {
     }
 
     fn begin(&self, input: AllocationInput, log: Option<handles::Log>) -> alloc::Run {
-        let state = alloc::State { column: input.column, ends: input.ends, blocks: input.blocks, parameters: input.parameters, splits: Vec::new(), placed: Vec::new() };
+        let state = alloc::State { column: input.column, ends: input.ends, blocks: input.blocks, parameters: input.parameters, splits: Vec::new(), placed: Vec::new(), moves: Vec::new() };
         alloc::Run {
             state: Arc::new(Mutex::new(state)),
             declared: self.declared.clone(),
@@ -610,6 +610,8 @@ impl Allocation {
             name: input.name,
             column_block: input.column_block,
             column_parameters: input.column_parameters,
+            next_block: input.next_block.map(Arc::new),
+            previous_block: input.previous_block.map(Arc::new),
         }
     }
 
@@ -628,7 +630,7 @@ impl Allocation {
     fn done(run: alloc::Run, said: Vec<String>) -> Allocated {
         let mut s = run.state.lock().expect("allocation column");
         let read = std::mem::take(&mut *run.reads.lock().expect("reads"));
-        Allocated { column: s.column.clone(), splits: std::mem::take(&mut s.splits), placed: std::mem::take(&mut s.placed), said, read }
+        Allocated { column: s.column.clone(), splits: std::mem::take(&mut s.splits), moves: std::mem::take(&mut s.moves), placed: std::mem::take(&mut s.placed), said, read }
     }
 
     /// Runs the script on a column. The first problem stops it, said with its line.

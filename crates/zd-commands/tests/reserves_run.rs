@@ -4029,3 +4029,83 @@ fn a_script_is_checked_and_tried_without_writing_anything() {
     let library = BriefFor { kind: Some(ScriptKind::Library), name: "helpers".into(), source: "def twice(x):\n    return x *\n".into(), ..Default::default() };
     assert!(!check_script(s.project(), &library).unwrap().is_empty());
 }
+
+// Decision 0115, workstream 5a: `move` in a step, on the loss column (5,000 m² in plan): every move kept on the table
+// with its block, where it went, its BCM and tonnes, its step, line and parameter rows, and where the material ended.
+
+const MOVE_STEP: &str = r#"def allocate(column, p):
+    units = column.units
+    ob = [u for u in units if u.material == "waste" and u.seam == "A"][0]
+    a = [u for u in units if u.material == "coal" and u.seam == "A"][0]
+    ab = [u for u in units if u.material == "waste" and u.seam == "B"][0]
+    column.move(a, "loss", kind="roof", into=ob, thickness=p.roof_loss_moved)
+    column.move(a, "loss", kind="floor", into=ab, thickness=p.floor_loss_moved, end="bottom")
+    column.move(ob, "dilution", kind="roof", into=a, thickness=p.roof_dilution_moved, end="bottom")
+"#;
+
+/// The built-in loss and dilution set to nothing; the step moves A's roof loss of 0.2 m into OB (1,000 m³), its floor
+/// loss of 0.1 m into A-B (500 m³), and 0.1 m of OB's bottom into A as roof dilution (500 m³, 1,150 t at 2.3). ROM coal A
+/// is then 8,500 m³ of coal (11,900 t at 10 % ash) and the dilution: 9,000 m³, 13,050 t at 211,000 / 13,050 = 16.1686 %
+/// ash. Where the column's 120,000 m³ ended adds back to it, and all of it is kept through a save and reopen.
+#[test]
+fn a_step_moves_material_and_the_table_keeps_each_move_and_where_it_ended() {
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let (flow, _) = allocation_flow(&mut s, "Move", MOVE_STEP, "roof_loss_moved (m),floor_loss_moved (m),roof_dilution_moved (m)\n0.2,0.1,0.1\n");
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    assert!(record.messages[0].contains("every column balanced"), "{}", record.messages[0]);
+    let id = created(&record)[0];
+    let t = table(&s, id);
+    assert!(close(at_seam(&t, Some("A"), "ROM\\Coal\\volume"), 9_000.0), "{}", at_seam(&t, Some("A"), "ROM\\Coal\\volume"));
+    let ash = 211_000.0 / 13_050.0;
+    assert!(close(at_seam(&t, Some("A"), "ROM\\Coal\\ash"), ash), "{} against {ash}", at_seam(&t, Some("A"), "ROM\\Coal\\ash"));
+
+    // Each move, in the order made.
+    let got: Vec<(&str, &str, Option<&str>, f64, Option<f64>, &str, Option<u32>)> =
+        t.moves.iter().map(|m| (m.from.as_str(), m.to.as_str(), m.into.as_deref(), m.bcm, m.tonnes, m.step.as_str(), m.line)).collect();
+    let want = [
+        ("1_B1_A", "loss (roof) into 1 waste A", Some("1_B1_OB"), 1_000.0, Some(1_400.0), "allocate", Some(6)),
+        ("1_B1_A", "loss (floor) into 3 waste B", Some("1_B1_A-B"), 500.0, Some(700.0), "allocate", Some(7)),
+        ("1_B1_OB", "dilution (roof) into 2 coal A", Some("1_B1_A"), 500.0, Some(1_150.0), "allocate", Some(8)),
+    ];
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for (g, w) in got.iter().zip(&want) {
+        assert_eq!((g.0, g.1, g.2, g.5, g.6), (w.0, w.1, w.2, w.5, w.6));
+        assert!(close(g.3, w.3) && close(g.4.unwrap(), w.4.unwrap()), "{g:?} against {w:?}");
+    }
+    assert!(t.moves.iter().all(|m| m.column == "Base › Pit › 1 › B1"), "{:?}", t.moves[0].column);
+    // The parameter rows read by the time of each move: the roof loss's for the first, all three by the dilution.
+    assert_eq!(t.moves[0].read, "Move settings r1 row 1: roof_loss_moved");
+    assert_eq!(t.moves[2].read, "Move settings r1 row 1: roof_loss_moved; Move settings r1 row 1: floor_loss_moved; Move settings r1 row 1: roof_dilution_moved");
+    assert_eq!(zd_commands::builtin::table_moves(s.project(), id, Some("1_b1_a")).unwrap().len(), 3, "off A, or into it");
+
+    // Where the material ended: what's left where it lay, the losses and the dilution, adding back to 120,000 m³.
+    let b = zd_commands::builtin::table_balance(s.project(), id).unwrap();
+    assert!(close(b.total, 120_000.0), "{b:?}");
+    for (k, v) in [("loss (roof)", 1_000.0), ("loss (floor)", 500.0), ("dilution (roof)", 500.0), ("ground", 118_000.0)] {
+        assert!(close(b.ends[k], v), "{k}: {:?}", b.ends);
+    }
+    assert_eq!((b.columns, b.moves), (1, 3));
+
+    // Saved and opened again: the moves and ends as they were.
+    let dir = std::env::temp_dir().join(format!("zd-moves-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("moves.zdp");
+    s.save(&path).unwrap();
+    let opened = Session::open(&path).unwrap();
+    let back = table(&opened, id);
+    assert_eq!((&back.moves, &back.ends), (&t.moves, &t.ends));
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A move asking for more than the unit holds stops the block, said with the unit, and nothing is trimmed.
+#[test]
+fn a_move_asking_for_more_than_is_there_stops_the_block() {
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let (flow, _) = allocation_flow(&mut s, "Greedy move", MOVE_STEP, "roof_loss_moved (m),floor_loss_moved (m),roof_dilution_moved (m)\n3,0,0\n");
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    let said = serde_json::to_string(&record.notes).unwrap();
+    assert!(said.contains("move asks 3 m of A coal, which holds 2 m"), "{said}");
+}

@@ -202,6 +202,10 @@ def a_case_runs_its_dataflows_in_order():
               {"name": "rd", "kind": "density", "add_up": {"by": "volume"}, "from": "attribute", "attribute": "rd"}]
     reserves = s.run("dataflow.save", name="Reserves", content={"fields": fields, "steps": [{"step": "initialise"}, {"step": "final"}], "parameters": [assumptions]})["outputs"][0]["id"]
     table = s.run("reserves.run", dataflow=reserves, blocks=blocks, stack=["OB", "L"], layer="reserves")["outputs"][0]["id"]
+    # Decision 0115: no step moved anything, so no moves, and all 130,000 m3 (two blocks of 13 m over 5,000 m2) where it lay.
+    assert s.moves(table) == [], s.moves(table)
+    balance = s.balance(table)
+    assert balance["columns"] == 2 and balance["moves"] == 0 and abs(balance["ends"]["ground"] - 130_000.0) < 1e-6, balance
     distances = s.run("parameters.save", name="haul distances", csv="when strip,distance (km)\n1,2\n,5\n")["outputs"][0]["id"]
     haul = "def formula(row, p):\n    row.distance = p.distance\n    row.tkm = row[\"Imported\\\\Coal\\\\tonnes\"] * p.distance\n"
     haulage = s.run("dataflow.save", name="Haulage", content={

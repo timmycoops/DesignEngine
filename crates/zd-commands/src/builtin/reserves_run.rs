@@ -181,6 +181,8 @@ pub struct ColumnRun<'a> {
     horizons: Vec<String>,
     attributes: Vec<Attributes>,
     tables: &'a [Arc<ParameterTable>],
+    /// Each of `tables` in words (decision 0115).
+    table_words: &'a [String],
     dataflow: &'a Dataflow,
     /// The ranges its steps' filters name (0113).
     ranges: &'a RunRanges,
@@ -200,6 +202,11 @@ pub struct ColumnRun<'a> {
     workings: Option<std::cell::RefCell<Vec<Working>>>,
     /// What moved between coal and waste, for the table's balance (decision 0086).
     moves: Vec<Piece>,
+    /// The moves its steps made with `move` (decision 0115), each with its node, where it went, its step, line and the
+    /// parameter rows read: kept on the table.
+    step_moves: Vec<zd_core::TableMove>,
+    /// The blocks either side of it along the strip as measured (decision 0115), for a Move step to read.
+    neighbours: Option<&'a Neighbours>,
     finalised: bool,
     /// What formulas placed onto other leaves of the column (Waste allocation plan, decision 5), written by `final` where
     /// the leaf has something scheduled on it.
@@ -465,6 +472,72 @@ struct Ran {
     /// Inputs' volume less the column's balance at the end: what no step should change.
     imbalance: f64,
     input_volume: f64,
+    /// The moves its steps made (decision 0115).
+    step_moves: Vec<zd_core::TableMove>,
+    /// Where its material ended, by destination, in BCM (decision 0115): what the table's balance is read from.
+    ends: BTreeMap<String, f64>,
+}
+
+/// The blocks before and after a column along its strip, as measured (decision 0115).
+pub(crate) type Neighbours = (Option<zd_script::NeighbourBlock>, Option<zd_script::NeighbourBlock>);
+
+/// Where a column's material is now, by destination in words (its kind, not the section it went into), in BCM: the
+/// underburden from outside the model said apart. What's left where it lay is `ground`.
+fn ends_by_destination(column: &Column) -> BTreeMap<String, f64> {
+    let v = column.fields().volume();
+    let mut out: BTreeMap<String, f64> = BTreeMap::new();
+    for u in column.units() {
+        let words = zd_reserves::Destination { into: None, ..zd_reserves::Destination::of(u) }.words();
+        let key = if column.origins()[u.origin as usize].object == OUT_OF_MODEL { format!("underburden: {words}") } else { words };
+        *out.entry(key).or_default() += u.value(v);
+    }
+    out
+}
+
+/// Each column's neighbours along its strip (decision 0115, the Steps plan's decision 6): the blocks of the same case and
+/// levels but the last, in order of the last level's words (numbers by value), each measured, its units added up by each
+/// field's rule before any step. Made only where a step can read them.
+fn neighbours_of(prepared: &Prepared) -> HashMap<ColumnKey, Neighbours> {
+    let mut by_strip: BTreeMap<(String, Vec<String>), Vec<&ColumnKey>> = BTreeMap::new();
+    for key in prepared.columns.keys() {
+        let strip = key.path[..key.path.len().saturating_sub(1)].to_vec();
+        by_strip.entry((key.case.clone(), strip)).or_default().push(key);
+    }
+    let measured = |key: &ColumnKey| -> Option<zd_script::NeighbourBlock> {
+        let blocks = prepared.columns.get(key)?;
+        let values: Vec<Vec<f64>> = blocks.iter().filter_map(|o| unit_of(prepared, o).ok().map(|(_, _, _, v)| v)).collect();
+        let refs: Vec<&[f64]> = values.iter().map(Vec::as_slice).collect();
+        let totals = zd_reserves::add_up_values(&prepared.fields, &refs);
+        let totals: Vec<(String, zd_script::ScriptValue)> = prepared
+            .fields
+            .list()
+            .iter()
+            .zip(totals)
+            .map(|(f, x)| (f.name.clone(), if x.is_nan() { zd_script::ScriptValue::None } else { zd_script::ScriptValue::Number(x) }))
+            .collect();
+        let mut attributes = Attributes::new();
+        for (level, word) in prepared.upper.iter().zip(&key.path) {
+            attributes.insert(level.clone(), AttrValue::Text(word.clone()));
+        }
+        Some(zd_script::NeighbourBlock { name: key.words(), block: formulas::block_values(&attributes), totals: Arc::new(totals) })
+    };
+    let order = |a: &&ColumnKey, b: &&ColumnKey| {
+        let (x, y) = (a.path.last().map(String::as_str).unwrap_or(""), b.path.last().map(String::as_str).unwrap_or(""));
+        match (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
+            (Ok(p), Ok(q)) => p.total_cmp(&q),
+            _ => x.cmp(y),
+        }
+    };
+    let mut out = HashMap::new();
+    for (_, mut keys) in by_strip {
+        keys.sort_by(order);
+        for (k, key) in keys.iter().enumerate() {
+            let before = k.checked_sub(1).and_then(|j| measured(keys[j]));
+            let after = keys.get(k + 1).and_then(|n| measured(n));
+            out.insert((*key).clone(), (after, before));
+        }
+    }
+    out
 }
 
 /// What a dataflow run reads, settled once before the columns run.
@@ -492,6 +565,10 @@ pub(crate) struct Prepared {
     dataflow: Arc<Dataflow>,
     fields: Arc<Fields>,
     tables: Vec<Arc<ParameterTable>>,
+    /// Each of `tables` in words, `Loss settings r3`, for a move's parameter rows (decision 0115).
+    table_words: Vec<String>,
+    /// Each column's neighbours along its strip as measured (decision 0115), made where a Move step may read them.
+    neighbours: HashMap<ColumnKey, Neighbours>,
     horizons: Vec<String>,
     steps: Vec<(String, StepRun, DataflowStep)>,
     /// Its table script steps, run on each table the run makes once its columns are done (decision 11 of 0099).
@@ -789,14 +866,17 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
     let fields = Arc::new(dataflow.engine_fields().map_err(CommandError::Invalid)?);
     let mut tables = Vec::new();
     let mut audit_tables: Vec<String> = Vec::new();
+    let mut table_words: Vec<String> = Vec::new();
     if let Some(own) = &p.parameters {
         own.check().map_err(|e| CommandError::Invalid(format!("the step's parameter rows: {e}")))?;
         tables.push(Arc::new(own.clone()));
         audit_tables.push("the run's own rows".into());
+        table_words.push("the run's own rows".into());
     }
     for &id in &dataflow.parameters {
         let object = get(id)?;
         audit_tables.push(format!("{} r{}", object.name, object.revision));
+        table_words.push(format!("{} r{}", object.name, object.revision));
         let Body::ParameterTable(table) = &object.body else {
             return Err(CommandError::WrongKind { id, expected: ObjectKind::ParameterTable, found: object.kind() });
         };
@@ -910,7 +990,11 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
     }
     let audit_tables = audit_tables.join("; ");
     let audit_dataflow = format!("{name} as edited");
-    Ok(Prepared { name: name.to_string(), ranges, failing, dataflow: dataflow.clone(), fields, tables, horizons, steps, table_steps, declared, upper, lower, columns, unplaced, audit_dataflow, audit_tables, audit_add_ons, step_from, imported, imported_from })
+    let mut prepared = Prepared { name: name.to_string(), ranges, failing, dataflow: dataflow.clone(), fields, tables, table_words, neighbours: HashMap::new(), horizons, steps, table_steps, declared, upper, lower, columns, unplaced, audit_dataflow, audit_tables, audit_add_ons, step_from, imported, imported_from };
+    if prepared.steps.iter().any(|(_, s, _)| matches!(s, StepRun::Allocation(_))) {
+        prepared.neighbours = neighbours_of(&prepared);
+    }
+    Ok(prepared)
 }
 
 /// A value from the parameter tables, read in order.
@@ -1201,6 +1285,11 @@ fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Object>], mut 
         };
         let done = run_step(&mut run, step, settings, &prepared.declared);
         done.map_err(|why| stop(format!("{} at {name}: {why}", key.words())))?;
+        // The balance after every step (decision 0115): what's in the column is what came in, to 1e-9 of it.
+        let off = input_volume - (run.column.balance()[volume] - run.added_volume);
+        if off.abs() > 1e-9 * input_volume.abs().max(1.0) {
+            return Err(stop(format!("{} at {name}: the column doesn't balance after it, {} m³ {} (only a split or a move shares a volume out)", key.words(), vol(off.abs()), if off > 0.0 { "lost" } else { "made" })));
+        }
         if let (Some(p), Some(before)) = (preview.as_deref_mut(), before) {
             let mut cell = view(&run, name, run.said.since(&before));
             cell.dataflow = prepared.step_from.get(name).copied();
@@ -1233,7 +1322,8 @@ fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Object>], mut 
     }
     let imbalance = input_volume - (run.column.balance()[volume] - run.added_volume);
     let placed = if run.finalised { run.placed } else { Vec::new() };
-    Ok(Ran { moves: run.moves, finalised: run.finalised, placed, key: key.clone(), rows: run.rows, said: run.said, imbalance, input_volume })
+    let ends = ends_by_destination(&run.column);
+    Ok(Ran { moves: run.moves, finalised: run.finalised, placed, key: key.clone(), rows: run.rows, said: run.said, imbalance, input_volume, step_moves: run.step_moves, ends })
 }
 
 /// A column's blocks made units, its imported rows written: ready for its steps. Gives back its input volume too.
@@ -1271,6 +1361,7 @@ fn begin_column<'a>(prepared: &'a Prepared, key: &ColumnKey, blocks: &[Arc<Objec
         horizons: prepared.horizons.clone(),
         attributes,
         tables: &prepared.tables,
+        table_words: &prepared.table_words,
         dataflow: &prepared.dataflow,
         ranges: &prepared.ranges,
         rows: Vec::new(),
@@ -1282,6 +1373,8 @@ fn begin_column<'a>(prepared: &'a Prepared, key: &ColumnKey, blocks: &[Arc<Objec
         reads: None,
         workings: None,
         moves: Vec::new(),
+        step_moves: Vec::new(),
+        neighbours: prepared.neighbours.get(key),
         finalised: false,
         placed: Vec::new(),
         asked: None,
@@ -1405,6 +1498,8 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
         column_block: formulas::block_values(&column_attributes),
         column_parameters: formulas::parameter_values(&tables, declared, &column_attributes),
         ends: ends_of(run),
+        next_block: run.neighbours.and_then(|n| n.0.clone()),
+        previous_block: run.neighbours.and_then(|n| n.1.clone()),
     };
     let (done, traced) = if trace {
         let (t, done) = allocation.trace(input);
@@ -1430,6 +1525,50 @@ fn run_allocation(run: &mut ColumnRun<'_>, allocation: &zd_script::Allocation, s
     for (unit, placed) in &done.placed {
         let at = run.column.position(*unit).ok_or("a unit went missing")?;
         place_onto(run, at, placed)?;
+    }
+    // Each move kept (decision 0115): its node, where it went and the node it went into, its BCM and tonnes, and the step,
+    // line and parameter rows that did it.
+    if !done.moves.is_empty() {
+        let refs: Vec<&ParameterTable> = run.tables.iter().map(|t| t.as_ref()).collect();
+        let density = run.column.fields().list().iter().position(|f| f.kind == FieldKind::Density);
+        for m in &done.moves {
+            let Some(at) = run.column.position(m.from).or_else(|| run.column.position(m.piece)) else { continue };
+            let into = m.to.into.as_ref().and_then(|s| (0..run.column.len()).find(|&i| run.column.units()[i].section.as_ref().is_some_and(|l| l.id == Some(s.id))));
+            let piece = run.column.position(m.piece).unwrap_or(at);
+            let tonnes = density.map(|d| run.column.units()[piece].value(d)).filter(|rd| rd.is_finite()).map(|rd| m.volume * rd);
+            let attributes = &run.attributes[run.column.units()[at].origin as usize];
+            // The parameter rows the step had read for this block by the time it moved.
+            let read: Vec<String> = done.read[..m.reads.min(done.read.len())]
+                .iter()
+                .filter(|(whose, _)| whose.is_none() || *whose == Some(m.from) || *whose == Some(m.piece))
+                .map(|(whose, name)| {
+                    let found = match whose {
+                        Some(_) => ParameterTable::lookup_in(&refs, attributes, name),
+                        None => ParameterTable::lookup_in(&refs, &column_attributes, name),
+                    };
+                    match found {
+                        Some(f) => format!("{} row {}: {name}", prepared_table_word(run, f.table), f.row + 1),
+                        None => format!("{name}: no row"),
+                    }
+                })
+                .fold(Vec::new(), |mut v, x| {
+                    if !v.contains(&x) {
+                        v.push(x);
+                    }
+                    v
+                });
+            run.step_moves.push(zd_core::TableMove {
+                column: column_words(&run.column.key),
+                from: run.name_of(at),
+                to: m.to.words(),
+                into: into.map(|i| run.name_of(i)),
+                bcm: m.volume,
+                tonnes,
+                step: step.step.clone(),
+                line: m.line,
+                read: read.join("; "),
+            });
+        }
     }
     for text in &done.said {
         let column = run.column.key.words();
@@ -3287,6 +3426,16 @@ fn plural(n: usize) -> &'static str {
 /// field's rule, with the field's unit. Where a folder holds an in situ density, its tonnes on the in situ basis, its
 /// air-dried tonnes and each quality on the in situ basis beside them; where only an RD, its tonnes on the RD's basis.
 /// A column with no value at all is left out.
+/// A block column in words, its case and levels: `Base › Pit › 3 › B1`, as a table's moves and ends name it.
+pub(crate) fn column_words(key: &ColumnKey) -> String {
+    std::iter::once(key.case.as_str()).chain(key.path.iter().map(String::as_str)).collect::<Vec<_>>().join(" › ")
+}
+
+/// A parameter table of the run in words, by its place in the list read: `Loss settings r3`.
+fn prepared_table_word(run: &ColumnRun<'_>, table: usize) -> String {
+    run.table_words.get(table).cloned().unwrap_or_else(|| format!("parameter table {}", table + 1))
+}
+
 fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
     let fields = prepared.fields.list();
     // The leaves in the order they were first written, and what each holds.
@@ -3441,7 +3590,10 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
     for (name, words) in audit {
         columns.push(TableColumn::text(&format!("Summary\\Audit\\{name}"), leaves.iter().map(|_| Some(words.clone()).filter(|w| !w.is_empty())).collect()));
     }
-    Table { columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() }
+    // The moves its steps made, and where its material ended (decision 0115), kept on the table.
+    let moves = ran.iter().flat_map(|r| r.step_moves.iter().cloned()).collect();
+    let ends = ran.iter().map(|r| (column_words(&r.key), r.ends.clone())).collect();
+    Table { columns, calculated: Vec::new(), setup: None, objects: false, moves, ends, ..Default::default() }
 }
 
 /// A leaf's pieces by the folder they were written to.
@@ -3700,7 +3852,18 @@ pub(crate) fn merge_rerun(old: &Table, new: &Table, upper: &[String], case: &str
             TableColumn { name: like.name.clone(), unit: newest.unit.clone(), rule: newest.rule.clone(), basis: newest.basis, kind: like.kind, values }
         })
         .collect();
-    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone() }, lost)
+    // The moves and ends of the columns run again replaced, every other column's kept (decision 0115).
+    let rerun = |column: &str| {
+        let mut words = column.split(" › ");
+        words.next() == Some(case) && {
+            let path: Vec<&str> = words.collect();
+            path.len() >= only.len() && path.iter().zip(only).all(|(a, b)| *a == b.as_str())
+        }
+    };
+    let moves = old.moves.iter().filter(|m| !rerun(&m.column)).chain(&new.moves).cloned().collect();
+    let mut ends: BTreeMap<String, BTreeMap<String, f64>> = old.ends.iter().filter(|(k, _)| !rerun(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    ends.extend(new.ends.iter().map(|(k, v)| (k.clone(), v.clone())));
+    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone(), moves, ends }, lost)
 }
 
 /// What a reserves table was made from that has changed since (decision 4 of 0099): its blocks revised since the run
