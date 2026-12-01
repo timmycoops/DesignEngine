@@ -36,14 +36,76 @@ pub struct TableBalance {
 }
 
 pub fn table_balance(project: &Project, table: ObjectId) -> Result<TableBalance, CommandError> {
+    table_balance_under(project, table, &[])
+}
+
+/// A table's balance (as [`table_balance`]) over the block columns under a node of its tree (see [`column_under`]).
+pub fn table_balance_under(project: &Project, table: ObjectId, node: &[String]) -> Result<TableBalance, CommandError> {
     let t = table_of(project, table)?;
     let mut ends: BTreeMap<String, f64> = BTreeMap::new();
-    for column in t.ends.values() {
+    let under: Vec<&BTreeMap<String, f64>> = t.ends.iter().filter(|(c, _)| column_under(c, node)).map(|(_, e)| e).collect();
+    let moves = t.moves.iter().filter(|m| column_under(&m.column, node)).count();
+    for column in under.iter().copied() {
         for (k, v) in column {
             *ends.entry(k.clone()).or_default() += v;
         }
     }
     let underburden: f64 = ends.iter().filter(|(k, _)| k.starts_with("underburden: ")).map(|(_, v)| v).sum();
     let total = ends.values().sum::<f64>() - underburden;
-    Ok(TableBalance { ends, total, underburden, columns: t.ends.len(), moves: t.moves.len() })
+    Ok(TableBalance { ends, total, underburden, columns: under.len(), moves })
+}
+
+/// Whether a block column (its case and levels in words, `Base › Pit › 3 › B1`) is under a node of a table's tree, its
+/// words from the top (`Pit`, `3`), with or without the case first: the node is the column or above it, or a seam or bench
+/// of it below, whose moves are the block's. Every column is under the root (no words). Matched in any case.
+pub fn column_under(column: &str, node: &[String]) -> bool {
+    let words: Vec<&str> = column.split(" › ").collect();
+    let along = |of: &[&str]| of.iter().zip(node).all(|(a, b)| a.eq_ignore_ascii_case(b));
+    node.is_empty() || along(&words) || words.len() > 1 && along(&words[1..])
+}
+
+/// The moves under a node of a table's tree (Balance view, decision 0115, 5d): how many, the first `limit` in order, and
+/// all of them added up by step and destination, in the order first made.
+#[derive(Debug, Clone, Serialize)]
+pub struct MovesUnder {
+    pub count: usize,
+    pub moves: Vec<TableMove>,
+    pub groups: Vec<MoveGroup>,
+}
+
+/// Moves of one step to one destination (its words without the section it went into), added up.
+#[derive(Debug, Clone, Serialize)]
+pub struct MoveGroup {
+    pub step: String,
+    pub to: String,
+    pub count: usize,
+    pub bcm: f64,
+    /// Their tonnes, where every one of them had a density.
+    pub tonnes: Option<f64>,
+}
+
+pub fn table_moves_under(project: &Project, table: ObjectId, node: &[String], limit: usize) -> Result<MovesUnder, CommandError> {
+    let t = table_of(project, table)?;
+    let mut count = 0;
+    let mut moves = Vec::new();
+    let mut groups: Vec<MoveGroup> = Vec::new();
+    for m in t.moves.iter().filter(|m| column_under(&m.column, node)) {
+        count += 1;
+        if moves.len() < limit {
+            moves.push(m.clone());
+        }
+        let to = m.to.split(" into ").next().unwrap_or(&m.to);
+        let at = match groups.iter().position(|g| g.step == m.step && g.to == to) {
+            Some(at) => at,
+            None => {
+                groups.push(MoveGroup { step: m.step.clone(), to: to.to_string(), count: 0, bcm: 0.0, tonnes: Some(0.0) });
+                groups.len() - 1
+            }
+        };
+        let g = &mut groups[at];
+        g.count += 1;
+        g.bcm += m.bcm;
+        g.tonnes = g.tonnes.zip(m.tonnes).map(|(a, b)| a + b);
+    }
+    Ok(MovesUnder { count, moves, groups })
 }

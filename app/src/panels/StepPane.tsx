@@ -1,12 +1,13 @@
 import { Braces, Columns3 } from 'lucide-react';
-import type { ReactNode } from 'react';
-import type { ColumnSteps, ColumnUnit, FormulaTrace, ParamRead } from '@/bridge';
+import { type ReactNode, useEffect, useState } from 'react';
+import { type ColumnSteps, type ColumnUnit, type FormulaTrace, type ParamRead, type ScriptCall, scriptHelp } from '@/bridge';
 import { StatusBadge, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { stepLabel, unitWords, valueText } from './columnSteps';
 import { writesByFolder } from './dataflowView';
 import { type CellSummary, cellOut, codeLines, type Focus, focusAt, readsFor, readsOnce, readWords, shortValue, summaryWords, whenWords } from './notebook';
 import { unitLabel } from './reservesTable';
+import { blockBalance } from './stepMoves';
 
 /**
  * The picked step of the Dataflow view (decision 0084, layout B), left of Before and After: its head (the step, built in
@@ -76,6 +77,7 @@ export function StepPane({
       {at > 0 && <CellIn column={column} at={at} unit={unit} trace={trace} onSetting={onSetting} />}
       {at > 0 && <CellCode column={column} at={at} trace={trace} onEdit={onEdit} />}
       {at > 0 && (cell.kind === 'built_in' || cell.kind === 'allocation') && <CellWorkings column={column} at={at} unit={unit} onSetting={onSetting} />}
+      {at > 0 && (cell.kind === 'allocation' || (cell.moves?.length ?? 0) > 0) && <CellMoves column={column} at={at} />}
       <CellOut column={column} at={at} onWhole={onWhole} />
     </section>
   );
@@ -305,6 +307,117 @@ function CellOut({ column, at, onWhole }: { column: ColumnSteps; at: number; onW
           <Columns3 className="size-3" /> Whole column
         </TextButton>
       </div>
+    </Row>
+  );
+}
+
+/** `move`'s note, as the script editors' hover help gives it: asked once a session. */
+function useMoveNote(): ScriptCall | null {
+  const [note, setNote] = useState<ScriptCall | null>(null);
+  useEffect(() => {
+    let live = true;
+    void scriptHelp()
+      .then((h) => live && setNote(h.column.find((c) => c.name === 'move') ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return note;
+}
+
+/**
+ * A Move step's moves in this block column (decision 0115, 5d): each move off its unit, where it went and into which,
+ * BCM and tonnes, its line and the parameter rows read; then the block before and after the step, a destination a row,
+ * what the moves sent in and what left, and whether it balances. `move`'s note under them.
+ */
+function CellMoves({ column, at }: { column: ColumnSteps; at: number }) {
+  const cell = column.steps[at];
+  const moves = cell.moves ?? [];
+  const note = useMoveNote();
+  const b = blockBalance(column.steps[at - 1].ends ?? {}, cell.ends ?? {}, moves);
+  const m3 = (v: number) => valueText(v, 'm3');
+  const th = 'border-b border-border px-1.5 py-0.5 font-medium text-muted-foreground';
+  return (
+    <Row label="Moves" slot="cell-moves">
+      {moves.length === 0 ? (
+        <div className="text-muted-foreground">No move in this block: nothing here met the step's tests.</div>
+      ) : (
+        <table className="border-separate border-spacing-0 tabular-nums" data-slot="cell-move-list">
+          <thead>
+            <tr>
+              <th className={cn(th, 'text-left')}>off</th>
+              <th className={cn(th, 'text-left')}>to</th>
+              <th className={cn(th, 'text-right')}>m³</th>
+              <th className={cn(th, 'text-right')}>t</th>
+              <th className={cn(th, 'text-right')}>line</th>
+              <th className={cn(th, 'text-left')}>rows read</th>
+            </tr>
+          </thead>
+          <tbody>
+            {moves.map((m, i) => (
+              <tr key={i} data-slot="cell-move" data-to={m.to}>
+                <td className="px-1.5 py-0.5 whitespace-nowrap">{m.from}</td>
+                <td className="px-1.5 py-0.5 whitespace-nowrap">
+                  {m.to}
+                  {m.into && <span className="text-muted-foreground"> ({m.into})</span>}
+                </td>
+                <td className="px-1.5 py-0.5 text-right font-semibold">{m3(m.bcm)}</td>
+                <td className="px-1.5 py-0.5 text-right">{m.tonnes === undefined ? '' : valueText(m.tonnes, 't')}</td>
+                <td className="px-1.5 py-0.5 text-right text-muted-foreground">{m.line ?? ''}</td>
+                <td className="px-1.5 py-0.5 text-muted-foreground">{m.read ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <table className="mt-1 border-separate border-spacing-0 tabular-nums" data-slot="cell-block-balance" data-holds={b.holds ? 'yes' : 'no'}>
+        <thead>
+          <tr>
+            <th className={cn(th, 'text-left')}>the block, m³</th>
+            <th className={cn(th, 'text-right')}>before</th>
+            <th className={cn(th, 'text-right')}>in</th>
+            <th className={cn(th, 'text-right')}>out</th>
+            <th className={cn(th, 'text-right')}>after</th>
+          </tr>
+        </thead>
+        <tbody>
+          {b.rows.map((r) => (
+            <tr key={r.to} data-end={r.to} className={cn(r.moved_in === 0 && Math.abs(r.moved_out) <= 1e-9 && 'text-muted-foreground')}>
+              <td className="px-1.5 py-0.5 whitespace-nowrap">{r.to}</td>
+              <td className="px-1.5 py-0.5 text-right">{m3(r.before)}</td>
+              <td className="px-1.5 py-0.5 text-right">{r.moved_in > 0 ? `+${m3(r.moved_in)}` : ''}</td>
+              <td className="px-1.5 py-0.5 text-right">{Math.abs(r.moved_out) > 1e-9 ? `−${m3(r.moved_out)}` : ''}</td>
+              <td className="px-1.5 py-0.5 text-right font-semibold">{m3(r.after)}</td>
+            </tr>
+          ))}
+          <tr className="font-semibold">
+            <td className="border-t border-border px-1.5 py-0.5">the block</td>
+            <td className="border-t border-border px-1.5 py-0.5 text-right">{m3(b.before)}</td>
+            <td className="border-t border-border px-1.5 py-0.5 text-right" colSpan={2}>
+              {b.moved > 0 ? `${m3(b.moved)} moved` : ''}
+            </td>
+            <td className="border-t border-border px-1.5 py-0.5 text-right">{m3(b.after)}</td>
+            <td className="border-t border-border px-1.5 py-0.5">
+              {b.holds ? (
+                <StatusBadge tone="ok" title="The block's total is the same either side of the step, and each destination moved by what its moves sent">
+                  balances
+                </StatusBadge>
+              ) : (
+                <StatusBadge tone="refused" title={b.why ?? ''}>
+                  off
+                </StatusBadge>
+              )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      {!b.holds && <div className="text-destructive">Off: {b.why}</div>}
+      {note && (
+        <div className="mt-1 text-muted-foreground" data-slot="move-note">
+          <span className="font-mono text-[11px] text-foreground">{note.signature}</span>: {note.what}
+        </div>
+      )}
     </Row>
   );
 }

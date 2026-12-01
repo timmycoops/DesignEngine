@@ -98,7 +98,7 @@ pub use read_by::{ColumnRead, ReadBy, Reader, read_by};
 pub use setup_view::{BlocksView, FieldView, InputView, Named, SetupStep, SetupView, TableRead, setup_view};
 pub use table_setup::{SaveTableSetup, SaveTableSetupParams};
 pub use table_take_in::{TakeHow, TakeIn, TakeInParams};
-pub use moves::{TableBalance, table_balance, table_moves};
+pub use moves::{MoveGroup, MovesUnder, TableBalance, column_under, table_balance, table_balance_under, table_moves, table_moves_under};
 pub use zd_core::starter_steps::{REPLACED_BY_STARTER_STEPS, one_list_on_open, with_starter_steps};
 pub use take_again::{SolidTable, TakeBlocksIn, TakeBlocksInParams, TakeInAgain, TakeInAgainParams, TakeInChanges, TakeItem, solid_table, take_in_changes, taken_from, tables_following_a_layer};
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};

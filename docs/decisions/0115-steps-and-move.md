@@ -186,6 +186,27 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
   At the desk on a fresh demo: the case tab 72/72 (Run is one Run, Run again, no dataflow alone; a row step added puts
   the table out of date, and Run runs the table with it), the Dataflow tab 56/59 (the three that fail on main), the shell
   72/72; the library check's Update from library fails on main's own build and demo too (16 checks, 1), not this change.
+- Workstream 5d (`tables/recipe-moves`), decision 10: the Recipe shows moves and the Balance view reads them.
+  - Each step's cell of a column (the Recipe's step pane, the notebook) carries the moves the step made in that column,
+    in order, and where the column's material stood after it, BCM by destination (`ground`, `loss (roof)`, the
+    underburden apart). The step before's is the block before.
+  - The step pane, on a Move step: its code with each line's value on the unit followed (as before), then the moves in
+    the block (off which block, where to and into which, m³, t, line, the parameter rows read), then the block before and
+    after, a destination a row: before, in (what the moves sent there), out (what left it, the balance of the row), after,
+    and whether the block balances (its total the same either side, to 1e-9, and nothing grown by more than was moved
+    into it). `move`'s note from the script help under them.
+  - The table's moves go to the app on their own (`table_moves`, `table_balance`), never with the table's other details,
+    for the node of the tree shown: counted, the first 200 listed, all of them added up by step and destination. A node
+    matches a column with or without the case first; a seam or bench below a block takes the block's moves.
+  - The Balance view, under its stages: where the node's material ended by destination, the total against the blocks'
+    in situ, the underburden apart, the moves by step and destination, and each move where there are 200 or fewer.
+- Tests: `reserves_run`: the loss column's Move step cell holds its three moves (the table's) and the ends before
+  (120,000 m³ ground) and after (118,000 ground, 1,000 roof loss, 500 floor loss, 500 roof dilution); no other step
+  moves; under Pit three moves, two listed at a limit of two, three groups with their BCM and tonnes; under strip 2 none.
+  The app: the block balance (ground first, in and out, a piece moved on again, off where the total changes or a
+  destination grows past its moves), the ends in order. At the desk on a fresh demo: `loss` in the case tab lists the
+  block's moves, balances and shows `move`'s note; the Balance view lists ground, the losses and the total, and the
+  moves by step.
 
 ## Known limits
 - No script can break the balance (a volume can't be set), so the check guards the built-in steps; the demo's run shows
@@ -193,7 +214,9 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
 - The blocks along the strip are in the order of the last level's words, not yet the table's own positions (0111 ws1).
 - The parameter rows a move lists are those its step had read for that block or the column by the time it moved, not
   only those its own line used.
-- A table's moves go to the app with its other details; at half a million moves on the large mine, 5d sends them apart.
+- The Balance view lists moves one by one only under 200; a pit node shows them added up by step and destination.
+- The step pane lists every move in the block column, not only those off the unit followed: a move names its block
+  solid, which the column's units don't carry.
 - The notebook shows a Move step's trace, not the built-in steps' workings lines.
 - `working_sections` stays one engine call, which still labels discarded coal, thin coal and partings itself.
 - A table's row steps are its row dataflows, kept beside its dataflow and listed in its setup, not inside the dataflow

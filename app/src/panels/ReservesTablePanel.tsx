@@ -792,7 +792,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
           </div>
         )}
         <div className={cn('min-h-0 flex-1 overflow-auto', view === 'grid' && 'hidden')}>
-          {breakdown && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={crumbs.map((c) => c.label).join(' › ')} />}
+          {breakdown && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={crumbs.map((c) => c.label).join(' › ')} table={tableId} path={node} />}
           {breakdown && view === 'fields' && (
             <table className="border-separate border-spacing-0 tabular-nums" data-slot="reserves-breakdown">
               <thead className="sticky top-0 z-10 bg-card">

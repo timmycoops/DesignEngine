@@ -1649,6 +1649,31 @@ pub async fn reserves_solids(object: ObjectId, node: Vec<String>, when: Option<s
     .await?
 }
 
+/// The moves a table's last run made under a node of its tree (decision 0115, 5d): how many, the first `limit`, and all
+/// of them added up by step and destination. Sent apart from the table's other details: the large mine makes half a
+/// million.
+#[tauri::command]
+pub async fn table_moves(object: ObjectId, node: Vec<String>, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::MovesUnder, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_moves_under(app.session.project(), object, &node, limit).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// Where a table's material ended under a node of its tree (decision 0115, 5d): BCM by destination, their total, and
+/// the underburden apart.
+#[tauri::command]
+pub async fn table_balance(object: ObjectId, node: Vec<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::TableBalance, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_balance_under(app.session.project(), object, &node).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 /// A reserves field's value for each block solid of the table's case (decision 0075, point 7): its leaf's, or with
 /// `by_block` its block's, added up by the field's rule. For colouring the blocks in the view.
 #[tauri::command]

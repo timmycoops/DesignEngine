@@ -85,6 +85,8 @@ fn main() {
             commands::reserves_tree,
             commands::reserves_breakdown,
             commands::reserves_solids,
+            commands::table_moves,
+            commands::table_balance,
             commands::reserves_field_values,
             commands::reserves_column,
             commands::reserves_column_trace,
