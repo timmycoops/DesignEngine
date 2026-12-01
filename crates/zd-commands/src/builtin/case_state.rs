@@ -237,7 +237,10 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
             dataflow: listed.dataflow,
             name: name_of(listed.dataflow),
             reserves: false,
-            range: listed.range.clone(),
+            range: match &object.body {
+                Body::Table(t) => zd_core::ranges::to_names(&t.ranges, &listed.range),
+                _ => listed.range.clone(),
+            },
             run: last.map(|(_, r)| r.run),
             ran: last.map(|(_, r)| super::reserves_run::utc_words(r.started_unix_ms)),
             up_to_date: why.is_empty(),

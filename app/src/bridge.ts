@@ -1286,6 +1286,24 @@ export const librarySave = (library: string, table: string, object: string | nul
 export const libraryChanges = (object: string, library: string) => invoke<LibraryChanges>('library_changes', { object, library });
 export const tableCompare = (a: string, b: string) => invoke<TableComparison>('table_compare', { a, b });
 export const tableRecipe = (table: string) => invoke<OwnObject[]>('table_recipe', { table });
+/** One of a table's ranges (decision 0113): a named filter by its words or the nodes picked, what it holds now. */
+export interface RangeView {
+  id: string;
+  name: string;
+  /** Its words, other ranges by name; empty for one of picked nodes. */
+  words: Record<string, string>;
+  /** The node keys picked, `3_B1 @ Pit › 3 › B1`; empty for one of words. */
+  picked: string[];
+  /** What it is in a few words. */
+  said: string;
+  /** The nodes it holds now, by name. */
+  nodes: string[];
+  /** Keys picked that the table no longer has: kept and listed. */
+  missing: string[];
+  /** Where it's used: its Input, a row dataflow's range, a step, another range. */
+  used_by: string[];
+}
+export const tableRanges = (table: string) => invoke<RangeView[]>('table_ranges', { table });
 /** Saves to `path` (a `.zdp` file), or to the file last opened or saved. */
 export const saveProject = (path?: string) => invoke<SaveReply>('save_project', { path: path ?? null });
 export const setLayerVisible = async (layer: string, visible: boolean) =>
@@ -2059,6 +2077,8 @@ export interface BenchConfig {
   fields: string | null;
   /** With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b). */
   library: string | null;
+  /** With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b). */
+  ranges: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

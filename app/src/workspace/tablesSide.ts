@@ -21,7 +21,7 @@ export const SECTIONS: readonly { id: Section; title: string; tip: string }[] = 
 ];
 
 /** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
-export type TableView = 'grid' | 'recipe' | 'parameters';
+export type TableView = 'grid' | 'recipe' | 'parameters' | 'ranges';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';

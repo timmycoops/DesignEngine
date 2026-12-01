@@ -12,6 +12,7 @@ import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
+import { RangesView } from './RangesView';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -180,6 +181,7 @@ export function TablesSidePanel() {
           {section === 'case' && !table && cases.heads.length === 0 && <Empty words="No table yet. A table is made from a block layer with New table (Recipe's +, on a table already there) or the workflow on Design, or from Python." />}
           {section === 'case' && table && view === 'grid' && <ReservesTable key={table.id} tableId={table.id} picker={null} onDeleted={() => openItem('case', null)} />}
           {section === 'case' && table && view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={showParam} />}
+          {section === 'case' && table && view === 'ranges' && <RangesView table={table} />}
           {section === 'dataflows' && isLibraryItem(id) && id && <LibraryItemView key={id} name={id.slice(LIBRARY_PREFIX.length)} />}
           {section === 'schedule' && <Schedule />}
           {seen.has('case') && (

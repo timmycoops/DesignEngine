@@ -30,6 +30,7 @@ fn main() {
             commands::library_changes,
             commands::table_compare,
             commands::table_recipe,
+            commands::table_ranges,
             commands::run_workflow,
             commands::add_waste_allocation,
             commands::parameters_read_by,

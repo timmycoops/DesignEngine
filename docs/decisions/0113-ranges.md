@@ -73,6 +73,23 @@ The Ranges plan's ten decisions, as agreed:
     `copy_compare_and_the_library_carry_ranges` (copied with the same ids; Compare's first line the range that differs;
     a range added from the library finds the range it names by name; a whole recipe brings both).
   - The workflow demo runs with its recorded totals unchanged; it keeps no filters, so nothing converts.
+- Workstream 3b (`tables/ranges-app`):
+  - Shell: `table_ranges`; the case's state says a row dataflow's range by name; `range.save` says what it holds in
+    leaves.
+  - App: Ranges, a fourth view on the table's bar (`RangesView.tsx`): each range with its words or nodes, the leaves it
+    holds, the picked keys gone and where it's used; New range by its words (the filter box, other ranges offered by
+    name) or by nodes ticked on the table's tree, each node with the leaves under it; Edit, Rename and Delete (a
+    refusal shown as it's said); Show (the grid filtered by it at All, the view filtered too) and Isolate (its solids
+    alone on show), through an ask the grid takes once (`panels/ranges.ts`). The grid: a range picker beside the leaves
+    filter, the ranges offered in the box, Save as range for the words typed. The Setup: the Input by a range, a row
+    dataflow's range shown and typed by name. Save to library lists the table's ranges.
+  - Tests: `app/tests/ranges.test.mjs` (names for ids, one range alone, the box's suggestions, the tree keyed as the
+    engine reads a picked node, the grid's ask taken once by its table). Bench `--ranges <project.zdp>` on the workflow
+    demo, release build, with `--pictures`: 12 of 12 (none yet; Check east by words holds 469 leaves; strip 1 ticked
+    holds 236; Show filters Base's grid to 469 of 1,436 leaves with the view; Isolate puts 595 solids alone; the grid's
+    `strip: 3` saved as Check saved on Base; the Setup's Input by Check east; its delete refused, "used by its Input";
+    renamed, the Input still names it; Check picked deleted; six undos and Base has none). `--case` 72 of 72,
+    `--library` 16 of 16, `--shell` 72 of 72 on the same build.
 
 ## Known limits
 
@@ -82,4 +99,7 @@ The Ranges plan's ten decisions, as agreed:
   run into no table refuses it.
 - Out of date from a range follows `range.save` runs in the log; a range changed by Add from library (a new one) or a
   rename changes no number and isn't said.
-- The grid's range picker, Save as range, Show and Isolate a range in the view, and the Ranges view are workstream 3b.
+- The grid's filter, and the view's reserves filter it carries, keep a range by name as typed: renamed, the grid's
+  filter no longer finds it until it's picked again. The setup, row ranges and steps keep ids.
+- The tree to tick nodes in is built from the table's leaves as they are: a node the table no longer has can't be
+  ticked, only listed as missing on a range that has it.
