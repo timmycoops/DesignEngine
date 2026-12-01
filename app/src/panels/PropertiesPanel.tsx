@@ -14,6 +14,8 @@ import {
   type ObjectSummary,
   type SeamModel,
   solidsUnder,
+  type SolidTable,
+  solidTable,
   type StackIssue,
   type Vec3,
   type WriteFigures,
@@ -22,7 +24,8 @@ import { columnHelper, DataTable } from '@/design-system/DataTable';
 import { Badge } from '@/design-system/ui/badge';
 import { Button } from '@/design-system/ui/button';
 import { ScrollArea } from '@/design-system/ui/scroll-area';
-import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelHead, PercentSlider, quiet, type Said, SaidLine, ShownRow, ShownSection, TextInput } from '@/design-system/kit';
+import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelHead, PercentSlider, quiet, type Said, SaidLine, ShownRow, ShownSection, TextButton, TextInput } from '@/design-system/kit';
+import { openItem, setTableView } from '@/workspace/tablesSide';
 import { useWorkspace } from '@/workspace/context';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
 
@@ -719,6 +722,48 @@ function SelectionProperties({ objects }: { objects: ObjectSummary[] }) {
  * Properties (decision 0076): what's picked, under a head saying so, as every panel has. It shows only; a command on
  * what's picked is a tool.
  */
+/**
+ * One of a table's own solids says its table and node (decision 0114, point 8): `In Reserves Base: Pit › 3 › B1 › U`, with
+ * Open in the table, its grid on the Tables side following the pick to the solid's leaf.
+ */
+function InTable({ solid, revision }: { solid: string; revision: number }) {
+  const { openTool } = useWorkspace();
+  const [found, setFound] = useState<SolidTable | null>(null);
+  useEffect(() => {
+    let live = true;
+    void solidTable(solid)
+      .then((t) => live && setFound(t))
+      .catch(() => live && setFound(null));
+    return () => {
+      live = false;
+    };
+  }, [solid, revision]);
+  if (!found) return null;
+  const node = found.node.join(' › ');
+  return (
+    <div className="grid grid-cols-[7.5rem_1fr] items-start gap-2 px-3 py-0.5 text-xs" data-slot="solid-table" data-table={found.table} data-node={node}>
+      <span className="text-muted-foreground">Table</span>
+      <span className="min-w-0 break-words">
+        In {found.name}
+        {node && `: ${node}`}
+        <br />
+        <TextButton
+          tone="primary"
+          title={`${found.name}'s grid on the Tables side, its leaf marked`}
+          onClick={() => {
+            openItem('case', found.table);
+            setTableView('grid');
+            openTool('case');
+          }}
+          data-slot="solid-table-open"
+        >
+          Open in the table
+        </TextButton>
+      </span>
+    </div>
+  );
+}
+
 export function PropertiesPanel() {
   return (
     <div className="flex h-full flex-col">
@@ -805,6 +850,7 @@ function PickedProperties() {
       <ShownSection title="Object">
         <ShownRow label="Layer">{current?.layer ?? '…'}</ShownRow>
         <ShownRow label="Revision">{object.revision}</ShownRow>
+        {object.kind === 'solid' && <InTable solid={object.id} revision={object.revision} />}
         <IdField id={object.id} />
         {current?.bounds && (
           <>

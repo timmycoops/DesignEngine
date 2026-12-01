@@ -62,10 +62,31 @@ The Take in plan's nine decisions, as agreed:
   - The workflow demo: opening says both tables still follow a design layer; Base takes its 1,815 blocks in (18 ms),
     all the same; run again 105 ms.
 
+- Workstream 4b (`tables/take-in-again-app`), the app:
+  - **Take in again…** on the table's bar (`app/src/panels/TakeInAgain.tsx`): the layer and words it took its solids in
+    by, either changeable (a layer picked or words typed, ranges by name, translated to ids by the shell's
+    `take_in_changes` and kept by the command); the five groups, each with its count, a tick for the group and one a
+    block, and the volume the ticked blocks add (the design's less the table's); added, gone and changed in the design
+    ticked, changed in the table or in both not (decision 3); **Take n in**, one undo, then the coal it copied, moved or
+    replaced interrogated with the seam model picked (the table's own by default), its own undo. A table that follows a
+    design layer is told so, with Take its blocks in beside it. The ticks, the command's lists and the solids interrogated
+    are worked out in `app/src/panels/takeAgain.ts` (`app/tests/takeAgain.test.mjs`, 4 tests on the engine test's strip 3).
+  - **Take its blocks in** in the Setup of a table that follows a design layer (under its layers), as well as in the
+    form; the open note (4a) names those tables.
+  - **Interrogate with** a seam model in the Setup's own solids, the case's marked and picked by default; New table had
+    its picker already.
+  - **Properties**: one of a table's own solids shows `In Reserves Base: Pit › 3 › B1 › U` with Open in the table, which
+    opens the table's grid on the Tables side, Follow the pick marking its leaf. Shell calls `take_in_changes` and
+    `solid_table`.
+  - Bench check `--take-in-again <project.zdp>` on the workflow demo (`app/src/bench/takeAgainCheck.ts`): Base follows a
+    design layer, takes its blocks in from the form, then all the same; a design block deleted, one moved 1 m and one of
+    the table's moved 1 m give one gone, one changed in the design and one in the table, the table's not ticked; taken
+    in, only the table's edit differs; Properties names the table and node and opens its grid.
+
 ## Known limits
 
 - Blocks are matched by name: a block renamed in the design is one gone and one added.
 - Changed in the table is read from the solid's current revision: a solid edited and then interrogated reads as
   interrogated, not edited, and is listed as changed in the design only when the design changed too.
-- Take in again, Take its blocks in, Interrogate with any model and the table and node in Properties have no screens
-  yet: they're workstream 4b.
+- Picking other layers in Take in again takes one layer; the engine takes several, from Python.
+- A group of thousands of blocks lists them all in a scrolling box; it folds to its count when longer than twelve.
