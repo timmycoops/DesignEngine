@@ -1,0 +1,100 @@
+# 0115 — Steps and move: material changes where it ends only through the engine's `move`, each move kept on the table with its block, step, line and parameter rows, the column balanced after every step; built-in reserves steps become starter steps once they match today exactly
+
+Date: 2026-12-01 · Status: accepted (Tim, 2026-12-01: "Yes, all eleven" on the Steps plan, Table model workstream 5,
+the 1.5× limit with them)
+
+## Why
+
+0111 (points 7 to 9) made a table's recipe one list of steps, and said material changes only through engine functions,
+so in situ always equals what's left in the ground plus everywhere material went. Today nothing moves material: roof,
+floor and edge loss and dilution split a unit and label the piece, `final` reads the labels, loss quietly takes what's
+there when it asks for more, and moves are recorded only for `final`'s balance and in the notebook. Tim, 30 November:
+"isn't this really just moving volumes again?", and "if we can't change the rust portion then I don't think we need to
+see the code. I was thinking that this would be what the AI helpers could do."
+
+## Decision
+
+The Steps plan's eleven decisions, as agreed:
+
+1. **BCM is what moves, and a piece keeps its own density, qualities and fraction sets**; every total is worked out by
+   its field's rule when added up. That is carrying qualities as tonnes × value, exactly, and today's numbers stay bit
+   for bit.
+2. **A move names where material goes**, one of the engine's fixed list: left in the ground; a loss, of a kind the site
+   names (roof, floor, edge), into the section beside it; dilution into a coal section; thin loss; high ash loss; small
+   volume; discarded. `final` writes each where it ends.
+3. **What move takes**: `bcm=`, `thickness=` (true thickness off the top or bottom), `share=` (of one unit) or
+   `all=True`, of a unit or across a list from the top or bottom; it gives back the piece, so a later line or step can
+   move it again.
+4. **Refuse rather than trim**: more than is there, below zero, no amount, a destination that isn't one, named with the
+   unit and line. The starter steps write `min(wanted, there)` where less may be there.
+5. **Every move kept on the table** (block, where it went and into which block, BCM and tonnes, step, line, parameter
+   rows) **and the column balanced after every step** to 1e-9 of its volume, or the run stops at that step.
+6. **Neighbours in a step**: the unit above and below as they stand; the blocks either side along the strip as measured
+   before any step, read only. A move stays within its column; between columns waits for the scheduler's `dig`.
+7. **What's Starlark and what stays an engine call**: what moves and how much is a step (small volumes, discard, thin
+   loss, roof, floor and edge loss, dilution, the ash cut-off, densities, ROM qualities); Measure (with the
+   underburden), `join_benches`, `working_sections` and the final write stay one engine call each, with a note.
+8. **The starter steps match today before the old ones go**: every block's tonnes and qualities to 1e-9 on the workflow
+   demo and PIT B (counts printed only), the large mine no slower than 1.5× today's run. Until then a table runs either
+   way; then tables open with the starter steps, said, and the built-in steps go.
+9. **One list of steps on the table**: dataflow, add-ons, row dataflows and object scripts in order, each with its range
+   and parameter tables; calculated fields at the end, worked out when read; converted on open and said.
+10. **The Recipe shows moves**: a Move step's code with each line's value on the picked block, `move`'s note, the block
+    before and after with every move in or out and its balance; the Balance view reads the moves.
+11. **Commands and Python**: `reserves.run` runs the list; Python `moves(table, node=None)` and `balance(table)`; the AI
+    script brief gains `move`, the destinations and neighbours.
+
+Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5d the app.
+
+## Built
+
+- Workstream 5a (`tables/steps-engine`), the engine:
+  - `zd_reserves::Destination` (what a piece became, and the section it goes into: `SectionAt`), `Destination::named`,
+    `of` (read from a unit's labels, so pieces the built-in steps labelled read the same), `words`
+    (`loss (roof) into 1 waste A`); `Column::send` sets the labels `final` reads.
+  - `column.move(units, to, kind=, into=, bcm= | thickness= | share= | all=True, end=)` on a Move step's column, which
+    is today's allocation step (`def allocate(column, p)`): pieces split by the column's own split, sent, their ending
+    for later steps set (dilution in ROM coal, a loss in ROM waste), each kept as a `MoveMade` with its script line and
+    the parameters read by then. Refusals as decision 4; 0 moves nothing.
+  - `unit.above` and `unit.below`; `column.next_block` and `column.previous_block`, the blocks either side along the
+    strip (same case and levels but the last, in order of the last level's words, numbers by value), each measured: its
+    blocks' units added up by each field's rule before any step, read only (`.name`, `.block`, any field).
+  - `reserves.run` keeps each move on the table as a `TableMove` (its column, block, where it went, the block it went
+    into, BCM, tonnes by the piece's own density, step, line, and the parameter rows the step had read for that block
+    or the column by then, `Move settings r1 row 1: roof_loss_moved`), and where each column's material ended,
+    `Table.ends`, BCM by destination. A Run again of part of a table replaces those columns' moves and ends and keeps
+    the rest. The project file keeps the moves as a Parquet table beside the table's own, and the ends in its manifest.
+  - After every step each column must still hold what came in (plus the underburden added) to 1e-9 of its volume, or
+    the block stops there, saying how much was made or lost.
+  - `table_moves` and `table_balance` (`TableBalance`: BCM by destination, the total less the underburden, which is the
+    blocks' in situ, and the underburden apart); Python `moves(table, node=None)` and `balance(table)`.
+  - The notes: `move`, `next_block`, `previous_block`, `above` and `below` in the editor's calls, and `move` in the
+    script reference the AI brief carries.
+- Tests:
+  - `zd-script` (on a column of OB 90,000 m³ over C coal 6,000 m³ over IB 30,000 m³, 3,000 m² in plan): roof loss
+    0.2 m (600 m³), floor loss 0.1 m (300 m³) and roof dilution 0.5 m (1,500 m³), each labelled as `final` reads it,
+    with its line, the column still 126,000 m³ and 42 m; a move of 0 nothing; the dilution then in `column.coal()`;
+    eleven refusals word for word; 31 m across OB and C taking OB whole and 1 m of C; the block alongside read as
+    measured.
+  - `zd-commands` (the loss column, 5,000 m² in plan, built-in loss and dilution set to nothing): A's roof loss 0.2 m
+    (1,000 m³, 1,400 t), floor loss 0.1 m (500 m³) and 0.1 m of OB as roof dilution (500 m³, 1,150 t at 2.3) give ROM
+    coal A 9,000 m³ at 211,000 / 13,050 = 16.1686 % ash, to 1e-9; the three moves kept with their blocks, lines and
+    rows read; where the 120,000 m³ ended adds back to it; moves and ends the same after a save and reopen; a move of
+    3 m from 2 m of coal stops the block, said.
+  - Python: a table with no moves, its 130,000 m³ all where it lay.
+  - The workflow demo on this build: both tables run with every column balanced after every step (to 6.4e-16 of its
+    volume at the end, as before); `balance` gives 76,003,157.442 m³ for each, the blocks' in situ, with the losses,
+    dilution and underburden apart; Base runs in 89 ms. PIT B wasn't run: nothing it computes changes until 5b.
+
+## Known limits
+
+- A loss sent by `move` is written in ROM waste by `final`, but not under `Loss\…`, which the built-in `rom_loss` writes
+  itself; 5b moves the Loss and Dilution folders into the final write.
+- A Move step is today's allocation step, which may sit only after `rom` and before `final`; 5b lets it sit after
+  working sections, where loss and dilution go.
+- No script can break the balance (a volume can't be set), so the check guards the built-in steps; the demo's run shows
+  it passing.
+- The blocks along the strip are in the order of the last level's words, not yet the table's own positions (0111 ws1).
+- The parameter rows a move lists are those its step had read for that block or the column by the time it moved, not
+  only those its own line used.
+- A table's moves go to the app with its other details; with every built-in step a Move step (5b), 5d sends them apart.

@@ -16,7 +16,8 @@ use starlark::values::tuple::UnpackTuple;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike};
 use starlark::StarlarkPagablePanic;
 use starlark_derive::starlark_value;
-use zd_reserves::{Amount, Column, End, UnitId};
+use starlark::eval::Evaluator;
+use zd_reserves::{Amount, Column, Destination, End, SectionAt, UnitId};
 
 use crate::handles::{Event, Log, Params, Parts, Placed, Reads, from_starlark, note, to_starlark};
 use crate::{Declared, Kind, ScriptValue, Values};
@@ -40,6 +41,32 @@ pub struct AllocationInput {
     pub column_block: Values,
     pub column_parameters: Values,
     pub ends: HashMap<UnitId, Ends>,
+    /// The blocks either side along the strip (decision 0115), as measured before the run's steps: read only.
+    pub next_block: Option<NeighbourBlock>,
+    pub previous_block: Option<NeighbourBlock>,
+}
+
+/// A block beside the column along the strip (decision 0115, the Steps plan's decision 6): its name, its levels' words,
+/// and its units added up by each field's rule as measured, before any step ran. Columns run side by side, so one can't
+/// read another as it stands mid-step: this is what was measured, read only.
+#[derive(Debug, Clone, Default)]
+pub struct NeighbourBlock {
+    pub name: String,
+    pub block: Values,
+    pub totals: Values,
+}
+
+/// A move a step made (decision 0115): the piece it sent, the unit it came off (itself where it took all of it), its
+/// volume, where it went, the script's line that moved it, and how many parameters the script had read by then (the
+/// first of [`Allocated::read`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveMade {
+    pub piece: UnitId,
+    pub from: UnitId,
+    pub volume: f64,
+    pub to: Destination,
+    pub line: Option<u32>,
+    pub reads: usize,
 }
 
 /// A split an allocation step made: the unit, how (`thickness 0.5, 4.5`, `shares 0.2, 0.3, 0.5`) and its pieces top
@@ -57,6 +84,8 @@ pub struct SplitMade {
 pub struct Allocated {
     pub column: Column,
     pub splits: Vec<SplitMade>,
+    /// Its moves, in the order made (decision 0115).
+    pub moves: Vec<MoveMade>,
     pub placed: Vec<(UnitId, Placed)>,
     pub said: Vec<String>,
     pub read: Vec<(Option<UnitId>, String)>,
@@ -70,6 +99,7 @@ pub(crate) struct State {
     pub parameters: Vec<Values>,
     pub splits: Vec<SplitMade>,
     pub placed: Vec<(UnitId, Placed)>,
+    pub moves: Vec<MoveMade>,
 }
 
 pub(crate) type Shared = Arc<Mutex<State>>;
@@ -84,6 +114,8 @@ pub(crate) struct Run {
     pub name: String,
     pub column_block: Values,
     pub column_parameters: Values,
+    pub next_block: Option<Arc<NeighbourBlock>>,
+    pub previous_block: Option<Arc<NeighbourBlock>>,
 }
 
 impl State {
@@ -185,16 +217,20 @@ impl<'v> StarlarkValue<'v> for ColumnHandle {
             }
             "name" => Some(heap.alloc_str(&self.run.name).to_value()),
             "block" => Some(heap.alloc(Parts { kind: "block", values: Some(self.run.column_block.clone()), log: self.run.log.clone() })),
+            "next_block" | "previous_block" => {
+                let found = if attribute == "next_block" { &self.run.next_block } else { &self.run.previous_block };
+                Some(found.as_ref().map_or_else(Value::new_none, |b| heap.alloc(NeighbourHandle { block: b.clone(), log: self.run.log.clone() })))
+            }
             _ => None,
         }
     }
 
     fn has_attr(&self, attribute: &str, _heap: Heap<'v>) -> bool {
-        matches!(attribute, "units" | "name" | "block")
+        matches!(attribute, "units" | "name" | "block" | "next_block" | "previous_block")
     }
 
     fn dir_attr(&self) -> Vec<String> {
-        ["units", "name", "block"].map(String::from).to_vec()
+        ["units", "name", "block", "next_block", "previous_block"].map(String::from).to_vec()
     }
 }
 
@@ -318,6 +354,130 @@ fn column_methods(builder: &mut starlark::environment::MethodsBuilder) {
         Ok(this.run.list(taken.into_iter().map(Some), heap))
     }
 
+    /// Moves material (decision 0115): a piece of these units sent where `to` says, the one way a step changes where
+    /// material ends. `units` is a unit or a list of them; the amount is one of `bcm=` (m³), `thickness=` (m, true
+    /// thickness off the `end`, "top" by default or "bottom"), `share=` (of one unit, 0 to 1) or `all=True`; across a list
+    /// it's taken from the end given, whole units first and the one it ends in split. `to` is one of ground, loss,
+    /// dilution, thin_loss, high_ash_loss, small_volume or discarded, of a `kind=` in words (`roof`), `into=` a unit of the
+    /// working section it goes into (dilution into a coal section; a loss into the section beside it). Each piece keeps
+    /// its own density and qualities; the pieces and what's left add back to the units exactly. Refused, not trimmed:
+    /// more than the units hold, an amount below zero or missing, two amounts, or a destination that isn't one. An amount
+    /// of 0 moves nothing. Gives back the piece moved (None for 0), or the pieces top down for a list.
+    // It takes its amount and where it goes by name, as a step writes it: Starlark's keywords, not a Rust struct.
+    #[allow(clippy::too_many_arguments)]
+    fn r#move<'v>(
+        this: &ColumnHandle,
+        #[starlark(require = pos)] units: Value<'v>,
+        #[starlark(require = pos)] to: &str,
+        #[starlark(require = named, default = "")] kind: &str,
+        #[starlark(require = named, default = NoneOr::None)] into: NoneOr<Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] bcm: NoneOr<Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] thickness: NoneOr<Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] share: NoneOr<Value<'v>>,
+        #[starlark(require = named, default = false)] all: bool,
+        #[starlark(require = named, default = "top")] end: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let heap = eval.heap();
+        let line = eval.call_stack_top_location().map(|s| s.resolve_span().begin.line as u32 + 1);
+        let reads = this.run.reads.lock().map_or(0, |r| r.len());
+        let one = units.downcast_ref::<AllocUnit>().is_some();
+        let ids: Vec<UnitId> = if one {
+            vec![this.run.id_of(units, "move")?]
+        } else {
+            match <UnpackList<Value<'v>> as starlark::values::UnpackValue>::unpack_value(units) {
+                Ok(Some(list)) => this.run.ids_of(&list.items, "move")?,
+                _ => anyhow::bail!("move takes a unit or a list of units first, not {} ({})", units.get_type(), units.to_repr()),
+            }
+        };
+        let end = match end {
+            "top" => End::Top,
+            "bottom" => End::Bottom,
+            other => anyhow::bail!("move takes end=\"top\" or end=\"bottom\", not {other:?}"),
+        };
+        let given = |v: NoneOr<Value<'v>>, name: &str| -> anyhow::Result<Option<f64>> {
+            match v {
+                NoneOr::None => Ok(None),
+                NoneOr::Other(v) => Ok(Some(number(v, &format!("move's {name}="))?)),
+            }
+        };
+        let (bcm, thickness, share) = (given(bcm, "bcm")?, given(thickness, "thickness")?, given(share, "share")?);
+        let amounts = [bcm.is_some(), thickness.is_some(), share.is_some(), all].iter().filter(|x| **x).count();
+        if amounts != 1 {
+            anyhow::bail!("move takes one amount, bcm=, thickness=, share= or all=True; it was given {amounts}");
+        }
+        let into = match into {
+            NoneOr::None => None,
+            NoneOr::Other(v) => {
+                let id = this.run.id_of(v, "move's into=")?;
+                let s = this.run.lock();
+                let u = &s.column.units()[s.at(id)?];
+                Some(SectionAt::of(u).ok_or_else(|| anyhow::anyhow!("move's into= is {}, in no working section: working sections are formed first", s.words(id)))?)
+            }
+        };
+        let to = Destination::named(to, kind, into).map_err(|e| anyhow::anyhow!("move: {e}"))?;
+        let moved = {
+            let mut s = this.run.lock();
+            let pieces = match (bcm, thickness, share) {
+                (Some(v), _, _) => take(&mut s, &ids, Amount::Volume(v), end)?,
+                (_, Some(t), _) => take(&mut s, &ids, Amount::Thickness(t), end)?,
+                (_, _, Some(f)) => {
+                    let [id] = ids.as_slice() else { anyhow::bail!("move's share= is of one unit, not a list of {}", ids.len()) };
+                    if !(0.0..=1.0).contains(&f) {
+                        anyhow::bail!("move's share= is 0 to 1, not {f}");
+                    }
+                    if f == 0.0 {
+                        Vec::new()
+                    } else if f >= 1.0 {
+                        vec![(*id, *id)]
+                    } else {
+                        let at = s.at(*id)?;
+                        let split = s.column.split(at, Amount::Fraction(f), end).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                        let piece = s.column.units()[split.piece].id;
+                        let side = if end == End::Top { "top" } else { "bottom" };
+                        let pieces = if end == End::Top { vec![Some(piece), Some(*id)] } else { vec![Some(*id), Some(piece)] };
+                        settle(&mut s, *id, format!("share {} off the {side}", figure(f)), &pieces);
+                        vec![(piece, *id)]
+                    }
+                }
+                _ => ids.iter().map(|&id| (id, id)).collect(),
+            };
+            let volume = s.column.fields().volume();
+            let mut moved = Vec::with_capacity(pieces.len());
+            for (piece, from) in pieces {
+                let at = s.at(piece)?;
+                s.column.send(at, &to);
+                let unit = &s.column.units()[at];
+                let ends = match to.became.as_ref().map(|b| b.kind) {
+                    Some(zd_reserves::BecameKind::Dilution) => Some(Ends::Coal),
+                    Some(zd_reserves::BecameKind::SmallVolume) => None,
+                    Some(_) => Some(Ends::Waste),
+                    None => Some(if unit.in_situ.material == "coal" && SectionAt::of(unit).is_some_and(|x| x.coal) { Ends::Coal } else { Ends::Waste }),
+                };
+                let v = unit.value(volume);
+                match ends {
+                    Some(e) => s.ends.insert(piece, e),
+                    None => s.ends.remove(&piece),
+                };
+                let made = MoveMade { piece, from, volume: v, to: to.clone(), line, reads };
+                s.moves.push(made.clone());
+                moved.push(made);
+            }
+            moved
+        };
+        let total: f64 = moved.iter().map(|m| m.volume).sum();
+        note(&this.run.log, Event::Read { what: format!("move to {}", to.words()), value: ScriptValue::Text(format!("{} m³ in {} piece{}", figure(total), moved.len(), if moved.len() == 1 { "" } else { "s" })) });
+        if one {
+            return Ok(moved.first().map_or_else(Value::new_none, |m| heap.alloc(this.run.unit(m.piece))));
+        }
+        let mut placed: Vec<(usize, UnitId)> = {
+            let s = this.run.lock();
+            moved.iter().map(|m| s.at(m.piece).map(|at| (at, m.piece))).collect::<anyhow::Result<_>>()?
+        };
+        placed.sort_unstable();
+        Ok(this.run.list(placed.into_iter().map(|(_, id)| Some(id)), heap))
+    }
+
     /// A number field over units (every unit by default) added up by its own rule: a volume summed, a quality averaged
     /// by its weight. None where no unit has a value.
     fn total<'v>(
@@ -390,6 +550,113 @@ fn take_thickness(run: &Run, ids: &[UnitId], asked: f64, end: End, call: &str) -
     let mut placed: Vec<(usize, UnitId)> = taken.iter().map(|&id| s.at(id).map(|at| (at, id))).collect::<anyhow::Result<_>>()?;
     placed.sort_unstable();
     Ok(placed.into_iter().map(|(_, id)| id).collect())
+}
+
+/// A volume or thickness taken off the top or bottom of these units for a move (decision 0115): whole units first, the
+/// one it ends in split there; each piece with the unit it came off. Refused when it asks for more than they hold or
+/// for less than nothing; nothing for 0.
+fn take(s: &mut State, ids: &[UnitId], amount: Amount, end: End) -> anyhow::Result<Vec<(UnitId, UnitId)>> {
+    let (field, asked, unit_word) = match amount {
+        Amount::Volume(v) => (s.column.fields().volume(), v, "m³"),
+        Amount::Thickness(t) => (s.column.fields().thickness(), t, "m"),
+        Amount::Fraction(_) => unreachable!("a share is taken off one unit"),
+    };
+    if !(asked >= 0.0 && asked.is_finite()) {
+        anyhow::bail!("move can't take {asked} {unit_word}");
+    }
+    let mut order: Vec<(usize, UnitId)> = ids.iter().map(|&id| s.at(id).map(|at| (at, id))).collect::<anyhow::Result<_>>()?;
+    order.sort_unstable();
+    order.dedup();
+    let held: f64 = order.iter().map(|&(at, _)| s.column.units()[at].value(field)).filter(|x| x.is_finite()).sum();
+    if asked > held * (1.0 + 1e-12) + 1e-12 {
+        let what = if order.len() == 1 { s.words(order[0].1) } else { format!("{} units", order.len()) };
+        anyhow::bail!("move asks {} {unit_word} of {what}, which hold{} {} {unit_word}", figure(asked), if order.len() == 1 { "s" } else { "" }, figure(held));
+    }
+    if end == End::Bottom {
+        order.reverse();
+    }
+    let mut left = asked;
+    let mut taken = Vec::new();
+    for (_, id) in order {
+        if left <= 0.0 {
+            break;
+        }
+        let at = s.at(id)?;
+        let has = s.column.units()[at].value(field);
+        let has = if has.is_finite() { has } else { 0.0 };
+        if has <= left * (1.0 + 1e-12) {
+            taken.push((id, id));
+            left -= has;
+            continue;
+        }
+        let split = s.column.split(at, amount_of(amount, left), end).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let piece = s.column.units()[split.piece].id;
+        let pieces = match end {
+            End::Top => vec![Some(piece), Some(id)],
+            End::Bottom => vec![Some(id), Some(piece)],
+        };
+        let side = if end == End::Top { "top" } else { "bottom" };
+        settle(s, id, format!("{} {unit_word} off the {side}", figure(left)), &pieces);
+        taken.push((piece, id));
+        left = 0.0;
+    }
+    Ok(taken)
+}
+
+fn amount_of(like: Amount, x: f64) -> Amount {
+    match like {
+        Amount::Volume(_) => Amount::Volume(x),
+        Amount::Thickness(_) => Amount::Thickness(x),
+        Amount::Fraction(_) => Amount::Fraction(x),
+    }
+}
+
+/// A block beside the column along the strip, read only: `column.next_block.name`, `.block.strip`, and any field as
+/// measured, `.volume`, `.ash`.
+#[derive(ProvidesStaticType, NoSerialize, StarlarkPagablePanic, Allocative)]
+pub(crate) struct NeighbourHandle {
+    #[allocative(skip)]
+    pub block: Arc<NeighbourBlock>,
+    #[allocative(skip)]
+    pub log: Option<Log>,
+}
+starlark_simple_value!(NeighbourHandle);
+
+impl fmt::Debug for NeighbourHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "block({})", self.block.name)
+    }
+}
+
+impl fmt::Display for NeighbourHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "block({})", self.block.name)
+    }
+}
+
+#[starlark_value(type = "neighbour_block")]
+impl<'v> StarlarkValue<'v> for NeighbourHandle {
+    fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
+        match attribute {
+            "name" => Some(heap.alloc_str(&self.block.name).to_value()),
+            "block" => Some(heap.alloc(Parts { kind: "block", values: Some(self.block.block.clone()), log: self.log.clone() })),
+            _ => {
+                let value = self.block.totals.iter().find(|(k, _)| k == attribute).map(|(_, v)| v.clone())?;
+                note(&self.log, Event::Read { what: format!("{}.{attribute}", self.block.name), value: value.clone() });
+                Some(to_starlark(&value, heap))
+            }
+        }
+    }
+
+    fn has_attr(&self, attribute: &str, _heap: Heap<'v>) -> bool {
+        matches!(attribute, "name" | "block") || self.block.totals.iter().any(|(k, _)| k == attribute)
+    }
+
+    fn dir_attr(&self) -> Vec<String> {
+        let mut names = vec!["name".to_string(), "block".to_string()];
+        names.extend(self.block.totals.iter().map(|(k, _)| k.clone()));
+        names
+    }
 }
 
 fn ending(run: &Run, ends: Ends) -> Vec<Option<UnitId>> {
@@ -573,6 +840,16 @@ impl<'v> StarlarkValue<'v> for AllocUnit {
                 let values = self.origin().and_then(|o| self.run.lock().blocks.get(o).cloned());
                 return Some(heap.alloc(Parts { kind: "block", values, log: self.run.log.clone() }));
             }
+            // The unit above or below in the column as it stands now (decision 0115), None at the top or foot.
+            "above" | "below" => {
+                let id = {
+                    let s = self.run.lock();
+                    let at = s.column.position(self.id)?;
+                    let k = if attribute == "above" { at.checked_sub(1) } else { Some(at + 1) };
+                    k.and_then(|k| s.column.units().get(k)).map(|u| u.id)
+                };
+                return Some(id.map_or_else(Value::new_none, |id| heap.alloc(self.run.unit(id))));
+            }
             "p" => {
                 let values = self.origin().and_then(|o| self.run.lock().parameters.get(o).cloned()).unwrap_or_default();
                 return Some(heap.alloc(Params { values, log: self.run.log.clone(), lookups: Some(self.run.declared.lookups.clone()), reads: Some((self.run.reads.clone(), Some(self.id))) }));
@@ -585,13 +862,13 @@ impl<'v> StarlarkValue<'v> for AllocUnit {
     }
 
     fn has_attr(&self, attribute: &str, _heap: Heap<'v>) -> bool {
-        matches!(attribute, "block" | "p") || self.read(attribute).is_some()
+        matches!(attribute, "block" | "p" | "above" | "below") || self.read(attribute).is_some()
     }
 
     fn dir_attr(&self) -> Vec<String> {
         let mut names: Vec<String> = self.run.declared.fields.iter().map(|f| f.name.clone()).collect();
         names.extend(self.run.declared.labels.iter().cloned());
-        names.extend(["block", "p"].map(String::from));
+        names.extend(["block", "p", "above", "below"].map(String::from));
         names
     }
 

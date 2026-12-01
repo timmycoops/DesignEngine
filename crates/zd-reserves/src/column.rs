@@ -224,6 +224,96 @@ impl Unit {
     }
 }
 
+/// A working section a piece is sent into (decision 0115): its number in the column, its seam, and whether it's coal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionAt {
+    pub id: u32,
+    pub seam: String,
+    pub coal: bool,
+}
+
+impl SectionAt {
+    /// The section a unit's working section label names, none where it's in none.
+    pub fn of(unit: &Unit) -> Option<SectionAt> {
+        let s = unit.section.as_ref()?;
+        Some(SectionAt { id: s.id?, seam: s.seam.clone(), coal: s.material == "coal" })
+    }
+
+    /// `3 coal B`, as a unit's ROM label reads.
+    pub fn words(&self) -> String {
+        format!("{} {}{}", self.id, if self.coal { "coal" } else { "waste" }, if self.seam.is_empty() { String::new() } else { format!(" {}", self.seam) })
+    }
+}
+
+/// Where a move sends a piece (decision 0115, the Steps plan's decision 2): left in the ground (where it is, mined with
+/// what it lies in), or what it becomes, one of the engine's fixed list, of a kind the site names in words (`roof`), into a
+/// working section where it goes into one: dilution into a coal section, a loss into the section beside it. `final`
+/// writes each where it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Destination {
+    /// What it becomes; none, left in the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub became: Option<Became>,
+    /// The section it goes into, for dilution and a loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<SectionAt>,
+}
+
+impl Destination {
+    /// The destinations by name, as a step names them: `ground` and what a piece may become.
+    pub const NAMES: [&'static str; 7] = ["ground", "loss", "dilution", "thin_loss", "high_ash_loss", "small_volume", "discarded"];
+
+    pub fn ground() -> Self {
+        Destination { became: None, into: None }
+    }
+
+    /// A destination from its name (one of [`Destination::NAMES`]), its kind in words and the section it goes into,
+    /// refused where the name isn't one, where dilution goes into no coal section, or where something other than dilution
+    /// or a loss names a section.
+    pub fn named(name: &str, kind: &str, into: Option<SectionAt>) -> Result<Self, String> {
+        let kind_of = match name {
+            "ground" => None,
+            "loss" => Some(BecameKind::Loss),
+            "dilution" => Some(BecameKind::Dilution),
+            "thin_loss" => Some(BecameKind::ThinLoss),
+            "high_ash_loss" => Some(BecameKind::HighAshLoss),
+            "small_volume" => Some(BecameKind::SmallVolume),
+            "discarded" => Some(BecameKind::Discarded),
+            other => return Err(format!("{other:?} isn't a destination: it's one of {}", Self::NAMES.join(", "))),
+        };
+        match (kind_of, &into) {
+            (Some(BecameKind::Dilution), Some(s)) if !s.coal => return Err(format!("dilution goes into a coal section, not {}", s.words())),
+            (Some(BecameKind::Dilution), None) => return Err("dilution goes into a coal section: name a unit of it with into=".into()),
+            (Some(BecameKind::Loss) | Some(BecameKind::Dilution), _) => {}
+            (_, Some(_)) => return Err(format!("{name} goes into no section: only dilution and a loss take into=")),
+            _ => {}
+        }
+        if kind_of.is_none() && !kind.is_empty() {
+            return Err(format!("ground takes no kind, not {kind:?}"));
+        }
+        Ok(Destination { became: kind_of.map(|k| Became { kind: k, detail: kind.to_string() }), into })
+    }
+
+    /// Where a unit is now, read from its labels: what it became and, for dilution and a loss, the section its ROM label
+    /// names. Pieces labelled by the built-in steps read the same as moved ones.
+    pub fn of(unit: &Unit) -> Self {
+        let into = match &unit.became {
+            Some(b) if matches!(b.kind, BecameKind::Loss | BecameKind::Dilution) => unit.rom.as_ref().and_then(|r| Some(SectionAt { id: r.id?, seam: r.seam.clone(), coal: r.material == "coal" })),
+            _ => None,
+        };
+        Destination { became: unit.became.clone(), into }
+    }
+
+    /// In words: `ground`, `loss (roof) into 1 waste A`, `thin loss`.
+    pub fn words(&self) -> String {
+        let Some(b) = &self.became else { return "ground".into() };
+        let name = b.kind.word().replace('_', " ");
+        let kind = if b.detail.is_empty() { String::new() } else { format!(" ({})", b.detail) };
+        let into = self.into.as_ref().map_or(String::new(), |s| format!(" into {}", s.words()));
+        format!("{name}{kind}{into}")
+    }
+}
+
 /// The units at a write put back on their benches, added up a bench (decision 0071, point 8).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BenchRow {
@@ -508,6 +598,15 @@ impl Column {
     /// Labels the unit at `at` as what it became. A piece set aside stays in the column and in its balance.
     pub fn label_became(&mut self, at: usize, became: Became) {
         self.units[at].became = Some(became);
+    }
+
+    /// Sends the unit at `at` where `to` says (decision 0115), by the labels `final` reads: what it became, and the ROM
+    /// section it goes into (none where it goes into none, so nothing left from an earlier send takes it into a section).
+    /// Its working section and in situ labels stay: they say where it lay.
+    pub fn send(&mut self, at: usize, to: &Destination) {
+        let u = &mut self.units[at];
+        u.became = to.became.clone();
+        u.rom = to.into.as_ref().map(|s| Labels { material: if s.coal { "coal".into() } else { "waste".into() }, seam: s.seam.clone(), id: Some(s.id) });
     }
 
     /// The runs of neighbouring units `same` holds between, top down, covering the column.

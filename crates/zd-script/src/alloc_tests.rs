@@ -61,6 +61,8 @@ fn input(topsoil: f64) -> AllocationInput {
         column_block: values([("strip", ScriptValue::Text("5".into()))]),
         column_parameters: p,
         ends,
+        next_block: None,
+        previous_block: None,
     }
 }
 
@@ -246,4 +248,114 @@ def allocate(column, p):
     assert_eq!(a.splits.iter().map(|s| s.how.as_str()).collect::<Vec<_>>(), ["thickness 3 off the bottom", "thickness 1 off the top"]);
     let refused = Allocation::compile("def allocate(column, p):\n    column.take_from_top(column.intervals()[0], 60)\n", declared()).unwrap().run(two_horizons()).unwrap_err().message;
     assert_eq!(refused, "take_from_top asks 60 m of units 50 m thick");
+}
+
+// Decision 0115, workstream 5a: `move`, the one way a step changes where material ends, on the same column with its
+// working sections formed: OB waste section 1, C coal section 2, IB waste section 3, each 3,000 m² in plan.
+
+fn with_sections() -> AllocationInput {
+    let mut i = input(0.5);
+    for (at, (material, seam)) in [("waste", "C"), ("coal", "C"), ("waste", "D")].into_iter().enumerate() {
+        i.column.unit_mut(at).section = Some(Labels { material: material.into(), seam: seam.into(), id: Some(at as u32 + 1) });
+    }
+    i
+}
+
+/// Roof loss 0.2 m off C into OB (600 m³), floor loss 0.1 m off its bottom into IB (300 m³), roof dilution 0.5 m off OB's
+/// bottom into C (1,500 m³); a move of 0 moves nothing. Each piece is labelled as `final` reads it, ends where it goes,
+/// and is kept with its line; the column's volume is what it was, 126,000 m³.
+const MOVES: &str = r#"def allocate(column, p):
+    ob, c, ib = column.units
+    roof = column.move(c, "loss", kind="roof", into=ob, thickness=0.2)
+    floor = column.move(c, "loss", kind="floor", into=ib, thickness=0.1, end="bottom")
+    dilution = column.move(ob, "dilution", kind="roof", into=c, thickness=0.5, end="bottom")
+    if column.move(c, "loss", kind="edge", into=ob, bcm=0) != None:
+        fail("0 moves nothing")
+    print(roof.volume, floor.volume, dilution.volume, c.volume, c.above == roof, c.below == floor, roof.above == dilution)
+"#;
+
+#[test]
+fn move_sends_a_piece_where_it_goes_labelled_as_final_reads_it() {
+    let a = Allocation::compile(MOVES, declared()).unwrap().run(with_sections()).unwrap();
+    assert_eq!(a.said, ["600.0 300.0 1500.0 5100.0 True True True"]);
+    let words: Vec<(String, f64, Option<u32>)> = a.moves.iter().map(|m| (m.to.words(), m.volume, m.line)).collect();
+    let want = [("loss (roof) into 1 waste C", 600.0, 3), ("loss (floor) into 3 waste D", 300.0, 4), ("dilution (roof) into 2 coal C", 1_500.0, 5)];
+    assert_eq!(words.len(), want.len(), "{words:?}");
+    for ((w, v, line), (ww, wv, wl)) in words.iter().zip(want) {
+        assert_eq!((w.as_str(), *line), (ww, Some(wl)));
+        assert!((v - wv).abs() <= 1e-9 * wv, "{w}: {v} against {wv}");
+    }
+    // The pieces as final reads them: what each became and the ROM section it's taken into.
+    let c = &a.column;
+    let labelled: Vec<(String, Option<String>)> = c
+        .units()
+        .iter()
+        .map(|u| (u.became.as_ref().map_or("-".into(), |b| format!("{} {}", b.kind.word(), b.detail)), u.rom.as_ref().map(|r| format!("{} {} {}", r.id.unwrap(), r.material, r.seam))))
+        .collect();
+    assert_eq!(
+        labelled,
+        [
+            ("-".to_string(), None),
+            ("dilution roof".into(), Some("2 coal C".into())),
+            ("loss roof".into(), Some("1 waste C".into())),
+            ("-".into(), None),
+            ("loss floor".into(), Some("3 waste D".into())),
+            ("-".into(), None),
+        ]
+    );
+    // Nothing made or lost: 126,000 m³ and 42 m as they came in.
+    let b = c.balance();
+    assert!((b[0] - 126_000.0).abs() <= 1e-9 && (b[1] - 42.0).abs() <= 1e-12, "{b:?}");
+    // Where each ends for the steps after it: the dilution in ROM coal, the losses in ROM waste.
+    let dilution = a.moves[2].piece;
+    let s = Allocation::compile("def allocate(column, p):\n    print([u.volume for u in column.coal()])\n", declared()).unwrap();
+    let mut again = with_sections();
+    again.column = a.column.clone();
+    again.ends = a.column.units().iter().map(|u| (u.id, if u.id == dilution || u.in_situ.material == "coal" && u.became.is_none() { Ends::Coal } else { Ends::Waste })).collect();
+    assert_eq!(s.run(again).unwrap().said, ["[1500.0, 5100.0]"]);
+}
+
+#[test]
+fn move_refuses_rather_than_trims() {
+    let refused = |body: &str| {
+        let script = format!("def allocate(column, p):\n    ob, c, ib = column.units\n    {body}\n");
+        Allocation::compile(&script, declared()).unwrap().run(with_sections()).unwrap_err().message
+    };
+    assert_eq!(refused("column.move(c, \"loss\", kind=\"roof\", into=ob, bcm=10000)"), "move asks 10000 m³ of C coal, which holds 6000 m³");
+    assert_eq!(refused("column.move([ob, c], \"ground\", thickness=33)"), "move asks 33 m of 2 units, which hold 32 m");
+    assert_eq!(refused("column.move(c, \"loss\", kind=\"roof\", into=ob, thickness=-1)"), "move can't take -1 m");
+    assert_eq!(refused("column.move(c, \"discarded\", share=1.2)"), "move's share= is 0 to 1, not 1.2");
+    assert_eq!(refused("column.move(c, \"discarded\")"), "move takes one amount, bcm=, thickness=, share= or all=True; it was given 0");
+    assert_eq!(refused("column.move(c, \"discarded\", bcm=5, all=True)"), "move takes one amount, bcm=, thickness=, share= or all=True; it was given 2");
+    assert!(refused("column.move(c, \"rocks\", all=True)").starts_with("move: \"rocks\" isn't a destination: it's one of ground, loss, dilution"));
+    assert_eq!(refused("column.move(ib, \"dilution\", kind=\"floor\", into=ob, thickness=1)"), "move: dilution goes into a coal section, not 1 waste C");
+    assert_eq!(refused("column.move(ib, \"dilution\", kind=\"floor\", thickness=1)"), "move: dilution goes into a coal section: name a unit of it with into=");
+    assert_eq!(refused("column.move(c, \"thin_loss\", into=ob, all=True)"), "move: thin_loss goes into no section: only dilution and a loss take into=");
+    assert_eq!(refused("column.move(c, \"loss\", end=\"middle\", all=True)"), "move takes end=\"top\" or end=\"bottom\", not \"middle\"");
+    // A unit in no working section can't be gone into.
+    let script = "def allocate(column, p):\n    ob, c, ib = column.units\n    column.move(ob, \"dilution\", kind=\"roof\", into=c, thickness=1)\n";
+    let message = Allocation::compile(script, declared()).unwrap().run(input(0.5)).unwrap_err().message;
+    assert_eq!(message, "move's into= is C coal, in no working section: working sections are formed first");
+}
+
+#[test]
+fn a_move_across_units_takes_whole_units_first_and_splits_the_last() {
+    // 31 m off the top of OB and C: OB's 30 m whole, then 1 m of C.
+    let script = "def allocate(column, p):\n    ob, c, ib = column.units\n    pieces = column.move([c, ob], \"discarded\", kind=\"test\", thickness=31)\n    print([u.volume for u in pieces], len(column.units))\n";
+    let a = Allocation::compile(script, declared()).unwrap().run(with_sections()).unwrap();
+    assert_eq!(a.said, ["[90000.0, 3000.0] 4"]);
+    assert_eq!(a.moves.iter().map(|m| (m.from == m.piece, m.volume)).collect::<Vec<_>>(), [(true, 90_000.0), (false, 3_000.0)]);
+}
+
+#[test]
+fn a_step_reads_the_blocks_either_side_as_measured() {
+    let mut i = with_sections();
+    i.next_block = Some(crate::NeighbourBlock {
+        name: "5/B2".into(),
+        block: values([("strip", ScriptValue::Text("5".into())), ("block", ScriptValue::Text("B2".into()))]),
+        totals: values([("volume", ScriptValue::Number(120_000.0)), ("thickness", ScriptValue::Number(40.0))]),
+    });
+    let script = "def allocate(column, p):\n    n = column.next_block\n    print(n.name, n.block.block, n.volume, n.thickness, column.previous_block == None, column.units[0].above == None)\n";
+    let a = Allocation::compile(script, declared()).unwrap().run(i).unwrap();
+    assert_eq!(a.said, ["5/B2 B2 120000.0 40.0 True True"]);
 }

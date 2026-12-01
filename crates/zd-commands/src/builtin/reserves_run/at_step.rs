@@ -27,6 +27,7 @@ struct ColumnState {
     added_volume: f64,
     block_area: f64,
     moves: Vec<Piece>,
+    step_moves: Vec<zd_core::TableMove>,
     finalised: bool,
     placed: Vec<Placement>,
     input_volume: f64,
@@ -42,6 +43,7 @@ impl ColumnState {
             added_volume: run.added_volume,
             block_area: run.block_area,
             moves: run.moves,
+            step_moves: run.step_moves,
             finalised: run.finalised,
             placed: run.placed,
             input_volume,
@@ -50,11 +52,13 @@ impl ColumnState {
 
     /// The column in work again, on `prepared`, noting the parameter columns its steps look up.
     fn resume(self, prepared: &Prepared) -> ColumnRun<'_> {
+        let key = self.column.key.clone();
         ColumnRun {
             column: self.column,
             horizons: prepared.horizons.clone(),
             attributes: self.attributes,
             tables: &prepared.tables,
+            table_words: &prepared.table_words,
             dataflow: &prepared.dataflow,
             ranges: &prepared.ranges,
             rows: self.rows,
@@ -66,6 +70,8 @@ impl ColumnState {
             reads: None,
             workings: None,
             moves: self.moves,
+            step_moves: self.step_moves,
+            neighbours: prepared.neighbours.get(&key),
             finalised: self.finalised,
             placed: self.placed,
             asked: Some(std::cell::RefCell::new(BTreeSet::new())),
@@ -943,7 +949,8 @@ impl CaseAtStep {
                 Ok(s) => {
                     let imbalance = s.input_volume - (s.column.balance()[prepared.fields.volume()] - s.added_volume);
                     let placed = if s.finalised { s.placed } else { Vec::new() };
-                    ran.push(Ran { moves: s.moves, finalised: s.finalised, placed, key: key.clone(), rows: s.rows, said: s.said, imbalance, input_volume: s.input_volume });
+                    let ends = super::ends_by_destination(&s.column);
+                    ran.push(Ran { moves: s.moves, finalised: s.finalised, placed, key: key.clone(), rows: s.rows, said: s.said, imbalance, input_volume: s.input_volume, step_moves: s.step_moves, ends });
                 }
                 Err(why) => stopped.push(Stopped { why }),
             }

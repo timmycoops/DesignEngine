@@ -275,6 +275,22 @@ impl PySession {
         to_py(py, &serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// The moves a table's last run made (decision 0115), in order: each with its block column, the node it came off,
+    /// where it went and the node it went into, its BCM and tonnes, and the step, script line and parameter rows that did
+    /// it. With `node`, only those off it or into it.
+    #[pyo3(signature = (table, node=None))]
+    fn moves(&self, py: Python<'_>, table: &str, node: Option<&str>) -> PyResult<Py<PyAny>> {
+        let m = zd_commands::builtin::table_moves(self.inner.project(), object_id(table)?, node).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(m).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// Where a table's material ended at its last run (decision 0115): BCM by destination (`ground`, `loss (roof)`,
+    /// `dilution (roof)`, ...) over its columns, their total (what came in), and how many columns and moves.
+    fn balance(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let b = zd_commands::builtin::table_balance(self.inner.project(), object_id(table)?).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(b).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// The table a solid of a table's own layer belongs to, and its node by that table's levels (decision 0114); None for
     /// a design solid.
     fn solid_table(&self, py: Python<'_>, solid: &str) -> PyResult<Py<PyAny>> {

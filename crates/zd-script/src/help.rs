@@ -79,6 +79,9 @@ pub const COLUMN_CALLS: &[Call] = &[
     call("intervals", "for interval in column.intervals():", "the waste intervals between the coal sections, top down, each a list of its units; ends=\"coal\" the coal sections"),
     call("take_from_top", "topsoil = column.take_from_top(interval, p.topsoil_thickness)", "a thickness off the top of these units, across as many as it needs, the last split: the pieces taken, top down"),
     call("take_from_bottom", "zone = column.take_from_bottom(interval, p.zone_thickness)", "a thickness off the bottom of these units, across as many as it needs, the last split: the pieces taken, top down"),
+    call("move", "column.move(u, \"loss\", kind=\"roof\", into=ob, thickness=p.roof_loss)", "material moved, the one way a step changes where it ends: a piece of a unit (or across a list, from end=\"top\" or \"bottom\") of bcm=, thickness=, share= or all=True sent to ground, loss, dilution, thin_loss, high_ash_loss, small_volume or discarded, of a kind=, into= a unit of the working section it goes into; the piece keeps its own qualities; more than is there, below zero, missing or two amounts refused, never trimmed; 0 moves nothing; gives back the piece"),
+    call("next_block", "column.next_block.volume", "the next block along the strip as measured before any step, read only: .name, .block, its fields added up; None at the end"),
+    call("previous_block", "column.previous_block.ash", "the block before along the strip as measured before any step, read only; None at the start"),
     call("name", "column.name", "the column's words: Pit/3/B1"),
     call("block", "column.block.strip", "the column's own attributes, its levels above the seam"),
 ];
@@ -90,6 +93,8 @@ pub const ALLOCATION_UNIT: &[Call] = &[
     call("place_onto", "unit.place_onto(\"Waste\\\\Drill and Blast\\\\Volume\", x, seam=unit.blasting_seam)", "a schedule field's value written on another leaf of the block, not the unit's"),
     call("block", "unit.block.strip", "its block's attributes"),
     call("p", "unit.p.min_burden", "the parameters for the unit, by its block's attributes"),
+    call("above", "unit.above", "the unit above it in the column as it stands now; None at the top"),
+    call("below", "unit.below", "the unit below it in the column as it stands now; None at the foot"),
 ];
 
 /// Starlark's own functions and words a script uses most, offered as they're typed.

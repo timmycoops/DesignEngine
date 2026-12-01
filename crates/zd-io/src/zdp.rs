@@ -311,6 +311,12 @@ struct TableAt {
     /// Its ranges (decision 0113).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ranges: Vec<zd_core::Range>,
+    /// The Parquet entry its moves are kept in (decision 0115), a row a move; none where its run moved nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    moves: String,
+    /// Where its material ended, by destination (decision 0115).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    ends: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
 }
 
 #[derive(Clone)]
@@ -562,6 +568,11 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                 if !entry.is_empty() {
                     grid_jobs.push(Job { name: entry.clone(), key: None, work: Work::Table { table: table.clone() } });
                 }
+                // Its moves (decision 0115), a table of their own beside it.
+                let moves = if table.moves.is_empty() { String::new() } else { format!("tables/{}-r{}-moves.parquet", object.id, object.revision) };
+                if !moves.is_empty() {
+                    grid_jobs.push(Job { name: moves.clone(), key: None, work: Work::Table { table: Arc::new(zd_core::moves_table(&table.moves)) } });
+                }
                 let at = TableAt {
                     entry,
                     columns: table.headers(),
@@ -571,6 +582,8 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     levels: table.levels.clone(),
                     fraction_sets: table.fraction_sets.clone(),
                     ranges: table.ranges.clone(),
+                    moves,
+                    ends: table.ends.clone(),
                 };
                 Placed::Json(serde_json::to_string(&at).map_err(|e| StoreError::Format(e.to_string()))?)
             }
@@ -1006,7 +1019,20 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                         }
                         columns
                         };
-                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges };
+                        let moves = if at.moves.is_empty() {
+                            Vec::new()
+                        } else {
+                            let kept = tables.get(&at.moves).ok_or_else(|| StoreError::Format(format!("{} is not in the manifest", at.moves)))?;
+                            let columns = zd_core::MOVE_COLUMNS
+                                .iter()
+                                .map(|&name| {
+                                    let values = if matches!(name, "bcm" | "tonnes" | "line") { ColumnValues::Number(kept.f64s_opt(name)?) } else { ColumnValues::Text(kept.strs_opt(name)?) };
+                                    Ok(TableColumn::new(name, "", values))
+                                })
+                                .collect::<Result<Vec<_>, StoreError>>()?;
+                            zd_core::moves_of(&ResultsTable { columns, ..ResultsTable::default() })
+                        };
+                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, moves, ends: at.ends };
                         let done = zd_core::convert_table(&mut table);
                         if !done.is_empty() {
                             converted.push(done.words(&names[row]));
