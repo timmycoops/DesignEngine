@@ -32,6 +32,7 @@ import { checkDataflow } from './dataflowCheck';
 import { checkCase } from './caseCheck';
 import { checkFields } from './fieldsCheck';
 import { checkLibrary } from './libraryCheck';
+import { checkRanges } from './rangesCheck';
 import { checkSectionGuide } from './sectionGuideCheck';
 import { checkClicks } from './clicksCheck';
 import { checkStringEdits } from './stringEditsCheck';
@@ -94,7 +95,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -119,6 +120,8 @@ export async function runChecks(
       results.select = await checkSelect(viewport, log, show, selection);
     } else if (config.shell) {
       results.shell = await checkShell(viewport, log, dock, show, section, config.pictures ? { project: config.dataflow } : null);
+    } else if (config.ranges) {
+      results.ranges = await checkRanges(config.ranges, log, show, dock, config.pictures ? viewport : null);
     } else if (config.library) {
       results.library = await checkLibrary(config.library, log, show, dock, config.pictures ? viewport : null);
     } else if (config.fields) {

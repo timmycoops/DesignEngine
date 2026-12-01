@@ -8,6 +8,7 @@ import { useWorkspace } from '@/workspace/context';
 import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
 import { openItem, setTableView, type TableView } from '@/workspace/tablesSide';
 import { freeName } from './newCase';
+import { useTableRanges } from './RangesView';
 
 /**
  * A table opened on the Tables side (decision 0112): its name, how it's shown (its grid, its recipe a step at a time, or
@@ -16,8 +17,8 @@ import { freeName } from './newCase';
  */
 type Form = 'copy' | 'compare' | 'save' | 'add' | null;
 
-const VIEWS: readonly TableView[] = ['grid', 'recipe', 'parameters'];
-const VIEW_WORDS: Record<TableView, string> = { grid: 'Grid', recipe: 'Recipe', parameters: 'Parameters' };
+const VIEWS: readonly TableView[] = ['grid', 'recipe', 'parameters', 'ranges'];
+const VIEW_WORDS: Record<TableView, string> = { grid: 'Grid', recipe: 'Recipe', parameters: 'Parameters', ranges: 'Ranges' };
 
 export function TableBar({ table, view }: { table: { id: string; name: string }; view: TableView }) {
   const [form, setForm] = useState<Form>(null);
@@ -39,7 +40,7 @@ export function TableBar({ table, view }: { table: { id: string; name: string };
         <span className="max-w-64 truncate font-semibold" title={table.name} data-slot="table-name">
           {table.name}
         </span>
-        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table as its grid, its recipe a step at a time, or its own parameters" />
+        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table as its grid, its recipe a step at a time, its own parameters, or its ranges" />
         <span className="ml-auto flex flex-wrap items-center gap-1">
           {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}
           {button('compare', <GitCompare className="size-3" />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals")}
@@ -180,11 +181,14 @@ export async function chooseLibraryFile(): Promise<string | null> {
 function SaveToLibrary({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
   const library = useLibraryFile();
   const own = useOwnObjects(table.id).filter((o) => o.owned);
+  // Its ranges too (0113): one saved alone, its words naming other ranges by name.
+  const ranges = useTableRanges(table.id);
   const [object, setObject] = useState('');
   const picked = own.find((o) => o.id === object);
+  const pickedRange = ranges.find((r) => r.id === object);
   const plain = (n: string) => n.replace(` (${table.name})`, '');
   const [name, setName] = useState(`${table.name} recipe`);
-  useEffect(() => setName(picked ? (picked.library_item ?? plain(picked.name)) : `${table.name} recipe`), [object]);
+  useEffect(() => setName(picked ? (picked.library_item ?? plain(picked.name)) : pickedRange ? pickedRange.name : `${table.name} recipe`), [object]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const write = async () => {
@@ -208,6 +212,11 @@ function SaveToLibrary({ table, onDone }: { table: { id: string; name: string };
         {own.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name} ({o.kind})
+          </option>
+        ))}
+        {ranges.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name} (range)
           </option>
         ))}
       </Select>

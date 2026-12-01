@@ -861,6 +861,18 @@ pub async fn table_compare(a: ObjectId, b: ObjectId, state: State<'_, AppState>)
     .await?
 }
 
+/// A table's ranges (decision 0113): each with its words (ranges by name) or the nodes it picked, what it holds now, the
+/// picked keys gone, and where it's used.
+#[tauri::command]
+pub async fn table_ranges(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::RangeView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_ranges(app.session.project(), table).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 /// A table's recipe objects, each with its library note (decision 1).
 #[tauri::command]
 pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::OwnObject>, String> {
@@ -2340,6 +2352,8 @@ pub struct BenchConfig {
     fields: Option<String>,
     /// With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b).
     library: Option<String>,
+    /// With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b).
+    ranges: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2400,6 +2414,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         case: args.iter().position(|a| a == "--case").and_then(|i| args.get(i + 1)).cloned(),
         fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
         library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
+        ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

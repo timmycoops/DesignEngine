@@ -184,7 +184,7 @@ fn ranges_hold_what_their_words_or_nodes_pick_and_a_rename_follows() {
 
     // Words: strips 1 to 3, three leaves; East but strip 2, two.
     let r = s.run("range.save", json!({ "table": id, "name": "East", "words": { "strip": "1-3" } })).unwrap();
-    assert!(said(&r).contains("saved East on Base: strip: 1-3, 3 nodes now"), "{}", said(&r));
+    assert!(said(&r).contains("saved East on Base: strip: 1-3, 3 leaves now"), "{}", said(&r));
     s.run("range.save", json!({ "table": id, "name": "East coal", "words": { "range": "east", "strip": "!2" } })).unwrap();
     let t = table(&s, id);
     let east = t.ranges.iter().find(|r| r.name == "East").unwrap().id;
@@ -200,7 +200,7 @@ fn ranges_hold_what_their_words_or_nodes_pick_and_a_rename_follows() {
     let place: Vec<String> = zd_core::ranges::path_of(key);
     let strip2 = format!("2 @ {} › 2", place[0]);
     let r = s.run("range.save", json!({ "table": id, "name": "Picked", "nodes": [strip2, format!("9 @ {} › 9", place[0])] })).unwrap();
-    assert!(said(&r).contains("1 node now") && said(&r).contains("1 of the nodes picked aren't in Base now"), "{}", said(&r));
+    assert!(said(&r).contains("1 leaf now") && said(&r).contains("1 of the nodes picked aren't in Base now"), "{}", said(&r));
     let views = table_ranges(s.project(), id).unwrap();
     let picked = views.iter().find(|v| v.name == "Picked").unwrap();
     assert_eq!((picked.nodes.len(), picked.missing.len()), (1, 1));

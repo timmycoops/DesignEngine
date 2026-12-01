@@ -131,12 +131,12 @@ impl Command for SaveRange {
         let held = ranges::range_rows(&next, &range).len();
         let missing = ranges::missing(&next, &range);
         let mut out = Outcome::new(vec![revise(object, next)]).message(format!(
-            "{} {} on {}: {}, {held} node{} now",
+            "{} {} on {}: {}, {held} lea{} now",
             if was.is_some() { "changed" } else { "saved" },
             name,
             object.name,
             range.words_said(&table.ranges),
-            if held == 1 { "" } else { "s" },
+            if held == 1 { "f" } else { "ves" },
         ));
         if !missing.is_empty() {
             out.warned(crate::Code::RangeNodesMissing, [format!("{} of the nodes picked aren't in {} now, kept and listed: {}", missing.len(), object.name, missing.join(", "))]);

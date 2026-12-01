@@ -8,6 +8,8 @@ import { useWorkspace } from '@/workspace/context';
 import type { Attributes } from '../filters';
 import { coalOf } from './newCase';
 import { countWords, foldsNames } from './reservesCase';
+import { namesIn, onlyRange, rangeAlone, withRanges } from './ranges';
+import { useTableRanges } from './RangesView';
 
 /**
  * A case's setup (Table setup plan, decision 5; in the Reserves case tab since the Reserves case plan's workstream 7,
@@ -99,6 +101,8 @@ function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
   const { summary } = useWorkspace();
   const rows = view.setup.row_dataflows ?? [];
   const nameOf = (id: string) => (summary?.objects ?? []).find((o) => o.id === id)?.name ?? 'a dataflow since deleted';
+  // The table's ranges (0113): a row dataflow's rows by a range, shown and typed by name.
+  const ranges = useTableRanges(view.table.id);
   return (
     <SetupPart n={3} title="Dataflows after it, in run order" line="Dataflows run on the table's rows after the reserves run, each on the rows its filter picks; taken out, its columns stay on the table." slot="setup-row-dataflows">
       {rows.length === 0 && <div className="text-muted-foreground">None: Add a dataflow, beside the cases, puts one here.</div>}
@@ -112,8 +116,8 @@ function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
             <span className="text-muted-foreground">on</span>
             <FilterInput
               className="w-44"
-              rows={[]}
-              value={r.range ?? {}}
+              rows={withRanges([], ranges) as Attributes[]}
+              value={namesIn(r.range, ranges)}
               label={`The rows ${nameOf(r.dataflow)} runs on: a filter, none for every row`}
               onChange={(range) =>
                 void save((s) => {
@@ -307,6 +311,8 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
   const filter = Object.entries(b.filter);
   const [newAttribute, setNewAttribute] = useState('');
   const fromTable = !!view.setup.input;
+  // The Input by one of the table's ranges (0113): its words, kept by name, the run reading them.
+  const ranges = useTableRanges(view.table.id);
   if (view.setup.own_layer) return <OwnSolids view={view} save={save} />;
   return (
     <SetupPart n={1} title="Blocks it runs on" line="Which block solids fill the case, and the seam order they're read in. A block added to a picked layer is taken up at the next run." slot="setup-run-on">
@@ -338,6 +344,24 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
           />
           <AddFrom label="+ Add a layer" choices={layers.filter((l) => !b.layers.some(([id]) => id === l.id))} onAdd={(id) => void save((s) => (s.blocks.layers = [...(s.blocks.layers ?? []), id]), 'Layer added')} />
           <div className="text-muted-foreground">Solids on these layers that fit the filter, a block added to a layer taken up at the next run:</div>
+          {ranges.length > 0 && (
+            <div className="flex items-center gap-1" data-slot="setup-input-range">
+              <span className="w-24 shrink-0 text-muted-foreground">By a range</span>
+              <Select
+                className="h-6 w-48"
+                aria-label="The blocks it runs on, by one of its ranges"
+                value={ranges.find((r) => r.name === rangeAlone(b.filter))?.name ?? ''}
+                onChange={(e) => void save((s) => (s.blocks.filter = e.target.value ? onlyRange(e.target.value) : {}), e.target.value ? `Input by ${e.target.value}` : 'Input by the filter')}
+              >
+                <option value="">None: the filter below</option>
+                {ranges.map((r) => (
+                  <option key={r.id} value={r.name}>
+                    {r.name} ({r.said})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
           {filter.map(([attribute, words]) => (
             <div key={attribute} className="flex items-center gap-1" data-filter={attribute}>
               <span className="w-24 shrink-0 truncate" title={attribute}>

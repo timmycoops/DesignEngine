@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from '
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid } from '@/bridge';
 import { type When, whenText } from '@/filters';
-import { Check, Choice, Field, FilterInput, GroupBy, IconButton, ObjectMenu, ok, refused, type Said, SaidLine, saidOfError, TextInput } from '@/design-system/kit';
+import { CellInput, Check, Choice, Field, FilterInput, GroupBy, IconButton, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select, TextInput } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -15,6 +15,8 @@ import { CalculatedEditor } from './CalculatedEditor';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
+import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
+import { useTableRanges } from './RangesView';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 
 /**
@@ -166,6 +168,11 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const [when, setWhen] = useState<When>({});
   const [filterRows, setFilterRows] = useState<Record<string, boolean | number | string>[]>([]);
   const whenKey = whenText(when);
+  /** The table's ranges (0113): picked into the filter, or the filter saved as one. */
+  const ranges = useTableRanges(table?.id ?? null);
+  const [savingRange, setSavingRange] = useState<string | null>(null);
+  /** Isolate asked from the Ranges view, done once the grid has the range's filter. */
+  const [isolateAsked, setIsolateAsked] = useState<string | null>(null);
   /** The leaves filter carried to the view, and only the coal solids on the leaves kept (decision 0090). */
   const [inView, setInView] = useState(false);
   const [coalOnly, setCoalOnly] = useState(false);
@@ -454,6 +461,36 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
     zoomTo(ids);
     setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} alone on show`));
   };
+  // Show or Isolate a range, asked from the Ranges view (0113): the leaves filtered by it at All, then the view filtered
+  // too, or its solids isolated once the grid has the filter.
+  useEffect(() => {
+    const take = () => {
+      if (!table) return;
+      const ask = takeGridAsk(table.id);
+      if (!ask) return;
+      setWhen(ask.when);
+      show([]);
+      if (ask.then === 'show') void filterTheView(true);
+      else setIsolateAsked(whenText(ask.when));
+    };
+    take();
+    return onGridAsk(take);
+  }, [table?.id]);
+  useEffect(() => {
+    if (isolateAsked !== null && isolateAsked === whenKey && tree) {
+      setIsolateAsked(null);
+      void isolateSolids();
+    }
+  }, [isolateAsked, whenKey, tree]);
+  /** The leaves filter saved as a range of the table (0113, decision 4): its words, ranges named by name. */
+  const saveAsRange = async (name: string) => {
+    if (!table) return;
+    const reply = await runRecord('range.save', { table: table.id, name: name.trim(), words: when });
+    if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not saved'));
+    setSaid(ok(reply.record.messages.join(' ')));
+    setSavingRange(null);
+    setWhen(onlyRange(name.trim()));
+  };
   /** The table's solids' layers on and every other layer off; again, the layers as they were. */
   const showTableLayers = async () => {
     if (!table || tableLayers.length === 0) return;
@@ -569,7 +606,39 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1" data-slot="reserves-filter">
           <span className="shrink-0 text-muted-foreground">Leaves</span>
-          <FilterInput rows={filterRows} value={when} onChange={setWhen} label="Filter the leaves" names={fieldNames} className="max-w-md flex-1" />
+          <FilterInput rows={withRanges(filterRows, ranges) as typeof filterRows} value={when} onChange={setWhen} label="Filter the leaves" names={fieldNames} className="max-w-md flex-1" />
+          {ranges.length > 0 && (
+            <Select
+              className="h-6 w-36"
+              aria-label="Filter the leaves by a range"
+              value={ranges.find((r) => r.name === rangeAlone(when))?.name ?? ''}
+              onChange={(e) => setWhen(e.target.value ? onlyRange(e.target.value) : {})}
+              data-slot="reserves-range-pick"
+            >
+              <option value="">Range…</option>
+              {ranges.map((r) => (
+                <option key={r.id} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {Object.keys(when).length > 0 && rangeAlone(when) === null && savingRange === null && (
+            <PanelButton row onClick={() => setSavingRange('')} title="Keep these words as a range of the table, used by name in its Input, row dataflows, steps and grid" data-slot="reserves-save-range">
+              Save as range…
+            </PanelButton>
+          )}
+          {savingRange !== null && (
+            <span className="flex items-center gap-1" data-slot="reserves-save-range-form">
+              <CellInput className="w-32 border-input" value={savingRange} label="The new range's name" placeholder="Range name" onChange={setSavingRange} />
+              <PanelButton row variant="default" disabled={!savingRange.trim()} onClick={() => void saveAsRange(savingRange)} data-slot="reserves-save-range-make">
+                Save
+              </PanelButton>
+              <PanelButton row onClick={() => setSavingRange(null)}>
+                Cancel
+              </PanelButton>
+            </span>
+          )}
           {tree && (
             <span className={cn('shrink-0 tabular-nums', Object.keys(when).length > 0 ? 'text-primary' : 'text-muted-foreground')} data-slot="reserves-filter-kept">
               {Object.keys(when).length > 0 ? `${fmt(tree.leaves)} of ${fmt(filterRows.length)} leaves` : `${fmt(tree.leaves)} leaves`}
