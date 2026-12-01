@@ -601,3 +601,29 @@ fn relink_by_folder_checks_every_file() {
 fn model_in(file: &Path) -> std::sync::Arc<SeamModel> {
     model(&Session::open(file).unwrap())
 }
+
+/// A second table's starter (Tim, 1 December: "a parameter table named Reserves assumptions is there already" making a
+/// new table): where `Reserves` or `Reserves assumptions` is taken, the starter's dataflow and settings both take the
+/// first number free, and the first starter is left as it was.
+#[test]
+fn a_second_starter_takes_names_free_for_its_dataflow_and_settings() {
+    let t = TempDir::new("starter");
+    write_pit(&t.0);
+    let csv = t.0.join("stack.csv");
+    let mut s = Session::with_builtins();
+    suggest(&mut s, &t.0, &csv);
+    build(&mut s, &csv).unwrap();
+    let id = s.project().objects().find(|o| matches!(o.body, Body::SeamModel(_))).unwrap().id;
+    let name = |s: &Session, id| s.project().object(id).unwrap().name.clone();
+    let (table, flow) = s.dataflow_starter(id, "Reserves").unwrap();
+    assert_eq!((name(&s, flow), name(&s, table)), ("Reserves".to_string(), "Reserves assumptions".to_string()));
+    let (table2, flow2) = s.dataflow_starter(id, "Reserves").unwrap();
+    assert_eq!((name(&s, flow2), name(&s, table2)), ("Reserves 2".to_string(), "Reserves 2 assumptions".to_string()));
+    // Only the settings name taken (the dataflow renamed since): both still move on together.
+    let dataflow = s.project().object(flow).unwrap().clone();
+    let Body::Dataflow(d) = &dataflow.body else { panic!("a dataflow") };
+    s.run("dataflow.save", json!({ "dataflow": flow, "name": "Import to ROM", "content": **d })).unwrap();
+    let (table3, flow3) = s.dataflow_starter(id, "Reserves").unwrap();
+    assert_eq!((name(&s, flow3), name(&s, table3)), ("Reserves 3".to_string(), "Reserves 3 assumptions".to_string()));
+    assert_eq!(name(&s, table), "Reserves assumptions", "the first left as it was");
+}
