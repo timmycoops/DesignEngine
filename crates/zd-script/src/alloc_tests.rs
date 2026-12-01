@@ -63,6 +63,7 @@ fn input(topsoil: f64) -> AllocationInput {
         ends,
         next_block: None,
         previous_block: None,
+        block_area: 3_000.0,
     }
 }
 

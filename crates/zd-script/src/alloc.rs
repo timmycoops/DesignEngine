@@ -17,7 +17,7 @@ use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike};
 use starlark::StarlarkPagablePanic;
 use starlark_derive::starlark_value;
 use starlark::eval::Evaluator;
-use zd_reserves::{Amount, Column, Destination, End, SectionAt, UnitId};
+use zd_reserves::{Amount, Column, Destination, End, FieldKind, Labels, SectionAt, UnitId};
 
 use crate::handles::{Event, Log, Params, Parts, Placed, Reads, from_starlark, note, to_starlark};
 use crate::{Declared, Kind, ScriptValue, Values};
@@ -44,6 +44,8 @@ pub struct AllocationInput {
     /// The blocks either side along the strip (decision 0115), as measured before the run's steps: read only.
     pub next_block: Option<NeighbourBlock>,
     pub previous_block: Option<NeighbourBlock>,
+    /// The largest plan area of the column's blocks: a section's area where the dataflow has no area field.
+    pub block_area: f64,
 }
 
 /// A block beside the column along the strip (decision 0115, the Steps plan's decision 6): its name, its levels' words,
@@ -116,6 +118,7 @@ pub(crate) struct Run {
     pub column_parameters: Values,
     pub next_block: Option<Arc<NeighbourBlock>>,
     pub previous_block: Option<Arc<NeighbourBlock>>,
+    pub block_area: f64,
 }
 
 impl State {
@@ -149,6 +152,12 @@ impl State {
             "material" => Some(ScriptValue::Text(u.in_situ.material.clone())),
             "bench" => Some(text(u.bench.as_ref().map(|b| b.label.clone()))),
             "became" => Some(text(u.became.as_ref().map(|b| b.kind.word().to_string()))),
+            // What kind it became (`roof`, `parting`), its working section's and ROM section's numbers, and the block it
+            // came from (decision 0115).
+            "became_kind" => Some(text(u.became.as_ref().map(|b| b.detail.clone()))),
+            "section_id" => Some(u.section.as_ref().and_then(|s| s.id).map_or(ScriptValue::None, |id| ScriptValue::Number(f64::from(id)))),
+            "rom_id" => Some(u.rom.as_ref().and_then(|s| s.id).map_or(ScriptValue::None, |id| ScriptValue::Number(f64::from(id)))),
+            "block_name" => Some(ScriptValue::Text(self.column.origins()[u.origin as usize].name.clone())),
             _ => declared.is_label(name).then_some(ScriptValue::None),
         }
     }
@@ -217,6 +226,10 @@ impl<'v> StarlarkValue<'v> for ColumnHandle {
             }
             "name" => Some(heap.alloc_str(&self.run.name).to_value()),
             "block" => Some(heap.alloc(Parts { kind: "block", values: Some(self.run.column_block.clone()), log: self.run.log.clone() })),
+            "field_names" => {
+                let names: Vec<Value<'v>> = self.run.lock().column.fields().list().iter().map(|f| heap.alloc_str(&f.name).to_value()).collect();
+                Some(heap.alloc(AllocList(names)))
+            }
             "next_block" | "previous_block" => {
                 let found = if attribute == "next_block" { &self.run.next_block } else { &self.run.previous_block };
                 Some(found.as_ref().map_or_else(Value::new_none, |b| heap.alloc(NeighbourHandle { block: b.clone(), log: self.run.log.clone() })))
@@ -226,11 +239,11 @@ impl<'v> StarlarkValue<'v> for ColumnHandle {
     }
 
     fn has_attr(&self, attribute: &str, _heap: Heap<'v>) -> bool {
-        matches!(attribute, "units" | "name" | "block" | "next_block" | "previous_block")
+        matches!(attribute, "units" | "name" | "block" | "next_block" | "previous_block" | "field_names")
     }
 
     fn dir_attr(&self) -> Vec<String> {
-        ["units", "name", "block", "next_block", "previous_block"].map(String::from).to_vec()
+        ["units", "name", "block", "next_block", "previous_block", "field_names"].map(String::from).to_vec()
     }
 }
 
@@ -408,12 +421,7 @@ fn column_methods(builder: &mut starlark::environment::MethodsBuilder) {
         }
         let into = match into {
             NoneOr::None => None,
-            NoneOr::Other(v) => {
-                let id = this.run.id_of(v, "move's into=")?;
-                let s = this.run.lock();
-                let u = &s.column.units()[s.at(id)?];
-                Some(SectionAt::of(u).ok_or_else(|| anyhow::anyhow!("move's into= is {}, in no working section: working sections are formed first", s.words(id)))?)
-            }
+            NoneOr::Other(v) => Some(section_at(&this.run, v, "move's into=")?),
         };
         let to = Destination::named(to, kind, into).map_err(|e| anyhow::anyhow!("move: {e}"))?;
         let moved = {
@@ -476,6 +484,66 @@ fn column_methods(builder: &mut starlark::environment::MethodsBuilder) {
         };
         placed.sort_unstable();
         Ok(this.run.list(placed.into_iter().map(|(_, id)| Some(id)), heap))
+    }
+
+    /// The working sections and the waste between them, top down, as `working_sections` formed them (decision 0115):
+    /// each `.id`, `.coal`, `.name` (its seams, `A-B`), `.units` (top down, those set aside left out) and `.area` (the
+    /// largest of its units' plan areas, else the column's largest block's). What they are when asked: a move after
+    /// doesn't change the list.
+    fn sections<'v>(this: &ColumnHandle, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        let found = sections_now(&this.run);
+        let items: Vec<Value<'v>> = found.into_iter().map(|s| heap.alloc(SectionHandle { section: s, run: this.run.clone() })).collect();
+        Ok(heap.alloc(AllocList(items)))
+    }
+
+    /// The units a ROM coal section holds now (decision 0115): those sent to it, and its own not sent elsewhere or set
+    /// aside, top down. `section` is one of `column.sections()` or its number.
+    fn rom_units<'v>(this: &ColumnHandle, #[starlark(require = pos)] section: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        let id = section_id(section)?;
+        let ids: Vec<Option<UnitId>> = {
+            let s = this.run.lock();
+            s.column
+                .units()
+                .iter()
+                .filter(|u| match &u.rom {
+                    Some(r) => r.id == Some(id),
+                    None => !u.is_set_aside() && u.section.as_ref().is_some_and(|x| x.id == Some(id) && x.material == "coal"),
+                })
+                .map(|u| Some(u.id))
+                .collect()
+        };
+        Ok(this.run.list(ids, heap))
+    }
+
+    /// Puts units into another working section (decision 0115): `into=` a section of `column.sections()` or a unit of
+    /// it (a thin section's units into the nearest waste, Spry's way), or `waste=True`, their section kept but counted
+    /// as waste (a rejected section's partings). Where they are in the column, and what they became, stay.
+    fn regroup<'v>(
+        this: &ColumnHandle,
+        #[starlark(require = pos)] units: UnpackList<Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] into: NoneOr<Value<'v>>,
+        #[starlark(require = named, default = false)] waste: bool,
+    ) -> anyhow::Result<NoneType> {
+        let ids = this.run.ids_of(&units.items, "regroup")?;
+        let to = match (into, waste) {
+            (NoneOr::Other(v), false) => Some(section_at(&this.run, v, "regroup's into=")?),
+            (NoneOr::None, true) => None,
+            _ => anyhow::bail!("regroup takes into= a section, or waste=True, one of them"),
+        };
+        let mut s = this.run.lock();
+        for id in ids {
+            let at = s.at(id)?;
+            let unit = s.column.unit_mut(at);
+            match &to {
+                Some(t) => unit.section = Some(Labels { material: if t.coal { "coal".into() } else { "waste".into() }, seam: t.seam.clone(), id: Some(t.id) }),
+                None => {
+                    if let Some(section) = unit.section.as_mut() {
+                        section.material = "waste".into();
+                    }
+                }
+            }
+        }
+        Ok(NoneType)
     }
 
     /// A number field over units (every unit by default) added up by its own rule: a volume summed, a quality averaged
@@ -656,6 +724,112 @@ impl<'v> StarlarkValue<'v> for NeighbourHandle {
         let mut names = vec!["name".to_string(), "block".to_string()];
         names.extend(self.block.totals.iter().map(|(k, _)| k.clone()));
         names
+    }
+}
+
+/// A working section as `column.sections()` gives it: its number, coal or waste, its name, its units and its area.
+#[derive(Debug, Clone)]
+pub(crate) struct SectionNow {
+    pub id: u32,
+    pub coal: bool,
+    pub name: String,
+    pub units: Vec<UnitId>,
+    pub area: f64,
+}
+
+/// The column's working sections and the waste between them, top down, from their labels: consecutive units of one
+/// section number, those set aside left out; each section's area the largest of its units' plan areas, else the
+/// column's largest block's.
+fn sections_now(run: &Run) -> Vec<SectionNow> {
+    let s = run.lock();
+    let area = s.column.fields().list().iter().position(|f| f.kind == FieldKind::Area);
+    let mut out: Vec<SectionNow> = Vec::new();
+    for u in s.column.units() {
+        if u.is_set_aside() {
+            continue;
+        }
+        let Some(label) = &u.section else { continue };
+        let id = label.id.unwrap_or(0);
+        match out.last_mut() {
+            Some(last) if last.id == id => last.units.push(u.id),
+            _ => out.push(SectionNow { id, coal: label.material == "coal", name: label.seam.clone(), units: vec![u.id], area: 0.0 }),
+        }
+    }
+    for section in &mut out {
+        section.area = match area {
+            Some(a) => section.units.iter().filter_map(|&id| s.column.position(id)).map(|at| s.column.units()[at].value(a)).fold(0.0, f64::max),
+            None => run.block_area,
+        };
+    }
+    out
+}
+
+/// The section a script names: one of `column.sections()` as it was given, or the section a unit is in now.
+fn section_at(run: &Run, v: Value<'_>, what: &str) -> anyhow::Result<SectionAt> {
+    if let Some(h) = v.downcast_ref::<SectionHandle>() {
+        return Ok(SectionAt { id: h.section.id, seam: h.section.name.clone(), coal: h.section.coal });
+    }
+    let id = run.id_of(v, what)?;
+    let s = run.lock();
+    let u = &s.column.units()[s.at(id)?];
+    SectionAt::of(u).ok_or_else(|| anyhow::anyhow!("{what} is {}, in no working section: working sections are formed first", s.words(id)))
+}
+
+fn section_id(v: Value<'_>) -> anyhow::Result<u32> {
+    if let Some(h) = v.downcast_ref::<SectionHandle>() {
+        return Ok(h.section.id);
+    }
+    match v.unpack_i32() {
+        Some(n) if n >= 0 => Ok(n as u32),
+        _ => anyhow::bail!("rom_units takes a section of column.sections() or its number, not {}", v.to_repr()),
+    }
+}
+
+/// One of `column.sections()`: `.id`, `.coal`, `.name`, `.units`, `.area`.
+#[derive(ProvidesStaticType, NoSerialize, StarlarkPagablePanic, Allocative)]
+pub(crate) struct SectionHandle {
+    #[allocative(skip)]
+    pub section: SectionNow,
+    #[allocative(skip)]
+    pub run: Run,
+}
+starlark_simple_value!(SectionHandle);
+
+impl fmt::Debug for SectionHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "section({})", self.section.id)
+    }
+}
+
+impl fmt::Display for SectionHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "section({} {} {})", self.section.id, if self.section.coal { "coal" } else { "waste" }, self.section.name)
+    }
+}
+
+#[starlark_value(type = "section")]
+impl<'v> StarlarkValue<'v> for SectionHandle {
+    fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
+        match attribute {
+            "id" => Some(heap.alloc(self.section.id)),
+            "coal" => Some(Value::new_bool(self.section.coal)),
+            "name" => Some(heap.alloc_str(&self.section.name).to_value()),
+            "area" => Some(heap.alloc(self.section.area)),
+            "units" => Some(self.run.list(self.section.units.iter().map(|&id| Some(id)), heap)),
+            _ => None,
+        }
+    }
+
+    fn has_attr(&self, attribute: &str, _heap: Heap<'v>) -> bool {
+        matches!(attribute, "id" | "coal" | "name" | "area" | "units")
+    }
+
+    fn dir_attr(&self) -> Vec<String> {
+        ["id", "coal", "name", "area", "units"].map(String::from).to_vec()
+    }
+
+    fn equals(&self, other: Value<'v>) -> starlark::Result<bool> {
+        Ok(other.downcast_ref::<SectionHandle>().is_some_and(|o| o.section.id == self.section.id))
     }
 }
 
@@ -868,7 +1042,7 @@ impl<'v> StarlarkValue<'v> for AllocUnit {
     fn dir_attr(&self) -> Vec<String> {
         let mut names: Vec<String> = self.run.declared.fields.iter().map(|f| f.name.clone()).collect();
         names.extend(self.run.declared.labels.iter().cloned());
-        names.extend(["block", "p", "above", "below"].map(String::from));
+        names.extend(["block", "p", "above", "below", "became_kind", "section_id", "rom_id", "block_name"].map(String::from));
         names
     }
 

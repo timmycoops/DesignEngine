@@ -175,6 +175,15 @@ impl PySession {
         to_py(py, &json!({ "parameters": table, "dataflow": flow }))
     }
 
+    /// A dataflow's content with its built-in `small_volumes`, `rom_loss`, `rom_dilution` and `rom_ash_cutoff` steps replaced
+    /// by the starter Move steps (decision 0115), each where it was, its settings its constants; save it with
+    /// `run("dataflow.save", ...)`. Nothing in the project changes.
+    fn starter_steps(&self, py: Python<'_>, content: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let mut d: zd_core::Dataflow = serde_json::from_value(from_py(content)?).map_err(|e| CommandError::new_err(format!("that isn't a dataflow: {e}")))?;
+        zd_commands::builtin::with_starter_steps(&mut d);
+        to_py(py, &serde_json::to_value(d).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// What fills a reserves table (Table setup plan, decision 1): the setup it holds, or for a table made before setups,
     /// the one the run that made it gives. Save a changed one with `run("table.setup", table=..., setup=...)`.
     fn table_setup(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
