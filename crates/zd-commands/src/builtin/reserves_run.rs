@@ -3885,8 +3885,18 @@ pub fn dataflow_starter(model: &zd_core::SeamModel) -> (ParameterTable, Dataflow
 impl crate::Session {
     /// Saves a starter parameter table and a dataflow reading it (decision 0073, point 9), from a seam model: two runs,
     /// `parameters.save` then `dataflow.save`, each logged and undone like any. Gives back the table's and the dataflow's
-    /// ids.
+    /// ids. The dataflow is named `name` and its settings `<name> assumptions`; where either name is taken (another
+    /// table's starter), both take the first number free, `Reserves 2` and `Reserves 2 assumptions`.
     pub fn dataflow_starter(&mut self, model: ObjectId, name: &str) -> Result<(ObjectId, ObjectId), CommandError> {
+        let taken = |n: &str| self.project().objects().any(|o| o.name.eq_ignore_ascii_case(n));
+        let base = name.trim();
+        let mut name = base.to_string();
+        let mut k = 2;
+        while taken(&name) || taken(&format!("{name} assumptions")) {
+            name = format!("{base} {k}");
+            k += 1;
+        }
+        let name = name.as_str();
         let object = self.project().object(model).cloned().ok_or(CommandError::MissingObject(model))?;
         let Body::SeamModel(m) = &object.body else {
             return Err(CommandError::WrongKind { id: model, expected: ObjectKind::SeamModel, found: object.kind() });
