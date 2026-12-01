@@ -133,12 +133,28 @@ impl Command for TakeIn {
                 TakeHow::Move => Change::Revise { id: o.id, base: o.revision, name: None, layer: Some(own.clone()), attributes: None, body: None },
             });
         }
+        // The words it took its solids in by, kept as its range Taken in (0113), and where they came from (0114), for Take
+        // in again to set beside its own solids.
+        let words: BTreeMap<String, String> = p.filter.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let ranges = if words.is_empty() { Vec::new() } else { vec![zd_core::Range { id: ObjectId::new(), name: "Taken in".into(), words, nodes: Vec::new() }] };
+        let mut from_layers: Vec<LayerId> = Vec::new();
+        for l in picked.iter().map(|o| o.layer) {
+            if !from_layers.contains(&l) {
+                from_layers.push(l);
+            }
+        }
+        let taken_from = zd_core::TakenFrom {
+            layers: from_layers,
+            filter: ranges.first().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
+            moved: p.how == TakeHow::Move,
+        };
         let setup = TableSetup {
             dataflow: p.dataflow,
             add_ons: None,
             tables: None,
             blocks: BlockPick { layers: vec![layer], ..BlockPick::default() },
             own_layer: Some(layer),
+            taken_from: Some(taken_from),
             model: p.model,
             stack: p.stack.clone(),
             parameters: None,
@@ -146,9 +162,6 @@ impl Command for TakeIn {
             input: None,
             row_dataflows: Vec::new(),
         };
-        // The words it took its solids in by, kept as its range Taken in (0113), for Take in again to read (workstream 4).
-        let words: BTreeMap<String, String> = p.filter.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
-        let ranges = if words.is_empty() { Vec::new() } else { vec![zd_core::Range { id: ObjectId::new(), name: "Taken in".into(), words, nodes: Vec::new() }] };
         let table = Table { setup: Some(setup), ranges, ..Table::default() };
         let mut attributes: Attributes = [("levels".to_string(), AttrValue::Text(super::reserves_run::levels_words(dataflow)))].into_iter().collect();
         if let Some(case) = case {

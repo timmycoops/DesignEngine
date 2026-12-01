@@ -270,6 +270,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             add_ons: Some(vec![zd_core::ObjectId::new()]),
             tables: None,
             own_layer: Some(zd_core::LayerId::new()),
+            taken_from: None,
             blocks: zd_core::BlockPick { filter: [("seam".to_string(), "U, M".to_string())].into(), ..Default::default() },
             model: None,
             stack: vec!["OB".into(), "U".into()],

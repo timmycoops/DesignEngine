@@ -303,6 +303,18 @@ impl Session {
         session.rename_older_fields();
         session.own_older_recipes();
         session.make_older_ranges();
+        // Tables made before 0110 still follow a design layer (0114, decision 6): said, for Take its blocks in.
+        let following = crate::builtin::tables_following_a_layer(&session.project);
+        if !following.is_empty() {
+            session.open_notes.push(format!(
+                "{} table{} still follow{} a design layer, so a redesign changes {}: {}. Take its blocks in, in each one's Setup, puts it onto a layer of its own",
+                following.len(),
+                if following.len() == 1 { "" } else { "s" },
+                if following.len() == 1 { "s" } else { "" },
+                if following.len() == 1 { "it" } else { "them" },
+                following.join(", ")
+            ));
+        }
         Ok(session)
     }
 

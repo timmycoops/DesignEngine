@@ -41,6 +41,9 @@ impl Command for SaveTableSetup {
         let mut named = p.setup.clone();
         let ids = |w: &std::collections::BTreeMap<String, String>| zd_core::ranges::to_ids(&table.ranges, w).map_err(|e| CommandError::Invalid(format!("the setup's filter: {e}")));
         named.blocks.filter = ids(&named.blocks.filter)?;
+        if named.taken_from.is_none() {
+            named.taken_from = table.setup.as_ref().and_then(|old| old.taken_from.clone());
+        }
         for row in &mut named.row_dataflows {
             row.range = ids(&row.range)?;
         }
