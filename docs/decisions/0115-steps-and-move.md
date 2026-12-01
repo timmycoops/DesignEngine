@@ -164,6 +164,29 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
     steps are starter steps and both their add-ons are folded in; Base run again, 713,692 values the same as saved, 50m
     1,500,369, none different, with 2,102 and 4,171 moves.
 
+- Workstream 5c-2 (`tables/row-steps`), with Tim's choice of 1 December ("Yes, keep them"): a table's row dataflows stay
+  its own objects, listed in its setup with their ranges, not folded into the dataflow object (which would need a second
+  field list and per-group parameter tables inside it), and run as its row steps in its one Run:
+  - `reserves.run` takes the row dataflows (`row_dataflows` in its params, from the setup by `rerun_params`, always
+    written in its record) and, after `final` and the table scripts, runs each on the table it made, on the rows in its
+    range, in order (`run_row_steps`): one run, one record, one undo. Each dataflow, its tables, scripts and lookups are
+    read for the record; one that can't run refuses the run. Its lines are said with the run's.
+  - One out of date: the table's. Its setup compared as run takes in its row steps (the same dataflows and tables, ranges
+    holding the same rows), the ranges they name are read as the run's, and each row dataflow is as up to date as the
+    table (`it runs with Reserves Base, which is out of date`). A table run before row steps joined its Run says its row
+    steps run with it now, once.
+  - `table.run_dataflow` is gone; Python `run_case` runs the table once (any of its dataflows named runs the whole
+    table), `out_of_date=True` only where it is. A row dataflow at its step (Haulage at its step) reads as before.
+  - The app: Run is one run (Run, it's out of date; Run again), its menu listing the dataflow and its row steps in order,
+    with no run of one alone; the row view's Save and run runs the table; Setup's part 3 is "Row steps after final".
+- Tests: `case_dataflows` and `ranges` rewritten for one Run: Haulage on its range from its own settings, said in the
+  run's lines; a run again runs it and gives the same values, read for the record, and nothing runs it alone; one out
+  of date through a case's life (listed, run, its distances changed, a block changed, its range changed, a run undone, a
+  block added), exact words; a range a row step names changed puts the table out of date. Python: one run, one record.
+  At the desk on a fresh demo: the case tab 72/72 (Run is one Run, Run again, no dataflow alone; a row step added puts
+  the table out of date, and Run runs the table with it), the Dataflow tab 56/59 (the three that fail on main), the shell
+  72/72; the library check's Update from library fails on main's own build and demo too (16 checks, 1), not this change.
+
 ## Known limits
 - No script can break the balance (a volume can't be set), so the check guards the built-in steps; the demo's run shows
   it passing.
@@ -173,5 +196,6 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
 - A table's moves go to the app with its other details; at half a million moves on the large mine, 5d sends them apart.
 - The notebook shows a Move step's trace, not the built-in steps' workings lines.
 - `working_sections` stays one engine call, which still labels discarded coal, thin coal and partings itself.
-- Row dataflows still run apart, each with its own out of date, until 5c-2 makes them row steps in the same list.
+- A table's row steps are its row dataflows, kept beside its dataflow and listed in its setup, not inside the dataflow
+  object (Tim's choice, 5c-2); the Recipe lists them after `final`.
 - `starter_steps_match.py` needs the built-in steps, so it runs only on a build before 5c-1.

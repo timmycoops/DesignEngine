@@ -353,7 +353,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await picture?.('case-flow');
 
   // Open another dataflow (decisions 4 and 6): a row dataflow added to the case, Haulage on strips 1 to 3, out of date
-  // until it runs; Run what's out of date runs it alone; opened, its rows before and after its steps, a distance typed.
+  // until the table runs; Run runs the table with it after final (0115, 5c-2); opened, its rows before and after its
+  // steps, a distance typed.
   const made = (r: Awaited<ReturnType<typeof runCommand>>) => r.record.outputs.find((o) => o.change === 'created')?.id ?? '';
   try {
     const distances = made(await runCommand('parameters.save', { name: 'Check haul distances', csv: 'when strip,distance (km)\n1-2,2\n,3\n' }));
@@ -386,7 +387,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   };
   const row = await opened2();
   expect('Open another dataflow lists the case in run order', !!row && [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow?.replace(/ \(Reserves Base\)$/, '')).join(',') === 'Reserves,Check haulage', [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')].map((e) => e.dataset.dataflow));
-  expect('the new row dataflow is out of date: it has not run', row?.dataset.upToDate === 'no' && (row.textContent ?? '').includes("hasn't run"), row?.textContent);
+  expect('the new row step puts the table out of date, with it', row?.dataset.upToDate === 'no' && (row.textContent ?? '').includes('out of date'), row?.textContent);
   expect('its range and settings are said', (row?.textContent ?? '').includes('strip 1-3') && (row?.textContent ?? '').includes('Check haul distances'), row?.textContent);
   await picture?.('case-dataflows');
   document.querySelector<HTMLButtonElement>('[data-slot="case-run-stale"]')?.click();
@@ -394,7 +395,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const t = document.querySelector('[data-slot="case-run-said"]')?.textContent ?? '';
     return t.startsWith('Ran ') || t.startsWith('Nothing') ? t : null;
   }, 30_000);
-  expect("Run what's out of date runs the row dataflow alone", !!ranSaid && ranSaid.startsWith('Ran Check haulage on'), ranSaid);
+  expect("Run runs the table, its row steps after final with it (one Run)", !!ranSaid && ranSaid.startsWith('Ran Reserves Base, its row steps after final with it (Check haulage)'), ranSaid);
   const upToDate = await until(() => {
     const r = listRow('Check haulage');
     // The reserves dataflow is Base's own copy since its recipe became its own (0111): "Reserves (Reserves Base)".
@@ -531,13 +532,14 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const namesOpen = await until(() => fold?.querySelector('[data-slot="setup-names-open"]'), 3_000);
   const namesListed = namesOpen?.querySelectorAll('span').length ?? 0;
   expect('a settings table read for more than 12 settings folds to its count, the names on a click', !!fold && count > 12 && (fold.textContent ?? '').includes(`${count} settings`) && namesListed === count, { count, listed: namesListed });
-  // One place to run the whole case: the reserves dataflow's Run in Run ▾ is every block again; the map keeps its parts.
+  // One place to run the whole case: Run ▾ is one Run, the table again with its row steps (0115, 5c-2); no dataflow runs
+  // alone. The map keeps its parts.
   document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
   const everyBlock = await until(() => {
-    const row = [...document.querySelectorAll<HTMLElement>('[data-slot="case-dataflow-row"]')][0];
-    return row?.querySelector('[data-slot="case-run-one"]')?.textContent?.includes('Every block again') ? row : null;
+    const again = document.querySelector<HTMLElement>('[data-slot="case-dataflows"] [data-slot="case-run-all"]');
+    return again?.textContent?.includes('Run again') && !document.querySelector('[data-slot="case-run-one"]') ? again : null;
   }, 5_000);
-  expect("Run's reserves dataflow runs every block again", !!everyBlock);
+  expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock);
   await picture?.('case-setup-view');
   document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
   // Done: back to the case as it was, the row dataflow open as before.

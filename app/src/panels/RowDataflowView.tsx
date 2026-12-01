@@ -1,6 +1,6 @@
 import { Braces, Save, Undo2 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { type DataflowState, objectDetails, type ParameterTable, type RowDataflowAtStep, rowDataflowStep } from '@/bridge';
+import { type DataflowState, objectDetails, type ParameterTable, reservesRerunParams, type RowDataflowAtStep, rowDataflowStep } from '@/bridge';
 import { ok, refused, type Said, SaidLine, StatusBadge, TextButton } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
@@ -123,8 +123,9 @@ export function RowDataflowView({ table, dataflow }: { table: { id: string; name
         if (reply.error) return setSaid(refused(`${name}: ${reply.error}`));
         setDraft(id, null);
       }
-      const reply = await runRecord('table.run_dataflow', { table: table.id, dataflow: dataflow.dataflow });
-      setSaid(reply.error ? refused(reply.error) : ok(`Saved, and ${dataflow.name} run on ${table.name}.`));
+      // One Run (decision 0115, 5c-2): the table run again, its row steps after final with it.
+      const run = await runRecord('reserves.run', await reservesRerunParams(table.id, []));
+      setSaid(run.error ? refused(run.error) : ok(`Saved, and ${table.name} run, ${dataflow.name} with it after final.`));
     } catch (e) {
       setSaid(refused(String(e)));
     } finally {

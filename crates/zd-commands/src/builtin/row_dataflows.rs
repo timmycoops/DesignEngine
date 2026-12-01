@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnKind, ColumnValues, Dataflow, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Table, TableColumn, TableSetup};
 use zd_script::{ColumnInput, Declared, FieldDecl, Formula, ScriptValue, UnitInput};
 
-use crate::{Code, Command, CommandError, CommandSpec, Field, Inputs, Note, Outcome};
+use crate::{Code, CommandError, Inputs, Note, Outcome};
 
 /// One of a case's row dataflows, read: its object's name, the dataflow, the parameter tables it reads in order, its range
 /// and the columns it writes, each with the field it's written from.
@@ -58,9 +58,14 @@ pub fn row_flow(get: Get<'_>, listed: &zd_core::RowDataflow) -> Result<RowFlow, 
 
 /// Every row dataflow of a setup read, in order: each listed once, no two writing one column (decision 5).
 pub fn row_flows(get: Get<'_>, setup: &TableSetup) -> Result<Vec<RowFlow>, CommandError> {
-    let mut out: Vec<RowFlow> = Vec::with_capacity(setup.row_dataflows.len());
-    for listed in &setup.row_dataflows {
-        if listed.dataflow == setup.dataflow {
+    row_flows_of(get, setup.dataflow, &setup.row_dataflows)
+}
+
+/// The row dataflows listed, read in order, the reserves dataflow `main` not among them.
+pub fn row_flows_of(get: Get<'_>, main: ObjectId, listed_all: &[zd_core::RowDataflow]) -> Result<Vec<RowFlow>, CommandError> {
+    let mut out: Vec<RowFlow> = Vec::with_capacity(listed_all.len());
+    for listed in listed_all {
+        if listed.dataflow == main {
             return Err(CommandError::Invalid("the case's reserves dataflow is listed again as a row dataflow: it runs first, once".into()));
         }
         let flow = row_flow(get, listed)?;
@@ -477,77 +482,46 @@ fn run_formula_step(
     Ok(())
 }
 
-/// `table.run_dataflow`: one of a case's row dataflows run on its table's rows, in place (decisions 2, 6 and 14).
-pub struct RunRowDataflow;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunRowDataflowParams {
-    /// The reserves table, the case.
-    pub table: ObjectId,
-    /// One of the row dataflows its setup lists.
-    pub dataflow: ObjectId,
-}
-
-impl Command for RunRowDataflow {
-    type Params = RunRowDataflowParams;
-    const NAME: &'static str = "table.run_dataflow";
-
-    fn spec(&self) -> CommandSpec {
-        CommandSpec {
-            name: Self::NAME,
-            summary: "Run one of a case's row dataflows on its reserves table's rows in its range, writing its own columns; the dataflows below it aren't run",
-            inputs: vec![Field::object("table", ObjectKind::Table, "The reserves table, the case"), Field::object("dataflow", ObjectKind::Dataflow, "A row dataflow its setup lists")],
-            params: Vec::new(),
-            outputs: vec![Field::object("table", ObjectKind::Table, "The table, its columns from the dataflow written")],
-        }
-    }
-
-    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
-        let started = Instant::now();
-        let object = inputs.object(p.table)?;
-        let Body::Table(table) = &object.body else {
-            return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::Table, found: object.kind() });
-        };
-        let Some(setup) = &table.setup else {
-            return Err(CommandError::Invalid(format!("{} has no setup listing its dataflows: run it again once, or save its setup", object.name)));
-        };
-        if p.dataflow == setup.dataflow {
-            return Err(CommandError::Invalid(format!("that's {}'s reserves dataflow, which makes its rows: run it again (reserves.run with the table)", object.name)));
-        }
-        let Some(at) = setup.row_dataflows.iter().position(|r| r.dataflow == p.dataflow) else {
-            let name = inputs.project().object(p.dataflow).map_or_else(|| p.dataflow.to_string(), |o| o.name.clone());
-            return Err(CommandError::Invalid(format!("{name} isn't one of {}'s dataflows: add it to the case's list first", object.name)));
-        };
-        // The others read only to check the case, never recorded: a change to one below isn't this run's input.
-        let project = inputs.project();
-        let quiet = |id: ObjectId| project.object(id).cloned().ok_or(CommandError::MissingObject(id));
-        let flows = row_flows(&quiet, setup)?;
-        check_case(table, &flows, &row_columns_of(project, setup)).map_err(CommandError::Invalid)?;
-        // This one read for the record: the dataflow, its tables, the scripts it loads and the tables it looks up.
-        let recorded = |id: ObjectId| inputs.object(id).cloned();
-        let f = row_flow(&recorded, &setup.row_dataflows[at])?;
+/// The row steps of a run (decision 0115, 5c-2; the row dataflows of the Reserves case plan, decisions 2, 6 and 14): each
+/// row dataflow listed run on the table the run made, after `final` and its table scripts, on the rows in its range, in
+/// order, each reading the columns of those above it and writing its own. Read for the run's record: each dataflow,
+/// its tables, the scripts it loads and the tables it looks up. Its message and notes go with the run's; a row dataflow
+/// that can't run refuses the run, the table as it was.
+pub fn run_row_steps(out: &mut Outcome, inputs: &Inputs<'_>, main: ObjectId, listed: &[zd_core::RowDataflow], by_name: &[(String, Arc<Table>)]) -> Result<(), CommandError> {
+    let started = Instant::now();
+    let body = out.changes.iter_mut().rev().find_map(|c| match c {
+        Change::Create { body: Body::Table(t), .. } | Change::CreateAs { body: Body::Table(t), .. } => Some(t),
+        Change::Revise { body: Some(Body::Table(t)), .. } => Some(t),
+        _ => None,
+    });
+    let Some(body) = body else { return Ok(()) };
+    let recorded = |id: ObjectId| inputs.object(id).cloned();
+    let flows = row_flows_of(&recorded, main, listed)?;
+    let written: Vec<String> = flows.iter().flat_map(|f| f.columns.iter().map(|(_, c)| c.clone())).collect();
+    check_case(body, &flows, &written).map_err(CommandError::Invalid)?;
+    let mut table: Table = (**body).clone();
+    let mut said = Vec::new();
+    for f in &flows {
         let libraries = super::libraries_of(&|id| inputs.object(id).ok().cloned(), &f.flow.scripts).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
         let named = super::lookups_by_id(&|id| inputs.object(id).ok().cloned(), &f.flow.lookups, &f.flow.lookup_names).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
         let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named });
-        let by_name = super::table_script::tables_by_name(inputs.objects());
-        let (next, ran) = run_row_flow(table, &f, libraries, lookups, &by_name).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
-        let wrote: Vec<&str> = f.columns.iter().map(|(_, c)| c.as_str()).collect();
+        let (next, ran) = run_row_flow(&table, f, libraries, lookups, by_name).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
+        table = next;
         let range = if f.range.is_empty() { String::new() } else { format!(" ({})", f.range.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")) };
-        let mut message = format!("{}: {} ran on {} of {} rows{range}, wrote {}", object.name, f.name, ran.rows, ran.rows + ran.outside, wrote.join(", "));
+        let mut line = format!("{} ran on {} of {} rows{range}", f.name, ran.rows, ran.rows + ran.outside);
         if ran.outside > 0 {
-            message.push_str(&format!("; {} rows outside its range left empty", ran.outside));
+            line.push_str(&format!(", {} outside its range left empty", ran.outside));
         }
-        message.push_str(&format!("; {:.0} ms", started.elapsed().as_secs_f64() * 1000.0));
-        let change = Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(next))) };
-        let mut out = Outcome::new(vec![change]).message(message);
+        said.push(line);
         for (step, n, first) in &ran.stopped {
             out.notes.push(Note::warning(Code::RowsStopped, format!("{}: {step} stopped on {n} row{}, its columns left empty there: {first}", f.name, if *n == 1 { "" } else { "s" })));
         }
         out.notes.extend(ran.said.iter().map(|s| Note::info(format!("{}: {s}", f.name))));
         out.notes.extend(ran.checks.iter().map(|c| Note::warning(Code::TableCheckOut, format!("{}: {c}", f.name))));
-        Ok(out)
     }
+    *body = Arc::new(table);
+    out.notes.push(Note::info(format!("Row steps after final: {}; {:.0} ms", said.join("; "), started.elapsed().as_secs_f64() * 1000.0)));
+    Ok(())
 }
 
 /// One step of a row dataflow, for the Reserves case tab: its name, a formula on each row or a table script on the table,

@@ -95,8 +95,9 @@ export function CaseSetup({ table, onDone }: { table: string; onDone: () => void
 }
 
 /**
- * The dataflows after the reserves one (Reserves case plan, decisions 2 and 4): in run order, each with the rows it runs
- * on (a filter), moved up or down or taken out. Its columns stay on the table when it's taken out.
+ * The row steps after final (Reserves case plan, decisions 2 and 4; decision 0115, 5c-2: run in the table's one Run): its
+ * row dataflows in run order, each with the rows it runs on (a filter), moved up or down or taken out. Its columns stay
+ * on the table when it's taken out.
  */
 function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
   const { summary } = useWorkspace();
@@ -105,7 +106,7 @@ function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
   // The table's ranges (0113): a row dataflow's rows by a range, shown and typed by name.
   const ranges = useTableRanges(view.table.id);
   return (
-    <SetupPart n={3} title="Dataflows after it, in run order" line="Dataflows run on the table's rows after the reserves run, each on the rows its filter picks; taken out, its columns stay on the table." slot="setup-row-dataflows">
+    <SetupPart n={3} title="Row steps after final, in run order" line="Row dataflows run on the table's rows in the same Run, after final, each on the rows its filter picks; taken out, its columns stay on the table." slot="setup-row-dataflows">
       {rows.length === 0 && <div className="text-muted-foreground">None: Add a dataflow, beside the cases, puts one here.</div>}
       <Ordered
         items={rows}

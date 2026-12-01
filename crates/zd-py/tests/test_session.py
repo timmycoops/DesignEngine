@@ -221,26 +221,25 @@ def a_case_runs_its_dataflows_in_order():
     setup = s.table_setup(table)
     setup["row_dataflows"] = [{"dataflow": haulage, "range": {"strip": "1"}}]
     s.run("table.setup", table=table, setup=setup)
+    # One Run (decision 0115, 5c-2): the reserves dataflow, then Haulage as a row step after final, in one record.
     records = s.run_case(table)
-    assert [r["command"] for r in records] == ["reserves.run", "table.run_dataflow"], [r["command"] for r in records]
-    assert "Haulage ran on 1 of 2 rows (strip 1)" in records[1]["messages"][0], records[1]["messages"]
+    assert [r["command"] for r in records] == ["reserves.run"], [r["command"] for r in records]
+    assert any("Haulage ran on 1 of 2 rows (strip 1)" in m for m in records[0]["messages"]), records[0]["messages"]
     t = s.object(table)
     assert t["units"]["Haulage\\tkm"] == "t.km"
     by_strip = dict(zip(t["columns"]["strip"], t["columns"]["Haulage\\tkm"]))
     assert abs(by_strip["1"] - 45_000.0) < 1e-6 and by_strip["2"] is None, by_strip
     only = s.run_case(table, dataflow=haulage)
-    assert [r["command"] for r in only] == ["table.run_dataflow"], "that one alone"
-    # Out of date (decision 6): both up to date; nothing to run. Haulage's distances revised: it alone is out of date,
-    # said why, and run alone. The reserves dataflow run again: Haulage after it, run too.
+    assert [r["command"] for r in only] == ["reserves.run"], "any of its dataflows runs the whole table"
+    # One out of date: both up to date; nothing to run. Haulage's distances revised: the table out of date, Haulage with
+    # it, and one Run brings both up to date.
     state = s.case_state(table)
     assert [(d["name"], d["up_to_date"], d["why"]) for d in state["dataflows"]] == [("Reserves", True, []), ("Haulage", True, [])], state
     assert s.run_case(table, out_of_date=True) == []
     s.run("parameters.save", table=distances, name="haul distances", csv="when strip,distance (km)\n1,3\n,5\n")
-    assert s.case_state(table)["dataflows"][1]["why"] == ["haul distances changed"]
-    assert [r["command"] for r in s.run_case(table, out_of_date=True)] == ["table.run_dataflow"]
-    s.run_case(table, dataflow=reserves)
-    assert s.case_state(table)["dataflows"][1]["why"] == ["Reserves ran after it"]
-    assert [r["command"] for r in s.run_case(table, out_of_date=True)] == ["table.run_dataflow"]
+    assert s.case_state(table)["dataflows"][0]["why"] == ["haul distances changed"], s.case_state(table)
+    assert not s.case_state(table)["dataflows"][1]["up_to_date"]
+    assert [r["command"] for r in s.run_case(table, out_of_date=True)] == ["reserves.run"]
     assert all(d["up_to_date"] for d in s.case_state(table)["dataflows"])
     assert [d["tables"] for d in s.case_state(table)["dataflows"]] == [["assumptions"], ["haul distances"]]
     heads = s.case_headlines()
