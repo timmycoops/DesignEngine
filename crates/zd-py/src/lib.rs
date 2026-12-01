@@ -333,40 +333,24 @@ impl PySession {
         to_py(py, &serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
-    /// Runs a case's dataflows (Reserves case plan, decisions 6 and 14): with `dataflow` that one alone, its reserves
-    /// dataflow again from its setup (with `only` a block or strip) or one of its row dataflows on the table's rows;
-    /// without, all of them in order, the reserves dataflow first. Running one never runs another. A list of the runs'
-    /// records, one a dataflow, each the table's next revision.
-    ///
-    /// With `out_of_date`, only those out of date (decision 6), in order, each judged after the one before it ran, so a
-    /// row dataflow below a reserves dataflow just run is run too.
+    /// Runs a table (decision 0115, 5c-2: one Run): its reserves dataflow again from its setup (with `only` a block or
+    /// strip), then its row steps, each row dataflow on its rows after final, in the same run. `dataflow` is kept for
+    /// scripts written before: any of the table's dataflows runs the whole table. With `out_of_date`, only where the table
+    /// is out of date. A list of the runs' records: one, or none where it was up to date.
     #[pyo3(signature = (table, dataflow=None, only=None, out_of_date=false))]
     fn run_case(&mut self, py: Python<'_>, table: &str, dataflow: Option<&str>, only: Option<Vec<String>>, out_of_date: bool) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let setup = zd_commands::builtin::setup_of(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
-        let which: Vec<zd_core::ObjectId> = match dataflow {
-            Some(d) => vec![object_id(d)?],
-            None => std::iter::once(setup.dataflow).chain(setup.row_dataflows.iter().map(|r| r.dataflow)).collect(),
-        };
-        let mut records = Vec::with_capacity(which.len());
-        for flow in which {
-            if out_of_date {
-                let state = zd_commands::builtin::case_state(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
-                if state.dataflows.iter().any(|d| d.dataflow == flow && d.up_to_date) {
-                    continue;
-                }
+        let _ = dataflow.map(object_id).transpose()?;
+        if out_of_date {
+            let state = zd_commands::builtin::case_state(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
+            if state.dataflows.first().is_some_and(|d| d.up_to_date) {
+                return to_py(py, &serde_json::Value::Array(Vec::new()));
             }
-            let record = if flow == setup.dataflow {
-                let p = zd_commands::builtin::rerun_params(self.inner.project(), self.inner.log(), id, &only.clone().unwrap_or_default()).map_err(|e| CommandError::new_err(e.to_string()))?;
-                let params = serde_json::to_value(&p).map_err(|e| CommandError::new_err(e.to_string()))?;
-                py.detach(|| self.inner.run("reserves.run", params))
-            } else {
-                py.detach(|| self.inner.run("table.run_dataflow", json!({ "table": id, "dataflow": flow })))
-            }
-            .map_err(|e| CommandError::new_err(e.to_string()))?;
-            records.push(serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?);
         }
-        to_py(py, &serde_json::Value::Array(records))
+        let p = zd_commands::builtin::rerun_params(self.inner.project(), self.inner.log(), id, &only.unwrap_or_default()).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let params = serde_json::to_value(&p).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let record = py.detach(|| self.inner.run("reserves.run", params)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::Value::Array(vec![serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?]))
     }
 
     /// Each of a case's dataflows in run order, up to date or why not (Reserves case plan, decision 6): `{"table", "name",

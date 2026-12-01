@@ -149,6 +149,11 @@ pub struct RunReservesParams {
     /// decision 12): its volumes are imported, not of record, and the run says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<zd_core::TableInput>,
+    /// Its row steps (decision 0115, 5c-2): the row dataflows run on the table's rows after `final`, each on its range,
+    /// in order, in this run: one Run, one out of date. Always written, so a run's record says it ran its row steps (none,
+    /// or these), where one made before them says nothing.
+    #[serde(default)]
+    pub row_dataflows: Vec<zd_core::RowDataflow>,
 }
 
 /// What a step writes (decision 0074): a piece of a unit on a leaf of the reserves table, under a folder. The leaf is
@@ -747,7 +752,7 @@ impl Command for RunReserves {
         let when = if p.table.is_some() { format!("{}, run again", utc_words(now)) } else { utc_words(now) };
         // What fills each table it makes (Table setup plan, decision 1): kept with the table, so Run again runs it.
         let objects: Vec<&Arc<Object>> = inputs.objects().collect();
-        let setup = zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons.clone(), tables: p.tables.clone(), blocks: zd_core::BlockPick::of_blocks(objects.iter().copied(), &p.blocks), model: p.model, stack: p.stack.clone(), parameters: p.parameters.clone(), sources: p.sources.clone(), input: p.input.clone(), row_dataflows: Vec::new(), own_layer: None, taken_from: None };
+        let setup = zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons.clone(), tables: p.tables.clone(), blocks: zd_core::BlockPick::of_blocks(objects.iter().copied(), &p.blocks), model: p.model, stack: p.stack.clone(), parameters: p.parameters.clone(), sources: p.sources.clone(), input: p.input.clone(), row_dataflows: p.row_dataflows.clone(), own_layer: None, taken_from: None };
         let mut out = outcome(&prepared, p, ran, stopped, started, &when, &setup);
         // Read from a table (decision 12 of 0099): its volumes are imported, not of record, and the run says so.
         if let Some(from) = &prepared.imported_from {
@@ -763,6 +768,10 @@ impl Command for RunReserves {
             by_name.push((crate::objects_own::OBJECTS_OWN.to_string(), Arc::new(crate::objects_own::objects_rows(inputs.project()))));
         }
         super::table_script::run_table_steps(&mut out, &prepared.table_steps, &prepared.tables, &by_name, &prepared.declared.lookups);
+        // The row steps after final (decision 0115, 5c-2): each row dataflow on the table's rows in its range, in order.
+        if !p.row_dataflows.is_empty() {
+            super::row_dataflows::run_row_steps(&mut out, inputs, p.dataflow, &p.row_dataflows, &by_name)?;
+        }
         Ok(out)
     }
 }
@@ -793,7 +802,7 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         return Err(CommandError::Invalid(format!("{name} is an add-on: it runs with a main dataflow that lists it, or a table whose setup does")));
     }
     if dataflow.rows {
-        return Err(CommandError::Invalid(format!("{name} is a row dataflow: it runs on a case's table rows after its reserves dataflow (table.run_dataflow), not on blocks")));
+        return Err(CommandError::Invalid(format!("{name} is a row dataflow: it runs on a table's rows after final, as one of its row steps, not on blocks")));
     }
     // Its add-ons put in at their stage (Table setup plan, decision 2): the run's own list, else the dataflow's.
     let add_on_ids = p.add_ons.clone().unwrap_or_else(|| dataflow.add_ons.clone());
@@ -3517,6 +3526,15 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
     for name in super::ranges_changed_since(project, log, record, table, dataflow, row_range.as_ref()) {
         out.push(ReadSince::Other(name));
     }
+    // The ranges its row steps name, their own and their formulas' (decision 0115, 5c-2): they ran in this run.
+    let rows: Vec<zd_core::RowDataflow> = record.params.get("row_dataflows").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    for listed in &rows {
+        for name in super::ranges_changed_since(project, log, record, table, Some(listed.dataflow), Some(&listed.range)) {
+            if !out.iter().any(|r| matches!(r, ReadSince::Other(n) if *n == name)) {
+                out.push(ReadSince::Other(name));
+            }
+        }
+    }
     if copies {
         let read: std::collections::BTreeSet<ObjectId> = record.inputs.iter().map(|i| i.id).collect();
         let after = log.iter().position(|e| matches!(e, crate::LogEntry::Run(r) if r.run == record.run)).unwrap_or(log.len());
@@ -3566,6 +3584,7 @@ pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: 
         sources: setup.sources,
         tables: setup.tables,
         input: setup.input,
+        row_dataflows: setup.row_dataflows,
     })
 }
 

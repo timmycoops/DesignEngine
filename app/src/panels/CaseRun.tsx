@@ -8,8 +8,8 @@ import { CaseSwitcher } from './CaseSwitcher';
 import { toRun } from './flowStages';
 
 /**
- * Runs a case's dataflows (Reserves case plan, decision 4): one alone, those out of date in run order (each judged after
- * the one before it ran), or all. Each run is its own undo; the first refused stops the rest.
+ * Runs a table (decision 0115, 5c-2: one Run): its reserves dataflow again, then its row steps after final, in one run
+ * and one undo. Out of date only, `stale`, runs it only where it is; any of its dataflows picked runs the whole table.
  */
 export async function runCaseDataflows(
   table: { id: string; name: string },
@@ -17,23 +17,14 @@ export async function runCaseDataflows(
   what: 'stale' | 'all' | DataflowState,
   runRecord: (command: string, params: Record<string, unknown>) => Promise<{ error?: string }>,
 ): Promise<Said> {
-  const ran: string[] = [];
-  const runOne = async (d: DataflowState) =>
-    d.reserves ? runRecord('reserves.run', await reservesRerunParams(table.id, [])) : runRecord('table.run_dataflow', { table: table.id, dataflow: d.dataflow });
-  const order = typeof what === 'string' ? state.dataflows : [what];
-  for (const listed of order) {
-    let d = listed;
-    if (what === 'stale') {
-      const now = await caseState(table.id);
-      const it = now.dataflows.find((x) => x.dataflow === listed.dataflow);
-      if (!it || it.up_to_date) continue;
-      d = it;
-    }
-    const reply = await runOne(d);
-    if (reply.error) return refused(`${d.name}: ${reply.error}`);
-    ran.push(d.name);
+  if (what === 'stale') {
+    const now = await caseState(table.id);
+    if (now.dataflows.every((d) => d.up_to_date)) return ok('Nothing was out of date.');
   }
-  return ok(ran.length ? `Ran ${ran.join(', then ')} on ${table.name}: each its own undo.` : 'Nothing was out of date.');
+  const reply = await runRecord('reserves.run', await reservesRerunParams(table.id, []));
+  if (reply.error) return refused(`${table.name}: ${reply.error}`);
+  const rows = state.dataflows.filter((d) => !d.reserves).map((d) => d.name);
+  return ok(`Ran ${table.name}${rows.length ? `, its row steps after final with it (${rows.join(', ')})` : ''}: one undo.`);
 }
 
 /** The case the top row runs, followed as the Tables side's list opens a case or a result. */

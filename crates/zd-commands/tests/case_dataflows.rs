@@ -158,6 +158,13 @@ fn with_rows(s: &mut Session, id: ObjectId, rows: serde_json::Value) -> Result<R
     s.run("table.setup", json!({ "table": id, "setup": setup })).map_err(|e| e.to_string())
 }
 
+/// The table run again from its setup (decision 0115, 5c-2: one Run): its reserves dataflow, then its row steps after
+/// final.
+fn run_table(s: &mut Session, id: ObjectId) -> Result<RunRecord, zd_commands::CommandError> {
+    let p = rerun_params(s.project(), s.log(), id, &[])?;
+    s.run("reserves.run", serde_json::to_value(&p).unwrap())
+}
+
 /// The coal leaf of each strip, by strip: its row.
 fn coal_rows(t: &Table) -> Vec<(u32, usize)> {
     let strips = texts(t, "strip");
@@ -195,9 +202,8 @@ fn a_row_dataflow_runs_on_the_rows_in_its_range_from_its_own_settings() {
     let (id, _) = case(&mut s);
     let (haul, _) = haulage(&mut s, HAUL);
     with_rows(&mut s, id, json!([{ "dataflow": haul, "range": { "strip": "1-6" } }])).unwrap();
-    let record = s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
-    assert!(record.messages[0].starts_with("Reserves Base: Haulage ran on 6 of 8 rows (strip 1-6), wrote Haulage"), "{:?}", record.messages);
-    assert!(record.messages[0].contains("2 rows outside its range left empty"), "{:?}", record.messages);
+    let record = run_table(&mut s, id).unwrap();
+    assert!(record.messages.iter().any(|m| m.starts_with("Row steps after final: Haulage ran on 6 of 8 rows (strip 1-6), 2 outside its range left empty")), "{:?}", record.messages);
     let t = table(&s, id);
     let tonnes = numbers(&t, COAL_TONNES);
     let (distance, tkm) = (numbers(&t, "Haulage\\distance"), numbers(&t, "Haulage\\tkm"));
@@ -265,7 +271,7 @@ fn a_row_dataflow_writes_only_its_own_and_a_row_it_stops_on_is_said() {
     let sets_other = "def formula(row, p):\n    row.distance = p.distance\n    row[\"Imported\\\\Coal\\\\tonnes\"] = 0\n    row.tkm = 0\n";
     let (haul, _) = haulage(&mut s, sets_other);
     with_rows(&mut s, id, json!([{ "dataflow": haul }])).unwrap();
-    let said = s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap_err().to_string();
+    let said = run_table(&mut s, id).unwrap_err().to_string();
     assert!(said.contains("sets Imported\\Coal\\tonnes, which Haulage doesn't write"), "{said}");
 
     let mut s = session();
@@ -280,7 +286,7 @@ fn a_row_dataflow_writes_only_its_own_and_a_row_it_stops_on_is_said() {
 "#;
     let (haul, _) = haulage(&mut s, stops);
     with_rows(&mut s, id, json!([{ "dataflow": haul }])).unwrap();
-    let record = s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    let record = run_table(&mut s, id).unwrap();
     let t = table(&s, id);
     let (distance, tkm) = (numbers(&t, "Haulage\\distance"), numbers(&t, "Haulage\\tkm"));
     for (strip, r) in coal_rows(&t) {
@@ -295,31 +301,27 @@ fn a_row_dataflow_writes_only_its_own_and_a_row_it_stops_on_is_said() {
     assert!(stopped[0].text.contains("too far to haul"), "{}", stopped[0].text);
 }
 
-/// Run again of the reserves dataflow keeps a row dataflow's columns by each leaf's key until it runs again, and never
-/// runs it (decision 6): the same values after. Running a dataflow not in the case, or the reserves one with
-/// `table.run_dataflow`, is refused.
+/// Run again runs the row steps after final in the same run (decision 0115, 5c-2): Haulage's columns worked again, the
+/// same values, the setup's list kept.
 #[test]
-fn run_again_keeps_a_row_dataflow_s_columns_and_never_runs_it() {
+fn run_again_runs_the_row_steps_after_final_in_the_same_run() {
     let mut s = session();
-    let (id, flow) = case(&mut s);
+    let (id, _) = case(&mut s);
     let (haul, _) = haulage(&mut s, HAUL);
     with_rows(&mut s, id, json!([{ "dataflow": haul, "range": { "strip": "1-6" } }])).unwrap();
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    run_table(&mut s, id).unwrap();
     let ran = table(&s, id);
-    let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
-    let again = s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
-    assert!(!again.messages.iter().any(|m| m.contains("Haulage")), "the reserves run doesn't run Haulage: {:?}", again.messages);
+    let again = run_table(&mut s, id).unwrap();
+    assert!(again.messages.iter().any(|m| m.contains("Haulage ran on 6 of 8 rows")), "the run runs Haulage: {:?}", again.messages);
+    assert!(again.inputs.iter().any(|i| i.id == haul), "Haulage read for the run's record");
     let after = table(&s, id);
     assert_eq!(after.setup, ran.setup, "the case's list kept");
     let key = |t: &Table| -> Vec<(u32, Option<f64>)> {
         let tkm = numbers(t, "Haulage\\tkm");
         coal_rows(t).into_iter().map(|(strip, r)| (strip, tkm[r])).collect()
     };
-    assert_eq!(key(&after), key(&ran), "kept by each leaf's key");
-    assert!(s.run("table.run_dataflow", json!({ "table": id, "dataflow": flow })).unwrap_err().to_string().contains("reserves dataflow"));
-    let content = json!({ "rows": true, "fields": [{ "name": "x", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "x", "formula": { "script": "def formula(row):\n    row.x = 1\n" } }] });
-    let other = created(&s.run("dataflow.save", json!({ "name": "Other", "content": content })).unwrap())[0];
-    assert!(s.run("table.run_dataflow", json!({ "table": id, "dataflow": other })).unwrap_err().to_string().contains("isn't one of"));
+    assert_eq!(key(&after), key(&ran), "the same values");
+    assert!(s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).is_err(), "no command runs a row dataflow alone");
 }
 
 /// A row dataflow's table script step (decision 2): each coal leaf's share of the whole table's coal, 1/8, kept on the
@@ -336,7 +338,7 @@ fn a_row_dataflow_s_table_script_writes_its_own_column_on_its_range() {
     let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": share } }] });
     let shares = created(&s.run("dataflow.save", json!({ "name": "Shares", "content": content })).unwrap())[0];
     with_rows(&mut s, id, json!([{ "dataflow": shares, "range": { "strip": "1-4" } }])).unwrap();
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": shares })).unwrap();
+    run_table(&mut s, id).unwrap();
     let t = table(&s, id);
     let share = numbers(&t, "Shares\\share");
     for (strip, r) in coal_rows(&t) {
@@ -347,13 +349,13 @@ fn a_row_dataflow_s_table_script_writes_its_own_column_on_its_range() {
 "#;
     let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": stray } }] });
     s.run("dataflow.save", json!({ "dataflow": shares, "name": "Shares", "content": content })).unwrap();
-    let said = s.run("table.run_dataflow", json!({ "table": id, "dataflow": shares })).unwrap_err().to_string();
+    let said = run_table(&mut s, id).unwrap_err().to_string();
     assert!(said.contains("gave back stray, which Shares doesn't list as a field"), "{said}");
 }
 
-/// Each dataflow's state and why (decision 6), read from the log, through a case's life: Haulage never run; both up to
-/// date; Haulage's distances changed; the reserves run again after it; a block changed, so Reserves is out of date and
-/// Haulage with it; Haulage's range changed in the setup; a run undone. Exact words.
+/// One out of date (decision 0115, 5c-2): the table's, read from its one Run; each row dataflow as up to date as the table.
+/// Through a case's life: Haulage listed, the setup changed; run, both up to date; Haulage's distances changed, the table
+/// out of date; a block changed; Haulage's range changed; a run undone; a block added. Exact words.
 #[test]
 fn each_dataflow_says_whether_it_s_up_to_date_and_why() {
     let mut s = session();
@@ -365,47 +367,40 @@ fn each_dataflow_says_whether_it_s_up_to_date_and_why() {
     };
     let ok = |name: &str| (name.to_string(), true, Vec::<String>::new());
     let out = |name: &str, why: &[&str]| (name.to_string(), false, why.iter().map(|w| w.to_string()).collect::<Vec<_>>());
-    assert_eq!(state(&s), [ok("Reserves"), out("Haulage", &["it hasn't run on this table"])]);
+    let with = "it runs with Reserves Base, which is out of date";
+    assert_eq!(state(&s), [out("Reserves", &["its setup changed since it ran"]), out("Haulage", &[with])]);
 
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    run_table(&mut s, id).unwrap();
     assert_eq!(state(&s), [ok("Reserves"), ok("Haulage")]);
     let c = zd_commands::builtin::case_state(s.project(), s.log(), id).unwrap();
-    assert!(c.dataflows[1].ran.is_some() && c.dataflows[1].range.get("strip").map(String::as_str) == Some("1-6"));
-    // What each reads: its own settings tables, by name (workstream 6's Open another dataflow).
+    assert!(c.dataflows[1].ran.is_some() && c.dataflows[1].run == c.dataflows[0].run && c.dataflows[1].range.get("strip").map(String::as_str) == Some("1-6"));
+    // What each reads: its own settings tables, by name.
     assert_eq!((c.dataflows[0].tables.clone(), c.dataflows[1].tables.clone()), (vec!["assumptions".to_string()], vec!["haul distances".to_string()]));
 
-    // Its distances revised: Haulage alone is out of date.
+    // Its distances revised: the table is out of date, Haulage with it.
     s.run("parameters.save", json!({ "table": distances, "name": "haul distances", "csv": "when strip,distance (km)\n1-3,2.5\n4-6,3\n,5\n" })).unwrap();
-    assert_eq!(state(&s), [ok("Reserves"), out("Haulage", &["haul distances changed"])]);
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    assert_eq!(state(&s), [out("Reserves", &["haul distances changed"]), out("Haulage", &[with])]);
+    run_table(&mut s, id).unwrap();
     assert_eq!(state(&s), [ok("Reserves"), ok("Haulage")]);
 
-    // The reserves dataflow run again: Haulage's numbers are from before it.
-    let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
-    s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
-    assert_eq!(state(&s), [ok("Reserves"), out("Haulage", &["Reserves ran after it"])]);
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
-    assert_eq!(state(&s), [ok("Reserves"), ok("Haulage")]);
-
-    // A block changed: Reserves out of date, and Haulage with it.
+    // A block changed.
     let block = s.project().objects().find(|o| o.name == "1_B1_L").unwrap().id;
     s.run("test.tag", json!({ "object": block, "attributes": { "ash": 14.0 } })).unwrap();
-    assert_eq!(state(&s), [out("Reserves", &["1 block changed"]), out("Haulage", &["Reserves is out of date"])]);
+    assert_eq!(state(&s), [out("Reserves", &["1 block changed"]), out("Haulage", &[with])]);
     s.undo();
     assert_eq!(state(&s), [ok("Reserves"), ok("Haulage")], "the change undone: up to date again");
 
-    // Its range changed in the setup.
+    // Haulage's range changed in the setup.
     with_rows(&mut s, id, json!([{ "dataflow": haul, "range": { "strip": "1-4" } }])).unwrap();
-    assert_eq!(state(&s), [ok("Reserves"), out("Haulage", &["its range changed since it ran"])]);
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    assert_eq!(state(&s), [out("Reserves", &["its setup changed since it ran"]), out("Haulage", &[with])]);
+    run_table(&mut s, id).unwrap();
     assert_eq!(state(&s), [ok("Reserves"), ok("Haulage")]);
-    // That run undone: back to the run before it, against the range as it is now.
+    // That run undone: back to the run before it, against the setup as it is now.
     s.undo();
-    assert_eq!(state(&s), [ok("Reserves"), out("Haulage", &["its range changed since it ran"])]);
-    // A block added to the layer the setup picks: Reserves hasn't run on it.
+    assert_eq!(state(&s)[0], out("Reserves", &["its setup changed since it ran"]));
+    // A block added to the layer the setup picks.
     box_solid(&mut s, "9_B1_OB", 800.0, (20.0, 30.0), json!({ "strip": 9.0, "block": "B1", "horizon": "OB", "material": "waste", "seam": "L" }));
-    assert_eq!(state(&s)[0], out("Reserves", &["1 block added to what the setup picks"]));
-    assert_eq!(state(&s)[1].2, ["its range changed since it ran", "Reserves is out of date"]);
+    assert_eq!(state(&s)[0], out("Reserves", &["1 block added to what the setup picks", "its setup changed since it ran"]));
 }
 
 const HAUL_IN_TWO: &str = "distance";
@@ -465,7 +460,7 @@ fn a_row_dataflow_steps_through_its_rows_before_and_after() {
     assert_eq!(total(&second, "distance").before, Some(3.0));
     assert!(table(&s, id).column("Haulage\tkm").is_none(), "nothing written");
 
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    run_table(&mut s, id).unwrap();
     let ran = at(&s, 2, &none);
     assert!(close(total(&ran, "tkm").last_run.unwrap(), 337_500.0));
 

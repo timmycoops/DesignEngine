@@ -232,7 +232,6 @@ fn old_filters_become_ranges_as_a_project_opens_and_every_number_stays() {
     // As before ranges: the Input by words, Haulage's range by the same words.
     with_rows(&mut s, id, json!([{ "dataflow": haul, "range": { "strip": "1-6" } }]), Some(json!({ "strip": "1-6" })));
     run_again(&mut s, id);
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
     let before = every_number(&table(&s, id));
     assert!((total(&table(&s, id), "Haulage\\tkm") - 337_500.0).abs() < 1e-6);
     assert_eq!(table(&s, id).rows(), 6, "strips 1 to 6 taken");
@@ -256,8 +255,6 @@ fn old_filters_become_ranges_as_a_project_opens_and_every_number_stays() {
 
     // Run again on the ranges: every number the same, bit for bit.
     run_again(&mut s, id);
-    let flows: Vec<ObjectId> = table(&s, id).setup.unwrap().row_dataflows.iter().map(|r| r.dataflow).collect();
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": flows[0] })).unwrap();
     assert_eq!(every_number(&table(&s, id)), before, "every number the same");
 
     // Saved and opened again: nothing more to convert.
@@ -285,14 +282,15 @@ fn a_step_names_a_range_and_changing_the_range_puts_the_table_out_of_date() {
     let near = table(&s, id).ranges[0].id;
     assert_eq!(d.steps[0].formula.as_ref().unwrap().when.get("range"), Some(&near.to_string()), "kept by id");
 
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    run_again(&mut s, id);
     assert!((total(&table(&s, id), "Haulage\\tkm") - 3.0 * 45_000.0).abs() < 1e-6, "only strips 1 to 3: 135,000 t.km");
     assert_eq!(why(&s, id), Vec::<(String, Vec<String>)>::new());
 
-    // Near changed: Haulage is out of date, naming it; the reserves dataflow isn't.
+    // Near changed: the table is out of date, naming it.
     s.run("range.save", json!({ "table": id, "range": "Near", "name": "Near", "words": { "strip": "1-2" } })).unwrap();
-    assert_eq!(why(&s, id), vec![("Haulage".to_string(), vec!["range Near changed".to_string()])]);
-    s.run("table.run_dataflow", json!({ "table": id, "dataflow": haul })).unwrap();
+    // One out of date (0115, 5c-2): the table's, its row steps with it.
+    assert_eq!(why(&s, id), vec![("Reserves".to_string(), vec!["range Near changed".to_string()]), ("Haulage".to_string(), vec!["it runs with Base, which is out of date".to_string()])]);
+    run_again(&mut s, id);
     assert!((total(&table(&s, id), "Haulage\\tkm") - 2.0 * 45_000.0).abs() < 1e-6, "90,000 t.km");
     assert_eq!(why(&s, id), Vec::<(String, Vec<String>)>::new());
 

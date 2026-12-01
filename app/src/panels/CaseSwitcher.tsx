@@ -76,16 +76,16 @@ export function CaseSwitcher({ state, open, running, onRun }: { state: CaseState
   const stale = toRun(dataflows, false);
   return (
     <div className="relative" ref={box} onKeyDown={(e) => e.key === 'Escape' && shown && (e.stopPropagation(), setShown(false))}>
-      <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setShown((s) => !s)} data-slot="case-switch" title="Run one of the case's dataflows, what's out of date, or all, in order">
+      <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setShown((s) => !s)} data-slot="case-switch" title="Run the table: its dataflow, then its row steps after final, one run">
         <Play className="size-3" /> Run
-        {stale.length > 0 && <span className="text-warning">· {stale.length} out of date</span>}
+        {stale.length > 0 && <span className="text-warning">· out of date</span>}
         <ChevronDown className="size-3" />
       </Button>
       {shown && (
         <div className={cn(MENU_SURFACE, 'absolute top-7 left-0 z-30 w-[34rem] max-w-[90vw]')} data-slot="case-dataflows">
-          <div className="px-1.5 py-1 text-muted-foreground">{state?.name ?? 'The case'}'s dataflows, run in this order; each writes its own columns.</div>
+          <div className="px-1.5 py-1 text-muted-foreground">{state?.name ?? 'The table'} runs these in this order in one Run, its row steps after final; each writes its own columns.</div>
           {dataflows.map((d, i) => (
-            <div key={d.dataflow} className={cn('grid grid-cols-[1.25rem_1fr_auto] items-start gap-x-2 rounded px-1.5 py-1', d.dataflow === open && 'bg-selection')} data-slot="case-dataflow-row" data-dataflow={d.name} data-up-to-date={d.up_to_date ? 'yes' : 'no'}>
+            <div key={d.dataflow} className={cn('grid grid-cols-[1.25rem_1fr] items-start gap-x-2 rounded px-1.5 py-1', d.dataflow === open && 'bg-selection')} data-slot="case-dataflow-row" data-dataflow={d.name} data-up-to-date={d.up_to_date ? 'yes' : 'no'}>
               <span className="pt-0.5 text-muted-foreground tabular-nums">{i + 1}</span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2">
@@ -106,29 +106,16 @@ export function CaseSwitcher({ state, open, running, onRun }: { state: CaseState
                   </div>
                 )}
               </div>
-              <div className="flex gap-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2"
-                  disabled={running}
-                  onClick={() => onRun(d)}
-                  title={d.reserves ? `Every block of the case run again from its setup with ${d.name}: those below it aren't run` : `Run ${d.name} alone: those below it aren't run`}
-                  data-slot="case-run-one"
-                >
-                  <Play className="size-3" /> {d.reserves ? 'Every block again' : 'Run'}
-                </Button>
-              </div>
             </div>
           ))}
           <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-border px-1.5 pt-1.5">
             <Button size="sm" className="h-6 px-2" disabled={running || stale.length === 0} onClick={() => onRun('stale')} data-slot="case-run-stale">
-              Run what's out of date{stale.length ? ` (${stale.length})` : ''}
+              Run, it's out of date
             </Button>
             <Button size="sm" variant="outline" className="h-6 px-2" disabled={running || dataflows.length === 0} onClick={() => onRun('all')} data-slot="case-run-all">
-              Run all, in order
+              Run again
             </Button>
-            <span className="text-muted-foreground">{running ? 'Running…' : 'Each run is the table’s next revision, one undo.'}</span>
+            <span className="text-muted-foreground">{running ? 'Running…' : 'One run: the table’s next revision, one undo.'}</span>
           </div>
         </div>
       )}

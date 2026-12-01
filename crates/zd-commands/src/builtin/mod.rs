@@ -102,7 +102,7 @@ pub use moves::{TableBalance, table_balance, table_moves};
 pub use zd_core::starter_steps::{REPLACED_BY_STARTER_STEPS, one_list_on_open, with_starter_steps};
 pub use take_again::{SolidTable, TakeBlocksIn, TakeBlocksInParams, TakeInAgain, TakeInAgainParams, TakeInChanges, TakeItem, solid_table, take_in_changes, taken_from, tables_following_a_layer};
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
-pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, RunRowDataflow, RunRowDataflowParams, check_case, row_columns_of, row_flow, row_flows, run_row_flow};
+pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, check_case, row_columns_of, row_flow, row_flows, row_flows_of, run_row_flow, run_row_steps};
 pub use object_script::{ObjectScript, ObjectScriptParams};
 pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, read_library, table_compare, write_library};
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
@@ -231,7 +231,6 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, ImportTable);
     registry.register(Module::Reserves, SaveDataflow);
     registry.register(Module::Reserves, RunReserves);
-    registry.register(Module::Reserves, RunRowDataflow);
     registry.register(Module::Reserves, EnterInTable);
     registry.register(Module::Reserves, RemoveColumn);
     registry.register(Module::Reserves, UpdateRecords);
