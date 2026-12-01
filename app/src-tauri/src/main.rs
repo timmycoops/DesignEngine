@@ -50,6 +50,8 @@ fn main() {
             commands::cancel_run,
             commands::undo,
             commands::redo,
+            commands::undo_mark,
+            commands::join_runs,
             commands::new_project,
             commands::open_project,
             commands::save_project,

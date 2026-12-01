@@ -11,7 +11,7 @@
  * `dataflows` the Library, their ids kept from before; `params` and `results` aren't listed: a table's own parameters
  * and its grid open inside it, and asking for either opens the table.
  */
-export type Section = 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
+export type Section = 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make';
 
 export const SECTIONS: readonly { id: Section; title: string; tip: string }[] = [
   { id: 'inputs', title: 'Inputs', tip: "What a table reads from Design: the Objects table, and any table imported in the solids' place" },
@@ -189,6 +189,28 @@ export const popOut = () => popper?.out();
 /** The Tables side back into the main window. */
 export const popBack = () => popper?.back();
 
+/**
+ * Blocks handed to Make a table from Design (decision 0116, decision 2): what the tool on the Solids row took from the
+ * foot of the view, Make a table's first question answered with them. Read once.
+ */
+export interface MakeFrom {
+  solids: string[];
+  /** Where they were taken from, in words: `picked on Design`, `on show on Design`. */
+  words: string;
+}
+let makeFrom: MakeFrom | null = null;
+/** Opens Make a table with these blocks as its first answer. */
+export function makeTableFrom(from: MakeFrom) {
+  makeFrom = from;
+  openItem('make');
+}
+/** The blocks Design handed over, taken: the next read finds none. */
+export function takeMakeFrom(): MakeFrom | null {
+  const from = makeFrom;
+  makeFrom = null;
+  return from;
+}
+
 /** For the tests: back to as it starts. */
 export function resetItems() {
   open = { section: 'case', id: null };
@@ -197,4 +219,5 @@ export function resetItems() {
   caseNow = null;
   last.clear();
   popped = false;
+  makeFrom = null;
 }

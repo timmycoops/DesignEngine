@@ -512,6 +512,19 @@ pub async fn redo(state: State<'_, AppState>) -> Result<ProjectChanges, String> 
     Ok(changes(&mut app, false))
 }
 
+/// How many runs undo can take off now: where a run of several commands the app makes as one starts (decision 0116).
+#[tauri::command]
+pub fn undo_mark(state: State<'_, AppState>) -> usize {
+    state.app.lock().unwrap().session.undo_steps()
+}
+
+/// The runs applied since `since` made one undo step under `run` (decision 0116): Make a table's take in, interrogate,
+/// setup, run and own recipe undone together. Returns how many were joined.
+#[tauri::command]
+pub fn join_runs(since: usize, run: RunId, state: State<'_, AppState>) -> usize {
+    state.app.lock().unwrap().session.join_undo(since, run)
+}
+
 #[tauri::command]
 pub async fn new_project(state: State<'_, AppState>) -> Result<ProjectChanges, String> {
     let mut app = state.app.lock().unwrap();

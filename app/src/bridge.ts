@@ -614,6 +614,10 @@ export const cancelRun = () => invoke<boolean>('cancel_run');
 
 export const undo = async () => (idle(), summaryAfter(await invoke<ProjectChanges>('undo')));
 export const redo = async () => (idle(), summaryAfter(await invoke<ProjectChanges>('redo')));
+/** How many runs undo can take off now: where several runs the app makes as one start (decision 0116). */
+export const undoMark = () => invoke<number>('undo_mark');
+/** The runs since `since` made one undo step under `run` (decision 0116). */
+export const joinRuns = (since: number, run: string) => invoke<number>('join_runs', { since, run });
 export const newProject = async () => (idle(), summaryAfter(await invoke<ProjectChanges>('new_project')));
 export const openProject = async (path: string) => (idle(), summaryAfter(await invoke<ProjectChanges>('open_project', { path })));
 

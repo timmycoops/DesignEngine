@@ -79,12 +79,12 @@ import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
 import { Ribbon, type StageId } from './workspace/Ribbon';
 import { rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
-import { openItem, setTableView } from './workspace/tablesSide';
+import { makeTableFrom, openItem, setTableView } from './workspace/tablesSide';
 import { OpeningChanged } from './panels/OpeningChanged';
 import { askFields } from './panels/fieldsAsk';
 import type { Side } from './tools';
 import type { ToolUse } from './workspace/ToolMenu';
-import type { WorksOn } from './panels/worksOn';
+import { solidsWorkedOn, type WorksOn } from './panels/worksOn';
 import { onLook } from './viewport/look';
 
 interface Status {
@@ -1466,6 +1466,17 @@ export default function App() {
       const flagged = (summary?.objects ?? []).flatMap((o) => (typeof o.attributes.not_a_solid === 'string' ? [{ id: o.id, name: o.name, why: o.attributes.not_a_solid }] : []));
       if (flagged.length > 0) setNotSolids(flagged);
       else setStatus({ text: 'Nothing to repair: no closed mesh is kept as a surface for not being a solid.' });
+    },
+    'solids.make_table': () => {
+      // The blocks the tool works on (decision 0116, decision 2): Make a table on Tables, its first question answered.
+      const { chosen } = solidsWorkedOn(summary?.objects ?? [], summary?.layers ?? [], selection, worksOn, concealed);
+      if (chosen.length === 0) {
+        setStatus({ text: 'No blocks to make a table from: pick them in the view, or choose Its layer or On show at the foot of the view.' });
+        return;
+      }
+      const words = worksOn === 'picked' ? 'picked on Design' : worksOn === 'layer' ? 'on the picked block’s layer' : 'on show on Design';
+      makeTableFrom({ solids: chosen.map((o) => o.id), words });
+      if (dockRef.current) showPanel(dockRef.current, 'make');
     },
     'panels.hide': () => dockRef.current && toggleAllPanels(dockRef.current),
     'panels.reset': () => dockRef.current && resetLayout(dockRef.current),

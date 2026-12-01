@@ -65,6 +65,7 @@ const components: Record<PanelId | 'viewport' | (typeof RETIRED)[number], () => 
   params: () => null,
   results: () => null,
   schedule: () => null,
+  make: () => null,
   licence: LicencePanel,
   viewcontrols: ViewControlsPanel,
 };
