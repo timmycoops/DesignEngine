@@ -356,8 +356,21 @@ export async function checkWorkflow(_viewport: Viewport, log: (line: string) => 
     await wait(400);
     const ticked = totals();
     const boxText = document.querySelector<HTMLInputElement>('[aria-label="Filter the rows by attributes"]')?.value ?? '';
+    // The ticks menu stays open for more ticks, then closes on a press outside it, and again on Esc (Tim, 1 December: it
+    // couldn't be closed).
+    const menuOpen = () => !!document.querySelector('[data-slot="filter-menu"]');
+    const openAfterTick = menuOpen();
+    const down = (el: Element | null) => el?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
+    down(table()?.querySelector('[aria-label="Totals of the rows shown"]') ?? document.body);
+    await wait(300);
+    const closedByPress = !menuOpen();
+    down(table()?.querySelector('[data-slot="filter-values"]') ?? null);
+    await wait(300);
+    const openedAgain = menuOpen();
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(300);
+    const closedByEsc = !menuOpen();
+    expect('the ticks menu stays open for another tick, closes on a press outside it, and on Esc', openAfterTick && closedByPress && openedAgain && closedByEsc, { openAfterTick, closedByPress, openedAgain, closedByEsc });
     expect(
       'the filter box takes volume: <300000 typed, then a tick of the smaller volume from its two, each counted once: the piece below RL 40, 240,000 m³',
       typed.includes('1 of 2 shown') && typed.includes('240,000') && cleared.includes('2 of 2 shown') && counted.length === 2 && counted.every((c) => c.endsWith('1')) && ticked.includes('1 of 2 shown') && ticked.includes('240,000') && boxText.startsWith('volume: 240000'),
