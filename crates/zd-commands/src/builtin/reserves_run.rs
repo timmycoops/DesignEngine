@@ -1155,6 +1155,13 @@ pub struct StepView {
     /// The fields of the units the step reads (decision 0084), for the Dataflow view to light in Before and After: a
     /// built-in step's as declared beside it, a formula's read off its source. None for the column as input.
     pub fields_read: Vec<String>,
+    /// The moves the step made in this column (decision 0115, 5d), in the order made: what the Recipe lists under a Move
+    /// step. None for a step that moves nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<zd_core::TableMove>,
+    /// Where the column's material stands after the step, BCM by destination in words (`ground`, `loss (roof)`), the
+    /// underburden apart (`underburden: ground`): the step before's and this one's are the block before and after.
+    pub ends: BTreeMap<String, f64>,
 }
 
 /// The fields of the units a built-in step reads (decision 0084), declared beside the steps for the Dataflow view to
@@ -1262,7 +1269,7 @@ fn view(run: &ColumnRun<'_>, step: &str, said: Vec<String>) -> StepView {
             words: u.words.clone(),
         })
         .collect();
-    StepView { step: step.to_string(), dataflow: None, units, said, kind: StepKind::Input, rule: String::new(), when: BTreeMap::new(), source: None, fits: Vec::new(), reads: Vec::new(), workings: Vec::new(), writes: Vec::new(), fields_read: Vec::new() }
+    StepView { step: step.to_string(), dataflow: None, units, said, kind: StepKind::Input, rule: String::new(), when: BTreeMap::new(), source: None, fits: Vec::new(), reads: Vec::new(), workings: Vec::new(), writes: Vec::new(), fields_read: Vec::new(), moves: Vec::new(), ends: ends_by_destination(&run.column) }
 }
 
 /// One column: its blocks made units, then each step in turn. With `preview`, the column after each step, with what
@@ -1282,6 +1289,7 @@ fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Object>], mut 
     for (name, step, settings) in &prepared.steps {
         let before = preview.is_some().then(|| run.said.clone());
         let written = run.rows.len();
+        let moved = run.step_moves.len();
         let fits: Vec<UnitId> = match (preview.is_some(), step) {
             (true, StepRun::Formula(_)) => formula_fits(&run, settings).into_iter().map(|at| run.column.units()[at].id).collect(),
             (true, StepRun::BuiltIn(_) | StepRun::Allocation(_)) => run.column.units().iter().map(|u| u.id).collect(),
@@ -1301,6 +1309,7 @@ fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Object>], mut 
             cell.reads = run.reads.as_ref().map(|r| std::mem::take(&mut *r.borrow_mut())).unwrap_or_default();
             cell.workings = run.workings.as_ref().map(|w| std::mem::take(&mut *w.borrow_mut())).unwrap_or_default();
             cell.writes = writes_of(&run.rows[written..], volume);
+            cell.moves = run.step_moves[moved..].to_vec();
             match step {
                 StepRun::Formula(formula) => {
                     let f = settings.formula.as_ref();

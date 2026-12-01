@@ -744,6 +744,21 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
   expect('dilution unit by unit shows the four dilution settings it read and where each came from, and its script', named && script.includes('column.move('), { reads: reads.length, script: script.length });
   await picture?.('case-unit-by-unit');
 
+  // loss, a Move step (decision 0115, 5d): its moves in the block, each with its line; the block before and after,
+  // balancing; move's note.
+  await pick('loss');
+  for (let k = 0; k < 100 && !pane()?.querySelector('[data-slot="cell-block-balance"]'); k++) await wait(100);
+  const moved = [...(pane()?.querySelectorAll<HTMLElement>('[data-slot="cell-move"]') ?? [])].map((m) => m.dataset.to ?? '');
+  const holds = pane()?.querySelector<HTMLElement>('[data-slot="cell-block-balance"]')?.dataset.holds;
+  const ground = pane()?.querySelector<HTMLElement>('[data-slot="cell-block-balance"] tr[data-end="ground"]')?.textContent ?? '';
+  const note = pane()?.querySelector('[data-slot="move-note"]')?.textContent ?? '';
+  expect(
+    "loss unit by unit lists the block's moves, the block before and after balancing, and move's note",
+    moved.length > 0 && moved.every((t) => t.startsWith('loss')) && holds === 'yes' && ground !== '' && note.includes('column.move('),
+    { moved: moved.slice(0, 6), holds, note: note.slice(0, 60) },
+  );
+  await picture?.('case-step-moves');
+
   // Workings for the rest of the built-in steps (decision 0082, workstream 4): in_situ, join_benches and final.
   const whats = async (step: string) => {
     await pick(step);
@@ -979,6 +994,16 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   for (let k = 0; k < 50 && !balance()?.querySelector('tr[data-kind]'); k++) await wait(100);
   const stages = [...(balance()?.querySelectorAll<HTMLElement>('tr[data-kind="stage"]') ?? [])].map((r) => r.dataset.balance);
   const checks = [...(balance()?.querySelectorAll<HTMLElement>('tr[data-kind="check"]') ?? [])].map((r) => r.dataset.holds);
+  // Where the node's material ended, from the table's moves sent apart (decision 0115, 5d): ground and the losses, the
+  // total, and the moves added up by step and destination.
+  for (let k = 0; k < 50 && !balance()?.querySelector('[data-slot="reserves-ends"] tr[data-end="total"]'); k++) await wait(100);
+  const ends = [...(balance()?.querySelectorAll<HTMLElement>('[data-slot="reserves-ends"] tr[data-end]') ?? [])].map((r) => r.dataset.end ?? '');
+  const groups = [...(balance()?.querySelectorAll<HTMLElement>('[data-slot="reserves-move-groups"] tr[data-group]') ?? [])].map((r) => r.dataset.group ?? '');
+  expect(
+    "the Balance view says where the material ended, from the table's moves: ground, the losses and the total, and the moves by step and destination",
+    ends[0] === 'ground' && ends.some((e) => e.startsWith('loss')) && ends.includes('total') && groups.some((g) => g.includes(' by loss: ')),
+    { ends, groups: groups.slice(0, 6) },
+  );
   // The Reserves table as a tab again, in front, filling the window for its picture.
   pressIn(nb(), 'Tables as a tab');
   await wait(300);

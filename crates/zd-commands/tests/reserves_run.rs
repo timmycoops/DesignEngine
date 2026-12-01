@@ -4000,6 +4000,62 @@ fn a_step_moves_material_and_the_table_keeps_each_move_and_where_it_ended() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The Recipe and the Balance view read the moves (decision 0115, 5d): the Move step's cell holds the three moves it made
+/// in the column and where the column stood after it, the step before's ends being the block before (120,000 m³ all in
+/// the ground) and its own the block after (118,000 m³ left, 1,000 roof loss, 500 floor loss, 500 roof dilution). Under a
+/// node of the table's tree, with or without the case, the moves are counted, listed up to a limit and added up by step
+/// and destination; a strip the column isn't on has none and no ends.
+#[test]
+fn the_recipe_and_the_balance_view_read_a_step_s_moves() {
+    use zd_commands::builtin::{column_under, table_balance_under, table_moves_under};
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let (flow, _) = allocation_flow(&mut s, "Move", MOVE_STEP, "roof_loss_moved (m),floor_loss_moved (m),roof_dilution_moved (m)
+0.2,0.1,0.1
+");
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    let id = created(&record)[0];
+    let words = |w: &[&str]| w.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+    let opened = table_column(s.project(), s.log(), id, &words(&["Pit", "1", "B1"]), &Unsaved::default()).unwrap();
+    let at = opened.steps.iter().position(|c| c.step == "allocate").expect("the Move step's cell");
+    let cell = &opened.steps[at];
+    assert_eq!(cell.moves, table(&s, id).moves, "the step's moves are the table's: it's the only Move step");
+    assert!(opened.steps.iter().enumerate().all(|(i, c)| i == at || c.moves.is_empty()), "no other step moves");
+    let before = &opened.steps[at - 1].ends;
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(close(before["ground"], 120_000.0), "{before:?}");
+    for (k, v) in [("ground", 118_000.0), ("loss (roof)", 1_000.0), ("loss (floor)", 500.0), ("dilution (roof)", 500.0)] {
+        assert!(close(cell.ends[k], v), "{k}: {:?}", cell.ends);
+    }
+    assert!(close(cell.ends.values().sum::<f64>(), 120_000.0));
+    let json = serde_json::to_value(cell).unwrap();
+    assert_eq!(json["moves"].as_array().map(Vec::len), Some(3), "sent with the cell");
+    assert!(serde_json::to_value(&opened.steps[0]).unwrap().get("moves").is_none(), "none sent for a step that moves nothing");
+
+    // Under a node: the pit, the strip with the case first, the block's seam below it; another strip none.
+    assert!(column_under("Base › Pit › 1 › B1", &[]));
+    assert!(column_under("Base › Pit › 1 › B1", &words(&["pit", "1"])));
+    assert!(column_under("Base › Pit › 1 › B1", &words(&["Base", "Pit", "1"])));
+    assert!(column_under("Base › Pit › 1 › B1", &words(&["Pit", "1", "B1", "A"])));
+    assert!(!column_under("Base › Pit › 1 › B1", &words(&["Pit", "2"])));
+    let under = table_moves_under(s.project(), id, &words(&["Pit"]), 2).unwrap();
+    assert_eq!((under.count, under.moves.len()), (3, 2), "counted, listed up to the limit");
+    let groups: Vec<(&str, &str, usize, f64, Option<f64>)> = under.groups.iter().map(|g| (g.step.as_str(), g.to.as_str(), g.count, g.bcm, g.tonnes)).collect();
+    let want = [("allocate", "loss (roof)", 1, 1_000.0, 1_400.0), ("allocate", "loss (floor)", 1, 500.0, 700.0), ("allocate", "dilution (roof)", 1, 500.0, 1_150.0)];
+    assert_eq!(groups.len(), want.len(), "{groups:?}");
+    for (g, w) in groups.iter().zip(&want) {
+        assert_eq!((g.0, g.1, g.2), (w.0, w.1, w.2));
+        assert!(close(g.3, w.3) && close(g.4.unwrap(), w.4), "{g:?} against {w:?}");
+    }
+    let balance = table_balance_under(s.project(), id, &words(&["Pit", "1"])).unwrap();
+    assert!(close(balance.total, 120_000.0) && balance.columns == 1 && balance.moves == 3, "{balance:?}");
+    let elsewhere = table_moves_under(s.project(), id, &words(&["Pit", "2"]), 10).unwrap();
+    assert_eq!((elsewhere.count, elsewhere.groups.len()), (0, 0));
+    let none = table_balance_under(s.project(), id, &words(&["Pit", "2"])).unwrap();
+    assert_eq!((none.columns, none.moves, none.total), (0, 0, 0.0));
+}
+
 /// A move asking for more than the unit holds stops the block, said with the unit, and nothing is trimmed.
 #[test]
 fn a_move_asking_for_more_than_is_there_stops_the_block() {

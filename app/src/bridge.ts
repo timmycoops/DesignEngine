@@ -840,6 +840,10 @@ export const reservesBreakdown = (object: string, node: string[], open: string[]
 /** The solids a reserves table's node was made from, to select. */
 /** A node's solids (decisions 0075, 0090): those on the table's leaves under it, and with `when` on the leaves it keeps. */
 export const reservesSolids = (object: string, node: string[], when?: Record<string, string>) => invoke<string[]>('reserves_solids', { object, node, when });
+/** The moves a table's last run made under a node of its tree (decision 0115, 5d), sent apart from its other details. */
+export const tableMoves = (object: string, node: string[], limit: number) => invoke<MovesUnder>('table_moves', { object, node, limit });
+/** Where a table's material ended under a node of its tree (decision 0115, 5d). */
+export const tableBalance = (object: string, node: string[]) => invoke<TableBalance>('table_balance', { object, node });
 /** A reserves field's value for each block solid of the table's case, its leaf's or its block's (decision 0075, point 7). */
 export const reservesFieldValues = (object: string, column: string, byBlock: boolean) => invoke<[string, number][]>('reserves_field_values', { object, column, byBlock });
 /** Where a solid sits in a reserves table, or null if it isn't in it. */
@@ -895,6 +899,52 @@ export interface ColumnStep {
   writes: StepWrite[];
   /** The fields of the units the step reads (decision 0084): a built-in step's as declared, a formula's off its source. */
   fields_read: string[];
+  /** The moves the step made in this column (decision 0115, 5d), in the order made; none for a step that moves nothing. */
+  moves?: TableMove[];
+  /** Where the column's material stands after the step, BCM by destination in words, the underburden apart (`underburden: ground`). */
+  ends: Record<string, number>;
+}
+
+/**
+ * A move a step made (decision 0115): the block column it was made in (`Base › Pit › 3 › B1`), the unit it came off, where
+ * it went in words (`loss (roof) into 1 waste A`) and into which unit, BCM and tonnes, the step, the line and the
+ * parameter rows read.
+ */
+export interface TableMove {
+  column: string;
+  from: string;
+  to: string;
+  into?: string;
+  bcm: number;
+  tonnes?: number;
+  step: string;
+  line?: number;
+  read?: string;
+}
+
+/** Moves of one step to one destination (without the section it went into), added up; tonnes where each had a density. */
+export interface MoveGroup {
+  step: string;
+  to: string;
+  count: number;
+  bcm: number;
+  tonnes: number | null;
+}
+
+/** The moves under a node of a table's tree: how many, the first few asked for, and all of them by step and destination. */
+export interface MovesUnder {
+  count: number;
+  moves: TableMove[];
+  groups: MoveGroup[];
+}
+
+/** Where a table's material ended under a node (decision 0115): BCM by destination, their total (the blocks' in situ), the underburden apart. */
+export interface TableBalance {
+  ends: Record<string, number>;
+  total: number;
+  underburden: number;
+  columns: number;
+  moves: number;
 }
 
 /** What a step wrote to one folder of the reserves table (decision 0084): the units its pieces came from, or went onto, and the volume. */
