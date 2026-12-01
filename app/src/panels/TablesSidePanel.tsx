@@ -13,6 +13,7 @@ import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
 import { RangesView } from './RangesView';
+import { MakeTable } from './MakeTable';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -162,7 +163,17 @@ export function TablesSidePanel() {
                     object={r.section === 'dataflows' && r.id ? byId.get(r.id) : undefined}
                   />
                 ))}
-              {s.id === 'case' && cases.heads.length === 0 && <div className="px-3 text-muted-foreground">none yet: + in a table's Recipe, then New table</div>}
+              {s.id === 'case' && (
+                <button
+                  type="button"
+                  className={cn('mx-2 mt-1 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded border border-dashed border-primary px-2 py-1 text-left font-semibold hover:bg-selection', section === 'make' && 'bg-selection')}
+                  onClick={() => openItem('make')}
+                  title="Turn block solids into a reserves table, four questions in turn (decision 0116)"
+                  data-slot="make-table-open"
+                >
+                  <span className="text-primary">+</span> Make a table from solids
+                </button>
+              )}
               {s.id === 'dataflows' && (
                 <>
                   <button type="button" className={cn('block w-full truncate py-0.5 pl-3 text-left text-muted-foreground hover:bg-accent hover:text-foreground', section === 'dataflows' && id === NEW_SCRIPT && 'bg-selection text-primary')} onClick={() => openItem('dataflows', NEW_SCRIPT)} data-slot="new-script">
@@ -178,7 +189,7 @@ export function TablesSidePanel() {
         <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
           {section === 'inputs' && (id === OBJECTS || !id ? <BlockTable /> : <ReservesTable key={id} tableId={id} picker={null} onDeleted={() => openItem('inputs', OBJECTS)} />)}
           {section === 'case' && table && <TableBar table={table} view={view} />}
-          {section === 'case' && !table && cases.heads.length === 0 && <Empty words="No table yet. A table is made from a block layer with New table (Recipe's +, on a table already there) or the workflow on Design, or from Python." />}
+          {(section === 'make' || (section === 'case' && !table && cases.heads.length === 0)) && <MakeTable />}
           {section === 'case' && table && view === 'grid' && <ReservesTable key={table.id} tableId={table.id} picker={null} onDeleted={() => openItem('case', null)} />}
           {section === 'case' && table && view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={showParam} />}
           {section === 'case' && table && view === 'ranges' && <RangesView table={table} />}

@@ -55,6 +55,9 @@ function readView(): View {
   }
 }
 
+/** Opens the next reserves table shown on its grid, its Breakdown or its Balance (Make a table's What next, decision 0116). */
+export const openReservesAs = (view: View) => writeView(view);
+
 function writeView(view: View) {
   try {
     localStorage.setItem(VIEW_KEY, view);

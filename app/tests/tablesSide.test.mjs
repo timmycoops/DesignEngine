@@ -2,7 +2,7 @@
 // what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { caseOpen, itemNow, listOf, OBJECTS, onItem, openItem, openObject, paramNow, resetItems, SECTIONS, sectionOf, setCase, tableViewNow } from '../src/workspace/tablesSide.ts';
+import { caseOpen, itemNow, listOf, makeTableFrom, OBJECTS, onItem, openItem, openObject, paramNow, resetItems, SECTIONS, sectionOf, setCase, tableViewNow, takeMakeFrom } from '../src/workspace/tablesSide.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
 
 const objects = [
@@ -102,10 +102,12 @@ test('opening a table makes it the one the top row runs; a result is its grid; p
 test("each of the list's sections is an item for Find a command, opened in the Tables panel, never a tab of its own", () => {
   // Parameters and Results stay items, so what asks for them still opens them: inside the table open (0112).
   assert.deepEqual(
-    PANELS.filter((p) => isItem(p.id) && p.id !== 'params' && p.id !== 'results').map((p) => p.id),
+    PANELS.filter((p) => isItem(p.id) && p.id !== 'params' && p.id !== 'results' && p.id !== 'make').map((p) => p.id),
     SECTIONS.map((s) => s.id),
   );
   assert.ok(isItem('params') && isItem('results'));
+  // Make a table (decision 0116): an item opened from the list's + under Tables, not a section of its own.
+  assert.ok(isItem('make') && !SECTIONS.some((s) => s.id === 'make'));
   assert.ok(!isItem('tables') && !isItem('restable'));
   // Each found by its own name: a table is "Table" in Find a command, "Tables" the Design side's panel under the view.
   assert.deepEqual(
@@ -122,4 +124,15 @@ test('the view is beside the Tables side only with it popped out, so the case pi
   assert.equal(viewBeside(), true, 'popped out: the main window on Design shows the view, the case in its own window');
   resetItems();
   assert.equal(viewBeside(), false);
+});
+
+test("blocks handed over from Design's Solids row open Make a table, taken once, the table the top row runs left as it was (decision 0116)", () => {
+  resetItems();
+  setCase('t1');
+  makeTableFrom({ solids: ['a', 'b'], words: 'picked on Design' });
+  assert.deepEqual(itemNow(), { section: 'make', id: null });
+  assert.equal(caseOpen(), 't1', 'Make a table is no case');
+  assert.deepEqual(takeMakeFrom(), { solids: ['a', 'b'], words: 'picked on Design' });
+  assert.equal(takeMakeFrom(), null, 'read once');
+  resetItems();
 });

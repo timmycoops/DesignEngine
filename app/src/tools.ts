@@ -157,6 +157,7 @@ export type ToolAction =
   | 'export.visible_strings'
   | 'export.visible_solids'
   | 'solids.repair'
+  | 'solids.make_table'
   | 'panels.hide'
   | 'panels.reset'
   | 'view.select'
@@ -295,6 +296,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'cut:benches', stage: 'solids', label: 'By benches', tip: 'Cuts pieces at bench levels, by the bench rules.', icon: 'benches', panel: 'cut', mode: 'benches', command: 'solid.cut_by_benches', step: { takes: 'solids and bench rules' } },
   { key: 'cut:polygons', stage: 'solids', label: 'By blocks', tip: 'Cuts solids vertically into blocks, by named polygons.', icon: 'by-blocks', panel: 'cut', mode: 'polygons', command: 'solid.cut_by_polygons', step: { takes: 'solids and block polygons' } },
   { key: 'restable:objects', stage: 'solids', label: 'Objects table', tip: 'objects and their attributes as a table, solids first, to find by name, sort, filter, group, add up, select, hide or delete', icon: 'blocks', panel: 'restable', mode: 'objects' },
+  { key: 'solids.make_table', stage: 'solids', label: 'Make a reserves table from blocks', short: 'Reserves table', tip: 'Makes a reserves table from the blocks the tool works on (picked, their layer or on show): opens Make a table on Tables with them as its blocks.', icon: 'case', action: 'solids.make_table' },
   { key: 'solids.repair', stage: 'solids', label: 'Repair', tip: 'Fixes closed meshes kept as surfaces because they could not be solids', icon: 'repair', command: 'solid.repair', action: 'solids.repair' },
   { key: 'import.solids', stage: 'solids', label: 'Import solids', tip: 'A zip of solids, or files of them', command: 'solid.import_many', action: 'import.solids', menu: { in: 'import', at: 4, name: 'A zip or files…', under: SOLIDS_MENU } },
   { key: 'import.solids_folder', stage: 'solids', label: 'Import a folder of solids', tip: 'Every solid in a folder', command: 'solid.import_many', action: 'import.solids_folder', menu: { in: 'import', at: 5, name: 'A folder…', under: SOLIDS_MENU } },
@@ -319,6 +321,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'inputs', stage: 'tables', label: 'Inputs', tip: "what a table reads from Design: the Objects table, and any table imported in the solids' place", icon: 'blocks', panel: 'inputs' },
   { key: 'dataflows', stage: 'tables', label: 'Library', tip: "the standard parameter tables, dataflows and recipes a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
   { key: 'results', stage: 'tables', label: 'Results', tip: "a table's grid, its leaves grouped by strip, block or seam, or a node broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'results' },
+  { key: 'make', stage: 'tables', label: 'Make a reserves table', tip: 'block solids made a reserves table: which blocks, which geology, how they are worked out and its name, then what to do next', icon: 'case', panel: 'make' },
   { key: 'schedule', stage: 'tables', label: 'Schedule', tip: "the schedule quantities a table's run gives, for the scheduler: its place kept, not built yet (0100)", icon: 'report', panel: 'schedule' },
   { key: 'params', stage: 'tables', label: 'Parameters', tip: 'the open table\'s own parameter tables and dataflows edited as grids, a picked solid\'s values marked where they come from', icon: 'parameters', panel: 'params' },
   // The Tables panel under the view: the Objects table, or any table picked at its head (decision 0108: on Design).
@@ -465,6 +468,7 @@ export const ROWS: Record<RowId, readonly RowItem[]> = {
     '|',
     'restable:objects',
     'solids.repair',
+    'solids.make_table',
     '|',
     { label: 'Import solids', icon: 'solids-in', tip: 'Closed triangulations in Vulcan .00t or DXF files, or a zip or folder of them', keys: ['import.solids', 'import.solids_folder', 'import.solids_repaired', 'import.solids_folder_repaired'] },
     { label: 'Export solids', icon: 'solids-out', tip: 'Solids out as a zip or a folder, a DXF each', keys: ['export.selected_solids', 'export.visible_solids'] },
@@ -472,7 +476,7 @@ export const ROWS: Record<RowId, readonly RowItem[]> = {
   geology: ['import.vulcan_grid', 'seam.suggest', 'seam.build', 'seam.relink', '|', 'reserves:interrogate', 'reserves:compare'],
   // The Tables side's list down the left (decision 0108, workstream 4), in the order the work flows: no ribbon row of its
   // own there, the list is the row; Find a command lists them.
-  tables: ['inputs', 'case', 'dataflows', 'schedule', '|', 'tables'],
+  tables: ['inputs', 'case', 'make', 'dataflows', 'schedule', '|', 'tables'],
 };
 
 /** At the end of every Design row: what works on whatever is picked, strings, surfaces, solids and grids alike. */

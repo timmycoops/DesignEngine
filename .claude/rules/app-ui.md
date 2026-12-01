@@ -43,6 +43,8 @@ changes the map here first, in its own decision.
     solids and Interrogate read it, and say what it takes where their own choice was. A new tool that takes solids
     reads it too.
   - Running a case: Run in the top row (`CaseRun`), on the case picked there or opened in the list.
+  - Making a table from solids: Make a table (`MakeTable.tsx`, decision 0116), opened from the list's + under
+    Tables, the empty Tables page, Find a command or the Solids row's Make a reserves table from blocks (works-on).
   - Editing a settings table: Parameters. Elsewhere it's shown and links there.
   - A workflow: one document.
   - Shaping design outputs for a dataflow: a prepared input, under Inputs.
