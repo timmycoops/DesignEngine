@@ -115,8 +115,18 @@ function fieldRow(f: BreakdownField, depth: number): FieldRow {
 }
 
 /** A field's value in one column, as shown. */
+/**
+ * Whether a field of words says the very same under every node shown as the node itself (its first column), none
+ * blank: the run's audit, `Reserves assumptions r2`, on every leaf. Then it's said once, in the node's column, and not under each.
+ */
+export function wordsOnce(f: BreakdownField): boolean {
+  if (!f.words || f.words.length < 2) return false;
+  const first = f.words[0];
+  return !!first && f.words.every((w) => w === first);
+}
+
 export function cellText(f: BreakdownField, column: number): string {
-  if (f.words) return f.words[column] ?? '';
+  if (f.words) return column > 0 && wordsOnce(f) ? '' : (f.words[column] ?? '');
   const v = f.values[column];
   return v === null || v === undefined || !Number.isFinite(v) ? '' : fmt(v, decimals(f.unit));
 }

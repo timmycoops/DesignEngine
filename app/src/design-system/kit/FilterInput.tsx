@@ -92,6 +92,32 @@ export function FilterInput({ rows, value, onChange, label = 'Filter by attribut
   // Suggestions as it's typed: open while the box has the focus, where the caret is, the one lit.
   const box = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  // The ticks menu, open or not: closed by any press outside it or Esc, caught on its own page first (capture), so it
+  // closes in a window of its own (decision 0109) and where something under the press keeps the press to itself.
+  const [ticking, setTicking] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!ticking) return;
+    const pages = new Set<Document>([document]);
+    if (trigger.current) pages.add(trigger.current.ownerDocument);
+    const inMenu = (t: EventTarget | null) => {
+      const el = t as Element | null;
+      if (!el || typeof el.closest !== 'function') return false;
+      return !!el.closest('[data-slot="filter-menu"], [data-slot="filter-values-of"]') || (trigger.current?.contains(el) ?? false);
+    };
+    const press = (e: PointerEvent) => !inMenu(e.target) && setTicking(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setTicking(false);
+    for (const page of pages) {
+      page.addEventListener('pointerdown', press, true);
+      page.addEventListener('keydown', key, true);
+    }
+    return () => {
+      for (const page of pages) {
+        page.removeEventListener('pointerdown', press, true);
+        page.removeEventListener('keydown', key, true);
+      }
+    };
+  }, [ticking]);
   const [caret, setCaret] = useState(0);
   const [lit, setLit] = useState(0);
   const offered = useMemo(() => suggest(text, caret, attributes, names), [text, caret, attributes, names]);
@@ -145,9 +171,9 @@ export function FilterInput({ rows, value, onChange, label = 'Filter by attribut
   };
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-1', className)} data-slot="filter-input">
-      <DropdownMenu>
+      <DropdownMenu open={ticking} onOpenChange={setTicking} modal={false}>
         <DropdownMenuTrigger asChild>
-          <IconButton label={`${label}: tick values`} className={cn(filtered && 'bg-primary/20 text-primary')} data-slot="filter-values" data-on={filtered || undefined}>
+          <IconButton ref={trigger} label={`${label}: tick values`} className={cn(filtered && 'bg-primary/20 text-primary')} data-slot="filter-values" data-on={filtered || undefined}>
             <Filter />
           </IconButton>
         </DropdownMenuTrigger>
