@@ -241,6 +241,47 @@ impl PySession {
         to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's own solids set beside the design as it is now (decision 0114): five groups by block name (added, gone,
+    /// changed in the design, changed in the table, changed in both) with volumes, and how many are the same. Nothing
+    /// changes.
+    fn take_in_changes(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let c = zd_commands::builtin::take_in_changes(self.inner.project(), self.inner.log(), object_id(table)?, None).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// Takes a table's solids in again (decision 0114): what's added taken in, what's gone taken off, what changed in the
+    /// design replaced; those changed in the table or in both kept as the table has them unless named in `take`. One
+    /// undo. The run's record.
+    #[pyo3(signature = (table, take=None, keep_gone=false))]
+    fn take_in_again(&mut self, py: Python<'_>, table: &str, take: Option<Vec<String>>, keep_gone: bool) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        let c = zd_commands::builtin::take_in_changes(self.inner.project(), self.inner.log(), id, None).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let take = take.unwrap_or_default();
+        let picked = |i: &&zd_commands::builtin::TakeItem| take.iter().any(|n| n.eq_ignore_ascii_case(&i.name));
+        let replace: Vec<[String; 2]> = c
+            .design
+            .iter()
+            .chain(c.table_changed.iter().filter(picked))
+            .chain(c.both.iter().filter(picked))
+            .filter_map(|i| Some([i.own?.to_string(), i.design?.to_string()]))
+            .collect();
+        let params = serde_json::json!({
+            "table": id,
+            "add": c.added.iter().filter_map(|i| i.design).collect::<Vec<_>>(),
+            "replace": replace,
+            "remove": if keep_gone { Vec::new() } else { c.gone.iter().filter_map(|i| i.own).collect::<Vec<_>>() },
+        });
+        let record = py.detach(|| self.inner.run("table.take_in_again", params)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// The table a solid of a table's own layer belongs to, and its node by that table's levels (decision 0114); None for
+    /// a design solid.
+    fn solid_table(&self, py: Python<'_>, solid: &str) -> PyResult<Py<PyAny>> {
+        let t = zd_commands::builtin::solid_table(self.inner.project(), object_id(solid)?);
+        to_py(py, &serde_json::to_value(t).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// A table's ranges (decision 0113): each with its words (other ranges by name) or the nodes it picked, the nodes it
     /// holds now by name, the picked keys gone, and where it's used. Saved, renamed and deleted by `range.save`,
     /// `range.rename` and `range.delete`.

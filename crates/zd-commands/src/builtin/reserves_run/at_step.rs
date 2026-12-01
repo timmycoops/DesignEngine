@@ -956,6 +956,7 @@ impl CaseAtStep {
             tables: p.tables.clone(),
             blocks: zd_core::BlockPick::of_blocks(objects.iter().copied(), &p.blocks),
             own_layer: None,
+            taken_from: None,
             model: p.model,
             stack: p.stack.clone(),
             parameters: p.parameters.clone(),

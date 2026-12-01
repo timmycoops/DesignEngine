@@ -245,6 +245,10 @@ pub struct TableSetup {
     /// changes nothing in the table; a solid edited, copied or moved on it is the table's own and is read on its next run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_layer: Option<crate::LayerId>,
+    /// Where it took its solids in from (decision 0114): the design layers, the words, and whether it moved them. What
+    /// Take in again sets beside its own solids; none for a table that never took any in, or one taken in before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_from: Option<TakenFrom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<crate::ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -263,6 +267,19 @@ pub struct TableSetup {
     /// case's list of dataflows is `dataflow` then these. A setup saved before has none, a list of one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_dataflows: Vec<RowDataflow>,
+}
+
+/// Where a table took its solids in from (decision 0114, Take in plan decision 1): the design's layers and the words that
+/// picked them there (naming the table's range Taken in, 0113), and whether they were moved rather than copied.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakenFrom {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<crate::LayerId>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub filter: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// A dataflow a case runs on its table's rows (Reserves case plan, decisions 2 to 4): a row dataflow, its own settings
