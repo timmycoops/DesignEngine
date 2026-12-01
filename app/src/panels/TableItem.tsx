@@ -1,5 +1,5 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { BookDown, BookUp, Copy, GitCompare } from 'lucide-react';
+import { BookDown, BookUp, Copy, GitCompare, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
 import { CellInput, Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
@@ -9,13 +9,14 @@ import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFil
 import { openItem, setTableView, type TableView } from '@/workspace/tablesSide';
 import { freeName } from './newCase';
 import { useTableRanges } from './RangesView';
+import { TakeInAgain } from './TakeInAgain';
 
 /**
  * A table opened on the Tables side (decision 0112): its name, how it's shown (its grid, its recipe a step at a time, or
- * its own parameters), and what's done to it whole: Copy table, Compare with another, Save to library and Add from
+ * its own parameters), and what's done to it whole: Take in again (decision 0114), Copy table, Compare with another, Save to library and Add from
  * library (Recipe and library plan, decisions 5, 7 and 8). Each form opens under the bar, one at a time.
  */
-type Form = 'copy' | 'compare' | 'save' | 'add' | null;
+type Form = 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
 
 const VIEWS: readonly TableView[] = ['grid', 'recipe', 'parameters', 'ranges'];
 const VIEW_WORDS: Record<TableView, string> = { grid: 'Grid', recipe: 'Recipe', parameters: 'Parameters', ranges: 'Ranges' };
@@ -42,6 +43,7 @@ export function TableBar({ table, view }: { table: { id: string; name: string };
         </span>
         <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table as its grid, its recipe a step at a time, its own parameters, or its ranges" />
         <span className="ml-auto flex flex-wrap items-center gap-1">
+          {button('again', <RefreshCw className="size-3" />, 'Take in again…', "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in")}
           {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}
           {button('compare', <GitCompare className="size-3" />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals")}
           {button('save', <BookUp className="size-3" />, 'Save to library…', 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision')}
@@ -49,6 +51,7 @@ export function TableBar({ table, view }: { table: { id: string; name: string };
         </span>
       </div>
       <SaidLine said={said} oneLine className="px-2 pb-1" slot="table-said" />
+      {form === 'again' && <TakeInAgain table={table} onDone={done} />}
       {form === 'copy' && <CopyTable table={table} onDone={done} />}
       {form === 'compare' && <CompareTables table={table} />}
       {form === 'save' && <SaveToLibrary table={table} onDone={done} />}

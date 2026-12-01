@@ -31,6 +31,8 @@ fn main() {
             commands::table_compare,
             commands::table_recipe,
             commands::table_ranges,
+            commands::take_in_changes,
+            commands::solid_table,
             commands::run_workflow,
             commands::add_waste_allocation,
             commands::parameters_read_by,

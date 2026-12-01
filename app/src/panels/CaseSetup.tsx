@@ -10,6 +10,7 @@ import { coalOf } from './newCase';
 import { countWords, foldsNames } from './reservesCase';
 import { namesIn, onlyRange, rangeAlone, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
+import { TakeBlocksInSaid } from './TakeInAgain';
 
 /**
  * A case's setup (Table setup plan, decision 5; in the Reserves case tab since the Reserves case plan's workstream 7,
@@ -243,8 +244,11 @@ function OwnSolids({ view, save }: { view: SetupView; save: Save }) {
   const models = objects.filter((o) => o.kind === 'seam_model');
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
+  // Interrogate with any seam model (0114, decision 7), the case's own unless another is picked.
+  const [picked, setPicked] = useState('');
+  const model = picked || view.model?.id || models[0]?.id || '';
+  const modelName = models.find((m) => m.id === model)?.name ?? 'the seam model';
   const interrogate = async () => {
-    const model = view.model?.id;
     if (!model) return;
     setBusy(true);
     setSaid(null);
@@ -252,7 +256,7 @@ function OwnSolids({ view, save }: { view: SetupView; save: Save }) {
       const ids = solids.map((s) => s.id);
       const coal = coalOf(ids, (await objectsAttributes(ids)) as Attributes[]);
       const reply = await runRecord('solid.interrogate', { solids: coal, model });
-      setSaid(reply.error ? refused(reply.error) : ok(`${coal.length} coal blocks of ${view.table.name} interrogated with ${view.model?.name}: the case is out of date until it's run from Run.`));
+      setSaid(reply.error ? refused(reply.error) : ok(`${coal.length} coal blocks of ${view.table.name} interrogated with ${modelName}: the case is out of date until it's run from Run.`));
     } finally {
       setBusy(false);
     }
@@ -283,17 +287,28 @@ function OwnSolids({ view, save }: { view: SetupView; save: Save }) {
             </option>
           ))}
         </Select>
+      </div>
+      <div className="flex items-center gap-2">
         <Button
           size="sm"
           variant="outline"
           className="h-6 px-2"
-          disabled={busy || !view.model || solids.length === 0}
+          disabled={busy || !model || solids.length === 0}
           onClick={() => void interrogate()}
           data-slot="setup-interrogate"
-          title={view.model ? `Each coal block's seam grids averaged over it and written onto it, matched by its seam name, from ${view.model.name}` : 'Order the case by a seam model first'}
+          title={model ? `Each coal block's seam grids averaged over it and written onto it, matched by its seam name, from ${modelName}` : 'The project has no seam model'}
         >
           {busy ? 'Interrogating…' : 'Interrogate its coal'}
         </Button>
+        <span className="text-muted-foreground">with</span>
+        <Select className="h-6 w-56" aria-label="The seam model to interrogate with" value={model} onChange={(e) => setPicked(e.target.value)} data-slot="setup-interrogate-model">
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+              {m.id === view.model?.id ? ' (the case’s)' : ''}
+            </option>
+          ))}
+        </Select>
       </div>
       <SaidLine said={said} oneLine slot="setup-interrogate-said" />
     </SetupPart>
@@ -343,6 +358,8 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
             onChange={(next) => void save((s) => (s.blocks.layers = next.map(([id]) => id)), 'Layers')}
           />
           <AddFrom label="+ Add a layer" choices={layers.filter((l) => !b.layers.some(([id]) => id === l.id))} onAdd={(id) => void save((s) => (s.blocks.layers = [...(s.blocks.layers ?? []), id]), 'Layer added')} />
+          {/* A case made before 0110 follows the design (0114, decision 6): its blocks taken in once, onto its own layer. */}
+          <TakeBlocksInSaid table={view.table} />
           <div className="text-muted-foreground">Solids on these layers that fit the filter, a block added to a layer taken up at the next run:</div>
           {ranges.length > 0 && (
             <div className="flex items-center gap-1" data-slot="setup-input-range">

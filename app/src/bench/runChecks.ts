@@ -33,6 +33,7 @@ import { checkCase } from './caseCheck';
 import { checkFields } from './fieldsCheck';
 import { checkLibrary } from './libraryCheck';
 import { checkRanges } from './rangesCheck';
+import { checkTakeInAgain } from './takeAgainCheck';
 import { checkSectionGuide } from './sectionGuideCheck';
 import { checkClicks } from './clicksCheck';
 import { checkStringEdits } from './stringEditsCheck';
@@ -75,6 +76,7 @@ export async function runChecks(
   strings: () => StringLayer | null,
   selection: () => string[],
   dock: () => DockviewApi | null,
+  pick: (ids: string[]) => void = () => {},
 ): Promise<void> {
   const tool = new PolylineTool(viewport);
   const canvas = viewport.renderer.domElement;
@@ -95,7 +97,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.take_in_again) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -120,6 +122,8 @@ export async function runChecks(
       results.select = await checkSelect(viewport, log, show, selection);
     } else if (config.shell) {
       results.shell = await checkShell(viewport, log, dock, show, section, config.pictures ? { project: config.dataflow } : null);
+    } else if (config.take_in_again) {
+      results.take_in_again = await checkTakeInAgain(config.take_in_again, log, show, dock, pick, config.pictures ? viewport : null);
     } else if (config.ranges) {
       results.ranges = await checkRanges(config.ranges, log, show, dock, config.pictures ? viewport : null);
     } else if (config.library) {

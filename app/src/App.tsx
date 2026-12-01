@@ -737,7 +737,7 @@ export default function App() {
         if (!config.solids && !config.shell) dockRef.current?.getPanel('viewport')?.api.maximize();
         await created.nextFrame();
         await created.nextFrame();
-        await runChecks(created, config, (text) => setStatus({ text }), show, () => sectionRef.current, () => stringsRef.current, () => selectionRef.current, () => dockRef.current);
+        await runChecks(created, config, (text) => setStatus({ text }), show, () => sectionRef.current, () => stringsRef.current, () => selectionRef.current, () => dockRef.current, (ids) => setSelection(ids));
       }
     });
     return () => {

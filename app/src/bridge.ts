@@ -1304,6 +1304,48 @@ export interface RangeView {
   used_by: string[];
 }
 export const tableRanges = (table: string) => invoke<RangeView[]>('table_ranges', { table });
+/** One block set beside the design by name (decision 0114): the design's solid and the table's, with their volumes. */
+export interface TakeItem {
+  name: string;
+  design: string | null;
+  own: string | null;
+  design_volume: number | null;
+  table_volume: number | null;
+}
+/** A table's own solids set beside the design (decision 0114): five groups by block name, and how many are the same. */
+export interface TakeInChanges {
+  table: string;
+  /** The design layers by name, and the words (ranges by name), it was set beside. */
+  layers: string[];
+  filter: Record<string, string>;
+  moved: boolean;
+  added: TakeItem[];
+  gone: TakeItem[];
+  design: TakeItem[];
+  table_changed: TakeItem[];
+  both: TakeItem[];
+  same: number;
+  twice: string[];
+}
+/** Where a table took its solids in from (decision 0114): layer ids, words with its ranges by id, and whether moved. */
+export interface TakenFrom {
+  layers?: string[];
+  filter?: Record<string, string>;
+  moved?: boolean;
+}
+/**
+ * The five groups, from where the table took its solids in, or other layers and words (ranges by name) asked in their
+ * place: then `from` is them as `table.take_in_again` keeps them.
+ */
+export const takeInChanges = (table: string, from: { layers: string[]; filter: Record<string, string> } | null = null) =>
+  invoke<{ changes: TakeInChanges; from: TakenFrom | null }>('take_in_changes', { table, from });
+/** The table and node one of a table's own solids belongs to (decision 0114, point 8); null for any other solid. */
+export interface SolidTable {
+  table: string;
+  name: string;
+  node: string[];
+}
+export const solidTable = (solid: string) => invoke<SolidTable | null>('solid_table', { solid });
 /** Saves to `path` (a `.zdp` file), or to the file last opened or saved. */
 export const saveProject = (path?: string) => invoke<SaveReply>('save_project', { path: path ?? null });
 export const setLayerVisible = async (layer: string, visible: boolean) =>
@@ -2079,6 +2121,8 @@ export interface BenchConfig {
   library: string | null;
   /** With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b). */
   ranges: string | null;
+  /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
+  take_in_again: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

@@ -873,6 +873,60 @@ pub async fn table_ranges(table: ObjectId, state: State<'_, AppState>) -> Result
     .await?
 }
 
+/// Where Take in again sets a table's solids beside, asked in the app's words (decision 0114, point 1): the design layers
+/// and the words, ranges by name.
+#[derive(Debug, serde::Deserialize)]
+pub struct TakeFromAsked {
+    layers: Vec<LayerId>,
+    #[serde(default)]
+    filter: std::collections::BTreeMap<String, String>,
+}
+
+/// The five groups (decision 0114), and where they were read from when other layers or words were asked, its ranges by
+/// id, for `table.take_in_again` to keep.
+#[derive(Debug, Serialize)]
+pub struct TakeInLook {
+    changes: zd_commands::builtin::TakeInChanges,
+    from: Option<zd_core::TakenFrom>,
+}
+
+/// A table's own solids set beside the design (decision 0114): what's added, gone, changed in the design, in the table
+/// or in both, nothing changed.
+#[tauri::command]
+pub async fn take_in_changes(table: ObjectId, from: Option<TakeFromAsked>, state: State<'_, AppState>) -> Result<TakeInLook, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let (project, log) = (app.session.project(), app.session.log());
+        let asked = match from {
+            None => None,
+            Some(f) => {
+                let ranges = match project.object(table).map(|o| &o.body) {
+                    Some(Body::Table(t)) => t.ranges.clone(),
+                    _ => return Err(format!("{table} isn't a table")),
+                };
+                let filter = zd_core::ranges::to_ids(&ranges, &f.filter)?;
+                let moved = zd_commands::builtin::taken_from(project, log, table).is_some_and(|x| x.moved);
+                Some(zd_core::TakenFrom { layers: f.layers, filter, moved })
+            }
+        };
+        let changes = zd_commands::builtin::take_in_changes(project, log, table, asked.clone()).map_err(|e| e.to_string())?;
+        Ok(TakeInLook { changes, from: asked })
+    })
+    .await?
+}
+
+/// The table and node one of a table's own solids belongs to (decision 0114, point 8), for Properties; none for any other.
+#[tauri::command]
+pub async fn solid_table(solid: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::SolidTable>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        Ok(zd_commands::builtin::solid_table(app.session.project(), solid))
+    })
+    .await?
+}
+
 /// A table's recipe objects, each with its library note (decision 1).
 #[tauri::command]
 pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::OwnObject>, String> {
@@ -2354,6 +2408,8 @@ pub struct BenchConfig {
     library: Option<String>,
     /// With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b).
     ranges: Option<String>,
+    /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
+    take_in_again: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2415,6 +2471,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
         library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
+        take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }
