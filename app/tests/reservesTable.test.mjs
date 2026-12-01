@@ -2,7 +2,7 @@
 // shows, on a made-up breakdown. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdownCsv, cellText, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, nodeForLeaf } from '../src/panels/reservesTable.ts';
+import { breakdownCsv, cellText, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, nodeForLeaf } from '../src/panels/reservesTable.ts';
 
 const field = (column, unit, values, words = null) => {
   const parts = column.split('\\');
@@ -183,4 +183,17 @@ test('Show then Isolate: Isolate starts from the screen as Show found it, so the
   assert.equal(again.objects.find((o) => o.id === 'b1').hidden, false);
   assert.deepEqual(isolation(['b1'], again.objects, again.layers).hide, ['a1'], 'the second hides a1, and b1 is its own');
   assert.equal(asPutBack(objects, before, null).layers, before, 'nothing alone: the screen as it is');
+});
+
+test("words the same under every node as the node itself are said once, in the node's column: the run's audit on every leaf", () => {
+  const audit = { column: 'Summary\Audit\parameters', folders: ['Summary', 'Audit'], name: 'parameters', unit: '', values: [null, null, null, null], words: ['Reserves assumptions r2', 'Reserves assumptions r2', 'Reserves assumptions r2', 'Reserves assumptions r2'] };
+  assert.equal(wordsOnce(audit), true);
+  assert.equal(cellText(audit, 0), 'Reserves assumptions r2');
+  assert.deepEqual([1, 2, 3].map((i) => cellText(audit, i)), ['', '', '']);
+  const seams = { ...audit, words: ['U; M', 'U', 'M', null] };
+  assert.equal(wordsOnce(seams), false, 'words that differ stay under each node');
+  assert.deepEqual([0, 1, 2].map((i) => cellText(seams, i)), ['U; M', 'U', 'M']);
+  assert.equal(wordsOnce({ ...audit, words: ['', 'x'] }), false, 'nothing at the node: not said once');
+  assert.equal(wordsOnce({ ...audit, words: ['Strip', 'Strip', ''] }), false, 'a node with none keeps its blank');
+  assert.equal(wordsOnce({ ...audit, words: ['only'] }), false, 'one column: nothing to save');
 });

@@ -862,8 +862,11 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
                       {breakdown.columns.map((c, i) => (
                         <td
                           key={keyOf(c.path)}
+                          title={r.field.words ? (r.field.words[i] ?? undefined) : undefined}
                           className={cn(
                             'px-2 py-px text-right whitespace-nowrap',
+                            // Words never set a column's width: cut short, the whole on hover.
+                            r.field.words && 'max-w-28 truncate',
                             c.depth === 0 && 'bg-muted/50 font-semibold',
                             c.depth === 1 && 'font-medium',
                             groupStarts.has(i) && 'border-l border-border',
