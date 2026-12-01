@@ -106,7 +106,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   expect('a parameter table shows its filters, values and rows', !!table && table.includes('Filters on') && table.includes('when material') && table.includes('min_parting (m)') && table.includes('Save as CSV'));
   const flow = await shown('Reserves', 'Adds up');
   // The starter's formulas after initialise, qualities weighed by air-dried tonnes Spry's way (decision 0077, 7c).
-  const flowParts = ['small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections', 'rom, rom_qualities, final', 'Reserves assumptions', 'by tonnes (tonnes_ad_per_m3)', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
+  const flowParts = ['set_aside_small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections, loss, dilution, ash_cutoff', 'rom, rom_qualities, final', 'Reserves assumptions', 'by tonnes (tonnes_ad_per_m3)', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
   expect('a dataflow shows its steps, its parameter table by name and its fields', !!flow && flowParts.every(([, ok]) => ok), { found: !!flow, why: notShown, parts: flowParts });
   const base = await shown('Reserves Base', 'Insitu by seam');
   for (let k = 0; k < 50 && !(document.body.textContent ?? '').includes('Working section by seam'); k++) await wait(100);
@@ -706,8 +706,8 @@ async function ownChip(name: string) {
  * Open in the case (decision 0075, 5b; the Reserves case tab since the Reserves case plan's workstream 7 took the Dataflow
  * tab out) on block 3_B1 of the Base table: the case tab opens on the Base table, the block picked on the map. This step
  * unit by unit (the Dataflow tab's step pane): `densities` shows its formula with the lines that ran on the unit followed
- * and rd_is set; `rom_dilution` the four dilution settings it read for it, each with its table and column, and its
- * workings; in_situ, join_benches and final their workings.
+ * and rd_is set; `dilution` the four dilution settings it read for it, each with its table and column, and its
+ * script; in_situ, join_benches and final their workings.
  */
 async function checkColumn(panel: () => HTMLElement | null, expect: Expect, picture: Picture) {
   const buttonIn = (root: HTMLElement | null | undefined, label: string) => [...(root?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === label) ?? null;
@@ -735,13 +735,13 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
   const why = pane()?.querySelector('[data-slot="cell-in"]')?.textContent?.slice(0, 160) ?? '';
   expect('densities unit by unit shows its formula, the lines that ran on the unit followed and rd_is set', ran > 3 && code.includes('in_situ_rd(') && /rd_is = [\d.]+/.test(code), { ran, in: why });
 
-  // rom_dilution: the settings it read for the unit followed, with where each came from; its workings.
-  await pick('rom_dilution');
-  for (let k = 0; k < 100 && !pane()?.querySelector('[data-slot="working"]'); k++) await wait(100);
+  // dilution, the starter Move step: the settings it read for the unit followed, with where each came from; its script.
+  await pick('dilution');
+  for (let k = 0; k < 100 && !pane()?.querySelector('[data-slot="cell-read"]'); k++) await wait(100);
   const reads = [...(pane()?.querySelectorAll<HTMLElement>('[data-slot="cell-read"]') ?? [])].map((r) => r.textContent ?? '');
   const named = ['roof_dilution', 'floor_dilution', 'edge_dilution', 'other_dilution'].every((n) => reads.some((r) => r.startsWith(n) && /\(Reserves assumptions( \(Reserves Base\))?, column \d+\)/.test(r)));
-  const workings = [...(pane()?.querySelectorAll<HTMLElement>('[data-slot="working"]') ?? [])].map((w) => w.dataset.what);
-  expect('rom_dilution unit by unit shows the four dilution settings it read and where each came from, and its workings', named && workings.some((w) => w?.endsWith('dilution')), { reads: reads.length, workings });
+  const script = pane()?.querySelector('[data-slot="cell-code"]')?.textContent ?? '';
+  expect('dilution unit by unit shows the four dilution settings it read and where each came from, and its script', named && script.includes('column.move('), { reads: reads.length, script: script.length });
   await picture?.('case-unit-by-unit');
 
   // Workings for the rest of the built-in steps (decision 0082, workstream 4): in_situ, join_benches and final.

@@ -12,16 +12,15 @@ export interface Stage {
   steps: number[];
 }
 
-/** Each built-in step's stage, in Spry's order. */
+/**
+ * Each built-in step's stage, in Spry's order. The starter Move steps (decision 0115) take the stage of the built-in
+ * step after them: small volumes In situ, loss, dilution and the ash cut-off ROM.
+ */
 const STAGE_OF: Record<string, string> = {
-  small_volumes: 'In situ',
   initialise: 'In situ',
   in_situ: 'In situ',
   join_benches: 'In situ',
   working_sections: 'Working sections',
-  rom_loss: 'ROM',
-  rom_dilution: 'ROM',
-  rom_ash_cutoff: 'ROM',
   rom: 'ROM',
   final: 'Final',
 };
@@ -148,6 +147,12 @@ export function scriptSettings(source: string): string[] {
   const names: string[] = [];
   const add = (n: string) => !names.includes(n) && names.push(n);
   for (const line of source.split('\n').map((l) => l.split('#')[0])) {
+    // A starter Move step's settings, named in its top lines: `ROOF_LOSS = "roof_loss"` (decision 0115).
+    const setting = line.match(/^[A-Z][A-Z0-9_]*\s*=\s*"([^"]+)"\s*$/);
+    if (setting) {
+      add(setting[1]);
+      continue;
+    }
     // As the engine reads them (`zd_core::parameters_read_in`): `p.dip` and a unit's `u.p.dip` alike.
     for (const m of line.matchAll(/(?<![A-Za-z0-9_])p\.([A-Za-z_][A-Za-z0-9_]*)/g)) add(m[1]);
     for (const m of line.matchAll(/getattr\(\s*p\s*,\s*["']([^"']+)["']/g)) add(m[1]);

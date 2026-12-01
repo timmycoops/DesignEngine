@@ -285,10 +285,11 @@ pub fn waste_allocation_add_on(settings: ObjectId) -> Dataflow {
 }
 
 impl crate::Session {
-    /// Adds waste allocation to a main dataflow (the Waste allocation plan, decision 7, made an add-on by the Table setup
-    /// plan, decision 2): its four parameter tables and the Waste allocation add-on saved where the project hasn't one of
-    /// that name (one it has is kept, as a site edited it), then the dataflow saved listing the add-on, so every table it
-    /// makes runs it. A run each, each undone on its own. Gives back the tables' ids, settings first, and the add-on's.
+    /// Adds waste allocation to a main dataflow (the Waste allocation plan, decision 7): its four parameter tables saved
+    /// where the project hasn't one of that name (one it has is kept, as a site edited it), then its steps put in the
+    /// dataflow as its own (decision 0115, 5c-1: one list of steps, no add-ons), before `final` with its check after, and
+    /// the dataflow saved. A run each, each undone on its own. Gives back the tables' ids, settings first, and the
+    /// dataflow's.
     pub fn add_waste_allocation(&mut self, dataflow: ObjectId) -> Result<(Vec<ObjectId>, ObjectId), CommandError> {
         let object = self.project().object(dataflow).cloned().ok_or(CommandError::MissingObject(dataflow))?;
         let Body::Dataflow(d) = &object.body else {
@@ -302,10 +303,6 @@ impl crate::Session {
         if let Some(s) = d.steps.iter().find(|s| scripts().iter().any(|(n, _)| *n == s.step)) {
             return Err(CommandError::Invalid(format!("{} has a step {} already: waste allocation is added once", object.name, s.step)));
         }
-        let listed = d.add_ons.iter().filter_map(|id| self.project().object(*id)).any(|o| o.name == ADD_ON);
-        if listed {
-            return Err(CommandError::Invalid(format!("{} runs the {ADD_ON} add-on already: it's added once", object.name)));
-        }
         d.with_add_ons(&[(ADD_ON, &waste_allocation_add_on(ObjectId::new()))]).map_err(CommandError::Invalid)?;
         let made = |record: RunRecord| record.outputs.iter().find(|o| o.change == zd_core::ChangeKind::Created).map(|o| o.id).ok_or_else(|| CommandError::Invalid("nothing was made".into()));
         let mut ids = Vec::new();
@@ -317,12 +314,7 @@ impl crate::Session {
             };
             ids.push(id);
         }
-        let kept = self.project().objects().find(|o| o.name == ADD_ON && matches!(&o.body, Body::Dataflow(a) if a.add_on)).map(|o| o.id);
-        let add_on = match kept {
-            Some(id) => id,
-            None => made(self.run("dataflow.save", serde_json::json!({ "name": ADD_ON, "content": waste_allocation_add_on(ids[0]) }))?)?,
-        };
-        d.add_ons.push(add_on);
+        d = d.with_add_ons(&[(ADD_ON, &waste_allocation_add_on(ids[0]))]).map_err(CommandError::Invalid)?;
         // The measures its scripts read, where the dataflow hasn't them: the blocks' own, a table free to take another.
         for (name, kind) in MEASURED {
             if !d.fields.iter().any(|f| f.field.name == name) {
@@ -330,7 +322,7 @@ impl crate::Session {
             }
         }
         self.run("dataflow.save", serde_json::json!({ "dataflow": dataflow.to_string(), "name": object.name, "content": d }))?;
-        Ok((ids, add_on))
+        Ok((ids, dataflow))
     }
 }
 

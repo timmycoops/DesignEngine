@@ -1,5 +1,5 @@
 // `--case <project.zdp>`: the Reserves case tab driven as Tim would (Reserves case plan, workstream 4). The project (the
-// demo pit saved by testdata/synthetic/workflow_demo.py) is opened, the tab opened on its Base table at `rom_loss`, the
+// demo pit saved by testdata/synthetic/workflow_demo.py) is opened, the tab opened on its Base table at `loss`, the
 // coal roof loss typed from 0.1 to 0.15 m in the step's settings by seam and ply, and the whole case read back as it runs
 // again; then the edit discarded. With `--pictures <folder>`, the window at each stage.
 import type { DockviewApi } from 'dockview-react';
@@ -60,9 +60,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const started = performance.now();
   // The case shown is the Base table's, not the one the tab opened on first.
   const opened = await until(() => document.querySelector(`[data-tool-panel="case"][data-case="${base.id}"]`) && caseRow('Roof loss'));
-  expect('the tab opens at rom_loss with the whole case', !!opened, { ms: Math.round(performance.now() - started), row: opened });
+  expect('the tab opens at loss with the whole case', !!opened, { ms: Math.round(performance.now() - started), row: opened });
   const picked = document.querySelector('[data-tool-panel="case"] [data-slot="case-step"].bg-selection')?.getAttribute('data-step');
-  expect('rom_loss is the step picked', picked === 'rom_loss', picked);
+  expect('loss is the step picked', picked === 'loss', picked);
   // The Tables side (decision 0108, workstream 4): the case lit in the list, one Run on the side, on the top row.
   const runs = [...document.querySelectorAll<HTMLElement>('[data-slot="case-switch"]')];
   const litItem = document.querySelector<HTMLElement>('[data-slot="tables-item"][aria-current="true"]');
@@ -82,8 +82,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // The settings tables a step reads are named on its Reads line, lit (decision 4: the input cards' place).
   const litCards = () => [...document.querySelectorAll('[data-slot="case-reads-table"]')].map((e) => e.textContent);
   const lit = (await until(() => (litCards().length ? litCards() : null), 10_000)) ?? [];
-  expect('the settings table rom_loss reads is lit', lit.some((t) => t?.includes('Reserves assumptions')), lit);
-  await picture?.('case-rom-loss');
+  expect('the settings table loss reads is lit', lit.some((t) => t?.includes('Reserves assumptions')), lit);
+  await picture?.('case-loss');
 
   // The coal roof loss typed 0.1 to 0.15 in its row, as a planner types it.
   const cell = await until(() =>
@@ -105,9 +105,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     }, 15_000);
     expect('typed 0.15 m, the whole case runs again: roof loss 249,253 m³', !!now, { ms: Math.round(performance.now() - typed), row: now ?? caseRow('Roof loss') });
     const ran = [...document.querySelectorAll('[data-slot="case-step"]')].filter((e) => /\d+ ms/.test(e.textContent ?? '')).map((e) => e.getAttribute('data-step'));
-    expect('only rom_loss ran again', ran.length === 1 && ran[0] === 'rom_loss', ran);
+    expect('only loss ran again', ran.length === 1 && ran[0] === 'loss', ran);
     const rom = caseRow('ROM coal');
-    expect('ROM coal is not yet written at rom_loss', rom === null, rom);
+    expect('ROM coal is not yet written at loss', rom === null, rom);
     await picture?.('case-roof-015');
     // The same edit is the Parameters tab's: it shows there as edited.
     showPanel(api, 'params');
@@ -134,16 +134,16 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const unitsPicture = async (name: string) => {
     await picture?.(name);
   };
-  // The units table (decision 12, workstream 5): B5 at rom_loss, its U's pieces adding to what U was, the groups'
+  // The units table (decision 12, workstream 5): B5 at loss, its U's pieces adding to what U was, the groups'
   // subtotals the block's, the pieces that left listed red, a field set kept and taken away, a piece's journey.
-  document.querySelector<HTMLElement>('[data-tool-panel="case"] [data-slot="case-step"][data-step="rom_loss"]')?.click();
+  document.querySelector<HTMLElement>('[data-tool-panel="case"] [data-slot="case-step"][data-step="loss"]')?.click();
   const b5 = await until(() => document.querySelector<HTMLElement>('[data-slot="map-block"][data-block="Pit 3 B5"]'));
   b5?.click();
   const table = await until(() => {
     const head = document.querySelector('[data-slot="units-table"]')?.textContent ?? '';
-    return head.includes('Pit / 3 / B5 before and after rom_loss') && document.querySelectorAll('[data-slot="units-row"]').length > 0 ? head : null;
+    return head.includes('Pit / 3 / B5 before and after loss') && document.querySelectorAll('[data-slot="units-row"]').length > 0 ? head : null;
   }, 20_000);
-  expect('the units table shows B5 before and after rom_loss', !!table);
+  expect('the units table shows B5 before and after loss', !!table);
 
   // Popped out (decision 0109): the view is in the main window beside it, so a block picked on the map in the Tables
   // side's own window is picked in the view too. B3 is picked there first, then B5, and what Properties shows is read
@@ -169,7 +169,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await until(() => api.getPanel('tables')?.group.api.location.type === 'grid', 10_000);
   document.querySelector<HTMLElement>('[data-slot="side-switch"] [data-side="tables"]')?.click();
   await wait(800);
-  await until(() => (document.querySelector('[data-slot="units-table"]')?.textContent ?? '').includes('Pit / 3 / B5 before and after rom_loss'), 20_000);
+  await until(() => (document.querySelector('[data-slot="units-table"]')?.textContent ?? '').includes('Pit / 3 / B5 before and after loss'), 20_000);
 
   // The working area by the dock's width (Case tab layout plan, decisions 6 and 8): the tab given the window, then
   // narrowed to 1,399 and 999 px. Step, units table and block map side by side to the foot; under 1,400 the block map
@@ -281,19 +281,19 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="units-table"] button')].find((b) => b.textContent === 'Delete Check set')?.click();
   const gone = await until(() => ![...document.querySelectorAll<HTMLOptionElement>('select[aria-label="The field set shown"] option')].some((o) => o.value === 'Check set'), 10_000);
   expect('and deleted, it is gone', !!gone);
-  // The picked piece: a loss piece, made at rom_loss.
+  // The picked piece: a loss piece, made at loss.
   const lossRow = rows.find((r) => r.dataset.left === 'yes');
   const lossKey = lossRow?.dataset.row;
   lossRow?.click();
   const journey = await until(() => document.querySelector('[data-slot="journey"]')?.textContent, 10_000);
-  expect("a piece's journey says the step made it", !!journey && journey.includes('rom_loss: made here'), journey);
+  expect("a piece's journey says the step made it", !!journey && journey.includes('loss: made here'), journey);
   // The picked unit (Case setup and unit plan, decisions 5 to 8): under its row, across the table, said plainly.
   const sheetRow = document.querySelector<HTMLTableRowElement>('[data-slot="units-table"] [data-slot="picked-piece-row"]');
   const above = sheetRow?.previousElementSibling as HTMLElement | null;
   const across = (sheetRow?.querySelector('td')?.colSpan ?? 0) === document.querySelectorAll('[data-slot="units-grid"] thead th').length;
   expect('the picked unit opens under its row, across the units table', !!sheetRow && above?.dataset.slot === 'units-row' && above.dataset.row === lossKey && across, { under: above?.dataset.row, picked: lossKey, across });
   const sheetTitle = document.querySelector('[data-slot="picked-piece-title"]')?.textContent ?? '';
-  expect('its title names the unit, its block and the step', sheetTitle.includes('B5') && sheetTitle.includes('rom_loss') && /step \d+/.test(sheetTitle), sheetTitle);
+  expect('its title names the unit, its block and the step', sheetTitle.includes('B5') && sheetTitle.includes('loss') && /step \d+/.test(sheetTitle), sheetTitle);
   const sheet = document.querySelector<HTMLElement>('[data-slot="picked-piece"]');
   const writers = [...(sheet?.querySelectorAll<HTMLElement>('[data-slot="piece-field"]') ?? [])].map((e) => e.dataset.writer);
   expect(
@@ -314,7 +314,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('the field map shows what each step writes', !!map && map.includes('W'), map?.slice(0, 80));
   await unitsPicture('case-units-picked');
 
-  // From the Dataflow tab (workstream 7): rom_loss unit by unit, the unit followed's workings; and Run again on B5
+  // From the Dataflow tab (workstream 7): loss unit by unit, the unit followed's workings; and Run again on B5
   // alone, into the table.
   document.querySelector<HTMLElement>('[data-slot="strip-log-before"] button[aria-label^="Follow U"]')?.click();
   await wait(300);
@@ -323,7 +323,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const w = [...document.querySelectorAll<HTMLElement>('[data-slot="case-unit-by-unit"] [data-slot="working"]')].map((e) => e.dataset.what ?? '');
     return w.length ? w : null;
   }, 15_000);
-  expect('rom_loss unit by unit shows the unit followed’s workings', !!workings && workings.some((w) => w.includes('loss')), workings ?? document.querySelector('[data-slot="case-unit-by-unit"]')?.textContent?.slice(0, 300));
+  expect('loss unit by unit shows the unit followed’s workings (its splits)', !!workings && workings.some((w) => w.includes('split')), workings ?? document.querySelector('[data-slot="case-unit-by-unit"]')?.textContent?.slice(0, 300));
   document.querySelector<HTMLElement>('[data-slot="case-unit-by-unit"] button')?.click();
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="case-run-again"] button')].find((b) => b.textContent?.trim() === 'this block')?.click();
   const reran = await until(() => document.querySelector('[data-slot="case-said"]')?.textContent, 60_000);
@@ -348,7 +348,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   tick?.click();
   const moved = await until(() => document.querySelector('[data-tool-panel="case"] [data-slot="case-step"].bg-selection') && document.querySelector('[data-slot="case-step-pane"] .text-sm')?.textContent?.startsWith(`${tickStep} ·`), 10_000);
   expect("a step's tick in the flow goes to it", !!moved, tickStep);
-  document.querySelector<HTMLElement>('[data-tool-panel="case"] [data-slot="case-step"][data-step="rom_loss"]')?.click();
+  document.querySelector<HTMLElement>('[data-tool-panel="case"] [data-slot="case-step"][data-step="loss"]')?.click();
   await wait(800);
   await picture?.('case-flow');
 

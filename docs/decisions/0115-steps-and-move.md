@@ -120,6 +120,50 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
   - `testdata/synthetic/starter_steps_match.py <project.zdp> [--counts-only]` runs the comparison on any project.
   - Python: `starter_steps` puts `loss` where `rom_loss` was.
 
+- Workstream 5c-1 (`tables/one-list`), the shape agreed by Tim on 1 December ("Yes, all eight", the Steps plan tab's
+  "5c: one list on the table"):
+  - The built-in `small_volumes`, `rom_loss`, `rom_dilution` and `rom_ash_cutoff` are gone: their Rust is out, `STEPS`
+    holds the six left (initialise, in_situ, join_benches, working_sections, rom, final), and the starter dataflow is made
+    with the starter Move steps. A dataflow naming one is converted where it's met: as a project opens, as
+    `dataflow.save` saves it, as `library.add` adds it, and as a run takes one given as it is (one being edited).
+  - One list of steps: a main dataflow's add-ons are folded into it as its own steps, where a run put them (before
+    `final`, table scripts last), and none is listed after: as a project opens (a table's own add-ons into the dataflow it
+    owns), as `dataflow.save` saves it, and as `library.add` adds a recipe or dataflow. Add waste allocation puts its
+    steps in the dataflow and saves no add-on. A list that won't fold (a step named twice) is kept, said, and run as
+    before.
+  - Opening converts as the file is read (`zd_core::starter_steps::one_list_on_open`, called by the project reader), at
+    the same revisions, so nothing is out of date for it; the open notes say how many dataflows each part changed.
+    Saved, the new form is kept.
+  - A Move step's settings are read as a built-in step's were: noted for a case kept at a step, so an edited setting
+    runs again from the first step that reads it; `parameters_read_in` and the app's `scriptSettings` read a starter
+    step's setting constants (`ROOF_LOSS = "roof_loss"`) for Read by and the case tab's settings by seam.
+  - What a step's moves did is said in the built-in steps' words (`roof loss`, `floor dilution`, `set aside as small
+    volumes`, a piece sent back `returned where it lay`), so the case tab's rows and the run's notes keep their names;
+    `column.say(what, detail)` says a check as a built-in step's warning did, and the starter steps say the ROM sections
+    rejected by the ash cut-off and the wastes short of their dilution as before. `fixed(x, places)` writes a number to
+    so many decimals. A split a move made is said as the move, not again as a split.
+  - The app: Setup's part 2 is the dataflow, a list of add-ons shown only where one couldn't be folded, none added; the
+    Parameters tab's add-on list likewise, with no Run an add-on; Add waste allocation says its steps are the dataflow's
+    own; the case opens on `loss`; the stages place Move steps by the built-in step after them; the formula stages lose
+    `rom_dilution`.
+- Tests:
+  - `zd-core`: a project saved before (a dataflow naming `rom_loss` and listing an add-on, a table listing its own add-on
+    for the dataflow it owns) opens with one list each, `loss` where `rom_loss` was, the add-on's step before `final`,
+    nothing listed, the revisions as they were, two notes; opened again, nothing to do. A starter step's settings read
+    as the parameters it reads.
+  - `zd-commands`: the tests written for the built-in steps run the starter steps and give the same known answers (roof,
+    floor, edge and other loss; thin loss; dilution, shared out where short; the ash cut-off; small volumes; final), their
+    notes in the same words; the tests of the built-in steps' working lines and the three both-ways tests of 5b are taken
+    out (5b's numbers stand, and `starter_steps_match.py` no longer has the built-in steps to run). Waste allocation is
+    the dataflow's own steps, before `final` with its check after; the Setup view lists no add-ons. A case kept at a step
+    runs again from `loss` when roof loss is edited.
+  - Python: a case kept at its small volumes step, edited and run again from it.
+  - The app: 224 tests; at the desk on a fresh demo, the case tab 72/72, the Dataflow tab 56/59 (the three that fail on
+    main), the library 16/16, ranges 12/12, Take in again 11/11, the shell 72/72.
+  - The 16 November demo, saved before 5a with waste allocation as an add-on: opening says both dataflows' built-in
+    steps are starter steps and both their add-ons are folded in; Base run again, 713,692 values the same as saved, 50m
+    1,500,369, none different, with 2,102 and 4,171 moves.
+
 ## Known limits
 - No script can break the balance (a volume can't be set), so the check guards the built-in steps; the demo's run shows
   it passing.
@@ -127,7 +171,7 @@ Pieces: 5a the engine, 5b the starter steps matched, 5c one list on the table, 5
 - The parameter rows a move lists are those its step had read for that block or the column by the time it moved, not
   only those its own line used.
 - A table's moves go to the app with its other details; at half a million moves on the large mine, 5d sends them apart.
-- The starter steps say what they moved by where it went, not in the built-in steps' words, and a run's notebook shows
-  their trace, not the built-in steps' workings lines.
+- The notebook shows a Move step's trace, not the built-in steps' workings lines.
 - `working_sections` stays one engine call, which still labels discarded coal, thin coal and partings itself.
-- A table runs the built-in steps until 5c converts its list.
+- Row dataflows still run apart, each with its own out of date, until 5c-2 makes them row steps in the same list.
+- `starter_steps_match.py` needs the built-in steps, so it runs only on a build before 5c-1.

@@ -44,7 +44,7 @@ import { ALLOCATION_STEP_TEMPLATE, AllocationStepEditor } from './AllocationStep
 import { FORMULA_TEMPLATE } from './formulaText';
 
 /** The built-in steps a formula step may follow (decision 0077): as the engine's FORMULA_STAGES. */
-const FORMULA_STAGES = ['initialise', 'join_benches', 'working_sections', 'rom_dilution', 'rom'];
+const FORMULA_STAGES = ['initialise', 'join_benches', 'working_sections', 'rom'];
 
 /**
  * The Parameters tab (decision 0075, workstream 5d of 0070): the project's parameter tables and dataflows edited as grids.
@@ -674,7 +674,7 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
       setSaved(d.measures.dataflow);
       setFlow(d.measures.dataflow);
     }
-    setSaid(ok('Added the Waste allocation add-on, which this dataflow now runs, and its four parameter tables (Waste allocation settings, Dragline factors, Waste processes, Short term overrides). Open Waste allocation to edit its steps: every table that runs it takes the edit.'));
+    setSaid(ok("Added waste allocation's steps to this dataflow, before final with its check after, and its four parameter tables (Waste allocation settings, Dragline factors, Waste processes, Short term overrides)."));
   };
   // A new table script step at the end, after final and any table script there, opened (decision 0099, workstream 7).
   const addTableStep = () => {
@@ -777,10 +777,10 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
               </Select>
             )}
           </section>
-          {!flow.add_on && (
+          {!flow.add_on && addOns.length > 0 && (
             <section data-slot="add-ons">
               <div className="mb-0.5 font-semibold">Add-ons</div>
-              <p className="mb-1 text-muted-foreground">Dataflows run with this one, in order, at their stage: shared by every table that runs it, so an edit to one is made once.</p>
+              <p className="mb-1 text-muted-foreground">Add-ons that couldn't be folded into this dataflow's steps as it opened (a step named twice): each runs at its stage. Take one out once its steps are this dataflow's own.</p>
               {addOns.map((id, i) => (
                 <div key={id} className="flex items-center gap-1" data-add-on={dataflowNames.get(id) ?? id}>
                   <span className={cn('min-w-0 flex-1 truncate', !dataflowNames.has(id) && 'text-destructive', saved.add_ons?.[i] !== id && 'text-edited')}>
@@ -797,18 +797,6 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
                   </IconButton>
                 </div>
               ))}
-              {[...dataflowNames.keys()].some((id) => id !== object.id && !addOns.includes(id)) && (
-                <Select className="mt-1 w-full" value="" aria-label="Run an add-on" onChange={(e) => e.target.value && set({ add_ons: [...addOns, e.target.value] })}>
-                  <option value="">Run an add-on…</option>
-                  {[...dataflowNames.entries()]
-                    .filter(([id]) => id !== object.id && !addOns.includes(id))
-                    .map(([id, name]) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                </Select>
-              )}
             </section>
           )}
           <section>

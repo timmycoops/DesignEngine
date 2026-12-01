@@ -328,7 +328,7 @@ export interface PieceField {
   after: number | null;
   /** Moved by this step on a unit that was there before it. */
   changed: boolean;
-  /** "this step", "3 rom_loss" or "as read". */
+  /** "this step", "3 loss" or "as read". */
   writer: string;
   /** Written by the step open. */
   thisStep: boolean;

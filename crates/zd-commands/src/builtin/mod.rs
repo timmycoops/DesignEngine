@@ -41,7 +41,6 @@ mod waste_allocation;
 mod table_setup;
 mod table_take_in;
 mod moves;
-mod starter_steps;
 mod take_again;
 mod row_dataflows;
 mod case_state;
@@ -100,7 +99,7 @@ pub use setup_view::{BlocksView, FieldView, InputView, Named, SetupStep, SetupVi
 pub use table_setup::{SaveTableSetup, SaveTableSetupParams};
 pub use table_take_in::{TakeHow, TakeIn, TakeInParams};
 pub use moves::{TableBalance, table_balance, table_moves};
-pub use starter_steps::{REPLACED_BY_STARTER_STEPS, with_starter_steps};
+pub use zd_core::starter_steps::{REPLACED_BY_STARTER_STEPS, one_list_on_open, with_starter_steps};
 pub use take_again::{SolidTable, TakeBlocksIn, TakeBlocksInParams, TakeInAgain, TakeInAgainParams, TakeInChanges, TakeItem, solid_table, take_in_changes, taken_from, tables_following_a_layer};
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, RunRowDataflow, RunRowDataflowParams, check_case, row_columns_of, row_flow, row_flows, run_row_flow};

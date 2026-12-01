@@ -88,6 +88,8 @@ pub struct Allocated {
     pub splits: Vec<SplitMade>,
     /// Its moves, in the order made (decision 0115).
     pub moves: Vec<MoveMade>,
+    /// What it said as checks, each with what it names (`column.say`), as a built-in step's warnings.
+    pub checks: Vec<(String, String)>,
     pub placed: Vec<(UnitId, Placed)>,
     pub said: Vec<String>,
     pub read: Vec<(Option<UnitId>, String)>,
@@ -102,6 +104,7 @@ pub(crate) struct State {
     pub splits: Vec<SplitMade>,
     pub placed: Vec<(UnitId, Placed)>,
     pub moves: Vec<MoveMade>,
+    pub checks: Vec<(String, String)>,
 }
 
 pub(crate) type Shared = Arc<Mutex<State>>;
@@ -484,6 +487,14 @@ fn column_methods(builder: &mut starlark::environment::MethodsBuilder) {
         };
         placed.sort_unstable();
         Ok(this.run.list(placed.into_iter().map(|(_, id)| Some(id)), heap))
+    }
+
+    /// A check the run says, as a built-in step's warning (decision 0115): `what`, the same words for each block it's
+    /// said for, grouped over the run with the blocks named: `column.say("ROM section over its ash cut-off, rejected",
+    /// "3_B1 section U (16.32 over 15.00)")`.
+    fn say<'v>(this: &ColumnHandle, #[starlark(require = pos)] what: &str, #[starlark(require = pos)] detail: &str) -> anyhow::Result<NoneType> {
+        this.run.lock().checks.push((what.to_string(), detail.to_string()));
+        Ok(NoneType)
     }
 
     /// The working sections and the waste between them, top down, as `working_sections` formed them (decision 0115):

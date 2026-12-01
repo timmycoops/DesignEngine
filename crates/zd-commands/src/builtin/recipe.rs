@@ -222,6 +222,8 @@ fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &L
     }
     let mut d = flow.dataflow.clone();
     recipe::repoint_dataflow(&mut d, &ids);
+    // A library item saved before 0115 names the built-in steps the starter steps replaced: theirs in their place.
+    zd_core::starter_steps::with_starter_steps(&mut d);
     // Its steps' filters name ranges by name in the library (0113): the table's by id here; one it hasn't is said, and
     // a run refuses the step until the table has it.
     for step in &mut d.steps {
@@ -237,6 +239,41 @@ fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &L
     mark(&mut a);
     changes.push(Change::CreateAs { id, name: unique_name(project, ObjectKind::Dataflow, &flow.name, chosen), layer: "dataflows".into(), attributes: a, body: Body::Dataflow(Arc::new(d)) });
     (id, add_ons)
+}
+
+/// A library dataflow's add-ons folded into the dataflow made for it (decision 0115, 5c-1: one list of steps): its body in
+/// `changes` the merge, and the add-ons not made. Where they won't fold (a step named twice), said, and the add-ons made
+/// and listed, as a run still puts them in: the list to keep on the setup, none when folded.
+fn fold_made(changes: &mut Vec<Change>, main: ObjectId, add_ons: &[ObjectId], said: &mut Vec<String>) -> Option<Vec<ObjectId>> {
+    if add_ons.is_empty() {
+        return None;
+    }
+    let body_of = |changes: &Vec<Change>, want: ObjectId| {
+        changes.iter().find_map(|c| match c {
+            Change::CreateAs { id, name, body: Body::Dataflow(d), .. } if *id == want => Some((name.clone(), d.clone())),
+            _ => None,
+        })
+    };
+    let Some((_, d)) = body_of(changes, main) else { return Some(add_ons.to_vec()) };
+    let found: Vec<(String, Arc<zd_core::Dataflow>)> = add_ons.iter().filter_map(|&a| body_of(changes, a)).collect();
+    let pairs: Vec<(&str, &zd_core::Dataflow)> = found.iter().map(|(n, d)| (n.as_str(), d.as_ref())).collect();
+    match d.with_add_ons(&pairs) {
+        Ok(merged) => {
+            for c in changes.iter_mut() {
+                if let Change::CreateAs { id, body, .. } = c
+                    && *id == main
+                {
+                    *body = Body::Dataflow(Arc::new(merged.clone()));
+                }
+            }
+            changes.retain(|c| !matches!(c, Change::CreateAs { id, .. } if add_ons.contains(id)));
+            None
+        }
+        Err(e) => {
+            said.push(format!("its add-ons couldn't be folded into its dataflow ({e}): they're kept, and a run puts them in"));
+            Some(add_ons.to_vec())
+        }
+    }
 }
 
 /// `library.add`: a library item copied into a table, its keys mapped (decision 5).
@@ -307,7 +344,7 @@ impl Command for LibraryAdd {
             LibraryBody::Dataflow { flow } => {
                 let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &table.ranges, &mut chosen, &mut changes, &mut said);
                 s.dataflow = id;
-                s.add_ons = (!add_ons.is_empty()).then_some(add_ons);
+                s.add_ons = fold_made(&mut changes, id, &add_ons, &mut said);
                 "as its dataflow".to_string()
             }
             LibraryBody::Recipe { flow, tables, levels, ranges } => {
@@ -319,7 +356,7 @@ impl Command for LibraryAdd {
                 let s = next.setup.as_mut().expect("a setup");
                 let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &next.ranges.clone(), &mut chosen, &mut changes, &mut said);
                 s.dataflow = id;
-                s.add_ons = (!add_ons.is_empty()).then_some(add_ons);
+                s.add_ons = fold_made(&mut changes, id, &add_ons, &mut said);
                 let mut list = Vec::new();
                 for t in tables {
                     let (mapped, left) = map_keys(&t.table, &p.map);
