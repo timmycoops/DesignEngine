@@ -159,7 +159,7 @@ fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
         closed,
         objects_own: matches!(&object.body, Body::Table(t) if t.objects),
         own_layer: match &object.body {
-            Body::Table(t) => t.setup.as_ref().and_then(|s| s.own_layer),
+            Body::Table(t) => t.own_layer(),
             _ => None,
         },
     }

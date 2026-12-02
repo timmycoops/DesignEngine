@@ -1554,7 +1554,7 @@ fn case_columns(project: &zd_core::Project) -> (Vec<(String, String)>, Vec<Strin
     let (mut numbers, mut words): (Vec<(String, String)>, Vec<String>) = (Vec::new(), Vec::new());
     for o in project.objects() {
         let zd_core::Body::Table(t) = &o.body else { continue };
-        if t.setup.is_none() {
+        if !t.has_setup() {
             continue;
         }
         for c in &t.columns {

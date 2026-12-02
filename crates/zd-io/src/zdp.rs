@@ -288,6 +288,12 @@ enum Placed {
     Json(String),
 }
 
+/// What opening a table saved with a setup before decision 0117 says: what its setup became.
+fn lists_words(name: &str, table: &ResultsTable) -> String {
+    let plural = |n: usize, one: &str| if n == 1 { format!("{n} {one}") } else { format!("{n} {one}s") };
+    format!("{name}: its setup is now {} and {} (Build a table, decision 0117); save to keep it", plural(table.inputs.len(), "input"), plural(table.steps.len(), "step"))
+}
+
 /// Where a results table's values are, and its columns' names, units and kinds: its object's body.
 #[derive(Serialize, Deserialize)]
 struct TableAt {
@@ -296,9 +302,14 @@ struct TableAt {
     /// Its calculated columns (decision 0099): scripts, not values, so they're kept here, not in its Parquet entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     calculated: Vec<zd_core::CalculatedColumn>,
-    /// What fills it, a reserves table's setup (Table setup plan, decision 1): settings, not values.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What filled it before decision 0117, a reserves table's setup: read into its inputs and steps, never written.
+    #[serde(default, skip_serializing)]
     setup: Option<zd_core::TableSetup>,
+    /// Where its nodes come from and what Run does (decision 0117): settings, not values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<zd_core::TableIn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<zd_core::RunStep>,
     /// The Objects table's own calculated columns' holder (Table setup plan, decision 9).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     objects: bool,
@@ -577,7 +588,9 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     entry,
                     columns: table.headers(),
                     calculated: table.calculated.clone(),
-                    setup: table.setup.clone(),
+                    setup: None,
+                    inputs: table.inputs.clone(),
+                    steps: table.steps.clone(),
                     objects: table.objects,
                     levels: table.levels.clone(),
                     fraction_sets: table.fraction_sets.clone(),
@@ -1032,7 +1045,15 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                                 .collect::<Result<Vec<_>, StoreError>>()?;
                             zd_core::moves_of(&ResultsTable { columns, ..ResultsTable::default() })
                         };
-                        let mut table = ResultsTable { columns, calculated: at.calculated, setup: at.setup, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, moves, ends: at.ends };
+                        let mut table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, moves, ends: at.ends };
+                        // A setup saved before decision 0117, read into its inputs and steps (decision 12).
+                        if let Some(setup) = at.setup
+                            && table.inputs.is_empty()
+                            && table.steps.is_empty()
+                        {
+                            table.set_setup(setup);
+                            converted.push(lists_words(&names[row], &table));
+                        }
                         let done = zd_core::convert_table(&mut table);
                         if !done.is_empty() {
                             converted.push(done.words(&names[row]));
@@ -1172,7 +1193,7 @@ pub fn project_differences(a: &Project, b: &Project) -> Vec<String> {
             (Body::Workflow(p), Body::Workflow(q)) => p == q,
             (Body::ParameterTable(p), Body::ParameterTable(q)) => p == q,
             (Body::Dataflow(p), Body::Dataflow(q)) => p == q,
-            (Body::Table(p), Body::Table(q)) => p.columns.len() == q.columns.len() && p.columns.iter().zip(&q.columns).all(|(a, b)| same_column(a, b)) && p.calculated == q.calculated && p.setup == q.setup && p.objects == q.objects,
+            (Body::Table(p), Body::Table(q)) => p.columns.len() == q.columns.len() && p.columns.iter().zip(&q.columns).all(|(a, b)| same_column(a, b)) && p.calculated == q.calculated && p.inputs == q.inputs && p.steps == q.steps && p.objects == q.objects,
             (Body::Script(p), Body::Script(q)) => p == q,
             _ => false,
         };

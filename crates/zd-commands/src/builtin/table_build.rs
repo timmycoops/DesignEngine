@@ -1,0 +1,378 @@
+//! Building a table (decision 0117, the Build Plan's "Build a table plan", workstream 1): `table.new` makes an empty table,
+//! `table.add_field` lays out its schema before any data, and `table.add_step`, `table.set_step`, `table.move_step` and
+//! `table.remove_step` keep its list of steps. Each writes the table's next revision, undone as one. Run runs the steps
+//! (`Session::run_table`).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use zd_core::{Basis, Body, Change, ColumnKind, ColumnValues, FieldRule, ObjectId, ObjectKind, RunStep, Table, TableColumn};
+
+use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
+
+/// The layer a new table goes on unless given.
+fn tables_layer() -> String {
+    super::TABLES_LAYER.into()
+}
+
+fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<(&'a zd_core::Object, &'a Table), CommandError> {
+    let object = inputs.object(id)?;
+    match &object.body {
+        Body::Table(t) => Ok((object, t)),
+        _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: object.kind() }),
+    }
+}
+
+fn revised(object: &zd_core::Object, table: Table) -> Change {
+    Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(table))) }
+}
+
+/// The first free name `New table 1`, `New table 2`… among the project's objects.
+pub fn new_table_name(project: &zd_core::Project) -> String {
+    let taken: std::collections::BTreeSet<String> = project.objects().map(|o| o.name.to_lowercase()).collect();
+    (1..).map(|n| format!("New table {n}")).find(|n| !taken.contains(&n.to_lowercase())).expect("a free number")
+}
+
+/// `table.new`: an empty table, no fields, inputs or steps (decision 0117, decision 1).
+pub struct NewTable;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewTableParams {
+    /// Its name; `New table 1` (2, 3…) unless given.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default = "tables_layer")]
+    pub layer: String,
+}
+
+impl Command for NewTable {
+    type Params = NewTableParams;
+    const NAME: &'static str = "table.new";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make an empty table: no fields, inputs or steps yet, each added on the table in any order",
+            inputs: Vec::new(),
+            params: vec![Field::new("name", FieldType::Text, "Its name; New table 1 (2, 3…) unless given"), Field::new("layer", FieldType::Text, "Layer for the table")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The new table, empty")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let name = match p.name.as_deref().map(str::trim) {
+            Some("") => return Err(CommandError::Invalid("give the new table a name, or none for New table 1".into())),
+            Some(n) => {
+                if inputs.objects().any(|o| o.name.eq_ignore_ascii_case(n)) {
+                    return Err(CommandError::Invalid(format!("there's already something called {n}: name the table something else")));
+                }
+                n.to_string()
+            }
+            None => new_table_name(inputs.project()),
+        };
+        let change = Change::Create { name: name.clone(), layer: p.layer.clone(), attributes: zd_core::Attributes::new(), body: Body::Table(Arc::new(Table::default())) };
+        Ok(Outcome::new(vec![change]).message(format!("made {name}, an empty table: add its fields, inputs and steps")))
+    }
+}
+
+/// `table.add_field`: a field added to a table's schema by hand (decision 0117, decision 5), empty in every row, before
+/// or after any data.
+pub struct AddField;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddFieldParams {
+    pub table: ObjectId,
+    pub name: String,
+    /// Numbers, or words.
+    #[serde(default)]
+    pub words: bool,
+    #[serde(default)]
+    pub unit: String,
+    /// Source (from its inputs), Entered (typed in) or Written (by a step); Written unless given. A calculated field is
+    /// put on by `table.calculate`.
+    #[serde(default)]
+    pub kind: ColumnKind,
+    #[serde(default)]
+    pub basis: Option<Basis>,
+    /// How it adds up.
+    #[serde(default)]
+    pub rule: Option<FieldRule>,
+}
+
+impl Command for AddField {
+    type Params = AddFieldParams;
+    const NAME: &'static str = "table.add_field";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Add a field to a table's schema, empty in every row: its kind, unit, basis and how it adds up",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![
+                Field::new("name", FieldType::Text, "The field's name"),
+                Field::new("words", FieldType::Bool, "Words, not numbers"),
+                Field::new("unit", FieldType::Text, "Its unit"),
+                Field::new("kind", FieldType::Text, "source, entered or written; written unless given"),
+                Field::new("basis", FieldType::Text, "in situ, air dried or as received"),
+                Field::new("rule", FieldType::Text, "How it adds up"),
+            ],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the field added at the end")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let name = p.name.trim();
+        if name.is_empty() {
+            return Err(CommandError::Invalid("give the field a name".into()));
+        }
+        if table.column(name).is_some() || table.calculated.iter().any(|c| c.name == name) {
+            return Err(CommandError::Invalid(format!("{} already has a field {name}", object.name)));
+        }
+        if p.kind == ColumnKind::Calculated {
+            return Err(CommandError::Invalid("a calculated field is worked out by a formula: put it on with a formula".into()));
+        }
+        if p.words && (p.rule.is_some() || p.basis.is_some()) {
+            return Err(CommandError::Invalid(format!("{name} is words: words have no basis and don't add up")));
+        }
+        let rows = table.rows();
+        let values = if p.words { ColumnValues::Text(vec![None; rows]) } else { ColumnValues::Number(vec![None; rows]) };
+        let column = TableColumn { name: name.to_string(), unit: p.unit.trim().to_string(), rule: p.rule.clone(), basis: p.basis, kind: p.kind, values };
+        let mut next = table.clone();
+        next.columns.push(column);
+        next.check().map_err(CommandError::Invalid)?;
+        let kind = match p.kind {
+            ColumnKind::Source => "from its inputs",
+            ColumnKind::Entered => "typed in",
+            _ => "written by a step",
+        };
+        Ok(Outcome::new(vec![revised(object, next)]).message(format!("{}: field {name} added, {kind}, empty in {rows} row{}", object.name, if rows == 1 { "" } else { "s" })))
+    }
+}
+
+/// Whether a table's steps run in an order that works (decision 0117, decision 7): at most one reserves dataflow, its row
+/// dataflows after it, and each step's object of its kind.
+pub fn check_steps(project: &zd_core::Project, steps: &[RunStep]) -> Result<(), String> {
+    let reserves = steps.iter().filter(|s| matches!(s, RunStep::Reserves(_))).count();
+    if reserves > 1 {
+        return Err("a table has one reserves dataflow at most: it makes the rows the other steps work on".into());
+    }
+    let at = steps.iter().position(|s| matches!(s, RunStep::Reserves(_)));
+    if let Some(i) = steps.iter().position(|s| matches!(s, RunStep::Rows(_)))
+        && at.is_none_or(|r| i < r)
+    {
+        return Err("a row dataflow runs on the rows the reserves dataflow makes: put it after the reserves dataflow".into());
+    }
+    let named = |id: ObjectId| project.object(id).map_or_else(|| id.to_string(), |o| o.name.clone());
+    let is = |id: ObjectId, kind: ObjectKind| project.object(id).is_some_and(|o| o.kind() == kind);
+    let flow = |id: ObjectId| match project.object(id).map(|o| &o.body) {
+        Some(Body::Dataflow(d)) => Some(d.clone()),
+        _ => None,
+    };
+    for step in steps {
+        match step {
+            RunStep::Interrogate(i) if !is(i.model, ObjectKind::SeamModel) => return Err(format!("Interrogate reads a seam model, and {} isn't one", named(i.model))),
+            RunStep::Reserves(r) => match flow(r.dataflow) {
+                None => return Err(format!("{} isn't a dataflow", named(r.dataflow))),
+                Some(d) if d.add_on || d.rows => return Err(format!("{} isn't a reserves dataflow (it's an add-on or a row dataflow)", named(r.dataflow))),
+                Some(_) if r.model.is_none() && r.stack.iter().all(|h| h.trim().is_empty()) => return Err("the reserves dataflow orders each column by a seam model, or by a stack of horizons top down: give one".into()),
+                Some(_) => {}
+            },
+            RunStep::Rows(row) => match flow(row.dataflow) {
+                Some(d) if d.rows => {}
+                _ => return Err(format!("{} isn't a row dataflow", named(row.dataflow))),
+            },
+            RunStep::Script(s) if !is(s.script, ObjectKind::Script) => return Err(format!("{} isn't a script", named(s.script))),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The steps in a planner's words: `Interrogate, the reserves dataflow, a script`.
+fn steps_words(steps: &[RunStep]) -> String {
+    if steps.is_empty() {
+        return "no steps".into();
+    }
+    steps.iter().map(RunStep::kind_words).collect::<Vec<_>>().join(", ")
+}
+
+/// `table.add_step`: a step put in a table's list (decision 0117, decision 7), at the end unless placed.
+pub struct AddStep;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddStepParams {
+    pub table: ObjectId,
+    pub step: RunStep,
+    /// Where it goes, counting from 0; the end unless given.
+    #[serde(default)]
+    pub at: Option<usize>,
+}
+
+impl Command for AddStep {
+    type Params = AddStepParams;
+    const NAME: &'static str = "table.add_step";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Add a step to a table: Interrogate, its reserves dataflow, a row dataflow or a script, run in order by Run",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("step", FieldType::Text, "The step: {kind: interrogate | reserves | rows | script, …}"), Field::new("at", FieldType::Integer, "Where it goes, from 0; the end unless given")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the step added")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let at = p.at.unwrap_or(table.steps.len());
+        if at > table.steps.len() {
+            return Err(CommandError::Invalid(format!("{} has {} steps: a step goes at {} at most", object.name, table.steps.len(), table.steps.len())));
+        }
+        let mut next = table.clone();
+        next.steps.insert(at, p.step.clone());
+        check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
+        read_step(inputs, &p.step)?;
+        Ok(Outcome::new(vec![revised(object, next.clone())]).message(format!("{}: {} added as step {}; its steps: {}", object.name, p.step.kind_words(), at + 1, steps_words(&next.steps))))
+    }
+}
+
+/// The objects a step names, read as the run's inputs.
+fn read_step(inputs: &Inputs<'_>, step: &RunStep) -> Result<(), CommandError> {
+    let ids: Vec<ObjectId> = match step {
+        RunStep::Interrogate(i) => vec![i.model],
+        RunStep::Reserves(r) => [Some(r.dataflow), r.model].into_iter().flatten().chain(r.add_ons.iter().flatten().copied()).chain(r.tables.iter().flatten().copied()).collect(),
+        RunStep::Rows(row) => std::iter::once(row.dataflow).chain(row.tables.iter().flatten().copied()).collect(),
+        RunStep::Script(s) => std::iter::once(s.script).chain(s.parameters.iter().copied()).collect(),
+    };
+    ids.into_iter().try_for_each(|id| inputs.object(id).map(|_| ()))
+}
+
+/// `table.set_step`: a step of a table's list changed in place.
+pub struct SetStep;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetStepParams {
+    pub table: ObjectId,
+    /// Which step, counting from 0.
+    pub at: usize,
+    pub step: RunStep,
+}
+
+impl Command for SetStep {
+    type Params = SetStepParams;
+    const NAME: &'static str = "table.set_step";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Change one of a table's steps in place",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "Which step, from 0"), Field::new("step", FieldType::Text, "The step as it is now")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the step changed")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let mut next = table.clone();
+        let slot = next.steps.get_mut(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no step {}", object.name, p.at + 1)))?;
+        *slot = p.step.clone();
+        check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
+        read_step(inputs, &p.step)?;
+        Ok(Outcome::new(vec![revised(object, next)]).message(format!("{}: step {} changed, {}", object.name, p.at + 1, p.step.kind_words())))
+    }
+}
+
+/// `table.move_step`: a step moved to another place in a table's list.
+pub struct MoveStep;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveStepParams {
+    pub table: ObjectId,
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Command for MoveStep {
+    type Params = MoveStepParams;
+    const NAME: &'static str = "table.move_step";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Move one of a table's steps to another place in its list",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("from", FieldType::Integer, "The step, from 0"), Field::new("to", FieldType::Integer, "Where it goes, from 0")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, its steps in their new order")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let n = table.steps.len();
+        if p.from >= n || p.to >= n {
+            return Err(CommandError::Invalid(format!("{} has {n} step{}", object.name, if n == 1 { "" } else { "s" })));
+        }
+        let mut next = table.clone();
+        let step = next.steps.remove(p.from);
+        next.steps.insert(p.to, step);
+        check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
+        Ok(Outcome::new(vec![revised(object, next.clone())]).message(format!("{}: its steps now {}", object.name, steps_words(&next.steps))))
+    }
+}
+
+/// `table.remove_step`: a step taken out of a table's list. What it wrote stays until Run.
+pub struct RemoveStep;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveStepParams {
+    pub table: ObjectId,
+    pub at: usize,
+}
+
+impl Command for RemoveStep {
+    type Params = RemoveStepParams;
+    const NAME: &'static str = "table.remove_step";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Take a step out of a table's list; what it wrote stays until the table runs again",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "The step, from 0")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the step taken out")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        if p.at >= table.steps.len() {
+            return Err(CommandError::Invalid(format!("{} has no step {}", object.name, p.at + 1)));
+        }
+        let mut next = table.clone();
+        let gone = next.steps.remove(p.at);
+        check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
+        Ok(Outcome::new(vec![revised(object, next.clone())]).message(format!("{}: {} taken out; its steps now {}", object.name, gone.kind_words(), steps_words(&next.steps))))
+    }
+}
+
+/// The settings `solid.interrogate` runs an Interrogate step with, on these solids.
+pub fn interrogate_params(step: &zd_core::InterrogateStep, solids: &[ObjectId]) -> serde_json::Value {
+    let mut p = serde_json::json!({ "solids": solids, "model": step.model, "variables": step.variables, "weights": step.weights, "prefix": step.prefix });
+    if let Some(seam) = &step.seam_attribute {
+        p["seam_attribute"] = serde_json::Value::String(seam.clone());
+    }
+    p
+}
+
+/// The settings `table.script` runs a script step with: its columns put on the table.
+pub fn script_params(table: ObjectId, step: &zd_core::ScriptStep) -> serde_json::Value {
+    serde_json::json!({ "table": table, "script": step.script, "parameters": step.parameters, "into": "columns" })
+}

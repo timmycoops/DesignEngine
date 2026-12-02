@@ -302,16 +302,20 @@ pub struct RowDataflow {
     pub range: std::collections::BTreeMap<String, String>,
 }
 
-/// A table: columns of one length, names unique, and the columns worked out from them; a reserves table also what fills
-/// it.
+/// A table: columns of one length, names unique, and the columns worked out from them; its inputs and steps, what fills
+/// it (decision 0117). One saved before 0117 with a `setup` is read into the two lists.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "crate::table_lists::TableWire")]
 pub struct Table {
     pub columns: Vec<TableColumn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calculated: Vec<CalculatedColumn>,
-    /// What fills it, for a reserves table (Table setup plan, decision 1).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup: Option<TableSetup>,
+    /// Where its nodes come from, in order (decision 0117, decision 6): each read when added and again only on Refresh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<crate::TableIn>,
+    /// What Run does, in order (decision 7): none needed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::RunStep>,
     /// Its levels, top down, each with its positions in order (Table model, decision 1). None in a table saved before
     /// until it's converted on open; [`Table::level_names`] guesses them then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -459,7 +463,6 @@ mod tests {
                 TableColumn::number("volume", "m3", vec![Some(100.0), None]),
             ],
             calculated: Vec::new(),
-            setup: None,
             objects: false,
             ..Default::default()
         };

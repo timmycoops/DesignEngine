@@ -332,7 +332,7 @@ pub fn one_list_on_open(objects: &mut [Object]) -> Vec<String> {
     let mut tables_folded: Vec<ObjectId> = Vec::new();
     for o in objects.iter() {
         let Body::Table(t) = &o.body else { continue };
-        let Some(setup) = &t.setup else { continue };
+        let Some(setup) = &t.setup() else { continue };
         let Some(list) = &setup.add_ons else { continue };
         let owned = objects.iter().find(|x| x.id == setup.dataflow).is_some_and(|x| crate::recipe::owner_of(&x.attributes) == Some(o.id));
         if owned {
@@ -362,11 +362,11 @@ pub fn one_list_on_open(objects: &mut [Object]) -> Vec<String> {
             continue;
         }
         let Body::Table(t) = &o.body else { continue };
-        if !t.setup.as_ref().is_some_and(|s| done.contains(&s.dataflow)) {
+        if !t.reserves_step().is_some_and(|s| done.contains(&s.dataflow)) {
             continue;
         }
         let mut next = (**t).clone();
-        if let Some(s) = next.setup.as_mut() {
+        if let Some(s) = next.reserves_step_mut() {
             s.add_ons = None;
         }
         o.body = Body::Table(Arc::new(next));
@@ -411,7 +411,7 @@ mod tests {
         owned_by.insert(crate::recipe::OWNER.into(), AttrValue::Text(table_id.to_string()));
         let own = object("Reserves (Base)", owned_by, Body::Dataflow(Arc::new(flow(&["initialise", "rom", "final"], Vec::new()))));
         let setup: TableSetup = serde_json::from_value(serde_json::json!({ "dataflow": own.id, "add_ons": [a.id], "blocks": {} })).unwrap();
-        let mut table = object("Base", Attributes::new(), Body::Table(Arc::new(Table { setup: Some(setup), ..Table::default() })));
+        let mut table = object("Base", Attributes::new(), Body::Table(Arc::new({ let mut t = Table::default(); t.set_setup(setup); t })));
         table.id = table_id;
         let mut objects = vec![a, main, own, table];
         let said = one_list_on_open(&mut objects);
@@ -420,7 +420,7 @@ mod tests {
         let Body::Dataflow(d) = &objects[1].body else { panic!() };
         assert!(d.add_ons.is_empty());
         let Body::Table(t) = &objects[3].body else { panic!() };
-        assert_eq!(t.setup.as_ref().unwrap().add_ons, None);
+        assert_eq!(t.reserves_step().unwrap().add_ons, None);
         assert!(objects.iter().all(|o| o.revision == 3), "at the same revisions");
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[0].starts_with("1 dataflow: the built-in small volumes, loss, dilution and ROM ash cut-off steps are starter steps now"), "{said:?}");

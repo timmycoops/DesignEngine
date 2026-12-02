@@ -99,7 +99,11 @@ impl Command for ImportTable {
         if name.is_empty() {
             return Err(CommandError::Invalid("the table needs a name".into()));
         }
-        let table = table_of_csv(csv).map_err(CommandError::Invalid)?;
+        let mut table = table_of_csv(csv).map_err(CommandError::Invalid)?;
+        // Kept as the table's input (decision 0117, decision 6): the file, when it was read, the columns it gave.
+        let read_unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let file = p.path.clone().unwrap_or_default();
+        table.inputs.push(zd_core::TableIn::Csv(zd_core::CsvIn { file, read_unix_ms, columns: table.columns.iter().map(|c| c.name.clone()).collect() }));
         let (rows, columns) = (table.rows(), table.columns.len());
         let numbers = table.columns.iter().filter(|c| matches!(c.values, zd_core::ColumnValues::Number(_))).count();
         let change = Change::Create { name: name.to_string(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(table)) };

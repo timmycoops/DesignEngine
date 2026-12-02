@@ -317,10 +317,10 @@ impl Command for LibraryAdd {
         let project = inputs.project();
         let library = zd_io::read_library(&p.library).map_err(|e| CommandError::Invalid(e.to_string()))?;
         let item = library.item(&p.item, p.revision).ok_or_else(|| CommandError::Invalid(format!("the library has no {}", p.item)))?;
-        let Some(setup) = &table.setup else { return Err(CommandError::Invalid(format!("{} has no setup to add to: run it from a dataflow first", object.name))) };
+        let Some(setup) = &table.setup() else { return Err(CommandError::Invalid(format!("{} has no setup to add to: run it from a dataflow first", object.name))) };
         let (mut changes, mut said, mut chosen) = (Vec::new(), Vec::new(), BTreeSet::new());
         let mut next = table.clone();
-        let s = next.setup.as_mut().expect("a setup");
+        let s = next.reserves_step_mut().expect("a reserves step");
         let added = match &item.body {
             LibraryBody::ParameterTable { table: t } => {
                 let (mapped, left) = map_keys(t, &p.map);
@@ -353,8 +353,9 @@ impl Command for LibraryAdd {
                     let (name, left) = add_range(&mut next.ranges, r, &p.map);
                     said.extend(left.into_iter().map(|l| format!("range {name}: {l}")));
                 }
-                let s = next.setup.as_mut().expect("a setup");
-                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &next.ranges.clone(), &mut chosen, &mut changes, &mut said);
+                let ranges = next.ranges.clone();
+                let s = next.reserves_step_mut().expect("a reserves step");
+                let (id, add_ons) = flow_changes(project, flow, object.id, item, &p.map, &ranges, &mut chosen, &mut changes, &mut said);
                 s.dataflow = id;
                 s.add_ons = fold_made(&mut changes, id, &add_ons, &mut said);
                 let mut list = Vec::new();
@@ -592,7 +593,7 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
             }
         }
         None => {
-            let setup = tb.setup.as_ref().ok_or_else(|| format!("{} has no recipe to save", t.name))?;
+            let setup = &tb.setup().ok_or_else(|| format!("{} has no recipe to save", t.name))?;
             let flow = flow_of(project, setup.dataflow)?;
             let mut tables = Vec::new();
             for &id in setup.tables.iter().flatten() {
@@ -655,7 +656,7 @@ impl Command for CopyTable {
         let mut next = table.clone();
         recipe::repoint_table(&mut next, &ids);
         let mut solids = 0;
-        if let Some(s) = next.setup.as_mut()
+        if let Some(s) = next.solids_in_mut()
             && let Some(own) = s.own_layer
         {
             let layer = LayerId::new();

@@ -724,7 +724,7 @@ impl Command for RunReserves {
                 let object = inputs.object(id)?.clone();
                 let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: object.kind() }) };
                 // A table with its own layer (Table model, point 4) reads its own solids alone, never the design's.
-                if let Some(own) = t.setup.as_ref().and_then(|s| s.own_layer)
+                if let Some(own) = t.own_layer()
                     && let Some(off) = p.blocks.iter().filter_map(|&b| inputs.object(b).ok()).find(|o| o.layer != own)
                 {
                     return Err(CommandError::Invalid(format!("{} isn't one of {}'s own solids: a table reads only the solids on its own layer, so take it in first", off.name, object.name)));
@@ -2125,7 +2125,7 @@ fn step_units(prepared: &Prepared, step: usize, keys: &[&ColumnKey], ran: Vec<Re
         table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), rule: Some((&f.add_up).into()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
     }
     let step_name = if step == 0 { "as input".to_string() } else { prepared.steps[step - 1].0.clone() };
-    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), setup: None, objects: false, ..Default::default() } }
+    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), objects: false, ..Default::default() } }
 }
 
 /// A table's column made ready to run: the dataflow prepared with the table's own run's parameters, the column's key,
@@ -3165,7 +3165,7 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
     // The moves its steps made, and where its material ended (decision 0115), kept on the table.
     let moves = ran.iter().flat_map(|r| r.step_moves.iter().cloned()).collect();
     let ends = ran.iter().map(|r| (column_words(&r.key), r.ends.clone())).collect();
-    Table { columns, calculated: Vec::new(), setup: None, objects: false, moves, ends, ..Default::default() }
+    Table { columns, calculated: Vec::new(), objects: false, moves, ends, ..Default::default() }
 }
 
 /// A leaf's pieces by the folder they were written to.
@@ -3340,11 +3340,13 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
     let case = crate::reserves_view::case_of(&object.attributes);
     // The columns the case's row dataflows write (Reserves case plan, decision 6): kept by each leaf's key, as entered
     // values are, until those dataflows run again; never written over by this run, which doesn't make them.
-    let by_key = old.setup.as_ref().map(|s| super::row_columns_of(project, s)).unwrap_or_default();
+    let by_key = old.setup().as_ref().map(|s| super::row_columns_of(project, s)).unwrap_or_default();
     let (mut merged, lost) = merge_rerun(old, &new, &prepared.upper, &case, &p.only, &by_key);
     // A table made before setups (Table setup plan, decision 1) takes the one its run was made from.
-    if merged.setup.is_none() {
-        merged.setup = new.setup.clone();
+    if !merged.has_setup()
+        && let Some(setup) = new.setup()
+    {
+        merged.set_setup(setup);
     }
     let added = zd_core::table_model::settle_written(&mut merged);
     let kept = merged.rows() - new.rows();
@@ -3435,7 +3437,7 @@ pub(crate) fn merge_rerun(old: &Table, new: &Table, upper: &[String], case: &str
     let moves = old.moves.iter().filter(|m| !rerun(&m.column)).chain(&new.moves).cloned().collect();
     let mut ends: BTreeMap<String, BTreeMap<String, f64>> = old.ends.iter().filter(|(k, _)| !rerun(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     ends.extend(new.ends.iter().map(|(k, v)| (k.clone(), v.clone())));
-    (Table { columns, calculated: old.calculated.clone(), setup: old.setup.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone(), moves, ends }, lost)
+    (Table { columns, calculated: old.calculated.clone(), inputs: old.inputs.clone(), steps: old.steps.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone(), moves, ends }, lost)
 }
 
 /// What a reserves table was made from that has changed since (decision 4 of 0099): its blocks revised since the run
@@ -3529,7 +3531,7 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
         dataflow = Some(forward.get(&d).copied().unwrap_or(d));
     }
     let row_range = match (&table.body, dataflow) {
-        (Body::Table(t), Some(d)) if !copies => t.setup.as_ref().and_then(|s| s.row_dataflows.iter().find(|r| r.dataflow == d)).map(|r| r.range.clone()),
+        (Body::Table(t), Some(d)) if !copies => t.setup().as_ref().and_then(|s| s.row_dataflows.iter().find(|r| r.dataflow == d)).map(|r| r.range.clone()),
         _ => None,
     };
     for name in super::ranges_changed_since(project, log, record, table, dataflow, row_range.as_ref()) {
@@ -3602,8 +3604,8 @@ pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: 
 pub fn setup_of(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId) -> Result<zd_core::TableSetup, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() }) };
-    if let Some(setup) = &t.setup {
-        return Ok(setup.clone());
+    if let Some(setup) = t.setup() {
+        return Ok(setup);
     }
     let record = table_run(log, object).ok_or_else(|| CommandError::Invalid(format!("{} has no setup and wasn't made by a reserves run in this project's log, so it can't be run again", object.name)))?;
     let p: RunReservesParams = serde_json::from_value(record.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))?;
@@ -3669,7 +3671,7 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
     let mut messages = Vec::new();
     for (case, of) in &cases {
         let mut table = table_of(prepared, of, when);
-        table.setup = Some(setup.clone());
+        table.set_setup(setup.clone());
         zd_core::table_model::settle_written(&mut table);
         let rows = table.rows();
         let name = p.name.replace("{dataflow}", &prepared.name).replace("{case}", case);

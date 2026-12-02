@@ -276,7 +276,7 @@ fn a_table_following_a_layer_takes_its_blocks_in_once_and_its_numbers_stay() {
         let d = by_name(&s, layer(&s, "blocks"), name);
         assert!(Arc::ptr_eq(&mesh(&s, *c), &mesh(&s, d)), "{name} shares its block's mesh");
     }
-    let setup = table(&s, id).setup.unwrap();
+    let setup = table(&s, id).setup().unwrap();
     assert_eq!((setup.own_layer, setup.taken_from.as_ref().map(|f| f.layers.clone())), (Some(own), Some(vec![layer(&s, "blocks")])));
     assert!(tables_following_a_layer(s.project()).is_empty());
     assert_eq!(take_in_changes(s.project(), s.log(), id, None).unwrap().same, 8, "taken in: all eight the same");

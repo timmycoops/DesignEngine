@@ -253,7 +253,7 @@ pub fn setup_view(project: &Project, log: &[crate::LogEntry], table: ObjectId) -
 
     Ok(SetupView {
         table: named(project, table),
-        held: t.setup.is_some(),
+        held: t.has_setup(),
         dataflow: named(project, setup.dataflow),
         add_ons: add_on_ids.iter().map(|&id| named(project, id)).collect(),
         own_add_ons: setup.add_ons.is_some(),

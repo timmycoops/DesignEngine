@@ -182,7 +182,7 @@ fn a_copied_table_reads_its_own_solids_and_the_design_cut_again_changes_nothing(
         assert!(Arc::ptr_eq(&mesh(&s, d), &mesh(&s, *copy)), "{}'s copy shares its mesh", o.name);
         assert_eq!(s.project().object(*copy).unwrap().attributes, o.attributes, "and its attributes");
     }
-    let setup = table(&s, id).setup.expect("a setup");
+    let setup = table(&s, id).setup().expect("a setup");
     assert_eq!((setup.own_layer, setup.blocks.layers.clone()), (Some(own), vec![own]), "it reads its own layer alone");
     assert_eq!(table(&s, id).rows(), 0, "empty until it runs");
 
@@ -262,11 +262,11 @@ fn a_table_with_its_own_layer_refuses_the_design_s_solids() {
     assert!(e.contains("isn't one of Strip 3's own solids"), "{e}");
 
     // A setup pointed at the design layer, or with its own layer dropped.
-    let mut setup = table(&s, id).setup.unwrap();
+    let mut setup = table(&s, id).setup().unwrap();
     setup.blocks.layers = vec![layer(&s, "blocks")];
     let e = s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap_err().to_string();
     assert!(e.contains("reads only the solids on Strip 3 solids"), "{e}");
-    let mut setup = table(&s, id).setup.unwrap();
+    let mut setup = table(&s, id).setup().unwrap();
     setup.own_layer = None;
     assert!(s.run("table.setup", json!({ "table": id, "setup": setup })).is_err());
 
@@ -335,7 +335,7 @@ fn copies_cost_no_file_space_and_come_back_as_the_table_s_own() {
     let own = layer(&opened, "Strip 3 solids");
     assert_eq!(solids_on(&opened, own).len(), 8);
     let Body::Table(t) = &opened.project().object(id).unwrap().body else { panic!("a table") };
-    assert_eq!(t.setup.as_ref().and_then(|s| s.own_layer), Some(own), "its own layer comes back with it");
+    assert_eq!(t.setup().as_ref().and_then(|s| s.own_layer), Some(own), "its own layer comes back with it");
     assert_in_situ(t, COAL, WASTE);
     drop(opened);
     let _ = std::fs::remove_dir_all(&dir);

@@ -244,7 +244,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     let mut p = sample_project();
     let parameters = ParameterTable::from_csv("when seam,when strip,ash_cutoff (%),waste_rd (t/m3),loader\nU,1-5,30,,\n,,35,2.3,EX3600\n").unwrap();
     let field = |name: &str, kind, add_up, source| DataflowField { field: Field::new(name, kind, add_up), source };
-    let results = Table {
+    let mut results = Table {
         columns: vec![
             TableColumn::text("seam", vec![Some("U".into()), None, Some(String::new())]),
             TableColumn::adding("volume", "m3", AddUp::Sum, vec![Some(1234.5), None, Some(-0.0)]),
@@ -264,8 +264,11 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             lookups: vec![],
             lookup_names: Vec::new(),
         }],
-        // A reserves table's setup (Table setup plan, decision 1) comes back with it.
-        setup: Some(zd_core::TableSetup {
+        objects: false,
+        ..Default::default()
+    };
+    // A reserves table's setup (Table setup plan, decision 1) comes back with it, as its inputs and steps (0117).
+    results.set_setup(zd_core::TableSetup {
             dataflow: zd_core::ObjectId::new(),
             add_ons: Some(vec![zd_core::ObjectId::new()]),
             tables: None,
@@ -282,12 +285,9 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             }),
             // The dataflows run on its rows after (Reserves case plan, decision 2), each with its tables and range.
             row_dataflows: vec![zd_core::RowDataflow { dataflow: zd_core::ObjectId::new(), tables: Some(vec![zd_core::ObjectId::new()]), range: [("strip".to_string(), "1-6".to_string())].into() }],
-        }),
-        objects: false,
-        ..Default::default()
-    };
+        });
     // The Objects table's own calculated columns (Table setup plan, decision 9): a table of no rows, marked.
-    let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), setup: None, objects: true, ..Default::default() };
+    let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), objects: true, ..Default::default() };
     p.apply(RunId::new(), vec![Change::Create { name: "assumptions".into(), layer: "parameters".into(), attributes: Attributes::new(), body: Body::ParameterTable(Arc::new(parameters)) }])
         .unwrap();
     let table_id = named(&p, "assumptions").id;

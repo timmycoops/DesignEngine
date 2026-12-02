@@ -153,7 +153,7 @@ fn case(s: &mut Session) -> (ObjectId, ObjectId) {
 
 /// The table's setup with these row dataflows listed after its reserves dataflow, saved.
 fn with_rows(s: &mut Session, id: ObjectId, rows: serde_json::Value) -> Result<RunRecord, String> {
-    let mut setup = serde_json::to_value(table(s, id).setup.unwrap()).unwrap();
+    let mut setup = serde_json::to_value(table(s, id).setup().unwrap()).unwrap();
     setup["row_dataflows"] = rows;
     s.run("table.setup", json!({ "table": id, "setup": setup })).map_err(|e| e.to_string())
 }
@@ -181,7 +181,7 @@ fn a_setup_saved_before_reads_as_a_list_of_one_and_runs_the_same() {
     let mut s = session();
     let (id, _) = case(&mut s);
     let before = table(&s, id);
-    let setup = before.setup.clone().unwrap();
+    let setup = before.setup().clone().unwrap();
     assert!(setup.row_dataflows.is_empty(), "none listed: a list of one");
     let json = serde_json::to_string(&setup).unwrap();
     assert!(!json.contains("row_dataflows"), "nothing written where there are none: {json}");
@@ -315,7 +315,7 @@ fn run_again_runs_the_row_steps_after_final_in_the_same_run() {
     assert!(again.messages.iter().any(|m| m.contains("Haulage ran on 6 of 8 rows")), "the run runs Haulage: {:?}", again.messages);
     assert!(again.inputs.iter().any(|i| i.id == haul), "Haulage read for the run's record");
     let after = table(&s, id);
-    assert_eq!(after.setup, ran.setup, "the case's list kept");
+    assert_eq!(after.setup(), ran.setup(), "the case's list kept");
     let key = |t: &Table| -> Vec<(u32, Option<f64>)> {
         let tkm = numbers(t, "Haulage\\tkm");
         coal_rows(t).into_iter().map(|(strip, r)| (strip, tkm[r])).collect()
@@ -512,7 +512,7 @@ fn blocks_taken_out_of_the_setup_put_the_case_out_of_date() {
     let blocks = s.project().layer_named("blocks").unwrap().id;
     let kept: Vec<ObjectId> = s.project().objects().filter(|o| o.layer == blocks && !o.name.starts_with('7') && !o.name.starts_with('8')).map(|o| o.id).collect();
     assert_eq!(kept.len(), 12);
-    let mut setup = serde_json::to_value(table(&s, id).setup.unwrap()).unwrap();
+    let mut setup = serde_json::to_value(table(&s, id).setup().unwrap()).unwrap();
     setup["blocks"] = json!({ "ids": kept });
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     assert_eq!(why(&s), ["4 blocks no longer picked by the setup"]);

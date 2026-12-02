@@ -3211,7 +3211,7 @@ fn a_reserves_table_holds_its_setup_and_run_again_takes_up_a_new_block() {
     let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
     let id = created(&record)[0];
     let made = table(&s, id);
-    let setup = made.setup.clone().expect("a new table holds its setup");
+    let setup = made.setup().clone().expect("a new table holds its setup");
     let blocks_layer = s.project().object(ids[0]).unwrap().layer;
     assert_eq!(setup.dataflow, flow);
     assert_eq!(setup.blocks, zd_core::BlockPick { layers: vec![blocks_layer], ..Default::default() }, "every solid on the layer: picked by it");
@@ -3226,7 +3226,7 @@ fn a_reserves_table_holds_its_setup_and_run_again_takes_up_a_new_block() {
     s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
     let again = table(&s, id);
     assert!((waste(&again) - before - 50_000.0).abs() < 1e-6, "{} against {before}", waste(&again));
-    assert_eq!(again.setup, Some(setup), "Run again keeps the setup");
+    assert_eq!(again.setup(), Some(setup), "Run again keeps the setup");
 }
 
 /// A run on some of a layer's blocks picks exactly those: B1's alone. `table.setup` saves a setup the table then runs
@@ -3239,7 +3239,7 @@ fn a_setup_is_saved_on_a_table_and_what_it_picks_is_run() {
     let flow = dataflow(&mut s, &["initialise", "final"]);
     let b1: Vec<ObjectId> = ids.iter().copied().filter(|id| s.project().object(*id).unwrap().name.starts_with("3_B1")).collect();
     let id = created(&s.run("reserves.run", json!({ "dataflow": flow, "blocks": b1, "stack": STACK, "layer": "reserves" })).unwrap())[0];
-    let setup = table(&s, id).setup.unwrap();
+    let setup = table(&s, id).setup().unwrap();
     assert_eq!((setup.blocks.layers.len(), setup.blocks.ids.len()), (0, b1.len()), "some of a layer's blocks: exactly these");
 
     let layer = s.project().object(ids[0]).unwrap().layer;
@@ -3259,7 +3259,7 @@ fn a_setup_is_saved_on_a_table_and_what_it_picks_is_run() {
     let mut unordered = setup.clone();
     unordered.stack.clear();
     assert!(s.run("table.setup", json!({ "table": id, "setup": unordered })).unwrap_err().to_string().contains("seam model, or by a stack"));
-    assert_eq!(table(&s, id).setup.unwrap().blocks.filter.get("block").map(String::as_str), Some("B2"), "refusals leave it as saved");
+    assert_eq!(table(&s, id).setup().unwrap().blocks.filter.get("block").map(String::as_str), Some("B2"), "refusals leave it as saved");
 }
 
 /// Add-on dataflows (Table setup plan, decision 2, workstream 2). One Waste allocation add-on, made once, listed by two
@@ -3294,7 +3294,7 @@ fn two_tables_share_one_add_on_and_an_edit_to_it_reaches_both() {
         .collect();
     let topsoil = |s: &Session, t: ObjectId, process: &str| at_seam(&table(s, t), Some("A"), &format!("Scheduled\\Waste\\{process}\\Prime Volume"));
     for &t in &made {
-        assert_eq!(table(&s, t).setup.unwrap().add_ons, Some(vec![add_on]), "the table lists the add-on");
+        assert_eq!(table(&s, t).setup().unwrap().add_ons, Some(vec![add_on]), "the table lists the add-on");
         assert!((topsoil(&s, t, "Topsoil") - 2_500.0).abs() < 1e-9 && (topsoil(&s, t, "Freedig") - 22_500.0).abs() < 1e-9);
     }
     let audit = texts(&table(&s, made[0]), "Summary\\Audit\\dataflow").into_iter().flatten().next().unwrap_or_default();
@@ -3443,7 +3443,7 @@ fn each_column_reads_its_own_measured_dip_and_a_table_may_take_a_design_dip() {
     }
 
     // The table takes a design dip; the dataflow is as it was.
-    let mut setup = t.setup.clone().unwrap();
+    let mut setup = t.setup().clone().unwrap();
     setup.sources.insert("dip".into(), zd_core::FieldSource::Parameter { column: "design_dip".into() });
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
@@ -3452,7 +3452,7 @@ fn each_column_reads_its_own_measured_dip_and_a_table_may_take_a_design_dip() {
     assert!((dragline(&t, "B1") - 120_000.0).abs() <= 1e-9 * 120_000.0, "B1 at the design dip: {}", dragline(&t, "B1"));
     assert!((dragline(&t, "B2") - 195_000.0).abs() <= 1e-9 * 195_000.0, "B2 as before: {}", dragline(&t, "B2"));
     assert_eq!(s.project().object(main).unwrap().revision, main_revision, "the dataflow untouched");
-    let mut wrong = t.setup.clone().unwrap();
+    let mut wrong = t.setup().clone().unwrap();
     wrong.sources.insert("dipp".into(), zd_core::FieldSource::Worked);
     let saved = s.run("table.setup", json!({ "table": id, "setup": wrong })).unwrap_err();
     assert!(saved.to_string().contains("the setup gives a source for dipp, a field Reserves and its add-ons haven't"), "{saved}");
@@ -3509,7 +3509,7 @@ fn a_table_reads_its_own_parameter_tables_and_read_by_says_who_reads_each_column
     let waste_rd = |t: &Table| -> Vec<f64> { (0..t.rows()).filter_map(|r| value(t, r, &at(WASTE, "rd"))).collect() };
     assert!(waste_rd(&table(&s, id)).iter().all(|&rd| close(rd, 2.3)));
 
-    let mut setup = table(&s, id).setup.unwrap();
+    let mut setup = table(&s, id).setup().unwrap();
     setup.tables = Some(vec![case, assumptions]);
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
@@ -3656,7 +3656,7 @@ fn a_calculated_column_on_the_objects_table_is_worked_when_shown_and_taken_as_a_
     assert!(grid.columns.iter().any(|c| c.name == "coal_tonnes"), "the grid shows it");
 
     s.run("table.calculate", json!({ "objects": true, "column": column("ash_twice", "def formula(row):\n    row.ash_twice = row.ash * 2\n") })).unwrap();
-    let mut setup = table(&s, id).setup.unwrap();
+    let mut setup = table(&s, id).setup().unwrap();
     setup.sources.insert("ash".into(), zd_core::FieldSource::Attribute { attribute: "ash_twice".into() });
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
@@ -3838,7 +3838,7 @@ fn a_mapping_that_cant_hold_is_refused_before_it_runs() {
 
     // A setup's mapping not yet whole is kept for the Setup tab to finish, said there, and Run again refuses it.
     let made = created(&s.run("reserves.run", json!({ "dataflow": main, "blocks": ids, "stack": ALLOCATION_STACK, "layer": "reserves" })).unwrap())[0];
-    let mut setup = table(&s, made).setup.unwrap();
+    let mut setup = table(&s, made).setup().unwrap();
     setup.input = Some(zd_core::TableInput { table: imported, map: zd_core::InputMap { volume: "Volume".into(), ..Default::default() } });
     let saved = s.run("table.setup", json!({ "table": made, "setup": setup })).unwrap();
     assert!(saved.messages[0].contains("the mapping not yet whole"), "{:?}", saved.messages);

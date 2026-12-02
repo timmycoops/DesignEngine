@@ -602,7 +602,7 @@ pub fn row_dataflow_at_step(project: &zd_core::Project, table: ObjectId, dataflo
     let Body::Table(t) = &object.body else {
         return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() });
     };
-    let Some(setup) = &t.setup else {
+    let Some(setup) = &t.setup() else {
         return Err(CommandError::Invalid(format!("{} has no setup listing its dataflows", object.name)));
     };
     let Some(listed) = setup.row_dataflows.iter().find(|r| r.dataflow == dataflow) else {

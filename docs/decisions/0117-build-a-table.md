@@ -92,4 +92,43 @@ stays on hold.
 
 ## Built
 
+- **Workstream 1a, the table's own lists** (`tables/table-lists`), the engine only. Its short plan is on the Build a
+  table tab (agreed 2 December, "Go for it").
+  - `zd_core::table_lists`: `Table.inputs` (`TableIn`: `Solids` taken in, with the pick, the table's own layer and where
+    they came from; `Table`, another table read through a mapping, 0099; `Csv`, the file, when it was read and its
+    columns) and `Table.steps` (`RunStep`: `Interrogate`, `Reserves` at most one, `Rows` after it, `Script`).
+  - A table saved with a `setup` is read into the lists, in a project file (`TableAt`, said in what opening converted) and
+    anywhere else a table is read (`TableWire`). Saving writes the lists only. `Table::setup()` gives the reserves step,
+    its pieces and its row steps back as one `TableSetup`, so the Setup view, Run again's settings, the case's state and
+    the library read a table as before; `Table::set_setup` puts one in, keeping a CSV input, Interrogate and scripts
+    where they were.
+  - Commands: `table.new` (an empty table, New table 1, 2…), `table.add_field` (a name, words or numbers, unit, kind,
+    basis and rule, empty in every row), `table.add_step`, `table.set_step`, `table.move_step`, `table.remove_step`, each
+    checked by `check_steps` (one reserves dataflow at most, row dataflows after it, each object of its kind).
+  - `table.take_in`'s dataflow is optional, and it takes `interrogate` as a first step. `table.import` keeps its CSV as
+    the table's input.
+  - Run: `Session::run_table` runs the steps in order, each its own logged run (`solid.interrogate`, `reserves.run` with
+    its row dataflows, `table.script` into columns), so the run log and the views that read it are as they were, and
+    joins them as one undo. A refused step takes the earlier ones back off and says which step. With `only` (a block or
+    strip) it runs the reserves dataflow alone, as Run again did. Python's `run_table` and `run_case` run it; a table's
+    `object()` shows its `inputs` and `steps`.
+  - Tests (`crates/zd-commands/tests/table_build.rs`, `zd_core::table_lists`): an empty table and its names; fields laid
+    out before data and refused where they can't be; a CSV the input and its rows exactly, unchanged by Run with no
+    steps; Run giving Run again's table cell for cell on the two-block strip (70,000 m³ coal, 110,000 m³ waste in situ,
+    to 1e-9); steps refused out of order; a script step after the reserves dataflow, both one undo; a refused script
+    taking the reserves run back off; Interrogate as the one step on a 10 m by 10 m block of a flat seam 2 m thick
+    (column 200 m³, RD 1.5, ash 20 %, to 1e-9), the design's own solid untouched; a setup saved before read into the
+    same lists.
+  - The demo saved before 0117: both tables (1,436 and 2,847 rows, 455 columns) open converted, each a solids input and
+    a reserves step, and Run gives every number they held, the largest difference 0; only the audit columns differ,
+    naming the new run and the revisions it read. Opened, run, saved and opened again in 3.2 s, with nothing converted
+    the second time. The workflow demo script gives its recorded totals.
+
 ## Known limits
+
+- The app still runs a table by Run again (the reserves dataflow and its row dataflows); a table's Interrogate and
+  script steps run from Python until workstream 2 puts Run on Build.
+- A CSV or solids can't yet be added to a table already made, nor nodes typed in, and a table with no reserves dataflow
+  has no rows from its solids: workstream 1b.
+- Opening a project converts a table's setup without logging a run; it is kept when the project is saved.
+- Not checked on PIT B: no project with a PIT B reserves table is in the golden data.

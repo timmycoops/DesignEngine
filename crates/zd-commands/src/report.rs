@@ -927,7 +927,6 @@ mod tests {
                 TableColumn::adding("Loss\\Thin\\volume", "m3", AddUp::Sum, n(&[f64::NAN, f64::NAN, 500.0])),
             ],
             calculated: Vec::new(),
-            setup: None,
             objects: false,
             ..Default::default()
         };
