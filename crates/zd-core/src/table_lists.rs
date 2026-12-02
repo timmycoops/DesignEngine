@@ -23,6 +23,34 @@ pub enum TableIn {
     Table(TableInput),
     /// A CSV file read in (decision 0099, workstream 9): its rows are the table's Source columns.
     Csv(CsvIn),
+    /// Nodes typed in, kept by their key (decision 0117, decision 6).
+    ByHand,
+}
+
+/// The column that says which input each row came from (decision 0117, decision 6), where rows come from inputs.
+pub const INPUT_COLUMN: &str = "input";
+
+impl TableIn {
+    /// The words its rows carry in the `input` column: `solids`, the CSV's name, `by hand`, `table`.
+    pub fn label(&self) -> String {
+        match self {
+            TableIn::Solids(_) => "solids".into(),
+            TableIn::Table(_) => "table".into(),
+            TableIn::Csv(c) if !c.name.is_empty() => c.name.clone(),
+            TableIn::Csv(c) => std::path::Path::new(&c.file).file_stem().map_or_else(|| "csv".to_string(), |s| s.to_string_lossy().to_string()),
+            TableIn::ByHand => "by hand".into(),
+        }
+    }
+
+    /// The kind in a planner's words.
+    pub fn kind_words(&self) -> &'static str {
+        match self {
+            TableIn::Solids(_) => "solids",
+            TableIn::Table(_) => "another table",
+            TableIn::Csv(_) => "a CSV",
+            TableIn::ByHand => "rows by hand",
+        }
+    }
 }
 
 /// Solids taken into a table (decision 0110): the pick, the table's own layer it reads alone, and where they came from.
@@ -40,7 +68,12 @@ pub struct SolidsIn {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CsvIn {
+    /// The file read; empty where the text was given rather than a file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub file: String,
+    /// What its rows say in the `input` column: the file's name unless given, unique on the table.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// When it was read, as the run log writes times (milliseconds since 1970, UTC).
     #[serde(default)]
     pub read_unix_ms: u64,
@@ -337,7 +370,7 @@ mod tests {
     fn a_setup_put_in_keeps_the_other_steps_where_they_were() {
         let interrogate = RunStep::Interrogate(InterrogateStep { model: ObjectId::from_u128(4), seam_attribute: None, variables: Vec::new(), weights: BTreeMap::new(), prefix: String::new() });
         let script = RunStep::Script(ScriptStep { script: ObjectId::from_u128(9), parameters: Vec::new() });
-        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), read_unix_ms: 1, columns: vec!["a".into()] });
+        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), name: String::new(), read_unix_ms: 1, columns: vec!["a".into()] });
         let mut table = Table { inputs: vec![csv.clone()], steps: vec![interrogate.clone(), script.clone()], ..Table::default() };
         // No reserves step yet: it goes after Interrogate, before the script.
         table.set_setup(setup(1));
