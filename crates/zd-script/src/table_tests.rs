@@ -52,7 +52,6 @@ fn blocks() -> Table {
             TableColumn::adding("coal", "t", AddUp::Sum, n(&[10.0, 50.0, 0.0])),
         ],
         calculated: Vec::new(),
-        setup: None,
         objects: false,
         ..Default::default()
     }
@@ -67,7 +66,6 @@ fn vulcan() -> Table {
             TableColumn::number("coal", "t", vec![Some(10.0), Some(52.0), Some(7.0)]),
         ],
         calculated: Vec::new(),
-        setup: None,
         objects: false,
         ..Default::default()
     }
@@ -206,7 +204,6 @@ fn every_table_script_in_the_reference_compiles_and_the_shares_add_to_one() {
     let t = Table {
         columns: vec![TableColumn::text("strip", w(&["1", "1", "2"])), TableColumn::adding("ROM\\Coal\\tonnes", "t", AddUp::Sum, vec![Some(10.0), Some(30.0), Some(5.0)])],
         calculated: Vec::new(),
-        setup: None,
         objects: false,
         ..Default::default()
     };
@@ -232,7 +229,6 @@ fn processes() -> Table {
             TableColumn::adding("ROM\\Coal\\tonnes", "t", AddUp::Sum, n(&[Some(80.0), Some(90.0), Some(70.0), Some(60.0)])),
         ],
         calculated: Vec::new(),
-        setup: None,
         objects: false,
         ..Default::default()
     }

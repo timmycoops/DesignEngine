@@ -209,7 +209,7 @@ pub fn case_headlines(project: &zd_core::Project) -> Vec<CaseHeadline> {
     let mut out: Vec<CaseHeadline> = project
         .objects()
         .filter_map(|o| match &o.body {
-            Body::Table(t) if t.setup.is_some() || t.column(r"Summary\Ratios\rom_coal").is_some() => {
+            Body::Table(t) if t.has_setup() || t.column(r"Summary\Ratios\rom_coal").is_some() => {
                 let rows: Vec<usize> = (0..t.rows()).collect();
                 let total = |n: &str| crate::reserves_view::add_up_column(t, &format!(r"Summary\Ratios\{n}"), &rows);
                 Some(CaseHeadline { table: o.id, name: o.name.clone(), base: false, insitu_coal: total("insitu_coal"), rom_coal: total("rom_coal"), rom_waste: total("rom_waste"), strip_ratio: total("strip_ratio") })

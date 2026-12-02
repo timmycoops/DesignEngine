@@ -322,21 +322,20 @@ impl PySession {
         Ok(found.nodes)
     }
 
-    /// Runs a reserves table again from its setup (decisions 0085, and the Table setup plan's 1 and 6): every block of
-    /// its case the setup picks, or those under `only` (`["Pit", "3", "B1"]`), into the table in place. The run's record.
+    /// Runs a table (decision 0117, decision 8): its steps in order, Interrogate, its reserves dataflow with its row
+    /// dataflows, and its scripts, each its own run, joined as one undo. With `only` (`["Pit", "3", "B1"]`), only its
+    /// reserves dataflow runs, on those blocks. The last run's record; none for a table with no steps.
     #[pyo3(signature = (table, only=None))]
     fn run_table(&mut self, py: Python<'_>, table: &str, only: Option<Vec<String>>) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let p = zd_commands::builtin::rerun_params(self.inner.project(), self.inner.log(), id, &only.unwrap_or_default()).map_err(|e| CommandError::new_err(e.to_string()))?;
-        let params = serde_json::to_value(&p).map_err(|e| CommandError::new_err(e.to_string()))?;
-        let record = py.detach(|| self.inner.run("reserves.run", params)).map_err(|e| CommandError::new_err(e.to_string()))?;
-        to_py(py, &serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?)
+        let only = only.unwrap_or_default();
+        let records = py.detach(|| self.inner.run_table(id, &only)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(records.last()).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
-    /// Runs a table (decision 0115, 5c-2: one Run): its reserves dataflow again from its setup (with `only` a block or
-    /// strip), then its row steps, each row dataflow on its rows after final, in the same run. `dataflow` is kept for
-    /// scripts written before: any of the table's dataflows runs the whole table. With `out_of_date`, only where the table
-    /// is out of date. A list of the runs' records: one, or none where it was up to date.
+    /// Runs a table, as `run_table` does, its steps in order as one undo. `dataflow` is kept for scripts written before:
+    /// any of the table's dataflows runs the whole table. With `out_of_date`, only where the table is out of date. A list
+    /// of the runs' records: one a step that ran, or none where it was up to date.
     #[pyo3(signature = (table, dataflow=None, only=None, out_of_date=false))]
     fn run_case(&mut self, py: Python<'_>, table: &str, dataflow: Option<&str>, only: Option<Vec<String>>, out_of_date: bool) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
@@ -347,10 +346,9 @@ impl PySession {
                 return to_py(py, &serde_json::Value::Array(Vec::new()));
             }
         }
-        let p = zd_commands::builtin::rerun_params(self.inner.project(), self.inner.log(), id, &only.unwrap_or_default()).map_err(|e| CommandError::new_err(e.to_string()))?;
-        let params = serde_json::to_value(&p).map_err(|e| CommandError::new_err(e.to_string()))?;
-        let record = py.detach(|| self.inner.run("reserves.run", params)).map_err(|e| CommandError::new_err(e.to_string()))?;
-        to_py(py, &serde_json::Value::Array(vec![serde_json::to_value(&record).map_err(|e| CommandError::new_err(e.to_string()))?]))
+        let only = only.unwrap_or_default();
+        let records = py.detach(|| self.inner.run_table(id, &only)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &serde_json::to_value(&records).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
     /// Each of a case's dataflows in run order, up to date or why not (Reserves case plan, decision 6): `{"table", "name",
@@ -711,10 +709,13 @@ fn measures(body: &Body) -> Value {
     }
 }
 
-/// A table's columns by name, each a list of its values (None where there's none), and their units.
+/// A table's columns by name, each a list of its values (None where there's none), and their units; its inputs and steps
+/// (decision 0117) as `table.add_step` takes them.
 fn table_json(table: &zd_core::Table) -> Value {
     json!({
         "rows": table.rows(),
+        "inputs": table.inputs,
+        "steps": table.steps,
         "units": table.columns.iter().map(|c| (c.name.clone(), json!(c.unit))).collect::<serde_json::Map<String, Value>>(),
         "columns": table.columns.iter().map(|c| (c.name.clone(), match &c.values {
             zd_core::ColumnValues::Number(v) => json!(v),

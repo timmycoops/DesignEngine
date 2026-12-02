@@ -119,8 +119,8 @@ const WASTE_TONNES: &str = "Imported\\Waste\\tonnes";
 fn tables_sharing_a_recipe_get_their_own_on_open_and_their_numbers_stay() {
     let mut s = Session::with_builtins();
     let (a, b, flow) = two_tables(&mut s);
-    let shared = table(&s, a).setup.unwrap().dataflow;
-    assert_eq!(shared, table(&s, b).setup.unwrap().dataflow, "both run on one dataflow, as before");
+    let shared = table(&s, a).setup().unwrap().dataflow;
+    assert_eq!(shared, table(&s, b).setup().unwrap().dataflow, "both run on one dataflow, as before");
     let before = (numbers(&table(&s, a)), numbers(&table(&s, b)));
     assert_eq!(total(&table(&s, a), WASTE_TONNES), 4.0 * 50_000.0 * 2.3, "115,000 t of waste a block at RD 2.3");
 
@@ -133,7 +133,7 @@ fn tables_sharing_a_recipe_get_their_own_on_open_and_their_numbers_stay() {
     assert!(notes.iter().any(|n| n.starts_with("Roads 50m: its own recipe, 2 copied for it")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("2 shared dataflows and parameter tables kept in the project's library") && n.contains("Reserves") && n.contains("assumptions")), "{notes:?}");
     let (ta, tb) = (table(&s, a), table(&s, b));
-    let (fa, fb) = (ta.setup.as_ref().unwrap().dataflow, tb.setup.as_ref().unwrap().dataflow);
+    let (fa, fb) = (ta.setup().as_ref().unwrap().dataflow, tb.setup().as_ref().unwrap().dataflow);
     assert!(fa != flow && fb != flow && fa != fb, "each its own dataflow");
     let owner = |id: ObjectId| owner_of(&s.project().object(id).unwrap().attributes);
     assert_eq!((owner(fa), owner(fb)), (Some(a), Some(b)));
@@ -193,7 +193,7 @@ fn a_table_owning_its_recipe_after_its_run_is_up_to_date() {
     let record = s.run("table.own_recipe", json!({ "table": b })).unwrap();
     assert!(said(&record).contains("2 copied for it"), "{}", said(&record));
     assert_eq!(out_of_date(&s, b), (vec![], vec![]), "copied for it: up to date");
-    let copy = table(&s, b).setup.unwrap().dataflow;
+    let copy = table(&s, b).setup().unwrap().dataflow;
     assert_eq!(s.project().object(copy).unwrap().attributes.get(zd_core::recipe::COPIED_FROM), Some(&AttrValue::Text(flow.to_string())), "the copy says what it was copied from");
     // Base's assumptions (the original, kept as its own) edited: Base is out of date; Roads 50m, on its own copy, isn't.
     let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
@@ -234,7 +234,7 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     let words = said(&record);
     assert!(words.contains("Site mining factors rev 1 added 10 rows as its own parameter table"), "{words}");
     assert!(words.contains("2 rows keyed by something this table hasn't, left out (ply=L2a; ply=L2b)"), "{words}");
-    let setup = table(&s, a).setup.unwrap();
+    let setup = table(&s, a).setup().unwrap();
     let added = *setup.tables.as_ref().unwrap().last().unwrap();
     let o = s.project().object(added).unwrap();
     assert_eq!(owner_of(&o.attributes), Some(a));
@@ -265,7 +265,7 @@ fn update_from_library_takes_the_library_rows_and_keeps_the_table_s_own() {
     lib.add(item(&t1));
     zd_io::write_library(&lib_path, &lib).unwrap();
     s.run("library.add", json!({ "table": a, "library": lib_path, "item": "Mining factors" })).unwrap();
-    let copy = *table(&s, a).setup.unwrap().tables.unwrap().last().unwrap();
+    let copy = *table(&s, a).setup().unwrap().tables.unwrap().last().unwrap();
 
     // The library's rev 2 changes U; the table changes L.
     s.run("parameters.save", json!({ "table": saved, "name": "factors", "csv": "when seam,roof loss (m)\nU,0.12\nL,0.05\nOB,0\n" })).unwrap();
@@ -299,7 +299,7 @@ fn a_copied_table_has_the_same_numbers_and_compare_lists_the_recipe_first() {
     s.run("table.own_recipe", json!({ "table": a })).unwrap();
     let copy = created(&s.run("table.copy", json!({ "table": a, "name": "Base copy" })).unwrap()).into_iter().find(|&id| matches!(s.project().object(id).unwrap().body, Body::Table(_))).unwrap();
     assert_eq!(numbers(&table(&s, copy)), numbers(&table(&s, a)));
-    let (sa, sc) = (table(&s, a).setup.unwrap(), table(&s, copy).setup.unwrap());
+    let (sa, sc) = (table(&s, a).setup().unwrap(), table(&s, copy).setup().unwrap());
     assert!(sa.dataflow != sc.dataflow);
     assert_eq!(owner_of(&s.project().object(sc.dataflow).unwrap().attributes), Some(copy));
     assert_eq!(s.project().object(copy).unwrap().attributes.get(zd_core::recipe::COPIED_FROM), Some(&AttrValue::Text(a.to_string())));
@@ -333,7 +333,7 @@ fn a_recipe_saved_to_the_library_and_added_to_another_table_runs_the_same() {
     let before = numbers(&table(&s, b));
     let record = s.run("library.add", json!({ "table": b, "library": lib_path, "item": "Coal reserves" })).unwrap();
     assert!(said(&record).contains("Coal reserves rev 2 added as its recipe"), "{}", said(&record));
-    let flow_b = table(&s, b).setup.unwrap().dataflow;
+    let flow_b = table(&s, b).setup().unwrap().dataflow;
     assert_eq!(owner_of(&s.project().object(flow_b).unwrap().attributes), Some(b));
     run_again(&mut s, b);
     assert_eq!(numbers(&table(&s, b)), before, "the recipe from the library runs the same");

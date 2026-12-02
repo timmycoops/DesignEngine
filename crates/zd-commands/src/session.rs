@@ -374,7 +374,7 @@ impl Session {
             .project
             .objects()
             .filter_map(|o| match &o.body {
-                Body::Table(t) if t.setup.is_some() => {
+                Body::Table(t) if t.has_setup() => {
                     let refs = recipe_of(&self.project, t);
                     let mine = |id: ObjectId| self.project.object(id).is_none_or(|x| owner_of(&x.attributes) == Some(o.id));
                     (!refs.all().all(mine)).then(|| (o.id, o.name.clone()))

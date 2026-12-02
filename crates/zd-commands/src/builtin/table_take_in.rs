@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Attributes, Body, BlockPick, Change, LayerId, ObjectId, ObjectKind, Table, TableSetup};
+use zd_core::{AttrValue, Attributes, Body, BlockPick, Change, LayerId, ObjectId, ObjectKind, ReservesStep, RunStep, SolidsIn, Table, TableIn};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -51,11 +51,16 @@ pub struct TakeInParams {
     #[serde(default = "tables_layer")]
     pub layer: String,
     /// What fills it when it runs: the dataflow, and the seam model that orders each column or the stack where there's none.
-    pub dataflow: ObjectId,
+    /// None makes a table of its solids alone, a row a solid, until steps are added (decision 0117).
+    #[serde(default)]
+    pub dataflow: Option<ObjectId>,
     #[serde(default)]
     pub model: Option<ObjectId>,
     #[serde(default)]
     pub stack: Vec<String>,
+    /// Interrogate as its first step (decision 0117): the seam grids sampled into its solids each time it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrogate: Option<zd_core::InterrogateStep>,
 }
 
 fn tables_layer() -> String {
@@ -78,9 +83,10 @@ impl Command for TakeIn {
                 Field::new("how", FieldType::Text, "copy (the design left as it was) or move"),
                 Field::new("solids_layer", FieldType::Text, "The table's own layer; {name} solids unless given"),
                 Field::new("layer", FieldType::Text, "Layer for the table"),
-                Field::object("dataflow", ObjectKind::Dataflow, "The dataflow a run fills it by"),
+                Field::object("dataflow", ObjectKind::Dataflow, "The dataflow a run fills it by; none, a table of its solids alone"),
                 Field::object("model", ObjectKind::SeamModel, "The seam model that orders each column"),
                 Field::new("stack", FieldType::Texts, "The horizons top down, where no seam model is given"),
+                Field::new("interrogate", FieldType::Text, "Interrogate as its first step: the seam model, and its settings"),
             ],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new table, empty until it runs"), Field::new("solids", FieldType::Objects, "Its solids, on its own layer")],
         }
@@ -96,14 +102,18 @@ impl Command for TakeIn {
             return Err(CommandError::Invalid(format!("the layer {own} is taken: a table's own layer is new, so name another")));
         }
         // What fills it, checked as table.setup checks it, so a run can't be refused for it later.
-        let flow = inputs.object(p.dataflow)?;
-        let Body::Dataflow(dataflow) = &flow.body else {
-            return Err(CommandError::WrongKind { id: p.dataflow, expected: ObjectKind::Dataflow, found: flow.kind() });
+        let dataflow = match p.dataflow {
+            Some(id) => Some(reserves_dataflow(inputs, id)?),
+            None => None,
         };
-        if dataflow.add_on || dataflow.rows {
-            return Err(CommandError::Invalid(format!("{} isn't a reserves dataflow (it's an add-on or a row dataflow): a table is filled by a main dataflow", flow.name)));
+        if let Some(step) = &p.interrogate {
+            let model = inputs.object(step.model)?;
+            if !matches!(model.body, Body::SeamModel(_)) {
+                return Err(CommandError::WrongKind { id: step.model, expected: ObjectKind::SeamModel, found: model.kind() });
+            }
         }
         match p.model {
+            _ if dataflow.is_none() => {}
             Some(id) => {
                 let model = inputs.object(id)?;
                 if !matches!(model.body, Body::SeamModel(_)) {
@@ -148,22 +158,19 @@ impl Command for TakeIn {
             filter: ranges.first().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
             moved: p.how == TakeHow::Move,
         };
-        let setup = TableSetup {
-            dataflow: p.dataflow,
-            add_ons: None,
-            tables: None,
-            blocks: BlockPick { layers: vec![layer], ..BlockPick::default() },
-            own_layer: Some(layer),
-            taken_from: Some(taken_from),
-            model: p.model,
-            stack: p.stack.clone(),
-            parameters: None,
-            sources: BTreeMap::new(),
-            input: None,
-            row_dataflows: Vec::new(),
-        };
-        let table = Table { setup: Some(setup), ranges, ..Table::default() };
-        let mut attributes: Attributes = [("levels".to_string(), AttrValue::Text(super::reserves_run::levels_words(dataflow)))].into_iter().collect();
+        // Its solids an input (decision 0117), Interrogate and the dataflow its steps where given.
+        let mut table = Table { ranges, ..Table::default() };
+        table.inputs.push(TableIn::Solids(SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from) }));
+        if let Some(step) = &p.interrogate {
+            table.steps.push(RunStep::Interrogate(step.clone()));
+        }
+        if let Some(id) = p.dataflow {
+            table.steps.push(RunStep::Reserves(ReservesStep { dataflow: id, add_ons: None, tables: None, model: p.model, stack: p.stack.clone(), parameters: None, sources: BTreeMap::new() }));
+        }
+        let mut attributes = Attributes::new();
+        if let Some(dataflow) = dataflow {
+            attributes.insert("levels".to_string(), AttrValue::Text(super::reserves_run::levels_words(dataflow)));
+        }
         if let Some(case) = case {
             attributes.insert("case".into(), AttrValue::Text(case));
         }
@@ -175,6 +182,18 @@ impl Command for TakeIn {
         let n = picked.len();
         Ok(Outcome::new(changes).message(format!("took {n} solid{} into {name}, {verb} onto {own}: run it to fill it", if n == 1 { "" } else { "s" })))
     }
+}
+
+/// A reserves dataflow by id: a main dataflow, not an add-on or a row dataflow.
+fn reserves_dataflow<'a>(inputs: &Inputs<'a>, id: ObjectId) -> Result<&'a zd_core::Dataflow, CommandError> {
+    let flow = inputs.object(id)?;
+    let Body::Dataflow(dataflow) = &flow.body else {
+        return Err(CommandError::WrongKind { id, expected: ObjectKind::Dataflow, found: flow.kind() });
+    };
+    if dataflow.add_on || dataflow.rows {
+        return Err(CommandError::Invalid(format!("{} isn't a reserves dataflow (it's an add-on or a row dataflow): a table is filled by a main dataflow", flow.name)));
+    }
+    Ok(dataflow)
 }
 
 /// The solids picked: exactly those named, or every solid on the layers that fits the filter; only solids.
@@ -208,7 +227,7 @@ fn owned_layers(inputs: &Inputs<'_>) -> BTreeMap<LayerId, String> {
     inputs
         .objects()
         .filter_map(|o| match &o.body {
-            Body::Table(t) => t.setup.as_ref().and_then(|s| s.own_layer).map(|l| (l, o.name.clone())),
+            Body::Table(t) => t.own_layer().map(|l| (l, o.name.clone())),
             _ => None,
         })
         .collect()

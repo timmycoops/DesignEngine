@@ -52,7 +52,7 @@ pub fn range_uses(project: &Project, object: &Object, table: &Table) -> Vec<(Obj
             uses.push((id, at.clone()));
         }
     };
-    if let Some(s) = &table.setup {
+    if let Some(s) = &table.setup() {
         add(&s.blocks.filter, "its Input".into());
         for row in &s.row_dataflows {
             let name = project.object(row.dataflow).map_or_else(|| "a row dataflow".to_string(), |o| o.name.clone());
@@ -233,7 +233,7 @@ pub struct MakeRangesParams {
 /// Whether a table keeps a filter that isn't a range yet.
 pub fn has_old_filters(table: &Table) -> bool {
     let old = |w: &BTreeMap<String, String>| w.values().any(|v| !v.trim().is_empty()) && !ranges::names_a_range(w);
-    table.setup.as_ref().is_some_and(|s| old(&s.blocks.filter) || s.row_dataflows.iter().any(|r| old(&r.range)))
+    table.setup().as_ref().is_some_and(|s| old(&s.blocks.filter) || s.row_dataflows.iter().any(|r| old(&r.range)))
 }
 
 impl Command for MakeRanges {
@@ -252,7 +252,7 @@ impl Command for MakeRanges {
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let (object, table) = table_of(inputs, p.table)?;
-        let Some(setup) = &table.setup else { return Ok(Outcome::new(Vec::new()).message(format!("{} has no setup: no filters to make ranges of", object.name))) };
+        let Some(setup) = &table.setup() else { return Ok(Outcome::new(Vec::new()).message(format!("{} has no setup: no filters to make ranges of", object.name))) };
         let mut next = table.clone();
         let mut made: Vec<String> = Vec::new();
         // Words already a range kept once: the range they are.
@@ -289,7 +289,7 @@ impl Command for MakeRanges {
         if made.is_empty() && s == *setup {
             return Ok(Outcome::new(Vec::new()).message(format!("{}'s filters are ranges already", object.name)));
         }
-        next.setup = Some(s);
+        next.set_setup(s);
         Ok(Outcome::new(vec![revise(object, next)]).message(format!("{}: its filters made ranges, {}", object.name, if made.is_empty() { "each the same as one it had".to_string() } else { made.join(", ") })))
     }
 }

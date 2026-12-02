@@ -73,7 +73,7 @@ pub fn recipe_of(project: &Project, table: &Table) -> RecipeRefs {
             Vec::new()
         }
     };
-    if let Some(s) = &table.setup {
+    if let Some(s) = &table.setup() {
         let own_add_ons = read_flow(&mut r, s.dataflow);
         for a in s.add_ons.clone().unwrap_or(own_add_ons) {
             read_flow(&mut r, a);
@@ -131,8 +131,15 @@ pub fn repoint_table(table: &mut Table, map: &BTreeMap<ObjectId, ObjectId>) {
             *id = *n;
         }
     };
-    if let Some(s) = &mut table.setup {
-        repoint_setup(s, map);
+    if let Some(mut s) = table.setup() {
+        repoint_setup(&mut s, map);
+        table.set_setup(s);
+    }
+    for step in &mut table.steps {
+        if let crate::RunStep::Script(script) = step {
+            at(&mut script.script);
+            script.parameters.iter_mut().for_each(at);
+        }
     }
     for c in &mut table.calculated {
         c.parameters.iter_mut().for_each(at);
@@ -158,7 +165,7 @@ pub fn recipes(project: &Project) -> Vec<(ObjectId, RecipeRefs)> {
     project
         .objects()
         .filter_map(|o| match &o.body {
-            crate::Body::Table(t) if t.setup.is_some() => Some((o.id, recipe_of(project, t))),
+            crate::Body::Table(t) if t.has_setup() => Some((o.id, recipe_of(project, t))),
             _ => None,
         })
         .collect()

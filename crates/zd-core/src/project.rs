@@ -1045,7 +1045,6 @@ mod tests {
                     TableColumn { name: "Insitu\\Coal\\volume".into(), unit: "m3".into(), rule: None, basis: None, kind: crate::ColumnKind::Written, values: ColumnValues::Number(coal.map(Some).to_vec()) },
                 ],
                 calculated: Vec::new(),
-                setup: None,
                 objects: false,
                 ..Default::default()
             }))

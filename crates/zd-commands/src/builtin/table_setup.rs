@@ -42,14 +42,14 @@ impl Command for SaveTableSetup {
         let ids = |w: &std::collections::BTreeMap<String, String>| zd_core::ranges::to_ids(&table.ranges, w).map_err(|e| CommandError::Invalid(format!("the setup's filter: {e}")));
         named.blocks.filter = ids(&named.blocks.filter)?;
         if named.taken_from.is_none() {
-            named.taken_from = table.setup.as_ref().and_then(|old| old.taken_from.clone());
+            named.taken_from = table.solids_in().and_then(|old| old.taken_from.clone());
         }
         for row in &mut named.row_dataflows {
             row.range = ids(&row.range)?;
         }
         let s = &named;
         // A table with its own layer (Table model, point 4) keeps it, and its setup picks that layer alone.
-        if let Some(own) = table.setup.as_ref().and_then(|old| old.own_layer) {
+        if let Some(own) = table.own_layer() {
             let alone = s.blocks.layers == [own] && s.blocks.ids.is_empty();
             if s.own_layer != Some(own) || !alone || s.input.is_some() {
                 let layer = inputs.project().layer(own).map_or_else(|| "its own layer".to_string(), |l| l.name.clone());
@@ -101,7 +101,7 @@ impl Command for SaveTableSetup {
         // The case's dataflows after its reserves dataflow (Reserves case plan, decisions 2 to 5): each a row dataflow
         // listed once, its tables parameter tables, no column with two writers, none read from a dataflow below.
         let flows = super::row_flows(&|id| inputs.object(id).cloned(), s)?;
-        let written = table.setup.as_ref().map(|old| super::row_columns_of(inputs.project(), old)).unwrap_or_default();
+        let written = table.setup().as_ref().map(|old| super::row_columns_of(inputs.project(), old)).unwrap_or_default();
         super::check_case(table, &flows, &written).map_err(CommandError::Invalid)?;
         // A table read in place of the blocks (decision 12 of 0099). A mapping not yet whole is kept, so the Setup tab
         // can finish it a column at a time; what it lacks is said here and in the tab, and the run refuses it.
@@ -113,7 +113,7 @@ impl Command for SaveTableSetup {
                 Err(e) => format!("{}, the mapping not yet whole: {e}", read.name),
             };
             let mut next = (**table).clone();
-            next.setup = Some(s.clone());
+            next.set_setup(s.clone());
             let change = Change::Revise { id: p.table, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(next))) };
             return Ok(Outcome::new(vec![change]).message(format!("saved {}'s setup: {said}, run by {}", object.name, flow.name)));
         }
@@ -122,7 +122,7 @@ impl Command for SaveTableSetup {
             return Err(CommandError::Invalid("the setup picks no blocks: name their layers (and a filter), or the blocks themselves".into()));
         }
         let mut next = (**table).clone();
-        next.setup = Some(s.clone());
+        next.set_setup(s.clone());
         let change = Change::Revise { id: p.table, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(next))) };
         let how = if s.blocks.ids.is_empty() { format!("{} layer{}", s.blocks.layers.len(), if s.blocks.layers.len() == 1 { "" } else { "s" }) } else { "the blocks named".to_string() };
         Ok(Outcome::new(vec![change]).message(format!("saved {}'s setup: {} blocks from {how}, run by {}", object.name, picked.len(), flow.name)))

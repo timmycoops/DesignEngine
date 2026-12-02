@@ -178,7 +178,7 @@ pub fn read_by(project: &Project, table: ObjectId) -> Result<ReadBy, CommandErro
                 }
             }
             Body::Table(rt) => {
-                if let Some(setup) = &rt.setup
+                if let Some(setup) = &rt.setup()
                     && let (Some(list), Some(d)) = (&setup.tables, dataflow_of(project, setup.dataflow))
                 {
                     let add_on_ids = setup.add_ons.clone().unwrap_or_else(|| d.add_ons.clone());

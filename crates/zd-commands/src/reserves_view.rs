@@ -134,7 +134,7 @@ pub struct NodeNeighbours {
 /// The horizons top down a table's columns stack in: its setup's stack, else its seam model's horizons, else none (the
 /// seam level's own positions then).
 pub fn horizon_order(project: &zd_core::Project, table: &Table) -> Vec<String> {
-    let Some(setup) = &table.setup else { return Vec::new() };
+    let Some(setup) = &table.setup() else { return Vec::new() };
     if !setup.stack.is_empty() {
         return setup.stack.clone();
     }
@@ -616,7 +616,6 @@ mod tests {
                 TableColumn::adding("Loss\\Roof\\volume", "m3", AddUp::Sum, n(&[f64::NAN, f64::NAN, f64::NAN, f64::NAN])),
             ],
             calculated: Vec::new(),
-            setup: None,
             objects: false,
             ..Default::default()
         }
@@ -638,7 +637,6 @@ mod tests {
                 TableColumn::text("Working section\\id", t(&["4", "6", "2", "4", "6"])),
             ],
             calculated: Vec::new(),
-            setup: None,
             objects: false,
             ..Default::default()
         };

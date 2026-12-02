@@ -263,7 +263,7 @@ pub fn brief(project: &Project, b: &BriefFor) -> Result<String, CommandError> {
             let Body::Table(t) = &o.body else { return Err(CommandError::Invalid(format!("{} isn't a table", o.name))) };
             out.push(format!("The table `{}`: {} rows. A name with a folder is read in brackets, `row[\"Insitu\\\\Coal\\\\volume\"]`.", o.name, t.rows()));
             column_lines(t, b.words, &mut out);
-            if let Some(setup) = &t.setup {
+            if let Some(setup) = &t.setup() {
                 dataflow_parameters = match &setup.tables {
                     Some(own) => own.clone(),
                     None => match project.object(setup.dataflow).map(|o| &o.body) {

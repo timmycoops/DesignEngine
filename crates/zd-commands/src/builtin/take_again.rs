@@ -29,7 +29,7 @@ fn table_of(project: &Project, table: ObjectId) -> Result<(&Arc<Object>, &Table)
 /// `table.take_in` run's layers, filter and how.
 pub fn taken_from(project: &Project, log: &[LogEntry], table: ObjectId) -> Option<TakenFrom> {
     let (_, t) = table_of(project, table).ok()?;
-    let setup = t.setup.as_ref()?;
+    let setup = t.solids_in()?;
     if let Some(from) = &setup.taken_from {
         return Some(from.clone());
     }
@@ -132,7 +132,7 @@ fn edited(log: &[LogEntry], own: &Object) -> bool {
 /// The table's own solids set beside the design (decisions 1 and 2), from where it took them in, or `from` in its place.
 pub fn take_in_changes(project: &Project, log: &[LogEntry], table: ObjectId, from: Option<TakenFrom>) -> Result<TakeInChanges, CommandError> {
     let (object, t) = table_of(project, table)?;
-    let setup = t.setup.as_ref().ok_or_else(|| CommandError::Invalid(format!("{} has no setup", object.name)))?;
+    let setup = t.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no solids taken in", object.name)))?;
     let own_layer = setup.own_layer.ok_or_else(|| CommandError::Invalid(format!("{} follows a design layer: take its blocks in first", object.name)))?;
     let from = from.or_else(|| taken_from(project, log, table)).ok_or_else(|| CommandError::Invalid(format!("{} doesn't say where it took its solids in from: name the layers", object.name)))?;
     let ranges = zd_core::Ranges::of(t, &object.attributes);
@@ -243,7 +243,7 @@ impl Command for TakeInAgain {
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let object = inputs.object(p.table)?;
         let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::Table, found: object.kind() }) };
-        let setup = t.setup.as_ref().ok_or_else(|| CommandError::Invalid(format!("{} has no setup", object.name)))?;
+        let setup = t.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no solids taken in", object.name)))?;
         let own_layer = setup.own_layer.ok_or_else(|| CommandError::Invalid(format!("{} follows a design layer: take its blocks in first", object.name)))?;
         let own_name = inputs.project().layer(own_layer).map(|l| l.name.clone()).ok_or_else(|| CommandError::Invalid("the table's own layer is gone".into()))?;
         let moved = p.from.as_ref().or(setup.taken_from.as_ref()).is_some_and(|f| f.moved);
@@ -299,7 +299,7 @@ impl Command for TakeInAgain {
         let mut next = (**t).clone();
         let mut said_from = String::new();
         if let Some(from) = &p.from {
-            if let Some(s) = next.setup.as_mut() {
+            if let Some(s) = next.solids_in_mut() {
                 s.taken_from = Some(from.clone());
             }
             said_from = ", where it takes from changed".into();
@@ -346,12 +346,12 @@ impl Command for TakeBlocksIn {
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let object = inputs.object(p.table)?;
         let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::Table, found: object.kind() }) };
-        let setup = t.setup.as_ref().ok_or_else(|| CommandError::Invalid(format!("{} has no setup: run it from a dataflow first", object.name)))?;
+        if t.inputs.iter().any(|i| matches!(i, zd_core::TableIn::Table(_))) {
+            return Err(CommandError::Invalid(format!("{} reads a table in place of blocks: there are none to take in", object.name)));
+        }
+        let setup = t.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no blocks to take in: add solids to it", object.name)))?;
         if setup.own_layer.is_some() {
             return Err(CommandError::Invalid(format!("{}'s blocks are its own already", object.name)));
-        }
-        if setup.input.is_some() {
-            return Err(CommandError::Invalid(format!("{} reads a table in place of blocks: there are none to take in", object.name)));
         }
         let own = p.solids_layer.as_deref().map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| format!("{} solids", object.name), str::to_string);
         if inputs.layer(&own).is_ok() {
@@ -373,7 +373,7 @@ impl Command for TakeBlocksIn {
             changes.push(Change::Create { name: o.name.clone(), layer: own.clone(), attributes: o.attributes.clone(), body: o.body.clone() });
         }
         let mut next = (**t).clone();
-        let s = next.setup.as_mut().expect("a setup");
+        let s = next.solids_in_mut().expect("its solids");
         let words = if s.blocks.ids.is_empty() { s.blocks.filter.clone() } else { BTreeMap::new() };
         s.taken_from = Some(TakenFrom { layers: if s.blocks.ids.is_empty() { s.blocks.layers.clone() } else { from_layers }, filter: words, moved: false });
         s.blocks = BlockPick { layers: vec![layer], ..BlockPick::default() };
@@ -398,7 +398,7 @@ pub fn solid_table(project: &Project, solid: ObjectId) -> Option<SolidTable> {
         return None;
     }
     project.objects().find_map(|x| match &x.body {
-        Body::Table(t) if t.setup.as_ref().and_then(|s| s.own_layer) == Some(o.layer) => {
+        Body::Table(t) if t.own_layer() == Some(o.layer) => {
             // Its levels, or before its first run, those its `levels` attribute names (`pit=Pit;strip;block;seam;bench`).
             let mut levels = zd_core::leaves::levels(t);
             if levels.is_empty()
@@ -418,7 +418,7 @@ pub fn tables_following_a_layer(project: &Project) -> Vec<String> {
     project
         .objects()
         .filter_map(|o| match &o.body {
-            Body::Table(t) if !t.objects => t.setup.as_ref().filter(|s| s.own_layer.is_none() && s.input.is_none()).map(|_| o.name.clone()),
+            Body::Table(t) if !t.objects => t.solids_in().filter(|s| s.own_layer.is_none() && t.has_setup()).map(|_| o.name.clone()),
             _ => None,
         })
         .collect()

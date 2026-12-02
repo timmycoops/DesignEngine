@@ -153,7 +153,7 @@ fn case(s: &mut Session) -> ObjectId {
 }
 
 fn with_rows(s: &mut Session, id: ObjectId, rows: serde_json::Value, filter: Option<serde_json::Value>) {
-    let mut setup = serde_json::to_value(table(s, id).setup.unwrap()).unwrap();
+    let mut setup = serde_json::to_value(table(s, id).setup().unwrap()).unwrap();
     setup["row_dataflows"] = rows;
     if let Some(f) = filter {
         setup["blocks"]["filter"] = f;
@@ -246,7 +246,7 @@ fn old_filters_become_ranges_as_a_project_opens_and_every_number_stays() {
     let t = table(&s, id);
     assert_eq!(t.ranges.len(), 1, "the same words kept once");
     let input = t.ranges[0].id.to_string();
-    let setup = t.setup.as_ref().unwrap();
+    let setup = &t.setup().unwrap();
     assert_eq!(setup.blocks.filter.get("range"), Some(&input));
     let row = setup.row_dataflows.iter().find(|r| r.dataflow != ObjectId::new()).unwrap();
     assert_eq!(row.range.get("range"), Some(&input));

@@ -21,6 +21,7 @@ pub mod table_grid;
 mod report_html;
 mod result_as;
 mod session;
+mod table_run;
 mod spec;
 pub mod workflow;
 mod workflow_run;
