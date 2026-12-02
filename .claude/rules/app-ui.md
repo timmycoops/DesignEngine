@@ -26,7 +26,9 @@ changes the map here first, in its own decision.
   opened with its name ready to type over) and Make a table from solids at the top, Library at the right. The library
   is a page of its own (`libraryRows`: the dataflows and parameter tables no table owns, the scripts, the library
   file's items, + New script); the Objects table is on Design, not here. A table open fills it: its bar
-  (`TableItem.tsx`) starts with ‹ All tables and its name, renamed in place; as its grid (`TableItem.tsx`) as its grid, its Recipe a step at a
+  (`TableItem.tsx`) starts with ‹ All tables and its name, renamed in place; its tabs Build (`BuildView.tsx`: Schema,
+  Inputs, Steps and Run, each change a command; Run through `panels/tableRun.ts`, the engine's `table_run_steps` a step at
+  a time, one undo), Grid, Parameters and Ranges, the Recipe opened from the reserves step; as its grid (`TableItem.tsx`) as its grid, its Recipe a step at a
   time, its own Parameters in the one editor, or its Ranges (`RangesView.tsx`, 0113: named filters made, changed, renamed, deleted, shown and isolated; the grid's range picker and Save as range, the Setup's Input by a range, all through `panels/ranges.ts`, ranges named by name in the app and by id in the engine), with Copy table, Compare, Save to library and Add from library; a
   library item; the Parameters editor for one the Library lists. Each section is an item in `PANELS`
   (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the

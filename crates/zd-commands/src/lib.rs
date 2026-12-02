@@ -22,6 +22,7 @@ mod report_html;
 mod result_as;
 mod session;
 mod table_run;
+pub use table_run::{PlannedRun, table_run_steps};
 mod spec;
 pub mod workflow;
 mod workflow_run;

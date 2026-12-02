@@ -435,3 +435,24 @@ fn the_front_screen_lists_every_table_with_its_levels_rows_inputs_steps_and_last
     assert!(!after[0].levels.is_empty(), "its levels, top down");
     assert_eq!(after[1].id, empty);
 }
+
+#[test]
+fn run_says_what_it_will_run_before_anything_runs() {
+    let (mut s, id, _) = reserves_case();
+    let script = created(&s.run("script.save", json!({ "name": "same", "source": "def run(t):\n    return t\n" })).unwrap())[0];
+    s.run("table.add_step", json!({ "table": id, "step": { "kind": "script", "script": script } })).unwrap();
+    let planned = zd_commands::table_run_steps(s.project(), s.log(), id, &[]).unwrap();
+    let commands: Vec<(&str, Option<usize>)> = planned.iter().map(|p| (p.command.as_str(), p.step)).collect();
+    assert_eq!(commands, [("reserves.run", Some(0)), ("table.script", Some(1))]);
+    assert_eq!(planned[1].what, "a script");
+    // Only some blocks: the reserves dataflow alone.
+    let only = zd_commands::table_run_steps(s.project(), s.log(), id, &["Pit".into()]).unwrap();
+    assert_eq!(only.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["reserves.run"]);
+    // Solids and no dataflow: Interrogate, then the rows read again from the solids; none to interrogate, refused first.
+    let empty = created(&s.run("table.new", json!({})).unwrap())[0];
+    assert!(zd_commands::table_run_steps(s.project(), s.log(), empty, &[]).unwrap().is_empty(), "nothing to run");
+    s.run("table.add_input", json!({ "table": empty, "input": { "kind": "solids", "layers": ["blocks"], "solids_layer": "more solids" } })).unwrap();
+    let rows = zd_commands::table_run_steps(s.project(), s.log(), empty, &[]).unwrap();
+    assert_eq!(rows.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["table.read_solids"]);
+    assert_eq!(rows[0].step, None, "Run's own, not a step of the list");
+}

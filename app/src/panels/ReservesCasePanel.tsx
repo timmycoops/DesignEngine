@@ -1,7 +1,8 @@
 import { Box, Braces, RotateCw, Save, Settings2, Undo2 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type CaseState, caseState, type CaseStepView, type ColumnSteps, type ColumnUnit, type DataflowState, objectDetails, type ParameterTable, reservesCaseStep, reservesColumn, reservesColumnTrace, reservesRerunParams, reservesSolids } from '@/bridge';
-import { openItem, viewBeside } from '@/workspace/tablesSide';
+import { openItem, openSettings, setTableView, viewBeside } from '@/workspace/tablesSide';
+import { runTableSteps } from './tableRun';
 import { Disclosure, ok, PanelHead, refused, type Said, SaidLine, StatusBadge, TextButton } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
@@ -9,7 +10,6 @@ import { type Draft, useWorkspace } from '@/workspace/context';
 import { stepLabel, unitWords } from './columnSteps';
 import { writesByFolder } from './dataflowView';
 import { CaseFlow } from './CaseFlow';
-import { CaseSetup } from './CaseSetup';
 import { CaseFigures, CaseForms, CasePills, useCases } from './CasesBar';
 import { cellSummaries, focusOf } from './notebook';
 import { type CellTrace, StepPane } from './StepPane';
@@ -54,7 +54,7 @@ function editsOf(column: ColumnSteps | null, drafts: Record<string, Draft>) {
 const kindWords = { input: 'the blocks', built_in: 'Built-in', formula: 'Formula', allocation: 'Allocation' } as const;
 
 export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | null }) {
-  const { summary, selection, notebookOf, drafts, setDraft, runRecord, openTool, setSelection, zoomTo } = useWorkspace();
+  const { summary, selection, notebookOf, drafts, setDraft, runRecord, undoTo, openTool, setSelection, zoomTo } = useWorkspace();
   const tables = useMemo(() => (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own), [summary]);
   const [pick, setPick] = useState<string | null>(caseTable);
   const followed = notebookOf?.table ?? null;
@@ -277,8 +277,9 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         if (reply.error) return setSaid(refused(`${name}: ${reply.error}`));
         setDraft(id, null);
       }
-      const reply = await runRecord('reserves.run', await reservesRerunParams(table.id, []));
-      setSaid(reply.error ? refused(reply.error) : ok(`Saved, and ${table.name} run again from its setup.`));
+      // Run as Build runs it (decision 0117, decision 8): its steps in order, one undo.
+      const ran = await runTableSteps(table, { runRecord, undoTo });
+      setSaid(ran.tone === 'ok' ? ok(`Saved, and ${ran.text}`) : ran);
     } catch (e) {
       setSaid(refused(String(e)));
     } finally {
@@ -538,8 +539,12 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         <span className="h-4 w-px bg-border" />
         <DataflowChain state={state} open={openState?.dataflow ?? null} addOns={addOnNames} fallback={column?.dataflow ?? '…'} onOpen={(d) => (setSetupOpen(false), setOpenFlow(d.reserves ? null : d.dataflow))} />
         {openRow && <span className="text-muted-foreground">rows, on {rangeWords(openRow)}</span>}
-        <Button size="sm" variant={setupOpen ? 'secondary' : 'outline'} className="h-6 gap-1 px-2" onClick={() => setSetupOpen((o) => !o)} data-slot="case-setup" title="What fills this case: its blocks, dataflows, settings tables in order and where each field comes from">
-          <Settings2 className="size-3" /> Setup
+        {/* Its settings are on Build now, from the reserves step (decision 0117, decision 2). */}
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={openSettings} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from: on Build, from its reserves step">
+          <Settings2 className="size-3" /> Settings…
+        </Button>
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('build')} data-slot="case-build" title="Back to Build: its schema, inputs and steps">
+          ‹ Build
         </Button>
         <span className="ml-auto flex flex-wrap items-center gap-x-3">
           {fold !== 'one' && <CaseFigures cases={cases} open={table.id} />}
@@ -558,7 +563,6 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         </span>
       </div>
       <CaseForms cases={cases} open={table.id} onOpen={setPick} onOpenDataflow={(d) => (setSetupOpen(false), setOpenFlow(d))} />
-      {setupOpen && <CaseSetup table={table.id} onDone={() => setSetupOpen(false)} />}
       <SaidLine said={caseSaid} className="px-2 py-1" slot="case-said" />
       {!setupOpen && openRow && <RowDataflowView table={table} dataflow={openRow} />}
       {!setupOpen && !openRow && error && <div className="px-2 py-1 text-destructive">{error}</div>}

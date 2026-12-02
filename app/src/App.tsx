@@ -49,6 +49,7 @@ import { concealed,
   snapRay,
   snapRays,
   undo,
+  undoMark,
   type Vec3,
   withLayerOpacity,
   withLooks,
@@ -418,6 +419,14 @@ export default function App() {
   const run = useCallback(async (name: string, params: Record<string, unknown>) => !!(await runRecord(name, params)).record, [runRecord]);
 
   const clearRefusal = useCallback(() => setStatus((was) => (was.error ? { text: '' } : was)), []);
+
+  // A run of several steps taken back (decision 0117, decision 8): undone to the mark, the project shown after each.
+  const undoTo = useCallback(
+    async (mark: number) => {
+      for (let k = 0; k < 64 && (await undoMark()) > mark; k++) show(await undo());
+    },
+    [show],
+  );
 
   // Workflows (decision 0065): run, capture and add a step, each showing the project after it as any run does.
   const runWorkflow = useCallback(
@@ -1339,6 +1348,7 @@ export default function App() {
       isBeside: (id, beside) => !!dockRef.current && isBeside(dockRef.current, id, beside),
       run,
       runRecord,
+      undoTo,
       seamViews,
       colourSeamBlocks,
       blocksColouredBy,
@@ -1377,7 +1387,7 @@ export default function App() {
       viewMenu,
       closeViewMenu: () => setViewMenu(null),
     }),
-    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
+    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
   );
 
   /** The view's own tools, for the bar on the view (decision 0076). The keys below do the same. */

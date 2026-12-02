@@ -13,6 +13,7 @@ import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
 import { RangesView } from './RangesView';
 import { MakeTable } from './MakeTable';
+import { BuildView } from './BuildView';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -95,6 +96,7 @@ export function TablesSidePanel() {
           )}
           <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
             {shows === 'make' && <MakeTable />}
+            {shows === 'case' && table && view === 'build' && <BuildView key={table.id} table={table} />}
             {shows === 'case' && table && view === 'grid' && <ReservesTable key={table.id} tableId={table.id} picker={null} onDeleted={openHome} />}
             {shows === 'case' && table && view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={showParam} />}
             {shows === 'case' && table && view === 'ranges' && <RangesView table={table} />}

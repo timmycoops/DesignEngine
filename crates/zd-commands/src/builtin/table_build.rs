@@ -427,3 +427,106 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
         })
         .collect()
 }
+
+/// An input as the Build tab shows it (decision 0117, decision 6): what it is in words, what its rows say in the
+/// `input` column, where it reads from, how many rows it gave, and whether Refresh reads it again here (a CSV from a file)
+/// or by Take in again (solids).
+#[derive(Debug, Clone, Serialize)]
+pub struct TableInputView {
+    pub kind: String,
+    pub label: String,
+    pub detail: String,
+    pub rows: usize,
+    /// `csv` (read again from its file), `solids` (Take in again), or empty.
+    pub refresh: String,
+}
+
+/// A step as the Build tab shows it: its kind in words, what it names, and the step itself as `table.set_step` takes it.
+#[derive(Debug, Clone, Serialize)]
+pub struct TableStepView {
+    pub kind: String,
+    pub detail: String,
+    pub step: RunStep,
+}
+
+/// A table's inputs and steps for its Build tab, names filled in (decision 0117, decision 2).
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildView {
+    pub table: ObjectId,
+    pub name: String,
+    pub rows: usize,
+    pub inputs: Vec<TableInputView>,
+    pub steps: Vec<TableStepView>,
+}
+
+/// A table's Build tab: its inputs with the rows each gave, and its steps, each in words.
+pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<BuildView, CommandError> {
+    let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
+    let Body::Table(t) = &object.body else {
+        return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() });
+    };
+    let named = |id: ObjectId| project.object(id).map_or_else(|| "something since deleted".to_string(), |o| o.name.clone());
+    let layer = |id: zd_core::LayerId| project.layer(id).map_or_else(|| "a layer since deleted".to_string(), |l| l.name.clone());
+    let labels: Option<Vec<Option<String>>> = t.column(zd_core::INPUT_COLUMN).map(|c| match &c.values {
+        zd_core::ColumnValues::Text(v) => v.clone(),
+        zd_core::ColumnValues::Number(v) => v.iter().map(|x| x.map(|x| x.to_string())).collect(),
+    });
+    let reserves = t.has_setup();
+    let inputs = t
+        .inputs
+        .iter()
+        .enumerate()
+        .map(|(i, input)| {
+            let label = input.label();
+            let rows = match (&labels, reserves) {
+                (_, true) => 0,
+                (Some(l), false) => l.iter().filter(|w| w.as_deref() == Some(label.as_str())).count(),
+                (None, false) if i == 0 => t.rows(),
+                (None, false) => 0,
+            };
+            let (detail, refresh) = match input {
+                TableIn::Solids(s) => {
+                    let on = s.own_layer.map(layer);
+                    let n = s.blocks.resolve_in(project.objects(), &zd_core::Ranges::of(t, &object.attributes)).len();
+                    let from = s.taken_from.as_ref().map(|f| f.layers.iter().map(|l| layer(*l)).collect::<Vec<_>>().join(", ")).filter(|f| !f.is_empty());
+                    let mut words = format!("{n} solid{}", if n == 1 { "" } else { "s" });
+                    if let Some(on) = on {
+                        words.push_str(&format!(" on {on}"));
+                    }
+                    if let Some(from) = from {
+                        words.push_str(&format!(", taken in from {from}"));
+                    }
+                    (words, if s.own_layer.is_some() { "solids" } else { "" })
+                }
+                TableIn::Table(m) => (format!("{} through a mapping, read each time it runs", named(m.table)), ""),
+                TableIn::Csv(c) if c.file.is_empty() => ("pasted in".to_string(), ""),
+                TableIn::Csv(c) => (c.file.clone(), "csv"),
+                TableIn::ByHand => ("typed in".to_string(), ""),
+            };
+            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string() }
+        })
+        .collect();
+    let steps = t
+        .steps
+        .iter()
+        .map(|step| {
+            let detail = match step {
+                RunStep::Interrogate(s) => format!("against {}", named(s.model)),
+                RunStep::Reserves(r) => {
+                    let mut words = named(r.dataflow);
+                    match (r.model, r.stack.is_empty()) {
+                        (Some(m), _) => words.push_str(&format!(", each column ordered by {}", named(m))),
+                        (None, false) => words.push_str(&format!(", ordered by the stack {}", r.stack.join(", "))),
+                        _ => {}
+                    }
+                    words
+                }
+                RunStep::Rows(row) if row.range.is_empty() => format!("{}, on every row", named(row.dataflow)),
+                RunStep::Rows(row) => format!("{}, on some rows", named(row.dataflow)),
+                RunStep::Script(s) => named(s.script),
+            };
+            TableStepView { kind: step.kind_words().to_string(), detail, step: step.clone() }
+        })
+        .collect();
+    Ok(BuildView { table, name: object.name.clone(), rows: t.rows(), inputs, steps })
+}

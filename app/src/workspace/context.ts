@@ -124,6 +124,8 @@ export interface Workspace {
   runRecord: (name: string, params: Record<string, unknown>) => Promise<{ record?: RunRecord; error?: string }>;
   /** Takes a refusal off the status line, once what it was about has changed. */
   clearRefusal: () => void;
+  /** Undoes back to where undo could take off `mark` runs (`undoMark`), showing the project after: a run of several steps taken back. */
+  undoTo: (mark: number) => Promise<void>;
   /** Runs a workflow from a step (from 1), handing back its record, or why it couldn't start (decision 0065). */
   runWorkflow: (workflow: string, from: number, workflowCase?: string) => Promise<{ record?: WorkflowRecord; error?: string }>;
   /** Runs every case of a workflow, Base first, as one undo (decision 0066). */

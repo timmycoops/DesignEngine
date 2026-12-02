@@ -1164,6 +1164,55 @@ export interface TableListed {
   last_run_unix_ms: number | null;
 }
 
+/** One run a table's Run makes (decision 0117, decision 8): the command, its settings, the step it is, in words. */
+export interface PlannedRun {
+  command: string;
+  params: Record<string, unknown>;
+  /** The step of the table's list, from 0; null for reading its solids, which Run does itself. */
+  step: number | null;
+  what: string;
+}
+
+/** An input as the Build tab shows it (decision 0117, decision 6). */
+export interface TableInputView {
+  /** `solids`, `a CSV`, `rows by hand`, `another table`. */
+  kind: string;
+  /** What its rows say in the `input` column. */
+  label: string;
+  detail: string;
+  rows: number;
+  /** `csv`: read again from its file; `solids`: Take in again; empty: nothing to read again. */
+  refresh: string;
+}
+
+/** A step of a table's list as `table.add_step` and `table.set_step` take it. */
+export type RunStep =
+  | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; prefix?: string }
+  | { kind: 'reserves'; dataflow: string; add_ons?: string[]; tables?: string[]; model?: string; stack?: string[] }
+  | { kind: 'rows'; dataflow: string; tables?: string[]; range?: Record<string, string> }
+  | { kind: 'script'; script: string; parameters?: string[] };
+
+/** A step as the Build tab shows it. */
+export interface TableStepView {
+  kind: string;
+  detail: string;
+  step: RunStep;
+}
+
+/** A table's inputs and steps for its Build tab, names filled in (decision 0117, decision 2). */
+export interface BuildView {
+  table: string;
+  name: string;
+  rows: number;
+  inputs: TableInputView[];
+  steps: TableStepView[];
+}
+
+export const tableBuildView = (table: string) => invoke<BuildView>('table_build_view', { table });
+
+/** What Run on a table will run, in order; with `only` (a block or strip), its reserves dataflow on those blocks. */
+export const tableRunSteps = (table: string, only: string[] = []) => invoke<PlannedRun[]>('table_run_steps', { table, only });
+
 /** Every table of the project, the Objects table's own formulas left out, in the project's order. */
 export const tablesList = () => invoke<TableListed[]>('tables_list');
 

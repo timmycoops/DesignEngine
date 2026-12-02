@@ -16,7 +16,7 @@
 export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make';
 
 /** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
-export type TableView = 'grid' | 'recipe' | 'parameters' | 'ranges';
+export type TableView = 'build' | 'grid' | 'recipe' | 'parameters' | 'ranges';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';
@@ -179,11 +179,30 @@ export const openHome = () => openItem('home');
 let naming: string | null = null;
 export function nameOnOpen(table: string) {
   naming = table;
+  // A new table opens on Build: its schema, inputs and steps (decision 0117, decision 2).
+  view = 'build';
 }
 export function takeNaming(table: string): boolean {
   if (naming !== table) return false;
   naming = null;
+  settingsAsked = false;
   return true;
+}
+
+/**
+ * The reserves dataflow's settings (today's Setup view) asked for from its steps: Build opens on them (decision 0117,
+ * decision 2). Read once.
+ */
+let settingsAsked = false;
+export function openSettings() {
+  settingsAsked = true;
+  view = 'build';
+  for (const f of listeners) f();
+}
+export function takeSettings(): boolean {
+  const was = settingsAsked;
+  settingsAsked = false;
+  return was;
 }
 
 /** The case the top row runs, set from the top row: its case opened too, where a case or a result is open. */
@@ -252,6 +271,7 @@ export function resetItems() {
   view = 'grid';
   param = null;
   naming = null;
+  settingsAsked = false;
   caseNow = null;
   last.clear();
   popped = false;

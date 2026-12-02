@@ -368,10 +368,15 @@ pub struct NodeChanges {
 /// The guess a table saved before made of its levels: its words columns outside any folder, but the case it's of and any
 /// a person entered (a comment is no level).
 pub fn guessed_levels(table: &Table) -> Vec<String> {
+    // A table built from its inputs with no reserves dataflow (decision 0117) has the levels it's given, never a guess:
+    // every words field it reads would be one.
+    if !table.inputs.is_empty() && !table.has_setup() {
+        return Vec::new();
+    }
     table
         .columns
         .iter()
-        .filter(|c| !c.name.contains('\\') && !c.name.eq_ignore_ascii_case("case") && !c.name.eq_ignore_ascii_case("name") && c.kind.is_written() && matches!(c.values, ColumnValues::Text(_)))
+        .filter(|c| !c.name.contains('\\') && !c.name.eq_ignore_ascii_case("case") && !c.name.eq_ignore_ascii_case("name") && c.name != crate::INPUT_COLUMN && c.kind.is_written() && matches!(c.values, ColumnValues::Text(_)))
         .map(|c| c.name.clone())
         .collect()
 }

@@ -158,6 +158,7 @@ fn solids_added_to_an_empty_table_are_a_row_each() {
     assert_eq!(s.project().objects().filter(|o| o.layer == own).count(), 8);
     assert_eq!(s.project().objects().filter(|o| s.project().layer(o.layer).unwrap().name == "blocks").count(), 8);
     assert_eq!(t.setup(), None, "no dataflow");
+    assert!(t.level_names().is_empty(), "no levels guessed from its words fields: Levels… sets them");
 }
 
 #[test]
@@ -300,4 +301,18 @@ fn what_a_reserves_table_can_t_take_is_refused_in_plain_words() {
     assert_eq!(table(&s, other).rows(), 0);
     s.run_table(other, &[]).unwrap();
     near(total(&table(&s, other), "Insitu\\Coal\\volume"), 70_000.0, "its run reads them");
+}
+
+#[test]
+fn the_build_tab_reads_each_input_with_its_rows_and_each_step_in_words() {
+    let (mut s, id) = solids_table();
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": "name,volume (m3)\nstockpile,100\n", "name": "survey" } })).unwrap();
+    s.run("table.add_rows", json!({ "table": id, "rows": [{ "name": "pad", "volume": 5.0 }] })).unwrap();
+    let view = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let inputs: Vec<(&str, &str, usize, &str)> = view.inputs.iter().map(|i| (i.kind.as_str(), i.label.as_str(), i.rows, i.refresh.as_str())).collect();
+    assert_eq!(inputs, [("solids", "solids", 8, "solids"), ("a CSV", "survey", 1, ""), ("rows by hand", "by hand", 1, "")]);
+    assert_eq!(view.inputs[0].detail, "8 solids on Strip 3 solids, taken in from blocks");
+    assert_eq!(view.inputs[1].detail, "pasted in");
+    assert_eq!(view.rows, 10);
+    assert!(view.steps.is_empty());
 }

@@ -222,6 +222,29 @@ pub async fn run_command(name: String, params: Value, state: State<'_, AppState>
     .await?
 }
 
+/// A table's inputs and steps for its Build tab, names filled in (decision 0117, decision 2).
+#[tauri::command]
+pub async fn table_build_view(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::BuildView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::table_build_view(app.session.project(), table).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// What Run on a table will run, in order (decision 0117, decision 8), so the app runs them a step at a time with its
+/// progress and Cancel between them, then joins them as one undo.
+#[tauri::command]
+pub async fn table_run_steps(table: ObjectId, only: Vec<String>, state: State<'_, AppState>) -> Result<Vec<zd_commands::PlannedRun>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::table_run_steps(app.session.project(), app.session.log(), table, &only).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 /// Every table for the Tables front screen (decision 0117, decision 3): name, levels, rows, inputs, steps, last run.
 #[tauri::command]
 pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::TableListed>, String> {

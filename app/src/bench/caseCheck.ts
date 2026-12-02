@@ -392,7 +392,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const t = document.querySelector('[data-slot="case-run-said"]')?.textContent ?? '';
     return t.startsWith('Ran ') || t.startsWith('Nothing') ? t : null;
   }, 30_000);
-  expect("Run runs the table, its row steps after final with it (one Run)", !!ranSaid && ranSaid.startsWith('Ran Reserves Base, its row steps after final with it (Check haulage)'), ranSaid);
+  expect("Run runs the table, its row steps after final with it (one Run)", !!ranSaid && ranSaid.startsWith('Ran Reserves Base: the reserves dataflow, its row steps after final with it (Check haulage'), ranSaid);
   const upToDate = await until(() => {
     const r = listRow('Check haulage');
     // The reserves dataflow is Base's own copy since its recipe became its own (0111): "Reserves (Reserves Base)".
@@ -498,7 +498,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const added = await until(() => (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check added') && document.querySelector('[data-slot="row-dataflow"]'), 30_000);
   expect('Add a dataflow puts Check added after the case’s and opens it in the case', !!added, said7());
 
-  // The Setup under the band: the dataflows after the reserves one, in run order.
+  // Its settings, today's Setup view, on Build from its steps (decision 0117, decision 2): the dataflows after the
+  // reserves one, in run order.
   document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
   const afterIt = await until(() => {
     const items = [...document.querySelectorAll<HTMLElement>('[data-slot="setup-row-dataflows"] [data-item]')].map((e) => e.dataset.item);
@@ -508,12 +509,14 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await picture?.('case-way-in');
 
   // The Setup as its own view (Case setup and unit plan, decisions 1 to 4).
-  const setupBox = document.querySelector<HTMLElement>('[data-tool-panel="case"] [data-slot="setup"]');
+  const setupBox = document.querySelector<HTMLElement>('[data-slot="setup"]');
   const inPanel = (slot: string) => !!document.querySelector(`[data-tool-panel="case"] [data-slot="${slot}"]`);
+  const inSetup = (slot: string) => !!setupBox?.querySelector(`[data-slot="${slot}"]`);
+  const onScreen = (slot: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)].some((e) => e.offsetParent !== null);
   expect(
-    'the Setup is its own view: framed with Done, the flow, the working area and the row dataflow out of sight',
-    !!setupBox && inPanel('setup-title') && inPanel('setup-done') && !inPanel('case-flow') && !inPanel('case-columns') && !inPanel('row-dataflow'),
-    { title: inPanel('setup-title'), flow: inPanel('case-flow'), columns: inPanel('case-columns'), row: inPanel('row-dataflow') },
+    "its settings are their own view on Build: framed with Done, Build's parts and the case's working area out of sight",
+    !!setupBox && inSetup('setup-title') && inSetup('setup-done') && !onScreen('build-schema') && !onScreen('case-flow') && !onScreen('case-columns'),
+    { title: inSetup('setup-title'), build: onScreen('build-schema'), flow: onScreen('case-flow'), columns: onScreen('case-columns') },
   );
   const setupRuns = [...(setupBox?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim() ?? '').filter((t) => /\bRun\b/.test(t));
   expect('the Setup has no Run of its own', setupRuns.length === 0, setupRuns);
@@ -542,18 +545,18 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock);
   await picture?.('case-setup-view');
   document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
-  // Done: back to the case as it was, the row dataflow open as before.
+  // Done: back to Build, the reserves step with Settings… on it.
   document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
-  const back = await until(() => !inPanel('setup') && inPanel('row-dataflow'), 5_000);
-  expect('Done leaves the Setup for the case as it was', !!back);
-  // Esc does the same.
-  document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
-  await until(() => inPanel('setup-title'), 5_000);
+  const back = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);
+  expect('Done leaves its settings for Build', !!back);
+  // Esc does the same, opened again from the reserves step on Build.
+  document.querySelector<HTMLElement>('[data-slot="build-step-settings"]')?.click();
+  await until(() => document.querySelector('[data-slot="setup-title"]'), 5_000);
   const doneButton = document.querySelector<HTMLElement>('[data-slot="setup-done"]');
   doneButton?.focus();
   doneButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  const escaped = await until(() => !inPanel('setup') && inPanel('row-dataflow'), 5_000);
-  expect('Esc leaves the Setup too', !!escaped);
+  const escaped = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);
+  expect('Esc leaves its settings too', !!escaped);
 
   // Make a table (decision 0116): the list's + opens four questions in turn; every block on the design's 9 blocks
   // layer, like Reserves Base; what will happen said before it does, why it can't while a question wants an answer; four
