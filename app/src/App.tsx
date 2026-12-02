@@ -1018,8 +1018,11 @@ export default function App() {
       const picked = await open({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] });
       if (typeof picked !== 'string') return;
       setStatus({ text: `Reading ${picked}…` });
-      // An imported table is an input, on the Tables side (decision 0108, workstream 4).
-      if (await run('table.import', { path: picked })) openTool('inputs');
+      // An imported table is a table like any other, listed on the Tables side's front screen (decision 0117, decision 3).
+      if (await run('table.import', { path: picked })) {
+        openItem('home');
+        openTool('tables');
+      }
     });
 
   /** Writes objects to a file picked in the save dialog, which has already asked before replacing one. */

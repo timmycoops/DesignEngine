@@ -82,6 +82,7 @@ fn main() {
             commands::reserves_case_step,
             commands::case_state,
             commands::case_headlines,
+            commands::tables_list,
             commands::dataflow_starter,
             commands::row_dataflow_step,
             commands::reserves_tree,

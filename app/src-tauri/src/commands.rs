@@ -222,6 +222,17 @@ pub async fn run_command(name: String, params: Value, state: State<'_, AppState>
     .await?
 }
 
+/// Every table for the Tables front screen (decision 0117, decision 3): name, levels, rows, inputs, steps, last run.
+#[tauri::command]
+pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::TableListed>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        Ok(zd_commands::builtin::tables_list(app.session.project(), app.session.log()))
+    })
+    .await?
+}
+
 /// Every reserves table's headline figures, Base marked (Reserves case plan, decision 13): what the cases along Open
 /// another dataflow's foot show against Base.
 #[tauri::command]

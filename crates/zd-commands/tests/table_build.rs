@@ -415,3 +415,23 @@ fn interrogate_is_a_step_on_the_table_s_own_solids() {
     let e = s.run_table(empty, &[]).unwrap_err().to_string();
     assert!(e.contains("no solids to interrogate"), "{e}");
 }
+
+#[test]
+fn the_front_screen_lists_every_table_with_its_levels_rows_inputs_steps_and_last_run() {
+    let (mut s, id, _) = reserves_case();
+    let empty = created(&s.run("table.new", json!({})).unwrap())[0];
+    let listed = |s: &Session| zd_commands::builtin::tables_list(s.project(), s.log());
+    let before = listed(&s);
+    let names: Vec<&str> = before.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Base", "New table 1"], "every table, in the project's order");
+    assert_eq!((before[0].rows, before[0].last_run_unix_ms), (0, None), "taken in, not yet run");
+    assert_eq!(before[0].inputs, ["solids"]);
+    assert_eq!(before[0].steps, ["the reserves dataflow"]);
+    assert!(before[1].inputs.is_empty() && before[1].steps.is_empty() && before[1].levels.is_empty());
+    s.run_table(id, &[]).unwrap();
+    let after = listed(&s);
+    assert!(after[0].rows > 0);
+    assert!(after[0].last_run_unix_ms.is_some(), "its run counted");
+    assert!(!after[0].levels.is_empty(), "its levels, top down");
+    assert_eq!(after[1].id, empty);
+}

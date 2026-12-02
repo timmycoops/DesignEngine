@@ -3,7 +3,7 @@
  * as a tab in the tool dock on the right, beside Properties, and a table as a tab in the results dock under the view.
  * Kept free of React, so the tool list and the tests can read it.
  */
-export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 'surfaces' | 'move' | 'builder' | 'cut' | 'reserves' | 'workflow' | 'runlog' | 'restable' | 'tables' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make' | 'face' | 'licence' | 'viewcontrols';
+export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 'surfaces' | 'move' | 'builder' | 'cut' | 'reserves' | 'workflow' | 'runlog' | 'restable' | 'tables' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make' | 'face' | 'licence' | 'viewcontrols';
 
 /**
  * Where a panel opens (decisions 0076, 0108): the tree on the left; the one tool slot on the right, a tool at a time;
@@ -43,7 +43,6 @@ export const PANELS: readonly { id: PanelId; title: string; dock: Dock; size: nu
   // The Tables side (decision 0108, workstream 4): one panel filling the window, its list down the left, the item picked
   // in the middle, and its items, each one tool for Find a command.
   { id: 'tables', title: 'Tables side', dock: 'results', size: 520, side: 'tables' },
-  { id: 'inputs', title: 'Inputs', dock: 'item', size: 0, side: 'tables' },
   // The tables, each its grid, its recipe a step at a time and its own parameters (decision 0112), and the library.
   { id: 'case', title: 'Table', dock: 'item', size: 0, side: 'tables' },
   { id: 'dataflows', title: 'Library', dock: 'item', size: 0, side: 'tables' },

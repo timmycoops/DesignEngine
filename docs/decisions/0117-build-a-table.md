@@ -151,6 +151,24 @@ stays on hold.
   - Timing on the demo: its 3,580 blocks of the 50 m case added to an empty table in 40 ms (3,580 rows, 28 fields), and
     Run reading them again in 19 ms, the volume the same.
 
+- **Workstream 2a, the front screen and New table** (`tables/front-screen`). Its plan is on the Build a table tab
+  (agreed 2 December, "Yes, build 2a", with Library as a page of its own and no Analyse tab before workstream 3).
+  - The Tables side opens on its front screen (`panels/TablesSidePanel.tsx`, `TablesHome`): every table of the project,
+    a row each, with its levels top down, rows, what it's made from (`madeFromWords`: its inputs, then its steps), when
+    it last ran (`lastRunWords`), and a dash under Schedule until workstream 5. The list comes from the engine
+    (`tables_list`, the Tauri `tables_list`): every table but the Objects table's own formulas, a run "last" when
+    `reserves.run`, `table.read_solids` or `table.script` wrote it.
+  - + New table runs `table.new` and opens the table with its name ready to type over (`nameOnOpen`, `takeNaming`); a
+    table's name is renamed in place on its bar by `object.rename`. ‹ All tables on the bar goes back. Make a table from
+    solids stays beside + New table until workstream 2c.
+  - The Down the chain list is gone, with its folding. The library is a page of its own from the front screen's Library
+    button (`libraryRows`), with + New script and the library file. A table asked for as an input opens as a table; the
+    Objects table stays on Design. The Inputs tool and item are gone; a CSV imported opens the front screen.
+  - Tests: the engine's list (`table_build.rs`: every table, its rows, inputs, steps and last run before and after a
+    run); the app's (`tablesSide.test.mjs`: the front screen first, ‹ All tables, a table gone or none asked for, the
+    name ready once, the library's rows, the words). Desk on the demo: the case check 74/74, fields 17/17, library
+    17/17 (the front screen, the library page, + New table renamed and listed with no rows), shell 73/73.
+
 ## Known limits
 
 - The app still runs a table by Run again (the reserves dataflow and its row dataflows); a table's Interrogate and
