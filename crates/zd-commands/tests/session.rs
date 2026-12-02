@@ -138,7 +138,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "surface.from_mesh",
             "surface.import",
             "surface.merge",
-            "surface.triangulate", "table.add_field", "table.add_step", "table.calculate", "table.copy", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.make_ranges", "table.move_step", "table.new", "table.own_recipe", "table.remove_column", "table.remove_step", "table.script", "table.set_step", "table.setup", "table.take_blocks_in", "table.take_in", "table.take_in_again", "table.update_records",
+            "surface.triangulate", "table.add_field", "table.add_input", "table.add_rows", "table.add_step", "table.calculate", "table.copy", "table.enter", "table.fields", "table.fraction_set", "table.import", "table.levels", "table.make_ranges", "table.move_step", "table.new", "table.own_recipe", "table.read_solids", "table.refresh_input", "table.remove_column", "table.remove_input", "table.remove_step", "table.script", "table.set_step", "table.setup", "table.take_blocks_in", "table.take_in", "table.take_in_again", "table.update_records",
             "workflow.save",
         ]
     );

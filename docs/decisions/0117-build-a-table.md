@@ -124,11 +124,39 @@ stays on hold.
     naming the new run and the revisions it read. Opened, run, saved and opened again in 3.2 s, with nothing converted
     the second time. The workflow demo script gives its recorded totals.
 
+- **Workstream 1b, inputs on a table already made** (`tables/table-inputs`), the engine only.
+  - `table.add_input`: solids taken onto the table's own layer as Take in does (`take_solids`, shared with
+    `table.take_in`), or a CSV, from a file or its text, named in the `input` column (the file's name unless given, `2`,
+    `3`… where taken). `table.add_rows`: rows typed in, after the table's rows (`TableIn::ByHand`).
+    `table.refresh_input`: a CSV read again from its file. `table.remove_input`: an input and its rows taken off, solids
+    taken in staying on the table's layer. `table.read_solids`: a table's rows read again from its own solids.
+  - With no reserves dataflow, a table's rows are its inputs' rows (`merge_input_rows`): a row a solid (`solid_rows`:
+    `input`, `name`, `volume` of record, each attribute numbers or words, all Source), a CSV's rows, rows typed in. The
+    `input` column says where each came from, so Refresh and taking an input off touch only its rows. A field an input
+    brings that the table hasn't got goes at the end and is said; a field laid out before is filled in place with its
+    rule kept; words into a field of numbers are refused. A value typed into an entered field stays with its row by name.
+  - `table.take_in` with no dataflow fills a row per solid at once. Run on a table with solids and no reserves dataflow
+    reads its rows again from its own solids after its Interrogate steps, so the row shows what Interrogate wrote; it
+    never reads the design (that is Take in again).
+  - Refused in plain words: a CSV or rows by hand on a table whose reserves dataflow makes its rows; a second solids
+    input (Take in again adds to them); taking off the solids its reserves dataflow reads; Refresh on solids (Take in
+    again), on rows by hand, or on a CSV given as text.
+  - Tests (`crates/zd-commands/tests/table_inputs.rs`, 7, and Interrogate's in `table_build.rs`): strip 3's eight
+    solids added to an empty table, a row each, 180,000 m³ with 70,000 m³ of coal, to 1e-9, the design's solids as they
+    were; a CSV filling fields laid out first and bringing one more; rows typed in, and a value typed against a solid
+    kept when Run reads the solids again; a solid edited on the table's layer read on Run and the design never; a CSV
+    read again on Refresh and not on Run (185,000 then 183,000 m³), then taken off with its row; an imported table
+    refreshed whole; a reserves table's refusals, and solids added to one read by its run (70,000 m³ of coal); the
+    Interrogate block's row showing 200 m³, its column 200 m³, RD 1.5 and ash 20 %, and one undo putting it back.
+  - Timing on the demo: its 3,580 blocks of the 50 m case added to an empty table in 40 ms (3,580 rows, 28 fields), and
+    Run reading them again in 19 ms, the volume the same.
+
 ## Known limits
 
 - The app still runs a table by Run again (the reserves dataflow and its row dataflows); a table's Interrogate and
   script steps run from Python until workstream 2 puts Run on Build.
-- A CSV or solids can't yet be added to a table already made, nor nodes typed in, and a table with no reserves dataflow
-  has no rows from its solids: workstream 1b.
+- A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
+  through a mapping from a table of its own (0099), as before.
+- Solids added to a table already made are its first solids only; more come by Take in again.
 - Opening a project converts a table's setup without logging a run; it is kept when the project is saved.
 - Not checked on PIT B: no project with a PIT B reserves table is in the golden data.

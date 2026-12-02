@@ -388,15 +388,27 @@ fn interrogate_is_a_step_on_the_table_s_own_solids() {
     assert!(matches!(&tb.steps[..], [RunStep::Interrogate(_)]));
     assert_eq!(tb.setup(), None, "no dataflow");
     assert!(!s.project().object(id).unwrap().attributes.contains_key("levels"), "no dataflow, no levels named");
+    assert_eq!(tb.rows(), 1, "a row a solid, before it runs");
     let ran = s.run_table(id, &[]).unwrap();
-    assert_eq!(ran.len(), 1);
-    assert_eq!(ran[0].command, "solid.interrogate");
+    let commands: Vec<&str> = ran.iter().map(|r| r.command.as_str()).collect();
+    assert_eq!(commands, ["solid.interrogate", "table.read_solids"], "its rows read again from its solids after Interrogate");
     near(number(&s, own, "column_volume").unwrap(), 200.0, "10 m by 10 m by 2 m");
     near(number(&s, own, "rd").unwrap(), 1.5, "the seam's RD");
     near(number(&s, own, "as").unwrap(), 20.0, "the seam's ash");
     assert_eq!(number(&s, design, "rd"), None, "the design's own solid is left as it was");
+    // The table's row: the solid's own volume and what Interrogate wrote.
+    let row = table(&s, id);
+    let cell = |name: &str| match &row.column(name).unwrap().values {
+        ColumnValues::Number(v) => v[0].unwrap(),
+        _ => panic!("{name} is words"),
+    };
+    near(cell("volume"), 200.0, "its volume");
+    near(cell("column_volume"), 200.0, "its column");
+    near(cell("rd"), 1.5, "its RD");
+    near(cell("as"), 20.0, "its ash");
     s.undo().unwrap();
     assert_eq!(number(&s, own, "rd"), None, "one undo");
+    assert_eq!(table(&s, id), tb, "the table as it was");
     // A table with Interrogate and no solids is refused.
     let empty = created(&s.run("table.new", json!({})).unwrap())[0];
     s.run("table.add_step", json!({ "table": empty, "step": { "kind": "interrogate", "model": model } })).unwrap();

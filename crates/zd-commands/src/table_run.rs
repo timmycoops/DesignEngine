@@ -30,7 +30,18 @@ impl Session {
         crate::builtin::check_steps(self.project(), &steps).map_err(|e| CommandError::Invalid(format!("{name}'s steps: {e}")))?;
         let since = self.undo_steps();
         let mut ran: Vec<RunRecord> = Vec::new();
+        // With no reserves dataflow, its rows are read again from its own solids once Interrogate has written to them
+        // (decision 0117, decision 4): before the first step that isn't Interrogate, or after the last.
+        let reads_solids = t.solids_in().is_some() && !steps.iter().any(|s| matches!(s, RunStep::Reserves(_)));
+        let read_at = steps.iter().position(|s| !matches!(s, RunStep::Interrogate(_))).unwrap_or(steps.len());
+        let read = |s: &mut Session| s.run("table.read_solids", serde_json::json!({ "table": table }));
         for (i, step) in steps.iter().enumerate() {
+            if reads_solids && i == read_at {
+                match read(self) {
+                    Ok(record) => ran.push(record),
+                    Err(e) => return Err(self.take_back(ran.len(), &name, i, "reading its solids", e)),
+                }
+            }
             let done = match step {
                 RunStep::Interrogate(s) => {
                     let solids = self.table_solids(table);
@@ -47,12 +58,13 @@ impl Session {
             };
             match done {
                 Ok(record) => ran.push(record),
-                Err(e) => {
-                    for _ in 0..ran.len() {
-                        self.undo();
-                    }
-                    return Err(CommandError::Invalid(format!("{name} step {} ({}) was refused, so nothing it ran is kept: {e}", i + 1, step.kind_words())));
-                }
+                Err(e) => return Err(self.take_back(ran.len(), &name, i, step.kind_words(), e)),
+            }
+        }
+        if reads_solids && read_at == steps.len() {
+            match read(self) {
+                Ok(record) => ran.push(record),
+                Err(e) => return Err(self.take_back(ran.len(), &name, steps.len(), "reading its solids", e)),
             }
         }
         if ran.len() > 1
@@ -61,6 +73,14 @@ impl Session {
             self.join_undo(since, last.run);
         }
         Ok(ran)
+    }
+
+    /// Takes the runs a Run made back off after one was refused, and says which.
+    fn take_back(&mut self, runs: usize, name: &str, step: usize, what: &str, e: CommandError) -> CommandError {
+        for _ in 0..runs {
+            self.undo();
+        }
+        CommandError::Invalid(format!("{name} step {} ({what}) was refused, so nothing it ran is kept: {e}", step + 1))
     }
 
     /// The reserves dataflow run into the table in place, from its setup.

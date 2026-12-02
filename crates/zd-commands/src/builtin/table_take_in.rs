@@ -123,49 +123,21 @@ impl Command for TakeIn {
             None if p.stack.iter().all(|h| h.trim().is_empty()) => return Err(CommandError::Invalid("a table orders each column by a seam model, or by a stack of horizons top down: give one".into())),
             None => {}
         }
-        if zd_core::ranges::names_a_range(&p.filter) {
-            return Err(CommandError::Invalid("a new table has no ranges yet: take its solids in by the filter's words, which it keeps as its range Taken in".into()));
-        }
-        let picked = picked_solids(inputs, p)?;
-        // Moving solids off another table's own layer would take them from that table: copy them instead.
-        if p.how == TakeHow::Move {
-            let owned = owned_layers(inputs);
-            if let Some(o) = picked.iter().find(|o| owned.contains_key(&o.layer)) {
-                return Err(CommandError::Invalid(format!("{} is one of {}'s own solids: copy it in, or the move would take it from that table", o.name, owned[&o.layer])));
-            }
-        }
-        let case = case_of_solids(&picked)?;
-        let layer = LayerId::new();
-        let mut changes = vec![Change::CreateLayer { name: own.clone(), colour: None, id: Some(layer) }];
-        for o in &picked {
-            changes.push(match p.how {
-                TakeHow::Copy => Change::Create { name: o.name.clone(), layer: own.clone(), attributes: o.attributes.clone(), body: o.body.clone() },
-                TakeHow::Move => Change::Revise { id: o.id, base: o.revision, name: None, layer: Some(own.clone()), attributes: None, body: None },
-            });
-        }
-        // The words it took its solids in by, kept as its range Taken in (0113), and where they came from (0114), for Take
-        // in again to set beside its own solids.
-        let words: BTreeMap<String, String> = p.filter.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
-        let ranges = if words.is_empty() { Vec::new() } else { vec![zd_core::Range { id: ObjectId::new(), name: "Taken in".into(), words, nodes: Vec::new() }] };
-        let mut from_layers: Vec<LayerId> = Vec::new();
-        for l in picked.iter().map(|o| o.layer) {
-            if !from_layers.contains(&l) {
-                from_layers.push(l);
-            }
-        }
-        let taken_from = zd_core::TakenFrom {
-            layers: from_layers,
-            filter: ranges.first().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
-            moved: p.how == TakeHow::Move,
-        };
+        let taken = take_solids(inputs, &p.solids, &p.layers, &p.filter, p.how, &own)?;
+        let (picked, case, mut changes) = (taken.picked, taken.case, taken.changes);
         // Its solids an input (decision 0117), Interrogate and the dataflow its steps where given.
-        let mut table = Table { ranges, ..Table::default() };
-        table.inputs.push(TableIn::Solids(SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from) }));
+        let mut table = Table { ranges: taken.range.into_iter().collect(), ..Table::default() };
+        table.inputs.push(TableIn::Solids(taken.input));
         if let Some(step) = &p.interrogate {
             table.steps.push(RunStep::Interrogate(step.clone()));
         }
         if let Some(id) = p.dataflow {
             table.steps.push(RunStep::Reserves(ReservesStep { dataflow: id, add_ons: None, tables: None, model: p.model, stack: p.stack.clone(), parameters: None, sources: BTreeMap::new() }));
+        }
+        // With no dataflow, its rows are its solids', a row each (decision 0117, decision 4).
+        if dataflow.is_none() {
+            let solids: Vec<&zd_core::Object> = picked.iter().map(|o| o.as_ref()).collect();
+            table = super::merge_input_rows(&table, "solids", "solids", &super::solid_rows(&solids, "solids"), false).map_err(CommandError::Invalid)?.table;
         }
         let mut attributes = Attributes::new();
         if let Some(dataflow) = dataflow {
@@ -196,13 +168,64 @@ fn reserves_dataflow<'a>(inputs: &Inputs<'a>, id: ObjectId) -> Result<&'a zd_cor
     Ok(dataflow)
 }
 
+/// Solids taken onto a table's own layer (decision 0110): the changes that make the layer and copy or move them there,
+/// the input that reads them, the range Taken in their filter's words make, their case, and the solids picked.
+pub(super) struct Taken<'a> {
+    pub changes: Vec<Change>,
+    pub input: SolidsIn,
+    pub range: Option<zd_core::Range>,
+    pub case: Option<String>,
+    pub picked: Vec<&'a Arc<zd_core::Object>>,
+}
+
+/// Takes solids onto a new layer `own`: exactly `solids`, or every solid on `layers` that fits `filter`.
+pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: &[String], filter: &BTreeMap<String, String>, how: TakeHow, own: &str) -> Result<Taken<'a>, CommandError> {
+    if zd_core::ranges::names_a_range(filter) {
+        return Err(CommandError::Invalid("take solids in by the filter's words, which the table keeps as its range Taken in, not by a range".into()));
+    }
+    let picked = picked_solids(inputs, solids, layers, filter)?;
+    // Moving solids off another table's own layer would take them from that table: copy them instead.
+    if how == TakeHow::Move {
+        let owned = owned_layers(inputs);
+        if let Some(o) = picked.iter().find(|o| owned.contains_key(&o.layer)) {
+            return Err(CommandError::Invalid(format!("{} is one of {}'s own solids: copy it in, or the move would take it from that table", o.name, owned[&o.layer])));
+        }
+    }
+    let case = case_of_solids(&picked)?;
+    let layer = LayerId::new();
+    let mut changes = vec![Change::CreateLayer { name: own.to_string(), colour: None, id: Some(layer) }];
+    for o in &picked {
+        changes.push(match how {
+            TakeHow::Copy => Change::Create { name: o.name.clone(), layer: own.to_string(), attributes: o.attributes.clone(), body: o.body.clone() },
+            TakeHow::Move => Change::Revise { id: o.id, base: o.revision, name: None, layer: Some(own.to_string()), attributes: None, body: None },
+        });
+    }
+    // The words it took its solids in by, kept as its range Taken in (0113), and where they came from (0114), for Take in
+    // again to set beside its own solids.
+    let words: BTreeMap<String, String> = filter.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let range = (!words.is_empty()).then(|| zd_core::Range { id: ObjectId::new(), name: "Taken in".into(), words, nodes: Vec::new() });
+    let mut from_layers: Vec<LayerId> = Vec::new();
+    for l in picked.iter().map(|o| o.layer) {
+        if !from_layers.contains(&l) {
+            from_layers.push(l);
+        }
+    }
+    let taken_from = zd_core::TakenFrom {
+        layers: from_layers,
+        filter: range.as_ref().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
+        moved: how == TakeHow::Move,
+    };
+    let input = SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from) };
+    Ok(Taken { changes, input, range, case, picked })
+}
+
 /// The solids picked: exactly those named, or every solid on the layers that fits the filter; only solids.
-fn picked_solids<'a>(inputs: &Inputs<'a>, p: &TakeInParams) -> Result<Vec<&'a Arc<zd_core::Object>>, CommandError> {
-    let ids: Vec<ObjectId> = if !p.solids.is_empty() {
-        p.solids.clone()
-    } else if !p.layers.is_empty() {
-        let layers = p.layers.iter().map(|n| inputs.layer(n).map(|l| l.id)).collect::<Result<Vec<_>, _>>()?;
-        BlockPick { layers, filter: p.filter.clone(), ids: Vec::new() }.resolve(inputs.objects())
+fn picked_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: &[String], filter: &BTreeMap<String, String>) -> Result<Vec<&'a Arc<zd_core::Object>>, CommandError> {
+    let ids: Vec<ObjectId> = if !solids.is_empty() {
+        solids.to_vec()
+    } else if !layers.is_empty() {
+        let layers = layers.iter().map(|n| inputs.layer(n).map(|l| l.id)).collect::<Result<Vec<_>, _>>()?;
+        BlockPick { layers, filter: filter.clone(), ids: Vec::new() }.resolve(inputs.objects())
     } else {
         return Err(CommandError::Invalid("name the solids, or the layers (and a filter) whose solids it takes".into()));
     };

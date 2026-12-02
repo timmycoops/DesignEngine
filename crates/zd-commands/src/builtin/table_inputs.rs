@@ -1,0 +1,589 @@
+//! A table's inputs (decision 0117, decision 6, the Build Plan's "Build a table plan", workstream 1b): solids, a CSV or
+//! rows by hand added to a table already made, a CSV read again on Refresh, an input taken off, and, for a table with no
+//! reserves dataflow, its rows read from its own solids, a row a solid.
+//!
+//! Where a table's rows come from its inputs, the `input` column says which input each row came from, so Refresh and
+//! taking an input off touch only its rows. A field an input brings that the table hasn't got is added at the end and said;
+//! nothing is ever dropped. Values typed into an entered field stay with their row by its name when the rows are read
+//! again.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use zd_core::{AttrValue, Body, Change, ColumnKind, ColumnValues, CsvIn, FieldRule, INPUT_COLUMN, ObjectId, ObjectKind, RunStep, Table, TableColumn, TableIn};
+
+use super::table_take_in::{TakeHow, take_solids};
+use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
+
+/// The column a row's name is in, a solid's own name: what an entered value is kept by when its rows are read again.
+pub const NAME_COLUMN: &str = "name";
+
+fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<(&'a zd_core::Object, &'a Table), CommandError> {
+    let object = inputs.object(id)?;
+    match &object.body {
+        Body::Table(t) => Ok((object, t)),
+        _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: object.kind() }),
+    }
+}
+
+fn revised(object: &zd_core::Object, table: Table, attributes: Option<zd_core::Attributes>) -> Change {
+    Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes, body: Some(Body::Table(Arc::new(table))) }
+}
+
+fn plural(n: usize, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+}
+
+/// The time now as the run log writes it.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A row a solid (decision 0117, decision 4): its input, its name, its volume (m³, of record) and each attribute, a
+/// column of numbers where every value given is one, else words. Every column is Source.
+pub fn solid_rows(solids: &[&zd_core::Object], label: &str) -> Table {
+    let n = solids.len();
+    let mut columns = vec![
+        TableColumn::text(INPUT_COLUMN, vec![Some(label.to_string()); n]),
+        TableColumn::text(NAME_COLUMN, solids.iter().map(|o| Some(o.name.clone())).collect()),
+        TableColumn::adding("volume", "m3", FieldRule::AddsUp, solids.iter().map(|o| match &o.body {
+            Body::Solid(s) => Some(s.volume()),
+            _ => None,
+        }).collect()),
+    ];
+    let mut names: Vec<String> = Vec::new();
+    for o in solids {
+        for (k, _) in o.attributes.iter() {
+            if !names.iter().any(|n| n == k) && k != INPUT_COLUMN && k != NAME_COLUMN && k != "volume" {
+                names.push(k.to_string());
+            }
+        }
+    }
+    for name in names {
+        let values: Vec<Option<&AttrValue>> = solids.iter().map(|o| o.attributes.get(&name)).collect();
+        let numbers = values.iter().flatten().all(|v| matches!(v, AttrValue::Number(_)));
+        columns.push(if numbers {
+            TableColumn::number(&name, "", values.iter().map(|v| match v {
+                Some(AttrValue::Number(x)) => Some(*x),
+                _ => None,
+            }).collect())
+        } else {
+            TableColumn::text(&name, values.iter().map(|v| v.map(zd_core::attribute_word)).collect())
+        });
+    }
+    for c in &mut columns {
+        c.kind = ColumnKind::Source;
+    }
+    Table { columns, ..Table::default() }
+}
+
+/// A column's values as words, numbers written out.
+fn as_words(values: &ColumnValues) -> Vec<Option<String>> {
+    match values {
+        ColumnValues::Text(v) => v.clone(),
+        ColumnValues::Number(v) => v.iter().map(|x| x.map(|x| x.to_string())).collect(),
+    }
+}
+
+/// The value at row `i` of a column, as a one-row column of the same kind.
+fn take(values: &ColumnValues, i: usize, into: &mut ColumnValues) {
+    match (values, into) {
+        (ColumnValues::Number(v), ColumnValues::Number(out)) => out.push(v[i]),
+        (ColumnValues::Text(v), ColumnValues::Text(out)) => out.push(v[i].clone()),
+        (ColumnValues::Number(v), ColumnValues::Text(out)) => out.push(v[i].map(|x| x.to_string())),
+        (ColumnValues::Text(_), ColumnValues::Number(out)) => out.push(None),
+    }
+}
+
+fn empty_like(values: &ColumnValues) -> ColumnValues {
+    match values {
+        ColumnValues::Number(_) => ColumnValues::Number(Vec::new()),
+        ColumnValues::Text(_) => ColumnValues::Text(Vec::new()),
+    }
+}
+
+/// What reading an input's rows into a table did: the fields it added, in order.
+pub struct Merged {
+    pub table: Table,
+    pub added: Vec<String>,
+    /// The input's rows before, and given now.
+    pub before: usize,
+    pub given: usize,
+}
+
+/// `new`'s rows put into `old` as the rows of the input `label` (decision 0117, decision 6): that input's rows before are
+/// replaced, or with `append` kept and `new`'s added after them; every other input's rows are kept. A field `new` brings
+/// that `old` hasn't got is added at the end; a field of numbers given words is refused, one of words given numbers takes
+/// them as words. Where `old`'s rows have no `input` column yet they're `unlabelled`'s. An entered value is kept by the
+/// row's name.
+pub fn merge_input_rows(old: &Table, label: &str, unlabelled: &str, new: &Table, append: bool) -> Result<Merged, String> {
+    let rows = old.rows();
+    let labels: Vec<Option<String>> = match old.column(INPUT_COLUMN) {
+        Some(c) => as_words(&c.values),
+        None => vec![Some(unlabelled.to_string()); rows],
+    };
+    let label_values = ColumnValues::Text(labels.clone());
+    let this = ColumnValues::Text(vec![Some(label.to_string())]);
+    let none = ColumnValues::Text(vec![None]);
+    let mine: Vec<bool> = labels.iter().map(|l| l.as_deref() == Some(label)).collect();
+    let before = mine.iter().filter(|m| **m).count();
+    // Each kept old row, then each new row; the new go where this input's rows were, else at the end.
+    let at = if append { rows } else { mine.iter().position(|m| *m).unwrap_or(rows) };
+    let kept: Vec<usize> = (0..rows).filter(|&i| append || !mine[i]).collect();
+    let (head, tail): (Vec<usize>, Vec<usize>) = kept.iter().partition(|&&i| i < at);
+    // Entered values by the row's name, from this input's rows before.
+    let names_old = old.column(NAME_COLUMN).map(|c| as_words(&c.values));
+    let names_new = new.column(NAME_COLUMN).map(|c| as_words(&c.values));
+    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some(names) = &names_old {
+        for i in (0..rows).filter(|&i| mine[i] && !append) {
+            if let Some(n) = &names[i] {
+                by_name.insert(n.clone(), i);
+            }
+        }
+    }
+    let mut order: Vec<&str> = old.columns.iter().map(|c| c.name.as_str()).collect();
+    if old.column(INPUT_COLUMN).is_none() {
+        order.insert(0, INPUT_COLUMN);
+    }
+    let mut added = Vec::new();
+    for c in &new.columns {
+        if !order.contains(&c.name.as_str()) {
+            if old.calculated.iter().any(|k| k.name == c.name) {
+                return Err(format!("{} is a calculated field of the table: rename the input's {}", c.name, c.name));
+            }
+            order.push(&c.name);
+            added.push(c.name.clone());
+        }
+    }
+    let mut columns = Vec::with_capacity(order.len());
+    for name in order {
+        let was = old.column(name);
+        let given = new.column(name);
+        let mut column = match (was, given) {
+            (Some(w), Some(g)) => {
+                let words = matches!(&g.values, ColumnValues::Text(v) if v.iter().any(Option::is_some));
+                if matches!(w.values, ColumnValues::Number(_)) && words && name != INPUT_COLUMN {
+                    return Err(format!("the field {name} holds numbers, and the input's {name} is words"));
+                }
+                TableColumn { values: empty_like(&w.values), ..w.clone() }
+            }
+            (Some(w), None) => TableColumn { values: empty_like(&w.values), ..w.clone() },
+            (None, Some(g)) => TableColumn { values: empty_like(&g.values), ..g.clone() },
+            (None, None) => TableColumn { kind: ColumnKind::Source, ..TableColumn::text(INPUT_COLUMN, Vec::new()) },
+        };
+        let entered = column.kind == ColumnKind::Entered;
+        for &i in &head {
+            match was {
+                Some(w) => take(&w.values, i, &mut column.values),
+                None => take(&label_values, i, &mut column.values),
+            }
+        }
+        for j in 0..new.rows() {
+            match given {
+                Some(g) if name != INPUT_COLUMN => take(&g.values, j, &mut column.values),
+                _ if name == INPUT_COLUMN => take(&this, 0, &mut column.values),
+                _ => match (entered, was, names_new.as_ref().and_then(|n| n[j].as_ref()).and_then(|n| by_name.get(n))) {
+                    (true, Some(w), Some(&i)) => take(&w.values, i, &mut column.values),
+                    _ => take(&none, 0, &mut column.values),
+                },
+            }
+        }
+        for &i in &tail {
+            match was {
+                Some(w) => take(&w.values, i, &mut column.values),
+                None => take(&label_values, i, &mut column.values),
+            }
+        }
+        columns.push(column);
+    }
+    let table = Table { columns, ..old.clone() };
+    table.check()?;
+    Ok(Merged { table, added, before, given: new.rows() })
+}
+
+/// What a table's rows were labelled before any said their input: its first input's.
+fn first_label(table: &Table) -> String {
+    table.inputs.first().map_or_else(|| "by hand".to_string(), TableIn::label)
+}
+
+/// The sentence of what reading the rows did.
+fn merged_words(name: &str, label: &str, m: &Merged) -> String {
+    let mut said = format!("{name}: {} from {label}, {} in all", plural(m.given, "row"), plural(m.table.rows(), "row"));
+    if m.before > 0 {
+        said.push_str(&format!(" ({} from it before)", m.before));
+    }
+    if !m.added.is_empty() {
+        said.push_str(&format!("; {} it brought added at the end: {}", if m.added.len() == 1 { "a field" } else { "fields" }, m.added.join(", ")));
+    }
+    said
+}
+
+/// What a new input is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NewInput {
+    /// Solids taken onto the table's own layer, as Take in does: exactly `solids`, or every solid on `layers` that fits
+    /// `filter`.
+    Solids {
+        #[serde(default)]
+        solids: Vec<ObjectId>,
+        #[serde(default)]
+        layers: Vec<String>,
+        #[serde(default)]
+        filter: BTreeMap<String, String>,
+        #[serde(default)]
+        how: TakeHow,
+        /// The table's own layer; `{table} solids` unless given. It mustn't exist yet.
+        #[serde(default)]
+        solids_layer: Option<String>,
+    },
+    /// A CSV: the file at `path`, or its text in `csv`, named `name` in the `input` column (the file's name unless given).
+    Csv {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        csv: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+}
+
+/// `table.add_input`: solids or a CSV added to a table already made (decision 0117, decision 6).
+pub struct AddInput;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddInputParams {
+    pub table: ObjectId,
+    pub input: NewInput,
+}
+
+impl Command for AddInput {
+    type Params = AddInputParams;
+    const NAME: &'static str = "table.add_input";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Add solids or a CSV to a table already made: solids copied or moved onto its own layer, a CSV's rows read in, each row saying which input it came from",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("input", FieldType::Text, "{kind: solids, solids | layers and filter, how, solids_layer} or {kind: csv, path | csv, name}")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the input added"), Field::new("solids", FieldType::Objects, "Its solids, where solids were taken in")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let reserves = table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_)));
+        match &p.input {
+            NewInput::Solids { solids, layers, filter, how, solids_layer } => {
+                if table.inputs.iter().any(|i| matches!(i, TableIn::Solids(_) | TableIn::Table(_))) {
+                    return Err(CommandError::Invalid(format!("{} has its solids already: Take in again adds to them, shows what changed first", object.name)));
+                }
+                let own = solids_layer.as_deref().map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| format!("{} solids", object.name), str::to_string);
+                if inputs.layer(&own).is_ok() {
+                    return Err(CommandError::Invalid(format!("the layer {own} is taken: a table's own layer is new, so name another")));
+                }
+                let taken = take_solids(inputs, solids, layers, filter, *how, &own)?;
+                let mut next = table.clone();
+                let mut attributes = object.attributes.clone();
+                if let Some(case) = &taken.case
+                    && !attributes.contains_key("case")
+                {
+                    attributes.insert("case".into(), AttrValue::Text(case.clone()));
+                }
+                if let Some(mut range) = taken.range {
+                    let mut k = 1;
+                    while next.ranges.iter().any(|r| r.name == range.name) {
+                        k += 1;
+                        range.name = format!("Taken in {k}");
+                    }
+                    next.ranges.push(range);
+                }
+                next.inputs.insert(0, TableIn::Solids(taken.input));
+                let n = taken.picked.len();
+                let mut said = format!("{}: {} {} onto {own}", object.name, plural(n, "solid"), if *how == TakeHow::Move { "moved" } else { "copied" });
+                if !reserves {
+                    let picked: Vec<&zd_core::Object> = taken.picked.iter().map(|o| o.as_ref()).collect();
+                    let merged = merge_input_rows(&next, "solids", &first_label(table), &solid_rows(&picked, "solids"), false).map_err(CommandError::Invalid)?;
+                    said = format!("{said}; {}", merged_words(&object.name, "solids", &merged).trim_start_matches(&format!("{}: ", object.name)));
+                    next = merged.table;
+                } else {
+                    said.push_str(", read by its reserves dataflow when it runs");
+                }
+                let mut changes = taken.changes;
+                changes.push(revised(object, next, Some(attributes)));
+                Ok(Outcome::new(changes).message(said))
+            }
+            NewInput::Csv { path, csv, name } => {
+                if reserves {
+                    return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow from its solids: read the CSV into a table of its own, and that table through a mapping", object.name)));
+                }
+                let (text, file) = read_csv(path.as_deref(), csv)?;
+                let label = unique_label(table, name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| stem(&file)));
+                let rows = super::table_of_csv(&text).map_err(CommandError::Invalid)?;
+                let mut next = table.clone();
+                let merged = merge_input_rows(&next, &label, &first_label(table), &rows, false).map_err(CommandError::Invalid)?;
+                next = merged.table.clone();
+                next.inputs.push(TableIn::Csv(CsvIn { file, name: label.clone(), read_unix_ms: now_ms(), columns: rows.columns.iter().map(|c| c.name.clone()).collect() }));
+                Ok(Outcome::new(vec![revised(object, next, None)]).message(merged_words(&object.name, &label, &merged)))
+            }
+        }
+    }
+}
+
+/// The CSV's text and file: read from `path`, or the text given.
+fn read_csv(path: Option<&str>, csv: &str) -> Result<(String, String), CommandError> {
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => Ok((std::fs::read_to_string(path).map_err(|e| CommandError::Invalid(format!("{path} can't be read: {e}")))?, path.to_string())),
+        None if csv.trim().is_empty() => Err(CommandError::Invalid("give the CSV's file, or its text".into())),
+        None => Ok((csv.to_string(), String::new())),
+    }
+}
+
+fn stem(file: &str) -> String {
+    std::path::Path::new(file).file_stem().map(|s| s.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "pasted".into())
+}
+
+/// `want`, or `want 2`, `want 3`… where another input of the table says it already.
+fn unique_label(table: &Table, want: String) -> String {
+    let taken: Vec<String> = table.inputs.iter().map(TableIn::label).collect();
+    let mut label = want.clone();
+    let mut k = 1;
+    while taken.contains(&label) {
+        k += 1;
+        label = format!("{want} {k}");
+    }
+    label
+}
+
+/// `table.add_rows`: rows typed in (decision 0117, decision 6), added after the table's rows, each field by name. A field
+/// the table hasn't got is added at the end, entered.
+pub struct AddRows;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddRowsParams {
+    pub table: ObjectId,
+    /// A row each: field name to a number or words.
+    pub rows: Vec<BTreeMap<String, serde_json::Value>>,
+}
+
+impl Command for AddRows {
+    type Params = AddRowsParams;
+    const NAME: &'static str = "table.add_rows";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Type rows into a table: each a value by field name, added after its rows and said to be by hand",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("rows", FieldType::Text, "A row each: {field: number or words}")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the rows added")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        if table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
+            return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow: type values into its fields instead", object.name)));
+        }
+        if p.rows.is_empty() {
+            return Err(CommandError::Invalid("give a row at least".into()));
+        }
+        let mut names: Vec<String> = Vec::new();
+        for row in &p.rows {
+            for k in row.keys() {
+                if k.trim().is_empty() || k == INPUT_COLUMN {
+                    return Err(CommandError::Invalid(format!("a row's field can't be named '{k}'")));
+                }
+                if !names.contains(k) {
+                    names.push(k.clone());
+                }
+            }
+        }
+        let mut columns = Vec::new();
+        for name in &names {
+            let words_field = table.column(name).is_some_and(|c| matches!(c.values, ColumnValues::Text(_)));
+            let given: Vec<Option<&serde_json::Value>> = p.rows.iter().map(|r| r.get(name).filter(|v| !v.is_null())).collect();
+            let numbers = !words_field && given.iter().flatten().all(|v| v.is_number());
+            let column = if numbers {
+                TableColumn::number(name, "", given.iter().map(|v| v.and_then(serde_json::Value::as_f64)).collect())
+            } else {
+                if table.column(name).is_some_and(|c| matches!(c.values, ColumnValues::Number(_))) {
+                    return Err(CommandError::Invalid(format!("the field {name} holds numbers: type a number")));
+                }
+                TableColumn::text(name, given.iter().map(|v| v.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect())
+            };
+            columns.push(column.entered());
+        }
+        let new = Table { columns, ..Table::default() };
+        let mut next = table.clone();
+        if !next.inputs.iter().any(|i| matches!(i, TableIn::ByHand)) {
+            next.inputs.push(TableIn::ByHand);
+        }
+        let merged = merge_input_rows(&next, "by hand", &first_label(table), &new, true).map_err(CommandError::Invalid)?;
+        let mut said = format!("{}: {} typed in, {} in all", object.name, plural(p.rows.len(), "row"), plural(merged.table.rows(), "row"));
+        if !merged.added.is_empty() {
+            said.push_str(&format!("; added at the end: {}", merged.added.join(", ")));
+        }
+        Ok(Outcome::new(vec![revised(object, merged.table, None)]).message(said))
+    }
+}
+
+/// `table.refresh_input`: a CSV input read again from its file (decision 0117, question 1: only on Refresh, never on
+/// Run). Its rows are replaced; every other input's are kept.
+pub struct RefreshInput;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputAtParams {
+    pub table: ObjectId,
+    /// Which input, counting from 0.
+    pub at: usize,
+}
+
+impl Command for RefreshInput {
+    type Params = InputAtParams;
+    const NAME: &'static str = "table.refresh_input";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Read a table's CSV input again from its file: its rows replaced, the other inputs' kept",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "Which input, from 0")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the input read again")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let input = table.inputs.get(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no input {}", object.name, p.at + 1)))?;
+        let csv = match input {
+            TableIn::Csv(c) => c,
+            TableIn::Solids(_) => return Err(CommandError::Invalid("solids are read again by Take in again, which shows what was added, gone or changed before taking it".into())),
+            TableIn::Table(_) => return Err(CommandError::Invalid("another table is read each time the table runs: there's nothing to read again".into())),
+            TableIn::ByHand => return Err(CommandError::Invalid("rows typed in have no file to read again".into())),
+        };
+        if csv.file.is_empty() {
+            return Err(CommandError::Invalid(format!("{} was given as text, not a file: add it again to change it", csv.name)));
+        }
+        let (text, _) = read_csv(Some(&csv.file), "")?;
+        let rows = super::table_of_csv(&text).map_err(CommandError::Invalid)?;
+        let label = input.label();
+        let merged = merge_input_rows(table, &label, &first_label(table), &rows, false).map_err(CommandError::Invalid)?;
+        let mut next = merged.table.clone();
+        // A table that is the CSV alone, as `table.import` makes it, needs no column saying so.
+        if table.column(INPUT_COLUMN).is_none() && table.inputs.len() == 1 {
+            next.columns.retain(|c| c.name != INPUT_COLUMN);
+        }
+        if let Some(TableIn::Csv(c)) = next.inputs.get_mut(p.at) {
+            c.read_unix_ms = now_ms();
+            c.columns = rows.columns.iter().map(|c| c.name.clone()).collect();
+        }
+        next.check().map_err(CommandError::Invalid)?;
+        let said = format!("{} read again: {}", csv.file, merged_words(&object.name, &label, &merged));
+        Ok(Outcome::new(vec![revised(object, next, None)]).message(said))
+    }
+}
+
+/// `table.remove_input`: an input taken off a table, and its rows with it. Solids taken in stay on the table's layer.
+pub struct RemoveInput;
+
+impl Command for RemoveInput {
+    type Params = InputAtParams;
+    const NAME: &'static str = "table.remove_input";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Take an input off a table, and its rows with it; solids taken in stay on the table's own layer",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "Which input, from 0")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the input taken off")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let input = table.inputs.get(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no input {}", object.name, p.at + 1)))?;
+        let reserves = table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_)));
+        if reserves && matches!(input, TableIn::Solids(_) | TableIn::Table(_)) {
+            return Err(CommandError::Invalid(format!("{}'s reserves dataflow reads {}: take the reserves dataflow out first", object.name, input.kind_words())));
+        }
+        let label = input.label();
+        let mut next = table.clone();
+        next.inputs.remove(p.at);
+        let gone;
+        if reserves {
+            gone = 0;
+        } else {
+            let labels: Vec<Option<String>> = match table.column(INPUT_COLUMN) {
+                Some(c) => as_words(&c.values),
+                None => vec![Some(first_label(table)); table.rows()],
+            };
+            let keep: Vec<usize> = (0..table.rows()).filter(|&i| labels[i].as_deref() != Some(label.as_str())).collect();
+            gone = table.rows() - keep.len();
+            for c in &mut next.columns {
+                let mut values = empty_like(&c.values);
+                for &i in &keep {
+                    take(&c.values, i, &mut values);
+                }
+                c.values = values;
+            }
+        }
+        let mut said = format!("{}: {} taken off", object.name, input.kind_words());
+        if gone > 0 {
+            said.push_str(&format!(", and its {}", plural(gone, "row")));
+        }
+        if let TableIn::Solids(s) = input
+            && let Some(layer) = s.own_layer.and_then(|l| inputs.project().layer(l))
+        {
+            said.push_str(&format!("; its solids stay on {}", layer.name));
+        }
+        Ok(Outcome::new(vec![revised(object, next, None)]).message(said))
+    }
+}
+
+/// `table.read_solids`: a table with no reserves dataflow reads its rows again from its own solids, as they are now (after
+/// Interrogate, say): a row a solid, entered values kept by the solid's name, every other input's rows kept. Run does
+/// this after its Interrogate steps; it never reads the design.
+pub struct ReadSolids;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadSolidsParams {
+    pub table: ObjectId,
+}
+
+impl Command for ReadSolids {
+    type Params = ReadSolidsParams;
+    const NAME: &'static str = "table.read_solids";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Read a table's rows again from its own solids as they are now: a row a solid, values typed in kept",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: Vec::new(),
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, its solids' rows read again")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        if table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
+            return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow", object.name)));
+        }
+        let input = table.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no solids", object.name)))?;
+        let ranges = zd_core::Ranges::of(table, &object.attributes);
+        let ids = input.blocks.resolve_in(inputs.objects(), &ranges);
+        let solids = ids.iter().map(|id| inputs.object(*id).map(|o| o.as_ref())).collect::<Result<Vec<_>, _>>()?;
+        let merged = merge_input_rows(table, "solids", &first_label(table), &solid_rows(&solids, "solids"), false).map_err(CommandError::Invalid)?;
+        let said = merged_words(&object.name, "solids", &merged);
+        Ok(Outcome::new(vec![revised(object, merged.table, None)]).message(said))
+    }
+}
