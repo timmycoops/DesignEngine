@@ -176,10 +176,16 @@ export async function checkShell(
       Parameters: ['tables', 'case'],
       Workflow: ['', 'workflow'],
     };
-    /** An item of the Tables side's list (decision 0108, workstream 4): its section's first row. */
+    /**
+     * What the Tables side opens (decision 0117, decision 3): from the front screen, a table's row, the Library button,
+     * or the schedule asked for as Find a command asks for it.
+     */
     const clickItem = async (section: string) => {
-      // Its first row, or its heading where it has none yet (an empty project).
-      (document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="${section}"]`) ?? document.querySelector<HTMLElement>(`[data-slot="tables-section-head"][data-section="${section}"]`))?.click();
+      document.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
+      await settle();
+      if (section === 'case') document.querySelector<HTMLElement>('[data-slot="tables-row"]')?.click();
+      else if (section === 'dataflows') document.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();
+      else showPanel(api, section as PanelId);
       await settle();
     };
     const tool = async (name: string) => {
@@ -245,9 +251,17 @@ export async function checkShell(
     // The Tables side (decision 0108, workstream 4): one panel filling the window, its list down the chain, an item at a
     // time in the middle, Case and Run on the top row and no row of tools under it.
     await goSide('tables');
-    const sectionsListed = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section"]')].map((e) => e.dataset.section);
+    document.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
+    await settle();
+    const frontScreen = {
+      rows: document.querySelectorAll('[data-slot="tables-row"]').length,
+      new_table: !!document.querySelector('[data-slot="new-table"]'),
+      library: !!document.querySelector('[data-slot="library-open"]'),
+      no_list: !document.querySelector('[data-slot="tables-list"]'),
+      none_said: !!document.querySelector('[data-slot="tables-none"]'),
+    };
     const itemsOpened: Record<string, string> = {};
-    for (const section of ['inputs', 'case', 'dataflows', 'schedule']) {
+    for (const section of ['case', 'dataflows', 'schedule']) {
       await clickItem(section);
       const panel = document.querySelector<HTMLElement>('[data-tool-panel="tables-side"]');
       const view = panel?.querySelector<HTMLElement>('[data-slot="tables-item-view"]');
@@ -258,9 +272,9 @@ export async function checkShell(
     const runOnTop = !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]');
     const toolRowAway = !shownEl(document.querySelector('[data-slot="tool-row"]'));
     expect(
-      "the Tables side: its list down the chain, each item opening in the middle, Case and Run on the top row, no row of tools",
-      sectionsListed.join() === 'inputs,case,dataflows,schedule' && tablesWhole && runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => o.startsWith(`${s}:`) && !o.endsWith(':')),
-      { sections: sectionsListed, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
+      'the Tables side: its front screen of tables with + New table and Library, each opening in the middle, Case and Run on the top row, no row of tools',
+      frontScreen.new_table && frontScreen.library && frontScreen.no_list && tablesWhole && runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => (s === 'case' && frontScreen.rows === 0 ? o.startsWith('home:') && frontScreen.none_said : o.startsWith(`${s}:`) && !o.endsWith(':'))),
+      { front: frontScreen, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
     );
     await goSide('design');
     // No Both (Tim, 28 Nov): the switch is Design or Tables, and the Tables side pops out from beside it.
@@ -290,7 +304,9 @@ export async function checkShell(
       view: size().width,
     };
     expect('Pop out puts the Tables side in a window of its own, the main window on Design with the case and Run on its ribbon', outSaid.where === 'popout' && outSaid.own_window && outSaid.side === 'design' && outSaid.run_on_main && Math.abs(outSaid.view - viewOnDesign) <= 10, { ...outSaid, was: viewOnDesign });
-    outPage?.querySelector<HTMLElement>('[data-slot="tables-section-head"][data-section="schedule"], [data-slot="tables-section-folded"][data-section="schedule"]')?.click();
+    outPage?.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
+    await settle();
+    outPage?.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();
     await settle();
     const clicked = outPage?.querySelector<HTMLElement>('[data-tool-panel="tables-side"]')?.dataset.section ?? '';
     const outView = outPage?.defaultView as (Window & typeof globalThis) | null;
@@ -298,7 +314,7 @@ export async function checkShell(
     await settle();
     const findOpened = !!document.querySelector('[cmdk-root]');
     await closeMenu();
-    expect('in its window a click works, and Ctrl+K pressed there opens Find a command', outPage !== document && clicked === 'schedule' && findOpened, { section: clicked, find: findOpened });
+    expect('in its window a click works, and Ctrl+K pressed there opens Find a command', outPage !== document && clicked === 'dataflows' && findOpened, { section: clicked, find: findOpened });
     popButton()?.click();
     for (let k = 0; k < 100 && tablesWhere() === 'popout'; k++) await wait(100);
     await settle();
@@ -1247,7 +1263,7 @@ export async function checkShell(
       await picture('docks-reserves', 'geology', ['cut'], ['reserves:interrogate']);
       await picture('tables-case', 'tables', ['case']);
       await picture('tables-library', 'tables', ['dataflows']);
-      await picture('tables-inputs', 'tables', ['inputs']);
+      await picture('tables-home', 'tables', []);
       await picture('tables-parameters', 'tables', ['params']);
       await picture('tables-results', 'tables', ['results']);
       await picture('tables-schedule', 'tables', ['schedule']);

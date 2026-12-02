@@ -41,7 +41,19 @@ const typeIn = async (label: string, text: string) => {
   await wait(100);
   return true;
 };
-const row = (section: string, name: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="tables-item"][data-section="${section}"]`)].find((r) => r.dataset.name === name) ?? null;
+/**
+ * A table's row on the front screen, or a library item's on the library page (decision 0117, decision 3), going there a
+ * click at a time while `until` asks again: back to every table, then to the library where it's a library item.
+ */
+const row = (section: string, name: string) => {
+  const slot = section === 'case' ? 'tables-row' : 'tables-item';
+  const found = [...document.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)].find((r) => r.dataset.name === name) ?? null;
+  if (found) return found;
+  const home = q('[data-slot="tables-home"]');
+  if (home) home.click();
+  else if (section !== 'case') q('[data-slot="library-open"]')?.click();
+  return null;
+};
 /** One of the table bar's view buttons: Grid, Recipe or Parameters. */
 const viewButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-bar"] button')].find((b) => b.textContent?.trim() === words) ?? null;
 
@@ -83,17 +95,18 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('the project holds the Base and 50m tables', !!base && !!other);
   if (!base || !other) return { ...results, failures };
 
-  // The list: Inputs, Tables, Library, Schedule; a table's own objects are not in the Library.
+  // The front screen: the tables and nothing else (decision 0117, decision 3); a table's own objects not in the Library.
   showPanel(api, 'case');
   await until(() => row('case', 'Reserves Base'), 15_000);
-  const sections = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section"]')].map((e) => e.dataset.section);
-  const heads = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-section-head"]')].map((e) => e.textContent?.replace(/^\d+ · /, '').replace('from Design', '').trim());
-  const libraryRows = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-item"][data-section="dataflows"]')].map((r) => r.dataset.name ?? '');
-  expect('the list is Inputs, Tables, Library and Schedule', sections.join() === 'inputs,case,dataflows,schedule' && heads.join() === 'Inputs,Tables,Library,Schedule', { sections, heads });
-  expect("no table's own dataflow or parameter table is in the Library", !libraryRows.some((n) => n.endsWith('(Reserves Base)') || n.endsWith('(Reserves 50m)')), { rows: libraryRows.length });
+  const tableRows = [...document.querySelectorAll<HTMLElement>('[data-slot="tables-row"]')].map((r) => r.dataset.name ?? '');
+  expect('the front screen lists the tables, + New table at the top, no list down the chain', tableRows.includes('Reserves Base') && tableRows.includes('Reserves 50m') && !!q('[data-slot="new-table"]') && !q('[data-slot="tables-list"]'), { tables: tableRows.length });
+  q('[data-slot="library-open"]')?.click();
+  await until(() => q('[data-slot="library-list"]'), 10_000);
+  const libraryRows = [...document.querySelectorAll<HTMLElement>('[data-slot="library-list"] [data-slot="tables-item"]')].map((r) => r.dataset.name ?? '');
+  expect("the library is a page of its own, and no table's own dataflow or parameter table is in it", libraryRows.length > 0 && !libraryRows.some((n) => n.endsWith('(Reserves Base)') || n.endsWith('(Reserves 50m)')), { rows: libraryRows.length });
 
   // Base on its grid, then its Parameters, then its Recipe.
-  row('case', 'Reserves Base')?.click();
+  (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
   const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
   expect('a table opens on its grid', !!bar && bar.dataset.view === 'grid' && !!grid);
@@ -131,7 +144,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await picture?.('library-3-saved');
 
   // Add it to the 50m table: keys mapped, rows previewed, added.
-  row('case', 'Reserves 50m')?.click();
+  (await until(() => row('case', 'Reserves 50m'), 10_000))?.click();
   await until(() => q('[data-slot="table-bar"]')?.dataset.table === other.id, 10_000);
   q('[data-slot="table-add"]')?.click();
   const item = await until(() => q<HTMLSelectElement>('select[aria-label="The library item"]'));
@@ -162,12 +175,12 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="library-changes"] button')].find((b) => b.textContent === 'Close' || b.textContent === 'Not now')?.click();
 
   // Copy Base, then compare the copy with it: the same.
-  row('case', 'Reserves Base')?.click();
+  (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   await until(() => q('[data-slot="table-bar"]')?.dataset.table === base.id, 10_000);
   q('[data-slot="table-copy"]')?.click();
   await typeIn("The copy's name", 'Check copy');
   q('[data-slot="copy-table-make"]')?.click();
-  const copied = await until(() => (row('case', 'Check copy')?.getAttribute('aria-current') === 'true' ? row('case', 'Check copy') : null), 60_000);
+  const copied = await until(() => (q('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Check copy' ? q('[data-slot="table-bar"]') : null), 60_000);
   expect('Copy table makes Check copy and opens it', !!copied, said().slice(0, 120));
   q('[data-slot="table-compare"]')?.click();
   const same = await until(() => q('[data-slot="compare-same"]') ?? q('[data-slot="compare-recipe"]') ?? q('[data-slot="compare-totals"]'), 20_000);
@@ -175,9 +188,25 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await picture?.('library-6-compare');
 
   // The library's item opened from the list.
-  row('dataflows', 'Check assumptions')?.click();
+  (await until(() => row('dataflows', 'Check assumptions'), 10_000))?.click();
   const view = await until(() => q('[data-slot="library-item"]'), 10_000);
   expect('a library item opens with Add to a table', view?.dataset.name === 'Check assumptions' && !!q('[data-slot="add-library-form"]'));
   await picture?.('library-7-item');
+
+  // + New table (decision 0117, decision 1): an empty table made and opened, its name ready to type over; renamed, it's
+  // listed on the front screen by its new name, empty.
+  q('[data-slot="tables-home"]')?.click();
+  const newButton = await until(() => q('[data-slot="new-table"]'), 10_000);
+  await picture?.('library-0-front');
+  newButton?.click();
+  const naming = await until(() => q<HTMLInputElement>('[data-slot="table-name-input"]'), 15_000);
+  const named = naming?.value ?? '';
+  await typeIn("The table's name", 'Haul by strip');
+  naming?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  naming?.blur();
+  const renamed = await until(() => (q('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Haul by strip' ? true : null), 15_000);
+  const listed2 = await until(() => row('case', 'Haul by strip'), 15_000);
+  expect('+ New table makes New table 1, opened with its name to type over; renamed, it is on the front screen with no rows', named.startsWith('New table') && !!renamed && listed2?.dataset.rows === '0', { named, renamed: !!renamed, rows: listed2?.dataset.rows });
+  await picture?.('library-8-new-table');
   return { ...results, failures };
 }

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use zd_core::TableIn;
 use zd_core::{Basis, Body, Change, ColumnKind, ColumnValues, FieldRule, ObjectId, ObjectKind, RunStep, Table, TableColumn};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -375,4 +376,54 @@ pub fn interrogate_params(step: &zd_core::InterrogateStep, solids: &[ObjectId]) 
 /// The settings `table.script` runs a script step with: its columns put on the table.
 pub fn script_params(table: ObjectId, step: &zd_core::ScriptStep) -> serde_json::Value {
     serde_json::json!({ "table": table, "script": step.script, "parameters": step.parameters, "into": "columns" })
+}
+
+/// A table as the Tables front screen lists it (decision 0117, decision 3): its name, its levels top down, its rows, its
+/// inputs and steps in words, and when a run last wrote it.
+#[derive(Debug, Clone, Serialize)]
+pub struct TableListed {
+    pub id: ObjectId,
+    pub name: String,
+    pub levels: Vec<String>,
+    pub rows: usize,
+    /// Its inputs in a planner's words, in order: `solids`, `a CSV`, `rows by hand`.
+    pub inputs: Vec<String>,
+    /// Its steps in a planner's words, in order.
+    pub steps: Vec<String>,
+    /// When a run last wrote it (its reserves dataflow, reading its solids, a script), milliseconds since 1970; none if
+    /// nothing has run on it in this project's log.
+    pub last_run_unix_ms: Option<u64>,
+}
+
+/// The commands that run a table: what "last run" counts.
+const RUNS_A_TABLE: [&str; 3] = ["reserves.run", "table.read_solids", "table.script"];
+
+/// Every table of the project but the Objects table's own, in the project's order (decision 0117, decision 3).
+pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<TableListed> {
+    let mut last: std::collections::HashMap<ObjectId, u64> = std::collections::HashMap::new();
+    for e in log {
+        if let crate::LogEntry::Run(r) = e
+            && RUNS_A_TABLE.contains(&r.command.as_str())
+            && r.refused.is_none()
+        {
+            for o in &r.outputs {
+                last.insert(o.id, r.started_unix_ms);
+            }
+        }
+    }
+    project
+        .objects()
+        .filter_map(|o| match &o.body {
+            Body::Table(t) if !t.objects => Some(TableListed {
+                id: o.id,
+                name: o.name.clone(),
+                levels: t.level_names(),
+                rows: t.rows(),
+                inputs: t.inputs.iter().map(|i| TableIn::kind_words(i).to_string()).collect(),
+                steps: t.steps.iter().map(|s| RunStep::kind_words(s).to_string()).collect(),
+                last_run_unix_ms: last.get(&o.id).copied(),
+            }),
+            _ => None,
+        })
+        .collect()
 }

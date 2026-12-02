@@ -8,6 +8,7 @@ import type { DockviewApi } from 'dockview-react';
 import { checkLinks, openProject, type ProjectSummary, tableModel, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
+import { openHome } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,7 +71,8 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   if (!base) return { ...results, failures };
 
   showPanel(api, 'results');
-  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="case"][data-id="${base.id}"]`)))?.click();
+  openHome();
+  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-row"][data-id="${base.id}"]`)))?.click();
   const panel = await until(() => document.querySelector<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`));
   expect('Results shows the Base table', !!panel);
   within_panel = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;

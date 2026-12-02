@@ -93,7 +93,7 @@ test('every row holds tools that exist, named in words, and each tool is on one 
   assert.deepEqual(names(ROWS.solids), ['Between surfaces', 'Strips by faces', 'By surface or RL', 'By seams', 'By benches', 'By blocks', 'Objects table', 'Repair', 'Reserves table']);
   assert.deepEqual(names(ROWS.geology), ['Import seam grids', 'Suggest definition', 'Build seam model', 'Relink geology', 'Interrogate', 'Compare blocks']);
   // The Tables side's list down the chain (decision 0108, workstream 4), then the side's own panel.
-  assert.deepEqual(names(ROWS.tables), ['Inputs', 'Table', 'Make a reserves table', 'Library', 'Schedule', 'Tables side']);
+  assert.deepEqual(names(ROWS.tables), ['Table', 'Make a reserves table', 'Library', 'Schedule', 'Tables side']);
   assert.deepEqual(names(EDIT_ROW), ['Move', 'Rotate', 'Mirror', 'Delete']);
   // The project menu: the project's files, Open, Import and Export as menus within it, and the machine's settings.
   assert.deepEqual(names(PROJECT_MENU), ['New', 'Save as', 'Licence', 'View controls']);
@@ -124,7 +124,7 @@ test('every tool on the old one row is one click from its group or side, and eve
   assert.ok(opens('walls', 'face') && opens('walls', 'builder'));
   assert.ok(opens('solids', 'cut') && opens('solids', 'restable'));
   assert.ok(opens('geology', 'reserves'));
-  assert.ok(['inputs', 'case', 'dataflows', 'schedule'].every((item) => opens('tables', item)));
+  assert.ok(['case', 'dataflows', 'schedule'].every((item) => opens('tables', item)));
   assert.deepEqual(ALWAYS_ROW, ['workflow']);
   const project = new Set(itemTools(PROJECT_MENU).map((t) => t.key));
   for (const tool of [...menuTools('open'), ...menuTools('import'), ...menuTools('export')]) assert.ok(project.has(tool.key), tool.key);
@@ -145,7 +145,7 @@ test('a tool is on a side: the Tables side its own, Design the groups, the proje
     if (p.side === 'tables') assert.equal(side, 'tables', `${p.id} is a Tables panel, its tool on Tables`);
     if (!p.side && side) assert.equal(side, 'design', `${p.id} is a Design panel, its tool on Design`);
   }
-  assert.deepEqual(PANELS.filter((p) => p.side).map((p) => `${p.id} ${p.side}`), ['tables tables', 'inputs tables', 'case tables', 'dataflows tables', 'params tables', 'results tables', 'schedule tables', 'make tables']);
+  assert.deepEqual(PANELS.filter((p) => p.side).map((p) => `${p.id} ${p.side}`), ['tables tables', 'case tables', 'dataflows tables', 'params tables', 'results tables', 'schedule tables', 'make tables']);
   assert.equal(panelSide('case'), 'tables');
   assert.equal(panelSide('restable'), 'design', 'the Objects table under the view; the Tables side has its own');
   assert.equal(panelSide('builder'), 'design');

@@ -317,8 +317,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'reserves:compare', stage: 'geology', label: 'Compare', short: 'Compare blocks', tip: "Sets blocks beside Spry's or Deswik's numbers.", icon: 'compare', panel: 'reserves', mode: 'compare', command: 'solid.compare' },
   { key: 'case', stage: 'tables', label: 'Table', tip: "a table: its grid, its recipe a step at a time (what each step reads and does to the whole table, its settings to change and see it run again, the block map and a block's strip log) and its own parameters", icon: 'case', panel: 'case' },
   // The Tables side (decision 0108, workstream 4): its panel, and the items of its list, each opened from Find a command.
-  { key: 'tables', stage: 'tables', label: 'Tables side', tip: 'the table work: inputs, tables, the library and the schedule, down the chain', icon: 'reserves-table', panel: 'tables' },
-  { key: 'inputs', stage: 'tables', label: 'Inputs', tip: "what a table reads from Design: the Objects table, and any table imported in the solids' place", icon: 'blocks', panel: 'inputs' },
+  { key: 'tables', stage: 'tables', label: 'Tables side', tip: "every table of the project, + New table, and the library: the Tables side's front screen", icon: 'reserves-table', panel: 'tables' },
   { key: 'dataflows', stage: 'tables', label: 'Library', tip: "the standard parameter tables, dataflows and recipes a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
   { key: 'results', stage: 'tables', label: 'Results', tip: "a table's grid, its leaves grouped by strip, block or seam, or a node broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'results' },
   { key: 'make', stage: 'tables', label: 'Make a reserves table', tip: 'block solids made a reserves table: which blocks, which geology, how they are worked out and its name, then what to do next', icon: 'case', panel: 'make' },
@@ -476,7 +475,7 @@ export const ROWS: Record<RowId, readonly RowItem[]> = {
   geology: ['import.vulcan_grid', 'seam.suggest', 'seam.build', 'seam.relink', '|', 'reserves:interrogate', 'reserves:compare'],
   // The Tables side's list down the left (decision 0108, workstream 4), in the order the work flows: no ribbon row of its
   // own there, the list is the row; Find a command lists them.
-  tables: ['inputs', 'case', 'make', 'dataflows', 'schedule', '|', 'tables'],
+  tables: ['case', 'make', 'dataflows', 'schedule', '|', 'tables'],
 };
 
 /** At the end of every Design row: what works on whatever is picked, strings, surfaces, solids and grids alike. */

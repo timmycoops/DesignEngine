@@ -3,10 +3,10 @@
 // coal roof loss typed from 0.1 to 0.15 m in the step's settings by seam and ply, and the whole case read back as it runs
 // again; then the edit discarded. With `--pictures <folder>`, the window at each stage.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, runCommand, tableSetupView, undoMark, writePicture } from '../bridge';
+import { type CaseHeadline, caseHeadlines, openProject, type ProjectSummary, runCommand, tableSetupView, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
-import { setTableView } from '../workspace/tablesSide';
+import { openHome, setTableView } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,8 +54,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   if (!base) return { ...results, failures };
 
   showPanel(api, 'case'), setTableView('recipe');
-  // The case picked in the Tables side's list (decision 0108, workstream 4), where its pill on the header was.
-  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-item"][data-section="case"][data-id="${base.id}"]`)))?.click();
+  // The table picked on the Tables side's front screen (decision 0117, decision 3).
+  openHome();
+  (await until(() => document.querySelector<HTMLElement>(`[data-slot="tables-row"][data-id="${base.id}"]`)))?.click();
   setTableView('recipe');
   const started = performance.now();
   // The case shown is the Base table's, not the one the tab opened on first.
@@ -65,11 +66,11 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('loss is the step picked', picked === 'loss', picked);
   // The Tables side (decision 0108, workstream 4): the case lit in the list, one Run on the side, on the top row.
   const runs = [...document.querySelectorAll<HTMLElement>('[data-slot="case-switch"]')];
-  const litItem = document.querySelector<HTMLElement>('[data-slot="tables-item"][aria-current="true"]');
+  const barOf = document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table;
   expect(
-    'the case is lit in the list, and run from the one Run on the side, on the top row with the case picked',
-    litItem?.dataset.section === 'case' && litItem.dataset.id === base.id && runs.length === 1 && !!runs[0].closest('[data-slot="ribbon"]') && document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value === base.id && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
-    { lit: litItem?.dataset.name, runs: runs.length, in_ribbon: !!runs[0]?.closest('[data-slot="ribbon"]'), picked: document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value },
+    'the case is the table open, and run from the one Run on the side, on the top row with the case picked',
+    barOf === base.id && runs.length === 1 && !!runs[0].closest('[data-slot="ribbon"]') && document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value === base.id && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
+    { open: barOf, runs: runs.length, in_ribbon: !!runs[0]?.closest('[data-slot="ribbon"]'), picked: document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value },
   );
   expect('the band says no ground is made or lost', (document.querySelector('[data-slot="case-band"]')?.textContent ?? '').includes('Balanced'));
   expect('roof loss at 0.1 m is 166,169 m³', (opened?.[1] ?? '').includes('166,169'), opened?.[1]);
@@ -206,8 +207,6 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     };
   };
   // The list folded to its numbers, for the room the three columns want at 1,600 px (decision 0108, workstream 4).
-  document.querySelector<HTMLElement>('[data-slot="tables-list"]:not(.hidden) [data-slot="tables-list-fold"]')?.click();
-  await wait(300);
   const wide = await layoutAt(null);
   expect(
     'wide, step | units table | block map side by side, filling the height',
@@ -233,8 +232,6 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   );
   await picture?.('case-999');
   await layoutAt(null);
-  document.querySelector<HTMLElement>('[data-slot="tables-list"][data-folded="yes"] [data-slot="tables-list-fold"]')?.click();
-  await wait(300);
   // The picked unit at full width, for the picture (Case setup and unit plan, decisions 5 to 8): a loss piece.
   document.querySelector<HTMLElement>('[data-slot="units-row"][data-left="yes"]')?.click();
   if (await until(() => document.querySelector('[data-slot="picked-piece"]'), 5_000)) {
@@ -443,17 +440,20 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const tabs = [...document.querySelectorAll<HTMLElement>('.dv-tab')].map((t) => t.textContent?.trim() ?? '');
   expect('the Dataflow and Setup tabs are gone', !tabs.includes('Dataflow') && !tabs.includes('Setup'), tabs);
   // The cases are rows of the Tables side's list (decision 0108, workstream 4), each carrying its four figures.
-  const caseRows = () => [...document.querySelectorAll<HTMLElement>('[data-slot="tables-item"][data-section="case"]')];
-  const rowOf = (name: string) => caseRows().find((r) => r.dataset.case === name) ?? null;
+  // Each case's figures, read as the front screen's tables are, kept fresh while the check goes on (decision 0117).
+  let heads: CaseHeadline[] = [];
+  const freshen = setInterval(() => void caseHeadlines().then((h) => (heads = h)), 300);
+  const caseRows = () => heads;
+  const rowOf = (name: string) => heads.find((h) => h.name === name) ?? null;
   // The cases are pills on the header (decision 1), each carrying its four figures.
-  const figure = (name: string, field: string) => Number(rowOf(name)?.getAttribute(`data-${field}`) ?? NaN);
+  const figure = (name: string, field: 'insitu_coal' | 'rom_coal' | 'rom_waste' | 'strip_ratio') => Number(rowOf(name)?.[field] ?? NaN);
   // New case, Copy case and Add a dataflow are under + (decision 2).
   const fromMore = async (slot: string) => {
     if (!document.querySelector('[data-slot="case-more-menu"]')) document.querySelector<HTMLElement>('[data-slot="case-more"]')?.click();
     (await until(() => document.querySelector<HTMLElement>(`[data-slot="case-more-menu"] [data-slot="${slot}"]`)))?.click();
   };
   await until(() => caseRows().length >= 2, 10_000);
-  expect('the cases are listed, Base marked', rowOf('Reserves Base')?.dataset.base === 'yes' && !!rowOf('Reserves 50m'), caseRows().map((r) => r.dataset.case));
+  expect('the cases are listed, Base marked', rowOf('Reserves Base')?.base === true && !!rowOf('Reserves 50m'), caseRows().map((r) => r.name));
   expect("Base's ROM coal is the table's, 9,234,489 t", Math.abs(figure('Reserves Base', 'rom_coal') - 9_234_489) < 1, figure('Reserves Base', 'rom_coal'));
   const said7 = () => document.querySelector('[data-slot="cases-said"]')?.textContent ?? '';
   const typeIn = async (label: string, text: string) => {
@@ -471,7 +471,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   document.querySelector<HTMLElement>('[data-slot="copy-table-make"]')?.click();
   const copied = await until(() => rowOf('Check copy'), 90_000);
   expect('Copy case makes Check copy from Base, its figures the same', !!copied && Math.abs(figure('Check copy', 'rom_coal') - figure('Reserves Base', 'rom_coal')) < 1e-6 * figure('Reserves Base', 'rom_coal'), { said: said7(), rom: figure('Check copy', 'rom_coal') });
-  const openNow = await until(() => rowOf('Check copy')?.classList.contains('bg-selection'), 20_000);
+  const openNow = await until(() => document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table === rowOf('Check copy')?.table, 20_000);
   expect('the copy is the case open', !!openNow);
   setTableView('recipe');
   if (!document.querySelector('[data-slot="case-dataflows"]')) document.querySelector<HTMLElement>('[data-slot="case-switch"]')?.click();
@@ -558,7 +558,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // Make a table (decision 0116): the list's + opens four questions in turn; every block on the design's 9 blocks
   // layer, like Reserves Base; what will happen said before it does, why it can't while a question wants an answer; four
   // lines ticked off, one undo for all of it; then its figures and What next.
-  document.querySelector<HTMLElement>('[data-slot="make-table-open"]')?.click();
+  openHome();
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="make-table-open"]'), 10_000))?.click();
   const make = () => document.querySelector<HTMLElement>('[data-slot="make-table"]');
   await until(() => make(), 10_000);
   const layerPick = await until(() => {
@@ -624,8 +625,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await until(() => inPanel('case-setup'), 15_000);
   document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
   const own = await until(() => document.querySelector<HTMLElement>('[data-slot="setup-own-solids"]'), 10_000);
-  const settings = (await tableSetupView(rowOf('Check new')?.dataset.id ?? '')).setup;
-  const baseSetup = (await tableSetupView(rowOf('Reserves Base')?.dataset.id ?? '')).setup;
+  const settings = (await tableSetupView(rowOf('Check new')?.table ?? '')).setup;
+  const baseSetup = (await tableSetupView(rowOf('Reserves Base')?.table ?? '')).setup;
   expect(
     "Check new's Setup shows its own solids, interrogated, and reads as many settings tables as Reserves Base, its own copies",
     own?.dataset.layer === 'Check new solids' && !!document.querySelector('[data-slot="setup-interrogate"]') && (settings.tables?.length ?? 0) === (baseSetup.tables?.length ?? 0) && (settings.tables ?? []).every((t) => !(baseSetup.tables ?? []).includes(t)),
@@ -633,5 +634,6 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   );
   await picture?.('case-setup-own-solids');
   document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
+  clearInterval(freshen);
   return { ...results, failures };
 }

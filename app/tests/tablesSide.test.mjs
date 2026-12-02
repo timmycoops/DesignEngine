@@ -1,8 +1,8 @@
-// The Tables side's list (decision 0108, workstream 4; Tables and Library, decision 0112): the items down the chain,
-// what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
+// The Tables side (decision 0108; Tables and Library, decision 0112; its front screen, decision 0117): the library's
+// rows, what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { caseOpen, itemNow, listOf, makeTableFrom, OBJECTS, onItem, openItem, openObject, paramNow, resetItems, SECTIONS, sectionOf, setCase, tableViewNow, takeMakeFrom } from '../src/workspace/tablesSide.ts';
+import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, makeTableFrom, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, setCase, tableViewNow, takeMakeFrom, takeNaming } from '../src/workspace/tablesSide.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
 
 const objects = [
@@ -18,46 +18,60 @@ const objects = [
   { id: 'romb', name: 'Import to ROM (Base)', kind: 'dataflow', attributes: { owner: 'base' } },
 ];
 const library = [{ name: 'Site mining factors', kind: 'parameter table', revision: 2 }];
-const cases = [
-  { table: 'base', name: 'Reserves Base', base: true },
-  { table: 'c50', name: 'Reserves 50m', base: false },
-];
-
-test('the list runs down the chain: inputs, tables, library, schedule', () => {
-  assert.deepEqual(
-    SECTIONS.map((s) => s.title),
-    ['Inputs', 'Tables', 'Library', 'Schedule'],
-  );
-  const rows = listOf(objects, cases, library);
+test("the library's page: the project's own no table owns, its scripts, then the library file's items", () => {
+  const rows = libraryRows(objects, library);
   assert.deepEqual(
     rows.map((r) => `${r.section}:${r.id}`),
-    ['inputs:objects', 'inputs:csv', 'case:base', 'case:c50', 'dataflows:rom', 'dataflows:res', 'dataflows:lib', 'dataflows:lib:Site mining factors', 'schedule:null'],
+    ['dataflows:rom', 'dataflows:res', 'dataflows:lib', 'dataflows:lib:Site mining factors'],
   );
-  // A table's own dataflow and parameter tables aren't in the Library: they open inside it.
-  assert.ok(!rows.some((r) => r.id === 'resb' || r.id === 'romb'));
+  // A table's own dataflow and parameter tables aren't in the Library: they open inside it. No table is listed there.
+  assert.ok(!rows.some((r) => r.id === 'resb' || r.id === 'romb' || r.id === 'csv' || r.id === 'base'));
   assert.equal(rows.find((r) => r.id === 'res').note, 'in the project');
   assert.equal(rows.find((r) => r.id === 'lib:Site mining factors').note, 'parameter table r2');
-  // The order follows the sections', so the list draws each section's rows together.
-  const order = SECTIONS.map((s) => s.id);
-  assert.ok(rows.every((r, n) => n === 0 || order.indexOf(rows[n - 1].section) <= order.indexOf(r.section)));
 });
 
-test("a table that's run from no recipe is an input; the Objects table's own formulas are never listed; no Base", () => {
-  const rows = listOf(objects, cases);
-  assert.equal(rows.find((r) => r.id === 'csv').section, 'inputs');
-  assert.ok(!rows.some((r) => r.id === 'own'));
-  assert.equal(rows.find((r) => r.section === 'case' && r.id === 'base').note, '', 'every table alike: no case is Base (0112)');
-  assert.equal(rows.find((r) => r.section === 'schedule').note, 'not built');
-  assert.equal(rows[0].id, OBJECTS, 'the Objects table first, from Design');
+test('the front screen says what each table is made from and when it last ran, in words (decision 0117)', () => {
+  assert.equal(madeFromWords({ inputs: [], steps: [] }), 'nothing yet');
+  assert.equal(madeFromWords({ inputs: ['a CSV'], steps: [] }), 'a CSV');
+  assert.equal(madeFromWords({ inputs: ['solids'], steps: ['Interrogate', 'the reserves dataflow', 'a row dataflow', 'a row dataflow'] }), 'solids, then Interrogate, the reserves dataflow and a row dataflow');
+  assert.equal(madeFromWords({ inputs: ['solids', 'a CSV', 'rows by hand'], steps: [] }), 'solids, a CSV and rows by hand');
+  assert.equal(madeFromWords({ inputs: [], steps: ['a script'] }), 'no inputs; a script');
+  const now = new Date(2026, 11, 2, 18, 30);
+  assert.equal(lastRunWords(null, now), 'never');
+  assert.equal(lastRunWords(new Date(2026, 11, 2, 9, 5).getTime(), now), 'today 09:05');
+  assert.equal(lastRunWords(new Date(2026, 10, 28, 9, 5).getTime(), now), '28 Nov');
+  assert.match(lastRunWords(new Date(2025, 10, 28).getTime(), now), /2025/);
+});
+
+test('the Tables side opens on its front screen; a table gone, or none asked for, is the front screen too', () => {
+  resetItems();
+  assert.deepEqual(itemNow(), { section: 'home', id: null });
+  openItem('case', 'c50');
+  assert.deepEqual(itemNow(), { section: 'case', id: 'c50' });
+  openHome();
+  assert.deepEqual(itemNow(), { section: 'home', id: null }, '‹ All tables');
+  // A table asked for as an input opens as a table; the Objects table is on Design, so asking for it is the front screen.
+  openItem('inputs', 'csv');
+  assert.deepEqual(itemNow(), { section: 'case', id: 'csv' });
+  openItem('inputs', OBJECTS);
+  assert.deepEqual(itemNow(), { section: 'home', id: null });
+  resetItems();
+  openItem('case');
+  assert.deepEqual(itemNow(), { section: 'home', id: null }, 'no table shown yet: the front screen');
+  // A table just made opens with its name ready to type over, once.
+  nameOnOpen('t9');
+  assert.equal(takeNaming('t8'), false);
+  assert.equal(takeNaming('t9'), true);
+  assert.equal(takeNaming('t9'), false, 'read once');
+  resetItems();
 });
 
 test('an object opens in its section by its kind', () => {
-  assert.equal(sectionOf('dataflow', false), 'dataflows');
-  assert.equal(sectionOf('script', false), 'dataflows');
-  assert.equal(sectionOf('parameter_table', false), 'dataflows');
-  assert.equal(sectionOf('table', true), 'case');
-  assert.equal(sectionOf('table', false), 'inputs');
-  assert.equal(sectionOf('solid', false), null);
+  assert.equal(sectionOf('dataflow'), 'dataflows');
+  assert.equal(sectionOf('script'), 'dataflows');
+  assert.equal(sectionOf('parameter_table'), 'dataflows');
+  assert.equal(sectionOf('table'), 'case', 'every table is a table, whatever fills it (decision 0117)');
+  assert.equal(sectionOf('solid'), null);
 });
 
 test('opening a table makes it the one the top row runs; a result is its grid; parameters open in the table', () => {
@@ -99,21 +113,13 @@ test('opening a table makes it the one the top row runs; a result is its grid; p
   resetItems();
 });
 
-test("each of the list's sections is an item for Find a command, opened in the Tables panel, never a tab of its own", () => {
-  // Parameters and Results stay items, so what asks for them still opens them: inside the table open (0112).
+test("what other places ask for opens in the Tables panel, never a tab of its own; the Objects table isn't on it", () => {
   assert.deepEqual(
-    PANELS.filter((p) => isItem(p.id) && p.id !== 'params' && p.id !== 'results' && p.id !== 'make').map((p) => p.id),
-    SECTIONS.map((s) => s.id),
+    PANELS.filter((p) => isItem(p.id)).map((p) => p.id),
+    ['case', 'dataflows', 'params', 'results', 'schedule', 'make'],
   );
-  assert.ok(isItem('params') && isItem('results'));
-  // Make a table (decision 0116): an item opened from the list's + under Tables, not a section of its own.
-  assert.ok(isItem('make') && !SECTIONS.some((s) => s.id === 'make'));
   assert.ok(!isItem('tables') && !isItem('restable'));
-  // Each found by its own name: a table is "Table" in Find a command, "Tables" the Design side's panel under the view.
-  assert.deepEqual(
-    PANELS.filter((p) => SECTIONS.some((s) => s.id === p.id)).map((p) => p.title),
-    ['Inputs', 'Table', 'Library', 'Schedule'],
-  );
+  assert.ok(!PANELS.some((p) => p.id === 'inputs'), 'the Objects table stays on Design (decision 0117, decision 3)');
 });
 
 test('the view is beside the Tables side only with it popped out, so the case picks in the view then (0109, no Both)', async () => {

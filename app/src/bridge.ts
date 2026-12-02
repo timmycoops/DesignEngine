@@ -1149,6 +1149,24 @@ export interface CaseHeadline {
 /** Every reserves table's headline figures, Base marked: the first named … Base, else the first. */
 export const caseHeadlines = () => invoke<CaseHeadline[]>('case_headlines');
 
+/** A table as the Tables front screen lists it (decision 0117, decision 3). */
+export interface TableListed {
+  id: string;
+  name: string;
+  /** Its levels, top down. */
+  levels: string[];
+  rows: number;
+  /** Its inputs in words, in order: `solids`, `a CSV`, `rows by hand`, `another table`. */
+  inputs: string[];
+  /** Its steps in words, in order. */
+  steps: string[];
+  /** When a run last wrote it, milliseconds since 1970; null if nothing has run on it. */
+  last_run_unix_ms: number | null;
+}
+
+/** Every table of the project, the Objects table's own formulas left out, in the project's order. */
+export const tablesList = () => invoke<TableListed[]>('tables_list');
+
 /** The starter dataflow and its settings table from a seam model (0073), for New case with no dataflow in the project. */
 export const dataflowStarter = async (model: string, name: string): Promise<{ dataflow: string; parameters: string; summary: ProjectSummary }> => {
   if (!running.start('make the starter dataflow', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
