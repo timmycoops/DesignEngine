@@ -23,7 +23,7 @@ changes the map here first, in its own decision.
 - **Tables:** no row of tools; one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`). It opens on its
   front screen (0117, decision 3: `TablesHome`, `section: 'home'` in `workspace/tablesSide.ts`): every table, a row
   each (the engine's `tables_list`: levels, rows, what it's made from, last run, Schedule), + New table (`table.new`,
-  opened with its name ready to type over) and Make a table from solids at the top, Library at the right. The library
+  opened with its name ready to type over) at the top, Library at the right. The library
   is a page of its own (`libraryRows`: the dataflows and parameter tables no table owns, the scripts, the library
   file's items, + New script); the Objects table is on Design, not here. A table open fills it: its bar
   (`TableItem.tsx`) starts with ‹ All tables and its name, renamed in place; its tabs Build (`BuildView.tsx`: Schema,
@@ -47,8 +47,9 @@ changes the map here first, in its own decision.
     solids and Interrogate read it, and say what it takes where their own choice was. A new tool that takes solids
     reads it too.
   - Running a case: Run in the top row (`CaseRun`), on the case picked there or opened in the list.
-  - Making a table from solids: Make a table (`MakeTable.tsx`, decision 0116), opened from the list's + under
-    Tables, the empty Tables page, Find a command or the Solids row's Make a reserves table from blocks (works-on).
+  - Making a reserves table from solids: Use a template… on a table's bar, Reserves (`ReservesTemplate.tsx`, 0117
+    workstream 2c: Make a table's questions of 0116 asked of the table open, steps added, one undo). Design's Solids row
+    has New table from these blocks (works-on): a new table with them as its first input, opened on Build.
   - Editing a settings table: Parameters. Elsewhere it's shown and links there.
   - A workflow: one document.
   - Shaping design outputs for a dataflow: a prepared input, under Inputs.

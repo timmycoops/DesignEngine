@@ -3341,7 +3341,10 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
     // The columns the case's row dataflows write (Reserves case plan, decision 6): kept by each leaf's key, as entered
     // values are, until those dataflows run again; never written over by this run, which doesn't make them.
     let by_key = old.setup().as_ref().map(|s| super::row_columns_of(project, s)).unwrap_or_default();
-    let (mut merged, lost) = merge_rerun(old, &new, &prepared.upper, &case, &p.only, &by_key);
+    // The rows its solids input gave, a row a solid, read before the reserves dataflow was a step: the run makes the
+    // table's rows from those solids, so they give way (decision 0117, workstream 2c).
+    let (old, gave_way) = without_solid_rows(old);
+    let (mut merged, lost) = merge_rerun(&old, &new, &prepared.upper, &case, &p.only, &by_key);
     // A table made before setups (Table setup plan, decision 1) takes the one its run was made from.
     if !merged.has_setup()
         && let Some(setup) = new.setup()
@@ -3350,6 +3353,9 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
     }
     let added = zd_core::table_model::settle_written(&mut merged);
     let kept = merged.rows() - new.rows();
+    if gave_way > 0 {
+        out.notes.push(Note::info(format!("{}: the {gave_way} rows read from its solids, a row a solid, are now its reserves dataflow's rows", object.name)));
+    }
     if !added.is_empty() {
         let words: Vec<String> = added.iter().map(|(level, w)| format!("{level} {w}")).collect();
         out.notes.push(Note::info(format!("{}: new position{} added at the end of {} level{}: {}", object.name, plural(added.len()), if added.len() == 1 { "its" } else { "their" }, plural(added.len()), words.join(", "))));
@@ -3362,6 +3368,34 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
         out.notes.push(Note::warning(Code::ReservesEnteredLost, format!("{} entered value{} on leaves this run no longer makes, not kept: {}", lost.len(), plural(lost.len()), lost.join("; "))));
     }
     Ok(())
+}
+
+/// A table without the rows its solids input gave (its `input` column says `solids`), and how many there were; a column
+/// from its inputs left with no value goes with them, so the run's own column of that name is taken as the run writes it.
+fn without_solid_rows(t: &Table) -> (std::borrow::Cow<'_, Table>, usize) {
+    let solid = |r: usize| matches!(t.column(zd_core::INPUT_COLUMN).map(|c| &c.values), Some(zd_core::ColumnValues::Text(v)) if v[r].as_deref() == Some("solids"));
+    let keep: Vec<usize> = (0..t.rows()).filter(|&r| !solid(r)).collect();
+    let gone = t.rows() - keep.len();
+    if gone == 0 {
+        return (std::borrow::Cow::Borrowed(t), 0);
+    }
+    let mut out = t.clone();
+    out.columns = t
+        .columns
+        .iter()
+        .filter_map(|c| {
+            let values = match &c.values {
+                zd_core::ColumnValues::Number(v) => zd_core::ColumnValues::Number(keep.iter().map(|&r| v[r]).collect()),
+                zd_core::ColumnValues::Text(v) => zd_core::ColumnValues::Text(keep.iter().map(|&r| v[r].clone()).collect()),
+            };
+            let empty = match &values {
+                zd_core::ColumnValues::Number(v) => v.iter().all(Option::is_none),
+                zd_core::ColumnValues::Text(v) => v.iter().all(Option::is_none),
+            };
+            (!(empty && c.kind == zd_core::ColumnKind::Source)).then(|| TableColumn { values, ..c.clone() })
+        })
+        .collect();
+    (std::borrow::Cow::Owned(out), gone)
 }
 
 /// `old` with its rows of `case` whose levels above the seam start with `only` taken out and `new`'s rows added after the

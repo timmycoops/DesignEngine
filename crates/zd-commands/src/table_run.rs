@@ -25,8 +25,9 @@ pub struct PlannedRun {
 /// `["Pit", "3", "B1"]`), only its reserves dataflow, on those blocks, as Run again did. A table saved before setups runs
 /// from the run that made it. With no reserves dataflow and solids taken in, its rows are read again from its own solids
 /// once Interrogate has written to them: before the first step that isn't Interrogate, or after the last. Each row
-/// dataflow runs in the reserves run, after final (Reserves case plan, decision 2). Refused before anything runs where a
-/// step can't: its steps out of order, or Interrogate with no solids.
+/// dataflow runs in the reserves run, after final (Reserves case plan, decision 2). Interrogate reads its coal solids
+/// only, as Make a table did. Refused before anything runs where a step can't: its steps out of order, or Interrogate
+/// with no solids, or no coal among them.
 pub fn table_run_steps(project: &zd_core::Project, log: &[LogEntry], table: ObjectId, only: &[String]) -> Result<Vec<PlannedRun>, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else {
@@ -68,9 +69,13 @@ pub fn table_run_steps(project: &zd_core::Project, log: &[LogEntry], table: Obje
         }
         match step {
             RunStep::Interrogate(s) => {
-                let solids = table_solids(project, table);
-                if solids.is_empty() {
+                let all = table_solids(project, table);
+                if all.is_empty() {
                     return Err(CommandError::Invalid(format!("{name} step {} (Interrogate): there are no solids to interrogate: take solids in first", i + 1)));
+                }
+                let solids = coal_of(project, &all);
+                if solids.is_empty() {
+                    return Err(CommandError::Invalid(format!("{name} step {} (Interrogate): none of its {} solids is coal: Interrogate reads seam grids into coal blocks only", i + 1, all.len())));
                 }
                 planned.push(PlannedRun { command: "solid.interrogate".into(), params: crate::builtin::interrogate_params(s, &solids), step: Some(i), what: step.kind_words().into() });
             }
@@ -92,6 +97,19 @@ fn table_solids(project: &zd_core::Project, table: ObjectId) -> Vec<ObjectId> {
     let Some(input) = t.solids_in() else { return Vec::new() };
     let ranges = zd_core::Ranges::of(t, &object.attributes);
     input.blocks.resolve_in(project.objects(), &ranges)
+}
+
+/// The coal among these solids, as Make a table picked them (decision 0116): those whose `material` is coal, where any
+/// carries a material; every one where none does. A waste block is never written a seam's qualities.
+fn coal_of(project: &zd_core::Project, solids: &[ObjectId]) -> Vec<ObjectId> {
+    let material = |id: &ObjectId| match project.object(*id).and_then(|o| o.attributes.get("material")) {
+        Some(zd_core::AttrValue::Text(t)) => t.trim().to_lowercase(),
+        _ => String::new(),
+    };
+    if solids.iter().all(|id| material(id).is_empty()) {
+        return solids.to_vec();
+    }
+    solids.iter().filter(|id| material(id) == "coal").copied().collect()
 }
 
 impl Session {

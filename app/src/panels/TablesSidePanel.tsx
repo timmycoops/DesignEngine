@@ -12,7 +12,6 @@ import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
 import { RangesView } from './RangesView';
-import { MakeTable } from './MakeTable';
 import { BuildView } from './BuildView';
 
 /** A new script being written, as Parameters names it. */
@@ -79,7 +78,7 @@ export function TablesSidePanel() {
       <div ref={box} className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="tables-side" data-section={shows} data-item={id ?? ''}>
         {shows === 'home' && <TablesHome windowButton={windowButton} />}
         {shows === 'case' && table && <TableBar table={table} view={view} lead={back} tail={windowButton} />}
-        {(shows === 'make' || shows === 'schedule') && <BackLine title={shows === 'make' ? 'Make a table from solids' : 'Schedule'} windowButton={windowButton} />}
+        {shows === 'schedule' && <BackLine title="Schedule" windowButton={windowButton} />}
         {shows === 'dataflows' && <BackLine title="Library" windowButton={windowButton} />}
         <div className="flex min-h-0 flex-1">
           {shows === 'dataflows' && (
@@ -95,7 +94,6 @@ export function TablesSidePanel() {
             </nav>
           )}
           <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
-            {shows === 'make' && <MakeTable />}
             {shows === 'case' && table && view === 'build' && <BuildView key={table.id} table={table} />}
             {shows === 'case' && table && view === 'grid' && <ReservesTable key={table.id} tableId={table.id} picker={null} onDeleted={openHome} />}
             {shows === 'case' && table && view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={showParam} />}
@@ -113,7 +111,7 @@ export function TablesSidePanel() {
               </div>
             )}
             {shows === 'case' && table && view === 'recipe' && !cases.heads.some((h) => h.table === table.id) && <Empty words="This table has no reserves dataflow, so no recipe to follow a step at a time." />}
-            {shows === 'case' && table && view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: Add from library, or Make a table from solids." />}
+            {shows === 'case' && table && view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: Add from library, or Use a template…." />}
           </main>
         </div>
       </div>
@@ -161,8 +159,8 @@ function useTablesList(): { tables: TableListed[] | null; error: string | null }
 
 /**
  * The front screen (decision 0117, decision 3): the project's tables, a row each, and + New table at the top, which
- * makes an empty table and opens it with its name ready to type over (decision 1). Make a table from solids stays beside
- * it until it becomes the Reserves template (workstream 2c); the library is a page of its own (question 1).
+ * makes an empty table and opens it with its name ready to type over (decision 1); Use a template… on its bar makes it a
+ * reserves table (workstream 2c). The library is a page of its own (question 1).
  */
 function TablesHome({ windowButton }: { windowButton: React.ReactNode }) {
   const { runRecord } = useWorkspace();
@@ -191,9 +189,6 @@ function TablesHome({ windowButton }: { windowButton: React.ReactNode }) {
         <PanelButton row variant="default" disabled={busy} onClick={() => void newTable()} title="An empty table, opened: add its fields, inputs and steps on it, in any order" data-slot="new-table">
           <Plus className="size-3" /> New table
         </PanelButton>
-        <PanelButton row onClick={() => openItem('make')} title="Turn block solids into a reserves table, four questions in turn (decision 0116)" data-slot="make-table-open">
-          Make a table from solids…
-        </PanelButton>
         <span className="ml-auto flex items-center gap-1">
           <PanelButton row onClick={() => openItem('dataflows')} title="Standard parameter tables, dataflows and recipes to add to a table; the project's own not yet a table's; and the scripts formulas load" data-slot="library-open">
             <BookOpen className="size-3" /> Library
@@ -206,7 +201,7 @@ function TablesHome({ windowButton }: { windowButton: React.ReactNode }) {
       {tables && tables.length === 0 && (
         <div className="space-y-1 p-3 text-muted-foreground" data-slot="tables-none">
           <p className="font-semibold text-foreground">No tables yet.</p>
-          <p>+ New table makes an empty one: its fields, inputs and steps are added on it, in any order. Make a table from solids asks four questions and makes a reserves table.</p>
+          <p>+ New table makes an empty one: its fields, inputs and steps are added on it, in any order. Use a template… on it makes it a reserves table from block solids.</p>
         </div>
       )}
       {tables && tables.length > 0 && (

@@ -3,7 +3,7 @@
  * as a tab in the tool dock on the right, beside Properties, and a table as a tab in the results dock under the view.
  * Kept free of React, so the tool list and the tests can read it.
  */
-export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 'surfaces' | 'move' | 'builder' | 'cut' | 'reserves' | 'workflow' | 'runlog' | 'restable' | 'tables' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make' | 'face' | 'licence' | 'viewcontrols';
+export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 'surfaces' | 'move' | 'builder' | 'cut' | 'reserves' | 'workflow' | 'runlog' | 'restable' | 'tables' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'face' | 'licence' | 'viewcontrols';
 
 /**
  * Where a panel opens (decisions 0076, 0108): the tree on the left; the one tool slot on the right, a tool at a time;
@@ -51,7 +51,6 @@ export const PANELS: readonly { id: PanelId; title: string; dock: Dock; size: nu
   { id: 'results', title: 'Results', dock: 'item', size: 0, side: 'tables' },
   { id: 'schedule', title: 'Schedule', dock: 'item', size: 0, side: 'tables' },
   // Block solids made a reserves table by four questions (decision 0116): opened from the list's + or the Solids row.
-  { id: 'make', title: 'Make a reserves table', dock: 'item', size: 0, side: 'tables' },
   // A design editor, not a result: a document over the view (decision 0108).
   { id: 'face', title: 'Face design', dock: 'document', size: 0 },
 ];

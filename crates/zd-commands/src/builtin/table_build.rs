@@ -479,6 +479,8 @@ pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<B
         .map(|(i, input)| {
             let label = input.label();
             let rows = match (&labels, reserves) {
+                // A reserves table's rows are its run's, made from its solids: a row a block, seam and bench.
+                (_, true) if matches!(input, TableIn::Solids(_)) => t.rows(),
                 (_, true) => 0,
                 (Some(l), false) => l.iter().filter(|w| w.as_deref() == Some(label.as_str())).count(),
                 (None, false) if i == 0 => t.rows(),

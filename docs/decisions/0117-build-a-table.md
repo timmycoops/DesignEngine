@@ -194,6 +194,31 @@ stays on hold.
     blocks taken in, 1,815 rows, + Interrogate, Run as one undo), case 74/74, fields 17/17, ranges 12/12, take in again
     11/11, shell 73/73. The dataflow check's five failures are the same on main.
 
+- **Workstream 2c, templates** (`tables/templates`).
+  - **Use a template…** on a table's bar (`panels/ReservesTemplate.tsx`, words in `panels/templateAsk.ts`) offers
+    Reserves: Make a table's questions asked of the table open. Which blocks (only where it has no solids yet: a design
+    layer, only some by a filter, copied or moved), which geology (the seam model, and Read each coal block's qualities
+    on Run, an Interrogate step), how they're worked out (Like a table, From the library or A fresh starter, as 0116).
+    What it will add is said before it does; Add Reserves adds the solids input, the Interrogate step first and the
+    reserves dataflow after it, made the table's own, then runs it if Run it is ticked, the lines ticked off as it goes,
+    all of it one undo. A table with a reserves dataflow already is told why not.
+  - Make a table's own page, its panel and its tool are gone (`make` retired: a saved layout's tab is closed). The front
+    screen has + New table and Library only. Design's Solids row is **New table from these blocks**: a new table with
+    the blocks the tool works on as its first input, copied, opened on Build with its name ready to type over, one undo.
+  - **Interrogate reads coal only**: a table's Interrogate step runs on its coal solids where any says its `material`,
+    every one where none does, as Make a table picked them; a table whose solids are all waste is refused before
+    anything runs. A waste block is never written a seam's qualities.
+  - **Rows from its solids give way to the reserves run**: a table that read its solids a row a solid before the
+    reserves dataflow was a step has those rows replaced by the run's, said in a note; an input-only column left
+    empty goes with them, so the run's column of that name is written as the run writes it (`without_solid_rows`).
+  - Tests: the engine's `the_reserves_template_on_a_new_table_gives_make_a_table_s_numbers` (a new table, the blocks as
+    its input, the reserves dataflow as a step: every figure as Make a table's, 70,000 m³ coal and 110,000 m³ waste in
+    situ exact to 1e-9 relative; only the audit's dataflow name differs, its own copy) and
+    `interrogate_reads_the_table_s_coal_solids_and_leaves_its_waste` (RD 1.5 on the coal block, none on the waste, waste
+    alone refused); the app's `reservesTemplate.test.mjs` (what it will add, why not, the lines, a table with its solids
+    or its Interrogate already) and the tools and Tables side tests (no Make a table panel or tool, the Solids row's New
+    table).
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -201,3 +226,5 @@ stays on hold.
 - Solids added to a table already made are its first solids only; more come by Take in again.
 - Opening a project converts a table's setup without logging a run; it is kept when the project is saved.
 - Not checked on PIT B: no project with a PIT B reserves table is in the golden data.
+- One template so far, Reserves. Its blocks question offers design layers only; blocks picked on Design come in by New
+  table from these blocks first.

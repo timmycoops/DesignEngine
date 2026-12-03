@@ -12,8 +12,8 @@ import { againstBase, EMPTY_ROW_DATAFLOW, freeName, HEADLINES, headlineWords } f
  * The cases (Reserves case plan, decision 13, workstream 7; laid out by the Case tab layout plan, decisions 1 and 2):
  * every reserves table a case, a pill each on the header, Base marked, the open one lit, its four figures in its tip; the
  * open case's figures against Base at the header's right; and one + for Add a dataflow and every case's figures, each a
- * short form under the header, each what it makes its own undo. A new table is Make a table, from the list (decision
- * 0116); Copy table is on the table's bar (0112).
+ * short form under the header, each what it makes its own undo. A new table is + New table, made a reserves table by
+ * Use a template… (0117); Copy table is on the table's bar (0112).
  * Add a dataflow puts an empty row dataflow, or a copy of one, after the case's.
  */
 
@@ -135,7 +135,7 @@ function MoreMenu({ form, busy, open, onPick }: { form: Form; busy: boolean; ope
   );
   return (
     <span className="relative" ref={box} onKeyDown={(e) => e.key === 'Escape' && shown && (e.stopPropagation(), setShown(false))}>
-      <Button size="sm" variant="outline" className="h-6 w-6 p-0" onClick={() => setShown((s) => !s)} title="Add a dataflow, every table's figures (a new table: Make a table from solids, in the list)" aria-label="Add a dataflow, every table's figures" data-slot="case-more">
+      <Button size="sm" variant="outline" className="h-6 w-6 p-0" onClick={() => setShown((s) => !s)} title="Add a dataflow, every table's figures (a new table: + New table, in the list)" aria-label="Add a dataflow, every table's figures" data-slot="case-more">
         <Plus className="size-3.5" />
       </Button>
       {shown && (

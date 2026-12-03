@@ -1,5 +1,5 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { BookDown, BookUp, Copy, GitCompare, RefreshCw } from 'lucide-react';
+import { BookDown, BookUp, Copy, GitCompare, LayoutTemplate, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
 import { CellInput, Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
@@ -9,14 +9,16 @@ import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFil
 import { openItem, setTableView, type TableView, takeNaming } from '@/workspace/tablesSide';
 import { freeName } from './newCase';
 import { useTableRanges } from './RangesView';
+import { UseTemplate } from './ReservesTemplate';
 import { TakeInAgain } from './TakeInAgain';
 
 /**
  * A table opened on the Tables side (decision 0112): its name, how it's shown (its grid, its recipe a step at a time, or
  * its own parameters), and what's done to it whole: Take in again (decision 0114), Copy table, Compare with another, Save to library and Add from
- * library (Recipe and library plan, decisions 5, 7 and 8). Each form opens under the bar, one at a time.
+ * library (Recipe and library plan, decisions 5, 7 and 8), and Use a template… (decision 0117, decision 1). Each form opens
+ * under the bar, one at a time.
  */
-type Form = 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
+type Form = 'template' | 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
 
 // Build first (decision 0117, decision 2); the Recipe is no tab: its steps open from the reserves step on Build.
 const VIEWS: readonly TableView[] = ['build', 'grid', 'parameters', 'ranges'];
@@ -78,6 +80,7 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
           </span>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-1">
+          {button('template', <LayoutTemplate className="size-3" />, 'Use a template…', 'Reserves: its blocks, seam model and recipe asked, and its solids, Interrogate and reserves dataflow added as steps, one undo')}
           {button('again', <RefreshCw className="size-3" />, 'Take in again…', "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in")}
           {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}
           {button('compare', <GitCompare className="size-3" />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals")}
@@ -87,6 +90,7 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
         </span>
       </div>
       <SaidLine said={said} oneLine className="px-2 pb-1" slot="table-said" />
+      {form === 'template' && <UseTemplate table={table} onDone={done} />}
       {form === 'again' && <TakeInAgain table={table} onDone={done} />}
       {form === 'copy' && <CopyTable table={table} onDone={done} />}
       {form === 'compare' && <CompareTables table={table} />}

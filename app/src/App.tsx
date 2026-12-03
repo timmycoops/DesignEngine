@@ -49,6 +49,7 @@ import { concealed,
   snapRay,
   snapRays,
   undo,
+  joinRuns,
   undoMark,
   type Vec3,
   withLayerOpacity,
@@ -80,7 +81,7 @@ import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
 import { Ribbon, type StageId } from './workspace/Ribbon';
 import { rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
-import { makeTableFrom, openItem, setTableView } from './workspace/tablesSide';
+import { nameOnOpen, openItem, setTableView } from './workspace/tablesSide';
 import { OpeningChanged } from './panels/OpeningChanged';
 import { askFields } from './panels/fieldsAsk';
 import type { Side } from './tools';
@@ -1480,16 +1481,27 @@ export default function App() {
       if (flagged.length > 0) setNotSolids(flagged);
       else setStatus({ text: 'Nothing to repair: no closed mesh is kept as a surface for not being a solid.' });
     },
-    'solids.make_table': () => {
-      // The blocks the tool works on (decision 0116, decision 2): Make a table on Tables, its first question answered.
+    'solids.make_table': async () => {
+      // New table from these blocks (decision 0117, decision 1): an empty table with the blocks the tool works on as its
+      // first input, opened on Build with its name ready to type over; one undo.
       const { chosen } = solidsWorkedOn(summary?.objects ?? [], summary?.layers ?? [], selection, worksOn, concealed);
       if (chosen.length === 0) {
         setStatus({ text: 'No blocks to make a table from: pick them in the view, or choose Its layer or On show at the foot of the view.' });
         return;
       }
-      const words = worksOn === 'picked' ? 'picked on Design' : worksOn === 'layer' ? 'on the picked block’s layer' : 'on show on Design';
-      makeTableFrom({ solids: chosen.map((o) => o.id), words });
-      if (dockRef.current) showPanel(dockRef.current, 'make');
+      const mark = await undoMark();
+      const made = await runRecord('table.new', {});
+      const id = made.record?.outputs.find((o) => o.change === 'created')?.id;
+      if (!made.record || !id) return;
+      const taken = await runRecord('table.add_input', { table: id, input: { kind: 'solids', solids: chosen.map((o) => o.id), how: 'copy' } });
+      if (!taken.record) {
+        await undoTo(mark);
+        return;
+      }
+      await joinRuns(mark, made.record.run);
+      nameOnOpen(id);
+      openItem('case', id);
+      if (dockRef.current) showPanel(dockRef.current, 'case');
     },
     'panels.hide': () => dockRef.current && toggleAllPanels(dockRef.current),
     'panels.reset': () => dockRef.current && resetLayout(dockRef.current),
