@@ -100,7 +100,7 @@ pub use reserves_run::{
 pub use read_by::{ColumnRead, ReadBy, Reader, read_by};
 pub use setup_view::{BlocksView, FieldView, InputView, Named, SetupStep, SetupView, TableRead, setup_view};
 pub use table_analyse::{AgainstParams, RemoveChart, RemoveChartParams, RemoveCheck, RemoveCheckParams, RemoveView, RemoveViewParams, SaveChart, SaveChartParams, SaveCheck, SaveCheckParams, SaveView, SaveViewParams};
-pub use table_build::{AddField, AddFieldParams, AddStep, AddStepParams, MoveStep, MoveStepParams, NewTable, NewTableParams, BuildView, TableInputView, TableStepView, RemoveStep, RemoveStepParams, SetStep, SetStepParams, TableListed, check_steps, table_build_view, tables_list, interrogate_params, new_table_name, script_params};
+pub use table_build::{AddField, AddFieldParams, AddStep, AddStepParams, MoveStep, MoveStepParams, NewTable, NewTableParams, BuildView, TableInputView, TableStepView, RemoveStep, RemoveStepParams, SetStep, SetStepParams, TableListed, check_steps, last_run, table_build_view, tables_list, interrogate_params, new_table_name, script_params};
 pub use table_inputs::{AddInput, AddInputParams, AddRows, AddRowsParams, InputAtParams, NAME_COLUMN, NewInput, ReadSolids, ReadSolidsParams, RefreshInput, RemoveInput, merge_input_rows, solid_rows};
 pub use table_setup::{SaveTableSetup, SaveTableSetupParams};
 pub use table_take_in::{TakeHow, TakeIn, TakeInParams};

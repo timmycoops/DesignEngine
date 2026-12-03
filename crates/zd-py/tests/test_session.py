@@ -389,12 +389,30 @@ def a_table_says_whether_a_schedule_can_map_it():
     assert r["lines"][2]["fields"] == ["coal_t", "waste_bcm"], r["lines"][2]
 
 
+def a_table_writes_its_own_report(tmp):
+    """Build a table plan, workstream 3c-a: a table's report, one page that fetches nothing, its chart drawn with the
+    numbers it was worked out from: tonnes by seam, 520 t of U and 80 t of L."""
+    s = zd.Session()
+    csv = "strip,seam,tonnes (t),ash (%)\n1,U,100,10\n2,U,120,12\n2,L,80,16\n3,U,300,20\n"
+    table = s.run("table.import", name="Strips", csv=csv)["outputs"][0]["id"]
+    s.run("table.fields", table=table, fields=[{"name": "tonnes", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "tonnes"}}])
+    s.run("table.save_chart", table=table, name="Tonnes by seam", kind="bars", fields=["tonnes"], along="seam")
+    r = s.table_report(table)
+    assert [c["name"] for c in r["charts"]] == ["Tonnes by seam"], r["charts"]
+    assert [m["value"] for m in r["charts"][0]["view"]["series"][0]["marks"]] == [520, 80], r["charts"][0]
+    path = s.write_table_report(table, folder=os.path.join(tmp, "reports"))
+    assert os.path.basename(path).startswith("Strips table report "), path
+    with open(path, encoding="utf-8") as f:
+        html = f.read()
+    assert html.count("<svg ") == 1 and "https://" not in html and "Tonnes by seam" in html
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
         the_gate_open_list_run_read(tmp, original)
         a_table_keeps_its_levels_and_fields(tmp)
         a_table_owns_its_recipe_and_the_library_keeps_it(tmp)
+        a_table_writes_its_own_report(tmp)
     a_workflow_is_captured_and_run_again()
     several_strings_are_one_run()
     pieces_are_joined_into_one()

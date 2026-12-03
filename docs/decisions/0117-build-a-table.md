@@ -494,6 +494,47 @@ the scheduler's mapping. Nothing new is kept on a table.
   so with Fields…, which opens on that field among the 16 needing a basis; undone, ready again; saved and opened again,
   saying the same.
 
+### Workstream 3c-a, a table's own report (Tim, 4 December: "Go for three c", the three questions as recommended)
+
+- **One HTML page a table** (`Session::write_table_report`, `table_report.rs`; the page `table_report_html.rs`), in the
+  project's reports folder beside the `.zdp` as the workflow report's (0068), named `<table> table report <date>
+  <time>.html`, never over an earlier one. It uses the workflow report's look and script and fetches nothing, so it opens
+  offline, emails as it is and prints. At its head the table: project, rows, levels, when a run last wrote it (as the
+  Tables list says, `builtin::last_run`), when the page was made; then Ready for a schedule as Build shows it (the
+  headline, the four lines, the Scheduled fields folded), the checks with what each found, each saved chart, the saved
+  views by name only (question 3), and the inputs and steps.
+- **Each chart drawn by the engine as SVG** (question 1) from `table_chart`'s marks, so the report and Analyse are
+  worked out once: bars stacked where each series adds up and there's more than one, else side by side; bins; a line a
+  field, broken where a place has no value; a scatter's points coloured by their word. Analyse's colours in its order
+  (light, and dark where the reader's browser is), its axis names, from zero as on screen; round steps on the value
+  axis; the places' words thinned so they don't run together. Each mark's value and rows are its tooltip. Under it its
+  numbers: a row a place, a column a series, a total column for a stack, a total row for series that add up (never
+  for a quality: its total isn't the sum of its bars), and the rows under each, sorting and saving as CSV; a scatter
+  says how many points of how many rows. A chart that can't be worked out says why in its place; one with no rows says
+  so in the plot.
+- Python: `table_report(table)` gives the figures, `write_table_report(table, folder=None)` writes the page. No
+  command: writing a report changes nothing in the project (the workflow report's way).
+- Tests: `table_report.rs` (5) on the 3a table (strips 1 to 3): each chart's marks are `table_chart`'s; the stacked
+  bars to one scale within 0.15 of a unit, strip 2's L sitting on its U and its stack two thirds of strip 3's; the
+  numbers table's strip 2 row (120, 80, 200 t, 2 rows) and total (520, 80, 600 t, 4 rows); ash by strip 13.6 % (by
+  tonnes, not the rows' 14 %) with no total row; the line's three points; the bins' 220, 80 and 300 t adding to 600 t;
+  the scatter's four points and its legend; nothing fetched (no `http`, `src=`, `url(`, `@import`, `<link`); a table
+  with no charts, checks or views saying so; a chart with no rows; the page beside the project, refused before it's
+  saved, a second in the same minute a file of its own. Unit tests: the axis steps and values as Analyse writes them.
+  Python: a chart's figures and the page written.
+- Desk (each table's coal by strip stacked by seam, a histogram, a line and a scatter saved, then the page written;
+  stacked bars against the Grid's groups):
+
+  | Project | Rows | Worked out (best of 3) | Written | Page | Bars against the Grid |
+  |---|---|---|---|---|---|
+  | Demo, Reserves Base | 1,436 | 2 ms | 3 ms | 71 KB | 6 strips × 3 seams, worst 4.8e-16; whole 9,166,575 t |
+  | Demo, Reserves 50m | 2,847 | 3 ms | 3 ms | 113 KB | the same strips, worst 5.1e-16 |
+  | PIT B draped blocks (a table read from its solids) | 622 | 1 ms | 2 ms | 51 KB | worst 5.8e-16 |
+  | Large mine 1m (read from its solids) | 140,220 | 140 ms | 82 ms | 2.6 MB | 20 seams, worst 8.8e-15 |
+
+  Every page fetched nothing, and every stacked chart's whole in its numbers table matched its bars. The large mine's
+  scatter draws 50,000 points of 140,220 (the chart's even sample), most of its 2.6 MB.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -531,3 +572,7 @@ the scheduler's mapping. Nothing new is kept on a table.
   by row). The table's levels can't be set while two rows share a name (`table.levels` refuses), so such a table is
   put right on the Grid or at its input first. The 5b desk check ran on the demo only; the Tables list works each
   table's four lines out every time it is drawn, timed on the large mine in 5a (48 ms a table).
+- A table's report draws past eight series in Analyse's eight colours again, as the screen does (the large mine's 20
+  seams); it isn't a picture of the screen (Copy picture, 3c-b, will be). Its reports are listed and opened from the
+  app in 3c-b; until then Python writes them. A table named as a workflow is would have its reports listed with the
+  workflow's by name: they're told apart by ` table report ` in the name.

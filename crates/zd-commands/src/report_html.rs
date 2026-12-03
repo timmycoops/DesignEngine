@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 use crate::report::{BlockRow, CaseFigures, GroupRow, Report, civil};
 
-const STYLE: &str = r#"
+pub(crate) const STYLE: &str = r#"
 :root{--bg:#fff;--fg:#1d2228;--mut:#66707a;--line:#dde1e5;--head:#f3f5f7;--ok:#1f7a45;--okbg:#f2faf5;--warn:#b45f06;--bad:#b3261e;--badbg:#fdf2f1;--edit:#1f5fa8}
 @media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e4e7ea;--mut:#98a2ad;--line:#2c3238;--head:#1f2429;--ok:#5fc48a;--okbg:#14251b;--warn:#f0a35a;--bad:#ff8a80;--badbg:#2b1715;--edit:#7fb0ef}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
@@ -32,7 +32,7 @@ button.csv{font:inherit;font-size:12px;border:none;background:none;color:var(--e
 @media print{.tabs,.filter,button.csv{display:none}[data-case]{display:block!important}}
 "#;
 
-const SCRIPT: &str = r#"
+pub(crate) const SCRIPT: &str = r#"
 (function(){
 var cases=[].slice.call(document.querySelectorAll('[data-case]'));
 var tabs=[].slice.call(document.querySelectorAll('.tabs button'));
@@ -406,7 +406,7 @@ fn num(v: Option<f64>, dp: usize) -> String {
 }
 
 /// A number to `dp` places with thousands separated by commas.
-fn fixed(v: f64, dp: usize) -> String {
+pub(crate) fn fixed(v: f64, dp: usize) -> String {
     let text = format!("{:.*}", dp, v.abs());
     let (whole, frac) = text.split_once('.').map_or((text.as_str(), ""), |(w, f)| (w, f));
     let mut grouped = String::new();
