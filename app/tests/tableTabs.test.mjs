@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOME_TAB, tabOf, tableOfTab } from '../src/panels/tableTabs.ts';
-import { sameNodeIn } from '../src/panels/reservesTable.ts';
+import { followSaid, sameNodeIn } from '../src/panels/reservesTable.ts';
 import { caseOpen, closeTab, forgetPick, homeNow, itemNow, onPickNode, openHome, openHomeTab, openItem, paramOf, pickedNodeNow, pickNode, resetItems, setTableView, setTabs, showParam, tableViewNow, tableViewOf, tabsNow } from '../src/workspace/tablesSide.ts';
 
 test('a table opened from the list opens in a tab of its own; opened again, its tab comes to the front', () => {
@@ -117,4 +117,19 @@ test('the same node in another table: by level names, top down, as deep as its t
   assert.equal(sameNodeIn(tree, ['pit', 'strip'], picked), null, 'its top level not picked: nothing shared');
   assert.equal(sameNodeIn(tree, ['strip'], { levels: picked.levels, path: ['S9'] }), null, 'a strip this table has not');
   assert.equal(sameNodeIn(null, ['strip'], picked), null);
+});
+
+test('a table without the node picked in another says so, and where it stands instead', () => {
+  const node = (path, children = []) => ({ path, children });
+  const tree = node([], [node(['S3'], [node(['S3', 'B7'], [node(['S3', 'B7', 'GL'])]), node(['S3', 'B8'])]), node(['S4'])]);
+  const levels = ['strip', 'block', 'seam'];
+  const picked = { levels: ['Strip', 'Block', 'Seam'], path: ['S3', 'B7', 'GL'] };
+  const said = (p, l = levels) => followSaid(l, p, sameNodeIn(tree, l, p));
+  assert.equal(said(picked), null, 'the node held: nothing said');
+  assert.equal(said(picked, ['strip', 'block']), null, 'fewer levels here, every one held: nothing said');
+  assert.equal(said({ levels: picked.levels, path: ['S3'] }), null, 'a strip picked and held');
+  assert.equal(said({ levels: picked.levels, path: ['S3', 'B9', 'GL'] }), 'Follow the pick: no block B9 under S3 in this table, so it shows S3');
+  assert.equal(said({ levels: picked.levels, path: ['S3', 'B7', 'TR'] }), 'Follow the pick: no seam TR under S3 › B7 in this table, so it shows S3 › B7');
+  assert.equal(said({ levels: picked.levels, path: ['S9', 'B1'] }), 'Follow the pick: no strip S9 in this table, so it stays where it was');
+  assert.equal(said(picked, ['pit', 'strip']), 'Follow the pick: this table shares no level with the one picked in, so it stays where it was');
 });

@@ -3,11 +3,11 @@ import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useSync
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid } from '@/bridge';
 import { type When, whenText } from '@/filters';
-import { CellInput, Check, Choice, Field, FilterInput, GroupBy, IconButton, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select, TextInput } from '@/design-system/kit';
+import { CellInput, Check, Choice, Field, FilterInput, GroupBy, IconButton, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select, TextInput, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, fieldRows, type Isolation, isolation, nodeForLeaf, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, fieldRows, followSaid, type Isolation, isolation, nodeForLeaf, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onPickNode, pickedNodeNow, pickNode } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
@@ -300,6 +300,8 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   useEffect(() => {
     if (!table || !breakdown || !tree || follow !== 'on' || !shared || shared.table === table.id) return;
     const found = sameNodeIn(tree, breakdown.levels, shared);
+    const lacks = followSaid(breakdown.levels, shared, found);
+    setSaid(lacks ? warning(lacks) : null);
     if (!found) return;
     if (found.length === breakdown.levels.length) {
       const at = nodeForLeaf(breakdown.levels, found);

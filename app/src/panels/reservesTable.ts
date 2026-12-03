@@ -155,13 +155,7 @@ export function nodeForLeaf(levels: string[], leaf: string[]): { node: string[];
  * this table's levels have them in order, then as deep as this table's tree holds them. None when nothing is shared.
  */
 export function sameNodeIn(tree: { path: string[]; children: { path: string[]; children: unknown[] }[] } | null, levels: string[], picked: { levels: string[]; path: string[] }): string[] | null {
-  const by = new Map(picked.levels.slice(0, picked.path.length).map((l, i) => [l.toLowerCase(), picked.path[i]]));
-  const wanted: string[] = [];
-  for (const l of levels) {
-    const v = by.get(l.toLowerCase());
-    if (v === undefined) break;
-    wanted.push(v);
-  }
+  const wanted = wantedIn(levels, picked);
   let at = tree as { path: string[]; children: unknown[] } | null;
   const found: string[] = [];
   for (const v of wanted) {
@@ -171,6 +165,34 @@ export function sameNodeIn(tree: { path: string[]; children: { path: string[]; c
     at = next;
   }
   return found.length ? found : null;
+}
+
+/** The picked node's values by this table's level names, top down, stopping at the first level the pick doesn't name. */
+function wantedIn(levels: string[], picked: { levels: string[]; path: string[] }): string[] {
+  const by = new Map(picked.levels.slice(0, picked.path.length).map((l, i) => [l.toLowerCase(), picked.path[i]]));
+  const wanted: string[] = [];
+  for (const l of levels) {
+    const v = by.get(l.toLowerCase());
+    if (v === undefined) break;
+    wanted.push(v);
+  }
+  return wanted;
+}
+
+/**
+ * What a table following the pick says when it hasn't the node picked in another (decision 0117, decision 4: "a table
+ * without it says so"): the first level it lacks, and where it stands instead. Nothing when it holds every level it
+ * shares with the pick.
+ */
+export function followSaid(levels: string[], picked: { levels: string[]; path: string[] }, found: string[] | null): string | null {
+  const wanted = wantedIn(levels, picked);
+  if (wanted.length === 0) return 'Follow the pick: this table shares no level with the one picked in, so it stays where it was';
+  const have = found?.length ?? 0;
+  if (have >= wanted.length) return null;
+  const missing = `${levels[have].toLowerCase()} ${wanted[have]}`;
+  if (have === 0) return `Follow the pick: no ${missing} in this table, so it stays where it was`;
+  const at = wanted.slice(0, have).join(' › ');
+  return `Follow the pick: no ${missing} under ${at} in this table, so it shows ${at}`;
 }
 
 export const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
