@@ -2,7 +2,7 @@
 //! saying what's missing. Worked out whenever shown, never stored; nothing here changes anything. Mapping a table to a
 //! schedule stays the scheduler's (0100 stage A): this only says the table is ready for it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 use zd_core::{Body, ColumnValues, FieldRule, ObjectId, Project, Table, table_model::is_seam_level};
@@ -50,6 +50,10 @@ pub struct ReadyCheck {
     /// The rows behind it, counted from 0: the first repeated or blank rows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<usize>,
+    /// A filter picking the first node named twice, for the grid to open on: its name where the table has a name
+    /// field, else its word at each level.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, String>,
 }
 
 /// Whether a schedule can map a table.
@@ -100,7 +104,7 @@ pub fn table_ready(t: &Table, checks_failing: usize) -> ScheduleReady {
 }
 
 fn line(line: ReadyLine, ok: bool, said: String) -> ReadyCheck {
-    ReadyCheck { line, title: line.words().0.to_string(), ok, said, fields: Vec::new(), rows: Vec::new() }
+    ReadyCheck { line, title: line.words().0.to_string(), ok, said, fields: Vec::new(), rows: Vec::new(), when: BTreeMap::new() }
 }
 
 /// The strip and block levels as the scheduler's dependencies read them (0111 decision 7): the block level is the one
@@ -161,7 +165,18 @@ fn nodes_line(t: &Table) -> ReadyCheck {
     l.rows = repeated.iter().flat_map(|&(j, i)| [j, i]).chain(blank.iter().copied()).take(2 * LISTED).collect();
     l.rows.sort_unstable();
     l.rows.dedup();
+    if let Some(&(_, i)) = repeated.first() {
+        l.when = node_filter(t, &names[i], i);
+    }
     l
+}
+
+/// A filter picking one node: its name where the table has a name field, else its word at each level.
+fn node_filter(t: &Table, name: &str, row: usize) -> BTreeMap<String, String> {
+    if t.column("name").is_some() {
+        return BTreeMap::from([("name".to_string(), name.to_string())]);
+    }
+    t.level_names().into_iter().zip(t.level_words()).filter_map(|(l, w)| (!w[row].is_empty()).then(|| (l, w[row].clone()))).collect()
 }
 
 fn more(n: usize) -> String {
@@ -219,18 +234,17 @@ fn coal_and_waste_line(t: &Table) -> ReadyCheck {
     coal.sort_by_key(|c| rank(&c.name, "tonnes"));
     let mut waste: Vec<&zd_core::TableColumn> = t.columns.iter().filter(adds).filter(|c| is_volume_unit(&c.unit) && is_of(&c.name, "waste")).collect();
     waste.sort_by_key(|c| rank(&c.name, "volume"));
-    let with_basis = coal.iter().find(|c| c.basis.is_some());
     let mut missing = Vec::new();
     let mut found = Vec::new();
     let mut fields = Vec::new();
-    match (coal.first(), with_basis) {
-        (None, _) => missing.push("no coal tonnes: a field in t that adds up, coal in its name (Insitu\\Coal\\tonnes)".to_string()),
-        (Some(c), None) => {
-            missing.push(format!("{} has no basis: set it on Build's Fields… (in situ, air dried or as received)", c.name));
-            fields.push(c.name.clone());
-        }
-        (_, Some(c)) => {
-            found.push(format!("coal {} ({})", c.name, c.basis.map_or("", |b| b.words())));
+    // The coal a schedule maps is the first found (in situ first): it carries its own basis, never another stage's.
+    match coal.first() {
+        None => missing.push("no coal tonnes: a field in t that adds up, coal in its name (Insitu\\Coal\\tonnes)".to_string()),
+        Some(c) => {
+            match c.basis {
+                None => missing.push(format!("{} has no basis: set it on Build's Fields… (in situ, air dried or as received)", c.name)),
+                Some(b) => found.push(format!("coal {} ({})", c.name, b.words())),
+            }
             fields.push(c.name.clone());
         }
     }

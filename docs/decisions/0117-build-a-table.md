@@ -462,6 +462,35 @@ the scheduler's mapping. Nothing new is kept on a table.
   no levels should, in 0.1 ms. The large mine (synthetic): its 140,220 blocks read from solids, the same 2 missing, in
   48 ms.
 
+### Workstream 5b, ready for a schedule on screen (Tim, 3 December: "Merge, then 5b")
+
+- **The Tables list's Schedule column** (`ScheduleCell`, words in `panels/scheduleReady.ts`): a green tick and `ready`
+  or `ready for coal and waste only`, or an orange `!` naming what's missing (`! 3 missing: levels, names, coal and
+  waste`); a failing check is added after (`; 1 check fails`) and doesn't turn it orange; a dash for a table with no
+  rows yet. Its tip says the four lines.
+- **Build's last part, Ready for a schedule**, under Checks: a headline (`Ready: a schedule can map it, with its 38
+  Scheduled fields.`, `Ready for coal and waste only: it has no Scheduled fields.`, or what's missing, in orange), the
+  four lines each with a tick or an orange `!`, its title and what it found, and the table's Scheduled fields under
+  them. Beside a line not met, the button that fixes it: **Levels…** (the levels dialog), **Fields…** on the field it
+  names (coal tonnes with no basis open it showing only the fields needing one), or **Show them**, which opens the Grid
+  filtered to the first node named twice. Worked out whenever the project changes, as checks are.
+- **The engine** adds to the names line a filter picking the first node named twice (`when`): its name where the table
+  has a name field, else its word at each level. And the coal a schedule maps is the first coal field found (in situ
+  first), which must carry its own basis: before, in situ tonnes with no basis were stood in for by ROM's, which have
+  one, and the table read ready (found by the desk check below).
+- Tests: `table_ready.rs` adds the Grid's filter for a node named twice (its words at each level; by name where there's
+  a name field; none for rows with no name) and in situ coal with no basis said even where ROM's has one. The app's
+  `scheduleReady.test.mjs` (3): the list's words (tick, orange, dash, a failing check said), Build's headline (ready
+  with 1 or 2 Scheduled fields, coal and waste only, missing, checks failing), and each line's button (none when met;
+  Show them only with a filter; Fields… on the coal field showing only those needing a basis). App tests: 269 pass.
+- Desk (release build, `--bench --ready` on a copy of the demo, pictures in the light look), 13 of 13 yes: the Tables
+  list ticks Base and 50m `ready`; Base's Build ends with the four lines met, no buttons, and its 38 Scheduled fields
+  named; a table typed in by hand, two of its three rows named A and no levels, goes orange on the list (`3 missing:
+  levels, names, coal and waste`), with Levels…, Show them and Fields… on Build; Levels… opens the levels dialog; Show
+  them opens the Grid filtered `name: A`; both undone. Base's in situ coal tonnes' basis taken off: the coal line says
+  so with Fields…, which opens on that field among the 16 needing a basis; undone, ready again; saved and opened again,
+  saying the same.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -495,3 +524,7 @@ the scheduler's mapping. Nothing new is kept on a table.
   none, isn't asked about. Coal and waste are found by name and unit only; a table that names them otherwise says
   they're missing until renamed. PIT B and the large mine were asked only as tables read from solids (no levels, no
   Interrogate); no golden project holds a PIT B reserves table.
+- Show them opens the Grid on the first node named twice only; rows with no name have no button (the line lists them
+  by row). The table's levels can't be set while two rows share a name (`table.levels` refuses), so such a table is
+  put right on the Grid or at its input first. The 5b desk check ran on the demo only; the Tables list works each
+  table's four lines out every time it is drawn, timed on the large mine in 5a (48 ms a table).

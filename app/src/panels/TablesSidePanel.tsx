@@ -17,6 +17,7 @@ import { AnalyseView } from './AnalyseView';
 import { RangesView } from './RangesView';
 import { BuildView } from './BuildView';
 import { listedChecksWords } from './checks';
+import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
 
 /** A new script being written, as Parameters names it. */
@@ -378,7 +379,7 @@ function TablesHome() {
                 <th className="px-2 py-1 font-semibold" title="Its checks, worked out now: a cross where one fails">
                   Checks
                 </th>
-                <th className="px-2 py-1 font-semibold" title="Whether a schedule can map it: comes with the Build a table plan's workstream 5">
+                <th className="px-2 py-1 font-semibold" title="Whether a schedule can map it: levels it can follow, every node named once, coal tonnes and waste BCM, qualities carried by tonnes. Build's last part says each line">
                   Schedule
                 </th>
               </tr>
@@ -392,7 +393,7 @@ function TablesHome() {
                   <td className="px-2 py-1 text-muted-foreground">{madeFromWords(t)}</td>
                   <td className="px-2 py-1 text-muted-foreground">{lastRunWords(t.last_run_unix_ms)}</td>
                   <ChecksCell table={t} />
-                  <td className="px-2 py-1 text-muted-foreground">–</td>
+                  <ScheduleCell table={t} />
                 </tr>
               ))}
             </tbody>
@@ -411,6 +412,19 @@ function ChecksCell({ table }: { table: TableListed }) {
       <span className="flex items-center gap-1.5">
         {c.mark && <span className={cn('font-semibold', c.tone !== 'none' && SAID_CLASS[c.tone])}>{c.mark}</span>}
         <span className={cn('truncate', c.tone === 'refused' ? SAID_CLASS.refused : 'text-muted-foreground')}>{c.words}</span>
+      </span>
+    </td>
+  );
+}
+
+/** Whether a schedule can map a table, on the list (0117, workstream 5b): a tick and its words, or orange naming what's missing. */
+function ScheduleCell({ table }: { table: TableListed }) {
+  const c = listedScheduleWords(table);
+  return (
+    <td className="max-w-72 px-2 py-1" title={c.words} data-slot="tables-row-schedule" data-tone={c.tone}>
+      <span className="flex items-center gap-1.5">
+        {c.mark && <span className={cn('font-semibold', c.tone !== 'none' && SAID_CLASS[c.tone])}>{c.mark}</span>}
+        <span className={cn('truncate', c.tone === 'warning' ? SAID_CLASS.warning : 'text-muted-foreground')}>{c.words}</span>
       </span>
     </td>
   );
