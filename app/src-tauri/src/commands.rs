@@ -1083,6 +1083,18 @@ pub async fn table_checks(table: ObjectId, state: State<'_, AppState>) -> Result
     .await?
 }
 
+/// Whether a schedule can map a table (decision 0117, workstream 5): four lines, each passing or saying what's missing,
+/// its schedule quantities and how many of its checks fail. Worked out whenever asked, never stored.
+#[tauri::command]
+pub async fn table_schedule_ready(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::table_ready::ScheduleReady, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::table_ready::schedule_ready(app.session.project(), table)
+    })
+    .await?
+}
+
 /// The rows behind one of a table's checks, by its name or id: the first `limit` with the field it reads, and their
 /// solids.
 #[tauri::command]

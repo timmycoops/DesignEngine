@@ -19,6 +19,7 @@ pub mod objects_own;
 pub mod table_calc;
 pub mod table_chart;
 pub mod table_checks;
+pub mod table_ready;
 pub mod table_grid;
 mod report_html;
 mod result_as;

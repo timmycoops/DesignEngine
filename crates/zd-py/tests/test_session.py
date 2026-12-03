@@ -371,6 +371,24 @@ def a_table_keeps_its_checks():
     s.run("table.remove_check", table=table, check="Budget")
     assert len(s.table_checks(table)) == 2
 
+def a_table_says_whether_a_schedule_can_map_it():
+    """Build a table plan, workstream 5: a CSV of 2 strips x 2 blocks of seam U, made ready a line at a time. Before
+    its coal tonnes have a basis, a schedule couldn't map it; with one, its four lines pass."""
+    s = zd.Session()
+    csv = "strip,block,seam,coal_t (t),waste_bcm (m3),ash (%)\nS1,B1,U,100,400,10\nS1,B2,U,120,500,12\nS2,B1,U,300,600,20\nS2,B2,U,80,300,16\n"
+    table = s.run("table.import", name="Blocks", csv=csv)["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "strip"}, {"name": "block"}, {"name": "seam"}])
+    s.run("table.fields", table=table, fields=[{"name": "coal_t", "rule": {"by": "sum"}}, {"name": "waste_bcm", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "coal_t"}}])
+    r = s.table_schedule_ready(table)
+    assert not r["ready"] and r["missing"] == ["coal and waste"], r
+    assert r["lines"][2]["said"].startswith("coal_t has no basis"), r["lines"][2]
+    s.run("table.fields", table=table, fields=[{"name": "coal_t", "basis": "in_situ"}])
+    r = s.table_schedule_ready(table)
+    assert r["ready"] and r["said"] == "ready for coal and waste only", r
+    assert [l["line"] for l in r["lines"]] == ["levels", "nodes", "coal_and_waste", "qualities"]
+    assert r["lines"][2]["fields"] == ["coal_t", "waste_bcm"], r["lines"][2]
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -383,6 +401,7 @@ def main():
     a_case_runs_its_dataflows_in_order()
     a_table_keeps_its_charts()
     a_table_keeps_its_checks()
+    a_table_says_whether_a_schedule_can_map_it()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

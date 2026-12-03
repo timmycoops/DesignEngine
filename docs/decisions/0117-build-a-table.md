@@ -421,6 +421,47 @@ the app in 4b, where checks first show.
   110 solids, Select its solids picks them on Design; changed to under 500 t (57 rows), undone; taken off and back by
   undo; saved and opened again, the three checks there and saying the same.
 
+### Workstream 5a, ready for a schedule in the engine (Tim, 3 December: "Yes, build 5a")
+
+The plan's three questions answered as recommended: a failing check doesn't stop "ready", it's said beside it; the
+schedule quantities (`Scheduled\` fields) are said, not asked for; coal and waste are found by name, picking them stays
+the scheduler's mapping. Nothing new is kept on a table.
+
+- **The read** (`zd-commands/src/table_ready.rs`): `schedule_ready` gives four lines, each passing or saying what's
+  missing, with the fields or rows behind it:
+  - **Levels a schedule can follow**: the block level is the one just above the seam level (the last where there's
+    none), the strip level the one above that, as the nodes next to one are found (0111). It says the order along the
+    strip: the block level's positions, else by name in natural order.
+  - **Every node named once**: the first ten rows that repeat a name or have none, by row, and how many more.
+  - **Coal tonnes and waste BCM**: a coal field in t and a waste field in m³, each adding up; the coal tonnes with a basis.
+    Found as a reserves table names them (in situ first, then another stage), else by unit and the word coal or waste
+    in a field's name (`coal_t`, `waste_bcm`). Waste BCM needs no basis: a bank volume is in situ by its unit.
+  - **Qualities carried by tonnes**: a quality is a field in % or per kg, or an approximate one (CSN, HGI). Each is
+    weighted by a field in t, or by a volume times a density; one with no rule, one that adds up, or one weighted by an
+    area, a length or a volume alone is named. A density, a dip, a thickness or a centroid isn't a quality and keeps
+    its own rule (the demo's centroids are weighted by volume, rightly).
+  Whole, it says `ready`, `ready for coal and waste only` (no `Scheduled\` field), or `2 missing: levels, coal and
+  waste`, with `; 1 check fails` after where one does.
+- **Read** by the Tables list (`tables_list`: `schedule_ready`, `schedule_missing`, `schedule_said`, for 5b's Schedule
+  column), by the app as `table_schedule_ready` (bridge `tableScheduleReady`, `ScheduleReady`), and by Python as
+  `table_schedule_ready(table)`.
+- Tests (`zd-commands/tests/table_ready.rs`, exact words), on pit P › strips 1 and 2 › blocks › seam U, three nodes,
+  in situ coal tonnes with a basis, waste volume, ash by tonnes, RD by volume: all four pass, ready for coal and waste
+  only, and ready with a `Scheduled\` field; the block level's positions said as its order; levels strip › seam
+  crosses levels (and names, as strip 1's two blocks become one name), seam alone has nothing above it, no levels
+  says so, and no seam level takes the last level as the block; two rows named 1_B1_U named with both rows, a row with
+  no words named; coal tonnes with no basis named, waste missing said, a CSV's `coal_t` and `waste_bcm` found, in situ
+  coal before ROM's, coal tonnes that don't add up not taken; ash by area, by volume alone, with no rule and adding up
+  each named, ash by volume × RD passes, a yield % worked out again isn't weighed, a centroid in m isn't a quality, an
+  approximate CSN by area is named; three lines out said in order; a failing check said beside a ready table, the
+  Tables list's words for a ready table and one with two missing, and the table's revision unchanged. Python: a CSV
+  made ready, missing coal and waste until its coal tonnes have a basis.
+- Desk (release build, read from Python): the demo's Reserves Base (1,436 rows) and Reserves 50m (2,847) are ready,
+  37 qualities carried by tonnes and 38 schedule fields each, in 0.5 and 0.9 ms. PIT B (counts and timings only): a
+  table of its 622 blocks read from solids has 2 missing (levels, coal and waste), as a table with no Interrogate and
+  no levels should, in 0.1 ms. The large mine (synthetic): its 140,220 blocks read from solids, the same 2 missing, in
+  48 ms.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -450,3 +491,7 @@ the app in 4b, where checks first show.
 - The template's starter check is tested in the app's tests and not desk-checked through the dialog. The 4b desk
   check ran on the demo only; the Tables list works every table's checks out each time it is drawn, timed on the
   large mine in 4a (22 ms a table).
+- Ready for a schedule knows a quality by its unit (% or per kg) or an approximate rule: a quality in another unit, or
+  none, isn't asked about. Coal and waste are found by name and unit only; a table that names them otherwise says
+  they're missing until renamed. PIT B and the large mine were asked only as tables read from solids (no levels, no
+  Interrogate); no golden project holds a PIT B reserves table.
