@@ -869,6 +869,40 @@ export interface AnalyseLists {
 
 export const tableAnalyse = (table: string) => invoke<AnalyseLists>('table_analyse', { table });
 
+/** What a check tests (decision 0117, workstream 4). */
+export type CheckKind = 'no_rows' | 'total' | 'balances';
+
+/** What a total is held against: a number, or another table's total of a field over its own filter. */
+export type CheckAgainst = { number: number } | { table: { table: string; name: string; field?: string; when?: Record<string, string> } };
+
+/** A check kept on a table: saved by `table.save_check`, taken off by `table.remove_check`. */
+export interface TableCheck {
+  id: string;
+  name: string;
+  kind: CheckKind;
+  when?: Record<string, string>;
+  field?: string;
+  against?: CheckAgainst;
+  /** A percent of the other total, or an amount in the field's unit; none is exactly. */
+  within?: { amount: number; percent: boolean };
+}
+
+/** A check worked out: whether it passes, what it found in words, the rows behind it, and a total's two totals. */
+export interface CheckResult {
+  check: TableCheck;
+  outcome: 'passes' | 'fails' | 'cant_tell';
+  said: string;
+  rows: number;
+  ours?: number;
+  theirs?: number;
+  unit: string;
+}
+
+export const tableChecks = (table: string) => invoke<CheckResult[]>('table_checks', { table });
+
+/** The rows behind a check, by its name or id: the first `limit` with the field it reads, and their solids. */
+export const tableCheckRows = (table: string, check: string, limit = 200) => invoke<MarkRows>('table_check_rows', { table, check, limit });
+
 /** Every block of a reserves table's case at one step (Tables and scripts plan, decision 10), as a grid. */
 export interface StepGrid {
   /** The step the units are after: `as input` for none. */

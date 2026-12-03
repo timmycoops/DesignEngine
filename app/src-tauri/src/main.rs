@@ -76,6 +76,8 @@ fn main() {
             commands::table_grid,
             commands::table_chart,
             commands::table_chart_rows,
+            commands::table_checks,
+            commands::table_check_rows,
             commands::table_analyse,
             commands::reserves_changed,
             commands::records_preview,

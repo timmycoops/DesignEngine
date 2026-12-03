@@ -295,6 +295,8 @@ pub(crate) struct TableWire {
     #[serde(default)]
     charts: Vec<crate::TableChart>,
     #[serde(default)]
+    checks: Vec<crate::TableCheck>,
+    #[serde(default)]
     moves: Vec<crate::TableMove>,
     #[serde(default)]
     ends: BTreeMap<String, BTreeMap<String, f64>>,
@@ -313,6 +315,7 @@ impl From<TableWire> for Table {
             ranges: w.ranges,
             views: w.views,
             charts: w.charts,
+            checks: w.checks,
             moves: w.moves,
             ends: w.ends,
         };

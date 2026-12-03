@@ -555,6 +555,17 @@ pub struct MarkRow {
     pub values: Vec<Option<f64>>,
 }
 
+/// A field's total over rows by its own rule (a weighted field weighted, never an average of averages), and its unit: what
+/// a check holds against a tolerance (workstream 4).
+pub fn field_total(table: &Table, field: &str, rows: &[usize], lookup: ParameterLookup<'_>) -> Result<(Option<f64>, String), String> {
+    let mut said = Vec::new();
+    let values = values_of(table, field, rows, lookup, &mut said)?;
+    if values.rule.is_none() {
+        return Err(format!("{field} has no rule to add it up by: give it one on Build's fields"));
+    }
+    Ok((values.group(table, rows), values.unit.clone()))
+}
+
 /// A mark's rows on a table of the project: a bar, step or bin by its series and place, or a scatter's point by its row.
 pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &TableChart, series: usize, mark: usize, limit: usize) -> Result<MarkRows, String> {
     let object = project.object(table).ok_or("no such table")?;
@@ -565,8 +576,15 @@ pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &T
         ChartKind::Scatter => return Err("no such row".into()),
         _ => chart_mark_rows(t, chart, series, mark, &lookup)?,
     };
+    rows_listed(project, object, t, &rows, &chart.fields, limit)
+}
+
+/// Rows of a table listed for a grid under a chart or a check: how many, the first `limit` with their name or level
+/// words and `columns`' values, and every solid of the table's case on their leaves (Select its solids).
+pub fn rows_listed(project: &zd_core::Project, object: &zd_core::Object, t: &Table, rows: &[usize], columns: &[String], limit: usize) -> Result<MarkRows, String> {
+    let lookup = |id| project.object(id).cloned();
     let mut said = Vec::new();
-    let fields: Vec<Values<'_>> = chart.fields.iter().map(|f| values_of(t, f, &rows, &lookup, &mut said)).collect::<Result<_, _>>()?;
+    let fields: Vec<Values<'_>> = columns.iter().map(|f| values_of(t, f, rows, &lookup, &mut said)).collect::<Result<_, _>>()?;
     let level_names = levels(t);
     // A leaf as the solids find it (zd_core::leaves): a level of numbers gives no word.
     let level_words: Vec<Option<Vec<String>>> = level_names.iter().map(|l| words_of(t, l).ok()).collect();
@@ -588,7 +606,7 @@ pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &T
     } else {
         project.objects().filter(|o| matches!(o.body, zd_core::Body::Solid(_))).filter(|o| leaves.leaf(&o.attributes).is_some_and(|l| wanted.contains(&l))).map(|o| o.id).collect()
     };
-    Ok(MarkRows { count: rows.len(), columns: chart.fields.clone(), rows: shown, solids })
+    Ok(MarkRows { count: rows.len(), columns: columns.to_vec(), rows: shown, solids })
 }
 
 /// The levels a chart may go along or be split by first: the table's own, then its other columns of words.

@@ -301,3 +301,153 @@ impl Command for RemoveChart {
         Ok(Outcome::new(vec![revise(object, next)]).message(format!("chart {name} taken off {}", object.name)))
     }
 }
+
+/// What a total is held against, as asked: a number, or another table's total (this field where none is named) over
+/// that table's own filter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgainstParams {
+    #[serde(default)]
+    pub number: Option<f64>,
+    #[serde(default)]
+    pub table: Option<ObjectId>,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub when: BTreeMap<String, String>,
+}
+
+/// `table.save_check`: a check kept on the table, or one of its changed, by name (decision 0117, workstream 4). A check
+/// never changes data: it's worked out whenever shown.
+pub struct SaveCheck;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveCheckParams {
+    pub table: ObjectId,
+    /// The check changed, by name or id; none makes a new one.
+    #[serde(default)]
+    pub check: Option<String>,
+    pub name: String,
+    pub kind: zd_core::CheckKind,
+    #[serde(default)]
+    pub when: BTreeMap<String, String>,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub against: Option<AgainstParams>,
+    #[serde(default)]
+    pub within: Option<zd_core::Tolerance>,
+}
+
+impl Command for SaveCheck {
+    type Params = SaveCheckParams;
+    const NAME: &'static str = "table.save_check";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Save a check on a table: no rows like these, a total within a tolerance of a number or another table's, or every block balances",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![
+                Field::new("check", FieldType::Text, "The check changed, by name or id; none makes a new one"),
+                Field::new("name", FieldType::Text, "Its name"),
+                Field::new("kind", FieldType::Text, "no_rows, total or balances"),
+                Field::new("when", FieldType::Text, "The rows it reads, in the filter's words; `range` names the table's ranges"),
+                Field::new("field", FieldType::Text, "A total's field"),
+                Field::new("against", FieldType::Text, "A total's number ({number}), or another table ({table, field, when})"),
+                Field::new("within", FieldType::Text, "A total's tolerance: {amount, percent}; none is exactly"),
+            ],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table with the check")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let was = p.check.as_deref().map(|c| find_by(&table.checks, c, |c| c.id, |c| &c.name).ok_or_else(|| CommandError::Invalid(format!("{} has no check {c}", object.name)))).transpose()?;
+        let id = was.map_or_else(ObjectId::new, |c| c.id);
+        let name = free_name(object, "check", &p.name, table.checks.iter().map(|c| (&c.id, &c.name)), Some(id))?;
+        let total = p.kind == zd_core::CheckKind::Total;
+        let field = p.field.as_deref().map(str::trim).filter(|f| total && !f.is_empty()).map(str::to_string);
+        let against = match (&p.against, total) {
+            (None, _) | (_, false) => None,
+            (Some(a), true) => Some(match (a.number, a.table) {
+                (Some(n), None) => zd_core::CheckAgainst::Number(n),
+                (None, Some(other)) => {
+                    let (o, t) = table_of(inputs, other)?;
+                    let field = a.field.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+                    let theirs = field.as_deref().or(field_of(&p.field)).unwrap_or_default();
+                    if !theirs.is_empty() && !holds_numbers(t, theirs) {
+                        return Err(CommandError::Invalid(format!("{} has no field of numbers {theirs} to hold the total against", o.name)));
+                    }
+                    zd_core::CheckAgainst::Table { table: other, name: o.name.clone(), field, when: kept_words(t, &a.when)? }
+                }
+                _ => return Err(CommandError::Invalid("hold a total against a number or another table, one of them".into())),
+            }),
+        };
+        let check = zd_core::TableCheck {
+            id,
+            name: name.clone(),
+            kind: p.kind,
+            when: if p.kind == zd_core::CheckKind::Balances { BTreeMap::new() } else { kept_words(table, &p.when)? },
+            field,
+            against,
+            within: p.within.filter(|_| total),
+        };
+        check.check().map_err(CommandError::Invalid)?;
+        if let Some(f) = check.field.as_deref()
+            && !holds_numbers(table, f)
+        {
+            return Err(CommandError::Invalid(format!("{} has no field of numbers {f} to add up", object.name)));
+        }
+        if let Some(f) = check.field.as_deref()
+            && table.column(f).is_some_and(|c| c.rule.is_none())
+        {
+            return Err(CommandError::Invalid(format!("{f} has no rule to add it up by: give it one on Build's fields first")));
+        }
+        let mut next = table.clone();
+        match next.checks.iter_mut().find(|c| c.id == id) {
+            Some(c) => *c = check,
+            None => next.checks.push(check),
+        }
+        Ok(Outcome::new(vec![revise(object, next)]).message(format!("{} check {name} ({}) on {}", if was.is_some() { "changed" } else { "saved" }, p.kind.words(), object.name)))
+    }
+}
+
+fn field_of(field: &Option<String>) -> Option<&str> {
+    field.as_deref().map(str::trim).filter(|f| !f.is_empty())
+}
+
+/// `table.remove_check`: a check taken off the table.
+pub struct RemoveCheck;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveCheckParams {
+    pub table: ObjectId,
+    pub check: String,
+}
+
+impl Command for RemoveCheck {
+    type Params = RemoveCheckParams;
+    const NAME: &'static str = "table.remove_check";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Take a check off a table",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("check", FieldType::Text, "The check, by name or id")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the check gone")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        let check = find_by(&table.checks, &p.check, |c| c.id, |c| &c.name).ok_or_else(|| CommandError::Invalid(format!("{} has no check {}", object.name, p.check)))?;
+        let (id, name) = (check.id, check.name.clone());
+        let mut next = table.clone();
+        next.checks.retain(|c| c.id != id);
+        Ok(Outcome::new(vec![revise(object, next)]).message(format!("check {name} taken off {}", object.name)))
+    }
+}

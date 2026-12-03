@@ -337,6 +337,57 @@ report wait (3c, later).
   still there and the chart drawn. The check found two faults, fixed: a chart not yet saved was sent with an empty id,
   and + Chart pressed as a save came back was tied to the chart just saved.
 
+### Workstream 4a, checks in the engine (agreed 3 December: "Yes, build 4a")
+
+The plan's three questions answered as recommended: a failing check never stops a Run; checks are worked out whenever
+shown, not stored with the run; Use a template (Reserves) adds the starter check Every block balances, which lands with
+the app in 4b, where checks first show.
+
+- **Kept on the table** (`zd_core::analyse`): `Table.checks`, each a `TableCheck` by name, one of three kinds.
+  - **No rows like these**: a filter (ranges allowed). It passes when no row fits; failed, it lists them.
+  - **A total within a tolerance**: a field's total by its own rule over a filter, against a number or another table's
+    total of the same field (or one named) over that table's own filter. The tolerance is a percent of the other total
+    or an amount in the field's unit; none is exactly. It says both totals and the difference: `tonnes 600 t against
+    Strips 50m's 590 t: 10 t more (1.69 %), more than 1 %`.
+  - **Every block balances**: for each block column its last run kept the ends of (`Table.ends`), what ended where, less
+    what a run adds below the model (underburden), against the in situ volume of its rows (every `Insitu\…\volume`
+    field that adds up), to a millionth. A table no run has moved anything on says there is nothing to balance.
+  Words keep ranges by id, so a renamed range is followed and a range a check uses can't be deleted, nor one another
+  table's check holds a total against. Another table is kept by its id and by its name. Saved in the `.zdp`; a table
+  saved before opens with none.
+- **Commands**, each the table's next revision and one undo: `table.save_check` (a new one, or one changed by its name
+  or id, its name unique on the table) and `table.remove_check`. Refused: no rows like these with no words, a total with
+  no field or nothing to hold it against (or both a number and a table), a field of words, a field with no rule to add
+  it up by, a tolerance below 0, a range the table hasn't.
+- **Carried**: Copy table copies them; Compare lists a check only on one table, or set differently; a library recipe
+  keeps them with their words naming ranges by name and the other table by name, and Add from library puts them back
+  naming that table's ranges by id and finding the other table by name (said where there's none). A Run keeps them.
+- **Worked out** (`zd-commands/src/table_checks.rs`): `table_checks` gives each check's outcome (passes, fails, or
+  can't tell and why: the other table gone, a field gone or without its rule, nothing run), what it found in words,
+  the rows behind it and a total's two totals; `check_rows` gives a check's rows (the first `limit` with the field it
+  reads, or the in situ volumes for a balance) and the solids on them, as a chart's mark does. Totals use the Grid's
+  `add_up_column` through `field_total`, so a quality is weighted by its tonnes.
+- **Read** by the app as `table_checks` and `table_check_rows` (bridge types ready for 4b), and by Python as
+  `table_checks(table)` and `table_check_rows(table, check, limit=200)`; a table's `checks` show on `object()`.
+- Tests (`zd-commands/tests/table_checks.rs`, tolerance 1e-9 relative), on strips 1 to 3 (strip 1 U 100 t at 10 % ash;
+  strip 2 U 120 t at 12 % and L 80 t at 16 %; strip 3 U 300 t at 20 %): ash over 15 fails with two rows (2 L at 16,
+  3 U at 20); ash over 25 passes; tonnes 600 against 600 passes at no tolerance, and against 590 fails at 1 % (10 t,
+  1.69 %) but passes at 10 t; strip 2's ash is 13.6 % by tonnes, 0.4 off 14, within 0.5; against a copy with one row
+  10 t lighter the difference is exactly 10 t, and strip 3 alone 3.45 %; the other table renamed is still found, and
+  deleted can't tell; every block balances with underburden left out, and a block 1 m³ short fails naming it, its rows
+  that block's; save, change by name (same id), undo, refusals, remove; a range renamed is followed and its delete
+  refused naming this table's check and another table's; the `.zdp` round trip. `tests/ranges.rs` carries a check
+  through a Run, Copy table, Compare and a library recipe (its range by id there, another table found by name).
+  Python: a check of each kind saved and read, its rows, removed.
+- Desk (release build, read from Python, so with the reply turned into Python's objects):
+  - The demo: Every block balances on Reserves Base (all 90 blocks) and Reserves 50m (all 180), 1 ms each; Base's in
+    situ coal tonnes against 50m's within 0.1 % passes (0.107 t apart); in situ coal under 1,000 t fails on 71 rows,
+    whose 110 solids are found.
+  - PIT B (draped blocks, counts and timings only): a table of its 622 blocks from solids; no rows like these fails on
+    147 rows, both totals pass, the balance can't tell (no run); all four under 1 ms.
+  - The large mine (synthetic): a table of its 140,220 blocks from solids in 18 s; all four checks in 22 ms; the 34,347
+    rows of a failed check listed (200 shown) in 38 ms.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -358,3 +409,8 @@ report wait (3c, later).
   kept. A chart being set and not saved is kept while the app is open, not with the project.
 - The Analyse desk check ran on the demo only; on PIT B and the large mine the engine's charts were timed in 3a, not
   the tab.
+- A check against another table names it as it was when the check was saved, until saved again; found by id, it reads
+  as named now, but deleted it says the old name.
+- Every block balances reads a block column's rows by the run's case and levels: a table whose levels were changed
+  after its run may not find them. It was timed on the demo only; the large mine and PIT B have no run to balance.
+- A table read from solids with no levels lists a check's rows without their solids.

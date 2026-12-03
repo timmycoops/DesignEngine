@@ -203,6 +203,8 @@ pub enum LibraryBody {
         views: Vec<crate::TableView>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         charts: Vec<crate::TableChart>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<crate::TableCheck>,
     },
     /// A range (0113): its words, other ranges named by name, or the nodes it picked.
     Range { range: crate::Range },

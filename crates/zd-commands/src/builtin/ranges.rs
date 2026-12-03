@@ -74,6 +74,21 @@ pub fn range_uses(project: &Project, object: &Object, table: &Table) -> Vec<(Obj
     for c in &table.charts {
         add(&c.when, format!("chart {}", c.name));
     }
+    for c in &table.checks {
+        add(&c.when, format!("check {}", c.name));
+    }
+    // A check on another table held against this one's total, over this one's rows (workstream 4).
+    for o in project.objects() {
+        if let Body::Table(t) = &o.body {
+            for c in &t.checks {
+                if let Some(zd_core::CheckAgainst::Table { table: other, when, .. }) = &c.against
+                    && *other == object.id
+                {
+                    add(when, format!("{}'s check {}", o.name, c.name));
+                }
+            }
+        }
+    }
     for r in &table.ranges {
         add(&r.words, format!("range {}", r.name));
     }
