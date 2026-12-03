@@ -769,6 +769,70 @@ export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsRep
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });
 
+/** What a chart draws (decision 0117, workstream 3). */
+export type ChartKind = 'bars' | 'line' | 'scatter' | 'histogram';
+
+/** A chart kept on a table: saved by `table.save_chart`, or one being set. */
+export interface TableChart {
+  id: string;
+  name: string;
+  kind: ChartKind;
+  when?: Record<string, string>;
+  /** Bars and histogram one field, a line one or more, a scatter two (across, then up). */
+  fields: string[];
+  along?: string;
+  step?: number;
+  by?: string;
+  count_rows?: boolean;
+}
+
+/** A view kept on a table: the Grid's filter, grouping, fields and sort, saved by `table.save_view`. */
+export interface TableView {
+  id: string;
+  name: string;
+  when?: Record<string, string>;
+  group?: string[];
+  columns?: string[];
+  sort?: { column: string; descending?: boolean };
+}
+
+/** A bar, a step of a line or a bin: its value by the field's own rule, the rows under it and the words that pick them. */
+export interface ChartMark {
+  value: number | null;
+  rows: number;
+  words: Record<string, string>;
+}
+
+export interface ChartSeries {
+  name: string;
+  unit: string;
+  /** Its values add up (tonnes, BCM), so bars of it stack; a quality's sit side by side. */
+  adds_up: boolean;
+  marks: ChartMark[];
+}
+
+/** A chart worked out in the engine. */
+export interface ChartView {
+  name: string;
+  kind: ChartKind;
+  rows: number;
+  across: string;
+  categories: string[];
+  edges?: [number, number][];
+  series: ChartSeries[];
+  points?: { x: number; y: number; by?: number; row: number }[];
+  colours?: string[];
+  of?: number;
+  said: string[];
+}
+
+/** A chart on a table worked out, every mark added up by its field's own rule (decision 0117, workstream 3). */
+export const tableChart = (table: string, chart: TableChart) => invoke<ChartView>('table_chart', { table, chart });
+
+/** The rows under one of a chart's marks, as the chart counted them. */
+export const tableChartRows = (table: string, chart: TableChart, series: number, mark: number) =>
+  invoke<number[]>('table_chart_rows', { table, chart, series, mark });
+
 /** Every block of a reserves table's case at one step (Tables and scripts plan, decision 10), as a grid. */
 export interface StepGrid {
   /** The step the units are after: `as input` for none. */

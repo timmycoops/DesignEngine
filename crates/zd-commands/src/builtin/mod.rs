@@ -6,6 +6,7 @@
 mod attributes;
 mod scripts;
 mod table_script;
+mod table_analyse;
 mod table_build;
 mod table_inputs;
 mod update_records;
@@ -98,6 +99,7 @@ pub use reserves_run::{
 };
 pub use read_by::{ColumnRead, ReadBy, Reader, read_by};
 pub use setup_view::{BlocksView, FieldView, InputView, Named, SetupStep, SetupView, TableRead, setup_view};
+pub use table_analyse::{RemoveChart, RemoveChartParams, RemoveView, RemoveViewParams, SaveChart, SaveChartParams, SaveView, SaveViewParams};
 pub use table_build::{AddField, AddFieldParams, AddStep, AddStepParams, MoveStep, MoveStepParams, NewTable, NewTableParams, BuildView, TableInputView, TableStepView, RemoveStep, RemoveStepParams, SetStep, SetStepParams, TableListed, check_steps, table_build_view, tables_list, interrogate_params, new_table_name, script_params};
 pub use table_inputs::{AddInput, AddInputParams, AddRows, AddRowsParams, InputAtParams, NAME_COLUMN, NewInput, ReadSolids, ReadSolidsParams, RefreshInput, RemoveInput, merge_input_rows, solid_rows};
 pub use table_setup::{SaveTableSetup, SaveTableSetupParams};
@@ -236,6 +238,10 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, RenameRange);
     registry.register(Module::Reserves, DeleteRange);
     registry.register(Module::Reserves, MakeRanges);
+    registry.register(Module::Reserves, SaveView);
+    registry.register(Module::Reserves, RemoveView);
+    registry.register(Module::Reserves, SaveChart);
+    registry.register(Module::Reserves, RemoveChart);
     registry.register(Module::Reserves, LibraryAdd);
     registry.register(Module::Reserves, LibraryUpdate);
     registry.register(Module::Reserves, CopyTable);

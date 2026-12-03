@@ -1042,6 +1042,37 @@ pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAs
     .await?
 }
 
+/// A chart on a table worked out (decision 0117, workstream 3): a saved one or one being set, every mark added up by its
+/// field's own rule in the engine.
+#[tauri::command]
+pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: State<'_, AppState>) -> Result<zd_commands::table_chart::ChartView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let project = app.session.project();
+        match &project.object(table).ok_or("no such object")?.body {
+            zd_core::Body::Table(t) => zd_commands::table_chart::table_chart(t, &chart, &|id| project.object(id).cloned()),
+            _ => Err("not a table".to_string()),
+        }
+    })
+    .await?
+}
+
+/// The rows under one of a chart's marks, as the chart counted them, for clicking through to rows and their solids.
+#[tauri::command]
+pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, series: usize, mark: usize, state: State<'_, AppState>) -> Result<Vec<usize>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let project = app.session.project();
+        match &project.object(table).ok_or("no such object")?.body {
+            zd_core::Body::Table(t) => zd_commands::table_chart::chart_mark_rows(t, &chart, series, mark, &|id| project.object(id).cloned()),
+            _ => Err("not a table".to_string()),
+        }
+    })
+    .await?
+}
+
 /// A CSV matched to objects or a table (Tables and scripts plan, decision 5): what matches and what would change, before
 /// anything is written. The run (`table.update_records`) matches the same way.
 #[tauri::command]

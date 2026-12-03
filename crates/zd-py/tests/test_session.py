@@ -332,6 +332,25 @@ def a_table_owns_its_recipe_and_the_library_keeps_it(tmp):
     assert s.table_compare(table, table) == {"recipe": [], "totals": []}
 
 
+def a_table_keeps_its_charts():
+    """Build a table plan, workstream 3a: a chart saved on a table and worked out in the engine, its ash weighted by
+    tonnes (10 % on 100 t and 20 % on 300 t is 17.5 %, not 15 %), against the Grid's own group."""
+    s = zd.Session()
+    csv = "strip,seam,tonnes (t),ash (%)\n1,U,100,10\n2,U,120,12\n2,L,80,16\n3,U,300,20\n"
+    table = s.run("table.import", name="Strips", csv=csv)["outputs"][0]["id"]
+    s.run("table.fields", table=table, fields=[{"name": "tonnes", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "tonnes"}}])
+    s.run("table.save_chart", table=table, name="Ash by seam", kind="bars", fields=["ash"], along="seam", when={"strip": "1, 3"})
+    chart = s.table_chart(table, "Ash by seam")
+    assert chart["categories"] == ["U"], chart
+    assert abs(chart["series"][0]["marks"][0]["value"] - 17.5) < 1e-9, chart
+    grid = s.table_grid(table, {"when": {"strip": "1, 3"}, "group": ["seam"], "columns": ["ash"]})
+    group = [r for r in grid["rows"] if r["kind"] == "group"][0]
+    assert group["label"] == "U", group
+    assert [v["name"] for v in s.object(table)["charts"]] == ["Ash by seam"]
+    s.run("table.save_chart", table=table, name="Tonnes", kind="bars", fields=["tonnes"], along="seam")
+    assert [m["value"] for m in s.table_chart(table, "Tonnes")["series"][0]["marks"]] == [520, 80]
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -342,6 +361,7 @@ def main():
     several_strings_are_one_run()
     pieces_are_joined_into_one()
     a_case_runs_its_dataflows_in_order()
+    a_table_keeps_its_charts()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

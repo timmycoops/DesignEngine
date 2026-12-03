@@ -74,6 +74,8 @@ fn main() {
             commands::objects_attributes,
             commands::solids_table,
             commands::table_grid,
+            commands::table_chart,
+            commands::table_chart_rows,
             commands::reserves_changed,
             commands::records_preview,
             commands::calc_check,

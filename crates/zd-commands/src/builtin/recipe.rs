@@ -347,11 +347,24 @@ impl Command for LibraryAdd {
                 s.add_ons = fold_made(&mut changes, id, &add_ons, &mut said);
                 "as its dataflow".to_string()
             }
-            LibraryBody::Recipe { flow, tables, levels, ranges } => {
+            LibraryBody::Recipe { flow, tables, levels, ranges, views, charts } => {
                 // Its ranges first, so its steps' filters find them (0113).
                 for r in ranges {
                     let (name, left) = add_range(&mut next.ranges, r, &p.map);
                     said.extend(left.into_iter().map(|l| format!("range {name}: {l}")));
+                }
+                // Its views and charts after them, their words finding the ranges by name (0117, workstream 3).
+                for v in views {
+                    let (words, left) = map_words(&next.ranges, &v.when, &p.map);
+                    let name = unused_name(next.views.iter().map(|x| x.name.as_str()), &v.name);
+                    said.extend(left.into_iter().map(|l| format!("view {name}: {l}")));
+                    next.views.push(zd_core::TableView { id: ObjectId::new(), name, when: words, ..v.clone() });
+                }
+                for c in charts {
+                    let (words, left) = map_words(&next.ranges, &c.when, &p.map);
+                    let name = unused_name(next.charts.iter().map(|x| x.name.as_str()), &c.name);
+                    said.extend(left.into_iter().map(|l| format!("chart {name}: {l}")));
+                    next.charts.push(zd_core::TableChart { id: ObjectId::new(), name, when: words, ..c.clone() });
                 }
                 let ranges = next.ranges.clone();
                 let s = next.reserves_step_mut().expect("a reserves step");
@@ -604,7 +617,14 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
                     tables.push(NamedTable { name: base, table: (**pt).clone() });
                 }
             }
-            LibraryBody::Recipe { flow, tables, levels: tb.level_names(), ranges: tb.ranges.iter().map(portable).collect() }
+            LibraryBody::Recipe {
+                flow,
+                tables,
+                levels: tb.level_names(),
+                ranges: tb.ranges.iter().map(portable).collect(),
+                views: tb.views.iter().map(|v| zd_core::TableView { when: zd_core::ranges::to_names(&tb.ranges, &v.when), ..v.clone() }).collect(),
+                charts: tb.charts.iter().map(|c| zd_core::TableChart { when: zd_core::ranges::to_names(&tb.ranges, &c.when), ..c.clone() }).collect(),
+            }
         }
     };
     let mut library = zd_io::read_library(path).map_err(|e| e.to_string())?;
@@ -747,6 +767,29 @@ pub fn table_compare(project: &Project, a: ObjectId, b: ObjectId) -> Result<Tabl
     for y in tb.ranges.iter().filter(|y| !ta.ranges.iter().any(|x| x.name.eq_ignore_ascii_case(&y.name))) {
         out.recipe.push(format!("range {} only in {}", y.name, ob.name));
     }
+    // Its views and charts (0117, workstream 3), by name: one only on one table, or one set differently.
+    let view = |t: &Table, v: &zd_core::TableView| zd_core::TableView { id: ObjectId::from_u128(0), when: zd_core::ranges::to_names(&t.ranges, &v.when), ..v.clone() };
+    for x in &ta.views {
+        match tb.views.iter().find(|y| y.name.eq_ignore_ascii_case(&x.name)) {
+            Some(y) if view(ta, x) != view(tb, y) => out.recipe.push(format!("view {} set differently", x.name)),
+            Some(_) => {}
+            None => out.recipe.push(format!("view {} only in {}", x.name, oa.name)),
+        }
+    }
+    for y in tb.views.iter().filter(|y| !ta.views.iter().any(|x| x.name.eq_ignore_ascii_case(&y.name))) {
+        out.recipe.push(format!("view {} only in {}", y.name, ob.name));
+    }
+    let chart = |t: &Table, c: &zd_core::TableChart| zd_core::TableChart { id: ObjectId::from_u128(0), when: zd_core::ranges::to_names(&t.ranges, &c.when), ..c.clone() };
+    for x in &ta.charts {
+        match tb.charts.iter().find(|y| y.name.eq_ignore_ascii_case(&x.name)) {
+            Some(y) if chart(ta, x) != chart(tb, y) => out.recipe.push(format!("chart {} set differently", x.name)),
+            Some(_) => {}
+            None => out.recipe.push(format!("chart {} only in {}", x.name, oa.name)),
+        }
+    }
+    for y in tb.charts.iter().filter(|y| !ta.charts.iter().any(|x| x.name.eq_ignore_ascii_case(&y.name))) {
+        out.recipe.push(format!("chart {} only in {}", y.name, ob.name));
+    }
     let (ra, rb) = (recipe::recipe_of(project, ta), recipe::recipe_of(project, tb));
     let pt = |id: ObjectId| match project.object(id).map(|o| (&o.name, &o.body)) {
         Some((n, Body::ParameterTable(t))) => Some((n.clone(), (**t).clone())),
@@ -867,9 +910,29 @@ fn item_ranges(item: &LibraryItem) -> Vec<&zd_core::Range> {
 /// parameter table's, a word for a key not in this table left out and said; the ranges it names found by name; a name
 /// the table has already given a number. Returns its name and what was left out.
 fn add_range(ranges: &mut Vec<zd_core::Range>, from: &zd_core::Range, map: &BTreeMap<String, Option<String>>) -> (String, Vec<String>) {
+    let (words, left) = map_words(ranges, &from.words, map);
+    let name = unused_name(ranges.iter().map(|r| r.name.as_str()), &from.name);
+    ranges.push(zd_core::Range { id: ObjectId::new(), name: name.clone(), words, nodes: from.nodes.clone() });
+    (name, left)
+}
+
+/// A name none of `taken` has, case aside: the name, else it with a number.
+fn unused_name<'a>(taken: impl Iterator<Item = &'a str> + Clone, from: &str) -> String {
+    let mut name = from.to_string();
+    let mut n = 2;
+    while taken.clone().any(|t| t.eq_ignore_ascii_case(&name)) {
+        name = format!("{from} ({n})");
+        n += 1;
+    }
+    name
+}
+
+/// Library words put on a table: their keys mapped as Add from library maps a parameter table's, a word for a key not in
+/// this table left out and said; the ranges they name found by name and kept by id. Returns the words and what was left.
+fn map_words(ranges: &[zd_core::Range], from: &BTreeMap<String, String>, map: &BTreeMap<String, Option<String>>) -> (BTreeMap<String, String>, Vec<String>) {
     let mut left = Vec::new();
     let mut words = BTreeMap::new();
-    for (k, v) in &from.words {
+    for (k, v) in from {
         if k.eq_ignore_ascii_case(zd_core::ranges::RANGE_KEY) {
             match zd_core::ranges::to_ids(ranges, &BTreeMap::from([(k.clone(), v.clone())])) {
                 Ok(w) => words.extend(w),
@@ -887,14 +950,7 @@ fn add_range(ranges: &mut Vec<zd_core::Range>, from: &zd_core::Range, map: &BTre
             }
         }
     }
-    let mut name = from.name.clone();
-    let mut n = 2;
-    while ranges.iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
-        name = format!("{} ({n})", from.name);
-        n += 1;
-    }
-    ranges.push(zd_core::Range { id: ObjectId::new(), name: name.clone(), words, nodes: from.nodes.clone() });
-    (name, left)
+    (words, left)
 }
 
 /// Add from library previewed: each key put where `map` says, else where the table has it by name, else not in this
