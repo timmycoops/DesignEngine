@@ -397,6 +397,10 @@ pub struct TableListed {
     pub checks: usize,
     pub checks_failing: Vec<String>,
     pub checks_cant_tell: usize,
+    /// Whether a schedule can map it (0117, workstream 5), the short words of what's missing, and the whole in words.
+    pub schedule_ready: bool,
+    pub schedule_missing: Vec<String>,
+    pub schedule_said: String,
 }
 
 /// The commands that run a table: what "last run" counts.
@@ -422,6 +426,8 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
         .filter_map(|o| match &o.body {
             Body::Table(t) if !t.objects => {
                 let checks = if t.checks.is_empty() { Vec::new() } else { checked(o.id) };
+                let failing = checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::Fails).count();
+                let ready = crate::table_ready::table_ready(t, failing);
                 Some(TableListed {
                 id: o.id,
                 name: o.name.clone(),
@@ -433,6 +439,9 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
                 checks: t.checks.len(),
                 checks_failing: checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::Fails).map(|c| c.check.name.clone()).collect(),
                 checks_cant_tell: checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::CantTell).count(),
+                schedule_ready: ready.ready,
+                schedule_missing: ready.missing,
+                schedule_said: ready.said,
             })
             }
             _ => None,

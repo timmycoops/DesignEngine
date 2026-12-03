@@ -900,6 +900,29 @@ export interface CheckResult {
 
 export const tableChecks = (table: string) => invoke<CheckResult[]>('table_checks', { table });
 
+/** One of the four lines a schedule asks of a table (0117, workstream 5). */
+export interface ReadyCheck {
+  line: 'levels' | 'nodes' | 'coal_and_waste' | 'qualities';
+  title: string;
+  ok: boolean;
+  said: string;
+  fields?: string[];
+  /** The first repeated or blank rows, counted from 0. */
+  rows?: number[];
+}
+
+/** Whether a schedule can map a table: its four lines, what's missing, its schedule fields, its failing checks. */
+export interface ScheduleReady {
+  ready: boolean;
+  lines: ReadyCheck[];
+  missing: string[];
+  schedule_fields: string[];
+  checks_failing: number;
+  said: string;
+}
+
+export const tableScheduleReady = (table: string) => invoke<ScheduleReady>('table_schedule_ready', { table });
+
 /** The rows behind a check, by its name or id: the first `limit` with the field it reads, and their solids. */
 export const tableCheckRows = (table: string, check: string, limit = 200) => invoke<MarkRows>('table_check_rows', { table, check, limit });
 
@@ -1304,6 +1327,10 @@ export interface TableListed {
   checks: number;
   checks_failing: string[];
   checks_cant_tell: number;
+  /** Whether a schedule can map it (0117, workstream 5), the short words of what's missing, and the whole in words. */
+  schedule_ready: boolean;
+  schedule_missing: string[];
+  schedule_said: string;
 }
 
 /** One run a table's Run makes (decision 0117, decision 8): the command, its settings, the step it is, in words. */

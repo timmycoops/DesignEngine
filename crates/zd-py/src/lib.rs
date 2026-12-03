@@ -331,6 +331,14 @@ impl PySession {
         to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// Whether a schedule can map a table (decision 0117, workstream 5): `ready`, its four `lines` (levels, nodes, coal and
+    /// waste, qualities), each `ok` with what it `said`, the fields and rows behind it; what's `missing`; its schedule
+    /// fields; how many of its checks fail; and the whole in words.
+    fn table_schedule_ready(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let r = zd_commands::table_ready::schedule_ready(self.inner.project(), object_id(table)?).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// The rows behind one of a table's checks, by its name or id: how many, the first `limit` with the field it reads,
     /// and the solids on them.
     #[pyo3(signature = (table, check, limit=200))]
