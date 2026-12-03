@@ -230,7 +230,10 @@ stays on hold.
   - **Tabs drag side by side**, dockview's own drag; two tables on screen at once each show their own.
   - **Follow the pick**, on by default as before: a block or node picked in one table's grid is picked in every other
     open table following the pick, by its node key (its levels' values by level name, top down, as deep as that table
-    holds them: a block it hasn't, its strip); a solid picked on Design is followed by each table as before.
+    holds them: a block it hasn't, its strip); a solid picked on Design is followed by each table as before. A table
+    without the node says so, in orange beside Follow the pick: the first level it lacks and where it stands instead
+    ("no block B9 under S3 in this table, so it shows S3"), or that it stays where it was when it lacks the top level or
+    shares no level with the pick (added 4 December, after Tim asked about picks across a split screen; `followSaid`).
   - **Kept with the project**: the tabs and their layout are display state (`Display::table_tabs`, saved in the `.zdp`,
     never a revision, not unsaved work), written a moment after the layout changes and laid out again as the project
     opens. The pop-out window holds the dock as it is.
