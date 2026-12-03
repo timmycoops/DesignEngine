@@ -1,0 +1,155 @@
+// `--ready <project.zdp>`: Ready for a schedule driven as Tim would (Build a table plan, workstream 5b; decision 0117).
+// The project (a copy of the demo pit saved by testdata/synthetic/workflow_demo.py) is opened: the Tables list shows a
+// tick beside Base and 50m; Base on Build shows the four lines met and its Scheduled fields. A table typed in by hand,
+// two rows named A and no levels: the list goes orange naming what's missing, Build's levels line has Levels… and its
+// names line Show them, which opens the Grid on the rows named A; undone. Base's in situ coal tonnes' basis taken off:
+// the coal line has Fields…, opening on the coal field; undone. Saved and opened again, still ready. With `--pictures <folder>`, the window at each
+// stage. Prints counts and names only.
+import type { DockviewApi } from 'dockview-react';
+import { openProject, projectSummary, type ProjectSummary, runCommand, saveProject, tableScheduleReady, undo, writePicture } from '../bridge';
+import type { Viewport } from '../viewport/Viewport';
+import { openHome, openItem, setTableView } from '../workspace/tablesSide';
+import { showPanel } from '../workspace/Workspace';
+import { windowPicture } from './windowPicture';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Show = (summary: ProjectSummary) => Promise<void> | undefined;
+
+async function until<T>(get: () => T | null | undefined | false, ms = 30_000): Promise<T | null> {
+  for (let k = 0; k < ms / 100; k++) {
+    const got = get();
+    if (got) return got;
+    await wait(100);
+  }
+  return null;
+}
+
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
+const cell = (id: string) => q(`[data-slot="tables-row"][data-id="${id}"] [data-slot="tables-row-schedule"]`);
+const line = (name: string) => q(`[data-slot="build-ready"] [data-slot="build-ready-line"][data-line="${name}"]`);
+const lines = () => [...document.querySelectorAll<HTMLElement>('[data-slot="build-ready-line"]')];
+const fixOf = (name: string) => line(name)?.querySelector<HTMLButtonElement>('[data-slot="build-ready-fix"]') ?? null;
+const closeDialog = async () => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(300);
+};
+
+export async function checkReady(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
+  const picture = viewport
+    ? async (name: string) => {
+        await wait(700);
+        log(`ready: ${await writePicture(name, await windowPicture(viewport))}`);
+      }
+    : null;
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+  const results: Record<string, unknown> = {};
+  const failures: string[] = [];
+  const expect = (what: string, ok: boolean, detail?: unknown) => {
+    results[what] = detail === undefined ? ok : { ok, detail };
+    if (!ok) failures.push(what);
+    log(`ready: ${what}: ${ok ? 'yes' : 'NO'}${detail === undefined ? '' : ` (${JSON.stringify(detail)})`}`);
+  };
+
+  log(`ready: opening ${path}`);
+  let summary = await openProject(path);
+  await show(summary);
+  await wait(800);
+  const base = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves Base');
+  const other = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves 50m');
+  expect('the project holds the Base and 50m tables', !!base && !!other);
+  if (!base || !other) return { ...results, failures };
+  const coal = 'Insitu\\Coal\\tonnes';
+
+  // The Tables list: a tick beside both.
+  showPanel(api, 'case');
+  openHome();
+  const baseCell = await until(() => cell(base.id), 15_000);
+  expect('the Tables list ticks Base and 50m as ready', baseCell?.dataset.tone === 'ok' && cell(other.id)?.dataset.tone === 'ok', { base: baseCell?.textContent, other: cell(other.id)?.textContent });
+  await picture?.('ready-1-tables-list');
+
+  // Base on Build: the last part, its four lines met, its Scheduled fields named.
+  openItem('case', base.id);
+  setTableView('build');
+  const head = await until(() => q('[data-slot="build-ready-head"]'), 20_000);
+  q('[data-slot="build-ready"]')?.scrollIntoView();
+  const met = lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`);
+  expect('Build ends with Ready for a schedule: four lines met, no buttons', head?.dataset.ready === 'true' && met.length === 4 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
+  const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
+  expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
+  await picture?.('ready-2-build');
+
+  // A table typed in by hand, two of its rows named A and no levels: the list orange, Levels… and Show them on Build.
+  const made = await runCommand('table.new', { name: 'Typed in' });
+  const typed = made.record.outputs.find((o) => o.change === 'created')?.id ?? '';
+  await show(made.summary);
+  const rows = [
+    { name: 'A', strip: 'S1', block: 'B1', coal_t: 100 },
+    { name: 'A', strip: 'S1', block: 'B2', coal_t: 120 },
+    { name: 'B', strip: 'S2', block: 'B1', coal_t: 90 },
+  ];
+  await show((await runCommand('table.add_rows', { table: typed, rows })).summary);
+  openHome();
+  const orange = await until(() => (cell(typed)?.dataset.tone === 'warning' ? cell(typed) : null), 15_000);
+  expect('the Tables list goes orange beside it, naming what is missing', !!orange && /missing: .*levels.*names/.test(orange.textContent ?? ''), orange?.textContent);
+  await picture?.('ready-3-tables-list-missing');
+
+  openItem('case', typed);
+  setTableView('build');
+  const levelsFix = await until(() => fixOf('levels'), 15_000);
+  const nodesFix = fixOf('nodes');
+  expect('its levels line has Levels… and its names line Show them', levelsFix?.textContent === 'Levels…' && nodesFix?.textContent === 'Show them', {
+    head: q('[data-slot="build-ready-head"]')?.textContent,
+    met: lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`),
+  });
+  q('[data-slot="build-ready"]')?.scrollIntoView();
+  await picture?.('ready-4-missing');
+  levelsFix?.click();
+  const levelsDialog = await until(() => q('[data-slot="levels-list"]'), 10_000);
+  expect('Levels… opens the levels dialog', !!levelsDialog);
+  await closeDialog();
+  nodesFix?.click();
+  const filter = await until(() => {
+    const v = q<HTMLInputElement>('input[aria-label="Filter the leaves"]')?.value ?? '';
+    return v.trim() ? v : null;
+  }, 15_000);
+  expect('Show them opens the Grid filtered to the rows named A', !!filter && /name/i.test(filter) && /\bA\b/.test(filter), filter);
+  await picture?.('ready-5-grid');
+  await show(await undo());
+  await show(await undo());
+  expect('both undone, the typed table is gone', !(await projectSummary()).objects.some((o) => o.id === typed));
+
+  openItem('case', base.id);
+  // Its in situ coal tonnes' basis taken off: Fields… on the coal field.
+  setTableView('build');
+  await show((await runCommand('table.fields', { table: base.id, fields: [{ name: coal, no_basis: true }] })).summary);
+  const coalFix = await until(() => fixOf('coal_and_waste'), 15_000);
+  expect('without a basis on its coal tonnes, the coal and waste line has Fields…', coalFix?.textContent === 'Fields…', { said: line('coal_and_waste')?.textContent });
+  coalFix?.click();
+  const fieldRow = await until(() => q(`[data-slot="fields-list"] [data-field="${CSS.escape(coal)}"]`), 10_000);
+  expect('Fields… opens on the coal tonnes field', !!fieldRow, { shown: document.querySelectorAll('[data-slot="fields-list"] [data-field]').length });
+  await picture?.('ready-6-fields');
+  await closeDialog();
+  await show(await undo());
+  const coalBack = await tableScheduleReady(base.id);
+  expect('undone, it is ready again', coalBack.ready, coalBack.said);
+
+  // Saved and opened again: still ready, saying the same.
+  const before = await tableScheduleReady(base.id);
+  const saved = await saveProject(path);
+  summary = await openProject(path);
+  await show(summary);
+  await wait(800);
+  const again = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves Base');
+  const after = again ? await tableScheduleReady(again.id) : null;
+  expect('saved and opened again, it says the same', !!saved && !!after && after.ready && after.said === before.said, after?.said);
+  if (again) {
+    showPanel(api, 'case');
+    openItem('case', again.id);
+    setTableView('build');
+    await until(() => q('[data-slot="build-ready-head"]'), 15_000);
+    q('[data-slot="build-ready"]')?.scrollIntoView();
+    await picture?.('ready-7-reopened');
+  }
+  return { ...results, failures };
+}

@@ -117,6 +117,16 @@ fn every_node_named_once_lists_the_rows_that_repeat_or_have_none() {
     assert_eq!(l.said, "1 row is named twice: 1_B1_U (rows 1 and 2)");
     assert_eq!(l.rows, [0, 1]);
     assert_eq!(r.said, "1 missing: names");
+    // The grid opens on the first node named twice: its word at each level.
+    let when: Vec<(&str, &str)> = l.when.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(when, [("block", "B1"), ("pit", "P"), ("seam", "U"), ("strip", "1")]);
+
+    // Where the table has a name field, by its name alone.
+    let mut named = blocks();
+    named.columns.push(TableColumn::text("name", words(&["A", "B", "A"])));
+    let l = table_ready(&named, 0).lines[1].clone();
+    assert_eq!(l.said, "1 row is named twice: A (rows 1 and 3)");
+    assert_eq!(l.when.into_iter().collect::<Vec<_>>(), [("name".to_string(), "A".to_string())]);
 
     // A row with no words at any level has no name.
     let mut t = blocks();
@@ -128,6 +138,7 @@ fn every_node_named_once_lists_the_rows_that_repeat_or_have_none() {
     }
     let l = table_ready(&t, 0).lines[1].clone();
     assert_eq!((l.ok, l.said.as_str(), l.rows.as_slice()), (false, "1 row has no name: 3", [2].as_slice()));
+    assert!(l.when.is_empty(), "no node named twice, so nothing to open on");
 
     // No rows at all.
     assert!(table_ready(&Table::default(), 0).lines[1].said.starts_with("no rows yet"));
@@ -165,6 +176,12 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
     rom.basis = Some(Basis::AsReceived);
     t.columns.insert(0, rom);
     assert_eq!(table_ready(&t, 0).lines[2].fields[0], "Insitu\\Coal\\tonnes");
+    // Its in situ tonnes with no basis are said, never stood in for by ROM's that have one (found on the demo, 5b).
+    column_mut(&mut t, "Insitu\\Coal\\tonnes").basis = None;
+    let l = table_ready(&t, 0).lines[2].clone();
+    assert!(!l.ok);
+    assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Build's Fields… (in situ, air dried or as received)");
+    assert_eq!(l.fields, ["Insitu\\Coal\\tonnes", "Insitu\\Waste\\volume"]);
 
     // Coal tonnes that don't add up aren't coal tonnes.
     let mut t = blocks();

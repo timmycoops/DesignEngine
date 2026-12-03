@@ -1,8 +1,8 @@
 import { open as openFile } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type RunStep, tableBuildView, tableModel, type TableModelView, undoMark } from '@/bridge';
-import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
+import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
+import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, SAID_CLASS, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
@@ -17,6 +17,8 @@ import { byHandRow } from './buildWords';
 import { askCheck } from './checks';
 import { CheckForm, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
+import { askGrid } from './ranges';
+import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleReady';
 
 /**
  * A table's Build tab (decision 0117, decisions 2 and 5 to 8; the Build a table plan's workstream 2b): its schema, its
@@ -69,6 +71,7 @@ export function BuildView({ table }: { table: { id: string; name: string } }) {
           <Inputs table={table} build={build} onSaid={setSaid} />
           <Steps table={table} build={build} model={model} onSaid={setSaid} onSettings={() => setSettings(true)} />
           <Checks table={table} onSaid={setSaid} />
+          <Ready table={table} fields={model.fields.length} changed={changed} />
         </div>
       )}
     </div>
@@ -518,6 +521,85 @@ function Checks({ table, onSaid }: { table: { id: string; name: string }; onSaid
         ))}
       </ol>
     </Part>
+  );
+}
+
+/**
+ * Ready for a schedule (0117, workstream 5b): the four lines a schedule asks of a table, each a tick or an orange ! with
+ * what's missing, and beside one not met the button that fixes it: Levels…, Fields… on the field it names, or the Grid on
+ * the first node named twice. Worked out whenever shown; a failing check is said, never a reason it isn't ready.
+ */
+function Ready({ table, fields, changed }: { table: { id: string; name: string }; fields: number; changed: string }) {
+  const [ready, setReady] = useState<ScheduleReady | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ReadyFix | null>(null);
+  useEffect(() => {
+    let live = true;
+    void tableScheduleReady(table.id)
+      .then((r) => live && (setReady(r), setError(null)))
+      .catch((e) => live && (setReady(null), setError(String(e))));
+    return () => {
+      live = false;
+    };
+  }, [table.id, changed]);
+  useEffect(() => setDialog(null), [table.id]);
+  const fix = (f: ReadyFix) => {
+    if (f.kind !== 'grid') return setDialog(f);
+    askGrid({ table: table.id, when: f.when, then: 'open' });
+    setTableView('grid', table.id);
+  };
+  const head = ready ? readyHeadline(ready) : null;
+  return (
+    <Part
+      title="Ready for a schedule"
+      line="The four lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted."
+      slot="build-ready"
+      empty={null}
+      add={null}
+    >
+      {error && <div className="text-destructive">{error}</div>}
+      {ready && head && (
+        <div className="space-y-1">
+          <div className={SAID_CLASS[head.tone]} data-slot="build-ready-head" data-ready={ready.ready}>
+            {head.words}
+          </div>
+          <ol className="space-y-0.5" data-slot="build-ready-lines">
+            {ready.lines.map((l) => (
+              <ReadyLine key={l.line} line={l} fields={fields} onFix={fix} />
+            ))}
+          </ol>
+          {ready.schedule_fields.length > 0 && (
+            <div className="truncate pt-1 text-muted-foreground" title={ready.schedule_fields.join(', ')} data-slot="build-ready-scheduled">
+              Scheduled fields: {ready.schedule_fields.join(', ')}
+            </div>
+          )}
+        </div>
+      )}
+      {dialog?.kind === 'levels' && <LevelsDialog table={table.id} name={table.name} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'fields' && <FieldsDialog table={table.id} name={table.name} focus={dialog.focus} needsOnly={dialog.needsOnly} onClose={() => setDialog(null)} />}
+    </Part>
+  );
+}
+
+/** One of the four lines: its mark, its title, what it found, and the button that fixes it where it isn't met. */
+function ReadyLine({ line, fields, onFix }: { line: ReadyCheck; fields: number; onFix: (f: ReadyFix) => void }) {
+  const tone = line.ok ? 'ok' : 'warning';
+  const f = readyFix(line);
+  return (
+    <li className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-ready-line" data-line={line.line} data-ok={line.ok}>
+      <span className={cn('w-3 shrink-0 text-center font-semibold', SAID_CLASS[tone])} aria-label={line.ok ? 'met' : 'missing'}>
+        {READY_MARK[tone]}
+      </span>
+      <span className="w-56 shrink-0 font-semibold">{line.title}</span>
+      <span className={cn('min-w-0 flex-1', line.ok ? 'text-muted-foreground' : SAID_CLASS.warning)} title={line.said}>
+        {line.said}
+      </span>
+      {f && (
+        <PanelButton row onClick={() => onFix(f)} disabled={f.kind === 'fields' && fields === 0} title={f.tip} data-slot="build-ready-fix" data-fix={f.kind}>
+          {f.words}
+        </PanelButton>
+      )}
+    </li>
   );
 }
 

@@ -909,6 +909,8 @@ export interface ReadyCheck {
   fields?: string[];
   /** The first repeated or blank rows, counted from 0. */
   rows?: number[];
+  /** A filter picking the first node named twice, for the Grid to open on (workstream 5b). */
+  when?: Record<string, string>;
 }
 
 /** Whether a schedule can map a table: its four lines, what's missing, its schedule fields, its failing checks. */
@@ -2417,6 +2419,8 @@ export interface BenchConfig {
   checks: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
+  /** With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b). */
+  ready: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */
