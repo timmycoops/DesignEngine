@@ -19,7 +19,7 @@ export { ToolButton } from './ToolButton';
 export { type Asker, type AskStep, AskSteps, useAsking } from './Asking';
 export { ScriptEditor, type ScriptProblem } from './ScriptEditor';
 export type { ScriptName, ScriptNames } from './scriptCompletions';
-export { ok, quiet, refused, type Said, saidOf, saidOfError, type SaidTone, warning } from './said';
+export { ok, quiet, refused, SAID_CLASS, type Said, saidOf, saidOfError, type SaidTone, warning } from './said';
 export { SaidLine } from './SaidLine';
 export { Check, Disclosure, PanelButton, TextButton } from './buttons';
 export { TextInput } from './TextInput';

@@ -1300,6 +1300,10 @@ export interface TableListed {
   steps: string[];
   /** When a run last wrote it, milliseconds since 1970; null if nothing has run on it. */
   last_run_unix_ms: number | null;
+  /** How many checks it keeps (0117, workstream 4), the names of those failing now, and how many can't tell. */
+  checks: number;
+  checks_failing: string[];
+  checks_cant_tell: number;
 }
 
 /** One run a table's Run makes (decision 0117, decision 8): the command, its settings, the step it is, in words. */
@@ -2382,6 +2386,8 @@ export interface BenchConfig {
   ranges: string | null;
   /** With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b). */
   analyse: string | null;
+  /** With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b). */
+  checks: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

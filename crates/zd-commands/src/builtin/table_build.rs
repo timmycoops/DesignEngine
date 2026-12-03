@@ -393,6 +393,10 @@ pub struct TableListed {
     /// When a run last wrote it (its reserves dataflow, reading its solids, a script), milliseconds since 1970; none if
     /// nothing has run on it in this project's log.
     pub last_run_unix_ms: Option<u64>,
+    /// How many checks it keeps (0117, workstream 4), the names of those failing now, and how many can't tell.
+    pub checks: usize,
+    pub checks_failing: Vec<String>,
+    pub checks_cant_tell: usize,
 }
 
 /// The commands that run a table: what "last run" counts.
@@ -411,10 +415,14 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
             }
         }
     }
+    // Its checks worked out now, as they're shown everywhere (never stored).
+    let checked = |id| crate::table_checks::table_checks(project, id).unwrap_or_default();
     project
         .objects()
         .filter_map(|o| match &o.body {
-            Body::Table(t) if !t.objects => Some(TableListed {
+            Body::Table(t) if !t.objects => {
+                let checks = if t.checks.is_empty() { Vec::new() } else { checked(o.id) };
+                Some(TableListed {
                 id: o.id,
                 name: o.name.clone(),
                 levels: t.level_names(),
@@ -422,7 +430,11 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
                 inputs: t.inputs.iter().map(|i| TableIn::kind_words(i).to_string()).collect(),
                 steps: t.steps.iter().map(|s| RunStep::kind_words(s).to_string()).collect(),
                 last_run_unix_ms: last.get(&o.id).copied(),
-            }),
+                checks: t.checks.len(),
+                checks_failing: checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::Fails).map(|c| c.check.name.clone()).collect(),
+                checks_cant_tell: checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::CantTell).count(),
+            })
+            }
             _ => None,
         })
         .collect()

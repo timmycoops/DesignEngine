@@ -1,7 +1,7 @@
 import { open as openFile } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type BuildView as Build, joinRuns, objectsAttributes, type RunStep, tableBuildView, tableModel, type TableModelView, undoMark } from '@/bridge';
+import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type RunStep, tableBuildView, tableModel, type TableModelView, undoMark } from '@/bridge';
 import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
@@ -14,6 +14,8 @@ import { LevelsDialog } from './LevelsDialog';
 import { blocksFitting } from './newCase';
 import { runTableSteps } from './tableRun';
 import { byHandRow } from './buildWords';
+import { askCheck } from './checks';
+import { CheckForm, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
 
 /**
@@ -66,6 +68,7 @@ export function BuildView({ table }: { table: { id: string; name: string } }) {
           <Schema table={table} model={model} onSaid={setSaid} />
           <Inputs table={table} build={build} onSaid={setSaid} />
           <Steps table={table} build={build} model={model} onSaid={setSaid} onSettings={() => setSettings(true)} />
+          <Checks table={table} onSaid={setSaid} />
         </div>
       )}
     </div>
@@ -465,6 +468,55 @@ function Steps({ table, build, model, onSaid, onSettings }: { table: { id: strin
           Formulas, worked out whenever shown: {model.fields.filter((f) => f.kind === 'calculated').map((f) => f.name).join(', ')}
         </div>
       )}
+    </Part>
+  );
+}
+
+/**
+ * Checks (0117, workstream 4b): a line each, a tick, cross or question, its name and what it found, worked out whenever
+ * shown, so a Run updates them. + Check opens the short form; a failed check's rows open on Analyse.
+ */
+function Checks({ table, onSaid }: { table: { id: string; name: string }; onSaid: (s: Said | null) => void }) {
+  const { runRecord } = useWorkspace();
+  const { checks, error } = useTableChecks(table.id);
+  const [form, setForm] = useState<{ editing: CheckResult | null } | null>(null);
+  useEffect(() => setForm(null), [table.id]);
+  const remove = async (r: CheckResult) => {
+    const reply = await runRecord('table.remove_check', { table: table.id, check: r.check.id });
+    onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || 'taken off'));
+  };
+  const open = (r: CheckResult) => {
+    askCheck(table.id, r.check.id);
+    setTableView('analyse', table.id);
+  };
+  const failing = (checks ?? []).filter((c) => c.outcome === 'fails').length;
+  return (
+    <Part
+      title="Checks"
+      line={checks && checks.length > 0 ? (failing > 0 ? `${failing} of ${checks.length} failing. A check never stops Run.` : 'Whether its numbers hold, worked out whenever shown.') : 'Whether its numbers hold, worked out whenever shown. None are needed.'}
+      slot="build-checks"
+      empty={checks && checks.length === 0 && !form ? 'No checks: + Check adds one. No rows like these (ash: >40), a total within a tolerance of a number or another table, or every block balances.' : null}
+      add={
+        <PanelButton row variant={form && !form.editing ? 'default' : 'outline'} onClick={() => setForm(form && !form.editing ? null : { editing: null })} title="A check on its numbers: no rows like these, a total within a tolerance, or every block balances" data-slot="build-add-check">
+          <Plus className="size-3" /> Check
+        </PanelButton>
+      }
+    >
+      {form && (
+        <CheckForm
+          key={form.editing?.check.id ?? 'new'}
+          table={table}
+          editing={form.editing}
+          onDone={(s) => (onSaid(s), setForm(null))}
+          onCancel={() => setForm(null)}
+        />
+      )}
+      {error && <div className="text-destructive">{error}</div>}
+      <ol className="space-y-0.5" data-slot="build-check-list">
+        {(checks ?? []).map((r) => (
+          <CheckRow key={r.check.id} result={r} onEdit={() => setForm({ editing: r })} onRemove={() => void remove(r)} onOpen={() => open(r)} />
+        ))}
+      </ol>
     </Part>
   );
 }

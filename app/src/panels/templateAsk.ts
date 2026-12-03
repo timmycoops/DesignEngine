@@ -1,3 +1,4 @@
+import { STARTER_CHECK } from './checks.ts';
 import type { Attributes } from '../filters.ts';
 
 /**
@@ -34,6 +35,8 @@ export interface TemplateAnswers {
   /** Its steps already: a reserves dataflow, an Interrogate. */
   hasReserves: boolean;
   hasInterrogate: boolean;
+  /** It has a check that every block balances already (0117, workstream 4b), so the starter check isn't added. */
+  hasCheck: boolean;
   /** Run it once the steps are added. */
   run: boolean;
 }
@@ -117,6 +120,7 @@ export function whatHappens(a: TemplateAnswers): string {
     ...(a.has ? [] : [`${plural(blocks.count, 'block')} ${a.move ? 'moved' : 'copied'} onto ${solidsLayer(a.table)}`]),
     ...(interrogates(a) ? [`an Interrogate step reading ${plural(coalCount(blocks), 'coal block')} from ${a.model}`] : []),
     `the reserves dataflow, ${recipeWords(a.recipe)}`,
+    ...(a.hasCheck ? [] : [`the check ${STARTER_CHECK.name}`]),
   ];
   const listed = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
   return `Adds to ${a.table}: ${listed}${a.run ? '; then runs it' : ''}. One undo takes it all back.`;
@@ -129,6 +133,7 @@ export function progressLines(a: TemplateAnswers): string[] {
     ...(a.has ? [] : [`${a.move ? 'Moving' : 'Copying'} ${plural(blocks.count, 'block')} onto ${solidsLayer(a.table)}`]),
     ...(interrogates(a) ? [`Adding Interrogate: ${plural(coalCount(blocks), 'coal block')} from ${a.model}`] : []),
     `Adding the reserves dataflow, ${a.recipe?.kind === 'starter' ? 'a fresh starter' : 'its own copy'}`,
+    ...(a.hasCheck ? [] : [`Adding the check ${STARTER_CHECK.name}`]),
     ...(a.run ? ['Running it'] : []),
   ];
 }
