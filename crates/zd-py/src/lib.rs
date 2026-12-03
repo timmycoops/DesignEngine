@@ -315,6 +315,29 @@ impl PySession {
         to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// One of a table's saved charts worked out (decision 0117, workstream 3), by its name or id: its categories, each
+    /// series' marks (value by the field's own rule, rows under it, the words that pick them), a scatter's points, and
+    /// what it says about itself. Saved by `table.save_chart`.
+    fn table_chart(&self, py: Python<'_>, table: &str, chart: &str) -> PyResult<Py<PyAny>> {
+        let c = zd_commands::table_chart::saved_chart(self.inner.project(), object_id(table)?, chart).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// A table as the Grid shows it (Tables and scripts plan, decision 1): `ask` as the app sends it (`when`, `group`,
+    /// `open`, `columns`, `sort`, `limit`), each group added up by every field's own rule.
+    #[pyo3(signature = (table, ask=None))]
+    fn table_grid(&self, py: Python<'_>, table: &str, ask: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
+        let ask: zd_commands::table_grid::GridAsk = match ask {
+            Some(a) => serde_json::from_value(from_py(a)?).map_err(|e| CommandError::new_err(e.to_string()))?,
+            None => serde_json::from_value(serde_json::json!({})).map_err(|e| CommandError::new_err(e.to_string()))?,
+        };
+        let project = self.inner.project();
+        let o = project.object(object_id(table)?).ok_or_else(|| CommandError::new_err("no such table"))?;
+        let zd_core::Body::Table(t) = &o.body else { return Err(CommandError::new_err(format!("{} isn't a table", o.name))) };
+        let g = zd_commands::table_grid::grid_with(t, &ask, &|id| project.object(id).cloned()).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(g).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// The nodes one of a table's ranges holds now, by name (decision 0113), the range by its name or id.
     fn range_nodes(&self, table: &str, range: &str) -> PyResult<Vec<String>> {
         let all = zd_commands::builtin::table_ranges(self.inner.project(), object_id(table)?).map_err(|e| CommandError::new_err(e.to_string()))?;
@@ -716,6 +739,8 @@ fn table_json(table: &zd_core::Table) -> Value {
         "rows": table.rows(),
         "inputs": table.inputs,
         "steps": table.steps,
+        "views": table.views,
+        "charts": table.charts,
         "units": table.columns.iter().map(|c| (c.name.clone(), json!(c.unit))).collect::<serde_json::Map<String, Value>>(),
         "columns": table.columns.iter().map(|c| (c.name.clone(), match &c.values {
             zd_core::ColumnValues::Number(v) => json!(v),

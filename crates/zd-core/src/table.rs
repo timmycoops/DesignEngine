@@ -330,6 +330,12 @@ pub struct Table {
     /// Its ranges (decision 0113): named filters, defined once and used by name in its setup, steps and looks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<crate::Range>,
+    /// Its views (decision 0117, workstream 3): what the Grid shows, kept by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<crate::TableView>,
+    /// Its charts (decision 0117, workstream 3): bars, lines, scatters and histograms, kept by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub charts: Vec<crate::TableChart>,
     /// The moves its last run's steps made (decision 0115), in the order made: a row a move, saved beside its columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<TableMove>,

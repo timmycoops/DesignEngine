@@ -68,6 +68,12 @@ pub fn range_uses(project: &Project, object: &Object, table: &Table) -> Vec<(Obj
             }
         }
     }
+    for v in &table.views {
+        add(&v.when, format!("view {}", v.name));
+    }
+    for c in &table.charts {
+        add(&c.when, format!("chart {}", c.name));
+    }
     for r in &table.ranges {
         add(&r.words, format!("range {}", r.name));
     }

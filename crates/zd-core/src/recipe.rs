@@ -191,13 +191,18 @@ pub enum LibraryBody {
     /// lookups, its add-ons, and the scripts it loads.
     Dataflow { flow: LibraryFlow },
     /// A whole recipe: the dataflow, the parameter tables the table's setup reads in order, the levels it expects, and
-    /// the table's ranges (0113), their words naming other ranges by name, since ids differ from table to table.
+    /// the table's ranges (0113), their words naming other ranges by name, since ids differ from table to table; and
+    /// its views and charts (0117, workstream 3), their words naming ranges by name the same way.
     Recipe {
         flow: LibraryFlow,
         tables: Vec<NamedTable>,
         levels: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ranges: Vec<crate::Range>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        views: Vec<crate::TableView>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        charts: Vec<crate::TableChart>,
     },
     /// A range (0113): its words, other ranges named by name, or the nodes it picked.
     Range { range: crate::Range },

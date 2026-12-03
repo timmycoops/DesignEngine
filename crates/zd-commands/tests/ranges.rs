@@ -309,13 +309,28 @@ fn copy_compare_and_the_library_carry_ranges() {
     s.run("table.own_recipe", json!({ "table": id })).unwrap();
     s.run("range.save", json!({ "table": id, "name": "Near", "words": { "strip": "1-3" } })).unwrap();
     s.run("range.save", json!({ "table": id, "name": "Near coal", "words": { "range": "Near", "strip": "!2" } })).unwrap();
+    // A view and a chart on Near (decision 0117, workstream 3), carried as the ranges are.
+    let field = table(&s, id).columns.iter().find(|c| matches!(c.values, ColumnValues::Number(_)) && c.rule.is_some()).unwrap().name.clone();
+    s.run("table.save_view", json!({ "table": id, "name": "Near by strip", "when": { "range": "Near" }, "group": ["strip"] })).unwrap();
+    s.run("table.save_chart", json!({ "table": id, "name": "Near bars", "kind": "bars", "when": { "range": "Near" }, "fields": [field], "along": "strip" })).unwrap();
+    // Run again keeps them, as it keeps the ranges.
+    let (views, charts) = (table(&s, id).views, table(&s, id).charts);
+    s.run_table(id, &[]).unwrap();
+    assert_eq!((table(&s, id).views, table(&s, id).charts), (views, charts), "a run keeps its views and charts");
 
     // Copy table copies them; Compare lists a range that differs first.
     let copy = created(&s.run("table.copy", json!({ "table": id, "name": "Copy" })).unwrap()).into_iter().find(|&c| matches!(s.project().object(c).unwrap().body, Body::Table(_))).unwrap();
     assert_eq!(table(&s, copy).ranges, table(&s, id).ranges, "the same ranges, the same ids");
+    assert_eq!((table(&s, copy).views, table(&s, copy).charts), (table(&s, id).views, table(&s, id).charts), "the same views and charts");
     s.run("range.save", json!({ "table": copy, "range": "Near", "name": "Near", "words": { "strip": "1-2" } })).unwrap();
     let c = table_compare(s.project(), id, copy).unwrap();
     assert_eq!(c.recipe.first().map(String::as_str), Some("range Near: strip: 1-3 against strip: 1-2"), "{:?}", c.recipe);
+    assert!(!c.recipe.iter().any(|r| r.starts_with("chart") || r.starts_with("view")), "{:?}", c.recipe);
+    s.run("table.save_chart", json!({ "table": copy, "chart": "Near bars", "name": "Near bars", "kind": "bars", "when": { "range": "Near" }, "fields": [field], "along": "block" })).unwrap();
+    s.run("table.save_view", json!({ "table": copy, "name": "Copy's own" })).unwrap();
+    let c = table_compare(s.project(), id, copy).unwrap();
+    assert!(c.recipe.iter().any(|r| r == "chart Near bars set differently"), "{:?}", c.recipe);
+    assert!(c.recipe.iter().any(|r| r == "view Copy's own only in Copy"), "{:?}", c.recipe);
 
     // Saved to the library and added to another table, `strip` mapped to `strip`, a word on `ply` left out.
     let dir = std::env::temp_dir().join(format!("zd-ranges-{}-library", std::process::id()));
@@ -343,6 +358,12 @@ fn copy_compare_and_the_library_carry_ranges() {
     let names: Vec<&str> = t.ranges.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["Near", "Near coal"]);
     assert_eq!(t.ranges[1].words.get("range"), Some(&t.ranges[0].id.to_string()));
+    // And its view and chart, their words naming this table's Near by its id.
+    assert_eq!(t.views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Near by strip"]);
+    assert_eq!(t.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Near bars"]);
+    assert_eq!(t.views[0].when.get("range"), Some(&t.ranges[0].id.to_string()));
+    assert_eq!(t.charts[0].when.get("range"), Some(&t.ranges[0].id.to_string()));
+    assert_eq!(zd_commands::table_chart::saved_chart(s.project(), third, "Near bars").unwrap().categories, ["1", "2", "3"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

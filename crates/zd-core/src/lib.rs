@@ -4,6 +4,7 @@
 //! (ids, layers, objects and their revisions), and the project that holds every revision with an
 //! undo history. Commands live in `zd-commands`.
 
+pub mod analyse;
 mod attributes;
 mod bounds;
 mod dataflow;
@@ -28,6 +29,7 @@ pub mod table_model;
 mod validity;
 mod workflow;
 
+pub use analyse::{ChartKind, TableChart, TableView, ViewSort};
 pub use attributes::intern;
 pub use bounds::Aabb;
 pub use script::{Script, columns_looked_up_in, curves_in, loads_in, lookups_in, parameters_read_in};

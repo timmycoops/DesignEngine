@@ -525,6 +525,16 @@ impl Geometry {
     }
 }
 
+/// The column a block's geometry with no rule of its own is weighed by, row by row (decision 0086): thickness, width and
+/// dip by the `area` beside them; none for area and length, which a chart counts.
+pub(crate) fn geometry_weight<'a>(table: &'a Table, name: &str) -> Option<&'a str> {
+    let column = table.column(name)?;
+    if column.rule.is_some() || !matches!(Geometry::of(name)?, Geometry::Thickness | Geometry::Width | Geometry::Dip) {
+        return None;
+    }
+    table.beside(name, "area")
+}
+
 /// Each leaf's block: its words for the levels above the seam (the column a reserves run makes), as `Dataflow::
 /// column_levels` splits them; every level but the last where there's no seam level.
 fn blocks_of(table: &Table, leaves: &[usize]) -> Vec<String> {

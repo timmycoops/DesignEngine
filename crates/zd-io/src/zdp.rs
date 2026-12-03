@@ -322,6 +322,11 @@ struct TableAt {
     /// Its ranges (decision 0113).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ranges: Vec<zd_core::Range>,
+    /// Its views and charts (decision 0117, workstream 3): settings, not values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    views: Vec<zd_core::TableView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    charts: Vec<zd_core::TableChart>,
     /// The Parquet entry its moves are kept in (decision 0115), a row a move; none where its run moved nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     moves: String,
@@ -595,6 +600,8 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     levels: table.levels.clone(),
                     fraction_sets: table.fraction_sets.clone(),
                     ranges: table.ranges.clone(),
+                    views: table.views.clone(),
+                    charts: table.charts.clone(),
                     moves,
                     ends: table.ends.clone(),
                 };
@@ -1045,7 +1052,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
                                 .collect::<Result<Vec<_>, StoreError>>()?;
                             zd_core::moves_of(&ResultsTable { columns, ..ResultsTable::default() })
                         };
-                        let mut table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, moves, ends: at.ends };
+                        let mut table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, views: at.views, charts: at.charts, moves, ends: at.ends };
                         // A setup saved before decision 0117, read into its inputs and steps (decision 12).
                         if let Some(setup) = at.setup
                             && table.inputs.is_empty()

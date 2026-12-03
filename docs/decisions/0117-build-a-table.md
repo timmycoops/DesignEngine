@@ -246,6 +246,56 @@ stays on hold.
   - A new table's name keeps the focus while the dock puts its new tab in front (it took it a moment after, once in
     six desk runs).
 
+### Workstream 3a, views and charts in the engine (agreed 3 December: "Yes, build 3a")
+
+The plan's three questions answered as recommended: a histogram weighs each row by its field's own weight, with a
+Count rows switch; a scatter shows every row up to 50,000 points, then an even sample, said on the chart; charts in the
+report wait (3c, later).
+
+- **Kept on the table** (`zd_core::analyse`): `Table.views`, each a `TableView` (its filter words, the word columns
+  grouped by, the fields shown, the sort: what the Grid shows, by name), and `Table.charts`, each a `TableChart` (bars,
+  line, scatter or histogram; its filter words; its fields; what it goes along, a step, what it's split by; Count rows).
+  Both keep a range by its id, as every filter's words do (0113), so a renamed range follows and a range a view or chart
+  uses can't be deleted. Saved in the `.zdp` with the table's other settings; a table saved before opens with none.
+- **Commands**, each the table's next revision and one undo: `table.save_view` and `table.save_chart` (a new one, or
+  one changed by its name or id, its name unique on the table), `table.remove_view` and `table.remove_chart`. A chart
+  is refused where its kind lacks what it needs (bars one field along a level or words column, a line one field or
+  more, a scatter two, a histogram one), where a field charted holds words, where bars go along numbers, or where a
+  line along a field of numbers has no step.
+- **Carried**: Copy table copies them; Compare lists a view or chart only on one table, or set differently, after the
+  ranges; a library recipe keeps them with their words naming ranges by name, and Add from library puts them back
+  naming that table's ranges by id, their keys mapped as a range's are. A Run keeps them.
+- **Worked out in the engine** (`zd-commands/src/table_chart.rs`, `table_chart`): every bar, step and bin added up by
+  its field's own rule over its rows (`add_up_column`, the Grid's; a calculated column's `group_value`), so a quality
+  is weighted by its tonnes and never an average of averages. Bars go along a level or words column in its own order
+  (its positions, a seam's stack, a bench's RL, else natural), stacked by a second one, each series saying whether it
+  adds up (tonnes stack; a quality's bars sit side by side). A line takes one or more fields along a level, or along a
+  field of numbers in steps of a width. A scatter is a point a row with both values, coloured by a level. A histogram
+  bins one field (a width, else 20 even bins over its values, each bin from its start up to its end, the last closed),
+  each bin its rows' weight: a weighted field's weight (its field, times the other where it has one), a ratio's `per`,
+  a thickness, width or dip's area; a field with no weight of its own counts rows and says so. Each mark carries the
+  rows under it and the chart's words with its own (`strip: 2`, `seam: L`); `chart_mark_rows` gives its rows exactly,
+  for clicking through in 3b. Bins wider than 2,000 are refused, saying so.
+- **Read** by the app as `table_chart` and `table_chart_rows` (a saved chart or one being set), and by Python as
+  `table_chart(table, chart)`; Python's `table_grid(table, ask)` reads the Grid as the app does, and a table's
+  `views` and `charts` show on `object()`.
+- Tests (`zd-commands/tests/table_charts.rs`, tolerance 1e-9 relative): three strips of 100, 200 and 300 t make bars of
+  exactly those, stacked by seam to the same; ash at 10 % on 100 t and 20 % on 300 t charts as 17.5 %, not 15 %; a line
+  of ash along the strips is 10, 13.6 and 20 %; a histogram of ash in 5 % bins holds 220, 80 and 300 t, adding up to the
+  600 t total, counted 2, 1 and 1 with Count rows, and a histogram of tonnes counts rows and says so; a scatter has a
+  point a row the filter keeps, and 140,000 rows show 50,000 points, every 2.8th, said; a calculated column charts by
+  its own rule; save, change, undo, refusals and remove; a range renamed is followed, and its delete refused naming
+  the view and chart; the `.zdp` round trip. `tests/ranges.rs` carries them through Copy table, Compare, a Run and a
+  library recipe; a bin's edges are checked where twenty steps add up a rounding short of the largest value, which a
+  first PIT B run found (one row of 622 left out of its histogram). Python: a chart saved and read, against the Grid.
+- Desk: on the demo (`workflow demo reserves table`), bars by strip of in situ coal tonnes and two qualities on Reserves
+  Base and Reserves 50m: 36 bars, each equal to the Grid's strip row (largest difference 0).
+  PIT B (draped blocks, counts and timings only): a table of its 622 blocks from solids, bars of volume equal to the
+  Grid's rows (largest difference 0), a histogram of all 622 rows, a scatter of 622 points, each under 1 ms. The large
+  mine (synthetic): a table of its 140,220 blocks from solids in 16 s, bars in 8 ms equal to the Grid, a histogram of
+  every row in 3 ms, a scatter of 50,000 of 140,220 rows in 98 ms (release build, read from Python, so with the reply
+  turned into Python's objects).
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -253,5 +303,12 @@ stays on hold.
 - Solids added to a table already made are its first solids only; more come by Take in again.
 - Opening a project converts a table's setup without logging a run; it is kept when the project is saved.
 - Not checked on PIT B: no project with a PIT B reserves table is in the golden data.
+- A histogram bin's or a line step's words are an inclusive range (`ash: 15-20`): a row exactly on a bin's upper edge
+  is counted in the next bin but also picked by this bin's words. The filter syntax has no half-open range;
+  `chart_mark_rows` gives a mark's rows exactly, and clicking through uses it.
+- Bars go along a level or column of words, as the Grid groups: a strip column a CSV gave as numbers is refused until
+  it's a column of words.
+- A stacked bar of a quality is left to the app to draw side by side (`adds_up` false); the engine adds up each part
+  alone either way.
 - One template so far, Reserves. Its blocks question offers design layers only; blocks picked on Design come in by New
   table from these blocks first.
