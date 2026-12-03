@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Columns3, Download, FileUp, Focus, MousePointerSquareDashed, Palette } from 'lucide-react';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid } from '@/bridge';
 import { type When, whenText } from '@/filters';
@@ -7,7 +7,8 @@ import { CellInput, Check, Choice, Field, FilterInput, GroupBy, IconButton, Obje
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, fieldRows, type Isolation, isolation, nodeForLeaf, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, fieldRows, type Isolation, isolation, nodeForLeaf, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { onPickNode, pickedNodeNow, pickNode } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
@@ -287,6 +288,27 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
     // Only a new pick moves the table; the breakdown it lands on doesn't.
   }, [last, follow, tableKey, breakdown !== null]);
 
+  // A node picked in another open table: the same node here, by its levels' values (decision 0117, decision 4).
+  const shared = useSyncExternalStore(onPickNode, pickedNodeNow);
+  useEffect(() => {
+    if (!table || !breakdown || !tree || follow !== 'on' || !shared || shared.table === table.id) return;
+    const found = sameNodeIn(tree, breakdown.levels, shared);
+    if (!found) return;
+    if (found.length === breakdown.levels.length) {
+      const at = nodeForLeaf(breakdown.levels, found);
+      setNode(at.node);
+      setOpen(at.open);
+      setLeaf(found);
+      setExpanded((e) => new Set([...e, ...at.node.map((_, i) => keyOf(at.node.slice(0, i + 1))), keyOf([])]));
+    } else {
+      setNode(found);
+      setOpen([]);
+      setLeaf(null);
+      setExpanded((e) => new Set([...e, ...found.slice(0, -1).map((_, i) => keyOf(found.slice(0, i + 1))), keyOf([])]));
+    }
+    // Only a new pick moves the table.
+  }, [shared?.at, follow, tree !== null, breakdown !== null]);
+
   const rows = useMemo(() => (breakdown ? fieldRows(breakdown, fields === 'all', folded) : []), [breakdown, fields, folded]);
 
   // The grid (Tables and scripts plan, decision 1): the fields the Breakdown shows, as columns, over every leaf the
@@ -319,6 +341,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const groupIsLevels = groupBy.every((g, i) => levelsNow[i] === g);
   const pickRow = (r: GridRow) => {
     setSaid(null);
+    if (table && breakdown) pickNode(table.id, breakdown.levels, r.kind === 'leaf' && r.words ? r.words : groupIsLevels ? r.path : []);
     if (r.kind === 'leaf' && r.words) {
       setNode(r.words);
       setOpen([]);
@@ -405,6 +428,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   }, [followKey]);
 
   const show = (path: string[]) => {
+    if (table && breakdown) pickNode(table.id, breakdown.levels, path);
     setNode(path);
     setOpen([]);
     setLeaf(null);
@@ -531,7 +555,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const crumbs: { label: string; path: string[] }[] =[{ label: 'All', path: [] }, ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   return (
-    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table" data-table={tableId}>
+    <div className="flex h-full min-h-0 text-xs" data-tool-panel="reserves-table" data-table={tableId} data-node={node.join(' > ')} data-leaf={leaf?.join(' > ') ?? ''}>
       <div className="flex w-52 shrink-0 flex-col border-r border-border">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
           {picker}
@@ -682,7 +706,7 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
               <Choice value={across} options={ACROSS} labels={ACROSS_LABELS} onChange={setAcross} label="Across the node: its children, or every leaf top of the stack to the bottom" />
             </Field>
           )}
-          <Choice value={follow} options={FOLLOWS} labels={FOLLOW_LABELS} onChange={setFollow} label="Follow a solid picked in the view" />
+          <Choice value={follow} options={FOLLOWS} labels={FOLLOW_LABELS} onChange={setFollow} label="Follow a block picked in the view or in another open table" />
           <span className="ml-auto flex items-center gap-1">
             <SaidLine said={said} inline />
             <Button

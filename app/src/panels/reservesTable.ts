@@ -150,6 +150,29 @@ export function nodeForLeaf(levels: string[], leaf: string[]): { node: string[];
   return { node: leaf.slice(0, at), open: [leaf.slice(0, at + 1)] };
 }
 
+/**
+ * A node picked in another table, in this one (decision 0117, decision 4): its values by level name, top down, as far as
+ * this table's levels have them in order, then as deep as this table's tree holds them. None when nothing is shared.
+ */
+export function sameNodeIn(tree: { path: string[]; children: { path: string[]; children: unknown[] }[] } | null, levels: string[], picked: { levels: string[]; path: string[] }): string[] | null {
+  const by = new Map(picked.levels.slice(0, picked.path.length).map((l, i) => [l.toLowerCase(), picked.path[i]]));
+  const wanted: string[] = [];
+  for (const l of levels) {
+    const v = by.get(l.toLowerCase());
+    if (v === undefined) break;
+    wanted.push(v);
+  }
+  let at = tree as { path: string[]; children: unknown[] } | null;
+  const found: string[] = [];
+  for (const v of wanted) {
+    const next = (at?.children as { path: string[]; children: unknown[] }[] | undefined)?.find((c) => c.path[found.length] === v);
+    if (!next) break;
+    found.push(v);
+    at = next;
+  }
+  return found.length ? found : null;
+}
+
 export const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
 export const startsWith = (path: string[], head: string[]) => head.length <= path.length && head.every((w, i) => w === path[i]);
 

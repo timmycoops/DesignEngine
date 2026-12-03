@@ -2,7 +2,7 @@
 // rows, what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, setCase, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
+import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
 import { TOOLS } from '../src/tools.ts';
 
@@ -75,7 +75,7 @@ test('an object opens in its section by its kind', () => {
   assert.equal(sectionOf('solid'), null);
 });
 
-test('opening a table makes it the one the top row runs; a result is its grid; parameters open in the table', () => {
+test('opening a table puts its tab in front, the one the top row runs; a result is its grid; parameters open in the table', () => {
   resetItems();
   let told = 0;
   const stop = onItem(() => told++);
@@ -102,10 +102,8 @@ test('opening a table makes it the one the top row runs; a result is its grid; p
   assert.equal(paramNow(), 'romb');
   openObject(objects.find((o) => o.id === 'res'));
   assert.deepEqual(itemNow(), { section: 'dataflows', id: 'res' });
-  // The top row's table picked: the table open follows it.
-  setCase('c50');
-  assert.equal(caseOpen(), 'c50');
-  assert.deepEqual(itemNow(), { section: 'dataflows', id: 'res' }, 'a table picked on the top row leaves the Library open');
+  // The Library on the Tables tab: the top row still runs the table last in front.
+  assert.equal(caseOpen(), 'base');
   stop();
   const was = told;
   openItem('inputs', OBJECTS);

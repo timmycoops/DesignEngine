@@ -219,6 +219,33 @@ stays on hold.
     or its Interrogate already) and the tools and Tables side tests (no Make a table panel or tool, the Solids row's New
     table).
 
+- **Workstream 2d, tabs** (`tables/table-tabs`).
+  - **The Tables side is a dock of tabs**, as Design's panels are (0076): the Tables tab, fixed, holds the front screen,
+    the library and the schedule; a table opened from the list opens in a tab of its own, named for it and renamed with
+    it, and opened again goes to its tab. A deleted table's tab closes. Closing a tab puts the next to its right in
+    front, or the one before it, or the Tables tab on the page it showed.
+  - **Each tab keeps its own**: how the table is shown (Build, grid, parameters, ranges, its steps), its own parameter
+    table or dataflow open, its grid's filter, node and fields, and its steps' place, while another is in front. Its
+    settings asked for open on its own Build only.
+  - **Tabs drag side by side**, dockview's own drag; two tables on screen at once each show their own.
+  - **Follow the pick**, on by default as before: a block or node picked in one table's grid is picked in every other
+    open table following the pick, by its node key (its levels' values by level name, top down, as deep as that table
+    holds them: a block it hasn't, its strip); a solid picked on Design is followed by each table as before.
+  - **Kept with the project**: the tabs and their layout are display state (`Display::table_tabs`, saved in the `.zdp`,
+    never a revision, not unsaved work), written a moment after the layout changes and laid out again as the project
+    opens. The pop-out window holds the dock as it is.
+  - **No picker on the top row**: Run runs the table in front, or the one last in front while the Tables tab is; a
+    table with no reserves dataflow is said to run on its Build.
+  - Tests: the engine's `.zdp` round trip keeps `table_tabs` (`zd-io/tests/zdp.rs`); the app's `tableTabs.test.mjs`
+    (a tab a table, opened again its tab, views and parameters per tab, the Tables tab's page kept, closing, a layout
+    laid out again, a pick told once a pick, the same node by level names in another tree) and the Tables side and
+    Build tab tests per table. Desk on the demo: library 28/28 (opened again its tab, each tab as it was left, Base
+    and 50m side by side following one pick, saved and reopened laid out the same, no pick carried over), case 77/77,
+    fields 17/17, ranges 12/12, take in again 11/11, shell 72/72 (the pop-out takes the tabs with it). The dataflow
+    check's three failures are among main's five.
+  - A new table's name keeps the focus while the dock puts its new tab in front (it took it a moment after, once in
+    six desk runs).
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read

@@ -20,7 +20,14 @@ changes the map here first, in its own decision.
   workflows. In the middle, the view, its view bar, what tools work on at its foot, and documents opened over it (Face
   design, a workflow). On the right, the one tool slot, chosen by the ribbon with no tool list of its own, and
   Properties under it. Under the view, the Objects table and the Run log.
-- **Tables:** no row of tools; one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`). It opens on its
+- **Tables:** no row of tools; one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`), itself a dock
+  of tabs (0117, decision 4: a nested `DockviewReact`, ids in `panels/tableTabs.ts`). The Tables tab (fixed, no close)
+  holds the front screen, the library and the schedule; a table opened is a tab of its own (`table:<id>`), opened again
+  its tab, each with its own view, parameters, filter and step (per table in `tablesSide.ts`: `tableViewOf`, `paramOf`;
+  pass the table to `setTableView`, `showParam` and `openSettings` from inside a tab). Tabs drag side by side; the
+  layout is display state kept with the project (`table_tabs`/`set_table_tabs`, written a moment after it changes,
+  read again when another project opens), and goes with the pop-out. Follow the pick across tables: `pickNode` and
+  `sameNodeIn`, by level names and values. The Tables tab opens on its
   front screen (0117, decision 3: `TablesHome`, `section: 'home'` in `workspace/tablesSide.ts`): every table, a row
   each (the engine's `tables_list`: levels, rows, what it's made from, last run, Schedule), + New table (`table.new`,
   opened with its name ready to type over) at the top, Library at the right. The library
@@ -46,7 +53,7 @@ changes the map here first, in its own decision.
   - What a tool works on (Picked, Its layer, On show): the foot of the view (`WorksOnBar`, `panels/worksOn.ts`); Cut
     solids and Interrogate read it, and say what it takes where their own choice was. A new tool that takes solids
     reads it too.
-  - Running a case: Run in the top row (`CaseRun`), on the case picked there or opened in the list.
+  - Running a case: Run in the top row (`CaseRun`), on the table in front (no picker: the tab is the table, 0117).
   - Making a reserves table from solids: Use a template… on a table's bar, Reserves (`ReservesTemplate.tsx`, 0117
     workstream 2c: Make a table's questions of 0116 asked of the table open, steps added, one undo). Design's Solids row
     has New table from these blocks (works-on): a new table with them as its first input, opened on Build.

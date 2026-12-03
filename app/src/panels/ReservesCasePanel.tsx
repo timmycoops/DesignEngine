@@ -56,24 +56,19 @@ const kindWords = { input: 'the blocks', built_in: 'Built-in', formula: 'Formula
 export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | null }) {
   const { summary, selection, notebookOf, drafts, setDraft, runRecord, undoTo, openTool, setSelection, zoomTo } = useWorkspace();
   const tables = useMemo(() => (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own), [summary]);
-  const [pick, setPick] = useState<string | null>(caseTable);
+  const [picked, setPicked] = useState<string | null>(caseTable);
   const followed = notebookOf?.table ?? null;
   const last = selection[selection.length - 1] ?? null;
+  // In a table's tab (decision 0117, decision 4) the tab is the table: another case asked for opens in its own tab.
+  const setPick = (id: string | null) => (caseTable ? id && id !== caseTable && openItem('case', id) : setPicked(id));
   useEffect(() => {
-    if (last && tables.some((t) => t.id === last)) setPick(last);
+    if (!caseTable && last && tables.some((t) => t.id === last)) setPicked(last);
   }, [last, tables]);
   useEffect(() => {
-    if (followed) setPick(followed);
+    if (!caseTable && followed) setPicked(followed);
   }, [followed]);
-  // The case opened in the Tables side's list (decision 0108, workstream 4).
-  useEffect(() => {
-    if (caseTable) setPick(caseTable);
-  }, [caseTable]);
-  const table = tables.find((t) => t.id === pick) ?? tables[tables.length - 1] ?? null;
-  // A case opened here another way (a table picked, Open in the case) is the one the list and the top row show.
-  useEffect(() => {
-    if (table && caseTable && table.id !== caseTable) openItem('case', table.id);
-  }, [table?.id]);
+  const pick = caseTable ?? picked;
+  const table = tables.find((t) => t.id === pick) ?? (caseTable ? null : (tables[tables.length - 1] ?? null));
   // Anything the case reads may move it: its blocks, dataflow and tables, saved; the table run again.
   const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
 
@@ -214,7 +209,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
   const sentStep = useRef(0);
   useEffect(() => {
     const edited = notebookOf?.edited;
-    if (!column || !edited || !notebookOf || notebookOf.n === sentStep.current) return;
+    if (!column || !edited || !notebookOf || notebookOf.n === sentStep.current || (notebookOf.table && notebookOf.table !== table?.id)) return;
     const k = column.steps.findIndex((s) => s.step === edited.step && (s.dataflow ?? column.dataflow_id) === edited.dataflowId);
     if (k < 1) return;
     sentStep.current = notebookOf.n;
@@ -540,10 +535,10 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         <DataflowChain state={state} open={openState?.dataflow ?? null} addOns={addOnNames} fallback={column?.dataflow ?? '…'} onOpen={(d) => (setSetupOpen(false), setOpenFlow(d.reserves ? null : d.dataflow))} />
         {openRow && <span className="text-muted-foreground">rows, on {rangeWords(openRow)}</span>}
         {/* Its settings are on Build now, from the reserves step (decision 0117, decision 2). */}
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={openSettings} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from: on Build, from its reserves step">
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => openSettings(table.id)} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from: on Build, from its reserves step">
           <Settings2 className="size-3" /> Settings…
         </Button>
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('build')} data-slot="case-build" title="Back to Build: its schema, inputs and steps">
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('build', table.id)} data-slot="case-build" title="Back to Build: its schema, inputs and steps">
           ‹ Build
         </Button>
         <span className="ml-auto flex flex-wrap items-center gap-x-3">

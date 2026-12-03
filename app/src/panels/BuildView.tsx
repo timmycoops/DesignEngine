@@ -6,7 +6,7 @@ import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, type Sai
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
-import { openItem, setTableView, takeSettings } from '@/workspace/tablesSide';
+import { onItem, openItem, setTableView, takeSettings } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
 import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
@@ -30,7 +30,9 @@ export function BuildView({ table }: { table: { id: string; name: string } }) {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   // The reserves dataflow's own settings, today's Setup view, opened from its step (decision 2).
-  const [settings, setSettings] = useState(() => takeSettings());
+  const [settings, setSettings] = useState(() => takeSettings(table.id));
+  // Kept in its tab, so its settings asked for while it shows open here too.
+  useEffect(() => onItem(() => takeSettings(table.id) && setSettings(true)), [table.id]);
   useEffect(() => {
     let live = true;
     void Promise.all([tableBuildView(table.id), tableModel(table.id)])
@@ -433,7 +435,7 @@ function Steps({ table, build, model, onSaid, onSettings }: { table: { id: strin
             </span>
             {s.step.kind === 'reserves' && (
               <>
-                <PanelButton row onClick={() => setTableView('recipe')} title="Follow a block through its steps: what each read and did" data-slot="build-step-open">
+                <PanelButton row onClick={() => setTableView('recipe', table.id)} title="Follow a block through its steps: what each read and did" data-slot="build-step-open">
                   Its steps
                 </PanelButton>
                 <PanelButton row onClick={onSettings} title="Its add-ons, settings tables in order and where each field comes from" data-slot="build-step-settings">

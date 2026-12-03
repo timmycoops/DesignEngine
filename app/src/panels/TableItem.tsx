@@ -1,6 +1,6 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { BookDown, BookUp, Copy, GitCompare, LayoutTemplate, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
 import { CellInput, Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -30,10 +30,15 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
   const [said, setSaid] = useState<Said | null>(null);
   // Its name, typed over in place (decision 0117, decision 1); a table just made opens with it ready.
   const [naming, setNaming] = useState<string | null>(null);
+  // When its name opened to type over: a table just made opens in a new tab, and the dock may take the focus as it puts
+  // the tab in front, a moment after; the name keeps it.
+  const namingSince = useRef(0);
   useEffect(() => {
     setForm(null);
     setSaid(null);
-    setNaming(takeNaming(table.id) ? table.name : null);
+    const fresh = takeNaming(table.id);
+    namingSince.current = fresh ? performance.now() : 0;
+    setNaming(fresh ? table.name : null);
   }, [table.id]);
   const rename = async () => {
     const name = naming?.trim() ?? '';
@@ -65,7 +70,11 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
             autoFocus
             onFocus={(e) => e.currentTarget.select()}
             onChange={setNaming}
-            onBlur={() => void rename()}
+            onBlur={(e) => {
+              const box = e.currentTarget;
+              if (performance.now() - namingSince.current < 500 && naming === table.name) return void setTimeout(() => (box.focus(), box.select()));
+              void rename();
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
               if (e.key === 'Escape') setNaming(null);
@@ -73,7 +82,7 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
             data-slot="table-name-input"
           />
         )}
-        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table: Build (its schema, inputs and steps, and Run), its grid, its own parameters, or its ranges" />
+        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={(v) => setTableView(v, table.id)} label="Show the table: Build (its schema, inputs and steps, and Run), its grid, its own parameters, or its ranges" />
         {view === 'recipe' && (
           <span className="text-muted-foreground" data-slot="table-recipe-note">
             its reserves dataflow, a step at a time

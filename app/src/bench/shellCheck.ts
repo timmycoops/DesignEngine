@@ -301,9 +301,11 @@ export async function checkShell(
       own_window: !!outPage && outPage !== document,
       side: sideNow(),
       run_on_main: !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]'),
+      // Its dock of tabs goes with it (decision 0117, decision 4).
+      tabs_out: !!outPage?.querySelector('[data-slot="table-tabs"] .dv-tab'),
       view: size().width,
     };
-    expect('Pop out puts the Tables side in a window of its own, the main window on Design with the case and Run on its ribbon', outSaid.where === 'popout' && outSaid.own_window && outSaid.side === 'design' && outSaid.run_on_main && Math.abs(outSaid.view - viewOnDesign) <= 10, { ...outSaid, was: viewOnDesign });
+    expect('Pop out puts the Tables side and its tabs in a window of its own, the main window on Design with the case and Run on its ribbon', outSaid.where === 'popout' && outSaid.own_window && outSaid.side === 'design' && outSaid.run_on_main && outSaid.tabs_out && Math.abs(outSaid.view - viewOnDesign) <= 10, { ...outSaid, was: viewOnDesign });
     outPage?.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
     await settle();
     outPage?.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();

@@ -87,6 +87,10 @@ pub struct Display {
     /// order made: what's shown, saved with the project, not undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub field_sets: Vec<FieldSet>,
+    /// The Tables side's tabs (decision 0117, decision 4): the tables open and how their tabs lie, side by side or in
+    /// a stack, as the app's dock writes them. Saved with the project, never a revision; the engine only keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_tabs: Option<serde_json::Value>,
 }
 
 /// A field set of the units table (Reserves case plan, decision 12): its name and the fields it shows, in order.

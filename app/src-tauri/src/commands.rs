@@ -716,6 +716,20 @@ pub async fn set_field_sets(sets: Vec<zd_core::FieldSet>, state: State<'_, AppSt
     Ok(app.session.project().display().field_sets.clone())
 }
 
+/// The Tables side's tabs and their layout as last kept with the project (decision 0117, decision 4); none at first.
+#[tauri::command]
+pub async fn table_tabs(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+    Ok(state.app.lock().unwrap().session.project().display().table_tabs.clone())
+}
+
+/// The Tables side's tabs and their layout, as the dock writes them: display state, saved with the project, not undone.
+#[tauri::command]
+pub async fn set_table_tabs(layout: Option<serde_json::Value>, state: State<'_, AppState>) -> Result<(), String> {
+    let mut app = state.app.lock().unwrap();
+    app.session.set_table_tabs(layout);
+    Ok(())
+}
+
 /// Every attribute of what's on a layer and the layers under it, an object a row: what the filter box lists and counts
 /// to tick (decision 0088). Only what the layer tree speaks for: no face designs, workflows, tables or dataflows.
 #[tauri::command]

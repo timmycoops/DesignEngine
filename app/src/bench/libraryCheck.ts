@@ -3,12 +3,15 @@
 // its tables made their own; the list read (Tables and Library, no table's own objects in the Library); the Base table
 // opened on its grid, then its Parameters and its Recipe; one of its parameter tables saved to a library file beside the
 // project; added to the other table, its keys mapped and its rows previewed; Update from library opened; Base copied and
-// compared with the copy. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
+// compared with the copy; + New table built and run (0117, 2a-2c); then its tabs (2d): a tab a table, each as it was
+// left, two side by side following one pick, and kept with the project. With `--pictures <folder>`, the window at each
+// stage. Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, tableRecipe, undoMark, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, saveProject, tableRecipe, tableTabs, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
-import { setTableView } from '../workspace/tablesSide';
+import { tabOf, tablesDock } from '../panels/tableTabs';
+import { setTableView, tabsNow } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
 
@@ -248,5 +251,71 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   }, 180_000);
   expect('Run runs Interrogate and reads its solids again, one undo', ran === 'Ran Haul by strip: Interrogate and reading its solids, one undo.' && (await undoMark()) === undos + 1, { said: ran?.slice(0, 160), undos: (await undoMark()) - undos });
   await picture?.('library-10-ran');
+  await checkTabs(path, base.id, other.id, show, expect, picture);
   return { ...results, failures };
+}
+
+/**
+ * The tabs (decision 0117, decision 4; workstream 2d): each table opened is a tab, opened again its tab; each keeps how
+ * it was shown; two side by side, a block picked in one is picked in the other; the tabs and their layout saved with the
+ * project and laid out again as it opens.
+ */
+async function checkTabs(path: string, base: string, other: string, show: Show, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const tabCount = () => Number(q('[data-slot="table-tabs"]')?.dataset.tabs ?? 0);
+  const opened = tabCount();
+  (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
+  const front = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base ? q('[data-slot="table-bar"]') : null), 10_000);
+  expect('a table opened again goes to its tab: no second tab', !!front && tabCount() === opened && opened >= 3, { tabs: opened, again: tabCount() });
+  const haul = tabsNow()[tabsNow().length - 1];
+  const dock = tablesDock();
+  dock?.getPanel(tabOf(haul))?.api.setActive();
+  const kept = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === haul ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
+  dock?.getPanel(tabOf(base))?.api.setActive();
+  const keptBase = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
+  expect('each tab keeps how its table was shown: the new table on Build, Base on its grid', kept === 'build' && keptBase === 'grid', { haul: kept, base: keptBase });
+
+  // Base and 50m side by side, both on their grids, as a drag of 50m's tab to the right of Base's would lay them.
+  (await until(() => row('case', 'Reserves 50m'), 10_000))?.click();
+  setTableView('grid', other);
+  const left = dock?.getPanel(tabOf(base));
+  const right = dock?.getPanel(tabOf(other));
+  if (left && right) right.api.moveTo({ group: left.group, position: 'right' });
+  left?.api.setActive();
+  setTableView('grid', base);
+  // Each on its Grid, whatever mode the table last kept (Grid, Breakdown or Balance is kept on the machine).
+  for (const t of [base, other]) {
+    const mode = await until(() => [...document.querySelectorAll<HTMLButtonElement>(`[data-tool-panel="reserves-table"][data-table="${t}"] button`)].find((b) => b.textContent?.trim() === 'Grid') ?? null, 15_000);
+    mode?.click();
+  }
+  const grids = await until(() => {
+    const g = [base, other].map((t) => q(`[data-tool-panel="reserves-table"][data-table="${t}"]`)).filter((e) => !!e && e.getClientRects().length > 0 && e.querySelector('[data-slot="table-grid"] [data-row="group"]'));
+    return g.length === 2 ? g : null;
+  }, 30_000);
+  const all = [...document.querySelectorAll<HTMLElement>('[data-tool-panel="reserves-table"]')].map((e) => ({ mine: e.dataset.table === base || e.dataset.table === other, rects: e.getClientRects().length, rows: !!e.querySelector('[data-slot="table-grid"] [data-row="group"]') }));
+  expect('two tabs side by side, each its own grid', !!grids && (dock?.groups.length ?? 0) >= 2, { grids: grids?.length ?? 0, groups: dock?.groups.length, all });
+  const baseGrid = q(`[data-tool-panel="reserves-table"][data-table="${base}"]`);
+  // A group of the grid picked in Base: its node, by the table's levels, is 50m's node too.
+  const groupRow = baseGrid?.querySelector<HTMLElement>('[data-slot="table-grid"] [data-row="group"]');
+  const groupPath = groupRow?.dataset.path ?? '';
+  groupRow?.click();
+  const followed = await until(() => {
+    const o = q(`[data-tool-panel="reserves-table"][data-table="${other}"]`);
+    return o && o.dataset.node && o.dataset.node === baseGrid?.dataset.node ? o.dataset.node : null;
+  }, 15_000);
+  expect('Follow the pick: a node picked in Base is picked in 50m by its node key', !!groupPath && !!followed, { picked: !!groupPath, followed: !!followed, depth: followed ? followed.split(' > ').length : 0 });
+  await picture?.('library-11-tabs-beside');
+
+  // Kept with the project: written a moment after the layout changed, saved, and laid out again as the project opens.
+  await wait(1200);
+  const layout = JSON.stringify((await tableTabs()) ?? '');
+  expect('the tabs and their layout are kept with the project', layout.includes(tabOf(base)) && layout.includes(tabOf(other)), { chars: layout.length });
+  const before = [...tabsNow()];
+  await saveProject(path);
+  const again = await openProject(path);
+  await show(again);
+  const back = await until(() => (tabsNow().length === before.length && tabCount() === before.length ? tabsNow() : null), 20_000);
+  const groups = tablesDock()?.groups.length ?? 0;
+  const same = !!back && [...back].sort().join() === [...before].sort().join();
+  expect('reopened, the project lays its tabs out as they were: the same tables, side by side', same && groups >= 2, { tabs: back?.length ?? 0, was: before.length, groups });
+  await picture?.('library-12-reopened');
 }
