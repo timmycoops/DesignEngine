@@ -169,10 +169,33 @@ stays on hold.
     name ready once, the library's rows, the words). Desk on the demo: the case check 74/74, fields 17/17, library
     17/17 (the front screen, the library page, + New table renamed and listed with no rows), shell 73/73.
 
+- **Workstream 2b, the Build tab** (`tables/build-tab`).
+  - A table's tabs are Build, Grid, Parameters and Ranges (`panels/BuildView.tsx`); a new table opens on Build. The
+    Recipe is no tab: the reserves dataflow a step at a time opens from its step's Its steps, with ‹ Build back.
+  - **Schema**: its levels top down (none until Levels… sets them: a table built from its inputs has no guessed levels,
+    `guessed_levels`), its fields with what fills each, unit, basis and how it adds up, the first ten and the rest a
+    click away; Levels… and Fields… (the dialogs of 0111); + Field (`table.add_field`).
+  - **Inputs** (`table_build_view`): a row each, its kind, what it reads, the rows it gave; Refresh (a CSV read again,
+    or Take in again for solids) and Remove. + From solids asks Make a table's first question (a design layer, only
+    some by a filter, copied or moved); + From a CSV picks a file; + By hand types a row as `name: value; …`
+    (`byHandRow`).
+  - **Steps**: a row each with up, down and Remove; + Interrogate (a seam model), + Reserves dataflow (a dataflow and the
+    seam model ordering its columns, made the table's own by `table.own_recipe`, one undo with the step), + Row dataflow,
+    + Script, + Formula (the calculated column editor). The reserves step's Settings… is today's Setup view, Done or Esc
+    back to Build; the notebook's Settings… opens it there too (`openSettings`).
+  - **Run** (`panels/tableRun.ts`): the engine says what it will run (`table_run_steps`, `PlannedRun`, Tauri
+    `table_run_steps`); the app runs them one at a time, each said as it goes, Cancel between them, joined as one undo
+    (`joinRuns`); a run refused or Cancel takes back everything the Run did (`undoTo` in the workspace). The top row's
+    Run and the notebook's Save and run run the same way. `Session::run_table` runs the same list. Row dataflows run
+    inside the reserves run and are said with it.
+  - Tests: the engine's plan (`table_build.rs`), the Build tab's read of inputs and steps (`table_inputs.rs`), no guessed
+    levels for an inputs-built table; the app's `buildTab.test.mjs` (a row typed in, Run said a step at a time, a new
+    table on Build, Settings… read once). Desk on the demo: library 22/22 (a new table built on Build: + Field, the 9
+    blocks taken in, 1,815 rows, + Interrogate, Run as one undo), case 74/74, fields 17/17, ranges 12/12, take in again
+    11/11, shell 73/73. The dataflow check's five failures are the same on main.
+
 ## Known limits
 
-- The app still runs a table by Run again (the reserves dataflow and its row dataflows); a table's Interrogate and
-  script steps run from Python until workstream 2 puts Run on Build.
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
   through a mapping from a table of its own (0099), as before.
 - Solids added to a table already made are its first solids only; more come by Take in again.

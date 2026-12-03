@@ -18,8 +18,9 @@ import { TakeInAgain } from './TakeInAgain';
  */
 type Form = 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
 
-const VIEWS: readonly TableView[] = ['grid', 'recipe', 'parameters', 'ranges'];
-const VIEW_WORDS: Record<TableView, string> = { grid: 'Grid', recipe: 'Recipe', parameters: 'Parameters', ranges: 'Ranges' };
+// Build first (decision 0117, decision 2); the Recipe is no tab: its steps open from the reserves step on Build.
+const VIEWS: readonly TableView[] = ['build', 'grid', 'parameters', 'ranges'];
+const VIEW_WORDS: Record<TableView, string> = { build: 'Build', grid: 'Grid', recipe: 'Its steps', parameters: 'Parameters', ranges: 'Ranges' };
 
 export function TableBar({ table, view, lead, tail }: { table: { id: string; name: string }; view: TableView; lead?: React.ReactNode; tail?: React.ReactNode }) {
   const { runRecord } = useWorkspace();
@@ -70,7 +71,12 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
             data-slot="table-name-input"
           />
         )}
-        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table as its grid, its recipe a step at a time, its own parameters, or its ranges" />
+        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={setTableView} label="Show the table: Build (its schema, inputs and steps, and Run), its grid, its own parameters, or its ranges" />
+        {view === 'recipe' && (
+          <span className="text-muted-foreground" data-slot="table-recipe-note">
+            its reserves dataflow, a step at a time
+          </span>
+        )}
         <span className="ml-auto flex flex-wrap items-center gap-1">
           {button('again', <RefreshCw className="size-3" />, 'Take in again…', "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in")}
           {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}

@@ -5,7 +5,7 @@
 // project; added to the other table, its keys mapped and its rows previewed; Update from library opened; Base copied and
 // compared with the copy. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, tableRecipe, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, tableRecipe, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { setTableView } from '../workspace/tablesSide';
@@ -54,7 +54,7 @@ const row = (section: string, name: string) => {
   else if (section !== 'case') q('[data-slot="library-open"]')?.click();
   return null;
 };
-/** One of the table bar's view buttons: Grid, Recipe or Parameters. */
+/** One of the table bar's view buttons: Build, Grid, Parameters or Ranges. */
 const viewButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-bar"] button')].find((b) => b.textContent?.trim() === words) ?? null;
 
 export async function checkLibrary(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
@@ -105,7 +105,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const libraryRows = [...document.querySelectorAll<HTMLElement>('[data-slot="library-list"] [data-slot="tables-item"]')].map((r) => r.dataset.name ?? '');
   expect("the library is a page of its own, and no table's own dataflow or parameter table is in it", libraryRows.length > 0 && !libraryRows.some((n) => n.endsWith('(Reserves Base)') || n.endsWith('(Reserves 50m)')), { rows: libraryRows.length });
 
-  // Base on its grid, then its Parameters, then its Recipe.
+  // Base on its grid, then its Parameters, then its steps from Build.
   (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
   const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
@@ -122,9 +122,11 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const editor = await until(() => shown(q('[data-tool-panel="parameters"]')), 10_000);
   expect('Parameters lists its own objects, every one its own, the first in the editor', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor, { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
-  viewButton('Recipe')?.click();
+  // Its reserves dataflow a step at a time, from its step on Build (decision 0117, decision 2): no Recipe tab.
+  viewButton('Build')?.click();
+  (await until(() => q('[data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
   const recipe = await until(() => shown(q('[data-tool-panel="case"]')), 20_000);
-  expect('Recipe shows the table a step at a time', !!recipe);
+  expect('Its steps, from the reserves step on Build, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
   setTableView('grid');
 
   // Save one of its parameter tables to the library.
@@ -208,5 +210,43 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const listed2 = await until(() => row('case', 'Haul by strip'), 15_000);
   expect('+ New table makes New table 1, opened with its name to type over; renamed, it is on the front screen with no rows', named.startsWith('New table') && !!renamed && listed2?.dataset.rows === '0', { named, renamed: !!renamed, rows: listed2?.dataset.rows });
   await picture?.('library-8-new-table');
+
+  // Build (decision 0117, decision 2; workstream 2b): the new table, empty, built from its Build tab: a field laid out
+  // first, the design's 9 blocks taken in, a row each, Interrogate added, then Run, a step at a time, one undo.
+  (await until(() => row('case', 'Haul by strip'), 10_000))?.click();
+  const build = await until(() => q('[data-slot="build-schema"]'), 15_000);
+  expect('a new table opens on Build, its empty parts saying what their + buttons do', !!build && !!q('[data-slot="build-inputs-empty"]') && !!q('[data-slot="build-steps-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'build');
+  q('[data-slot="build-add-field"]')?.click();
+  await typeIn("The field's name", 'comment');
+  pick(q<HTMLSelectElement>('select[aria-label="Numbers or words"]'), 'words');
+  pick(q<HTMLSelectElement>('select[aria-label="What fills it"]'), 'entered');
+  await wait(100);
+  q('[data-slot="build-field-add"]')?.click();
+  const field = await until(() => q('[data-slot="build-field"][data-name="comment"]'), 10_000);
+  expect('+ Field lays out a field before any data', !!field && (field.textContent ?? '').includes('typed in'));
+  q('[data-slot="build-add-solids"]')?.click();
+  const layerPick = await until(() => {
+    const sel = q<HTMLSelectElement>('[data-slot="build-solids-form"] select[aria-label="The layer the blocks are on"]');
+    return sel && [...sel.options].some((o) => o.textContent?.startsWith('9 blocks (')) ? sel : null;
+  }, 10_000);
+  pick(layerPick, [...(layerPick?.options ?? [])].find((o) => o.textContent?.startsWith('9 blocks ('))?.value ?? '');
+  const take = await until(() => (Number((q('[data-slot="build-solids-take"]')?.textContent ?? '').replace(/[^\d]/g, '')) > 0 ? q('[data-slot="build-solids-take"]') : null), 15_000);
+  take?.click();
+  const solidsIn = await until(() => (Number(q('[data-slot="build-input"][data-kind="solids"]')?.dataset.rows ?? 0) > 0 ? q('[data-slot="build-input"][data-kind="solids"]') : null), 60_000);
+  const rowsIn = Number(solidsIn?.dataset.rows ?? 0);
+  expect('+ From solids takes the 9 blocks in, a row a solid', rowsIn > 1000, { rows: rowsIn });
+  q('[data-slot="build-add-interrogate"]')?.click();
+  (await until(() => q('[data-slot="build-interrogate-form-add"]'), 5_000))?.click();
+  const step = await until(() => q('[data-slot="build-step"][data-kind="interrogate"]'), 10_000);
+  expect('+ Interrogate adds the step against the seam model', !!step);
+  await picture?.('library-9-build');
+  const undos = await undoMark();
+  q('[data-slot="build-run"]')?.click();
+  const ran = await until(() => {
+    const text = q('[data-slot="build-said"]')?.textContent ?? '';
+    return text.startsWith('Ran Haul by strip') || text.includes('refused') ? text : null;
+  }, 180_000);
+  expect('Run runs Interrogate and reads its solids again, one undo', ran === 'Ran Haul by strip: Interrogate and reading its solids, one undo.' && (await undoMark()) === undos + 1, { said: ran?.slice(0, 160), undos: (await undoMark()) - undos });
+  await picture?.('library-10-ran');
   return { ...results, failures };
 }

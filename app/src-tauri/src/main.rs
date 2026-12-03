@@ -83,6 +83,8 @@ fn main() {
             commands::case_state,
             commands::case_headlines,
             commands::tables_list,
+            commands::table_run_steps,
+            commands::table_build_view,
             commands::dataflow_starter,
             commands::row_dataflow_step,
             commands::reserves_tree,
