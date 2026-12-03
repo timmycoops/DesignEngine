@@ -406,6 +406,17 @@ pub struct TableListed {
 /// The commands that run a table: what "last run" counts.
 const RUNS_A_TABLE: [&str; 3] = ["reserves.run", "table.read_solids", "table.script"];
 
+/// When a run last wrote the table `id` (its reserves dataflow, reading its solids, a script), as the Tables list says;
+/// none if nothing has run on it in this project's log.
+pub fn last_run(log: &[crate::LogEntry], id: ObjectId) -> Option<u64> {
+    log.iter()
+        .filter_map(|e| match e {
+            crate::LogEntry::Run(r) if RUNS_A_TABLE.contains(&r.command.as_str()) && r.refused.is_none() && r.outputs.iter().any(|o| o.id == id) => Some(r.started_unix_ms),
+            _ => None,
+        })
+        .next_back()
+}
+
 /// Every table of the project but the Objects table's own, in the project's order (decision 0117, decision 3).
 pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<TableListed> {
     let mut last: std::collections::HashMap<ObjectId, u64> = std::collections::HashMap::new();

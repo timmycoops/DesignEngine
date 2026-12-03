@@ -339,6 +339,24 @@ impl PySession {
         to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
+    /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
+    /// can't be), and its views by name.
+    #[pyo3(signature = (table, utc_offset_minutes=None))]
+    fn table_report(&self, py: Python<'_>, table: &str, utc_offset_minutes: Option<i32>) -> PyResult<Py<PyAny>> {
+        let report = self.inner.table_report(object_id(table)?, utc_offset_minutes.unwrap_or(0)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &json!(report))
+    }
+
+    /// Writes a table's own report as one HTML page that opens offline, each saved chart drawn with its numbers under it,
+    /// into `folder`, or the project's `<project> reports` folder beside its file as `<table> table report <date>
+    /// <time>.html`. Returns the page's path.
+    #[pyo3(signature = (table, folder=None, utc_offset_minutes=None))]
+    fn write_table_report(&self, table: &str, folder: Option<&str>, utc_offset_minutes: Option<i32>) -> PyResult<String> {
+        let path = self.inner.write_table_report(object_id(table)?, utc_offset_minutes.unwrap_or(0), folder.map(std::path::Path::new)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        Ok(path.display().to_string())
+    }
+
     /// The rows behind one of a table's checks, by its name or id: how many, the first `limit` with the field it reads,
     /// and the solids on them.
     #[pyo3(signature = (table, check, limit=200))]

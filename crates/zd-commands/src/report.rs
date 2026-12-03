@@ -833,7 +833,7 @@ pub fn reports_folder(project_file: &Path) -> PathBuf {
     project_file.parent().unwrap_or(Path::new(".")).join(format!("{stem} reports"))
 }
 
-fn file_safe(name: &str) -> String {
+pub(crate) fn file_safe(name: &str) -> String {
     let cleaned: String = name.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let trimmed = cleaned.trim().trim_end_matches('.').to_string();
     if trimmed.is_empty() { "workflow".into() } else { trimmed }
