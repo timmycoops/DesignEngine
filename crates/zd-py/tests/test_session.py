@@ -351,6 +351,26 @@ def a_table_keeps_its_charts():
     assert [m["value"] for m in s.table_chart(table, "Tonnes")["series"][0]["marks"]] == [520, 80]
 
 
+def a_table_keeps_its_checks():
+    """Build a table plan, workstream 4a: checks saved on a table and worked out whenever read. Ash over 15 % is two
+    rows; the tonnes add to 600 t, 1.69 % more than 590 t; strip 2's ash by tonnes is 13.6 %, not the rows' 14 %."""
+    s = zd.Session()
+    csv = "strip,seam,tonnes (t),ash (%)\n1,U,100,10\n2,U,120,12\n2,L,80,16\n3,U,300,20\n"
+    table = s.run("table.import", name="Strips", csv=csv)["outputs"][0]["id"]
+    s.run("table.fields", table=table, fields=[{"name": "tonnes", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "tonnes"}}])
+    s.run("table.save_check", table=table, name="High ash", kind="no_rows", when={"ash": ">15"})
+    s.run("table.save_check", table=table, name="Budget", kind="total", field="tonnes", against={"number": 590}, within={"amount": 1, "percent": True})
+    s.run("table.save_check", table=table, name="Strip 2 ash", kind="total", field="ash", when={"strip": "2"}, against={"number": 14}, within={"amount": 0.5, "percent": False})
+    checks = {c["check"]["name"]: c for c in s.table_checks(table)}
+    assert (checks["High ash"]["outcome"], checks["High ash"]["rows"]) == ("fails", 2), checks["High ash"]
+    assert checks["Budget"]["outcome"] == "fails" and "(1.69 %)" in checks["Budget"]["said"], checks["Budget"]
+    assert abs(checks["Strip 2 ash"]["ours"] - 13.6) < 1e-9 and checks["Strip 2 ash"]["outcome"] == "passes", checks["Strip 2 ash"]
+    rows = s.table_check_rows(table, "High ash")
+    assert (rows["count"], rows["columns"], [r["values"][0] for r in rows["rows"]]) == (2, ["ash"], [16, 20]), rows
+    assert [c["name"] for c in s.object(table)["checks"]] == ["High ash", "Budget", "Strip 2 ash"]
+    s.run("table.remove_check", table=table, check="Budget")
+    assert len(s.table_checks(table)) == 2
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -362,6 +382,7 @@ def main():
     pieces_are_joined_into_one()
     a_case_runs_its_dataflows_in_order()
     a_table_keeps_its_charts()
+    a_table_keeps_its_checks()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

@@ -1071,6 +1071,30 @@ pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, serie
     .await?
 }
 
+/// A table's checks worked out (decision 0117, workstream 4): each passes, fails or can't tell, with what it found in
+/// words. Worked out whenever asked, never stored, so always current.
+#[tauri::command]
+pub async fn table_checks(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::table_checks::CheckResult>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::table_checks::table_checks(app.session.project(), table)
+    })
+    .await?
+}
+
+/// The rows behind one of a table's checks, by its name or id: the first `limit` with the field it reads, and their
+/// solids.
+#[tauri::command]
+pub async fn table_check_rows(table: ObjectId, check: String, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::table_chart::MarkRows, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::table_checks::check_rows(app.session.project(), table, &check, limit)
+    })
+    .await?
+}
+
 /// What the Analyse tab lists of a table: its views and charts, the columns a chart goes along, the fields it charts.
 #[tauri::command]
 pub async fn table_analyse(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::table_chart::AnalyseLists, String> {

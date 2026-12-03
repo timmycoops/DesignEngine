@@ -127,3 +127,104 @@ impl TableView {
         Ok(())
     }
 }
+
+/// What a check tests (Build a table plan, workstream 4, decision 0117).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckKind {
+    /// No rows like these: passes when no row fits `when` ("coal with ash over 40").
+    NoRows,
+    /// A field's total over the rows `when` keeps, against a number or another table's total, within a tolerance.
+    Total,
+    /// Every block balances: what ended where adds back to its in situ volume.
+    Balances,
+}
+
+impl CheckKind {
+    pub fn words(self) -> &'static str {
+        match self {
+            CheckKind::NoRows => "no rows like these",
+            CheckKind::Total => "a total within a tolerance",
+            CheckKind::Balances => "every block balances",
+        }
+    }
+}
+
+/// What a total is held against: a number, or a field's total on another table (this one's own field where none is
+/// named) over that table's own filter, its ranges by id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckAgainst {
+    Number(f64),
+    Table {
+        table: ObjectId,
+        /// The other table's name when the check was saved: found by it where the id isn't in the project (a check
+        /// added from the library).
+        #[serde(default)]
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        when: BTreeMap<String, String>,
+    },
+}
+
+/// How far a total may be from what it's held against: an amount in the field's unit, or a percent of that.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tolerance {
+    pub amount: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub percent: bool,
+}
+
+impl Tolerance {
+    /// Whether `ours` is within it of `theirs`: a percent of `theirs` (of `ours` where `theirs` is 0).
+    pub fn holds(&self, ours: f64, theirs: f64) -> bool {
+        let off = (ours - theirs).abs();
+        let allowed = if self.percent { self.amount / 100.0 * if theirs != 0.0 { theirs.abs() } else { ours.abs() } } else { self.amount };
+        // A hair of rounding over the allowance is within it: totals added in another order differ in the last bits.
+        off <= allowed + 1e-9 * theirs.abs().max(ours.abs()).max(1.0)
+    }
+}
+
+/// A check kept on a table (workstream 4): a named test worked out whenever it's shown. It never changes data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableCheck {
+    pub id: ObjectId,
+    pub name: String,
+    pub kind: CheckKind,
+    /// The rows it reads, in the filter words, ranges by id: for no rows, the rows that shouldn't be; for a total, the
+    /// rows added up; none for every row.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, String>,
+    /// A total's field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<CheckAgainst>,
+    /// A total's tolerance; none is exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Tolerance>,
+}
+
+impl TableCheck {
+    /// Whether it holds together on its own: a name, and what its kind needs.
+    pub fn check(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err("a check needs a name".into());
+        }
+        match self.kind {
+            CheckKind::NoRows if self.when.values().all(|w| w.trim().is_empty()) => Err("no rows like these needs the words that pick them, such as ash: >40".into()),
+            CheckKind::Total if self.field.as_deref().is_none_or(|f| f.trim().is_empty()) => Err("a total needs a field".into()),
+            CheckKind::Total if self.against.is_none() => Err("a total needs a number or another table to hold it against".into()),
+            CheckKind::Total => match (self.against.as_ref(), self.within) {
+                (Some(CheckAgainst::Number(n)), _) if !n.is_finite() => Err(format!("{n} won't do as a total to hold against")),
+                (_, Some(t)) if !(t.amount.is_finite() && t.amount >= 0.0) => Err(format!("a tolerance of {} won't do: give 0 or more", t.amount)),
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+}

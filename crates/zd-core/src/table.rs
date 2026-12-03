@@ -336,6 +336,9 @@ pub struct Table {
     /// Its charts (decision 0117, workstream 3): bars, lines, scatters and histograms, kept by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub charts: Vec<crate::TableChart>,
+    /// Its checks (decision 0117, workstream 4): named tests worked out whenever shown, never changing data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<crate::TableCheck>,
     /// The moves its last run's steps made (decision 0115), in the order made: a row a move, saved beside its columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<TableMove>,

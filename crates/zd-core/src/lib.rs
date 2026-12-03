@@ -29,7 +29,7 @@ pub mod table_model;
 mod validity;
 mod workflow;
 
-pub use analyse::{ChartKind, TableChart, TableView, ViewSort};
+pub use analyse::{ChartKind, CheckAgainst, CheckKind, TableChart, TableCheck, TableView, Tolerance, ViewSort};
 pub use attributes::intern;
 pub use bounds::Aabb;
 pub use script::{Script, columns_looked_up_in, curves_in, loads_in, lookups_in, parameters_read_in};

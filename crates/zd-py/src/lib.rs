@@ -323,6 +323,22 @@ impl PySession {
         to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's checks worked out (decision 0117, workstream 4): each check as kept (its words naming ranges by name),
+    /// whether it passes, fails or can't tell, what it found in words, the rows behind it, and a total's two totals.
+    /// Saved by `table.save_check`, taken off by `table.remove_check`.
+    fn table_checks(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let c = zd_commands::table_checks::table_checks(self.inner.project(), object_id(table)?).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(c).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// The rows behind one of a table's checks, by its name or id: how many, the first `limit` with the field it reads,
+    /// and the solids on them.
+    #[pyo3(signature = (table, check, limit=200))]
+    fn table_check_rows(&self, py: Python<'_>, table: &str, check: &str, limit: usize) -> PyResult<Py<PyAny>> {
+        let r = zd_commands::table_checks::check_rows(self.inner.project(), object_id(table)?, check, limit).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// A table as the Grid shows it (Tables and scripts plan, decision 1): `ask` as the app sends it (`when`, `group`,
     /// `open`, `columns`, `sort`, `limit`), each group added up by every field's own rule.
     #[pyo3(signature = (table, ask=None))]
@@ -741,6 +757,7 @@ fn table_json(table: &zd_core::Table) -> Value {
         "steps": table.steps,
         "views": table.views,
         "charts": table.charts,
+        "checks": table.checks,
         "units": table.columns.iter().map(|c| (c.name.clone(), json!(c.unit))).collect::<serde_json::Map<String, Value>>(),
         "columns": table.columns.iter().map(|c| (c.name.clone(), match &c.values {
             zd_core::ColumnValues::Number(v) => json!(v),
