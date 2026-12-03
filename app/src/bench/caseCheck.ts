@@ -510,7 +510,6 @@ export async function checkCase(path: string, log: (line: string) => void, show:
 
   // The Setup as its own view (Case setup and unit plan, decisions 1 to 4).
   const setupBox = document.querySelector<HTMLElement>('[data-slot="setup"]');
-  const inPanel = (slot: string) => !!document.querySelector(`[data-tool-panel="case"] [data-slot="${slot}"]`);
   const inSetup = (slot: string) => !!setupBox?.querySelector(`[data-slot="${slot}"]`);
   const onScreen = (slot: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)].some((e) => e.offsetParent !== null);
   expect(
@@ -558,81 +557,81 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const escaped = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);
   expect('Esc leaves its settings too', !!escaped);
 
-  // Make a table (decision 0116): the list's + opens four questions in turn; every block on the design's 9 blocks
-  // layer, like Reserves Base; what will happen said before it does, why it can't while a question wants an answer; four
-  // lines ticked off, one undo for all of it; then its figures and What next.
+  // The Reserves template (decision 0117, decision 1; workstream 2c): + New table, renamed Check new, then Use a
+  // template… on its bar asks Make a table's questions of it: every block on the design's 9 blocks layer, like Reserves
+  // Base; what it will add said before it does, why it can't while a question wants an answer; the lines ticked off, one
+  // undo for all of it, Run included; then its figures.
+  const choose = (sel: HTMLSelectElement | null | undefined, value: string) => {
+    if (!sel) return;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(sel, value);
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   openHome();
-  (await until(() => document.querySelector<HTMLElement>('[data-slot="make-table-open"]'), 10_000))?.click();
-  const make = () => document.querySelector<HTMLElement>('[data-slot="make-table"]');
-  await until(() => make(), 10_000);
+  const madeNew = await until(() => document.querySelector<HTMLElement>('[data-slot="new-table"]'), 10_000);
+  expect("the front screen has no Make a table: + New table and Use a template… are the way", !!madeNew && !document.querySelector('[data-slot="make-table-open"]'));
+  madeNew?.click();
+  const naming = await until(() => document.querySelector<HTMLInputElement>('[data-slot="table-name-input"]'), 15_000);
+  await typeIn("The table's name", 'Check new');
+  naming?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  naming?.blur();
+  await until(() => (document.querySelector('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Check new' ? true : null), 15_000);
+  const undosBefore: number = await undoMark();
+  document.querySelector<HTMLElement>('[data-slot="table-template"]')?.click();
+  const form = () => document.querySelector<HTMLElement>('[data-slot="template"]');
   const layerPick = await until(() => {
-    const sel = document.querySelector<HTMLSelectElement>('select[aria-label="The layer the blocks are on"]');
+    const sel = form()?.querySelector<HTMLSelectElement>('select[aria-label="The layer the blocks are on"]');
     return sel && [...sel.options].some((o) => o.textContent?.startsWith('9 blocks (')) ? sel : null;
   }, 15_000);
-  const blocksLayer = [...(layerPick?.options ?? [])].find((o) => o.textContent?.startsWith('9 blocks ('));
-  if (layerPick && blocksLayer) {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(layerPick, blocksLayer.value);
-    layerPick.dispatchEvent(new Event('change', { bubbles: true }));
-  }
+  choose(layerPick, [...(layerPick?.options ?? [])].find((o) => o.textContent?.startsWith('9 blocks ('))?.value ?? '');
   const blocksSaid = await until(() => {
-    const t = make()?.querySelector('[data-slot="make-blocks"]')?.textContent ?? '';
+    const t = form()?.querySelector('[data-slot="template-blocks"]')?.textContent ?? '';
     return /^\d[\d,]* blocks/.test(t) && t.includes('coal') ? t : null;
   }, 15_000);
-  const like = await until(() => make()?.querySelector<HTMLElement>('[data-slot="make-recipe"][data-recipe="like"][aria-pressed="true"]'), 10_000);
-  // Like the table open by default (Check copy here): Reserves Base picked from its list instead.
-  const likePick = await until(() => make()?.querySelector<HTMLSelectElement>('select[aria-label="The table whose recipe it copies"]'), 10_000);
-  const baseOption = [...(likePick?.options ?? [])].find((o) => o.textContent === 'Reserves Base');
-  if (likePick && baseOption) {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(likePick, baseOption.value);
-    likePick.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(200);
-  }
-  await typeIn("The new table's name", '');
-  const whyBlank = make()?.querySelector('[data-slot="make-why"]')?.textContent ?? '';
-  const offBlank = make()?.querySelector<HTMLButtonElement>('[data-slot="make-go"]')?.disabled === true;
-  const fourth = make()?.querySelector<HTMLElement>('[data-slot="make-question"][data-n="4"]')?.dataset;
+  const like = await until(() => form()?.querySelector<HTMLElement>('[data-slot="template-recipe"][data-recipe="like"][aria-pressed="true"]'), 10_000);
+  const likePick = await until(() => form()?.querySelector<HTMLSelectElement>('select[aria-label="The table whose recipe it copies"]'), 10_000);
+  choose(likePick, [...(likePick?.options ?? [])].find((o) => o.textContent === 'Reserves Base')?.value ?? '');
+  await wait(200);
+  const modelPick = form()?.querySelector<HTMLSelectElement>('select[aria-label="The seam model the blocks were cut from"]');
+  const modelWas = modelPick?.value ?? '';
+  const second = () => form()?.querySelector<HTMLElement>('[data-slot="template-question"][data-n="2"]')?.dataset;
+  expect('Use a template… offers Reserves: the blocks counted with their coal, Like a table chosen by default', !!form()?.querySelector('[data-slot="template-card"][data-template="reserves"]') && !!blocksSaid && !!like, { blocks: blocksSaid });
+  const sentence = form()?.querySelector('[data-slot="template-said"]')?.textContent ?? '';
+  const allDone = [...(form()?.querySelectorAll<HTMLElement>('[data-slot="template-question"]') ?? [])].every((q) => q.dataset.done === 'yes');
   expect(
-    "Make a table: the blocks counted with their coal, Like the table open chosen by default, and with no name the button's off saying why, question 4 lit",
-    !!blocksSaid && !!like && offBlank && whyBlank === 'Give the table a name (question 4).' && fourth?.current === 'yes' && fourth?.done === 'no',
-    { blocks: blocksSaid, why: whyBlank },
-  );
-  await typeIn("The new table's name", 'Check new');
-  const sentence = make()?.querySelector('[data-slot="make-said"]')?.textContent ?? '';
-  const allDone = [...(make()?.querySelectorAll<HTMLElement>('[data-slot="make-question"]') ?? [])].every((q) => q.dataset.done === 'yes');
-  expect(
-    'every question answered: the sentence says what Make will do, all of it',
-    allDone && /^Makes Check new from [\d,]+ blocks, copied onto Check new solids, the coal's qualities read from .+, worked out with a copy of Reserves Base's recipe and settings\.$/.test(sentence),
+    'every question answered: the sentence says what it will add, all of it, Run too',
+    allDone && !!modelWas && second()?.done === 'yes' && /^Adds to Check new: [\d,]+ blocks copied onto Check new solids, an Interrogate step reading [\d,]+ coal blocks from .+ and the reserves dataflow, a copy of Reserves Base's recipe and settings; then runs it\. One undo takes it all back\.$/.test(sentence),
     sentence,
   );
-  await picture?.('make-table');
-  const undosBefore: number = await undoMark();
-  make()?.querySelector<HTMLElement>('[data-slot="make-go"]')?.click();
+  await picture?.('template');
+  form()?.querySelector<HTMLElement>('[data-slot="template-go"]')?.click();
   const lines = await until(() => {
-    const l = [...(make()?.querySelectorAll('[data-slot="make-progress"] li') ?? [])].map((li) => li.textContent ?? '');
+    const l = [...(form()?.querySelectorAll('[data-slot="template-progress"] li') ?? [])].map((li) => li.textContent ?? '');
     return l.length === 4 ? l : null;
   }, 10_000);
-  const madePage = await until(() => document.querySelector<HTMLElement>('[data-slot="make-table"][data-phase="made"]'), 180_000);
+  const said = await until(() => {
+    const t = document.querySelector('[data-slot="table-said"]')?.textContent ?? '';
+    return t.startsWith('Reserves added to Check new') ? t : null;
+  }, 240_000);
   const undosAfter: number = await undoMark();
-  const madeRom = Number((madePage?.querySelector('[data-figure="rom_coal"]')?.textContent ?? '').replace(/[^\d.]/g, ''));
-  const balanced = madePage?.querySelector('[data-slot="make-balanced"]')?.textContent ?? '';
   expect(
-    'Make the table ticks off its four lines, makes Check new with its figures, every column balanced, as one undo',
-    lines?.[0]?.startsWith('Copying') === true && lines?.[3] === 'Checking every block balances' && madeRom > 0 && balanced.endsWith('Every block balances back to its in situ volume.') && undosAfter === undosBefore + 1,
-    { lines, rom: madeRom, balanced, undos: undosAfter - undosBefore },
+    'Add Reserves ticks off its lines, adds the solids, Interrogate and the reserves dataflow and runs them, the template closed, all of it one undo',
+    lines?.[0]?.startsWith('Copying') === true && lines?.[3] === 'Running it' && !!said && said.includes('Ran Check new') && !form() && undosAfter === undosBefore + 1,
+    { lines, said: said?.slice(0, 240), undos: undosAfter - undosBefore },
   );
+  const steps = [...document.querySelectorAll<HTMLElement>('[data-slot="build-step"]')].map((s) => s.dataset.kind);
+  expect('Build shows its steps: Interrogate, then the reserves dataflow', steps.join() === 'interrogate,reserves', steps);
   const fresh = await until(() => (figure('Check new', 'rom_coal') > 0 ? rowOf('Check new') : null), 30_000);
-  expect('Check new is listed under Tables with its figures', !!fresh, figure('Check new', 'rom_coal'));
-  await picture?.('make-table-made');
-  // What next: Follow a block through opens its Recipe; its Setup shows its own solids, copied onto Check new solids.
-  madePage?.querySelector<HTMLElement>('[data-slot="make-next-to"][data-to="recipe"]')?.click();
-  await until(() => inPanel('case-setup'), 15_000);
-  document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
+  expect('Check new has its figures', !!fresh, { rom: figure('Check new', 'rom_coal'), base: figure('Reserves Base', 'rom_coal') });
+  results.template_rom_against_base = { check_new: figure('Check new', 'rom_coal'), base: figure('Reserves Base', 'rom_coal') };
+  await picture?.('template-added');
+  // Its settings, from its reserves step: its own solids, copied onto Check new solids, and its own settings tables.
+  document.querySelector<HTMLElement>('[data-slot="build-step-settings"]')?.click();
   const own = await until(() => document.querySelector<HTMLElement>('[data-slot="setup-own-solids"]'), 10_000);
   const settings = (await tableSetupView(rowOf('Check new')?.table ?? '')).setup;
   const baseSetup = (await tableSetupView(rowOf('Reserves Base')?.table ?? '')).setup;
   expect(
-    "Check new's Setup shows its own solids, interrogated, and reads as many settings tables as Reserves Base, its own copies",
-    own?.dataset.layer === 'Check new solids' && !!document.querySelector('[data-slot="setup-interrogate"]') && (settings.tables?.length ?? 0) === (baseSetup.tables?.length ?? 0) && (settings.tables ?? []).every((t) => !(baseSetup.tables ?? []).includes(t)),
+    "Check new's settings show its own solids and read as many settings tables as Reserves Base, its own copies",
+    own?.dataset.layer === 'Check new solids' && (settings.tables?.length ?? 0) === (baseSetup.tables?.length ?? 0) && (settings.tables ?? []).every((t) => !(baseSetup.tables ?? []).includes(t)),
     { own: own?.textContent, tables: settings.tables?.length, base: baseSetup.tables?.length },
   );
   await picture?.('case-setup-own-solids');

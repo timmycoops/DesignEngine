@@ -1188,7 +1188,7 @@ export interface TableInputView {
 /** A step of a table's list as `table.add_step` and `table.set_step` take it. */
 export type RunStep =
   | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; prefix?: string }
-  | { kind: 'reserves'; dataflow: string; add_ons?: string[]; tables?: string[]; model?: string; stack?: string[] }
+  | { kind: 'reserves'; dataflow: string; add_ons?: string[]; tables?: string[]; model?: string; stack?: string[]; parameters?: ParameterTable; sources?: Record<string, FieldSource> }
   | { kind: 'rows'; dataflow: string; tables?: string[]; range?: Record<string, string> }
   | { kind: 'script'; script: string; parameters?: string[] };
 

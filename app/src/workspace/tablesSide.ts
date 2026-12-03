@@ -8,12 +8,12 @@
 
 /**
  * What the Tables side shows (decision 0117, decision 3): `home`, the front screen, a list of the project's tables and
- * nothing else; `case`, a table open; `dataflows`, the library, a page of its own reached from the front screen; `make`,
- * Make a table, until it becomes the Reserves template (workstream 2c); `schedule`, the scheduler's place. `inputs`,
+ * nothing else; `case`, a table open; `dataflows`, the library, a page of its own reached from the front screen;
+ * `schedule`, the scheduler's place. Make a table is the Reserves template on a table's bar now (workstream 2c). `inputs`,
  * `params` and `results` are kept as what other places ask for: a table asked for as an input opens as a table, the
  * Objects table being on Design; parameters open in the table open, and a result is its table's grid.
  */
-export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'make';
+export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
 
 /** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
 export type TableView = 'build' | 'grid' | 'recipe' | 'parameters' | 'ranges';
@@ -243,28 +243,6 @@ export const popOut = () => popper?.out();
 /** The Tables side back into the main window. */
 export const popBack = () => popper?.back();
 
-/**
- * Blocks handed to Make a table from Design (decision 0116, decision 2): what the tool on the Solids row took from the
- * foot of the view, Make a table's first question answered with them. Read once.
- */
-export interface MakeFrom {
-  solids: string[];
-  /** Where they were taken from, in words: `picked on Design`, `on show on Design`. */
-  words: string;
-}
-let makeFrom: MakeFrom | null = null;
-/** Opens Make a table with these blocks as its first answer. */
-export function makeTableFrom(from: MakeFrom) {
-  makeFrom = from;
-  openItem('make');
-}
-/** The blocks Design handed over, taken: the next read finds none. */
-export function takeMakeFrom(): MakeFrom | null {
-  const from = makeFrom;
-  makeFrom = null;
-  return from;
-}
-
 /** For the tests: back to as it starts. */
 export function resetItems() {
   open = { section: 'home', id: null };
@@ -275,5 +253,4 @@ export function resetItems() {
   caseNow = null;
   last.clear();
   popped = false;
-  makeFrom = null;
 }

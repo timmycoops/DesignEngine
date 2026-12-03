@@ -293,7 +293,7 @@ function Inputs({ table, build, onSaid }: { table: { id: string; name: string };
   );
 }
 
-/** + From solids: Make a table's first question (which blocks), copied or moved onto the table's own layer. */
+/** + From solids: which blocks (the Reserves template's first question), copied or moved onto the table's own layer. */
 function FromSolids({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
   const objects = summary?.objects ?? [];
@@ -496,7 +496,7 @@ function ReservesForm({ flows, models, onAdd }: { flows: { id: string; name: str
     <div className="mb-2 flex flex-wrap items-center gap-2 rounded border border-border p-2" data-slot="build-reserves-form">
       <span className="w-24 text-muted-foreground">Dataflow</span>
       <Select className="h-7 w-56" aria-label="The reserves dataflow" value={flow} onChange={(e) => setFlow(e.target.value)}>
-        {flows.length === 0 && <option value="">No dataflow yet: Make a table from solids makes a starter</option>}
+        {flows.length === 0 && <option value="">No dataflow yet: Use a template… makes a starter</option>}
         {flows.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}

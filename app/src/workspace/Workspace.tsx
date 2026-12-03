@@ -75,7 +75,7 @@ const components: Record<PanelId | 'viewport' | (typeof RETIRED)[number], () => 
  * (Tables and scripts plan, decision 1); the Dataflow and Setup tabs, now the Reserves case tab and its Setup (Reserves
  * case plan, decision 8). Opened from a saved layout, each is closed at once, the rest kept as saved.
  */
-const RETIRED = ['blocks', 'notebook', 'setup', 'canvas', 'inputs'] as const;
+const RETIRED = ['blocks', 'notebook', 'setup', 'canvas', 'inputs', 'make'] as const;
 
 /** The key that hides every panel, so the viewport fills the window, and brings them back. */
 export const ALL_PANELS_KEY = '`';

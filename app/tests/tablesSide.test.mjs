@@ -2,8 +2,9 @@
 // rows, what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, makeTableFrom, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, setCase, tableViewNow, takeMakeFrom, takeNaming } from '../src/workspace/tablesSide.ts';
+import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, setCase, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
+import { TOOLS } from '../src/tools.ts';
 
 const objects = [
   { id: 'blk', name: 'Pit blocks', kind: 'solid' },
@@ -116,7 +117,7 @@ test('opening a table makes it the one the top row runs; a result is its grid; p
 test("what other places ask for opens in the Tables panel, never a tab of its own; the Objects table isn't on it", () => {
   assert.deepEqual(
     PANELS.filter((p) => isItem(p.id)).map((p) => p.id),
-    ['case', 'dataflows', 'params', 'results', 'schedule', 'make'],
+    ['case', 'dataflows', 'params', 'results', 'schedule'],
   );
   assert.ok(!isItem('tables') && !isItem('restable'));
   assert.ok(!PANELS.some((p) => p.id === 'inputs'), 'the Objects table stays on Design (decision 0117, decision 3)');
@@ -132,13 +133,9 @@ test('the view is beside the Tables side only with it popped out, so the case pi
   assert.equal(viewBeside(), false);
 });
 
-test("blocks handed over from Design's Solids row open Make a table, taken once, the table the top row runs left as it was (decision 0116)", () => {
-  resetItems();
-  setCase('t1');
-  makeTableFrom({ solids: ['a', 'b'], words: 'picked on Design' });
-  assert.deepEqual(itemNow(), { section: 'make', id: null });
-  assert.equal(caseOpen(), 't1', 'Make a table is no case');
-  assert.deepEqual(takeMakeFrom(), { solids: ['a', 'b'], words: 'picked on Design' });
-  assert.equal(takeMakeFrom(), null, 'read once');
-  resetItems();
+test("Make a table's page is gone: it is the Reserves template on a table's bar (decision 0117, workstream 2c)", () => {
+  assert.ok(!PANELS.some((p) => p.id === 'make'), 'no panel of its own');
+  assert.ok(!TOOLS.some((t) => t.key === 'make'), 'no tool of its own');
+  const solids = TOOLS.find((t) => t.key === 'solids.make_table');
+  assert.equal(solids?.label, 'New table from these blocks', "Design's Solids row makes a new table with the blocks as its input");
 });

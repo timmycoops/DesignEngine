@@ -456,3 +456,62 @@ fn run_says_what_it_will_run_before_anything_runs() {
     assert_eq!(rows.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["table.read_solids"]);
     assert_eq!(rows[0].step, None, "Run's own, not a step of the list");
 }
+
+#[test]
+fn the_reserves_template_on_a_new_table_gives_make_a_table_s_numbers() {
+    // Make a table: the blocks taken in with the dataflow, then run.
+    let (mut made, a, _) = reserves_case();
+    made.run_table(a, &[]).unwrap();
+    // The Reserves template (workstream 2c): a new table, the same blocks as its input, the reserves dataflow added as a
+    // step and made its own, then Run.
+    let mut s = session();
+    blocks(&mut s);
+    let flow = dataflow(&mut s);
+    let id = created(&s.run("table.new", json!({ "name": "Base" })).unwrap())[0];
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "solids", "layers": ["blocks"] } })).unwrap();
+    s.run("table.add_step", json!({ "table": id, "step": { "kind": "reserves", "dataflow": flow, "stack": STACK } })).unwrap();
+    s.run("table.own_recipe", json!({ "table": id })).unwrap();
+    let ran = s.run_table(id, &[]).unwrap();
+    assert_eq!(ran.iter().map(|r| r.command.as_str()).collect::<Vec<_>>(), ["reserves.run"]);
+    let (x, y) = (table(&made, a), table(&s, id));
+    assert_eq!(x.rows(), y.rows(), "a row a block, seam and bench, as Make a table made: the solids' own rows gave way");
+    // Every figure the same; its audit names its own copy of the dataflow, as Make a table's own recipe did.
+    for c in x.columns.iter().filter(|c| !c.name.starts_with(r"Summary\Audit")) {
+        assert_eq!(Some(&c.values), y.column(&c.name).map(|d| &d.values), "{} the same", c.name);
+    }
+    near(total(&y, r"Insitu\Coal\volume"), 70_000.0, "coal in situ");
+    near(total(&y, r"Insitu\Waste\volume"), 110_000.0, "waste in situ");
+    let view = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    assert_eq!(view.inputs[0].rows, y.rows(), "Build says its solids gave the run's rows, not none");
+}
+
+#[test]
+fn interrogate_reads_the_table_s_coal_solids_and_leaves_its_waste() {
+    let t = TempDir::new("interrogate-coal");
+    write_model(&t.0);
+    let mut project = Project::new();
+    for (name, material) in [("1_A_cl", "coal"), ("1_A_ob", "waste")] {
+        let attributes: Attributes = [("seam".to_string(), AttrValue::Text("cl".into())), ("material".to_string(), AttrValue::Text(material.into()))].into_iter().collect();
+        project.apply(RunId::new(), vec![Change::Create { name: name.into(), layer: "blocks".into(), attributes, body: Body::Solid(Solid::new(block()).unwrap()) }]).unwrap();
+    }
+    let path = t.0.join("pit.zdproj");
+    ProjectStore::create(&path).unwrap().save(&project, "[]").unwrap();
+    let mut s = Session::open(&path).unwrap();
+    let model = s.run("seam.build_model", json!({ "definition": t.0.join("stack.csv").to_string_lossy(), "layer": "geology" })).unwrap().outputs[0].id;
+    let id = created(&s.run("table.new", json!({ "name": "Coal" })).unwrap())[0];
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "solids", "layers": ["blocks"] } })).unwrap();
+    s.run("table.add_step", json!({ "table": id, "step": { "kind": "interrogate", "model": model } })).unwrap();
+    let plan = zd_commands::table_run_steps(s.project(), s.log(), id, &[]).unwrap();
+    assert_eq!(plan[0].params["solids"].as_array().map(Vec::len), Some(1), "the coal block only");
+    s.run_table(id, &[]).unwrap();
+    let layer = s.project().layer_named("Coal solids").unwrap().id;
+    let own = |name: &str| s.project().objects().find(|o| o.name == name && o.layer == layer).map(|o| o.id).unwrap();
+    near(number(&s, own("1_A_cl"), "rd").unwrap(), 1.5, "the coal block, its seam's RD");
+    assert_eq!(number(&s, own("1_A_ob"), "rd"), None, "the waste block is never written the seam's qualities");
+    // Waste alone is refused before anything runs.
+    let waste = created(&s.run("table.new", json!({ "name": "Waste" })).unwrap())[0];
+    s.run("table.add_input", json!({ "table": waste, "input": { "kind": "solids", "layers": ["blocks"], "filter": { "material": "waste" } } })).unwrap();
+    s.run("table.add_step", json!({ "table": waste, "step": { "kind": "interrogate", "model": model } })).unwrap();
+    let e = s.run_table(waste, &[]).unwrap_err().to_string();
+    assert!(e.contains("none of its 1 solids is coal"), "{e}");
+}
