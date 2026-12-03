@@ -2563,6 +2563,8 @@ pub struct BenchConfig {
     ranges: Option<String>,
     /// With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b).
     analyse: Option<String>,
+    /// With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b).
+    checks: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
@@ -2627,6 +2629,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
+        checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })

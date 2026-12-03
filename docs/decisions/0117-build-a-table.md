@@ -388,6 +388,39 @@ the app in 4b, where checks first show.
   - The large mine (synthetic): a table of its 140,220 blocks from solids in 18 s; all four checks in 22 ms; the 34,347
     rows of a failed check listed (200 shown) in 38 ms.
 
+### Workstream 4b, checks on screen (Tim, 3 December: "Yes, build 4b")
+
+- **Build** has a fourth section, **Checks**, under Steps, with **+ Check**. Each check is one line: a tick, a cross or
+  a question mark, its name, and what it found; a failed one has its rows as a button, and every one a pencil to change
+  it and a bin to take it off (each one undo). The heading says how many fail, and that a check never stops Run. The
+  lines are worked out again whenever the table or a table it is held against changes, so they follow a Run.
+- **The form** (`panels/ChecksView.tsx`, words in `panels/checks.ts`): the kind first (No rows like these, A total,
+  Every block balances), then what that kind needs: the rows it looks for (the filter box, ranges offered); or the
+  field it adds up (only fields with a rule to add them up), the rows it adds up, a number typed or another table (its
+  field, where not the same, and its rows), and the tolerance in percent or the field's unit (0.1 % to start; empty is
+  exactly); then its name (Every block balances comes named). Until it's whole, the form says what it still waits for,
+  in a planner's words, and Save waits; what the engine refuses is said in red under it.
+- **Analyse** lists the table's checks under views and charts, each with its mark; + Check there goes to Build. A
+  check picked shows its line, its rows (the first 200, with the field it reads, as a chart's mark does) and **Select
+  its solids**, which picks them on Design; Change on Build goes back. A failed check's rows button on Build opens it
+  there. The rows box is the mark's (`panels/RowsBox.tsx`), shared.
+- **The Tables list** has a Checks column: a red cross and which fail (`✗ 1 of 3 fails: No small coal`), a question
+  mark where some can't tell, a green tick where all pass, a dash where there are none. `tables_list` works each
+  table's checks out once (`checks`, `checks_failing`, `checks_cant_tell`), only for a table with checks.
+- **Use a template (Reserves)** adds the starter check Every block balances after the table's run, said in what will
+  happen and in its progress, unless the table has a balance check already or one by that name.
+- Tests: the engine's `tables_list` names a table's failing checks (3 checks, High ash failing, 1 can't tell; none on
+  a table without); the app's `checks.test.mjs` (7): the kinds' words, a new draft of each kind, a saved check back in
+  the form, what the form waits for (each kind, commas stripped from a typed number, a tolerance below 0), the
+  parameters sent, the Tables list's words, the rows' words; `reservesTemplate.test.mjs` adds the starter check and
+  leaves it out where there is one. App tests: 266 pass.
+- Desk (release build, `--bench --checks` on a copy of the demo, pictures in the light look): Build's empty Checks with
+  + Check; Every block balances saved, named for it, passes (all 90 blocks balance); in situ coal under 1,000 t fails
+  on 71 rows; Base's in situ coal tonnes against Reserves 50m's within 0.1 % passes (0.107 t apart, under 0.001 %); the
+  Tables list's cross beside Base naming No small coal, a dash beside 50m; the rows opened on Analyse under the check,
+  110 solids, Select its solids picks them on Design; changed to under 500 t (57 rows), undone; taken off and back by
+  undo; saved and opened again, the three checks there and saying the same.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -414,3 +447,6 @@ the app in 4b, where checks first show.
 - Every block balances reads a block column's rows by the run's case and levels: a table whose levels were changed
   after its run may not find them. It was timed on the demo only; the large mine and PIT B have no run to balance.
 - A table read from solids with no levels lists a check's rows without their solids.
+- The template's starter check is tested in the app's tests and not desk-checked through the dialog. The 4b desk
+  check ran on the demo only; the Tables list works every table's checks out each time it is drawn, timed on the
+  large mine in 4a (22 ms a table).

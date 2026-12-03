@@ -7,6 +7,8 @@ import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
 import { setTableView } from '@/workspace/tablesSide';
 import { blocksFitting } from './newCase';
+import { STARTER_CHECK } from './checks';
+import { useTableChecks } from './ChecksView';
 import { runTableSteps } from './tableRun';
 import { answered, blocksOf, interrogates, plainRefusal, progressLines, type Recipe, solidsLayer, stripWords, type TemplateAnswers, whatHappens, whyNot } from './templateAsk';
 
@@ -51,6 +53,9 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
   const own = useMemo(() => (ownLayer ? objects.filter((o) => o.kind === 'solid' && o.layer === ownLayer) : []), [ownLayer, changed]);
   const hasReserves = !!build?.steps.some((s) => s.step.kind === 'reserves');
   const hasInterrogate = !!build?.steps.some((s) => s.step.kind === 'interrogate');
+  // Its checks (0117, workstream 4b): the starter check is added unless it balances its blocks already or has the name.
+  const { checks } = useTableChecks(table.id);
+  const hasCheck = !!checks?.some((c) => c.check.kind === 'balances' || c.check.name.toLowerCase() === STARTER_CHECK.name.toLowerCase());
 
   // 1 Which blocks? Asked only where it has no solids yet; a table's own layer is never offered.
   const owned = new Set(objects.flatMap((o) => (o.kind === 'table' && o.own_layer ? [o.own_layer] : [])));
@@ -106,6 +111,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
     recipe,
     hasReserves,
     hasInterrogate,
+    hasCheck,
     run,
   };
   const done = answered(answers);
@@ -152,6 +158,10 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
       await step('table.add_step', { table: table.id, step: reserves, at: after });
       await step('table.own_recipe', { table: table.id });
       setAt(++line);
+      if (!hasCheck) {
+        await step('table.save_check', { table: table.id, name: STARTER_CHECK.name, kind: STARTER_CHECK.kind });
+        setAt(++line);
+      }
       if (run) {
         ran = await runTableSteps(table, { runRecord, undoTo });
         setAt(++line);

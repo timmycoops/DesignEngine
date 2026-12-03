@@ -1,7 +1,7 @@
 import { type DockviewApi, DockviewDefaultTab, type DockviewReadyEvent, DockviewReact, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview, themeDark, themeLight } from 'dockview-react';
 import { BookOpen, PictureInPicture2, Plus, SquareArrowOutUpRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ObjectMenu, PanelButton, PanelHead, refused, type Said, SaidLine } from '@/design-system/kit';
+import { ObjectMenu, PanelButton, PanelHead, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
@@ -16,6 +16,7 @@ import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems
 import { AnalyseView } from './AnalyseView';
 import { RangesView } from './RangesView';
 import { BuildView } from './BuildView';
+import { listedChecksWords } from './checks';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
 
 /** A new script being written, as Parameters names it. */
@@ -374,6 +375,9 @@ function TablesHome() {
                 <th className="px-2 py-1 text-right font-semibold">Rows</th>
                 <th className="px-2 py-1 font-semibold">Made from</th>
                 <th className="px-2 py-1 font-semibold">Last run</th>
+                <th className="px-2 py-1 font-semibold" title="Its checks, worked out now: a cross where one fails">
+                  Checks
+                </th>
                 <th className="px-2 py-1 font-semibold" title="Whether a schedule can map it: comes with the Build a table plan's workstream 5">
                   Schedule
                 </th>
@@ -387,6 +391,7 @@ function TablesHome() {
                   <td className="px-2 py-1 text-right tabular-nums">{t.rows.toLocaleString('en-AU')}</td>
                   <td className="px-2 py-1 text-muted-foreground">{madeFromWords(t)}</td>
                   <td className="px-2 py-1 text-muted-foreground">{lastRunWords(t.last_run_unix_ms)}</td>
+                  <ChecksCell table={t} />
                   <td className="px-2 py-1 text-muted-foreground">–</td>
                 </tr>
               ))}
@@ -395,6 +400,19 @@ function TablesHome() {
         </div>
       )}
     </div>
+  );
+}
+
+/** A table's checks on the list (0117, workstream 4b): a cross naming those failing, a question, a tick, or none. */
+function ChecksCell({ table }: { table: TableListed }) {
+  const c = listedChecksWords(table);
+  return (
+    <td className="max-w-72 px-2 py-1" title={c.words} data-slot="tables-row-checks" data-tone={c.tone}>
+      <span className="flex items-center gap-1.5">
+        {c.mark && <span className={cn('font-semibold', c.tone !== 'none' && SAID_CLASS[c.tone])}>{c.mark}</span>}
+        <span className={cn('truncate', c.tone === 'refused' ? SAID_CLASS.refused : 'text-muted-foreground')}>{c.words}</span>
+      </span>
+    </td>
   );
 }
 

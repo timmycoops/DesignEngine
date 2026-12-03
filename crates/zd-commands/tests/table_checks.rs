@@ -344,3 +344,19 @@ fn checks_are_kept_in_the_project_file() {
     assert!(older.checks.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Tables list (4b) says how many checks a table keeps, names those failing, and counts those that can't tell.
+#[test]
+fn the_tables_list_names_a_table_s_failing_checks() {
+    let mut s = session();
+    let id = put(&mut s, strips());
+    let quiet = put_as(&mut s, "Quiet", strips());
+    s.run("table.save_check", json!({ "table": id, "name": "High ash", "kind": "no_rows", "when": { "ash": ">15" } })).unwrap();
+    s.run("table.save_check", json!({ "table": id, "name": "Very high ash", "kind": "no_rows", "when": { "ash": ">25" } })).unwrap();
+    s.run("table.save_check", json!({ "table": id, "name": "Balances", "kind": "balances" })).unwrap();
+    let listed = zd_commands::builtin::tables_list(s.project(), s.log());
+    let row = listed.iter().find(|t| t.id == id).unwrap();
+    assert_eq!((row.checks, row.checks_failing.clone(), row.checks_cant_tell), (3, vec!["High ash".to_string()], 1));
+    let row = listed.iter().find(|t| t.id == quiet).unwrap();
+    assert_eq!((row.checks, row.checks_failing.len(), row.checks_cant_tell), (0, 0, 0));
+}

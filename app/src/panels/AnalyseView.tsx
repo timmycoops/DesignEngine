@@ -2,7 +2,7 @@ import { BarChart, LineChart, ScatterChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import { BarChart3, MousePointerSquareDashed, Plus, Table2, Trash2 } from 'lucide-react';
+import { BarChart3, Plus, Table2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type AnalyseLists, type ChartView, type MarkRows, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart } from '@/bridge';
 import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
@@ -12,6 +12,9 @@ import { setTableView } from '@/workspace/tablesSide';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
 import { fmt } from './format';
 import { askGrid, withRanges } from './ranges';
+import { RowsBox } from './RowsBox';
+import { takeAskedCheck } from './checks';
+import { CheckPane, OutcomeMark, useTableChecks } from './ChecksView';
 
 echarts.use([BarChart, LineChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -34,7 +37,7 @@ export function useTableAnalyse(table: string | null): AnalyseLists | null {
 }
 
 /** What each table's Analyse shows, kept while another tab or table is in front: the chart picked and the form as typed. */
-const kept = new Map<string, { picked: string | null; draft: Draft | null }>();
+const kept = new Map<string, { picked: string | null; draft: Draft | null; check: string | null }>();
 
 /** A colour of the app's look as `rgb(...)`, for ECharts, which reads no `oklch`. */
 function cssColour(at: Element, name: string, fallback: string): string {
@@ -66,16 +69,21 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
   const lists = useTableAnalyse(table.id);
   const [picked, setPicked] = useState<string | null>(() => kept.get(table.id)?.picked ?? null);
   const [draft, setDraft] = useState<Draft | null>(() => kept.get(table.id)?.draft ?? null);
+  // A check picked (workstream 4b): its rows in place of the chart. One asked for from Build is taken as Analyse opens.
+  const [check, setCheck] = useState<string | null>(() => kept.get(table.id)?.check ?? null);
+  const { checks } = useTableChecks(table.id);
   const [said, setSaid] = useState<Said | null>(null);
   useEffect(() => {
     const k = kept.get(table.id);
     setPicked(k?.picked ?? null);
     setDraft(k?.draft ?? null);
+    setCheck(takeAskedCheck(table.id) ?? k?.check ?? null);
     setSaid(null);
   }, [table.id]);
   useEffect(() => {
-    kept.set(table.id, { picked, draft });
-  }, [table.id, picked, draft]);
+    kept.set(table.id, { picked, draft, check });
+  }, [table.id, picked, draft, check]);
+  const checked = checks?.find((c) => c.check.id === check) ?? null;
   const saved = lists?.charts.find((c) => c.id === picked) ?? null;
   // The first time a saved chart is picked, or the table opens on none: the first chart, else nothing to draw yet.
   useEffect(() => {
@@ -86,8 +94,8 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
       setDraft(draftOf(lists.charts[0]));
     }
   }, [lists, picked]);
-  const pickChart = (c: TableChart) => (setSaid(null), setPicked(c.id), setDraft(draftOf(c)));
-  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists)));
+  const pickChart = (c: TableChart) => (setSaid(null), setCheck(null), setPicked(c.id), setDraft(draftOf(c)));
+  const newChart = () => lists && (setSaid(null), setCheck(null), setPicked(null), setDraft(newDraft(lists)));
   const openView = (name: string) => {
     const v = lists?.views.find((x) => x.name === name);
     if (!v) return;
@@ -166,9 +174,32 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
             {draft.name.trim() || 'New chart'} <span className="font-normal text-muted-foreground">(not saved)</span>
           </div>
         )}
+        <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
+          <span className="font-semibold">Checks</span>
+          <PanelButton row className="ml-auto h-6" onClick={() => setTableView('build', table.id)} title="Checks are made and changed on Build, under Checks" data-slot="analyse-new-check">
+            <Plus className="size-3" /> Check
+          </PanelButton>
+        </div>
+        {checks && checks.length === 0 && <div className="px-1 text-muted-foreground">None yet: + Check adds one on Build.</div>}
+        {(checks ?? []).map((c) => (
+          <button
+            key={c.check.id}
+            type="button"
+            className={cn('flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent', c.check.id === checked?.check.id && 'bg-accent font-semibold')}
+            title={c.said}
+            onClick={() => (setSaid(null), setCheck(c.check.id))}
+            data-slot="analyse-check-item"
+            data-name={c.check.name}
+            data-outcome={c.outcome}
+          >
+            <OutcomeMark outcome={c.outcome} /> <span className="truncate">{c.check.name}</span>
+          </button>
+        ))}
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
-        {draft ? (
+        {checked ? (
+          <CheckPane table={table} result={checked} lists={lists} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} onChange={() => setTableView('build', table.id)} />
+        ) : draft ? (
           <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
         ) : (
           <div className="p-3 text-muted-foreground" data-slot="analyse-empty">
@@ -338,43 +369,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
             <ChartCanvas view={view} onMark={(s, m) => void clicked(s, m)} />
           </>
         )}
-        {rows && (
-          <div className="mt-2 flex min-h-0 flex-col rounded border border-border" data-slot="mark-rows" data-count={rows.count} data-solids={rows.solids.length}>
-            <div className="flex items-center gap-2 border-b border-border px-2 py-1">
-              <span data-slot="mark-rows-words">{rowsWords(rows, rows.place)}</span>
-              <PanelButton row className="ml-auto" disabled={rows.solids.length === 0} onClick={() => onSelect(rows.solids)} title="Pick these rows' solids on Design" data-slot="mark-select-solids">
-                <MousePointerSquareDashed className="size-3" /> Select its solids
-              </PanelButton>
-            </div>
-            <div className="max-h-64 overflow-auto">
-              <table className="w-full border-collapse tabular-nums">
-                <thead className="sticky top-0 bg-background text-muted-foreground">
-                  <tr>
-                    <th className="px-2 py-0.5 text-left font-normal">Row</th>
-                    {rows.columns.map((c) => (
-                      <th key={c} className="px-2 py-0.5 text-right font-normal">
-                        {c}
-                        {unitOf(c) ? ` (${unitOf(c)})` : ''}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.rows.map((r) => (
-                    <tr key={r.row} className="border-t border-border/60" data-slot="mark-row">
-                      <td className="px-2 py-0.5">{r.label}</td>
-                      {r.values.map((v, i) => (
-                        <td key={i} className="px-2 py-0.5 text-right">
-                          {v == null ? '' : fmt(v)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {rows && <RowsBox rows={rows} words={rowsWords(rows, rows.place)} unitOf={unitOf} onSelect={onSelect} slot="mark-rows" />}
       </div>
     </div>
   );

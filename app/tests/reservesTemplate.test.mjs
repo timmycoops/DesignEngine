@@ -19,6 +19,7 @@ const answers = (over = {}) => ({
   recipe: { kind: 'like', table: 't1', name: 'Reserves Base' },
   hasReserves: false,
   hasInterrogate: false,
+  hasCheck: true,
   run: true,
   ...over,
 });
@@ -85,4 +86,14 @@ test('a refusal in plain words: no ids, the fix kept', () => {
   );
   assert.equal(plainRefusal('no such object 01a417408136d2000000000000002f'), 'no such object it');
   assert.equal(plainRefusal('No coal block has a seam'), 'No coal block has a seam');
+});
+
+test('the starter check (0117, workstream 4b): added, said and ticked off, unless the table balances its blocks already', () => {
+  const a = answers({ hasCheck: false });
+  assert.equal(
+    whatHappens(a),
+    "Adds to New table 1: 5 blocks copied onto New table 1 solids, an Interrogate step reading 2 coal blocks from Seam model, the reserves dataflow, a copy of Reserves Base's recipe and settings and the check Every block balances; then runs it. One undo takes it all back.",
+  );
+  assert.deepEqual(progressLines(a).slice(-2), ['Adding the check Every block balances', 'Running it']);
+  assert.equal(progressLines(answers()).includes('Adding the check Every block balances'), false);
 });
