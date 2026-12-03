@@ -1058,15 +1058,27 @@ pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: Sta
     .await?
 }
 
-/// The rows under one of a chart's marks, as the chart counted them, for clicking through to rows and their solids.
+/// The rows under one of a chart's marks, as the chart counted them (a scatter's point by its row): the first `limit`
+/// with their words and the chart's fields, and the solids on their leaves, for the grid under the chart and Select its
+/// solids (decision 0117, workstream 3b).
 #[tauri::command]
-pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, series: usize, mark: usize, state: State<'_, AppState>) -> Result<Vec<usize>, String> {
+pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, series: usize, mark: usize, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::table_chart::MarkRows, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock().unwrap();
-        let project = app.session.project();
-        match &project.object(table).ok_or("no such object")?.body {
-            zd_core::Body::Table(t) => zd_commands::table_chart::chart_mark_rows(t, &chart, series, mark, &|id| project.object(id).cloned()),
+        zd_commands::table_chart::mark_rows(app.session.project(), table, &chart, series, mark, limit)
+    })
+    .await?
+}
+
+/// What the Analyse tab lists of a table: its views and charts, the columns a chart goes along, the fields it charts.
+#[tauri::command]
+pub async fn table_analyse(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::table_chart::AnalyseLists, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        match &app.session.project().object(table).ok_or("no such object")?.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::table_chart::analyse_lists(t)),
             _ => Err("not a table".to_string()),
         }
     })
@@ -2525,6 +2537,8 @@ pub struct BenchConfig {
     library: Option<String>,
     /// With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b).
     ranges: Option<String>,
+    /// With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b).
+    analyse: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
@@ -2588,6 +2602,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
         library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
+        analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })

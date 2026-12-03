@@ -13,6 +13,7 @@ import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
+import { AnalyseView } from './AnalyseView';
 import { RangesView } from './RangesView';
 import { BuildView } from './BuildView';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
@@ -257,6 +258,7 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
         {view === 'build' && <BuildView table={table} />}
         {view === 'grid' && <ReservesTable tableId={table.id} picker={null} onDeleted={openHome} />}
         {view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={(o) => showParam(o, table.id)} />}
+        {view === 'analyse' && <AnalyseView table={table} />}
         {view === 'ranges' && <RangesView table={table} />}
         {seen.has('case') && (
           <div className={cn('min-h-0 flex-1', view !== 'recipe' && 'hidden')}>

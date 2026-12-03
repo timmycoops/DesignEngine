@@ -1,0 +1,227 @@
+// The Analyse tab's words and sums (decision 0117, workstream 3b): what a chart form asks for, the chart it makes or
+// what it waits for, what a click on a mark picks, and the drawing ECharts is given. The engine works out every mark by
+// its field's own rule; nothing here adds a value up.
+import type { AnalyseLists, ChartKind, ChartView, MarkRows, TableChart } from '../bridge.ts';
+
+/** The categorical colours in fixed order, light and dark (validated: adjacent pairs clear colour-blind and normal sight). */
+export const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+export const SERIES_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+export const KINDS: readonly ChartKind[] = ['bars', 'line', 'scatter', 'histogram'];
+export const KIND_WORDS: Record<ChartKind, string> = { bars: 'Bars', line: 'Line', scatter: 'Scatter', histogram: 'Histogram' };
+export const KIND_HELP: Record<ChartKind, string> = {
+  bars: 'A field added up by its own rule along a level or column of words, stacked by another if it adds up',
+  line: 'One or more fields along a level, a column of words, or a field in steps',
+  scatter: 'One point a row: a field across, another up, coloured by a column of words',
+  histogram: "A field's rows in bins, each weighed by the field's own weight, or counted",
+};
+
+/** A chart as the form holds it: every box as typed. */
+export interface Draft {
+  name: string;
+  kind: ChartKind;
+  fields: string[];
+  along: string;
+  by: string;
+  step: string;
+  countRows: boolean;
+  when: Record<string, string>;
+}
+
+/** A new chart: bars of the first field that adds up, along the table's first level. */
+export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>): Draft {
+  const field = lists.fields.find((f) => f.adds_up) ?? lists.fields[0];
+  return { name: '', kind: 'bars', fields: field ? [field.name] : [], along: lists.words[0] ?? '', by: '', step: '', countRows: false, when: {} };
+}
+
+/** A saved chart in the form. */
+export function draftOf(chart: TableChart): Draft {
+  return {
+    name: chart.name,
+    kind: chart.kind,
+    fields: [...chart.fields],
+    along: chart.along ?? '',
+    by: chart.by ?? '',
+    step: chart.step == null ? '' : String(chart.step),
+    countRows: !!chart.count_rows,
+    when: { ...(chart.when ?? {}) },
+  };
+}
+
+/** How many fields a kind takes: bars and a histogram one, a scatter two (across, then up), a line one or more. */
+export const fieldsTaken = (kind: ChartKind): { least: number; most: number } =>
+  kind === 'scatter' ? { least: 2, most: 2 } : kind === 'line' ? { least: 1, most: 6 } : { least: 1, most: 1 };
+
+/** The field boxes a kind shows: as many as it takes, and for a line one more, empty, while there's room. */
+export function fieldBoxes(kind: ChartKind, fields: string[]): string[] {
+  const { least, most } = fieldsTaken(kind);
+  const kept = fields.filter(Boolean).slice(0, most);
+  const shown = kind === 'line' && kept.length < most ? [...kept, ''] : kept;
+  while (shown.length < least) shown.push('');
+  return shown;
+}
+
+/** What a field box is called. */
+export const fieldLabel = (kind: ChartKind, i: number): string => (kind === 'scatter' ? (i === 0 ? 'Across' : 'Up') : kind === 'line' ? `Field ${i + 1}` : 'Field');
+
+/** Whether a kind goes along something (bars and a line) and may be split by a column of words (all but a line). */
+export const goesAlong = (kind: ChartKind) => kind === 'bars' || kind === 'line';
+export const splitsBy = (kind: ChartKind) => kind !== 'line';
+
+/** The id a chart not yet saved is drawn under: the engine reads every id as 32 hex digits. */
+export const UNSAVED = '0'.repeat(32);
+
+/** The chart the form makes, or what it waits for, in words. A draft's name isn't needed to draw it, only to save it. */
+export function chartOf(draft: Draft, id = UNSAVED): { chart: TableChart } | { wait: string } {
+  const { least, most } = fieldsTaken(draft.kind);
+  const fields = draft.fields.filter(Boolean).slice(0, most);
+  if (fields.length < least) return { wait: draft.kind === 'scatter' ? 'Pick a field across and a field up' : 'Pick a field to chart' };
+  if (goesAlong(draft.kind) && !draft.along) return { wait: draft.kind === 'bars' ? 'Pick what the bars go along' : 'Pick what the line goes along' };
+  let step: number | undefined;
+  if (draft.step.trim()) {
+    step = Number(draft.step.trim());
+    if (!Number.isFinite(step) || step <= 0) return { wait: 'A bin or step width is a number above 0' };
+  }
+  const usesStep = draft.kind === 'histogram' || draft.kind === 'line';
+  const chart: TableChart = {
+    id,
+    name: draft.name.trim() || 'Chart',
+    kind: draft.kind,
+    when: Object.keys(draft.when).length > 0 ? draft.when : undefined,
+    fields,
+    along: goesAlong(draft.kind) ? draft.along : undefined,
+    step: usesStep ? step : undefined,
+    by: splitsBy(draft.kind) && draft.by ? draft.by : undefined,
+    count_rows: draft.kind === 'histogram' ? draft.countRows : undefined,
+  };
+  return { chart };
+}
+
+/** `table.save_chart`'s parameters: a new chart, or the one picked changed (its id). */
+export function saveChartParams(table: string, draft: Draft, chart?: string): Record<string, unknown> | null {
+  const made = chartOf(draft, chart);
+  if (!('chart' in made) || !draft.name.trim()) return null;
+  const c = made.chart;
+  return {
+    table,
+    ...(chart ? { chart } : {}),
+    name: draft.name.trim(),
+    kind: c.kind,
+    when: c.when ?? {},
+    fields: c.fields,
+    ...(c.along ? { along: c.along } : {}),
+    ...(c.step != null ? { step: c.step } : {}),
+    ...(c.by ? { by: c.by } : {}),
+    count_rows: !!c.count_rows,
+  };
+}
+
+/** `table.save_view`'s parameters from what the grid shows. */
+export function gridViewParams(table: string, name: string, grid: { when: Record<string, string>; group: string[]; columns: string[]; sort: { column: string; descending: boolean } | null }, view?: string): Record<string, unknown> {
+  return { table, ...(view ? { view } : {}), name: name.trim(), when: grid.when, group: grid.group, columns: grid.columns, ...(grid.sort ? { sort: grid.sort } : {}) };
+}
+
+/** What a click on the drawing picks, for the engine: a bar, step or bin by its series and place; a scatter's point by its row. */
+export function markAt(view: ChartView, rowsOf: number[][] | null, seriesIndex: number, dataIndex: number): { series: number; mark: number } | null {
+  if (view.kind === 'scatter') {
+    const row = rowsOf?.[seriesIndex]?.[dataIndex];
+    return row == null ? null : { series: 0, mark: row };
+  }
+  const s = view.series[seriesIndex];
+  if (!s || dataIndex < 0 || dataIndex >= s.marks.length || s.marks[dataIndex].rows === 0) return null;
+  return { series: seriesIndex, mark: dataIndex };
+}
+
+/** A mark in words: `strip 2`, `U on strip 2` for a series of several, `row 12` for a point. */
+export function markWords(view: ChartView, series: number, mark: number): string {
+  if (view.kind === 'scatter') return `row ${mark + 1}`;
+  const place = `${view.across} ${view.categories[mark] ?? ''}`.trim();
+  return view.series.length > 1 && view.kind !== 'line' ? `${view.series[series]?.name ?? ''} on ${place}` : place;
+}
+
+/** The line over the rows a click shows. */
+export function rowsWords(rows: Pick<MarkRows, 'count' | 'rows' | 'solids'>, place: string): string {
+  const n = (x: number) => x.toLocaleString('en-AU');
+  const head = `${n(rows.count)} row${rows.count === 1 ? '' : 's'} under ${place}`;
+  const shown = rows.rows.length < rows.count ? `, the first ${n(rows.rows.length)} shown` : '';
+  const solids = `; ${n(rows.solids.length)} solid${rows.solids.length === 1 ? '' : 's'} on them`;
+  return head + shown + solids;
+}
+
+/** The look a drawing takes, its colours read from the app's own (light or dark). */
+export interface ChartLook {
+  text: string;
+  muted: string;
+  border: string;
+  series: string[];
+}
+
+const axisName = (name: string, unit: string) => (unit ? `${name} (${unit})` : name);
+
+/** A value as a planner reads it: tonnes and BCM whole, a quality to two places, small numbers to three figures. */
+export function valueWords(v: unknown): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '';
+  const a = Math.abs(v);
+  const digits = a >= 1000 ? 0 : a >= 1 ? 2 : 3;
+  return v.toLocaleString('en-AU', { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+}
+
+/** ECharts' option for a chart worked out, and for a scatter each drawn series' rows (a click finds its row there). */
+export function drawing(view: ChartView, look: ChartLook): { option: Record<string, unknown>; rowsOf: number[][] | null } {
+  const axisLine = { lineStyle: { color: look.border } };
+  const axisLabel = { color: look.muted, fontSize: 11 };
+  const splitLine = { lineStyle: { color: look.border, opacity: 0.6 } };
+  const common = {
+    animation: false,
+    color: look.series,
+    textStyle: { color: look.text, fontSize: 11 },
+    // Room under the axis for its name.
+    grid: { left: 8, right: 16, top: 28, bottom: 28, containLabel: true },
+  };
+  const legend = (names: string[]) => (names.length > 1 ? { legend: { top: 0, textStyle: { color: look.text }, data: names } } : {});
+  if (view.kind === 'scatter') {
+    const [x, y] = view.series;
+    const groups = view.colours && view.colours.length > 0 ? view.colours : [''];
+    const rowsOf: number[][] = groups.map(() => []);
+    const data: [number, number][][] = groups.map(() => []);
+    for (const p of view.points ?? []) {
+      const g = view.colours && view.colours.length > 0 ? (p.by ?? 0) : 0;
+      data[g]?.push([p.x, p.y]);
+      rowsOf[g]?.push(p.row);
+    }
+    const many = (view.points?.length ?? 0) > 5000;
+    return {
+      rowsOf,
+      option: {
+        ...common,
+        ...legend(groups.filter(Boolean)),
+        tooltip: { trigger: 'item', valueFormatter: valueWords },
+        xAxis: { type: 'value', name: axisName(x?.name ?? '', x?.unit ?? ''), nameLocation: 'middle', nameGap: 24, scale: true, axisLine, axisLabel, splitLine },
+        yAxis: { type: 'value', name: axisName(y?.name ?? '', y?.unit ?? ''), scale: true, axisLine, axisLabel, splitLine },
+        series: groups.map((g, i) => ({ type: 'scatter', name: g || (y?.name ?? ''), data: data[i], symbolSize: many ? 4 : 8, large: many, itemStyle: { opacity: 0.8 } })),
+      },
+    };
+  }
+  const unit = view.series[0]?.unit ?? '';
+  const stacked = view.kind === 'bars' && view.series.length > 1 && view.series.every((s) => s.adds_up);
+  const bar = view.kind === 'bars' || view.kind === 'histogram';
+  return {
+    rowsOf: null,
+    option: {
+      ...common,
+      ...legend(view.series.map((s) => s.name)),
+      tooltip: { trigger: 'axis', axisPointer: { type: bar ? 'shadow' : 'line' }, valueFormatter: valueWords },
+      xAxis: { type: 'category', name: view.across, nameLocation: 'middle', nameGap: 24, data: view.categories, axisLine, axisLabel, axisTick: { show: false } },
+      yAxis: { type: 'value', name: view.series.length === 1 ? axisName(view.series[0].name, unit) : unit, axisLine, axisLabel, splitLine },
+      series: view.series.map((s) => ({
+        type: bar ? 'bar' : 'line',
+        name: s.name,
+        data: s.marks.map((m) => m.value),
+        ...(stacked ? { stack: 'all' } : {}),
+        ...(bar
+          ? { barMaxWidth: 48, barCategoryGap: view.kind === 'histogram' ? '4%' : '30%', itemStyle: { borderRadius: stacked ? 0 : [4, 4, 0, 0], borderColor: 'transparent' } }
+          : { symbolSize: 8, lineStyle: { width: 2 }, connectNulls: false }),
+      })),
+    },
+  };
+}

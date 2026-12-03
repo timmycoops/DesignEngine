@@ -17,7 +17,7 @@
 export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
 
 /** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
-export type TableView = 'build' | 'grid' | 'recipe' | 'parameters' | 'ranges';
+export type TableView = 'build' | 'grid' | 'analyse' | 'recipe' | 'parameters' | 'ranges';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';

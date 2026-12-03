@@ -21,8 +21,8 @@ import { TakeInAgain } from './TakeInAgain';
 type Form = 'template' | 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
 
 // Build first (decision 0117, decision 2); the Recipe is no tab: its steps open from the reserves step on Build.
-const VIEWS: readonly TableView[] = ['build', 'grid', 'parameters', 'ranges'];
-const VIEW_WORDS: Record<TableView, string> = { build: 'Build', grid: 'Grid', recipe: 'Its steps', parameters: 'Parameters', ranges: 'Ranges' };
+const VIEWS: readonly TableView[] = ['build', 'grid', 'analyse', 'parameters', 'ranges'];
+const VIEW_WORDS: Record<TableView, string> = { build: 'Build', grid: 'Grid', analyse: 'Analyse', recipe: 'Its steps', parameters: 'Parameters', ranges: 'Ranges' };
 
 export function TableBar({ table, view, lead, tail }: { table: { id: string; name: string }; view: TableView; lead?: React.ReactNode; tail?: React.ReactNode }) {
   const { runRecord } = useWorkspace();
