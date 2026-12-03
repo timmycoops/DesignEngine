@@ -829,9 +829,45 @@ export interface ChartView {
 /** A chart on a table worked out, every mark added up by its field's own rule (decision 0117, workstream 3). */
 export const tableChart = (table: string, chart: TableChart) => invoke<ChartView>('table_chart', { table, chart });
 
-/** The rows under one of a chart's marks, as the chart counted them. */
-export const tableChartRows = (table: string, chart: TableChart, series: number, mark: number) =>
-  invoke<number[]>('table_chart_rows', { table, chart, series, mark });
+/** One row under a mark: its row number, its name or level words, and the chart's fields on it. */
+export interface MarkRow {
+  row: number;
+  label: string;
+  values: (number | null)[];
+}
+
+/** The rows under a mark (how many, the first `limit` shown) and the solids on their leaves, for Select its solids. */
+export interface MarkRows {
+  count: number;
+  columns: string[];
+  rows: MarkRow[];
+  solids: string[];
+}
+
+/** The rows under one of a chart's marks, as the chart counted them; a scatter's point by its row (`mark`). */
+export const tableChartRows = (table: string, chart: TableChart, series: number, mark: number, limit = 200) =>
+  invoke<MarkRows>('table_chart_rows', { table, chart, series, mark, limit });
+
+/** A field of numbers a chart may draw, with its rule in words. */
+export interface ChartField {
+  name: string;
+  unit: string;
+  rule: string;
+  adds_up: boolean;
+  calculated: boolean;
+}
+
+/** What the Analyse tab lists of a table: views and charts (filters naming ranges by name), columns of words a chart
+ *  goes along, fields of numbers it draws, and the table's ranges. */
+export interface AnalyseLists {
+  views: TableView[];
+  charts: TableChart[];
+  words: string[];
+  fields: ChartField[];
+  ranges: string[];
+}
+
+export const tableAnalyse = (table: string) => invoke<AnalyseLists>('table_analyse', { table });
 
 /** Every block of a reserves table's case at one step (Tables and scripts plan, decision 10), as a grid. */
 export interface StepGrid {
@@ -2310,6 +2346,8 @@ export interface BenchConfig {
   library: string | null;
   /** With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b). */
   ranges: string | null;
+  /** With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b). */
+  analyse: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

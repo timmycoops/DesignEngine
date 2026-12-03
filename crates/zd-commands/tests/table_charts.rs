@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zd_commands::table_chart::{MOST_POINTS, chart_mark_rows, saved_chart, table_chart};
+use zd_commands::table_chart::{MOST_POINTS, analyse_lists, chart_mark_rows, mark_rows, saved_chart, table_chart};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
 use zd_core::{Attributes, Body, Change, ChangeKind, ChartKind, FieldRule, ObjectId, Table, TableChart, TableColumn, TableLevel, WeightBy};
 use zd_io::ProjectStore;
@@ -325,4 +325,63 @@ fn a_chart_on_a_calculated_column_adds_up_by_its_rule() {
     c.when = BTreeMap::from([("strip".to_string(), "1, 3".to_string())]);
     let v = table_chart(&t, &c, &none).unwrap();
     near(v.series[0].marks[0].value.unwrap(), 18.5, "a calculated column by its own rule");
+}
+
+/// A cube of solid with the strip and seam it sits on.
+fn block(s: &mut Session, strip: &str, seam: &str, x: f64) -> ObjectId {
+    let v: Vec<[f64; 3]> = (0..8).map(|i| [x + (i & 1) as f64, (i >> 1 & 1) as f64, (i >> 2) as f64]).collect();
+    let triangles = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+    let id = created(&s.run("solid.from_mesh", json!({ "name": format!("{strip}{seam}"), "layer": "solids", "vertices": v, "triangles": triangles })).unwrap())[0];
+    s.run("object.set_attributes", json!({ "cells": [{ "object": id, "attribute": "strip", "value": strip }, { "object": id, "attribute": "seam", "value": seam }] })).unwrap();
+    id
+}
+
+/// Clicking strip 2's bar (workstream 3b) shows its two rows, U and L, with their tonnes, and picks the two solids on
+/// them, not strip 1's or 3's; a scatter's point is its own row.
+#[test]
+fn a_bar_clicked_shows_its_rows_and_their_solids() {
+    let mut s = session();
+    let id = put(&mut s, strips());
+    let solids: Vec<ObjectId> = [("1", "U"), ("2", "U"), ("2", "L"), ("3", "U")].iter().enumerate().map(|(k, (strip, seam))| block(&mut s, strip, seam, 2.0 * k as f64)).collect();
+    let mut bars = chart(ChartKind::Bars, &["tonnes"]);
+    bars.along = Some("strip".into());
+    let rows = mark_rows(s.project(), id, &bars, 0, 1, 100).unwrap();
+    assert_eq!(rows.count, 2);
+    assert_eq!(rows.columns, vec!["tonnes".to_string()]);
+    let shown: Vec<(&str, Option<f64>)> = rows.rows.iter().map(|r| (r.label.as_str(), r.values[0])).collect();
+    assert_eq!(shown, vec![("2 U", Some(120.0)), ("2 L", Some(80.0))]);
+    let mut picked = rows.solids.clone();
+    picked.sort();
+    let mut want = vec![solids[1], solids[2]];
+    want.sort();
+    assert_eq!(picked, want);
+    // Capped: one row shown, both counted, both solids still picked.
+    let one = mark_rows(s.project(), id, &bars, 0, 1, 1).unwrap();
+    assert_eq!((one.count, one.rows.len(), one.solids.len()), (2, 1, 2));
+    // A scatter's point is its row.
+    let mut scatter = chart(ChartKind::Scatter, &["tonnes", "ash"]);
+    scatter.along = None;
+    let point = mark_rows(s.project(), id, &scatter, 0, 3, 100).unwrap();
+    assert_eq!(point.rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![3]);
+    assert_eq!(point.rows[0].values, vec![Some(300.0), Some(20.0)]);
+    assert_eq!(point.solids, vec![solids[3]]);
+    assert!(mark_rows(s.project(), id, &scatter, 0, 9, 100).is_err());
+}
+
+/// What Analyse lists: views and charts with their filters naming ranges by name, the columns of words a chart goes
+/// along, and each field of numbers with its rule in words.
+#[test]
+fn analyse_lists_a_table_s_views_charts_and_fields() {
+    let mut s = session();
+    let id = put(&mut s, strips());
+    s.run("range.save", json!({ "table": id, "name": "Upper", "words": { "seam": "U" } })).unwrap();
+    s.run("table.save_chart", json!({ "table": id, "name": "Tonnes by strip", "kind": "bars", "fields": ["tonnes"], "along": "strip", "when": { "range": "Upper" } })).unwrap();
+    s.run("table.save_view", json!({ "table": id, "name": "Upper by strip", "when": { "range": "Upper" }, "group": ["strip"] })).unwrap();
+    let lists = analyse_lists(&table(&s, id));
+    assert_eq!(lists.charts[0].when.get("range").map(String::as_str), Some("Upper"));
+    assert_eq!(lists.views[0].when.get("range").map(String::as_str), Some("Upper"));
+    assert_eq!(lists.ranges, vec!["Upper".to_string()]);
+    assert_eq!(lists.words, vec!["strip".to_string(), "seam".to_string()]);
+    let fields: Vec<(&str, &str, bool)> = lists.fields.iter().map(|f| (f.name.as_str(), f.rule.as_str(), f.adds_up)).collect();
+    assert_eq!(fields, vec![("tonnes", "adds up", true), ("ash", "weighted by tonnes", false)]);
 }

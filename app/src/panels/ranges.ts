@@ -94,7 +94,12 @@ export function pickTree(rows: readonly Record<string, unknown>[], levels: reado
 export interface GridAsk {
   table: string;
   when: Record<string, string>;
-  then: 'show' | 'isolate';
+  /** Show the leaves in the view, isolate their solids, or open a saved view (0117, workstream 3b): only the grid. */
+  then: 'show' | 'isolate' | 'open';
+  /** A saved view's grouping, fields and sort; none keeps the grid's own. */
+  group?: string[];
+  columns?: string[];
+  sort?: { column: string; descending?: boolean };
 }
 
 let pending: GridAsk | null = null;

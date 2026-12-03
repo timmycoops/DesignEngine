@@ -18,6 +18,8 @@ import { LevelsDialog } from './LevelsDialog';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
+import { useTableAnalyse } from './AnalyseView';
+import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 
 /**
@@ -138,6 +140,11 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   const [group, setGroup] = useState<string[] | null>(null);
   const [gridOpen, setGridOpen] = useState<string[][]>([]);
   const [gridSort, setGridSort] = useState<Sort>(null);
+  /** A saved view's fields (0117, workstream 3b), in place of the Fields choice's until that's changed. */
+  const [viewColumns, setViewColumns] = useState<string[] | null>(null);
+  /** The saved view open, by name, and Save view… being named. */
+  const [viewOpen, setViewOpen] = useState('');
+  const [savingView, setSavingView] = useState<string | null>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
   /** A new entered column being named (decision 2): its name and whether it holds words. */
   const [adding, setAdding] = useState<{ name: string; words: boolean } | null>(null);
@@ -315,7 +322,9 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
   // filter keeps, grouped and added up in the engine by each field's own rule.
   // The entered columns follow the run's fields (decision 2): the grid's last answer lists them.
   const enteredKey = (grid?.every ?? []).filter((c) => c.kind === 'entered' || c.kind === 'calculated').map((c) => c.name).join('\u0001');
-  const gridColumns = useMemo(() => [...rows.flatMap((r) => (r.kind === 'field' ? [r.key] : [])), ...(enteredKey ? enteredKey.split('\u0001') : [])], [rows, enteredKey]);
+  const keyColumns = useMemo(() => [...rows.flatMap((r) => (r.kind === 'field' ? [r.key] : [])), ...(enteredKey ? enteredKey.split('\u0001') : [])], [rows, enteredKey]);
+  const gridColumns = viewColumns ?? keyColumns;
+  useEffect(() => setViewColumns(null), [fields]);
   const levelsNow = breakdown?.levels ?? [];
   const groupBy = group ?? levelsNow.slice(0, -1);
   const groupKey = groupBy.join('\u0001');
@@ -497,6 +506,14 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
       if (!ask) return;
       setWhen(ask.when);
       show([]);
+      if (ask.then === 'open') {
+        setView('grid');
+        setGroup(ask.group && ask.group.length > 0 ? ask.group : null);
+        setViewColumns(ask.columns && ask.columns.length > 0 ? ask.columns : null);
+        setGridSort(ask.sort ? { column: ask.sort.column, descending: !!ask.sort.descending } : null);
+        setGridOpen([]);
+        return;
+      }
       if (ask.then === 'show') void filterTheView(true);
       else setIsolateAsked(whenText(ask.when));
     };
@@ -509,6 +526,28 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
       void isolateSolids();
     }
   }, [isolateAsked, whenKey, tree]);
+  /** The table's saved views (0117, workstream 3b), and one opened from the picker: its filter, grouping, fields, sort. */
+  const analyse = useTableAnalyse(table?.id ?? null);
+  const openView = (name: string) => {
+    setViewOpen(name);
+    const v = analyse?.views.find((x) => x.name === name);
+    if (!v) return;
+    setWhen(v.when ?? {});
+    setGroup(v.group && v.group.length > 0 ? v.group : null);
+    setViewColumns(v.columns && v.columns.length > 0 ? v.columns : null);
+    setGridSort(v.sort ? { column: v.sort.column, descending: !!v.sort.descending } : null);
+    setGridOpen([]);
+  };
+  /** What the grid shows kept by name: its filter, grouping, fields and sort; one of the name already is changed. */
+  const saveView = async (name: string) => {
+    if (!table) return;
+    const was = analyse?.views.find((v) => v.name === name.trim());
+    const reply = await runRecord('table.save_view', gridViewParams(table.id, name, { when, group: groupBy, columns: gridColumns, sort: gridSort }, was?.id));
+    if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not saved'));
+    setSaid(ok(reply.record.messages.join(' ')));
+    setSavingView(null);
+    setViewOpen(name.trim());
+  };
   /** The leaves filter saved as a range of the table (0113, decision 4): its words, ranges named by name. */
   const saveAsRange = async (name: string) => {
     if (!table) return;
@@ -662,6 +701,32 @@ export function ReservesTable({ tableId, picker, onDeleted }: { tableId: string;
                 Save
               </PanelButton>
               <PanelButton row onClick={() => setSavingRange(null)}>
+                Cancel
+              </PanelButton>
+            </span>
+          )}
+          {view === 'grid' && (analyse?.views.length ?? 0) > 0 && (
+            <Select className="h-6 w-36" aria-label="Open a saved view of the grid" value={viewOpen} onChange={(e) => openView(e.target.value)} data-slot="grid-view-pick">
+              <option value="">View…</option>
+              {analyse?.views.map((v) => (
+                <option key={v.id} value={v.name}>
+                  {v.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {view === 'grid' && savingView === null && (
+            <PanelButton row onClick={() => setSavingView(viewOpen)} title="Keep what the grid shows, its filter, grouping, fields and sort, as a view of the table by name; it opens again here and from Analyse" data-slot="grid-save-view">
+              Save view…
+            </PanelButton>
+          )}
+          {view === 'grid' && savingView !== null && (
+            <span className="flex items-center gap-1" data-slot="grid-save-view-form">
+              <CellInput className="w-32 border-input" value={savingView} label="The view's name" placeholder="View name" onChange={setSavingView} />
+              <PanelButton row variant="default" disabled={!savingView.trim()} onClick={() => void saveView(savingView)} data-slot="grid-save-view-make">
+                Save
+              </PanelButton>
+              <PanelButton row onClick={() => setSavingView(null)}>
                 Cancel
               </PanelButton>
             </span>

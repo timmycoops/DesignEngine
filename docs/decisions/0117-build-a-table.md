@@ -296,6 +296,47 @@ report wait (3c, later).
   every row in 3 ms, a scatter of 50,000 of 140,220 rows in 98 ms (release build, read from Python, so with the reply
   turned into Python's objects).
 
+### Workstream 3b, the Analyse tab (Tim, 3 December: "Merge, then 3b")
+
+- **Analyse, a tab of every table** (Build, Grid, Analyse, Parameters, Ranges; `panels/AnalyseView.tsx`): down the left
+  its views and charts by name, with **+ View** (the Grid, to set one up and Save view…) and **+ Chart**; the chart
+  picked fills the rest. Each table's tab keeps the chart picked and the form as typed while another tab or table is in
+  front.
+- **A chart's short form** on the kit: kind (Bars, Line, Scatter, Histogram, each with a line on what it draws); its
+  field or fields (a scatter's Across and Up; a line's, one more box while there's room), each listed with its unit and
+  rule in words (`adds up`, `weighted by tonnes`); Along and stacked by (or split by, coloured by); a bin width or step;
+  Count rows for a histogram; Of, the filter with ranges by name; its name. It redraws a moment after each change,
+  saying what it waits for (`Pick what the bars go along`); **Save chart** keeps it by name, a saved one is changed in
+  place or deleted, each one undo. A chart not yet saved is drawn under the nil id, which the engine reads.
+- **Drawn with ECharts** (decision 14, `echarts/core` with only bars, lines, scatter, grid, tooltip and legend): the
+  app's light or dark look read from its own colours; the series in a fixed order of eight colours checked for
+  colour-blind and normal sight (adjacent pairs); bars that add up stacked, a quality's side by side; a legend for two
+  series or more; tooltips with tonnes whole and qualities to two places. A histogram's and a line's step labels read to
+  two figures of the bin width (`1.3773–1.382`); the words behind them keep the exact edges.
+- **A click** on a bar, step, bin or point shows its rows under the chart (`table_chart_rows`, now `mark_rows`: how
+  many, the first 200 with their name or level words and the chart's fields, and every solid on their leaves, the same
+  leaves the Grid's own Select its solids matches); **Select its solids** picks them on Design.
+- **Views on the Grid**: **Save view…** keeps the grid's filter, grouping, fields and sort by name (`table.save_view`;
+  one of the name already is changed); a **View…** picker opens one, and a view on Analyse opens the Grid as it was kept
+  (`askGrid` with `then: 'open'`). A view's fields stand in for the Main fields / Every field choice until that's
+  changed.
+- **Read** for the tab: `table_analyse` (`analyse_lists`): views and charts with their words naming ranges by name, the
+  columns of words a chart goes along (levels first), each field of numbers with its unit and rule, the ranges.
+- Tests: `zd-commands/tests/table_charts.rs` adds strip 2's bar clicked giving its two rows (U 120 t, L 80 t) and the
+  two solids on them, not strip 1's or 3's, capped to one row shown with both counted and both solids picked, a
+  scatter's point its own row; and Analyse's lists (ranges by name, strip and seam to go along, tonnes `adds up`, ash
+  `weighted by tonnes`). A bin's label reads to two figures of its width. `app/tests/analyse.test.mjs`: the form's
+  waits in words, what each kind keeps, the field boxes, a chart saved only with a name and changed by its id, a view's
+  parameters, a click on a bar (an empty one picks nothing) and on a point by its row in whichever colour it was drawn,
+  stacked against side by side, the line over a mark's rows.
+- Desk (`--analyse`, `bench/analyseCheck.ts`, on a copy of the demo pit): Reserves Base on Analyse; + Chart drew in situ
+  coal tonnes by strip stacked by seam (6 strips, U, M, L); U on strip 4 clicked showed its 65 rows, and Select its
+  solids picked the 83 solids on them; saved as Check tonnes; a histogram of in situ RD (weighed by volume, 961 rows
+  with none left out, said); on the Grid `strip: 1-2` saved as Check view, the filter cleared and the view opened from
+  the picker and from Analyse (469 of 1,436 leaves each time); the project saved and opened again, the chart and view
+  still there and the chart drawn. The check found two faults, fixed: a chart not yet saved was sent with an empty id,
+  and + Chart pressed as a save came back was tied to the chart just saved.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -312,3 +353,8 @@ report wait (3c, later).
   alone either way.
 - One template so far, Reserves. Its blocks question offers design layers only; blocks picked on Design come in by New
   table from these blocks first.
+- Analyse shows the first 200 rows under a mark; Select its solids picks every one's solids.
+- A view keeps the grid's filter, grouping, fields and sort; which groups were open, the Breakdown and Balance are not
+  kept. A chart being set and not saved is kept while the app is open, not with the project.
+- The Analyse desk check ran on the demo only; on PIT B and the large mine the engine's charts were timed in 3a, not
+  the tab.

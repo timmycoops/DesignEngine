@@ -167,6 +167,18 @@ fn figure(x: f64) -> String {
     if r.fract() == 0.0 && r.abs() < 1e15 { format!("{}", r as i64) } else { format!("{r}") }
 }
 
+/// A bin or step in words for its label (`1.3773–1.3820`): its ends to two figures of its width, so neighbours read
+/// apart; the words that pick its rows keep [`figure`]'s.
+fn bin_label((a, b): (f64, f64)) -> String {
+    let width = (b - a).abs();
+    let places = if width > 0.0 && width.is_finite() { (1 - width.log10().floor() as i32).clamp(0, 6) as usize } else { 6 };
+    let end = |x: f64| {
+        let s = format!("{x:.places$}");
+        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+    };
+    format!("{}–{}", end(a), end(b))
+}
+
 /// Bins over the values: of `step` from a whole step below the least, else [`USUAL_BINS`] even ones from the least to
 /// the most. Each `[start, end)`, the last closed. Refused past [`MOST_BINS`].
 fn bins(least: f64, most: f64, step: Option<f64>) -> Result<Vec<(f64, f64)>, String> {
@@ -282,7 +294,7 @@ fn line(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterLook
                 }
             }
             out.edges = edges.clone();
-            edges.iter().zip(under).map(|(&(a, b), u)| (format!("{}–{}", figure(a), figure(b)), u, vec![(along, format!("{}-{}", figure(a), figure(b)))])).collect()
+            edges.iter().zip(under).map(|(&(a, b), u)| (bin_label((a, b)), u, vec![(along, format!("{}-{}", figure(a), figure(b)))])).collect()
         }
     };
     out.categories = places.iter().map(|p| p.0.clone()).collect();
@@ -394,7 +406,7 @@ fn histogram(table: &Table, chart: &TableChart, rows: &[usize], lookup: Paramete
     if unweighed > 0 {
         out.said.push(format!("{unweighed} row{} with no weight left out", if unweighed == 1 { "" } else { "s" }));
     }
-    out.categories = edges.iter().map(|&(a, b)| format!("{}–{}", figure(a), figure(b))).collect();
+    out.categories = edges.iter().map(|&e| bin_label(e)).collect();
     let marks = edges
         .iter()
         .zip(sums.iter().zip(&counts))
@@ -478,6 +490,107 @@ pub fn saved<'a>(project: &'a zd_core::Project, table: zd_core::ObjectId, chart:
     Ok((t, c))
 }
 
+/// What the Analyse tab shows of a table (workstream 3b): its views and charts, their words naming ranges by name as a
+/// person reads them; the columns of words a chart may go along or split by, its levels first; the fields of numbers it
+/// may chart, each with its rule in words; and its ranges by name.
+#[derive(Clone, Debug, Serialize)]
+pub struct AnalyseLists {
+    pub views: Vec<zd_core::TableView>,
+    pub charts: Vec<TableChart>,
+    pub words: Vec<String>,
+    pub fields: Vec<ChartField>,
+    pub ranges: Vec<String>,
+}
+
+/// A field a chart may draw.
+#[derive(Clone, Debug, Serialize)]
+pub struct ChartField {
+    pub name: String,
+    pub unit: String,
+    /// Its rule in a planner's words: `adds up`, `weighted by tonnes`.
+    pub rule: String,
+    pub adds_up: bool,
+    pub calculated: bool,
+}
+
+/// A table's lists for Analyse.
+pub fn analyse_lists(table: &Table) -> AnalyseLists {
+    let names = |w: &BTreeMap<String, String>| zd_core::ranges::to_names(&table.ranges, w);
+    let mut fields: Vec<ChartField> = table
+        .columns
+        .iter()
+        .filter(|c| matches!(c.values, ColumnValues::Number(_)))
+        .map(|c| ChartField {
+            name: c.name.clone(),
+            unit: c.unit.clone(),
+            rule: c.rule.as_ref().map_or_else(|| geometry_weight(table, &c.name).map_or("no rule".to_string(), |_| "weighted by area".to_string()), FieldRule::words),
+            adds_up: matches!(c.rule, Some(FieldRule::AddsUp)),
+            calculated: false,
+        })
+        .collect();
+    fields.extend(table.calculated.iter().map(|c| ChartField { name: c.name.clone(), unit: c.unit.clone(), rule: c.rule.words(), adds_up: matches!(c.rule, FieldRule::AddsUp), calculated: true }));
+    AnalyseLists {
+        views: table.views.iter().map(|v| zd_core::TableView { when: names(&v.when), ..v.clone() }).collect(),
+        charts: table.charts.iter().map(|c| TableChart { when: names(&c.when), ..c.clone() }).collect(),
+        words: chart_words_columns(table),
+        fields,
+        ranges: table.ranges.iter().map(|r| r.name.clone()).collect(),
+    }
+}
+
+/// The rows under a mark, for the grid under a chart: how many, the first `limit` with their words and the chart's
+/// fields, and every solid on their leaves, for Select its solids.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct MarkRows {
+    pub count: usize,
+    pub columns: Vec<String>,
+    pub rows: Vec<MarkRow>,
+    pub solids: Vec<zd_core::ObjectId>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MarkRow {
+    pub row: usize,
+    pub label: String,
+    pub values: Vec<Option<f64>>,
+}
+
+/// A mark's rows on a table of the project: a bar, step or bin by its series and place, or a scatter's point by its row.
+pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &TableChart, series: usize, mark: usize, limit: usize) -> Result<MarkRows, String> {
+    let object = project.object(table).ok_or("no such table")?;
+    let zd_core::Body::Table(t) = &object.body else { return Err(format!("{} isn't a table", object.name)) };
+    let lookup = |id| project.object(id).cloned();
+    let rows = match chart.kind {
+        ChartKind::Scatter if mark < t.rows() => vec![mark],
+        ChartKind::Scatter => return Err("no such row".into()),
+        _ => chart_mark_rows(t, chart, series, mark, &lookup)?,
+    };
+    let mut said = Vec::new();
+    let fields: Vec<Values<'_>> = chart.fields.iter().map(|f| values_of(t, f, &rows, &lookup, &mut said)).collect::<Result<_, _>>()?;
+    let level_names = levels(t);
+    // A leaf as the solids find it (zd_core::leaves): a level of numbers gives no word.
+    let level_words: Vec<Option<Vec<String>>> = level_names.iter().map(|l| words_of(t, l).ok()).collect();
+    let name = words_of(t, "name").ok();
+    let leaf = |i: usize| -> Vec<String> { level_words.iter().map(|w| w.as_ref().map(|w| w[i].clone()).unwrap_or_default()).collect() };
+    let label = |i: usize| match name.as_ref().map(|n| n[i].clone()).filter(|n| !n.is_empty()) {
+        Some(n) => n,
+        None => {
+            let w: Vec<String> = leaf(i).into_iter().filter(|w| !w.is_empty()).collect();
+            if w.is_empty() { format!("row {}", i + 1) } else { w.join(" ") }
+        }
+    };
+    let shown = rows.iter().take(limit).map(|&i| MarkRow { row: i, label: label(i), values: fields.iter().map(|f| f.leaf[i]).collect() }).collect();
+    // Their solids: every solid of the table's case on one of their leaves.
+    let leaves = zd_core::leaves::TableLeaves::new(t, &object.attributes, &BTreeMap::new());
+    let wanted: std::collections::HashSet<Vec<String>> = rows.iter().map(|&i| leaf(i)).collect();
+    let solids = if level_names.is_empty() {
+        Vec::new()
+    } else {
+        project.objects().filter(|o| matches!(o.body, zd_core::Body::Solid(_))).filter(|o| leaves.leaf(&o.attributes).is_some_and(|l| wanted.contains(&l))).map(|o| o.id).collect()
+    };
+    Ok(MarkRows { count: rows.len(), columns: chart.fields.clone(), rows: shown, solids })
+}
+
 /// The levels a chart may go along or be split by first: the table's own, then its other columns of words.
 pub fn chart_words_columns(table: &Table) -> Vec<String> {
     let mut out = levels(table);
@@ -492,6 +605,14 @@ pub fn chart_words_columns(table: &Table) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bin_reads_to_two_figures_of_its_width() {
+        assert_eq!(bin_label((1.377289, 1.382003)), "1.3773–1.382");
+        assert_eq!(bin_label((120.0, 130.0)), "120–130");
+        assert_eq!(bin_label((0.0, 2.5)), "0–2.5");
+        assert_eq!(bin_label((1500.0, 2250.0)), "1500–2250");
+    }
 
     #[test]
     fn bins_cover_the_values_and_the_last_is_closed() {
