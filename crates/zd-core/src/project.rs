@@ -400,6 +400,16 @@ impl Project {
         }
     }
 
+    /// The Tables side's tabs and their layout, as the app's dock writes them (decision 0117, decision 4). Display state
+    /// only: saved with the project, not undone, and nothing to redraw. Returns whether it changed.
+    pub fn set_table_tabs(&mut self, tabs: Option<serde_json::Value>) -> bool {
+        if self.display.table_tabs == tabs {
+            return false;
+        }
+        self.display.table_tabs = tabs;
+        true
+    }
+
     /// Sets the bands of colour by RL. Display state only. Returns whether it changed; an interval that
     /// isn't a positive number of metres changes nothing.
     pub fn set_contours(&mut self, contours: Contours) -> bool {

@@ -49,7 +49,7 @@ export function RangesView({ table }: { table: { id: string; name: string } }) {
   };
   const show = (r: RangeView, then: 'show' | 'isolate') => {
     askGrid({ table: table.id, when: onlyRange(r.name), then });
-    setTableView('grid');
+    setTableView('grid', table.id);
   };
   return (
     <div className="min-h-0 flex-1 overflow-auto p-2 text-xs" data-slot="ranges-view" data-table={table.id}>

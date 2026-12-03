@@ -1,9 +1,10 @@
 /**
- * The Tables side (decision 0108, workstream 4): a list down the left in the order the work flows, the item picked filling
- * the middle, and the case run from the top row. Kept free of React, so the workspace, the ribbon and the tests can read it.
+ * The Tables side (decision 0108; decision 0117, decisions 3 and 4): a Tables tab (the front screen, the library, the
+ * schedule) and a tab for each table open, each table's tab showing it its own way. Kept free of React, so the workspace,
+ * the ribbon and the tests can read it.
  *
- * What's open, and the case the top row runs, live here rather than in a panel: the ribbon and the panel both read them,
- * and a tool asked for from anywhere (Find a command, a Setup's Edit) opens its item.
+ * What's open, the tabs, and the table the top row runs live here rather than in a panel: the ribbon and the panel both
+ * read them, and a tool asked for from anywhere (Find a command, a Setup's Edit) opens its item.
  */
 
 /**
@@ -94,38 +95,57 @@ export function lastRunWords(ms: number | null, now: Date = new Date()): string 
   return date;
 }
 
+/**
+ * What's in front (decision 0117, decision 4): the Tables tab's page (`home`, `dataflows`, `schedule`) or a table's tab
+ * (`case`). `home` is what the Tables tab shows, kept while a table's tab is in front.
+ */
 let open: Item = { section: 'home', id: null };
-let view: TableView = 'grid';
-/** The parameter table or dataflow shown in the open table's Parameters, one it owns. */
-let param: string | null = null;
-/** How the table open is shown. */
-export const tableViewNow = (): TableView => view;
+let home: Item = { section: 'home', id: null };
+/** The tables open, a tab each, in the order opened. */
+let tabs: string[] = [];
+/** How each table open is shown, and the parameter table or dataflow its Parameters shows: each tab its own. */
+const views = new Map<string, TableView>();
+const params = new Map<string, string>();
+/** The table in front, or none with the Tables tab in front. */
+const front = (): string | null => (open.section === 'case' ? open.id : null);
+/** How a table is shown: its tab's own view, its grid until asked otherwise. */
+export const tableViewOf = (table: string | null): TableView => (table ? (views.get(table) ?? 'grid') : 'grid');
+/** How the table in front is shown. */
+export const tableViewNow = (): TableView => tableViewOf(front());
 /** The table's own parameter table or dataflow shown in its Parameters. */
-export const paramNow = (): string | null => param;
-/** Shows one of the open table's own in its Parameters. */
-export function showParam(id: string) {
-  param = id;
-  view = 'parameters';
-  for (const f of listeners) f();
+export const paramOf = (table: string | null): string | null => (table ? (params.get(table) ?? null) : null);
+export const paramNow = (): string | null => paramOf(front());
+/** Shows one of a table's own in its Parameters: the table in front unless named. */
+export function showParam(id: string, table: string | null = front()) {
+  if (!table) return;
+  params.set(table, id);
+  views.set(table, 'parameters');
+  tell();
 }
-/** Shows the table open as its grid, its recipe or its own parameters. */
-export function setTableView(to: TableView) {
-  view = to;
-  for (const f of listeners) f();
+/** Shows a table as its Build, grid, recipe, parameters or ranges: the table in front unless named. */
+export function setTableView(to: TableView, table: string | null = front() ?? caseNow) {
+  if (!table) return;
+  views.set(table, to);
+  tell();
 }
-/** The case the top row runs: the last case or result opened. */
+/** The table the top row runs: the one in front, or the last in front while the Tables tab is. */
 let caseNow: string | null = null;
 const listeners = new Set<() => void>();
+const tell = () => {
+  for (const f of listeners) f();
+};
 /** The item each section showed last, so going back to it finds it as it was. */
 const last = new Map<Section, string>();
 
-/** What's open, and the case the top row runs. */
+/** What's in front, the tables open, and the table the top row runs. */
 export const itemNow = (): Item => open;
+export const homeNow = (): Item => home;
+export const tabsNow = (): readonly string[] => tabs;
 export const caseOpen = (): string | null => caseNow;
 
 /**
- * Opens an item. A case or a result makes its table the case the top row runs; an item with no id keeps the one its
- * section showed last.
+ * Opens an item. A table opens in its tab, a tab made for it if it hasn't one, and is in front; anything else is the
+ * Tables tab's page. An item with no id keeps the one its section showed last.
  */
 export function openItem(section: Section, id: string | null = null) {
   // A table asked for as an input is a table; the Objects table is on Design (decision 0117, decision 3).
@@ -134,17 +154,19 @@ export function openItem(section: Section, id: string | null = null) {
     if (section === 'home') id = null;
   }
   // A result is a table's grid now, opened in Tables (decision 0112).
+  let asked: TableView | null = null;
   if (section === 'results') {
-    view = 'grid';
+    asked = 'grid';
     section = 'case';
   }
-  // Parameters asked for: the open table's own, in its Parameters; with no table open, the Library.
+  // Parameters asked for: the table's own, in its Parameters; with no table open, the Library.
   if (section === 'params') {
-    if (caseNow) {
-      if (id) param = id;
-      view = 'parameters';
+    const table = front() ?? caseNow;
+    if (table) {
+      if (id) params.set(table, id);
+      asked = 'parameters';
       section = 'case';
-      id = caseNow;
+      id = table;
     } else section = 'dataflows';
   }
   const kept = section === 'home' ? null : (id ?? (open.section === section ? open.id : (last.get(section) ?? null)));
@@ -152,8 +174,70 @@ export function openItem(section: Section, id: string | null = null) {
   if (section === 'case' && !kept) section = 'home';
   open = { section, id: kept };
   if (kept) last.set(section, kept);
-  if (section === 'case' && kept) caseNow = kept;
-  for (const f of listeners) f();
+  if (section === 'case' && kept) {
+    caseNow = kept;
+    if (!tabs.includes(kept)) tabs = [...tabs, kept];
+    if (asked) views.set(kept, asked);
+  } else home = open;
+  tell();
+}
+
+/** The Tables tab in front again, on the page it showed. */
+export function openHomeTab() {
+  open = home;
+  tell();
+}
+
+/** A table's tab closed: the next one is in front, or the Tables tab. */
+export function closeTab(table: string) {
+  const at = tabs.indexOf(table);
+  if (at < 0) return;
+  tabs = tabs.filter((t) => t !== table);
+  if (caseNow === table) caseNow = tabs[Math.min(at, tabs.length - 1)] ?? null;
+  if (front() === table) open = caseNow ? { section: 'case', id: caseNow } : home;
+  tell();
+}
+
+/** The tabs as a layout kept with the project lays them out, the one in front given (decision 0117, decision 4). */
+export function setTabs(open_: readonly string[], inFront: string | null) {
+  tabs = [...open_];
+  if (inFront && tabs.includes(inFront)) {
+    open = { section: 'case', id: inFront };
+    caseNow = inFront;
+  } else {
+    if (open.section === 'case' && !(open.id && tabs.includes(open.id))) open = home;
+    if (caseNow && !tabs.includes(caseNow)) caseNow = tabs[0] ?? null;
+  }
+  tell();
+}
+
+/**
+ * Follow the pick (decision 0117, decision 4): the block, or node, picked last in a table, by its levels and their
+ * values. Every other open table following the pick shows the same node; a solid picked on Design is followed by each
+ * table on its own.
+ */
+export interface PickedNode {
+  table: string;
+  levels: string[];
+  path: string[];
+  /** Counts the picks, so the same node picked again is told again. */
+  at: number;
+}
+let picked: PickedNode | null = null;
+const pickListeners = new Set<() => void>();
+export const pickedNodeNow = (): PickedNode | null => picked;
+export function pickNode(table: string, levels: readonly string[], path: readonly string[]) {
+  if (path.length === 0) return;
+  picked = { table, levels: [...levels], path: [...path], at: (picked?.at ?? 0) + 1 };
+  for (const f of pickListeners) f();
+}
+/** Another project open: no pick of the last one's carried over. */
+export function forgetPick() {
+  picked = null;
+}
+export function onPickNode(f: () => void): () => void {
+  pickListeners.add(f);
+  return () => pickListeners.delete(f);
 }
 
 /**
@@ -163,8 +247,8 @@ export function openItem(section: Section, id: string | null = null) {
 export function openObject(o: Listed) {
   const owner = ownerOf(o);
   if (owner && o.kind !== 'script') {
-    param = o.id;
-    view = 'parameters';
+    params.set(owner, o.id);
+    views.set(owner, 'parameters');
     return openItem('case', owner);
   }
   openItem('dataflows', o.id);
@@ -180,36 +264,30 @@ let naming: string | null = null;
 export function nameOnOpen(table: string) {
   naming = table;
   // A new table opens on Build: its schema, inputs and steps (decision 0117, decision 2).
-  view = 'build';
+  views.set(table, 'build');
 }
 export function takeNaming(table: string): boolean {
   if (naming !== table) return false;
   naming = null;
-  settingsAsked = false;
+  settingsAsked = null;
   return true;
 }
 
 /**
- * The reserves dataflow's settings (today's Setup view) asked for from its steps: Build opens on them (decision 0117,
- * decision 2). Read once.
+ * The reserves dataflow's settings (today's Setup view) asked for from its steps: its Build opens on them (decision 0117,
+ * decision 2). Read once, by that table's Build.
  */
-let settingsAsked = false;
-export function openSettings() {
-  settingsAsked = true;
-  view = 'build';
-  for (const f of listeners) f();
+let settingsAsked: string | null = null;
+export function openSettings(table: string | null = front() ?? caseNow) {
+  if (!table) return;
+  settingsAsked = table;
+  views.set(table, 'build');
+  tell();
 }
-export function takeSettings(): boolean {
-  const was = settingsAsked;
-  settingsAsked = false;
-  return was;
-}
-
-/** The case the top row runs, set from the top row: its case opened too, where a case or a result is open. */
-export function setCase(table: string) {
-  caseNow = table;
-  if (open.section === 'case' || open.section === 'results') return openItem(open.section, table);
-  for (const f of listeners) f();
+export function takeSettings(table: string): boolean {
+  if (settingsAsked !== table) return false;
+  settingsAsked = null;
+  return true;
 }
 
 /** Told whenever what's open, or the case, changes. Returns the way to stop. */
@@ -228,7 +306,7 @@ export const poppedNow = () => popped;
 export function setPopped(now: boolean) {
   if (now === popped) return;
   popped = now;
-  for (const f of listeners) f();
+  tell();
 }
 export const setPopper = (p: typeof popper) => {
   popper = p;
@@ -246,11 +324,14 @@ export const popBack = () => popper?.back();
 /** For the tests: back to as it starts. */
 export function resetItems() {
   open = { section: 'home', id: null };
-  view = 'grid';
-  param = null;
+  home = open;
+  tabs = [];
+  views.clear();
+  params.clear();
   naming = null;
-  settingsAsked = false;
+  settingsAsked = null;
   caseNow = null;
+  picked = null;
   last.clear();
   popped = false;
 }

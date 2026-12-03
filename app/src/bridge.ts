@@ -834,6 +834,10 @@ export interface FieldSet {
 export const fieldSets = () => invoke<FieldSet[]>('field_sets');
 /** The units table's field sets in place of those there: display state, saved with the project, not undone. */
 export const setFieldSets = (sets: FieldSet[]) => invoke<FieldSet[]>('set_field_sets', { sets });
+/** The Tables side's tabs and their layout as kept with the project (decision 0117, decision 4); none at first. */
+export const tableTabs = () => invoke<unknown | null>('table_tabs');
+/** The Tables side's tabs and their layout, kept with the project: display state, never a revision. */
+export const setTableTabs = (layout: unknown) => invoke<void>('set_table_tabs', { layout });
 
 export const reservesFilterRows = (object: string) => invoke<Record<string, boolean | number | string>[]>('reserves_filter_rows', { object });
 /**

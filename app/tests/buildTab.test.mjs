@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { byHandRow } from '../src/panels/buildWords.ts';
 import { ranWords, refusedWords, runningWords } from '../src/panels/tableRunWords.ts';
-import { nameOnOpen, openSettings, resetItems, takeSettings, tableViewNow } from '../src/workspace/tablesSide.ts';
+import { nameOnOpen, openItem, openSettings, resetItems, takeSettings, tableViewNow, tableViewOf } from '../src/workspace/tablesSide.ts';
 
 test('a row typed in reads each field and its value, numbers as numbers', () => {
   assert.deepEqual(byHandRow('name: stockpile A; volume: 4000; material: coal'), { name: 'stockpile A', volume: 4000, material: 'coal' });
@@ -30,13 +30,17 @@ test("Run says each step as it goes, what it ran, and which step was refused", (
 
 test('a new table opens on Build; its settings asked for from its steps open Build on them, once', () => {
   resetItems();
-  assert.equal(tableViewNow(), 'grid', 'a table opens on its grid');
+  assert.equal(tableViewOf('t0'), 'grid', 'a table opens on its grid');
   nameOnOpen('t1');
-  assert.equal(tableViewNow(), 'build', 'a table just made opens on Build');
+  assert.equal(tableViewOf('t1'), 'build', 'a table just made opens on Build');
   resetItems();
-  openSettings();
-  assert.equal(tableViewNow(), 'build');
-  assert.equal(takeSettings(), true);
-  assert.equal(takeSettings(), false, 'read once');
+  openItem('case', 't2');
+  openItem('case', 't3');
+  openSettings('t2');
+  assert.equal(tableViewOf('t2'), 'build');
+  assert.equal(tableViewNow(), 'grid', "another table's settings leave the table in front as it was");
+  assert.equal(takeSettings('t3'), false, "asked for t2's, so t3's Build doesn't open on them");
+  assert.equal(takeSettings('t2'), true);
+  assert.equal(takeSettings('t2'), false, 'read once');
   resetItems();
 });

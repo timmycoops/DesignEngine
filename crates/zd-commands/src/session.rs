@@ -563,6 +563,11 @@ impl Session {
         Arc::make_mut(&mut self.project).set_field_sets(sets)
     }
 
+    /// See [`Project::set_table_tabs`]. Display state only.
+    pub fn set_table_tabs(&mut self, tabs: Option<serde_json::Value>) -> bool {
+        Arc::make_mut(&mut self.project).set_table_tabs(tabs)
+    }
+
     /// See [`Project::set_contours`]. Display state only.
     pub fn set_contours(&mut self, contours: Contours) -> bool {
         Arc::make_mut(&mut self.project).set_contours(contours)

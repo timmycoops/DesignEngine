@@ -68,9 +68,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const runs = [...document.querySelectorAll<HTMLElement>('[data-slot="case-switch"]')];
   const barOf = document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table;
   expect(
-    'the case is the table open, and run from the one Run on the side, on the top row with the case picked',
-    barOf === base.id && runs.length === 1 && !!runs[0].closest('[data-slot="ribbon"]') && document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value === base.id && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
-    { open: barOf, runs: runs.length, in_ribbon: !!runs[0]?.closest('[data-slot="ribbon"]'), picked: document.querySelector<HTMLSelectElement>('[data-slot="case-pick"]')?.value },
+    'the case is the table open, and run from the one Run on the side, on the top row: the table in front, no picker (0117, decision 4)',
+    barOf === base.id && runs.length === 1 && !!runs[0].closest('[data-slot="ribbon"]') && document.querySelector<HTMLElement>('[data-slot="case-run"]')?.dataset.case === base.id && !document.querySelector('[data-slot="case-pick"]') && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
+    { open: barOf, runs: runs.length, in_ribbon: !!runs[0]?.closest('[data-slot="ribbon"]'), runs_table: document.querySelector<HTMLElement>('[data-slot="case-run"]')?.dataset.case },
   );
   expect('the band says no ground is made or lost', (document.querySelector('[data-slot="case-band"]')?.textContent ?? '').includes('Balanced'));
   expect('roof loss at 0.1 m is 166,169 m³', (opened?.[1] ?? '').includes('166,169'), opened?.[1]);

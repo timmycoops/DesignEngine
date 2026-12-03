@@ -161,7 +161,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
         .map((l) => l.replace(/^Adding /, '').replace(/^\w/, (c) => c.toLowerCase()))
         .join('; ')}.`;
       onDone(ran && ran.tone !== 'ok' ? refused(`${words} Run was refused, so its steps are there to change: ${ran.text}`) : ok(ran ? `${words} ${ran.text}` : `${words} Run works it out.`));
-      setTableView('build');
+      setTableView('build', table.id);
     } catch (e) {
       setSaid(refused(plainRefusal(e instanceof Error ? e.message : String(e))));
     } finally {

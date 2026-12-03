@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type CaseState, caseState, type DataflowState } from '@/bridge';
-import { ok, refused, type Said, SaidLine, Select, StatusBadge } from '@/design-system/kit';
+import { ok, refused, type Said, SaidLine, StatusBadge } from '@/design-system/kit';
 import { type RunDeps, runTableSteps } from './tableRun';
 import { useWorkspace } from '@/workspace/context';
-import { caseOpen, onItem, setCase } from '@/workspace/tablesSide';
+import { caseOpen, onItem } from '@/workspace/tablesSide';
 import { useCases } from './CasesBar';
 import { CaseSwitcher } from './CaseSwitcher';
 import { toRun } from './flowStages';
@@ -21,21 +21,22 @@ export async function runCaseDataflows(table: { id: string; name: string }, _sta
   return runTableSteps(table, deps);
 }
 
-/** The case the top row runs, followed as the Tables side's list opens a case or a result. */
+/** The table the top row runs: the one whose tab is in front, or was last (decision 0117, decision 4). */
 export function useCaseOpen(): string | null {
   return useSyncExternalStore(onItem, caseOpen);
 }
 
 /**
- * Case and Run on the Tables side's top row (decision 0108, workstream 4), the one place on the side to run: the case,
- * picked here or by opening it in the list; Run, its dataflows one at a time, what's out of date or all; and whether
- * it's up to date, with why when it isn't.
+ * Run on the Tables side's top row (decision 0108, workstream 4): the table in front, its tab being the table (decision
+ * 0117, decision 4: no picker here); Run, its steps, what's out of date or all; and whether it's up to date, with why
+ * when it isn't.
  */
 export function CaseRun() {
   const { summary, runRecord, undoTo } = useWorkspace();
   const cases = useCases();
   const picked = useCaseOpen();
-  const table = cases.heads.find((h) => h.table === picked) ?? cases.base ?? cases.heads[0] ?? null;
+  const table = cases.heads.find((h) => h.table === picked) ?? null;
+  const other = picked && !table ? summary?.objects.find((o) => o.id === picked) : undefined;
   const changed = useMemo(() => (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(','), [summary]);
   const [state, setState] = useState<CaseState | null>(null);
   const [running, setRunning] = useState(false);
@@ -57,7 +58,7 @@ export function CaseRun() {
   if (!table)
     return (
       <span className="ml-3 text-xs text-muted-foreground" data-slot="case-run" data-case="">
-        No table yet: a table's Recipe, then + New table.
+        {other ? `${other.name}: Run on its Build` : 'Open a table to run it here'}
       </span>
     );
   const run = async (what: 'stale' | 'all' | DataflowState) => {
@@ -76,14 +77,10 @@ export function CaseRun() {
   return (
     <div className="ml-3 flex min-w-0 items-center gap-2 text-xs" data-slot="case-run" data-case={table.table}>
       <span className="text-muted-foreground">Table</span>
-      <Select value={table.table} aria-label="Table to run" data-slot="case-pick" className="h-6 w-40" onChange={(e) => setCase(e.target.value)}>
-        {cases.heads.map((h) => (
-          <option key={h.table} value={h.table}>
-            {h.name}
-            {h.base ? ' (Base)' : ''}
-          </option>
-        ))}
-      </Select>
+      <span className="max-w-48 truncate font-semibold" title="The table in front: pick another's tab to run it" data-slot="case-name">
+        {table.name}
+        {table.base ? ' (Base)' : ''}
+      </span>
       <CaseSwitcher state={state} open={null} running={running} onRun={(w) => void run(w)} />
       {state &&
         (stale.length === 0 ? (

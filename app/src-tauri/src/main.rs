@@ -61,6 +61,8 @@ fn main() {
             commands::set_reserves_filter,
             commands::field_sets,
             commands::set_field_sets,
+            commands::table_tabs,
+            commands::set_table_tabs,
             commands::reserves_filter_rows,
             commands::layer_attributes,
             commands::workflow_input_rows,

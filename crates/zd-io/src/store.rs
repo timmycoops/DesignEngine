@@ -491,6 +491,8 @@ pub(crate) fn saved_display(project: &Project) -> Display {
         filters: display.filters.iter().filter(|(id, _)| project.layer(**id).is_some()).map(|(&id, when)| (id, when.clone())).collect(),
         reserves: display.reserves.clone().filter(|f| live.contains(&f.table)),
         field_sets: display.field_sets.clone(),
+        // The app's dock layout, kept as written: a tab for a table since deleted is closed when it's read back.
+        table_tabs: display.table_tabs.clone(),
     }
 }
 
