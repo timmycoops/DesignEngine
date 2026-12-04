@@ -535,6 +535,38 @@ the scheduler's mapping. Nothing new is kept on a table.
   Every page fetched nothing, and every stacked chart's whole in its numbers table matched its bars. The large mine's
   scatter draws 50,000 points of 140,220 (the chart's even sample), most of its 2.6 MB.
 
+### Workstream 3c-b, on screen (Tim, 4 December: "Build 3c-b")
+
+- **Copy picture and Copy numbers** in the chart's head on Analyse. Copy picture puts the chart as drawn on the
+  clipboard as a PNG at twice the screen's size, its name, the table and its rows written over it on the chart's own
+  background, to paste into Word, an email or a slide (`chartPicture`, ECharts' own drawing). Copy numbers puts the
+  report's numbers table on the clipboard, tab separated for Excel (`numbersText`, `panels/analyse.ts`): a row a place,
+  a column a series with its unit, a total column for a stack, a total row for the series that add up (a quality's
+  cell left empty), the rows under each; values full, not rounded as the screen writes them, so Excel adds them up
+  exactly. A scatter gives its points drawn, a row each: the row, its two fields and the word it's coloured by. A copy
+  the clipboard doesn't answer within 5 s says so (`the clipboard didn't answer: click in the window and try again`)
+  rather than leaving the button silent.
+- **Reports** down Analyse's left, under Checks: + Report writes the table's report (3c-a) beside the project and opens
+  it in the browser; the five newest are listed by when they were written (`2026-12-04 13:10`), each opening its page,
+  the rest said to be in the reports folder. Before the project is saved, the list says to save it first. Tauri
+  `write_table_report`, `table_reports`; `open_workflow_report` became `open_report`, opening a workflow's or a
+  table's, still only a page in the project's reports folder.
+- **A report is listed with its own** (`report::reports_named`): only a file whose name is the table's (or workflow's)
+  name as written, ` table report ` for a table, then a date. A workflow named as a table no longer lists the table's
+  reports, nor `Base` a `Base 50m` workflow's, and a name with a character a file can't hold (`Toe/crest`) is found as
+  it was written (`Toe_crest`); before, the Workflow panel listed by the name as typed.
+- Tests: the engine (1) lists a table's reports newest first and never a workflow's, another table's whose name begins
+  the same, a file not dated or not a page, and finds `Toe/crest`'s. The app (4): a stack's numbers with its total
+  column and row, values full; a quality side by side with no total column and its total row cell empty, none when
+  nothing adds up; a line's rows its first field's and a scatter's points with and without colour; reports listed by
+  when.
+- Desk (`--analyse`, on a fresh copy of the demo pit, after 3b's steps): + Report wrote `Reserves Base table report
+  2026-12-04 0956`, opened it and listed it first as `2026-12-04 09:56`; opening the `.zdp` from Open was refused; the
+  picture Copy picture makes was 2752 × 700, twice the 1376 × 320 chart with its name over it. The clipboard itself
+  wasn't checked: the check runs with no one at the machine, the window loses the front within seconds, and the page's
+  clipboard (permission granted) then waits with no answer. Each copy said so after 5 s as built. Tim to try both by
+  hand.
+
 ## Known limits
 
 - A table with a reserves dataflow takes no CSV of its own and no rows typed in: its rows are its run's. A CSV is read
@@ -573,6 +605,8 @@ the scheduler's mapping. Nothing new is kept on a table.
   put right on the Grid or at its input first. The 5b desk check ran on the demo only; the Tables list works each
   table's four lines out every time it is drawn, timed on the large mine in 5a (48 ms a table).
 - A table's report draws past eight series in Analyse's eight colours again, as the screen does (the large mine's 20
-  seams); it isn't a picture of the screen (Copy picture, 3c-b, will be). Its reports are listed and opened from the
-  app in 3c-b; until then Python writes them. A table named as a workflow is would have its reports listed with the
-  workflow's by name: they're told apart by ` table report ` in the name.
+  seams); it isn't a picture of the screen (Copy picture, 3c-b, is).
+- Copy picture and Copy numbers weren't checked on the clipboard by the desk check, only the picture and the numbers
+  they make: the clipboard takes nothing from a window out of focus, and the check ran with no one at the machine.
+  Copy picture is the chart as drawn, light or dark as the app is. Analyse lists a table's five newest reports; the
+  rest are in the reports folder. A report written before a table was renamed is listed under its old name only.

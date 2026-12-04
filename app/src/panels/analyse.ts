@@ -203,7 +203,7 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
     };
   }
   const unit = view.series[0]?.unit ?? '';
-  const stacked = view.kind === 'bars' && view.series.length > 1 && view.series.every((s) => s.adds_up);
+  const stacked = stacks(view);
   const bar = view.kind === 'bars' || view.kind === 'histogram';
   return {
     rowsOf: null,
@@ -224,4 +224,50 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
       })),
     },
   };
+}
+
+/** Whether a chart's bars stack: bars of more than one series, each adding up (the report draws them so too). */
+export const stacks = (view: Pick<ChartView, 'kind' | 'series'>): boolean => view.kind === 'bars' && view.series.length > 1 && view.series.every((s) => s.adds_up);
+
+const withUnit = (name: string, unit: string) => (unit ? `${name} (${unit})` : name);
+const cellOf = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+
+/**
+ * A chart's numbers as Copy numbers puts them on the clipboard, tab separated for Excel (workstream 3c-b): the table
+ * under the chart in its report, a row a bar, step or bin and a column a series, then a total column for a stack and
+ * a total row for the series that add up (a quality's total isn't the sum of its bars, so its cell is empty), and the
+ * rows under each. Values are full, not rounded as the screen writes them, so Excel adds them up exactly. A scatter
+ * gives its points drawn, a row each: the row, the two fields and the word it's coloured by.
+ */
+export function numbersText(view: ChartView, by?: string): string {
+  const lines: string[][] = [];
+  if (view.kind === 'scatter') {
+    const [x, y] = view.series;
+    const coloured = !!view.colours && view.colours.length > 0;
+    lines.push(['Row', withUnit(x?.name ?? '', x?.unit ?? ''), withUnit(y?.name ?? '', y?.unit ?? ''), ...(coloured ? [by || 'Colour'] : [])]);
+    for (const p of view.points ?? []) lines.push([String(p.row + 1), cellOf(p.x), cellOf(p.y), ...(coloured ? [view.colours?.[p.by ?? 0] ?? ''] : [])]);
+    return lines.map((l) => l.join('\t')).join('\r\n');
+  }
+  const total = stacks(view);
+  lines.push([view.across, ...view.series.map((s) => withUnit(s.name, s.unit)), ...(total ? [withUnit('Total', view.series[0]?.unit ?? '')] : []), 'Rows']);
+  const placeRows = view.categories.map((_, i) => (view.kind === 'bars' ? view.series.reduce((n, s) => n + (s.marks[i]?.rows ?? 0), 0) : (view.series[0]?.marks[i]?.rows ?? 0)));
+  view.categories.forEach((place, i) => {
+    const values = view.series.map((s) => s.marks[i]?.value);
+    const found = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    lines.push([place, ...values.map(cellOf), ...(total ? [found.length ? String(found.reduce((a, b) => a + b, 0)) : ''] : []), String(placeRows[i])]);
+  });
+  if (view.categories.length > 0 && view.series.some((s) => s.adds_up)) {
+    const sums = view.series.map((s) => (s.adds_up ? s.marks.reduce((a, m) => a + (typeof m.value === 'number' && Number.isFinite(m.value) ? m.value : 0), 0) : null));
+    const all = sums.reduce<number>((a, v) => a + (v ?? 0), 0);
+    lines.push(['Total', ...sums.map(cellOf), ...(total ? [String(all)] : []), String(placeRows.reduce((a, b) => a + b, 0))]);
+  }
+  return lines.map((l) => l.join('\t')).join('\r\n');
+}
+
+/** A table report's file name as Analyse lists it: its date and time (`2026-12-04 13:10`, ` 2` for a second that minute). */
+export function reportWhen(name: string): string {
+  const at = name.lastIndexOf(' table report ');
+  const rest = at >= 0 ? name.slice(at + ' table report '.length) : name;
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})(.*)$/.exec(rest);
+  return m ? `${m[1]} ${m[2]}:${m[3]}${m[4]}` : rest;
 }

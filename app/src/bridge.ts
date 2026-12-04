@@ -574,7 +574,7 @@ export const addWorkflowStep = async (workflow: string, command: string, params:
   return { record: reply.record, summary: await summaryAfter(reply.changes) };
 };
 
-/** A workflow report, an HTML page in the reports folder beside the project (decision 0068). */
+/** A report, a workflow's (decision 0068) or a table's (0117), an HTML page in the reports folder beside the project. */
 export interface ReportFile {
   path: string;
   name: string;
@@ -588,8 +588,15 @@ export const writeWorkflowReport = (workflow: string): Promise<ReportFile> =>
 /** The reports written for a workflow, newest first; none while the project isn't saved. */
 export const workflowReports = (workflow: string): Promise<ReportFile[]> => invoke<ReportFile[]>('workflow_reports', { workflow });
 
-/** Opens one of them in the browser. */
-export const openWorkflowReport = (path: string): Promise<void> => invoke<void>('open_workflow_report', { path });
+/** Writes a table's own report (decision 0117, workstream 3c) and opens it in the browser. */
+export const writeTableReport = (table: string): Promise<ReportFile> =>
+  invoke<ReportFile>('write_table_report', { table, utcOffsetMinutes: -new Date().getTimezoneOffset() });
+
+/** The reports written for a table, newest first; none while the project isn't saved. */
+export const tableReports = (table: string): Promise<ReportFile[]> => invoke<ReportFile[]>('table_reports', { table });
+
+/** Opens a report, a workflow's or a table's, in the browser. */
+export const openReport = (path: string): Promise<void> => invoke<void>('open_report', { path });
 
 /** Throws, saying what it's waiting on, while a run goes: a change to the project waits until it ends. */
 function idle() {

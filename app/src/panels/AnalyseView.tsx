@@ -2,14 +2,14 @@ import { BarChart, LineChart, ScatterChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import { BarChart3, Plus, Table2, Trash2 } from 'lucide-react';
+import { BarChart3, ClipboardCopy, FileText, ImageDown, Plus, Table2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type AnalyseLists, type ChartView, type MarkRows, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart } from '@/bridge';
-import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
+import { type AnalyseLists, type ChartView, type MarkRows, openReport, type ReportFile, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart, tableReports, writeTableReport } from '@/bridge';
+import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { setTableView } from '@/workspace/tablesSide';
-import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
+import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
 import { fmt } from './format';
 import { askGrid, withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
@@ -67,6 +67,7 @@ function lookAt(el: HTMLElement): ChartLook {
 export function AnalyseView({ table }: { table: { id: string; name: string } }) {
   const { runRecord, setSelection } = useWorkspace();
   const lists = useTableAnalyse(table.id);
+  const { reports, writing, writeReport, projectPath } = useTableReports(table, (s) => setSaid(s));
   const [picked, setPicked] = useState<string | null>(() => kept.get(table.id)?.picked ?? null);
   const [draft, setDraft] = useState<Draft | null>(() => kept.get(table.id)?.draft ?? null);
   // A check picked (workstream 4b): its rows in place of the chart. One asked for from Build is taken as Analyse opens.
@@ -195,6 +196,41 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
             <OutcomeMark outcome={c.outcome} /> <span className="truncate">{c.check.name}</span>
           </button>
         ))}
+        <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
+          <span className="font-semibold">Reports</span>
+          <PanelButton
+            row
+            className="ml-auto h-6"
+            onClick={() => void writeReport()}
+            disabled={writing || !projectPath}
+            title={projectPath ? 'Write this table’s report, every saved chart drawn with its numbers under it, beside the project, and open it in your browser' : 'Save the project first: reports go in a folder beside it'}
+            data-slot="analyse-write-report"
+          >
+            <Plus className="size-3" /> {writing ? 'Writing…' : 'Report'}
+          </PanelButton>
+        </div>
+        {!projectPath ? (
+          <div className="px-1 text-muted-foreground">Save the project first: reports go in a folder beside it.</div>
+        ) : reports.length === 0 ? (
+          <div className="px-1 text-muted-foreground">None yet: + Report writes one and opens it.</div>
+        ) : (
+          <>
+            {reports.slice(0, 5).map((r) => (
+              <button
+                key={r.path}
+                type="button"
+                className="flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent"
+                title={`Open ${r.path} in your browser`}
+                onClick={() => void openReport(r.path).catch((e) => setSaid(saidOfError(e)))}
+                data-slot="analyse-report-item"
+                data-name={r.name}
+              >
+                <FileText className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{reportWhen(r.name)}</span>
+              </button>
+            ))}
+            {reports.length > 5 && <div className="px-1 text-muted-foreground">and {reports.length - 5} older, in the reports folder beside the project</div>}
+          </>
+        )}
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         {checked ? (
@@ -231,6 +267,30 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<(MarkRows & { place: string }) | null>(null);
   const [busy, setBusy] = useState(false);
+  // The drawing, for Copy picture; what a copy said.
+  const drawn = useRef<echarts.ECharts | null>(null);
+  const [copied, setCopied] = useState<Said | null>(null);
+  useEffect(() => setCopied(null), [chartKey]);
+  const copyPicture = async () => {
+    if (!drawn.current || !view) return;
+    setCopied(null);
+    try {
+      await answered(navigator.clipboard.write([new ClipboardItem({ 'image/png': chartPicture(drawn.current, `${draft.name.trim() || 'New chart'}, ${table.name}: ${fmt(view.rows)} row${view.rows === 1 ? '' : 's'}`) })]));
+      setCopied(ok('Picture copied: paste it into Word, an email or a slide'));
+    } catch (e) {
+      setCopied(refused(`The picture couldn't be copied: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  };
+  const copyNumbers = async () => {
+    if (!view) return;
+    setCopied(null);
+    try {
+      await answered(navigator.clipboard.writeText(numbersText(view, chart?.by)));
+      setCopied(ok(view.kind === 'scatter' ? `${fmt(view.points?.length ?? 0)} points copied, a row each: paste them into Excel` : 'Numbers copied, tab separated: paste them into Excel'));
+    } catch (e) {
+      setCopied(refused(`The numbers couldn't be copied: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  };
   // Redrawn as the form changes, a moment after the last key.
   useEffect(() => {
     setRows(null);
@@ -360,13 +420,20 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
               </span>
               {busy && <span>drawing…</span>}
               <span className="ml-auto">Click a {view.kind === 'scatter' ? 'point' : view.kind === 'histogram' ? 'bin' : view.kind === 'line' ? 'step' : 'bar'} for its rows</span>
+              <PanelButton row className="h-6" onClick={() => void copyPicture()} title="Copy the chart as drawn, with its name, as a picture to paste into Word, an email or a slide" data-slot="chart-copy-picture">
+                <ImageDown className="size-3" /> Copy picture
+              </PanelButton>
+              <PanelButton row className="h-6" onClick={() => void copyNumbers()} title={view.kind === 'scatter' ? 'Copy the points drawn, a row each, tab separated, to paste into Excel' : 'Copy the numbers under the chart, a row a place and a column a series with their totals, tab separated, to paste into Excel'} data-slot="chart-copy-numbers">
+                <ClipboardCopy className="size-3" /> Copy numbers
+              </PanelButton>
             </div>
+            <SaidLine said={copied} oneLine slot="chart-copied" />
             {view.said.map((s) => (
               <div key={s} className="text-muted-foreground" data-slot="chart-said">
                 {s}
               </div>
             ))}
-            <ChartCanvas view={view} onMark={(s, m) => void clicked(s, m)} />
+            <ChartCanvas view={view} drawn={drawn} onMark={(s, m) => void clicked(s, m)} />
           </>
         )}
         {rows && <RowsBox rows={rows} words={rowsWords(rows, rows.place)} unitOf={unitOf} onSelect={onSelect} slot="mark-rows" />}
@@ -376,7 +443,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
 }
 
 /** The drawing, in the app's own look; a click on a mark tells which. */
-function ChartCanvas({ view, onMark }: { view: ChartView; onMark: (series: number, mark: number) => void }) {
+function ChartCanvas({ view, drawn, onMark }: { view: ChartView; drawn: { current: echarts.ECharts | null }; onMark: (series: number, mark: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const rowsOf = useRef<number[][] | null>(null);
@@ -387,6 +454,7 @@ function ChartCanvas({ view, onMark }: { view: ChartView; onMark: (series: numbe
     if (!box.current) return;
     const c = echarts.init(box.current, undefined, { renderer: 'canvas' });
     chart.current = c;
+    drawn.current = c;
     c.on('click', (e) => {
       const at = markAt(viewNow.current, rowsOf.current, e.seriesIndex ?? -1, e.dataIndex ?? -1);
       if (at) onMarkNow.current(at.series, at.mark);
@@ -397,6 +465,7 @@ function ChartCanvas({ view, onMark }: { view: ChartView; onMark: (series: numbe
       resize.disconnect();
       c.dispose();
       chart.current = null;
+      drawn.current = null;
     };
   }, []);
   useEffect(() => {
@@ -407,4 +476,72 @@ function ChartCanvas({ view, onMark }: { view: ChartView; onMark: (series: numbe
     chart.current.setOption(d.option, { notMerge: true });
   }, [view]);
   return <div ref={box} className="h-80 min-h-60 w-full shrink-0" data-slot="chart-canvas" data-kind={view.kind} data-marks={view.series.reduce((n, s) => n + s.marks.length, 0)} data-points={view.points?.length ?? 0} />;
+}
+
+/** A copy to the clipboard, or why not: one the clipboard doesn't answer in 5 s (the window not in front) says so. */
+function answered(copy: Promise<void>): Promise<void> {
+  return Promise.race([copy, new Promise<void>((_, no) => setTimeout(() => no(new Error('the clipboard didn’t answer: click in the window and try again')), 5_000))]);
+}
+
+/**
+ * The chart as drawn, at twice the screen's size, with its name over it on the chart's own background: what Copy
+ * picture puts on the clipboard (workstream 3c-b).
+ */
+export function chartPicture(chart: echarts.ECharts, title: string): Promise<Blob> {
+  const box = chart.getDom();
+  const background = cssColour(box, '--background', '#ffffff');
+  const ink = cssColour(box, '--foreground', '#333333');
+  const ratio = 2;
+  const url = chart.getDataURL({ type: 'png', pixelRatio: ratio, backgroundColor: background });
+  return new Promise<Blob>((resolve, reject) => {
+    const drawing = new Image();
+    drawing.onload = () => {
+      const head = 30 * ratio;
+      const canvas = document.createElement('canvas');
+      canvas.width = drawing.width;
+      canvas.height = drawing.height + head;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('no canvas to draw on'));
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = ink;
+      ctx.font = `600 ${13 * ratio}px ${getComputedStyle(box).fontFamily}`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, 8 * ratio, head / 2);
+      ctx.drawImage(drawing, 0, head);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('the picture could not be made'))), 'image/png');
+    };
+    drawing.onerror = () => reject(new Error('the drawing could not be read'));
+    drawing.src = url;
+  });
+}
+
+/** A table's reports beside the project, read again as the project is saved or the table renamed, and + Report. */
+function useTableReports(table: { id: string; name: string }, say: (s: Said) => void) {
+  const { summary } = useWorkspace();
+  const projectPath = summary?.path ?? null;
+  const [reports, setReports] = useState<ReportFile[]>([]);
+  const [writing, setWriting] = useState(false);
+  useEffect(() => {
+    if (!projectPath) return setReports([]);
+    let live = true;
+    void tableReports(table.id)
+      .then((list) => live && setReports(list))
+      .catch(() => live && setReports([]));
+    return () => {
+      live = false;
+    };
+  }, [table.id, table.name, projectPath]);
+  const writeReport = async () => {
+    setWriting(true);
+    try {
+      const file = await writeTableReport(table.id);
+      say(ok(`Written and opened in your browser: ${file.name}`));
+      setReports(await tableReports(table.id));
+    } catch (e) {
+      say(saidOfError(e));
+    }
+    setWriting(false);
+  };
+  return { reports, writing, writeReport, projectPath };
 }
