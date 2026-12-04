@@ -186,7 +186,8 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
         needs_basis: zd_core::table_model::needs_basis(c),
         adds_up: c.rule == Some(zd_core::FieldRule::AddsUp),
     };
-    let mut fields: Vec<FieldView> = table.columns.iter().map(field).collect();
+    // A level is the table's structure, never a field (decision 0118): the field lists leave its column out.
+    let mut fields: Vec<FieldView> = table.columns.iter().filter(|c| !kept.is_level(&c.name)).map(field).collect();
     fields.extend(table.calculated.iter().map(|c| FieldView {
         name: c.name.clone(),
         unit: c.unit.clone(),
@@ -197,7 +198,7 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
         needs_basis: false,
         adds_up: false,
     }));
-    let words = table.columns.iter().filter(|c| !c.name.contains('\\') && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
+    let words = table.columns.iter().filter(|c| !c.name.contains('\\') && !kept.is_level(&c.name) && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
     TableModelView { levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
 }
 

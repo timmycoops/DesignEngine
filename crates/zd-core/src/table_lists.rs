@@ -42,6 +42,25 @@ impl TableIn {
         }
     }
 
+    /// Which of its columns fills each level whose name it doesn't share (decision 0118): level, column. Other levels
+    /// are filled by the column of their name, case ignored.
+    pub fn level_picks(&self) -> Option<&BTreeMap<String, String>> {
+        match self {
+            TableIn::Solids(s) => Some(&s.levels),
+            TableIn::Csv(c) => Some(&c.levels),
+            _ => None,
+        }
+    }
+
+    /// Its picks to change, where it takes them (solids and a CSV).
+    pub fn level_picks_mut(&mut self) -> Option<&mut BTreeMap<String, String>> {
+        match self {
+            TableIn::Solids(s) => Some(&mut s.levels),
+            TableIn::Csv(c) => Some(&mut c.levels),
+            _ => None,
+        }
+    }
+
     /// The kind in a planner's words.
     pub fn kind_words(&self) -> &'static str {
         match self {
@@ -62,6 +81,9 @@ pub struct SolidsIn {
     pub own_layer: Option<LayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_from: Option<TakenFrom>,
+    /// Which of its attributes fills each level whose name it doesn't share (decision 0118): level, attribute.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub levels: BTreeMap<String, String>,
 }
 
 /// A CSV read into a table: the file, when, and the columns it gave.
@@ -79,6 +101,9 @@ pub struct CsvIn {
     pub read_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
+    /// Which of its columns fills each level whose name it doesn't share (decision 0118): level, column.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub levels: BTreeMap<String, String>,
 }
 
 /// What Run does to a table, a step at a time in order (decision 0117, decision 7). None are needed.
@@ -155,7 +180,7 @@ pub struct ScriptStep {
 /// dataflow a reserves step, its row dataflows steps after it, in their order.
 pub fn lists_of(setup: &TableSetup) -> (Vec<TableIn>, Vec<RunStep>) {
     let mut inputs = Vec::new();
-    let solids = SolidsIn { blocks: setup.blocks.clone(), own_layer: setup.own_layer, taken_from: setup.taken_from.clone() };
+    let solids = SolidsIn { blocks: setup.blocks.clone(), own_layer: setup.own_layer, taken_from: setup.taken_from.clone(), levels: BTreeMap::new() };
     if setup.input.is_none() || solids != SolidsIn::default() {
         inputs.push(TableIn::Solids(solids));
     }
@@ -255,7 +280,11 @@ impl Table {
     /// dataflow the reserves step and its row dataflows the row steps after it. A CSV input, Interrogate and script
     /// steps are kept where they were; the reserves step goes where it was, else after the last Interrogate.
     pub fn set_setup(&mut self, setup: TableSetup) {
-        let (inputs, steps) = lists_of(&setup);
+        let (mut inputs, steps) = lists_of(&setup);
+        // A setup says nothing of which attribute fills a level: the solids input keeps its picks.
+        if let (Some(picks), Some(TableIn::Solids(s))) = (self.solids_in().map(|s| s.levels.clone()), inputs.first_mut()) {
+            s.levels = picks;
+        }
         let mut kept_in: Vec<TableIn> = self.inputs.drain(..).filter(|i| matches!(i, TableIn::Csv(_))).collect();
         let mut next_in = inputs;
         next_in.append(&mut kept_in);
@@ -379,7 +408,7 @@ mod tests {
     fn a_setup_put_in_keeps_the_other_steps_where_they_were() {
         let interrogate = RunStep::Interrogate(InterrogateStep { model: ObjectId::from_u128(4), seam_attribute: None, variables: Vec::new(), weights: BTreeMap::new(), prefix: String::new() });
         let script = RunStep::Script(ScriptStep { script: ObjectId::from_u128(9), parameters: Vec::new() });
-        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), name: String::new(), read_unix_ms: 1, columns: vec!["a".into()] });
+        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), name: String::new(), read_unix_ms: 1, columns: vec!["a".into()], levels: BTreeMap::new() });
         let mut table = Table { inputs: vec![csv.clone()], steps: vec![interrogate.clone(), script.clone()], ..Table::default() };
         // No reserves step yet: it goes after Interrogate, before the script.
         table.set_setup(setup(1));

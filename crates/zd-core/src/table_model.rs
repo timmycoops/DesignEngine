@@ -365,6 +365,14 @@ pub struct NodeChanges {
     pub added: Vec<String>,
 }
 
+/// What setting a table's levels did (decision 0118): positions not listed added at the end (level, word), and the
+/// levels whose words column was made, empty, because the table had none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LevelsSet {
+    pub added: Vec<(String, String)>,
+    pub made: Vec<String>,
+}
+
 /// The guess a table saved before made of its levels: its words columns outside any folder, but the case it's of and any
 /// a person entered (a comment is no level).
 pub fn guessed_levels(table: &Table) -> Vec<String> {
@@ -445,32 +453,54 @@ impl Table {
         added
     }
 
-    /// Sets the levels, top down, each a words column of the table; their positions kept where a level had them, the
-    /// rest added in order. Refused where a level isn't a words column or is named twice, or two nodes would share a
-    /// name.
-    pub fn set_levels(&mut self, levels: Vec<TableLevel>) -> Result<Vec<(String, String)>, String> {
-        for (i, l) in levels.iter().enumerate() {
-            match self.column(&l.name).map(|c| &c.values) {
-                Some(ColumnValues::Text(_)) => {}
-                Some(_) => return Err(format!("the level {} is a column of numbers, not words", l.name)),
-                None => return Err(format!("the table has no column {} to be a level", l.name)),
+    /// Sets the levels, top down: the table's structure (decision 0118). A level owns its words column: one the table
+    /// has, matched by name with case ignored (a level Strip takes a column `strip`, keeping the column's name), else one
+    /// made, empty in every row, so levels are named before any data. Their positions are kept where a level had them,
+    /// the rest added in order. Refused where a level's column holds numbers, a level is named twice, a position is
+    /// listed twice, or two nodes would share a name; nothing changes then.
+    pub fn set_levels(&mut self, levels: Vec<TableLevel>) -> Result<LevelsSet, String> {
+        let mut levels = levels;
+        let mut made = Vec::new();
+        for i in 0..levels.len() {
+            let name = levels[i].name.trim().to_string();
+            if name.is_empty() {
+                return Err(format!("level {} has no name", i + 1));
             }
-            if levels[..i].iter().any(|m| m.name.eq_ignore_ascii_case(&l.name)) {
-                return Err(format!("the level {} is named twice", l.name));
+            if name.contains('\\') {
+                return Err(format!("the level {name} has a folder in its name: a level is a plain word, Strip or Seam"));
+            }
+            let own = self.columns.iter().find(|c| c.name == name).or_else(|| self.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&name)));
+            match own.map(|c| (&c.values, c.name.clone())) {
+                Some((ColumnValues::Text(_), column)) => levels[i].name = column,
+                Some((_, column)) => return Err(format!("the level {name} is the field {column}, which holds numbers: a level holds words, so make it words first")),
+                None => {
+                    levels[i].name = name.clone();
+                    made.push(name);
+                }
+            }
+            if levels[..i].iter().any(|m| m.name.eq_ignore_ascii_case(&levels[i].name)) {
+                return Err(format!("the level {} is named twice", levels[i].name));
             }
             let mut seen = BTreeSet::new();
-            if let Some(w) = l.positions.iter().find(|w| !seen.insert(w.as_str())) {
-                return Err(format!("the level {}'s position {w} is listed twice", l.name));
+            if let Some(w) = levels[i].positions.iter().find(|w| !seen.insert(w.as_str())) {
+                return Err(format!("the level {}'s position {w} is listed twice", levels[i].name));
             }
         }
-        let before = std::mem::replace(&mut self.levels, levels);
-        let check = self.check_nodes();
-        if let Err(e) = check {
-            self.levels = before;
-            return Err(e);
+        let rows = self.rows();
+        let mut next = self.clone();
+        for name in &made {
+            next.columns.push(TableColumn { kind: ColumnKind::Source, ..TableColumn::text(name, vec![None; rows]) });
         }
-        let added = self.sync_levels();
-        Ok(added)
+        next.levels = levels;
+        next.check_nodes()?;
+        let added = next.sync_levels();
+        *self = next;
+        Ok(LevelsSet { added, made })
+    }
+
+    /// Whether a column is one of the table's levels (decision 0118): its structure, never a field.
+    pub fn is_level(&self, column: &str) -> bool {
+        self.levels.iter().any(|l| l.name == column)
     }
 
     /// Each node's name (decision 2): its `name` column where the table has one, else its levels' words joined by `_`
@@ -990,8 +1020,16 @@ mod tests {
         }
         assert_eq!(t.sync_levels(), vec![("block".to_string(), "B10".to_string())]);
         assert_eq!(t.positions("block").unwrap(), ["B3", "B2", "B1", "B10"]);
-        // Refused: a level that isn't a words column, one named twice, a position listed twice.
-        assert!(t.set_levels(vec![TableLevel::new("Insitu\\volume")]).unwrap_err().contains("numbers"));
+        // Refused: a level with a folder (a field's name), one named twice, a position listed twice; nothing changes.
+        let before = t.clone();
+        assert!(t.set_levels(vec![TableLevel::new("Insitu\\volume")]).unwrap_err().contains("folder"));
+        assert_eq!(t, before);
+        // A level the table has no column for gets one, empty in every row (decision 0118).
+        let mut made = t.clone();
+        let set = made.set_levels(vec![TableLevel::new("pit"), TableLevel::new("Strip"), TableLevel::new("block"), TableLevel::new("seam"), TableLevel::new("Bench")]).unwrap();
+        assert_eq!(set.made, ["Bench"]);
+        assert_eq!(made.level_names(), ["pit", "strip", "block", "seam", "Bench"], "Strip takes the column strip, keeping its name");
+        assert!(matches!(&made.column("Bench").unwrap().values, ColumnValues::Text(v) if v.len() == t.rows() && v.iter().all(Option::is_none)));
         assert!(t.set_levels(vec![TableLevel::new("strip"), TableLevel::new("strip")]).unwrap_err().contains("twice"));
         let twice = TableLevel { name: "strip".into(), positions: vec!["3".into(), "3".into()] };
         assert!(t.set_levels(vec![twice]).unwrap_err().contains("listed twice"));

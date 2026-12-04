@@ -1361,6 +1361,18 @@ export interface TableInputView {
   rows: number;
   /** `csv`: read again from its file; `solids`: Take in again; empty: nothing to read again. */
   refresh: string;
+  /** How it fills each of the table's levels (decision 0118); empty for a reserves table. */
+  levels: LevelFill[];
+  /** Whether a column can be picked to fill a level (`table.input_levels`): solids and a CSV. */
+  picks: boolean;
+}
+
+/** How an input fills one level (decision 0118): the column that does, picked or of its name, and its rows with a word there and without. */
+export interface LevelFill {
+  level: string;
+  from: string | null;
+  filled: number;
+  without: number;
 }
 
 /** A step of a table's list as `table.add_step` and `table.set_step` take it. */

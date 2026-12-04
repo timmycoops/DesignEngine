@@ -215,7 +215,7 @@ pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: 
         filter: range.as_ref().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
         moved: how == TakeHow::Move,
     };
-    let input = SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from) };
+    let input = SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from), levels: Default::default() };
     Ok(Taken { changes, input, range, case, picked })
 }
 
