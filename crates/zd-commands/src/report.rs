@@ -833,6 +833,31 @@ pub fn reports_folder(project_file: &Path) -> PathBuf {
     project_file.parent().unwrap_or(Path::new(".")).join(format!("{stem} reports"))
 }
 
+/// The reports beside a project named `<prefix><date> <time>[ n].html`, newest first. Only a date straight after the
+/// prefix counts, so a workflow named `Base` doesn't list `Base table report …` or `Base 50m …` as its own.
+pub fn reports_named(project_file: &Path, prefix: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(reports_folder(project_file)) else { return Vec::new() };
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("html")))
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(prefix)).is_some_and(starts_with_date))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// A workflow's reports beside the project, newest first (decision 0068).
+pub fn workflow_reports(project_file: &Path, workflow: &str) -> Vec<PathBuf> {
+    reports_named(project_file, &format!("{} ", file_safe(workflow)))
+}
+
+/// `2026-12-04 …`: a report's date, as [`civil`] writes it, then a space.
+fn starts_with_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 10 && b[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() }) && b[10] == b' '
+}
+
 pub(crate) fn file_safe(name: &str) -> String {
     let cleaned: String = name.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let trimmed = cleaned.trim().trim_end_matches('.').to_string();

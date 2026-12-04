@@ -246,3 +246,36 @@ fn the_report_is_written_beside_the_project_and_never_over_another() {
     assert_eq!(elsewhere.parent().unwrap(), dir.join("out"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Workstream 3c-b: Analyse lists a table's reports, newest first, and never a workflow's or another table's whose
+/// name begins the same; a name with a character a file can't hold is found as it was written.
+#[test]
+fn a_tables_reports_are_listed_newest_first_and_never_with_a_workflows() {
+    use zd_commands::report::{reports_folder, workflow_reports};
+    use zd_commands::table_report::table_reports;
+    let mut s = session();
+    let id = charted(&mut s);
+    let slashed = put(&mut s, "Toe/crest", strips());
+    let dir = std::env::temp_dir().join(format!("zd-table-reports-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Pit.zdp");
+    assert!(table_reports(&path, "Strips").is_empty(), "no reports folder yet: none listed");
+    s.save(&path).unwrap();
+    let older = s.write_table_report(id, 600, None).unwrap();
+    let newer = s.write_table_report(id, 600, None).unwrap();
+    // Set apart by a minute, so the order doesn't hang on how finely the disk keeps time.
+    let minute_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(&older).unwrap().set_modified(minute_ago).unwrap();
+    let folder = reports_folder(&path);
+    for other in ["Strips 2026-12-04 1310.html", "Strips 50m table report 2026-12-04 1310.html", "Strips table report notes.html", "Strips table report 2026-12-04 1310.txt"] {
+        std::fs::write(folder.join(other), "<html></html>").unwrap();
+    }
+    assert_eq!(table_reports(&path, "Strips"), vec![newer.clone(), older.clone()], "newest first, and only the table's own");
+    assert_eq!(table_reports(&path, "Strips 50m"), vec![folder.join("Strips 50m table report 2026-12-04 1310.html")]);
+    assert_eq!(workflow_reports(&path, "Strips"), vec![folder.join("Strips 2026-12-04 1310.html")], "a workflow named as the table lists only its own");
+    let toe = s.write_table_report(slashed, 0, None).unwrap();
+    assert!(toe.file_name().unwrap().to_string_lossy().starts_with("Toe_crest table report "), "{}", toe.display());
+    assert_eq!(table_reports(&path, "Toe/crest"), vec![toe]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

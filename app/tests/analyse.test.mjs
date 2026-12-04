@@ -2,7 +2,7 @@
 // saves, what a click on a mark picks, and the drawing ECharts is given. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartOf, draftOf, drawing, fieldBoxes, fieldLabel, gridViewParams, markAt, markWords, newDraft, rowsWords, saveChartParams, SERIES_LIGHT } from '../src/panels/analyse.ts';
+import { chartOf, draftOf, drawing, fieldBoxes, fieldLabel, gridViewParams, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_LIGHT, stacks } from '../src/panels/analyse.ts';
 
 const lists = {
   words: ['strip', 'seam'],
@@ -118,4 +118,55 @@ test('bars that add up stack; a quality’s sit side by side; colours in fixed o
 test('the line over a mark’s rows says how many, how many shown, and their solids', () => {
   assert.equal(rowsWords({ count: 2, rows: [{}, {}], solids: ['a', 'b'] }, 'strip 2'), '2 rows under strip 2; 2 solids on them');
   assert.equal(rowsWords({ count: 1234, rows: new Array(200).fill({}), solids: ['a'] }, 'U on strip 2'), '1,234 rows under U on strip 2, the first 200 shown; 1 solid on them');
+});
+
+// Workstream 3c-b: Copy numbers gives the table under the chart in its report, tab separated for Excel.
+const cells = (text) => text.split('\r\n').map((l) => l.split('\t'));
+
+test('Copy numbers: a stack’s places, its total column and total row, and the rows under each, values full', () => {
+  assert.equal(stacks(bars), true);
+  assert.deepEqual(cells(numbersText(bars)), [
+    ['strip', 'U (t)', 'L (t)', 'Total (t)', 'Rows'],
+    ['1', '100', '', '100', '1'],
+    ['2', '120', '80', '200', '2'],
+    ['3', '300', '', '300', '1'],
+    ['Total', '520', '80', '600', '4'],
+  ]);
+  // Full values, not the screen's words: Excel adds them exactly.
+  const fine = { ...bars, series: [{ ...bars.series[0], marks: [mark(1234.5678, 1), mark(0.00012, 1), mark(2, 1)] }] };
+  assert.deepEqual(cells(numbersText(fine))[1], ['1', '1234.5678', '1']);
+  assert.deepEqual(cells(numbersText(fine))[2], ['2', '0.00012', '1']);
+});
+
+test('Copy numbers: a quality sits side by side with no total column, and its total row cell is empty', () => {
+  const ash = { ...bars, series: [...bars.series.map((s) => ({ ...s, unit: '%', adds_up: false })), { name: 'tonnes', unit: 't', adds_up: true, marks: [mark(100, 1), mark(200, 2), mark(300, 1)] }] };
+  assert.equal(stacks(ash), false);
+  const rows = cells(numbersText(ash));
+  assert.deepEqual(rows[0], ['strip', 'U (%)', 'L (%)', 'tonnes (t)', 'Rows']);
+  assert.deepEqual(rows.at(-1), ['Total', '', '', '600', '8'], 'bars side by side: a place’s rows are each series’ added');
+  const quality = { ...bars, series: bars.series.map((s) => ({ ...s, unit: '%', adds_up: false })) };
+  assert.equal(cells(numbersText(quality)).length, 4, 'no total row when nothing adds up');
+});
+
+test('Copy numbers: a line’s rows are its first field’s; a scatter gives its points, a row each, with their colour', () => {
+  const line = { ...bars, kind: 'line' };
+  assert.equal(stacks(line), false);
+  assert.deepEqual(cells(numbersText(line))[2], ['2', '120', '80', '1']);
+  const scatter = {
+    name: 's', kind: 'scatter', rows: 3, across: '', categories: [], said: [], of: 3, colours: ['U', 'L'],
+    series: [{ name: 'ash', unit: '%', adds_up: false, marks: [] }, { name: 'cv', unit: 'MJ/kg', adds_up: false, marks: [] }],
+    points: [{ x: 12.5, y: 25.1, by: 0, row: 0 }, { x: 14, y: 24, by: 1, row: 2 }],
+  };
+  assert.deepEqual(cells(numbersText(scatter, 'seam')), [
+    ['Row', 'ash (%)', 'cv (MJ/kg)', 'seam'],
+    ['1', '12.5', '25.1', 'U'],
+    ['3', '14', '24', 'L'],
+  ]);
+  assert.deepEqual(cells(numbersText({ ...scatter, colours: [] }))[0], ['Row', 'ash (%)', 'cv (MJ/kg)'], 'no colour column when the points aren’t coloured');
+});
+
+test('a table’s reports are listed by when they were written', () => {
+  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310'), '2026-12-04 13:10');
+  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310 2'), '2026-12-04 13:10 2');
+  assert.equal(reportWhen('A table report table report 2026-12-04 0905'), '2026-12-04 09:05', 'a table named with the words in it');
 });

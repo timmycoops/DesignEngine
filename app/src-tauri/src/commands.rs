@@ -465,21 +465,35 @@ pub fn workflow_reports(workflow: ObjectId, state: State<'_, AppState>) -> Resul
     let app = state.app.lock().unwrap();
     let Some(file) = app.session.file() else { return Ok(Vec::new()) };
     let name = app.session.project().object(workflow).map(|o| o.name.clone()).unwrap_or_default();
-    let folder = zd_commands::report::reports_folder(&file);
-    let Ok(entries) = std::fs::read_dir(&folder) else { return Ok(Vec::new()) };
-    let mut files: Vec<ReportFile> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("html")))
-        .filter(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with(&format!("{name} "))))
-        .filter_map(|p| report_file(&p))
-        .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.modified_unix_ms));
-    Ok(files)
+    Ok(zd_commands::report::workflow_reports(&file, &name).iter().filter_map(|p| report_file(p)).collect())
 }
 
-/// Opens a report in the default browser: only a page in the project's reports folder.
+/// Writes a table's own report (decision 0117, workstream 3c) in the reports folder beside the project and opens it in
+/// the default browser. `utc_offset_minutes` dates it in the machine's local time.
 #[tauri::command]
-pub fn open_workflow_report(path: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn write_table_report(table: ObjectId, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<ReportFile, String> {
+    let app = state.app.clone();
+    let path = blocking(move || {
+        let app = app.lock().unwrap();
+        app.session.write_table_report(table, utc_offset_minutes, None).map_err(|e| e.to_string())
+    })
+    .await??;
+    open_in_browser(&path)?;
+    report_file(&path).ok_or_else(|| format!("the report was written but can't be read back: {}", path.display()))
+}
+
+/// A table's reports beside the project, newest first.
+#[tauri::command]
+pub fn table_reports(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
+    let app = state.app.lock().unwrap();
+    let Some(file) = app.session.file() else { return Ok(Vec::new()) };
+    let name = app.session.project().object(table).map(|o| o.name.clone()).unwrap_or_default();
+    Ok(zd_commands::table_report::table_reports(&file, &name).iter().filter_map(|p| report_file(p)).collect())
+}
+
+/// Opens a report, a workflow's or a table's, in the default browser: only a page in the project's reports folder.
+#[tauri::command]
+pub fn open_report(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let app = state.app.lock().unwrap();
     let file = app.session.file().ok_or("the project isn't saved, so it has no reports")?;
     let path = std::path::PathBuf::from(path);

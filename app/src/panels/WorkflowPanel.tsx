@@ -4,7 +4,7 @@ import { InputFilter } from './InputFilter';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/design-system/ui/button';
 import type { LogEntry, Note, ReportFile, WorkflowRecord, WorkflowStep } from '@/bridge';
-import { objectDetails, openWorkflowReport, projectSummary, workflowReports, writeWorkflowReport } from '@/bridge';
+import { objectDetails, openReport, projectSummary, workflowReports, writeWorkflowReport } from '@/bridge';
 import { Check, Field, IconButton, ObjectMenu, ok, plainNote, type RunReport, type Said, SaidLine, saidOfError, Select, StatusBadge, TextInput, type ToolAction, ToolPanel, ToolSection } from '@/design-system/kit';
 import { LastBadge, plural, StepSettings, usePickedWorkflow } from './workflowParts';
 import { useWorkspace } from '@/workspace/context';
@@ -364,7 +364,7 @@ export function WorkflowPanel() {
                   type="button"
                   className="truncate text-left text-primary hover:underline"
                   title={`Open ${r.path} in your browser`}
-                  onClick={() => void openWorkflowReport(r.path).catch((e) => setReportSaid(saidOfError(e)))}
+                  onClick={() => void openReport(r.path).catch((e) => setReportSaid(saidOfError(e)))}
                 >
                   {r.name}
                 </button>

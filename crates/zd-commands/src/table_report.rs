@@ -108,6 +108,11 @@ impl Session {
 /// What follows a table's name in its reports' file names, so a table's reports are told from a workflow's.
 pub const TABLE_REPORT: &str = " table report ";
 
+/// A table's reports beside the project, newest first (workstream 3c-b): listed on Analyse with Open.
+pub fn table_reports(project_file: &Path, table: &str) -> Vec<PathBuf> {
+    crate::report::reports_named(project_file, &format!("{}{TABLE_REPORT}", crate::report::file_safe(table)))
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

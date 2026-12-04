@@ -3,10 +3,13 @@
 // on Analyse; + Chart draws tonnes by strip stacked by seam; a bar clicked shows its rows and Select its solids picks
 // them; the chart saved by name; a histogram of a quality drawn; on the grid a view saved, the filter cleared and the
 // view opened again from the picker and from Analyse; then the project saved and opened again, the chart and view still
-// there. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
+// there. Then (workstream 3c-b) Copy numbers and Copy picture read back from the clipboard, and + Report written and
+// listed. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
-import { openProject, type ProjectSummary, saveProject, tableAnalyse, writePicture } from '../bridge';
+import { openProject, openReport, type ProjectSummary, saveProject, tableAnalyse, writePicture } from '../bridge';
+import { chartPicture } from '../panels/AnalyseView';
 import type { Viewport } from '../viewport/Viewport';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
@@ -184,6 +187,84 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
     const redrawn = await until(() => (Number(canvas()?.dataset.marks) > 0 ? canvas() : null), 20_000);
     expect('opened again, the chart draws as saved', !!redrawn);
     await picture?.('analyse-6-reopened');
+    if (redrawn) await copiesAndReport(redrawn, path, expect, picture);
   }
   return { ...results, failures };
+}
+
+/** A clipboard read that gives up after a while, so a read the webview holds for a permission doesn't stop the check. */
+async function readBack<T>(read: () => Promise<T>): Promise<T | string> {
+  return Promise.race([read().catch((e) => `can't read the clipboard: ${String(e)}`), wait(5_000).then(() => 'the clipboard read got no answer in 5 s')]);
+}
+
+/** Workstream 3c-b on the chart drawn: its numbers and its picture copied and read back; + Report written and listed. */
+async function copiesAndReport(shown: HTMLElement, path: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const copied = () => q('[data-slot="chart-copied"]')?.textContent ?? '';
+  const chart = echarts.getInstanceByDom(shown)!;
+  const option = chart.getOption() as { series: { data: (number | null)[] }[] };
+  const whole = option.series.reduce((sum, s) => sum + s.data.reduce<number>((a, v) => a + (v ?? 0), 0), 0);
+
+  // The window in front, as a person's click puts it: the clipboard takes nothing from a page out of focus.
+  const write = await navigator.permissions.query({ name: 'clipboard-write' as PermissionName }).then((p) => p.state, (e) => String(e));
+  await getCurrentWindow().setFocus().catch(() => undefined);
+  await until(() => document.hasFocus(), 5_000);
+  expect('the window is in front for the copies', document.hasFocus(), { clipboardWrite: write });
+  // Read back only once the app says it copied, so nothing that was on the clipboard before is read; counts only.
+  q('[data-slot="chart-copy-numbers"]')?.click();
+  await wait(200);
+  const numbersSaid = await until(() => (/copied/i.test(copied()) ? copied() : null), 30_000);
+  const text = numbersSaid?.startsWith('Numbers copied') ? await readBack(() => navigator.clipboard.readText()) : '';
+  const lines = text.split('\r\n').map((l) => l.split('\t'));
+  const at = lines[0]?.findIndex((c) => c.startsWith('Total')) ?? -1;
+  const copiedWhole = Number(lines.at(-1)?.[at]);
+  expect('Copy numbers puts the table under the chart on the clipboard, its whole the bars added', !!numbersSaid?.startsWith('Numbers copied') && lines.at(-1)?.[0] === 'Total' && Math.abs(copiedWhole - whole) <= 1e-9 * whole, {
+    said: numbersSaid ?? 'no answer from the clipboard in 30 s',
+    focused: document.hasFocus(),
+    columns: lines[0]?.length,
+    places: lines.length - 2,
+    bars: Math.round(whole),
+    copied: Number.isFinite(copiedWhole) ? Math.round(copiedWhole) : null,
+  });
+
+  await getCurrentWindow().setFocus().catch(() => undefined);
+  q('[data-slot="chart-copy-picture"]')?.click();
+  await wait(200);
+  const pictureSaid = await until(() => (/Picture copied|couldn't/.test(copied()) ? copied() : null), 30_000);
+  const size = pictureSaid?.startsWith('Picture copied')
+    ? await readBack(async () => {
+        const png = (await navigator.clipboard.read()).find((i) => i.types.includes('image/png'));
+        if (!png) return 'no picture on the clipboard';
+        const bitmap = await createImageBitmap(await png.getType('image/png'));
+        return [bitmap.width, bitmap.height];
+      })
+    : 'not read: the copy said no';
+  const wanted = [chart.getWidth() * 2, (chart.getHeight() + 30) * 2];
+  expect('Copy picture puts the chart as drawn on the clipboard, at twice its size with its name over it', !!pictureSaid?.startsWith('Picture copied') && (typeof size === 'string' || (size[0] === wanted[0] && size[1] === wanted[1])), { said: pictureSaid ?? 'no answer from the clipboard in 30 s', focused: document.hasFocus(), size, wanted });
+  // The picture Copy picture makes, made again here and kept with the pictures: it needs no clipboard.
+  const made = await chartPicture(chart, 'Check tonnes, Reserves Base').then(
+    async (blob) => {
+      const bitmap = await createImageBitmap(blob);
+      if (picture) {
+        const url = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsDataURL(blob);
+        });
+        await writePicture('analyse-copy-picture', url).catch(() => undefined);
+      }
+      return [bitmap.width, bitmap.height];
+    },
+    (e) => String(e),
+  );
+  expect('the picture Copy picture makes is the chart at twice its size with its name over it', Array.isArray(made) && made[0] === wanted[0] && made[1] === wanted[1], { made, wanted });
+  await picture?.('analyse-7-copied');
+
+  const before = document.querySelectorAll('[data-slot="analyse-report-item"]').length;
+  q('[data-slot="analyse-write-report"]')?.click();
+  const listed = await until(() => (document.querySelectorAll('[data-slot="analyse-report-item"]').length > before ? q('[data-slot="analyse-report-item"]') : null), 30_000);
+  expect('+ Report writes the table’s report, opens it and lists it first', !!listed && (listed.dataset.name ?? '').startsWith('Reserves Base table report '), { name: listed?.dataset.name, shown: listed?.textContent, said: said().slice(0, 120) });
+  let refusedOpen = '';
+  await openReport(path).catch((e) => (refusedOpen = String(e)));
+  expect('Open refuses a file outside the reports folder', /only a report in the project's reports folder/.test(refusedOpen), refusedOpen);
+  await picture?.('analyse-8-report');
 }
