@@ -26,6 +26,7 @@ mod seam;
 mod table;
 pub mod table_lists;
 pub mod table_model;
+mod table_schema;
 mod validity;
 mod workflow;
 

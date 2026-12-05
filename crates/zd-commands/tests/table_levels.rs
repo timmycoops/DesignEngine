@@ -193,3 +193,86 @@ fn a_level_taken_out_keeps_its_words_as_a_field_and_rows_typed_in_fill_levels_by
     assert_eq!(plain(&t, "Strip"), ["4", "4"], "kept");
     assert_eq!(field_names(&s, id), ["input", "Strip", "Block", "coal"], "the levels taken out are fields again");
 }
+
+/// Five blocks from an export: strip a number, block and seam words, ash weighted by coal, a note on one row.
+fn export(s: &mut Session) -> ObjectId {
+    let id = created(&s.run("table.new", json!({ "name": "Export" })).unwrap())[0];
+    let csv = "strip,block,seam,ash,coal,note\n1,B1,U,10,100,wet\n1,B2,U,14,300,\n2,B3,L,12,200,\n";
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": csv, "name": "export" } })).unwrap();
+    s.run("table.fields", json!({ "table": id, "fields": [{ "name": "coal", "rule": { "by": "sum" } }, { "name": "ash", "rule": { "by": "weighted_by", "field": "coal" } }] })).unwrap();
+    id
+}
+
+fn columns(t: &Table) -> Vec<String> {
+    t.columns.iter().map(|c| c.name.clone()).collect()
+}
+
+#[test]
+fn one_schema_change_renames_makes_levels_orders_and_takes_out_with_the_rules_following() {
+    let mut s = session();
+    let id = export(&mut s);
+    let before = table(&s, id);
+    // One Apply from the sheet: strip and block moved up to be the levels Strip and Block (strip made words), coal
+    // renamed with a unit and basis, ash renamed with the weight following, a new field cv, the note taken out.
+    let record = s
+        .run("table.schema", json!({ "table": id,
+            "levels": [{ "name": "Strip", "was": "strip" }, { "name": "Block", "was": "block" }],
+            "fields": [
+                { "name": "Coal (t)", "was": "coal", "unit": "t", "basis": "in_situ" },
+                { "name": "Ash", "was": "ash", "unit": "%" },
+                { "name": "cv" },
+            ],
+            "take_out": ["note"] }))
+        .unwrap();
+    let said = &record.messages[0];
+    for part in ["renamed strip → Strip, block → Block, coal → Coal (t), ash → Ash", "new cv", "2 fields set", "taken out note (1 value lost)", "Strip made words to be a level"] {
+        assert!(said.contains(part), "{part:?} not in {said:?}");
+    }
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Strip", "Block"]);
+    assert_eq!(plain(&t, "Strip"), ["1", "1", "2"], "the strip numbers kept as words");
+    assert_eq!(columns(&t), ["input", "Strip", "Block", "Coal (t)", "Ash", "cv", "seam"], "input, the levels, the fields as listed, the rest");
+    assert_eq!(t.column("Ash").unwrap().rule, Some(zd_core::FieldRule::WeightedBy(zd_core::WeightBy::field("Coal (t)"))));
+    assert_eq!((t.column("Coal (t)").unwrap().unit.as_str(), t.column("Coal (t)").unwrap().basis), ("t", Some(zd_core::Basis::InSitu)));
+    // Ash weighted by coal, known: (10 × 100 + 14 × 300 + 12 × 200) / 600 = 12.666… %, to 1e-12.
+    let all: Vec<usize> = (0..t.rows()).collect();
+    assert!((zd_commands::reserves_view::add_up_column(&t, "Ash", &all).unwrap() - 7600.0 / 600.0).abs() < 1e-12);
+    assert_eq!(field_names(&s, id), ["input", "Coal (t)", "Ash", "cv", "seam"], "the levels are never fields");
+    // One run, one undo: the table as it was.
+    s.undo().unwrap();
+    assert_eq!(table(&s, id), before);
+}
+
+#[test]
+fn a_schema_change_is_checked_whole_first_and_one_refusal_writes_nothing() {
+    let mut s = session();
+    let id = export(&mut s);
+    let before = table(&s, id);
+    let refused = |s: &mut Session, schema: serde_json::Value| {
+        let mut p = schema;
+        p["table"] = json!(id);
+        let e = s.run("table.schema", p).unwrap_err().to_string();
+        assert_eq!(table(s, id), before, "nothing written: {e}");
+        e
+    };
+    // A name twice; two fields swapping names; a field taken out that a weight reads, even beside a good rename.
+    assert!(refused(&mut s, json!({ "fields": [{ "name": "ash" }, { "name": "ash" }] })).contains("ash is named twice"));
+    let e = refused(&mut s, json!({ "fields": [{ "name": "ash", "was": "coal" }, { "name": "coal", "was": "ash" }] }));
+    assert!(e.contains("rename them in two goes"), "{e}");
+    let e = refused(&mut s, json!({ "fields": [{ "name": "Seam", "was": "seam" }], "take_out": ["coal"] }));
+    assert!(e.contains("ash"), "the weight that reads coal is named: {e}");
+    // A field row naming a level; words made numbers where a word isn't one (seam U); input renamed.
+    let e = refused(&mut s, json!({ "levels": [{ "name": "block" }], "fields": [{ "name": "block" }] }));
+    assert!(e.contains("named twice") || e.contains("is a level"), "{e}");
+    refused(&mut s, json!({ "fields": [{ "name": "seam", "words": false }] }));
+    let e = refused(&mut s, json!({ "fields": [{ "name": "source", "was": "input" }] }));
+    assert!(e.contains("keeps its name"), "{e}");
+    // Words given a weight; a calculated field made by naming its kind.
+    refused(&mut s, json!({ "fields": [{ "name": "seam", "rule": { "by": "weighted_by", "field": "coal" } }] }));
+    refused(&mut s, json!({ "fields": [{ "name": "yield", "kind": "calculated" }] }));
+    // Levels all taken away: their words are fields again, said.
+    s.run("table.schema", json!({ "table": id, "levels": [{ "name": "block" }] })).unwrap();
+    let record = s.run("table.schema", json!({ "table": id, "levels": [] })).unwrap();
+    assert!(record.messages[0].contains("block no longer levels") || record.messages[0].contains("block no longer a level"), "{:?}", record.messages);
+    assert!(table(&s, id).levels.is_empty());
+}

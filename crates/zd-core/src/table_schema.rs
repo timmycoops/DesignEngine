@@ -1,0 +1,391 @@
+//! A table's schema changed in place (decision 0118, workstream 1b): a field or level renamed with everything on the
+//! table that names it following, a field changed between numbers and words, a field taken out. `table.schema` in
+//! `zd-commands` puts these together as one change; each here changes nothing when it refuses.
+//!
+//! What follows a rename, all on the table itself: its levels and the inputs' picks, every rule that weighs by it or works
+//! a ratio from it (spelled so it still finds it), its views (filter, grouping, fields shown, sort), charts (filter,
+//! fields, along, by), checks (filter, field) and ranges (their words). A calculated column whose formula reads it is
+//! refused: a formula is the planner's text, changed in its editor, never rewritten here.
+
+use crate::table_model::FieldRule;
+use crate::{ColumnValues, Table};
+
+/// The folder of a field's name (`Insitu\Coal` of `Insitu\Coal\ash`), if it has one.
+fn folder(name: &str) -> Option<&str> {
+    name.rsplit_once('\\').map(|(f, _)| f)
+}
+
+/// How `field` names `target` (a full name) so `Table::beside` finds it: as it stands where it holds a `\` or the field
+/// is in no folder; else none can, a plain name beside a field in a folder being looked for in that folder.
+fn spelled(field: &str, target: &str) -> Option<String> {
+    if target.contains('\\') || folder(field).is_none() { Some(target.to_string()) } else { None }
+}
+
+/// Whether a formula reads a field: `row["name"]`, `row['name']` or `row.name`.
+pub fn formula_reads(script: &str, name: &str) -> bool {
+    if script.contains(&format!("\"{name}\"")) || script.contains(&format!("'{name}'")) {
+        return true;
+    }
+    let dotted = format!(".{name}");
+    script.match_indices(&dotted).any(|(at, _)| {
+        let after = script[at + dotted.len()..].chars().next();
+        !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+impl Table {
+    /// Renames a field or a level's column, everything on the table that names it following (see the module). Refused,
+    /// nothing changed: no such column, a new name blank or taken, a calculated column's formula reading it, a rule
+    /// that couldn't find it under its new name. Returns what followed, in words.
+    pub fn rename_column(&mut self, old: &str, new: &str) -> Result<Vec<String>, String> {
+        let new = new.trim();
+        if new.is_empty() {
+            return Err(format!("{old} needs a name"));
+        }
+        if self.column(old).is_none() {
+            return Err(format!("the table has no field {old}"));
+        }
+        if old == new {
+            return Ok(Vec::new());
+        }
+        if self.column(new).is_some() || self.calculated.iter().any(|c| c.name == new) {
+            return Err(format!("{old} can't be {new}: the table has a field {new} already"));
+        }
+        if self.is_level(old) && new.contains('\\') {
+            return Err(format!("the level {old} can't be {new}: a level is a plain word, with no folder"));
+        }
+        if let Some(c) = self.calculated.iter().find(|c| formula_reads(&c.script, old)) {
+            return Err(format!("{}'s formula reads {old}: change it there first, then rename {old}", c.name));
+        }
+        let mut next = self.clone();
+        let mut said = Vec::new();
+        // Rules, worked out on the table before: each weight or ratio that finds `old` is spelled to find `new`, and the
+        // renamed field's own, read from where it was, spelled from where it will be.
+        let respell = |field_now: &str, field_then: &str, name: &str| -> Result<Option<String>, String> {
+            let Some(target) = self.beside(field_now, name).map(str::to_string).or_else(|| self.column(name).map(|c| c.name.clone())) else { return Ok(None) };
+            let target = if target == old { new.to_string() } else { target };
+            if field_now != old && target != new {
+                return Ok(None);
+            }
+            spelled(field_then, &target).map(Some).ok_or_else(|| format!("{field_then} would look for {target} in its own folder: give {target} a folder, or keep {field_then} beside it"))
+        };
+        let mut rules = Vec::new();
+        for c in self.columns.iter().map(|c| (c.name.as_str(), c.rule.as_ref())).chain(self.calculated.iter().map(|c| (c.name.as_str(), Some(&c.rule)))) {
+            let (name, Some(rule)) = c else { continue };
+            let then = if name == old { new } else { name };
+            let changed = match rule {
+                FieldRule::WeightedBy(w) | FieldRule::Approximate(w) => {
+                    let field = respell(name, then, &w.field)?;
+                    let times = match &w.times {
+                        Some(t) => respell(name, then, t)?,
+                        None => None,
+                    };
+                    (field.is_some() || times.is_some()).then(|| {
+                        let mut w = w.clone();
+                        if let Some(f) = field {
+                            w.field = f;
+                        }
+                        if let Some(t) = times {
+                            w.times = Some(t);
+                        }
+                        if matches!(rule, FieldRule::WeightedBy(_)) { FieldRule::WeightedBy(w) } else { FieldRule::Approximate(w) }
+                    })
+                }
+                FieldRule::Ratio { of, per } => {
+                    let (o, p) = (respell(name, then, of)?, respell(name, then, per)?);
+                    (o.is_some() || p.is_some()).then(|| FieldRule::Ratio { of: o.unwrap_or_else(|| of.clone()), per: p.unwrap_or_else(|| per.clone()) })
+                }
+                _ => None,
+            };
+            if let Some(r) = changed {
+                rules.push((name.to_string(), r));
+            }
+        }
+        for (name, rule) in rules {
+            if name != old {
+                said.push(format!("{name}'s rule"));
+            }
+            if let Some(c) = next.columns.iter_mut().find(|c| c.name == name) {
+                c.rule = Some(rule);
+            } else if let Some(c) = next.calculated.iter_mut().find(|c| c.name == name) {
+                c.rule = rule;
+            }
+        }
+        if let Some(c) = next.columns.iter_mut().find(|c| c.name == old) {
+            c.name = new.to_string();
+        }
+        for l in &mut next.levels {
+            if l.name == old {
+                l.name = new.to_string();
+            }
+        }
+        for input in &mut next.inputs {
+            if let Some(picks) = input.level_picks_mut() {
+                let moved: Vec<(String, String)> = picks.iter().filter(|(l, c)| *l == old || *c == old).map(|(l, c)| (l.clone(), c.clone())).collect();
+                for (l, c) in moved {
+                    picks.remove(&l);
+                    picks.insert(if l == old { new.to_string() } else { l }, if c == old { new.to_string() } else { c });
+                }
+            }
+        }
+        let rekey = |when: &mut std::collections::BTreeMap<String, String>| -> bool {
+            match when.remove(old) {
+                Some(v) => {
+                    when.insert(new.to_string(), v);
+                    true
+                }
+                None => false,
+            }
+        };
+        let swap = |name: &mut String| -> bool {
+            if name == old {
+                *name = new.to_string();
+                true
+            } else {
+                false
+            }
+        };
+        for v in &mut next.views {
+            let mut hit = rekey(&mut v.when);
+            for g in v.group.iter_mut().chain(v.columns.iter_mut()) {
+                hit |= swap(g);
+            }
+            if let Some(s) = &mut v.sort {
+                hit |= swap(&mut s.column);
+            }
+            if hit {
+                said.push(format!("the view {}", v.name));
+            }
+        }
+        for c in &mut next.charts {
+            let mut hit = rekey(&mut c.when);
+            for f in c.fields.iter_mut().chain(c.along.iter_mut()).chain(c.by.iter_mut()) {
+                hit |= swap(f);
+            }
+            if hit {
+                said.push(format!("the chart {}", c.name));
+            }
+        }
+        for k in &mut next.checks {
+            let mut hit = rekey(&mut k.when);
+            if let Some(f) = &mut k.field {
+                hit |= swap(f);
+            }
+            if hit {
+                said.push(format!("the check {}", k.name));
+            }
+        }
+        for r in &mut next.ranges {
+            if rekey(&mut r.words) {
+                said.push(format!("the range {}", r.name));
+            }
+        }
+        next.check()?;
+        next.check_rules()?;
+        *self = next;
+        Ok(said)
+    }
+
+    /// Changes a field between numbers and words (decision 0118): numbers written as words (3 as "3"); words read as
+    /// numbers, refused naming the first row whose word isn't one. Words have no rule or basis, so a field made words
+    /// loses them, said. A level or a calculated field is refused; a weight or ratio that reads it is refused by the rules.
+    pub fn retype_column(&mut self, name: &str, words: bool) -> Result<Option<String>, String> {
+        if self.is_level(name) {
+            return Err(format!("{name} is a level: a level holds words"));
+        }
+        let Some(at) = self.columns.iter().position(|c| c.name == name) else {
+            return Err(if self.calculated.iter().any(|c| c.name == name) { format!("{name} is worked out by its formula: it's numbers") } else { format!("the table has no field {name}") });
+        };
+        if words {
+            let rules = self.columns.iter().filter_map(|c| c.rule.as_ref().map(|r| (c.name.as_str(), r))).chain(self.calculated.iter().map(|c| (c.name.as_str(), &c.rule)));
+            for (field, rule) in rules {
+                if let FieldRule::Ratio { of, per } = rule
+                    && [of, per].iter().any(|n| self.beside(field, n).or_else(|| self.column(n).map(|c| c.name.as_str())) == Some(name))
+                {
+                    return Err(format!("{field} is worked out from {name}: it has to stay numbers"));
+                }
+            }
+            if let Some(c) = self.calculated.iter().find(|c| formula_reads(&c.script, name)) {
+                return Err(format!("{}'s formula reads {name} as a number: it has to stay numbers", c.name));
+            }
+        }
+        let mut next = self.clone();
+        let c = &mut next.columns[at];
+        let mut said = None;
+        match (&c.values, words) {
+            (ColumnValues::Number(v), true) => {
+                c.values = ColumnValues::Text(v.iter().map(|x| x.map(|x| x.to_string())).collect());
+                if c.rule.is_some() || c.basis.is_some() {
+                    said = Some(format!("{name} is words now, so it has no rule or basis"));
+                }
+                c.rule = None;
+                c.basis = None;
+            }
+            (ColumnValues::Text(v), false) => {
+                let mut out = Vec::with_capacity(v.len());
+                for (i, w) in v.iter().enumerate() {
+                    match w.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+                        None => out.push(None),
+                        Some(w) => out.push(Some(w.replace(',', "").parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| format!("{name} can't be numbers: row {} says {w}", i + 1))?)),
+                    }
+                }
+                c.values = ColumnValues::Number(out);
+            }
+            _ => return Ok(None),
+        }
+        next.check_rules()?;
+        *self = next;
+        Ok(said)
+    }
+
+    /// Takes a field out, its values with it (decision 0118). Refused, nothing changed, where something on the table reads
+    /// it: a rule's weight or ratio, a calculated column's formula, a chart, a check or a range; the `input` column; a
+    /// level (taken out of the levels first, its words then a field). A view showing or grouping by it just stops, said.
+    pub fn take_out_column(&mut self, name: &str) -> Result<Vec<String>, String> {
+        if name == crate::INPUT_COLUMN {
+            return Err("input says which input each row came from: it stays while the table has inputs".into());
+        }
+        if self.is_level(name) {
+            return Err(format!("{name} is a level: take it out of the levels first"));
+        }
+        if self.calculated.iter().any(|c| c.name == name) {
+            let mut next = self.clone();
+            next.calculated.retain(|c| c.name != name);
+            next.check_rules().map_err(|e| format!("{name} can't go: {e}"))?;
+            if let Some(c) = next.calculated.iter().find(|c| formula_reads(&c.script, name)) {
+                return Err(format!("{}'s formula reads {name}: change it there first", c.name));
+            }
+            *self = next;
+            return Ok(Vec::new());
+        }
+        if self.column(name).is_none() {
+            return Err(format!("the table has no field {name}"));
+        }
+        if let Some(c) = self.calculated.iter().find(|c| formula_reads(&c.script, name)) {
+            return Err(format!("{}'s formula reads {name}: change it there first", c.name));
+        }
+        for c in &self.charts {
+            if c.when.contains_key(name) || c.fields.iter().chain(c.along.iter()).chain(c.by.iter()).any(|f| f == name) {
+                return Err(format!("the chart {} draws {name}: change or take out the chart first", c.name));
+            }
+        }
+        for k in &self.checks {
+            if k.when.contains_key(name) || k.field.as_deref() == Some(name) {
+                return Err(format!("the check {} reads {name}: change or take out the check first", k.name));
+            }
+        }
+        for r in &self.ranges {
+            if r.words.contains_key(name) {
+                return Err(format!("the range {} is by {name}: change or take out the range first", r.name));
+            }
+        }
+        let mut next = self.clone();
+        next.columns.retain(|c| c.name != name);
+        next.check_rules().map_err(|e| format!("{name} can't go: {e}"))?;
+        let mut said = Vec::new();
+        for v in &mut next.views {
+            let before = (v.when.len(), v.group.len(), v.columns.len(), v.sort.is_some());
+            v.when.remove(name);
+            v.group.retain(|g| g != name);
+            v.columns.retain(|g| g != name);
+            if v.sort.as_ref().is_some_and(|s| s.column == name) {
+                v.sort = None;
+            }
+            if before != (v.when.len(), v.group.len(), v.columns.len(), v.sort.is_some()) {
+                said.push(format!("the view {} no longer shows it", v.name));
+            }
+        }
+        for input in &mut next.inputs {
+            if let Some(picks) = input.level_picks_mut() {
+                picks.retain(|_, c| c != name);
+            }
+        }
+        *self = next;
+        Ok(said)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table_model::WeightBy;
+    use crate::{TableColumn, TableLevel};
+
+    /// Two blocks of coal: in situ tonnes, ash weighted by them beside it, a ratio of waste to coal, a strip level.
+    fn table() -> Table {
+        let mut t = Table {
+            columns: vec![
+                TableColumn::text("strip", vec![Some("3".into()), Some("4".into())]),
+                TableColumn::adding("Insitu\\Coal\\tonnes", "t", FieldRule::AddsUp, vec![Some(100.0), Some(300.0)]),
+                TableColumn::number("Insitu\\Coal\\ash", "%", vec![Some(10.0), Some(14.0)]),
+                TableColumn::adding("Insitu\\Waste\\volume", "m3", FieldRule::AddsUp, vec![Some(800.0), Some(1200.0)]),
+                TableColumn::number("ratio", "", vec![None, None]),
+                TableColumn::text("note", vec![Some("12".into()), Some("1,500.5".into())]),
+            ],
+            ..Table::default()
+        };
+        t.columns[2].rule = Some(FieldRule::WeightedBy(WeightBy::field("tonnes")));
+        t.columns[4].rule = Some(FieldRule::Ratio { of: "Insitu\\Waste\\volume".into(), per: "Insitu\\Coal\\tonnes".into() });
+        t.set_levels(vec![TableLevel::new("strip")]).unwrap();
+        t
+    }
+
+    #[test]
+    fn a_rename_carries_the_rules_that_find_it() {
+        let mut t = table();
+        // The tonnes ash is weighted by, beside it: renamed in its folder, the ash still finds it by its plain name.
+        t.rename_column("Insitu\\Coal\\tonnes", "Insitu\\Coal\\dry tonnes").unwrap();
+        assert_eq!(t.column("Insitu\\Coal\\ash").unwrap().rule, Some(FieldRule::WeightedBy(WeightBy::field("Insitu\\Coal\\dry tonnes"))));
+        assert_eq!(t.column("ratio").unwrap().rule, Some(FieldRule::Ratio { of: "Insitu\\Waste\\volume".into(), per: "Insitu\\Coal\\dry tonnes".into() }));
+        // Ash moved to another folder keeps its own weight, spelled in full.
+        t.rename_column("Insitu\\Coal\\ash", "ROM\\Coal\\ash").unwrap();
+        let weight = t.column("ROM\\Coal\\ash").unwrap().rule.clone().unwrap();
+        assert_eq!(weight, FieldRule::WeightedBy(WeightBy::field("Insitu\\Coal\\dry tonnes")));
+        let rows = [0, 1];
+        let total = crate::table_model::total(&t, "ROM\\Coal\\ash", &weight, &[Some(10.0), Some(14.0)], &rows).unwrap();
+        assert!((total - 13.0).abs() < 1e-12, "(10 × 100 + 14 × 300) / 400 = 13, got {total}");
+        // The level follows; a level with a folder, a name taken, a blank name are refused, nothing changed.
+        t.rename_column("strip", "Strip").unwrap();
+        assert_eq!(t.level_names(), ["Strip"]);
+        let before = t.clone();
+        assert!(t.rename_column("Strip", "Pit\\Strip").unwrap_err().contains("plain word"));
+        assert!(t.rename_column("ratio", "note").unwrap_err().contains("already"));
+        assert!(t.rename_column("ratio", " ").unwrap_err().contains("needs a name"));
+        assert_eq!(t, before);
+    }
+
+    #[test]
+    fn words_become_numbers_only_where_every_word_is_one() {
+        let mut t = table();
+        t.retype_column("note", false).unwrap();
+        assert_eq!(t.column("note").unwrap().values, ColumnValues::Number(vec![Some(12.0), Some(1500.5)]), "1,500.5 read as 1500.5");
+        let said = t.retype_column("Insitu\\Coal\\ash", true).unwrap();
+        assert!(said.unwrap().contains("no rule or basis"));
+        assert_eq!(t.column("Insitu\\Coal\\ash").unwrap().values, ColumnValues::Text(vec![Some("10".into()), Some("14".into())]));
+        // A weight made words is refused by the rule that needs it; a level stays words.
+        let before = t.clone();
+        assert!(t.retype_column("Insitu\\Coal\\tonnes", true).is_err());
+        assert!(t.retype_column("strip", false).unwrap_err().contains("level"));
+        if let ColumnValues::Text(v) = &mut t.columns[0].values {
+            v[1] = Some("four".into());
+        }
+        t.levels.clear();
+        assert!(t.retype_column("strip", false).unwrap_err().contains("row 2 says four"));
+        t.levels = before.levels.clone();
+        t.columns[0] = before.columns[0].clone();
+        assert_eq!(t, before);
+    }
+
+    #[test]
+    fn a_field_something_reads_is_refused_and_one_nothing_reads_goes() {
+        let mut t = table();
+        assert!(t.take_out_column("Insitu\\Coal\\tonnes").unwrap_err().contains("weighted by"));
+        assert!(t.take_out_column("strip").unwrap_err().contains("level"));
+        t.take_out_column("ratio").unwrap();
+        t.take_out_column("Insitu\\Waste\\volume").unwrap();
+        assert!(t.column("Insitu\\Waste\\volume").is_none());
+        assert!(formula_reads("def formula(row, p):\n    return row.ash * 2", "ash"));
+        assert!(!formula_reads("return row.ashes", "ash"));
+        assert!(formula_reads("return row[\"Insitu\\\\Coal\\\\ash\"]", "Insitu\\\\Coal\\\\ash"));
+    }
+}
