@@ -3,7 +3,7 @@
 //! back, it is one `table.schema` change, checked whole first, one undo; a field left out of it is taken out.
 //!
 //! ```text
-//! levels: Strip › Block › Seam
+//! levels: Strip [1-20] › Block [B01-B12] › Seam
 //! volume: m³, adds, the input
 //! Insitu\Coal\tonnes: t, in situ, adds, a step
 //! Insitu\Coal\ash: %, air dried, weighted by Insitu\Coal\tonnes, a step
@@ -17,8 +17,10 @@ use super::table_schema::{SchemaField, SchemaLevel, SchemaParams};
 /// How the text reads, for a person or an AI writing it.
 pub const SCHEMA_TEXT_RULES: &str = "\
 A table's schema, a line each. The first line is its levels, top down: `levels: Strip › Block › Seam` (`levels: none` \
-for none; `Panel (was Block)` renames a level; a field named there becomes a level, its words its positions). Then a \
-line a field, in order: its name, a colon, then its settings, each set off by a comma:
+for none; `Panel (was Block)` renames a level; a field named there becomes a level, its words its positions). A level \
+with its list in brackets is Fixed, the list the record, rows off it said and never added: `Strip [1-20] › Block \
+[B01-B12] › Seam [U, M, L]`, a range `1-20` or `B01-B12`, words set off by commas; a level without brackets is Open, \
+taking the words its rows bring. Then a line a field, in order: its name, a colon, then its settings, each set off by a comma:
 - `words` where it holds words; numbers otherwise
 - its unit, as written: `t`, `m³`, `%`, `MJ/kg`
 - its basis: `in situ`, `air dried`, `as received` or `dry`
@@ -72,7 +74,7 @@ fn rule_words(r: &FieldRule) -> String {
 /// The table's schema as text: its levels, then each field in order (columns, then calculated fields).
 pub fn schema_text(table: &Table) -> String {
     let mut lines = Vec::new();
-    lines.push(if table.levels.is_empty() { "levels: none".to_string() } else { format!("levels: {}", table.levels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(" › ")) });
+    lines.push(if table.levels.is_empty() { "levels: none".to_string() } else { format!("levels: {}", table.levels.iter().map(level_words).collect::<Vec<_>>().join(" › ")) });
     for c in table.columns.iter().filter(|c| !table.is_level(&c.name)) {
         let mut parts: Vec<String> = Vec::new();
         if matches!(c.values, ColumnValues::Text(_)) {
@@ -208,15 +210,51 @@ fn read_line(name: &str, settings: &str) -> Result<Line, String> {
     Ok(l)
 }
 
-/// A level in the levels line: `Panel` or `Panel (was Block)`.
-fn level_of(part: &str) -> SchemaLevel {
-    let part = part.trim();
+/// A level as the levels line writes it (0119): a Fixed level with its list in brackets, ranges kept short
+/// (`Block [B01-B12]`); an Open level by its name alone, its positions the words its rows bring.
+fn level_words(l: &zd_core::TableLevel) -> String {
+    if l.fixed { format!("{} [{}]", l.name, zd_core::positions_words(&l.positions)) } else { l.name.clone() }
+}
+
+/// A level in the levels line: `Panel`, `Panel (was Block)`, or either with its list, `Panel [B1-B12] (was Block)`.
+/// A list in brackets makes it Fixed with those positions; none makes it Open, its positions kept as they were.
+fn level_of(part: &str) -> Result<SchemaLevel, String> {
+    let mut part = part.trim();
+    let mut was = None;
     if let Some(open) = part.rfind(" (was ")
         && part.ends_with(')')
     {
-        return SchemaLevel { name: part[..open].trim().into(), was: Some(part[open + 6..part.len() - 1].trim().into()), positions: None, fixed: None };
+        was = Some(part[open + 6..part.len() - 1].trim().to_string());
+        part = part[..open].trim();
     }
-    SchemaLevel { name: part.into(), was: None, positions: None, fixed: None }
+    if let Some(open) = part.find('[') {
+        if !part.ends_with(']') {
+            return Err(format!("{part}: a level's list goes in brackets after its name, Block [B1-B12]"));
+        }
+        let name = part[..open].trim();
+        let positions = zd_core::positions_from_text(&part[open + 1..part.len() - 1]).map_err(|e| format!("{name}'s list: {e}"))?;
+        return Ok(SchemaLevel { name: name.into(), was, positions: Some(positions), fixed: Some(true) });
+    }
+    Ok(SchemaLevel { name: part.into(), was, positions: None, fixed: Some(false) })
+}
+
+/// The levels line split into its levels at `›` (or `>`), never inside a level's list.
+fn levels_of(settings: &str) -> Result<Vec<SchemaLevel>, String> {
+    let (mut parts, mut at, mut depth) = (Vec::new(), String::new(), 0usize);
+    for c in settings.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            '›' | '>' if depth == 0 => {
+                parts.push(std::mem::take(&mut at));
+                continue;
+            }
+            _ => {}
+        }
+        at.push(c);
+    }
+    parts.push(at);
+    parts.iter().map(|p| level_of(p)).collect()
 }
 
 /// The text read as one `table.schema` change on `table` (its id `id`), or the first line that can't be read, by number.
@@ -236,7 +274,7 @@ pub fn schema_from_text(table: &Table, id: ObjectId, text: &str) -> Result<Schem
             None => return Err(at(format!("{line} has no colon: a line is a name, a colon, then its settings"))),
         };
         if name.eq_ignore_ascii_case("levels") && levels.is_none() && fields.is_empty() {
-            levels = Some(if settings.eq_ignore_ascii_case("none") || settings.is_empty() { Vec::new() } else { settings.split(['›', '>']).map(level_of).collect() });
+            levels = Some(if settings.eq_ignore_ascii_case("none") || settings.is_empty() { Vec::new() } else { levels_of(settings).map_err(at)? });
             continue;
         }
         let l = read_line(name, settings).map_err(at)?;

@@ -288,6 +288,44 @@ fn range_of(part: &str) -> Option<Result<Vec<String>, String>> {
     Some(Ok(if x <= y { (x..=y).map(word).collect() } else { (y..=x).rev().map(word).collect() }))
 }
 
+/// A level's positions written as [`positions_from_text`] reads them (decision 0119, workstream 3): three or more in a
+/// run, one prefix counting up or down by one, as a range (`B01-B12`, `S5-S3`), the rest as words, set off by `, `. Read
+/// back it gives the same list; where a range wouldn't (a prefix with a hyphen in it), the words are written one by one.
+pub fn positions_words(positions: &[String]) -> String {
+    let plain = positions.join(", ");
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < positions.len() {
+        let run = run_from(positions, i);
+        if run >= 3 {
+            parts.push(format!("{}-{}", positions[i], positions[i + run - 1]));
+            i += run;
+        } else {
+            parts.push(positions[i].clone());
+            i += 1;
+        }
+    }
+    let ranged = parts.join(", ");
+    if positions_from_text(&ranged).ok().as_deref() == Some(positions) { ranged } else { plain }
+}
+
+/// How many positions from `at` run on as one range would write them: one prefix, counting by one, padded as the first.
+fn run_from(positions: &[String], at: usize) -> usize {
+    let Some((prefix, from)) = number_end(&positions[at]) else { return 1 };
+    let Ok(first) = from.parse::<u64>() else { return 1 };
+    if prefix.contains('-') {
+        return 1;
+    }
+    let width = if from.len() > 1 && from.starts_with('0') { from.len() } else { 0 };
+    let next = |k: usize, step: i64| first.checked_add_signed(step * k as i64).map(|n| format!("{prefix}{n:0width$}"));
+    let step = if positions.get(at + 1) == next(1, 1).as_ref() { 1 } else { -1 };
+    let mut k = 1;
+    while at + k < positions.len() && next(k, step).as_ref() == Some(&positions[at + k]) {
+        k += 1;
+    }
+    k
+}
+
 /// A fraction set (decision 6): washability as tonnes and quality mass at each density fraction, on the table's own cut
 /// points, F1.30 then 1.30-1.40 and so on to S2.00. Each fraction's tonnes add up and its qualities are weighted by them,
 /// so two blocks' fractions combine fraction by fraction.

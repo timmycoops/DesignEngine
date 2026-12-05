@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zd_commands::table_ready::{ReadyLine, table_ready};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
-use zd_core::{Attributes, Body, Change, ChangeKind, ObjectId, OffList, Table, TableLevel, positions_from_text};
+use zd_core::{Attributes, Body, Change, ChangeKind, ObjectId, OffList, Table, TableLevel, positions_from_text, positions_words};
 
 const E: f64 = 650_000.0;
 const N: f64 = 7_450_000.0;
@@ -213,3 +213,73 @@ fn a_table_saved_before_0119_opens_with_every_level_open() {
     assert_eq!(serde_json::to_value(&old).unwrap(), json!({ "name": "Strip", "positions": ["1", "2"] }), "an Open level is saved as before");
     assert_eq!(serde_json::to_value(TableLevel::fixed("Seam", &["U"])).unwrap(), json!({ "name": "Seam", "positions": ["U"], "fixed": true }));
 }
+
+#[test]
+fn a_list_is_written_short_and_reads_back_the_same() {
+    let w = |words: &[&str]| positions_words(&words.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    let b: Vec<String> = (1..=12).map(|n| format!("B{n:02}")).collect();
+    assert_eq!(positions_words(&b), "B01-B12");
+    assert_eq!(w(&["1", "2", "3", "4", "5"]), "1-5");
+    // Three or more in a run make a range, two stay words; a run down is a range down.
+    assert_eq!(w(&["3", "4"]), "3, 4");
+    assert_eq!(w(&["S5", "S4", "S3", "X", "B9", "B10", "B11"]), "S5-S3, X, B9-B11");
+    assert_eq!(w(&["U", "M", "L"]), "U, M, L");
+    // Never a range that would read back otherwise: a prefix with a hyphen, a parting, padding that changes in the run.
+    assert_eq!(w(&["RL-10", "RL-11", "RL-12"]), "RL-10, RL-11, RL-12");
+    assert_eq!(w(&["U", "U-L", "L"]), "U, U-L, L");
+    for words in [&b[..], &["8", "9", "10", "11"].map(String::from)[..], &["B08", "B09", "B10"].map(String::from)[..], &["09", "10", "11"].map(String::from)[..]] {
+        assert_eq!(positions_from_text(&positions_words(words)).unwrap(), words, "{words:?}");
+    }
+    assert_eq!(w(&[]), "");
+}
+
+#[test]
+fn a_fixed_list_travels_with_the_schema_as_text() {
+    let mut s = session();
+    let id = created(&s.run("table.new", json!({})).unwrap())[0];
+    s.run("table.levels", json!({ "table": id, "levels": [
+        { "name": "Strip", "positions": positions_from_text("1-20").unwrap(), "fixed": true },
+        { "name": "Block", "positions": positions_from_text("B01-B12").unwrap(), "fixed": true },
+        { "name": "Seam", "positions": ["U", "L"] },
+    ] }))
+    .unwrap();
+    let t = table(&s, id);
+    let text = zd_commands::builtin::schema_text(&t);
+    assert_eq!(text.lines().next().unwrap(), "levels: Strip [1-20] › Block [B01-B12] › Seam", "an Open level is its name alone");
+    // Read back as written: no change.
+    let same = zd_commands::builtin::schema_from_text(&t, id, &text).unwrap();
+    let (next, said) = zd_commands::builtin::apply_schema(&t, &same).unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(next, t);
+
+    // Edited: Block renamed Panel with a shorter list, Strip's brackets dropped (Open, its positions kept), Seam given a
+    // list (Fixed). One change, one undo.
+    let params = zd_commands::builtin::schema_from_text(&t, id, &text.replacen(
+        "levels: Strip [1-20] › Block [B01-B12] › Seam",
+        "levels: Strip > Panel [P1 - 3] (was Block) > Seam [U, U-L, L]",
+        1,
+    ))
+    .unwrap();
+    s.run("table.schema", serde_json::to_value(&params).unwrap()).unwrap();
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Strip", "Panel", "Seam"]);
+    let fixed: Vec<bool> = t.levels.iter().map(|l| l.fixed).collect();
+    assert_eq!(fixed, [false, true, true]);
+    assert_eq!(positions(&t, "Strip").len(), 20, "Open again, its 20 positions kept");
+    assert_eq!(positions(&t, "Panel"), ["P1", "P2", "P3"]);
+    assert_eq!(positions(&t, "Seam"), ["U", "U-L", "L"]);
+    assert_eq!(zd_commands::builtin::schema_text(&t).lines().next().unwrap(), "levels: Strip › Panel [P1-P3] › Seam [U, U-L, L]");
+    s.undo().unwrap();
+    assert_eq!(zd_commands::builtin::schema_text(&table(&s, id)), text, "one undo puts the lists back");
+
+    // A list that can't be read is refused by its line, and nothing is sent.
+    for (levels, said) in [
+        ("levels: Strip [1-3", "line 1: Strip [1-3: a level's list goes in brackets after its name, Block [B1-B12]"),
+        ("levels: Strip [1-3, 2]", "line 1: Strip's list: 2 is listed twice"),
+        ("levels: Strip [1-20000]", "line 1: Strip's list: 1-20000 is 20000 positions"),
+    ] {
+        let e = zd_commands::builtin::schema_from_text(&t, id, levels).err().unwrap_or_default();
+        assert!(e.starts_with(said), "{e:?} for {levels:?}");
+    }
+}
+

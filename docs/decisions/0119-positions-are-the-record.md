@@ -80,6 +80,26 @@ with their fixes, empty nodes shown; **ws3** positions in the sheet, the text, C
     again; rows off a list by word, Add what the data brings leaving the blank; rows in words; a pasted column);
     `table_positions.rs` (each position's rows, Strip 4 and B3 none).
 
+- **Workstream 3, positions with the schema** (`tables/positions-schema`).
+  - The schema text writes a Fixed level with its list in brackets, short: `levels: Strip [1-20] › Block [B01-B12] ›
+    Seam`, an Open level by its name alone. `positions_words` (`zd_core::table_model`) writes a run of three or more
+    with one prefix, counting by one up or down, as a range, the rest as words, and falls back to words wherever the
+    range wouldn't read back the same (a prefix with a hyphen, padding that changes in the run). Read back, brackets
+    make a level Fixed with that list; none make it Open, its positions kept; `Panel [P1-P3] (was Block)` renames and
+    sets the list in one go. A list that can't be read is refused by its line: `line 1: Strip's list: 2 is listed
+    twice`, or brackets not closed.
+  - The Edit schema sheet has a Positions column: blank for an Open level, the list for a Fixed one. Typing a list makes
+    the level Fixed, clearing it makes it Open; a field refuses one. Copy to Excel and back, Copy from a table and Apply
+    carry it, one `table.schema`, one undo. The sheet's reading and writing of lists is a port of the engine's
+    (`positionsFromText`, `positionsWords` in `app/src/panels/schemaRows.ts`), tested word for word on the same cases.
+  - Python reads and writes the lists through `schema_text` and `set_schema_text`.
+  - Tests: `table_positions.rs` (lists written short and read back the same; a table with Strip 1-20 and Block
+    B01-B12 Fixed reads back as no change; Block renamed Panel with a new list, Strip's brackets dropped, Seam given
+    one, one change, one undo; three refusals by line); `schemaSheet.test.mjs` (the same cases word for word; a level
+    made Fixed and Open in the sheet, the change sent, a field refused, Excel and Copy from a table carrying the list);
+    `test_session.py` (a CSV table's lists set by text, B9 off its list failing Ready's positions line, brackets
+    dropped).
+
 ## Known limits
 
 - The tree and breakdown show only nodes with rows: a position with no rows shows in Levels… alone, so a strip of 50
@@ -87,3 +107,5 @@ with their fixes, empty nodes shown; **ws3** positions in the sheet, the text, C
 - Not yet tried by hand in the app.
 - A row with no word for a Fixed level is off its list, a level a solid can't fill (Bench on waste) included; Open
   such a level, or fill it.
+- A word that looks like a range, a prefix and a number either side (`3-1`, `B1-B3`), is read as one when typed: such
+  a word can reach a list only from data, never typed onto it.

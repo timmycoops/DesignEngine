@@ -332,7 +332,8 @@ impl PySession {
     }
 
     /// A table's schema as text (decision 0118, workstream 4): `levels: Strip › Block › Seam`, then a line a field,
-    /// `name: unit, basis, rule, what fills it`. Change it and give it back to `set_schema_text`.
+    /// `name: unit, basis, rule, what fills it`. A Fixed level carries its list in brackets, `Block [B01-B12]` (decision
+    /// 0119); an Open level is its name alone. Change it and give it back to `set_schema_text`.
     fn schema_text(&self, table: &str) -> PyResult<String> {
         Ok(zd_commands::builtin::schema_text(&self.table_of(table)?))
     }

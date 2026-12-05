@@ -433,6 +433,24 @@ def a_table_schema_is_text_both_ways():
         assert "line 2" in str(e), e
 
 
+def a_level_list_travels_with_the_schema_text():
+    """Positions plan, workstream 3 (0119): a level's list in brackets makes it Fixed with those positions, written short
+    as a range; a row off the list is said and kept; brackets dropped make it Open again, its positions kept."""
+    s = zd.Session()
+    csv = "strip,block,seam,tonnes (t)\nS3,B1,U,1000\nS3,B2,U,3000\nS3,B9,U,500\n"
+    table = s.run("table.import", name="Blocks", csv=csv)["outputs"][0]["id"]
+    text = s.schema_text(table)
+    assert text.splitlines()[0] == "levels: strip › block › seam", text
+    s.set_schema_text(table, text.replace("levels: strip › block", "levels: strip [S3, S4] › block [B1-B4]", 1))
+    after = s.schema_text(table)
+    assert after.splitlines()[0] == "levels: strip [S3, S4] › block [B1-B4] › seam", after
+    ready = s.table_schedule_ready(table)
+    line = next(l for l in ready["lines"] if l["line"] == "positions")
+    assert not line["ok"] and "B9" in line["said"], line
+    s.set_schema_text(table, after.replace(" [S3, S4]", "", 1))
+    assert s.schema_text(table).splitlines()[0] == "levels: strip › block [B1-B4] › seam"
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -448,6 +466,7 @@ def main():
     a_table_keeps_its_checks()
     a_table_says_whether_a_schedule_can_map_it()
     a_table_schema_is_text_both_ways()
+    a_level_list_travels_with_the_schema_text()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

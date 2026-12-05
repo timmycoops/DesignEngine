@@ -433,6 +433,10 @@ function SheetCell({ row, column, onSet, autoFocus }: { row: SheetRow; column: C
   const text = cellText(row, column);
   const label = `${HEADS[column]} of ${row.name || 'the new row'}`;
   const fixed = (row.level && ['unit', 'basis', 'adds', 'weight', 'filled', 'holds'].includes(column)) || (row.kind === 'calculated' && ['holds', 'basis', 'filled', 'is'].includes(column));
+  if (column === 'positions') {
+    if (!row.level) return <span className="block px-1 text-muted-foreground">–</span>;
+    return <PositionsCell key={text} row={row} text={text} label={label} onSet={onSet} />;
+  }
   const unweighted = column === 'weight' && !(row.rule && (row.rule.by === 'weighted_by' || row.rule.by === 'approximate'));
   if (fixed || unweighted || (column === 'adds' && (row.rule?.by === 'ratio' || row.rule?.by === 'from_inputs'))) {
     return (
@@ -455,5 +459,28 @@ function SheetCell({ row, column, onSet, autoFocus }: { row: SheetRow; column: C
         </option>
       ))}
     </Select>
+  );
+}
+
+/**
+ * A level's positions (decision 0119): a Fixed level's list, ranges kept short (`B01-B12`), typed over as a list or a
+ * range and set when Enter is pressed or the cell is left, since a list half typed (`1-3, 1` before `12`) may not read;
+ * blank for an Open level, its rows' words, and blanked to make one Open.
+ */
+function PositionsCell({ row, text, label, onSet }: { row: SheetRow; text: string; label: string; onSet: (text: string) => void }) {
+  const [typed, setTyped] = useState(text);
+  const set = () => typed !== text && onSet(typed);
+  return (
+    <TextInput
+      size="sm"
+      className="w-full min-w-24 border-transparent bg-transparent hover:border-input"
+      value={typed}
+      label={`${label}: a list or a range makes it Fixed, blank makes it Open`}
+      placeholder={row.fixed ? 'none yet' : `open, ${row.positions.length} from its rows`}
+      onChange={setTyped}
+      onBlur={set}
+      onKeyDown={(e) => e.key === 'Enter' && set()}
+      data-slot="schema-positions"
+    />
   );
 }
