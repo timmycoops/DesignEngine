@@ -909,7 +909,7 @@ export const tableChecks = (table: string) => invoke<CheckResult[]>('table_check
 
 /** One of the four lines a schedule asks of a table (0117, workstream 5). */
 export interface ReadyCheck {
-  line: 'levels' | 'nodes' | 'coal_and_waste' | 'qualities';
+  line: 'levels' | 'nodes' | 'positions' | 'coal_and_waste' | 'qualities';
   title: string;
   ok: boolean;
   said: string;
@@ -1507,6 +1507,15 @@ export const checkLinks = () => invoke<LinksReply>('check_links');
 export interface TableLevel {
   name: string;
   positions?: string[];
+  /** Its positions are the record (decision 0119): a word a row brings off the list is said, never added. */
+  fixed?: boolean;
+}
+
+/** A word rows hold for a Fixed level that isn't on its list ("" for none), and the rows, counted from 0 (0119). */
+export interface OffList {
+  level: string;
+  word: string;
+  rows: number[];
 }
 
 /** A table's fraction set: washability by density fraction (decision 6). */
@@ -1535,6 +1544,8 @@ export interface TableModelView {
   levels: TableLevel[];
   /** Positions a run added since the levels were set: [level, word]. */
   new_positions: [string, string][];
+  /** Rows off a Fixed level's list (0119). */
+  off_lists: OffList[];
   /** Words columns that could be a level. */
   words: string[];
   fields: FieldView[];

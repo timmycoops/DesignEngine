@@ -214,9 +214,9 @@ fn level_of(part: &str) -> SchemaLevel {
     if let Some(open) = part.rfind(" (was ")
         && part.ends_with(')')
     {
-        return SchemaLevel { name: part[..open].trim().into(), was: Some(part[open + 6..part.len() - 1].trim().into()), positions: None };
+        return SchemaLevel { name: part[..open].trim().into(), was: Some(part[open + 6..part.len() - 1].trim().into()), positions: None, fixed: None };
     }
-    SchemaLevel { name: part.into(), was: None, positions: None }
+    SchemaLevel { name: part.into(), was: None, positions: None, fixed: None }
 }
 
 /// The text read as one `table.schema` change on `table` (its id `id`), or the first line that can't be read, by number.

@@ -39,3 +39,12 @@ test('each line not met has the button that fixes it; a line met has none', () =
   const q = readyFix(line('qualities', { fields: ['Coal\\ash'] }));
   assert.deepEqual([q.kind, q.words, q.focus, q.needsOnly], ['fields', 'Fields…', 'Coal\\ash', false]);
 });
+
+test('rows off a fixed list open the Grid on the first word off it, or Levels… where the rows have none (0119)', () => {
+  const off = { line: 'positions', title: "Every row on its levels' lists", ok: false, said: 'Block: B1O isn’t on its list, 1 row', when: { Block: 'B1O' } };
+  const fix = readyFix(off);
+  assert.equal(fix.kind, 'grid');
+  assert.deepEqual(fix.when, { Block: 'B1O' });
+  assert.equal(readyFix({ ...off, said: 'Block: 1 row has none', when: undefined }).kind, 'levels');
+  assert.equal(readyFix({ ...off, ok: true }), null);
+});

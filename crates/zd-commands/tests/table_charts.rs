@@ -71,7 +71,7 @@ fn strips() -> Table {
             TableColumn::adding("tonnes", "t", FieldRule::AddsUp, numbers(&[100.0, 120.0, 80.0, 300.0])),
             TableColumn::adding("ash", "%", FieldRule::WeightedBy(WeightBy { field: "tonnes".into(), times: None }), numbers(&[10.0, 12.0, 16.0, 20.0])),
         ],
-        levels: vec![TableLevel::new("strip"), TableLevel { name: "seam".into(), positions: vec!["U".into(), "L".into()] }],
+        levels: vec![TableLevel::new("strip"), TableLevel { name: "seam".into(), positions: vec!["U".into(), "L".into()], fixed: false }],
         ..Default::default()
     }
 }

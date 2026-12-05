@@ -46,7 +46,7 @@ pub use ranges::{Range, Ranges};
 pub use parameters::{Found, Given, Graded, GradedKey, OnGrid, ParamValue, Picked, ParameterRow, ParameterTable, ValueColumn, csv_cells, CurveEnds, OnCurve};
 pub use project::{Applied, AppliedChange, Change, ChangeKind, Project, ProjectError};
 pub use seam::{Fingerprint, GridLink, Horizon, IssueKind, Lattice, SeamModel, StackIssue, blank_no_seam, blank_no_thickness, grid_holes, moved_path, relative_path, same_path};
-pub use table_model::{Basis, Converted, FieldRule, FractionSet, LevelsSet, Neighbours, NodeChanges, SameTotal, TableLevel, WeightBy, convert_table};
+pub use table_model::{Basis, Converted, FieldRule, FractionSet, LevelsSet, Neighbours, NodeChanges, OffList, SameTotal, TableLevel, WeightBy, convert_table, positions_from_text};
 pub use table_lists::{CsvIn, INPUT_COLUMN, InterrogateStep, ReservesStep, RunStep, ScriptStep, SolidsIn, TableIn, lists_of};
 pub use table::{BlockPick, CalculatedColumn, ColumnHeader, ColumnKind, ColumnValues, InputMap, MOVE_COLUMNS, RowDataflow, Table, TableColumn, TableInput, TableMove, TableSetup, TakenFrom, moves_of, moves_table};
 pub use validity::{CrossingCheck, Crossings, MeshValidity, is_zero_area};

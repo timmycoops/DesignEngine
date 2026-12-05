@@ -156,7 +156,7 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
 
     let mut t = blocks();
     t.columns.retain(|c| c.name != "Insitu\\Waste\\volume");
-    let l = table_ready(&t, 0).lines[2].clone();
+    let l = table_ready(&t, 0).lines[3].clone();
     assert_eq!(l.said, "no waste BCM: a field in m³ that adds up, waste in its name (Insitu\\Waste\\volume)");
 
     // A CSV's own names: coal_t and waste_bcm, by unit, basis and the word.
@@ -175,10 +175,10 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
     let mut rom = TableColumn::adding("ROM\\Coal\\tonnes", "t", FieldRule::AddsUp, numbers(&[90.0, 110.0, 280.0]));
     rom.basis = Some(Basis::AsReceived);
     t.columns.insert(0, rom);
-    assert_eq!(table_ready(&t, 0).lines[2].fields[0], "Insitu\\Coal\\tonnes");
+    assert_eq!(table_ready(&t, 0).lines[3].fields[0], "Insitu\\Coal\\tonnes");
     // Its in situ tonnes with no basis are said, never stood in for by ROM's that have one (found on the demo, 5b).
     column_mut(&mut t, "Insitu\\Coal\\tonnes").basis = None;
-    let l = table_ready(&t, 0).lines[2].clone();
+    let l = table_ready(&t, 0).lines[3].clone();
     assert!(!l.ok);
     assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Build's Fields… (in situ, air dried or as received)");
     assert_eq!(l.fields, ["Insitu\\Coal\\tonnes", "Insitu\\Waste\\volume"]);
@@ -186,7 +186,7 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
     // Coal tonnes that don't add up aren't coal tonnes.
     let mut t = blocks();
     column_mut(&mut t, "Insitu\\Coal\\tonnes").rule = None;
-    assert!(table_ready(&t, 0).lines[2].said.starts_with("no coal tonnes"));
+    assert!(table_ready(&t, 0).lines[3].said.starts_with("no coal tonnes"));
 }
 
 #[test]
@@ -205,16 +205,16 @@ fn qualities_are_carried_by_tonnes() {
     // Ash by volume alone isn't by tonnes; by volume × RD it is.
     let mut t = blocks();
     column_mut(&mut t, "Insitu\\Coal\\ash").rule = Some(weighted("volume", None));
-    assert_eq!(table_ready(&t, 0).lines[3].said, "Insitu\\Coal\\ash weighted by Insitu\\Coal\\volume, a volume with no density, not tonnes");
+    assert_eq!(table_ready(&t, 0).lines[4].said, "Insitu\\Coal\\ash weighted by Insitu\\Coal\\volume, a volume with no density, not tonnes");
     column_mut(&mut t, "Insitu\\Coal\\ash").rule = Some(weighted("volume", Some("rd")));
     assert!(table_ready(&t, 0).ready);
 
     // A field in % with no rule, or one that adds up.
     let mut t = blocks();
     column_mut(&mut t, "Insitu\\Coal\\ash").rule = None;
-    assert_eq!(table_ready(&t, 0).lines[3].said, "Insitu\\Coal\\ash no rule to carry it: weight it by tonnes on Build's Fields…");
+    assert_eq!(table_ready(&t, 0).lines[4].said, "Insitu\\Coal\\ash no rule to carry it: weight it by tonnes on Build's Fields…");
     column_mut(&mut t, "Insitu\\Coal\\ash").rule = Some(FieldRule::AddsUp);
-    assert_eq!(table_ready(&t, 0).lines[3].said, "Insitu\\Coal\\ash adds up: a quality is weighted by tonnes");
+    assert_eq!(table_ready(&t, 0).lines[4].said, "Insitu\\Coal\\ash adds up: a quality is weighted by tonnes");
 
     // A yield %, worked out again from the totals, is no quality to weigh.
     let mut t = blocks();
@@ -227,7 +227,7 @@ fn qualities_are_carried_by_tonnes() {
     assert!(table_ready(&t, 0).ready);
     t.columns.push(TableColumn::adding("Insitu\\Coal\\area", "m2", FieldRule::AddsUp, numbers(&[50.0, 60.0, 70.0])));
     t.columns.push(TableColumn::adding("Insitu\\Coal\\csn", "", FieldRule::Approximate(WeightBy { field: "area".into(), times: None }), numbers(&[4.0, 5.0, 6.0])));
-    assert_eq!(table_ready(&t, 0).lines[3].fields, ["Insitu\\Coal\\csn"]);
+    assert_eq!(table_ready(&t, 0).lines[4].fields, ["Insitu\\Coal\\csn"]);
 
     // Two lines out: both said, in order.
     let mut t = blocks();

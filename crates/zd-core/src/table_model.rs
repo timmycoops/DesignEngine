@@ -201,18 +201,91 @@ impl Basis {
 }
 
 /// One of a table's levels (decision 1): its name, the column holding each node's word for it, and its positions in
-/// order, edited in one place.
+/// order, edited in one place. A Fixed level's positions are the record (decision 0119): a word a row brings that isn't
+/// on them is never added, only said ([`Table::off_lists`]); an Open one takes it at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableLevel {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fixed: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl TableLevel {
     pub fn new(name: &str) -> Self {
-        TableLevel { name: name.to_string(), positions: Vec::new() }
+        TableLevel { name: name.to_string(), positions: Vec::new(), fixed: false }
     }
+
+    /// A Fixed level with these positions, in order.
+    pub fn fixed(name: &str, positions: &[&str]) -> Self {
+        TableLevel { name: name.to_string(), positions: positions.iter().map(|p| p.to_string()).collect(), fixed: true }
+    }
+}
+
+/// Words a row brings for a Fixed level that aren't on its list (decision 0119): the level, the word ("" for none) and
+/// the rows that hold it, counted from 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OffList {
+    pub level: String,
+    pub word: String,
+    pub rows: Vec<usize>,
+}
+
+/// The longest range a typed list expands, so a slip (`1-100000`) is refused, not made.
+const RANGE_MOST: u64 = 10_000;
+
+/// A level's positions as typed (decision 0119): words set off by commas, semicolons, tabs or lines (a column pasted
+/// from Excel), each trimmed, blanks skipped; `1-20` or `B01-B12` (or `B01-12`) a range, up or down, keeping the first's
+/// zero padding. A hyphen between words that aren't a prefix and a number (`U-L`) is part of the word. Refused where a
+/// word comes twice, naming it, or a range is longer than 10,000.
+pub fn positions_from_text(text: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in text.split([',', ';', '\t', '\n', '\r']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let words = match range_of(part) {
+            Some(r) => r?,
+            None => vec![part.to_string()],
+        };
+        for w in words {
+            if out.contains(&w) {
+                return Err(format!("{w} is listed twice"));
+            }
+            out.push(w);
+        }
+    }
+    Ok(out)
+}
+
+/// A word split into its prefix and the number at its end: `B01` is `("B", "01")`.
+fn number_end(w: &str) -> Option<(&str, &str)> {
+    let digits = w.len() - w.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    (digits > 0).then(|| w.split_at(w.len() - digits))
+}
+
+/// `B01-B12` as its words, where the part is a range; `None` where it's a word with a hyphen in it.
+fn range_of(part: &str) -> Option<Result<Vec<String>, String>> {
+    let (a, b) = part.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    let (prefix, from) = number_end(a)?;
+    let (other, to) = number_end(b)?;
+    if !(other.is_empty() || other == prefix) {
+        return None;
+    }
+    let (Ok(x), Ok(y)) = (from.parse::<u64>(), to.parse::<u64>()) else { return None };
+    if x.abs_diff(y) >= RANGE_MOST {
+        return Some(Err(format!("{part} is {} positions: a range is at most {RANGE_MOST}", x.abs_diff(y) + 1)));
+    }
+    let width = if from.len() > 1 && from.starts_with('0') { from.len() } else { 0 };
+    let word = |n: u64| format!("{prefix}{n:0width$}");
+    Some(Ok(if x <= y { (x..=y).map(word).collect() } else { (y..=x).rev().map(word).collect() }))
 }
 
 /// A fraction set (decision 6): washability as tonnes and quality mass at each density fraction, on the table's own cut
@@ -427,9 +500,9 @@ impl Table {
     }
 
     /// Keeps the table's levels and positions up to date with its rows (decision 1). A table with none takes them as the
-    /// guess makes them, each level's positions in its order. A word a row holds that a level's positions haven't is
-    /// added at the end, in that level's order, and returned (level, word), so a run or an import can say so; none is
-    /// dropped.
+    /// guess makes them, each level's positions in its order. A word a row holds that an Open level's positions haven't
+    /// is added at the end, in that level's order, and returned (level, word), so a run or an import can say so; none is
+    /// dropped. A Fixed level's list is never added to (decision 0119): its words off the list are [`Table::off_lists`].
     pub fn sync_levels(&mut self) -> Vec<(String, String)> {
         let first = self.levels.is_empty();
         if first {
@@ -438,6 +511,9 @@ impl Table {
         let mut added = Vec::new();
         let words = self.level_words();
         for (level, words) in self.levels.iter_mut().zip(words) {
+            if level.fixed {
+                continue;
+            }
             let mut seen: Vec<String> = Vec::new();
             for w in words {
                 if !w.is_empty() && !level.positions.contains(&w) && !seen.contains(&w) {
@@ -451,6 +527,54 @@ impl Table {
             level.positions.extend(new);
         }
         added
+    }
+
+    /// The words rows hold for each Fixed level that aren't on its list (decision 0119), a row with none for it among
+    /// them: by level top down, then by the first row that holds the word. Worked out whenever asked, never stored.
+    pub fn off_lists(&self) -> Vec<OffList> {
+        if !self.levels.iter().any(|l| l.fixed) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (level, words) in self.levels.iter().zip(self.level_words()) {
+            if !level.fixed {
+                continue;
+            }
+            let mut found: Vec<OffList> = Vec::new();
+            for (row, w) in words.into_iter().enumerate() {
+                if level.positions.contains(&w) {
+                    continue;
+                }
+                match found.iter_mut().find(|o| o.word == w) {
+                    Some(o) => o.rows.push(row),
+                    None => found.push(OffList { level: level.name.clone(), word: w, rows: vec![row] }),
+                }
+            }
+            out.extend(found);
+        }
+        out
+    }
+
+    /// The rows off a Fixed level's list in a planner's words, `Block: B13 isn't on its list, 4 rows; Seam: 2 rows have
+    /// none`, the first ten words named; `None` where every row is on its lists.
+    pub fn off_lists_said(&self) -> Option<String> {
+        let off = self.off_lists();
+        if off.is_empty() {
+            return None;
+        }
+        let rows = |n: usize| if n == 1 { "1 row".to_string() } else { format!("{n} rows") };
+        let mut parts: Vec<String> = off
+            .iter()
+            .take(10)
+            .map(|o| match o.word.as_str() {
+                "" => format!("{}: {} {} none", o.level, rows(o.rows.len()), if o.rows.len() == 1 { "has" } else { "have" }),
+                w => format!("{}: {w} isn't on its list, {}", o.level, rows(o.rows.len())),
+            })
+            .collect();
+        if off.len() > 10 {
+            parts.push(format!("and {} more", off.len() - 10));
+        }
+        Some(parts.join("; "))
     }
 
     /// Sets the levels, top down: the table's structure (decision 0118). A level owns its words column: one the table
@@ -1042,7 +1166,7 @@ mod tests {
         assert_eq!(made.level_names(), ["pit", "strip", "block", "seam", "Bench"], "Strip takes the column strip, keeping its name");
         assert!(matches!(&made.column("Bench").unwrap().values, ColumnValues::Text(v) if v.len() == t.rows() && v.iter().all(Option::is_none)));
         assert!(t.set_levels(vec![TableLevel::new("strip"), TableLevel::new("strip")]).unwrap_err().contains("twice"));
-        let twice = TableLevel { name: "strip".into(), positions: vec!["3".into(), "3".into()] };
+        let twice = TableLevel { name: "strip".into(), positions: vec!["3".into(), "3".into()], fixed: false };
         assert!(t.set_levels(vec![twice]).unwrap_err().contains("listed twice"));
     }
 

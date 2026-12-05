@@ -68,6 +68,13 @@ impl Command for SetTableLevels {
         if !added.is_empty() {
             said.push_str(&format!("; {} position{} not listed added at the end in order", added.len(), if added.len() == 1 { "" } else { "s" }));
         }
+        let fixed: Vec<String> = next.levels.iter().filter(|l| l.fixed).map(|l| format!("{} ({})", l.name, l.positions.len())).collect();
+        if !fixed.is_empty() {
+            said.push_str(&format!("; fixed: {}", fixed.join(", ")));
+        }
+        if let Some(off) = next.off_lists_said() {
+            said.push_str(&format!("; rows off a fixed list, kept as they are: {off}"));
+        }
         Ok(Outcome::new(vec![revised(object, next)]).message(said))
     }
 }

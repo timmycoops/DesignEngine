@@ -3352,6 +3352,10 @@ fn into_table(out: &mut Outcome, project: &zd_core::Project, object: &Arc<Object
         merged.set_setup(setup);
     }
     let added = zd_core::table_model::settle_written(&mut merged);
+    // The reserves checked against the table's own lists (0119): rows off a Fixed level's list said, kept as they are.
+    if let Some(off) = merged.off_lists_said() {
+        out.notes.push(Note::warning(Code::PositionsOffList, format!("{}: rows off a fixed level's list, kept as they are; a schedule can't map it until they're on it: {off}", object.name)));
+    }
     let kept = merged.rows() - new.rows();
     if gave_way > 0 {
         out.notes.push(Note::info(format!("{}: the {gave_way} rows read from its solids, a row a solid, are now its reserves dataflow's rows", object.name)));

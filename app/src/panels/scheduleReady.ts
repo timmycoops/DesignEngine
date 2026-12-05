@@ -37,6 +37,10 @@ export function readyFix(l: ReadyCheck): ReadyFix | null {
       return { kind: 'levels', words: 'Levels…', tip: 'Set its levels top down: a strip level, then a block level, above the seam' };
     case 'nodes':
       return l.when && Object.keys(l.when).length > 0 ? { kind: 'grid', words: 'Show them', tip: 'Opens the Grid on the first node named twice', when: l.when } : null;
+    case 'positions':
+      return l.when && Object.keys(l.when).length > 0
+        ? { kind: 'grid', words: 'Show them', tip: 'Opens the Grid on the rows of the first word off its level’s list: add it on Levels…, or fix the source', when: l.when }
+        : { kind: 'levels', words: 'Levels…', tip: 'Rows with no word for a fixed level: fix the source, or open the level’s list' };
     case 'coal_and_waste':
       return { kind: 'fields', words: 'Fields…', tip: 'Coal tonnes need a basis, and coal and waste each a field that adds up', focus: l.fields?.[0], needsOnly: l.said.includes('has no basis') };
     case 'qualities':
