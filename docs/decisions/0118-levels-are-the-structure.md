@@ -78,10 +78,39 @@ the Text view, Copy for AI and Python.
   block, its numbers `strip` refused as a level. Rows typed in with `STRIP` fill Strip; levels taken out are fields
   again. A table whose levels aren't set (every table made before) is unchanged: the workspace's tests pass as they did.
 
+- **Workstream 1b, the whole schema in one go** (`tables/table-schema`).
+  - `table.schema` (`builtin/table_schema.rs`, `apply_schema`) takes the levels top down, the fields in order (each
+    naming what it `was` where renamed) and the fields to take out, on a copy of the table, checked whole before
+    anything is written: one refusal, naming the row, writes nothing; one run, one undo. In order: renames, the levels
+    (a numbers field moved up to be a level made words first, said; a level left out made a field again, said), fields
+    taken out (the values lost counted), new fields, each field's settings (numbers or words, unit, what fills it,
+    basis, rule), then the columns ordered: input, the levels, the fields as listed, the rest as they were.
+  - `Table::rename_column` (`zd_core::table_schema`) carries every rule, level, pick, view, chart, check and range
+    that names the field; refused where the name is taken or blank, a level would have a folder, or a calculated
+    field's formula reads the old name. `retype_column` turns numbers into words (dropping rule and basis, said) and
+    words into numbers only where every word is one (commas dropped), naming the first row that isn't; refused for a
+    level, a calculated field, a field a ratio or formula reads. `take_out_column` refuses `input`, a level, and a
+    field a rule, formula, chart, check or range reads; views drop it, said.
+  - Refused besides: a name twice, two fields swapping names ("rename them in two goes"), `input` renamed, a field row
+    that is a level, a calculated field made by naming its kind, words given a basis or a weight. On a reserves
+    table, what its dataflow writes is renamed, retyped or taken out in the dataflow.
+  - Decision 5: a reserves step added or set matches the table's levels to its dataflow's by name, case ignored,
+    taking the dataflow's spelling, and says which table levels it leaves empty and which levels it writes as words
+    fields (`match_reserves_levels` in `builtin/table_build.rs`); a reserves run keeps the table's levels.
+- Tests: `zd_core::table_schema` (a rename carries ash weighted by tonnes, (10 × 100 + 14 × 300) / 400 = 13 % to
+  1e-12; words become numbers only where every word is one; a field something reads is refused, one nothing reads
+  goes). `table_levels.rs`: one Apply makes strip and block the levels Strip and Block (strip 1, 1, 2 as words),
+  renames coal and ash with the weight following, ash weighted by coal still (10 × 100 + 14 × 300 + 12 × 200) / 600
+  = 12.667 % to 1e-12, adds cv, takes out a note (1 value lost), orders input, levels, listed fields, the rest; one
+  undo puts the table back exactly. Nine refusals each leave the table exactly as it was. `table_build.rs`: a reserves
+  step on a table with Strip › Block › Seam › Zone takes strip, block, seam by its spelling, leaves Zone empty, says
+  pit and bench are written too, and the run keeps the levels and 70,000 m³ of coal.
+
 ## Known limits
 
 - Until workstream 2 the app's Levels… still lists only words fields to make levels from; `table.levels` (Python, the
   command line) takes a new name now.
-- A strip given as numbers can't be a level until it's words; changing what a field holds comes with `table.schema`
-  (workstream 1b).
-- A reserves table's levels are its dataflow's; matching a reserves step to the table's levels (decision 5) is 1b.
+- `table.levels` still refuses a numbers field as a level; `table.schema` makes it words first.
+- Until workstream 3 `table.schema` is reached from Python and the command line only; the sheet sends it.
+- A rename isn't followed into scripts (table and object scripts) or a dataflow's own field names; a formula reading
+  the old name refuses the rename, a script doesn't.

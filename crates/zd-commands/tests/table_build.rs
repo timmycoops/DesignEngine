@@ -515,3 +515,29 @@ fn interrogate_reads_the_table_s_coal_solids_and_leaves_its_waste() {
     let e = s.run_table(waste, &[]).unwrap_err().to_string();
     assert!(e.contains("none of its 1 solids is coal"), "{e}");
 }
+
+#[test]
+fn a_reserves_step_takes_the_table_s_levels_by_name_and_says_what_differs() {
+    // Decision 0118, decision 5: levels named first, then a reserves dataflow whose levels are pit › strip › block ›
+    // seam › bench. Strip, Block and Seam take its spelling; Zone is none of its, said; pit it writes, said.
+    let mut s = session();
+    blocks(&mut s);
+    let flow = dataflow(&mut s);
+    let id = created(&s.run("table.new", json!({ "name": "Base" })).unwrap())[0];
+    s.run("table.levels", json!({ "table": id, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }, { "name": "Zone" }] })).unwrap();
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "solids", "layers": ["blocks"] } })).unwrap();
+    let record = s.run("table.add_step", json!({ "table": id, "step": { "kind": "reserves", "dataflow": flow, "stack": STACK } })).unwrap();
+    let said = &record.messages[0];
+    assert!(said.contains("its dataflow's levels pit › strip › block › seam › bench"), "{said}");
+    assert!(said.contains("the table's Strip as strip, Block as block, Seam as seam by its spelling"), "{said}");
+    assert!(said.contains("Zone is none of its, so a run leaves it empty"), "{said}");
+    assert!(said.contains("it writes pit, bench too"), "{said}");
+    assert_eq!(table(&s, id).level_names(), ["strip", "block", "seam", "Zone"]);
+    s.run_table(id, &[]).unwrap();
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["strip", "block", "seam", "Zone"], "the run keeps the table's levels");
+    let mut nodes = t.node_names();
+    nodes.sort();
+    assert_eq!(nodes, ["B1_L", "B1_U", "B2_L", "B2_U"], "strip 3's two blocks, coal and waste on each seam's leaf, strip 3 shared");
+    near(total(&t, "Insitu\\Coal\\volume"), 70_000.0, "the coal");
+}

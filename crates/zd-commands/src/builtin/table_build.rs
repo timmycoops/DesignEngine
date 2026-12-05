@@ -237,8 +237,55 @@ impl Command for AddStep {
         next.steps.insert(at, p.step.clone());
         check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
         read_step(inputs, &p.step)?;
-        Ok(Outcome::new(vec![revised(object, next.clone())]).message(format!("{}: {} added as step {}; its steps: {}", object.name, p.step.kind_words(), at + 1, steps_words(&next.steps))))
+        let matched = match_reserves_levels(inputs, &mut next, &p.step)?;
+        let mut said = format!("{}: {} added as step {}; its steps: {}", object.name, p.step.kind_words(), at + 1, steps_words(&next.steps));
+        if let Some(m) = matched {
+            said.push_str(&format!("; {m}"));
+        }
+        Ok(Outcome::new(vec![revised(object, next.clone())]).message(said))
     }
+}
+
+/// A reserves step matched to the table's levels (decision 0118, decision 5): its dataflow writes a row a leaf of its own
+/// levels, each a column named by the level's attribute, so a table level of the same name with case ignored takes the
+/// dataflow's spelling (Strip becomes strip), its words following. What doesn't match is said now, not found at Run: a
+/// table level the dataflow hasn't (left empty by a run), a dataflow level the table hasn't (a words field it can make a
+/// level). Nothing for a table with no levels set, or another kind of step.
+fn match_reserves_levels(inputs: &Inputs<'_>, table: &mut zd_core::Table, step: &RunStep) -> Result<Option<String>, CommandError> {
+    let RunStep::Reserves(r) = step else { return Ok(None) };
+    if table.levels.is_empty() {
+        return Ok(None);
+    }
+    let flow = match &inputs.object(r.dataflow)?.body {
+        Body::Dataflow(d) => d.clone(),
+        _ => return Ok(None),
+    };
+    let theirs: Vec<String> = flow.levels.iter().map(|l| l.attribute.clone()).collect();
+    let mut renamed = Vec::new();
+    let mut lacking = Vec::new();
+    for level in table.levels.clone() {
+        match theirs.iter().find(|a| a.eq_ignore_ascii_case(&level.name)) {
+            Some(a) if *a == level.name => {}
+            Some(a) => {
+                table.rename_column(&level.name, a).map_err(|e| CommandError::Invalid(format!("the table's level {} can't take its dataflow's name {a}: {e}", level.name)))?;
+                renamed.push(format!("{} as {a}", level.name));
+            }
+            None => lacking.push(level.name.clone()),
+        }
+    }
+    let adds: Vec<&String> = theirs.iter().filter(|a| !table.levels.iter().any(|l| l.name.eq_ignore_ascii_case(a))).collect();
+    let mut said = vec![format!("its dataflow's levels {}", theirs.join(" › "))];
+    if !renamed.is_empty() {
+        said.push(format!("the table's {} by its spelling", renamed.join(", ")));
+    }
+    if !lacking.is_empty() {
+        said.push(format!("{} {} none of its, so a run leaves {} empty", lacking.join(", "), if lacking.len() == 1 { "is" } else { "are" }, if lacking.len() == 1 { "it" } else { "them" }));
+    }
+    if !adds.is_empty() {
+        let names: Vec<&str> = adds.iter().map(|a| a.as_str()).collect();
+        said.push(format!("it writes {} too, a words field until made a level", names.join(", ")));
+    }
+    Ok(Some(said.join("; ")))
 }
 
 /// The objects a step names, read as the run's inputs.
@@ -285,7 +332,12 @@ impl Command for SetStep {
         *slot = p.step.clone();
         check_steps(inputs.project(), &next.steps).map_err(CommandError::Invalid)?;
         read_step(inputs, &p.step)?;
-        Ok(Outcome::new(vec![revised(object, next)]).message(format!("{}: step {} changed, {}", object.name, p.at + 1, p.step.kind_words())))
+        let matched = match_reserves_levels(inputs, &mut next, &p.step)?;
+        let mut said = format!("{}: step {} changed, {}", object.name, p.at + 1, p.step.kind_words());
+        if let Some(m) = matched {
+            said.push_str(&format!("; {m}"));
+        }
+        Ok(Outcome::new(vec![revised(object, next)]).message(said))
     }
 }
 
