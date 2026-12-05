@@ -6,6 +6,7 @@ import { cn } from 'cn';
 import { fmt } from './format';
 import { BASIS_TAGS, BASIS_WORDS, cellText, columnTip, heldText, needsBasis, pastedLines, type Sort } from './tableGrid';
 import { unitLabel } from './reservesTable';
+import { levelsFirst } from './levelWords';
 
 /**
  * Any table as a grid (Tables and scripts plan, decision 1): the total, a row a group with its subtotal (each added up
@@ -61,19 +62,38 @@ export function TableGrid({
     onEdit(column, targets.map((row, i) => ({ row, text: lines[i] })));
   };
   const { scroller, first, last, onScroll } = useRowWindow(grid.rows.length, true);
+  // The structure first (decision 0118): the level columns at the left, shaded, under a Levels heading; then the fields.
+  const order = levelsFirst(grid.columns, grid.levels ?? []);
+  const isLevel = (c: GridColumn) => (grid.levels ?? []).includes(c.name);
+  const levelsShown = grid.columns.filter(isLevel).length;
   return (
     <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto" data-slot="table-grid">
       <table className="border-separate border-spacing-0 text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-card">
+          {levelsShown > 0 && (
+            <tr data-slot="grid-parts">
+              <th className="sticky left-0 z-20 bg-card" colSpan={1} />
+              <th />
+              <th colSpan={levelsShown} className="border-b border-border bg-muted/60 px-2 py-0.5 text-left text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-levels-head" title="The table's structure: every row is a node, a position on each level">
+                Levels
+              </th>
+              {grid.columns.length > levelsShown && (
+                <th colSpan={grid.columns.length - levelsShown} className="border-b border-border px-2 py-0.5 text-left text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-fields-head" title="What each node holds">
+                  Fields
+                </th>
+              )}
+            </tr>
+          )}
           <tr>
             <th className="sticky left-0 z-20 min-w-56 border-b border-border bg-card px-2 py-1 text-left font-medium text-muted-foreground">{grid.rows.length > 1 ? '' : empty}</th>
             <th className="min-w-16 border-b border-border px-2 py-1 text-right font-medium text-muted-foreground">{rowWords[1]}</th>
-            {grid.columns.map((c) => (
+            {order.map((k) => grid.columns[k]).map((c) => (
               <th
                 key={c.name}
                 data-col={c.name}
+                data-level={isLevel(c) ? '' : undefined}
                 title={`${columnTip(c)}. Click to sort each group's rows by it`}
-                className={cn('min-w-24 cursor-pointer border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap select-none hover:text-foreground', c.kind === 'entered' && 'text-edited', c.kind === 'calculated' && 'italic')}
+                className={cn('min-w-24 cursor-pointer border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap select-none hover:text-foreground', c.kind === 'entered' && 'text-edited', c.kind === 'calculated' && 'italic', isLevel(c) && 'bg-muted/60 text-left')}
                 data-kind={c.kind}
                 onClick={() => onSort(c.name)}
                 onContextMenu={
@@ -158,13 +178,14 @@ export function TableGrid({
                 <td className={cn('border-b border-border/40 px-2 py-px text-right text-muted-foreground', r.kind === 'total' && 'bg-muted/50')} title={heldText(r, rowWords[0], rowWords[1])}>
                   {r.kind === 'leaf' ? '' : fmt(r.leaves)}
                 </td>
-                {r.cells.map((v, k) => {
+                {order.map((k) => {
+                  const v = r.cells[k];
                   const c = grid.columns[k];
                   const typed = r.kind === 'leaf' && !!onEdit && (editable?.(r, c) ?? false);
                   return (
                     <td
                       key={c.name}
-                      className={cn('border-b border-border/40 px-2 py-px text-right whitespace-nowrap', r.kind === 'total' && 'bg-muted/50', r.kind === 'leaf' && 'text-muted-foreground', c.kind === 'entered' && 'text-edited', picked && 'text-primary')}
+                      className={cn('border-b border-border/40 px-2 py-px text-right whitespace-nowrap', r.kind === 'total' && 'bg-muted/50', isLevel(c) && 'bg-muted/30 text-left', r.kind === 'leaf' && 'text-muted-foreground', c.kind === 'entered' && 'text-edited', picked && 'text-primary')}
                     >
                       {typed ? (
                         <EditableCell
