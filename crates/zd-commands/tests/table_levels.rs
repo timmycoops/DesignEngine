@@ -1,0 +1,195 @@
+//! Levels are the structure, fields sit inside it (decision 0118, the Build Plan's "Levels and fields plan", workstream
+//! 1a): a table's levels named before any data, each owning its words column; inputs filling them by name, case
+//! ignored, or by a column picked; the field lists leaving levels out.
+//!
+//! The solids are strip 3's blocks B1 and B2, 100 m by 50 m, four horizons each (OB, U, U-L, L), as `table_inputs.rs`
+//! has them: eight solids tagged `strip` (the number 3), `block` and `horizon`, so the known answer is eight nodes named
+//! 3_B1_OB to 3_B2_L, each once. Nothing here is a volume: counts and words are exact.
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
+use zd_core::{Attributes, Body, Change, ChangeKind, ColumnValues, ObjectId, Table};
+
+const E: f64 = 650_000.0;
+const N: f64 = 7_450_000.0;
+
+struct Tag;
+
+#[derive(Serialize, Deserialize)]
+struct TagParams {
+    object: ObjectId,
+    attributes: Attributes,
+}
+
+impl Command for Tag {
+    type Params = TagParams;
+    const NAME: &'static str = "test.tag";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec { name: Self::NAME, summary: "tag", inputs: Vec::new(), params: Vec::new(), outputs: Vec::new() }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &TagParams) -> Result<Outcome, CommandError> {
+        let object = inputs.object(p.object)?;
+        let mut attributes = object.attributes.clone();
+        attributes.extend(p.attributes.clone());
+        Ok(Outcome::new(vec![Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: Some(attributes), body: None }]))
+    }
+}
+
+fn session() -> Session {
+    let mut registry = Registry::with_builtins();
+    registry.register(zd_commands::Module::Design, Tag);
+    Session::new(registry)
+}
+
+fn created(record: &RunRecord) -> Vec<ObjectId> {
+    record.outputs.iter().filter(|o| o.change == ChangeKind::Created).map(|o| o.id).collect()
+}
+
+fn table(s: &Session, id: ObjectId) -> Table {
+    match &s.project().object(id).unwrap().body {
+        Body::Table(t) => (**t).clone(),
+        other => panic!("not a table: {other:?}"),
+    }
+}
+
+fn words(t: &Table, name: &str) -> Vec<Option<String>> {
+    match &t.column(name).unwrap_or_else(|| panic!("no column {name}")).values {
+        ColumnValues::Text(v) => v.clone(),
+        ColumnValues::Number(_) => panic!("{name} is numbers"),
+    }
+}
+
+/// The words of a column, empty ones as "".
+fn plain(t: &Table, name: &str) -> Vec<String> {
+    words(t, name).into_iter().map(Option::unwrap_or_default).collect()
+}
+
+fn box_solid(s: &mut Session, name: &str, x: f64, z: (f64, f64), attributes: serde_json::Value) {
+    let (x0, x1, y0, y1) = (x, x + 100.0, 0.0, 50.0);
+    let vertices: Vec<[f64; 3]> = (0..8)
+        .map(|i| [E + if i & 1 == 1 { x1 } else { x0 }, N + if i >> 1 & 1 == 1 { y1 } else { y0 }, if i >> 2 & 1 == 1 { z.1 } else { z.0 }])
+        .collect();
+    let triangles = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+    let id = created(&s.run("solid.from_mesh", json!({ "name": name, "layer": "blocks", "vertices": vertices, "triangles": triangles })).unwrap())[0];
+    s.run("test.tag", json!({ "object": id, "attributes": attributes })).unwrap();
+}
+
+/// Strip 3's eight solids on the design layer `blocks`: `strip` a number, `block` and `horizon` words.
+fn blocks(s: &mut Session) {
+    for (b, x) in [("B1", 0.0), ("B2", 100.0)] {
+        for (h, z) in [("OB", (20.0, 30.0)), ("U", (16.0, 20.0)), ("U-L", (15.0, 16.0)), ("L", (12.0, 15.0))] {
+            box_solid(s, &format!("3_{b}_{h}"), x, z, json!({ "strip": 3.0, "block": b, "horizon": h }));
+        }
+    }
+}
+
+fn levels(names: &[&str]) -> serde_json::Value {
+    json!(names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>())
+}
+
+fn field_names(s: &Session, id: ObjectId) -> Vec<String> {
+    let t = table(s, id);
+    zd_commands::reserves_view::table_model(s.project(), &t).fields.into_iter().map(|f| f.name).collect()
+}
+
+#[test]
+fn levels_are_named_before_any_data_and_an_input_fills_them_by_name() {
+    let mut s = session();
+    blocks(&mut s);
+    let id = created(&s.run("table.new", json!({ "name": "Strip 3" })).unwrap())[0];
+    // A new table takes levels from nothing: each its words column, empty, and none of them a field.
+    let record = s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Block", "Seam"]) })).unwrap();
+    assert!(record.messages[0].contains("Strip › Block › Seam") && record.messages[0].contains("Strip, Block, Seam new, empty in 0 rows"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Strip", "Block", "Seam"]);
+    assert_eq!((t.rows(), t.columns.len()), (0, 3));
+    assert!(field_names(&s, id).is_empty(), "a level is never a field");
+
+    // The solids fill Strip and Block by name, case ignored (the number 3 as the word 3); nothing fills Seam.
+    let record = s.run("table.add_input", json!({ "table": id, "input": { "kind": "solids", "layers": ["blocks"] } })).unwrap();
+    assert!(record.messages[0].contains("levels Strip ← strip, Block ← block, Seam isn't in it (8 rows without one)"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(t.rows(), 8);
+    assert_eq!(plain(&t, "Strip"), vec!["3"; 8]);
+    assert_eq!(plain(&t, "Block"), [vec!["B1"; 4], vec!["B2"; 4]].concat());
+    assert_eq!(plain(&t, "Seam"), vec![""; 8]);
+    assert!(t.column("strip").is_none() && t.column("block").is_none(), "an attribute of a level's name is that level, not a field beside it");
+    let fields = field_names(&s, id);
+    assert!(fields.contains(&"horizon".to_string()) && !fields.iter().any(|f| ["Strip", "Block", "Seam"].contains(&f.as_str())), "{fields:?}");
+    let build = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let fills: Vec<(String, usize, usize)> = build.inputs[0].levels.iter().map(|f| (f.level.clone(), f.filled, f.without)).collect();
+    assert_eq!(fills, [("Strip".into(), 8, 0), ("Block".into(), 8, 0), ("Seam".into(), 0, 8)]);
+    assert!(build.inputs[0].picks);
+
+    // Seam picked from horizon: filled now, and the pick kept, so reading the solids again fills it the same way.
+    let record = s.run("table.input_levels", json!({ "table": id, "at": 0, "levels": { "Seam": "horizon" } })).unwrap();
+    assert!(record.messages[0].contains("Seam ← horizon: 8 of 8 rows filled"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(plain(&t, "Seam"), ["OB", "U", "U-L", "L", "OB", "U", "U-L", "L"]);
+    let mut names = t.node_names();
+    names.sort();
+    assert_eq!(names, ["3_B1_L", "3_B1_OB", "3_B1_U", "3_B1_U-L", "3_B2_L", "3_B2_OB", "3_B2_U", "3_B2_U-L"], "eight nodes, each named once");
+    s.run("table.read_solids", json!({ "table": id })).unwrap();
+    let t = table(&s, id);
+    assert_eq!(plain(&t, "Seam"), ["OB", "U", "U-L", "L", "OB", "U", "U-L", "L"], "the pick fills it on every read");
+    assert_eq!(plain(&t, "horizon"), plain(&t, "Seam"), "the field picked stays filled too");
+    let build = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    assert_eq!(build.inputs[0].levels[2].from.as_deref(), Some("horizon"));
+
+    // Refused: a pick for a level the table hasn't got, from a field it hasn't got, or from another level.
+    let e = s.run("table.input_levels", json!({ "table": id, "at": 0, "levels": { "Bench": "horizon" } })).unwrap_err().to_string();
+    assert!(e.contains("no level Bench"), "{e}");
+    let e = s.run("table.input_levels", json!({ "table": id, "at": 0, "levels": { "Seam": "seam_name" } })).unwrap_err().to_string();
+    assert!(e.contains("no field seam_name"), "{e}");
+    let e = s.run("table.input_levels", json!({ "table": id, "at": 0, "levels": { "Seam": "Block" } })).unwrap_err().to_string();
+    assert!(e.contains("Block is a level too"), "{e}");
+}
+
+#[test]
+fn a_level_takes_a_words_field_of_its_name_and_one_of_numbers_is_refused() {
+    let mut s = session();
+    let id = created(&s.run("table.new", json!({})).unwrap())[0];
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": "strip,block,coal (t)\n1,B1,10\n1,B2,20\n2,B3,30\n", "name": "export" } })).unwrap();
+    // `block` is words: the level Block takes it, keeping its name; `strip` came as numbers, so it can't be a level yet.
+    let e = s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Block"]) })).unwrap_err().to_string();
+    assert!(e.contains("the level Strip is the field strip, which holds numbers"), "{e}");
+    assert!(table(&s, id).levels.is_empty(), "refused whole: nothing set");
+    let record = s.run("table.levels", json!({ "table": id, "levels": levels(&["Block"]) })).unwrap();
+    assert!(!record.messages[0].contains("new"), "no column made: {:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["block"]);
+    assert_eq!(t.columns.len(), 4, "input, strip, block, coal: nothing added");
+    assert_eq!(field_names(&s, id), ["input", "strip", "coal"]);
+    // No levels at all, or one named twice: refused, said.
+    s.run("table.levels", json!({ "table": id, "levels": [] })).unwrap_err();
+    let e = s.run("table.levels", json!({ "table": id, "levels": levels(&["block", "Block"]) })).unwrap_err().to_string();
+    assert!(e.contains("named twice"), "{e}");
+}
+
+#[test]
+fn a_level_taken_out_keeps_its_words_as_a_field_and_rows_typed_in_fill_levels_by_name() {
+    let mut s = session();
+    let id = created(&s.run("table.new", json!({})).unwrap())[0];
+    s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Block", "Seam"]) })).unwrap();
+    let record = s.run("table.add_rows", json!({ "table": id, "rows": [
+        { "STRIP": 4, "block": "B1", "Seam": "U", "coal": 1200.0 },
+        { "STRIP": 4, "block": "B1", "Seam": "L", "coal": 800.0 },
+    ] })).unwrap();
+    assert!(record.messages[0].contains("levels Strip ← STRIP, Block ← block, Seam"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(plain(&t, "Strip"), ["4", "4"]);
+    assert_eq!(plain(&t, "Block"), ["B1", "B1"]);
+    assert_eq!(t.node_names(), ["U", "L"], "the strip and block every node shares are left out of its name");
+    assert!(t.column("STRIP").is_none());
+    // Seam taken out: its words stay, now a words field of the table.
+    s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Block"]) })).unwrap_err();
+    s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Seam"]) })).unwrap();
+    s.run("table.levels", json!({ "table": id, "levels": levels(&["Seam"]) })).unwrap();
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Seam"]);
+    assert_eq!(plain(&t, "Strip"), ["4", "4"], "kept");
+    assert_eq!(field_names(&s, id), ["input", "Strip", "Block", "coal"], "the levels taken out are fields again");
+}

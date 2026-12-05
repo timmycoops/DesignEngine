@@ -21,7 +21,8 @@ fn revised(object: &zd_core::Object, table: Table) -> Change {
     Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(table))) }
 }
 
-/// `table.levels`: the table's levels, top down, each a words column, with its positions in order (decision 1).
+/// `table.levels`: the table's levels, top down, its structure, with each level's positions in order (decision 1); a level
+/// the table has no column for gets one, empty (decision 0118).
 pub struct SetTableLevels;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,9 +52,19 @@ impl Command for SetTableLevels {
             return Err(CommandError::Invalid("a table needs a level at least".into()));
         }
         let mut next = table.clone();
-        let added = next.set_levels(p.levels.clone()).map_err(CommandError::Invalid)?;
+        let set = next.set_levels(p.levels.clone()).map_err(CommandError::Invalid)?;
+        let added = set.added;
         let names: Vec<String> = next.levels.iter().map(|l| l.name.clone()).collect();
         let mut said = format!("{}'s levels: {}", object.name, names.join(" › "));
+        if !set.made.is_empty() {
+            let rows = next.rows();
+            said.push_str(&format!(
+                "; {} new, empty in {rows} row{}, filled by an input that brings {} by name",
+                set.made.join(", "),
+                if rows == 1 { "" } else { "s" },
+                if set.made.len() == 1 { "it" } else { "them" }
+            ));
+        }
         if !added.is_empty() {
             said.push_str(&format!("; {} position{} not listed added at the end in order", added.len(), if added.len() == 1 { "" } else { "s" }));
         }

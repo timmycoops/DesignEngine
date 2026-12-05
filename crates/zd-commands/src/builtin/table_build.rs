@@ -471,6 +471,11 @@ pub struct TableInputView {
     pub rows: usize,
     /// `csv` (read again from its file), `solids` (Take in again), or empty.
     pub refresh: String,
+    /// How it fills each of the table's levels, its rows with a word there and without (decision 0118); empty for a
+    /// reserves table, whose dataflow names the levels.
+    pub levels: Vec<super::LevelFill>,
+    /// Whether a column can be picked to fill a level (solids and a CSV).
+    pub picks: bool,
 }
 
 /// A step as the Build tab shows it: its kind in words, what it names, and the step itself as `table.set_step` takes it.
@@ -489,6 +494,32 @@ pub struct BuildView {
     pub rows: usize,
     pub inputs: Vec<TableInputView>,
     pub steps: Vec<TableStepView>,
+}
+
+/// How an input's rows fill the table's levels (decision 0118): the column picked for a level, else the input's column of
+/// the level's name, case ignored, where it says what columns it gave (a CSV); each level's rows with a word and without.
+fn input_fills(t: &zd_core::Table, input: &TableIn, label: &str, labels: Option<&[Option<String>]>, first: bool) -> Vec<super::LevelFill> {
+    let mine: Vec<usize> = match labels {
+        Some(l) => (0..t.rows()).filter(|&i| l[i].as_deref() == Some(label)).collect(),
+        None if first => (0..t.rows()).collect(),
+        None => Vec::new(),
+    };
+    let given: &[String] = match input {
+        TableIn::Csv(c) => &c.columns,
+        _ => &[],
+    };
+    t.levels
+        .iter()
+        .map(|level| {
+            let words: Vec<String> = t.column(&level.name).map_or_else(Vec::new, |c| match &c.values {
+                zd_core::ColumnValues::Text(v) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
+                zd_core::ColumnValues::Number(v) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
+            });
+            let filled = mine.iter().filter(|&&i| words.get(i).is_some_and(|w| !w.trim().is_empty())).count();
+            let from = input.level_picks().and_then(|p| p.get(&level.name)).cloned().or_else(|| given.iter().find(|c| c.eq_ignore_ascii_case(&level.name)).cloned());
+            super::LevelFill { level: level.name.clone(), from, filled, without: mine.len() - filled }
+        })
+        .collect()
 }
 
 /// A table's Build tab: its inputs with the rows each gave, and its steps, each in words.
@@ -537,7 +568,8 @@ pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<B
                 TableIn::Csv(c) => (c.file.clone(), "csv"),
                 TableIn::ByHand => ("typed in".to_string(), ""),
             };
-            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string() }
+            let levels = if reserves { Vec::new() } else { input_fills(t, input, &label, labels.as_deref(), i == 0) };
+            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string(), levels, picks: input.level_picks().is_some() }
         })
         .collect();
     let steps = t

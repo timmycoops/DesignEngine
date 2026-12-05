@@ -103,10 +103,80 @@ fn empty_like(values: &ColumnValues) -> ColumnValues {
     }
 }
 
+/// How an input fills one of the table's levels (decision 0118): the column of its that does (the level's own name, a
+/// column of that name with case ignored, or the one picked), and its rows with and without a word there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LevelFill {
+    pub level: String,
+    pub from: Option<String>,
+    pub filled: usize,
+    pub without: usize,
+}
+
+/// The column of an input's rows that fills a level: the one picked for it, else the column of the level's name, else one
+/// of that name with case ignored; never the `input` or `name` column.
+fn filling_column<'a>(level: &str, picks: Option<&BTreeMap<String, String>>, new: &'a Table) -> Option<&'a TableColumn> {
+    let usable = |c: &&TableColumn| c.name != INPUT_COLUMN && c.name != NAME_COLUMN;
+    if let Some(pick) = picks.and_then(|p| p.get(level)) {
+        return new.columns.iter().filter(usable).find(|c| c.name == *pick);
+    }
+    new.columns.iter().filter(usable).find(|c| c.name == level).or_else(|| new.columns.iter().filter(usable).find(|c| c.name.eq_ignore_ascii_case(level)))
+}
+
+/// Whether row `i` of a column has a word (or a number) in it.
+fn has_word(values: &ColumnValues, i: usize) -> bool {
+    match values {
+        ColumnValues::Text(v) => v[i].as_deref().is_some_and(|w| !w.trim().is_empty()),
+        ColumnValues::Number(v) => v[i].is_some(),
+    }
+}
+
+/// An input's rows with the columns that fill the table's levels named as the levels (decision 0118): a level is filled
+/// by the column picked for it, copied so that field stays filled too, else its namesake with case ignored, renamed, as
+/// it's the same thing (an attribute `STRIP` fills Strip). Says how each level was filled.
+pub fn fill_levels(levels: &[zd_core::TableLevel], picks: Option<&BTreeMap<String, String>>, new: &Table) -> (Table, Vec<LevelFill>) {
+    let mut out = new.clone();
+    let mut fills = Vec::new();
+    for level in levels {
+        let column = filling_column(&level.name, picks, new);
+        let filled = column.map_or(0, |c| (0..new.rows()).filter(|&i| has_word(&c.values, i)).count());
+        let picked = picks.is_some_and(|p| p.contains_key(&level.name));
+        if let Some(c) = column
+            && c.name != level.name
+            && !out.columns.iter().any(|d| d.name == level.name)
+        {
+            if picked {
+                out.columns.push(TableColumn { kind: ColumnKind::Source, ..TableColumn::text(&level.name, as_words(&c.values)) });
+            } else if let Some(o) = out.columns.iter_mut().find(|d| d.name == c.name) {
+                o.name = level.name.clone();
+            }
+        }
+        fills.push(LevelFill { level: level.name.clone(), from: column.map(|c| c.name.clone()), filled, without: new.rows() - filled });
+    }
+    (out, fills)
+}
+
+/// How an input filled the levels, in words: "Strip ← STRIP, Block; Seam isn't in it (622 rows without one)".
+fn fills_words(fills: &[LevelFill]) -> String {
+    let mut parts = Vec::new();
+    for f in fills {
+        parts.push(match &f.from {
+            Some(from) if *from == f.level && f.without == 0 => f.level.clone(),
+            Some(from) if *from == f.level => format!("{} ({} without one)", f.level, plural(f.without, "row")),
+            Some(from) if f.without == 0 => format!("{} ← {from}", f.level),
+            Some(from) => format!("{} ← {from} ({} without one)", f.level, plural(f.without, "row")),
+            None => format!("{} isn't in it ({} without one)", f.level, plural(f.without, "row")),
+        });
+    }
+    format!("levels {}", parts.join(", "))
+}
+
 /// What reading an input's rows into a table did: the fields it added, in order.
 pub struct Merged {
     pub table: Table,
     pub added: Vec<String>,
+    /// How it filled each of the table's levels (decision 0118).
+    pub levels: Vec<LevelFill>,
     /// The input's rows before, and given now.
     pub before: usize,
     pub given: usize,
@@ -118,6 +188,9 @@ pub struct Merged {
 /// them as words. Where `old`'s rows have no `input` column yet they're `unlabelled`'s. An entered value is kept by the
 /// row's name.
 pub fn merge_input_rows(old: &Table, label: &str, unlabelled: &str, new: &Table, append: bool) -> Result<Merged, String> {
+    let picks = old.inputs.iter().find(|i| i.label() == label).and_then(TableIn::level_picks);
+    let (filled, levels) = fill_levels(&old.levels, picks, new);
+    let new = &filled;
     let rows = old.rows();
     let labels: Vec<Option<String>> = match old.column(INPUT_COLUMN) {
         Some(c) => as_words(&c.values),
@@ -200,7 +273,7 @@ pub fn merge_input_rows(old: &Table, label: &str, unlabelled: &str, new: &Table,
     }
     let table = Table { columns, ..old.clone() };
     table.check()?;
-    Ok(Merged { table, added, before, given: new.rows() })
+    Ok(Merged { table, added, levels, before, given: new.rows() })
 }
 
 /// What a table's rows were labelled before any said their input: its first input's.
@@ -216,6 +289,9 @@ fn merged_words(name: &str, label: &str, m: &Merged) -> String {
     }
     if !m.added.is_empty() {
         said.push_str(&format!("; {} it brought added at the end: {}", if m.added.len() == 1 { "a field" } else { "fields" }, m.added.join(", ")));
+    }
+    if !m.levels.is_empty() {
+        said.push_str(&format!("; {}", fills_words(&m.levels)));
     }
     said
 }
@@ -327,7 +403,7 @@ impl Command for AddInput {
                 let mut next = table.clone();
                 let merged = merge_input_rows(&next, &label, &first_label(table), &rows, false).map_err(CommandError::Invalid)?;
                 next = merged.table.clone();
-                next.inputs.push(TableIn::Csv(CsvIn { file, name: label.clone(), read_unix_ms: now_ms(), columns: rows.columns.iter().map(|c| c.name.clone()).collect() }));
+                next.inputs.push(TableIn::Csv(CsvIn { file, name: label.clone(), read_unix_ms: now_ms(), columns: rows.columns.iter().map(|c| c.name.clone()).collect(), levels: Default::default() }));
                 Ok(Outcome::new(vec![revised(object, next, None)]).message(merged_words(&object.name, &label, &merged)))
             }
         }
@@ -428,6 +504,9 @@ impl Command for AddRows {
         let mut said = format!("{}: {} typed in, {} in all", object.name, plural(p.rows.len(), "row"), plural(merged.table.rows(), "row"));
         if !merged.added.is_empty() {
             said.push_str(&format!("; added at the end: {}", merged.added.join(", ")));
+        }
+        if !merged.levels.is_empty() {
+            said.push_str(&format!("; {}", fills_words(&merged.levels)));
         }
         Ok(Outcome::new(vec![revised(object, merged.table, None)]).message(said))
     }
@@ -545,6 +624,93 @@ impl Command for RemoveInput {
             said.push_str(&format!("; its solids stay on {}", layer.name));
         }
         Ok(Outcome::new(vec![revised(object, next, None)]).message(said))
+    }
+}
+
+/// `table.input_levels`: which of an input's columns fills each level whose name it doesn't share (decision 0118): the
+/// pick kept with the input, so a Refresh or Take in again fills it the same way, and the level's words on the input's
+/// rows copied from that column now. A pick taken off (an empty column) leaves the words as they are.
+pub struct InputLevels;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputLevelsParams {
+    pub table: ObjectId,
+    /// Which input, counting from 0.
+    pub at: usize,
+    /// Level, the input's column that fills it; an empty column takes the pick off.
+    pub levels: BTreeMap<String, String>,
+}
+
+impl Command for InputLevels {
+    type Params = InputLevelsParams;
+    const NAME: &'static str = "table.input_levels";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Pick which of an input's columns fills each level whose name it doesn't share; the level's words on its rows copied from it now and on every Refresh",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "Which input, from 0"), Field::new("levels", FieldType::Text, "{level: column}; an empty column takes the pick off")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, its levels filled")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        if table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
+            return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow, which names its own levels", object.name)));
+        }
+        let input = table.inputs.get(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no input {}", object.name, p.at + 1)))?;
+        if input.level_picks().is_none() {
+            return Err(CommandError::Invalid(format!("{} fills levels by the names typed: there's no column to pick", input.kind_words())));
+        }
+        if p.levels.is_empty() {
+            return Err(CommandError::Invalid("pick a column for a level at least".into()));
+        }
+        let label = input.label();
+        let labels: Vec<Option<String>> = match table.column(INPUT_COLUMN) {
+            Some(c) => as_words(&c.values),
+            None => vec![Some(first_label(table)); table.rows()],
+        };
+        let mine: Vec<usize> = (0..table.rows()).filter(|&i| labels[i].as_deref() == Some(label.as_str())).collect();
+        let mut next = table.clone();
+        let mut said = Vec::new();
+        for (level, column) in &p.levels {
+            if !table.is_level(level) {
+                return Err(CommandError::Invalid(format!("{} has no level {level}: set it in Levels first", object.name)));
+            }
+            let column = column.trim();
+            let picks = next.inputs[p.at].level_picks_mut().expect("checked above");
+            if column.is_empty() {
+                picks.remove(level);
+                said.push(format!("{level} filled by its own name again"));
+                continue;
+            }
+            if column == level {
+                return Err(CommandError::Invalid(format!("{level} is the level itself: pick the column that fills it")));
+            }
+            if table.is_level(column) {
+                return Err(CommandError::Invalid(format!("{column} is a level too: a level is filled from a field")));
+            }
+            let from = table.column(column).ok_or_else(|| CommandError::Invalid(format!("{} has no field {column}", object.name)))?;
+            picks.insert(level.clone(), column.to_string());
+            let words = as_words(&from.values);
+            let filled = mine.iter().filter(|&&i| words[i].as_deref().is_some_and(|w| !w.trim().is_empty())).count();
+            if let Some(ColumnValues::Text(v)) = next.columns.iter_mut().find(|c| c.name == *level).map(|c| &mut c.values) {
+                for &i in &mine {
+                    v[i] = words[i].clone();
+                }
+            }
+            let mut words = format!("{level} ← {column}: {} of {} filled", filled, plural(mine.len(), "row"));
+            if filled < mine.len() {
+                words.push_str(&format!(", {} without one", plural(mine.len() - filled, "row")));
+            }
+            said.push(words);
+        }
+        next.check().map_err(CommandError::Invalid)?;
+        next.check_nodes().map_err(CommandError::Invalid)?;
+        Ok(Outcome::new(vec![revised(object, next, None)]).message(format!("{}, {}: {}", object.name, input.kind_words(), said.join("; "))))
     }
 }
 

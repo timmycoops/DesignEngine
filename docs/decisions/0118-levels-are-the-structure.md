@@ -1,0 +1,87 @@
+# 0118 — Levels are the structure, fields sit inside it: a table's levels named before any data, each owning its words; inputs fill them by name; the whole schema edited as one sheet, applied in one go
+
+Date: 2026-12-05 · Status: accepted (Tim, 2026-12-05: "Yes, go ahead" on the plan and its sketch,
+`docs/briefs/2026-12-05-levels-and-fields-prototype.html`, with the schema sheet)
+
+## Why
+
+Tim, 5 December, on a new table: "Why cant i create levels when i make a new table ?" Levels… was empty. A level was a
+words column promoted to be one (`Table::set_levels` refused "the table has no column strip to be a level"), so a table
+had no levels until an input brought words columns. That missed 0117 decision 5 ("Levels are added, ordered and renamed
+before any data"). Then: "The levels control everything in the table dont they from a structyyure they arent a field ?"
+and "It should be very simple logic that levels control thge data structyure and fields are what sits inside that
+structure. The ui needs to complement this logic as well".
+
+And before starting: "i also want to ensure its easy to bulk update the table schema in some fashion … having only
+buttons and forms is slow and the ability to do lots of changes quick will be important in future use cases". The
+Fields… dialog sets a field's rule, basis and unit a row at a time and can't add, rename, take out or reorder one.
+
+## Decision
+
+The rule: **a table's levels are its structure**; every row is one node, a position on each level (Strip 3 › B1 › U).
+**Its fields are what each node holds**: tonnes, BCM, ash, a process word. A level is never a field and a field is never
+a level, and every screen shows them apart.
+
+1. **Levels are named before any data.** Setting a level the table has no column for makes its words column, empty in
+   every row. Build's Schema is two parts, Levels then Fields; Levels… on a new table takes a typed name, or one click
+   for Strip › Block › Seam or Strip › Block › Bench.
+2. **A level owns its words.** Its column is the level's, not a field: the field lists (Fields…, + Field, Build's
+   fields) leave level columns out. A level renamed renames its column; a level taken out leaves its words as a words
+   field, never dropped; a words field can still be made a level, so every table made before opens as it was.
+3. **Inputs fill the levels by name**, case ignored (an attribute `STRIP` fills Strip). Each input says how it filled
+   them (Strip ← strip ✓, Seam: no seam attribute, 622 rows without one), with a pick of which attribute or CSV column
+   fills a level whose name differs, kept with the input.
+4. **The Grid shows structure, then fields**: level columns at the left, shaded, under a Levels heading, always shown;
+   fields after. Analyse and Ranges already go along levels first.
+5. **Steps follow the table's levels.** A reserves dataflow added as a step is matched to the table's levels by name; a
+   level it lacks or adds is said when the step is added, not found at Run.
+6. **The whole schema is edited as one sheet** (Edit schema): a row a level and a row a field, levels first; name, level
+   or field, words or numbers, unit, basis, how it adds up, weighted by, what fills it. Type over a cell, Find to pick
+   many and set them all from one cell, Ctrl+D to fill down, drag to reorder, Delete to take a row out, type in the last
+   row to add one. Copy to Excel and Paste from Excel with the same columns; Copy from a table… brings another table's
+   schema in as changes. Nothing is written until Apply, which says what changes (changed, new, renamed, taken out),
+   checks it all first with each problem on its row, and is one undo. It replaces the Fields… form.
+7. **One command applies a schema change**: `table.schema`, levels and fields added, renamed, reordered, set or taken
+   out in one run, refused whole with each problem named. The sheet, the Text view and Python all go through it.
+8. **The schema as text**: the same sheet a line a level set or field (`Insitu\Coal\ash  %  air dried  weighted by
+   Insitu\Coal\tonnes`), edited in the app's Text view, read by Copy for AI, and got and set from Python.
+
+Workstreams: **ws1** the engine (levels own their columns, inputs fill them, `table.schema`); **ws2** the app's two-part
+Schema, Levels… from nothing, the input's fill line, the Grid's level columns; **ws3** the Edit schema sheet; **ws4**
+the Text view, Copy for AI and Python.
+
+## Built
+
+- **Workstream 1a, levels own their words and inputs fill them** (`tables/levels-structure`).
+  - `Table::set_levels` (`zd_core::table_model`) takes levels from nothing: a level the table has no column for gets a
+    words column, Source, empty in every row; one with a column of its name, case ignored, takes that column and keeps
+    its name. Refused whole, nothing changed: a level of a numbers field ("make it words first"), a blank name or one
+    with a folder, a level named twice, a position listed twice, two nodes of one name. It returns `LevelsSet` (the
+    positions added, the levels made); `table.levels` says the levels made ("Strip, Block, Seam new, empty in 0 rows").
+    `Table::is_level` says whether a column is a level.
+  - A level taken out leaves its words as a words field; nothing is dropped.
+  - Inputs fill the levels by name (`fill_levels` in `builtin/table_inputs.rs`, run by `merge_input_rows`, so solids,
+    a CSV, rows by hand, Refresh and reading the solids again all do it): the column picked for a level, copied so the
+    field stays filled, else the input's column of the level's name, case ignored, renamed to the level (an attribute
+    `strip` fills Strip and isn't kept as a field beside it; a number 3 is the word 3). What's read says how
+    (`levels Strip ← strip, Block ← block, Seam isn't in it (8 rows without one)`).
+  - Picks: `SolidsIn.levels` and `CsvIn.levels` (level, column), kept through `set_setup`; `table.input_levels` sets
+    them and copies the level's words on that input's rows from the column now; an empty column takes the pick off.
+    Refused for a reserves table (its dataflow names its levels), by hand (the names typed fill them), a level the
+    table hasn't got, a field it hasn't got, another level.
+  - `TableInputView.levels` (`LevelFill`: level, from, filled, without) and `picks` for the Build tab; the field lists
+    (`TableModelView.fields` and `words`) leave level columns out, guessed levels of an older table included.
+- Tests: `crates/zd-commands/tests/table_levels.rs`, strip 3's eight solids (exact counts and words): a new table set to
+  Strip › Block › Seam has three empty words columns and no fields; the solids fill Strip (3 as "3") and Block by
+  name, Seam unfilled in 8 rows and said; Seam picked from horizon gives the eight nodes 3_B1_OB … 3_B2_L, each once,
+  kept on reading the solids again with horizon still filled; the refusals. A CSV's words `block` becomes the level
+  block, its numbers `strip` refused as a level. Rows typed in with `STRIP` fill Strip; levels taken out are fields
+  again. A table whose levels aren't set (every table made before) is unchanged: the workspace's tests pass as they did.
+
+## Known limits
+
+- Until workstream 2 the app's Levels… still lists only words fields to make levels from; `table.levels` (Python, the
+  command line) takes a new name now.
+- A strip given as numbers can't be a level until it's words; changing what a field holds comes with `table.schema`
+  (workstream 1b).
+- A reserves table's levels are its dataflow's; matching a reserves step to the table's levels (decision 5) is 1b.
