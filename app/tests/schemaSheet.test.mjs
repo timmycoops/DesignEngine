@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { changeCounts, copyFrom, countWords, fillDown, found, moveRow, pasteCells, schemaChange, setCell, setPicked, sheetOf, sheetProblems, toTsv } from '../src/panels/schemaRows.ts';
+import { cellText, changeCounts, copyFrom, countWords, fillDown, found, moveRow, pasteCells, positionsFromText, positionsWords, schemaChange, setCell, setPicked, sheetOf, sheetProblems, toTsv } from '../src/panels/schemaRows.ts';
 
 const field = (name, more = {}) => ({ name, unit: '', kind: 'written', text: false, rule: null, basis: null, needs_basis: false, adds_up: false, ...more });
 const ash = (stage) => field(`${stage}\\Coal\\ash`, { unit: '%', rule: { by: 'weighted_by', field: `${stage}\\Coal\\tonnes` } });
@@ -30,7 +30,7 @@ test('the sheet is the levels top down, then the fields in order', () => {
   const rows = sheetOf(model());
   assert.deepEqual(names(rows).slice(0, 4), ['Strip', 'Block', 'Seam', 'volume']);
   assert.deepEqual(rows.map((r) => r.level), [true, true, true, false, false, false, false, false, false, false]);
-  assert.equal(rows[1].positions, 3);
+  assert.deepEqual(rows[1].positions, ['B1', 'B2', 'B3']);
   assert.deepEqual(schemaChange(rows, rows).take_out, []);
   assert.equal(schemaChange(rows, rows).levels, undefined, 'levels as they were are left out');
   assert.equal(changeCounts(rows, rows).any, false);
@@ -73,7 +73,10 @@ test('a rename, a new field, a field taken out, a field made a level and a level
   rows = rows.map((r) => (r.name === 'Seam' ? setCell(r, 'is', 'field') : r));
   rows = moveRow(rows, 2, 3);
   const change = schemaChange(rows, before);
-  assert.deepEqual(change.levels, [{ name: 'Strip' }, { name: 'Block' }]);
+  assert.deepEqual(change.levels, [
+    { name: 'Strip', fixed: false },
+    { name: 'Block', fixed: false },
+  ]);
   assert.deepEqual(change.take_out, ['note']);
   assert.deepEqual(change.fields[0], { name: 'Volume', was: 'volume' });
   assert.deepEqual(change.fields[1], { name: 'Seam', words: true }, 'a level made a field keeps its words');
@@ -86,9 +89,9 @@ test('Copy to Excel and Paste from Excel carry the same columns, a header skippe
   const before = sheetOf(model());
   const tsv = toTsv(before);
   const lines = tsv.split('\r\n');
-  assert.equal(lines[0], 'Name\tIs\tHolds\tUnit\tBasis\tAdds up\tWeighted by\tFilled by');
-  assert.equal(lines[2], 'Block\tlevel\twords\t\t–\t–\t\tthe input');
-  assert.equal(lines[6], 'Insitu\\Coal\\ash\tfield\tnumbers\t%\t–\tweighted by\tInsitu\\Coal\\tonnes\ta step');
+  assert.equal(lines[0], 'Name\tIs\tHolds\tUnit\tBasis\tAdds up\tWeighted by\tFilled by\tPositions');
+  assert.equal(lines[2], 'Block\tlevel\twords\t\t–\t–\t\tthe input\t', 'an Open level: its positions its rows’, none written');
+  assert.equal(lines[6], 'Insitu\\Coal\\ash\tfield\tnumbers\t%\t–\tweighted by\tInsitu\\Coal\\tonnes\ta step\t');
   // Pasted over a sheet with nothing in it, from Excel's CRLF lines: the same sheet back, cell for cell.
   const { rows, problems } = pasteCells([], { row: 0, column: 'name' }, tsv + '\r\n');
   assert.deepEqual(problems, []);
@@ -111,7 +114,60 @@ test('Copy from a table lays its levels and settings over the same names and add
   assert.equal(added, 8, 'the other eight added');
   assert.deepEqual(names(rows).slice(0, 3), ['strip', 'Block', 'Seam'], 'the levels above the fields, in the other table’s order');
   assert.equal(rows.find((r) => r.name === 'volume').unit, 'm³');
-  assert.deepEqual(schemaChange(rows, mine).levels, [{ name: 'strip' }, { name: 'Block' }, { name: 'Seam' }]);
+  assert.deepEqual(schemaChange(rows, mine).levels, [
+    { name: 'strip', fixed: false },
+    { name: 'Block', fixed: false },
+    { name: 'Seam', fixed: false },
+  ]);
+});
+
+test('positions read and written as the engine does: lists, ranges up and down, padding kept, a pasted column (0119)', () => {
+  assert.deepEqual(positionsFromText('1-5'), ['1', '2', '3', '4', '5']);
+  const b = Array.from({ length: 12 }, (_, i) => `B${String(i + 1).padStart(2, '0')}`);
+  assert.deepEqual(positionsFromText('B01-B12'), b);
+  assert.deepEqual(positionsFromText('B01 - 12'), b);
+  assert.deepEqual(positionsFromText('S5-S3'), ['S5', 'S4', 'S3']);
+  assert.deepEqual(positionsFromText('B9-B11'), ['B9', 'B10', 'B11']);
+  assert.deepEqual(positionsFromText(' U, M ;L ,, '), ['U', 'M', 'L']);
+  assert.deepEqual(positionsFromText('B1\r\nB2\r\nB3\r\n'), ['B1', 'B2', 'B3']);
+  assert.deepEqual(positionsFromText('U, U-L, L'), ['U', 'U-L', 'L']);
+  assert.deepEqual(positionsFromText('A1-B3'), ['A1-B3']);
+  assert.deepEqual(positionsFromText('RL-10'), ['RL-10']);
+  assert.equal(positionsFromText('1-3, 2'), '2 is listed twice');
+  assert.match(positionsFromText('1-20000'), /1-20000 is 20000 positions/);
+  // Written short: three or more in a run as a range, the rest as words; read back, the same list.
+  assert.equal(positionsWords(b), 'B01-B12');
+  assert.equal(positionsWords(['3', '4']), '3, 4');
+  assert.equal(positionsWords(['S5', 'S4', 'S3', 'X', 'B9', 'B10', 'B11']), 'S5-S3, X, B9-B11');
+  assert.equal(positionsWords(['RL-10', 'RL-11', 'RL-12']), 'RL-10, RL-11, RL-12', 'a prefix with a hyphen stays words');
+  assert.equal(positionsWords(['U', 'U-L', 'L']), 'U, U-L, L');
+});
+
+test('a level made Fixed with its list in the sheet, made Open by blanking it, its list sent; a field has none (0119)', () => {
+  const before = sheetOf(model());
+  const block = setCell(before[1], 'positions', 'B1-B5');
+  assert.deepEqual([block.positions, block.fixed], [['B1', 'B2', 'B3', 'B4', 'B5'], true]);
+  assert.equal(cellText(block, 'positions'), 'B1-B5');
+  let rows = before.map((r, i) => (i === 1 ? block : r));
+  assert.equal(countWords(changeCounts(rows, before)), '1 changed, 0 new, 0 renamed, 0 taken out');
+  assert.deepEqual(schemaChange(rows, before).levels, [
+    { name: 'Strip', fixed: false },
+    { name: 'Block', fixed: true, positions: ['B1', 'B2', 'B3', 'B4', 'B5'] },
+    { name: 'Seam', fixed: false },
+  ]);
+  // Blank makes it Open again: as it was, nothing to send.
+  rows = rows.map((r, i) => (i === 1 ? setCell(r, 'positions', '') : r));
+  assert.equal(rows[1].fixed, false);
+  assert.equal(schemaChange(rows, before).levels, undefined);
+  assert.match(setCell(before[1], 'positions', 'B1, B1'), /Block: B1 is listed twice/);
+  assert.match(setCell(before[3], 'positions', '1-3'), /volume is a field: only a level has positions/);
+  // Copy to Excel and back keeps a Fixed list; Copy from a table carries it.
+  const fixed = before.map((r, i) => (i === 1 ? block : r));
+  const back = pasteCells([], { row: 0, column: 'name' }, toTsv(fixed));
+  assert.deepEqual([back.rows[1].positions, back.rows[1].fixed], [block.positions, true]);
+  const mine = sheetOf({ levels: [{ name: 'Block', positions: ['B1'] }], fields: [] });
+  const copied = copyFrom(mine, fixed).rows.find((r) => r.name === 'Block');
+  assert.deepEqual([copied.positions, copied.fixed], [block.positions, true]);
 });
 
 test('the Text view: Sheet or Text, the text read and checked by the engine, Copy for AI, one table.schema on Apply (workstream 4)', () => {

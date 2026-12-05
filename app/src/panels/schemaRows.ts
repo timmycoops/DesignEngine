@@ -21,14 +21,16 @@ export interface SheetRow {
   basis: Basis | null;
   rule: FieldRule | null;
   kind: Kind;
-  /** A level's positions, counted; a field's none. */
-  positions: number;
+  /** A level's positions in order; a field's none. */
+  positions: string[];
+  /** A Fixed level: its list the record, rows off it said (0119). */
+  fixed: boolean;
 }
 
 /** The sheet's columns, as Copy to Excel writes them and Paste from Excel reads them. */
-export const COLUMNS = ['name', 'is', 'holds', 'unit', 'basis', 'adds', 'weight', 'filled'] as const;
+export const COLUMNS = ['name', 'is', 'holds', 'unit', 'basis', 'adds', 'weight', 'filled', 'positions'] as const;
 export type Column = (typeof COLUMNS)[number];
-export const HEADS: Record<Column, string> = { name: 'Name', is: 'Is', holds: 'Holds', unit: 'Unit', basis: 'Basis', adds: 'Adds up', weight: 'Weighted by', filled: 'Filled by' };
+export const HEADS: Record<Column, string> = { name: 'Name', is: 'Is', holds: 'Holds', unit: 'Unit', basis: 'Basis', adds: 'Adds up', weight: 'Weighted by', filled: 'Filled by', positions: 'Positions' };
 
 export const BASIS_TEXT: Record<Basis, string> = { in_situ: 'in situ', air_dried: 'air dried', as_received: 'as received', dry: 'dry' };
 export const KIND_TEXT: Record<Kind, string> = { source: 'the input', entered: 'typed in', written: 'a step', calculated: 'a formula' };
@@ -48,14 +50,14 @@ const nextKey = () => `r${++made}`;
 
 /** The sheet as the table stands: its levels top down, then its fields in order. */
 export function sheetOf(model: Pick<TableModelView, 'levels' | 'fields'>): SheetRow[] {
-  const levels: SheetRow[] = model.levels.map((l) => ({ key: nextKey(), was: l.name, name: l.name, level: true, words: true, unit: '', basis: null, rule: null, kind: 'source', positions: (l.positions ?? []).length }));
-  const fields: SheetRow[] = model.fields.map((f) => ({ key: nextKey(), was: f.name, name: f.name, level: false, words: f.text, unit: f.unit, basis: f.basis, rule: f.rule, kind: f.kind, positions: 0 }));
+  const levels: SheetRow[] = model.levels.map((l) => ({ key: nextKey(), was: l.name, name: l.name, level: true, words: true, unit: '', basis: null, rule: null, kind: 'source', positions: [...(l.positions ?? [])], fixed: l.fixed === true }));
+  const fields: SheetRow[] = model.fields.map((f) => ({ key: nextKey(), was: f.name, name: f.name, level: false, words: f.text, unit: f.unit, basis: f.basis, rule: f.rule, kind: f.kind, positions: [], fixed: false }));
   return [...levels, ...fields];
 }
 
 /** A row added at the end: a field of numbers its input fills, until typed otherwise. */
 export function blankRow(): SheetRow {
-  return { key: nextKey(), was: null, name: '', level: false, words: false, unit: '', basis: null, rule: null, kind: 'source', positions: 0 };
+  return { key: nextKey(), was: null, name: '', level: false, words: false, unit: '', basis: null, rule: null, kind: 'source', positions: [], fixed: false };
 }
 
 /** A cell's words as the sheet shows them and Copy to Excel writes them. */
@@ -76,7 +78,9 @@ export function cellText(row: SheetRow, column: Column): string {
     case 'weight':
       return row.rule && (row.rule.by === 'weighted_by' || row.rule.by === 'approximate') ? row.rule.field : row.rule?.by === 'ratio' ? `${row.rule.of} per ${row.rule.per}` : '';
     case 'filled':
-      return row.level ? `the input, ${row.positions} position${row.positions === 1 ? '' : 's'}` : KIND_TEXT[row.kind];
+      return row.level ? `the input, ${row.positions.length} position${row.positions.length === 1 ? '' : 's'}` : KIND_TEXT[row.kind];
+    case 'positions':
+      return row.level && row.fixed ? positionsWords(row.positions) : '';
   }
 }
 
@@ -137,6 +141,13 @@ export function setCell(row: SheetRow, column: Column, typed: string): SheetRow 
       const kind = pick(KIND_TEXT, t);
       if (!kind || kind === 'calculated') return `${t} isn't what fills a field: the input, typed in or a step`;
       return { ...row, kind };
+    }
+    case 'positions': {
+      if (!row.level) return blank(t) ? row : `${row.name || 'a field'} is a field: only a level has positions`;
+      // Blank makes the level Open again, its positions the words its rows bring; a list makes it Fixed (0119).
+      if (blank(t)) return { ...row, fixed: false };
+      const positions = positionsFromText(t);
+      return typeof positions === 'string' ? `${row.name}: ${positions}` : { ...row, positions, fixed: true };
     }
   }
 }
@@ -224,9 +235,11 @@ export function copyFrom(rows: SheetRow[], other: SheetRow[]): { rows: SheetRow[
     if (mine) {
       if (mine.kind === 'calculated') continue;
       Object.assign(mine, { level: o.level, words: o.words, unit: o.unit, basis: o.basis, rule: o.rule, kind: o.kind === 'calculated' ? mine.kind : o.kind });
+      // A level takes the other's list and whether it's Fixed (0119): one table's structure copied to the next.
+      if (o.level) Object.assign(mine, { positions: [...o.positions], fixed: o.fixed });
       set += 1;
     } else if (o.kind !== 'calculated') {
-      next.push({ ...o, key: nextKey(), was: null, positions: 0 });
+      next.push({ ...o, key: nextKey(), was: null, positions: o.level ? [...o.positions] : [] });
       added += 1;
     }
   }
@@ -249,7 +262,10 @@ export function rowState(row: SheetRow, before: SheetRow[]): 'new' | 'renamed' |
   return settingsDiffer(b, row) ? 'changed' : '';
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const settingsDiffer = (a: SheetRow, b: SheetRow) => a.level !== b.level || a.words !== b.words || a.unit !== b.unit || a.basis !== b.basis || a.kind !== b.kind || !same(a.rule, b.rule);
+const settingsDiffer = (a: SheetRow, b: SheetRow) =>
+  a.level !== b.level || a.words !== b.words || a.unit !== b.unit || a.basis !== b.basis || a.kind !== b.kind || !same(a.rule, b.rule) || listDiffers(a, b);
+/** A level's list changed: made Fixed or Open, or a Fixed list edited. An Open level's list is its rows', never edited. */
+const listDiffers = (a: SheetRow, b: SheetRow) => a.level && b.level && (a.fixed !== b.fixed || (b.fixed && !same(a.positions, b.positions)));
 
 /** Problems the sheet sees before the engine is asked: a row with no name, a name twice. */
 export function sheetProblems(rows: SheetRow[]): string[] {
@@ -266,7 +282,7 @@ export function sheetProblems(rows: SheetRow[]): string[] {
 
 /** `table.schema`'s levels, fields and fields taken out, from the sheet as it stands against the sheet as it opened. */
 export interface SchemaChange {
-  levels?: { name: string; was?: string }[];
+  levels?: { name: string; was?: string; fixed: boolean; positions?: string[] }[];
   fields: Record<string, unknown>[];
   take_out: string[];
 }
@@ -275,7 +291,13 @@ export function schemaChange(rows: SheetRow[], before: SheetRow[]): SchemaChange
   const renamed = (r: SheetRow) => (r.was !== null && r.was !== r.name.trim() ? { was: r.was } : {});
   const levelNames = rows.filter((r) => r.level).map((r) => r.name.trim());
   const levelsBefore = before.filter((r) => r.level).map((r) => r.name);
-  const levelsChanged = !same(levelNames, levelsBefore) || rows.some((r) => r.level && r.was !== null && r.was !== r.name.trim());
+  const levelsChanged =
+    !same(levelNames, levelsBefore) ||
+    rows.some((r) => r.level && r.was !== null && r.was !== r.name.trim()) ||
+    rows.some((r) => {
+      const b = before.find((o) => o.key === r.key);
+      return r.level && (b ? listDiffers(r, b) : r.fixed);
+    });
   const fields = rows
     .filter((r) => !r.level)
     .map((r) => {
@@ -298,7 +320,8 @@ export function schemaChange(rows: SheetRow[], before: SheetRow[]): SchemaChange
     });
   const kept = new Set(rows.map((r) => r.key));
   const take_out = before.filter((b) => !kept.has(b.key)).map((b) => b.name);
-  return { ...(levelsChanged ? { levels: rows.filter((r) => r.level).map((r) => ({ name: r.name.trim(), ...renamed(r) })) } : {}), fields, take_out };
+  const level = (r: SheetRow) => ({ name: r.name.trim(), ...renamed(r), fixed: r.fixed, ...(r.fixed ? { positions: r.positions } : {}) });
+  return { ...(levelsChanged ? { levels: rows.filter((r) => r.level).map(level) } : {}), fields, take_out };
 }
 
 /** What Apply will do, counted: `4 changed, 1 new, 0 renamed, 0 taken out`, and whether anything moved. */
@@ -316,4 +339,88 @@ export function changeCounts(rows: SheetRow[], before: SheetRow[]): { changed: n
 
 export function countWords(c: ReturnType<typeof changeCounts>): string {
   return `${c.changed} changed, ${c.added} new, ${c.renamed} renamed, ${c.takenOut} taken out${c.moved ? ', order changed' : ''}`;
+}
+
+/** The longest range a typed list expands, as the engine's (`positions_from_text`). */
+const RANGE_MOST = 10_000;
+
+/** A word split into its prefix and the number at its end: `B01` is `['B', '01']`. */
+function numberEnd(w: string): [string, string] | null {
+  const m = /^(.*?)(\d+)$/.exec(w);
+  return m ? [m[1], m[2]] : null;
+}
+
+/**
+ * A level's positions as typed, read as the engine reads them (decision 0119, `positions_from_text`): words set off by
+ * commas, semicolons, tabs or lines; `1-20`, `B01-B12` or `B01-12` a range, up or down, keeping the first's zero
+ * padding; a hyphen between words that aren't a prefix and a number part of the word. Refused, in words, where a word
+ * comes twice or a range is longer than 10,000.
+ */
+export function positionsFromText(text: string): string[] | string {
+  const out: string[] = [];
+  for (const raw of text.split(/[,;\t\r\n]/)) {
+    const part = raw.trim();
+    if (!part) continue;
+    const words = rangeOf(part);
+    if (typeof words === 'string') return words;
+    for (const w of words ?? [part]) {
+      if (out.includes(w)) return `${w} is listed twice`;
+      out.push(w);
+    }
+  }
+  return out;
+}
+
+function rangeOf(part: string): string[] | string | null {
+  const dash = part.indexOf('-');
+  if (dash < 0) return null;
+  const a = numberEnd(part.slice(0, dash).trim());
+  const b = numberEnd(part.slice(dash + 1).trim());
+  if (!a || !b || !(b[0] === '' || b[0] === a[0])) return null;
+  const [prefix, from] = a;
+  const x = Number(from);
+  const y = Number(b[1]);
+  if (Math.abs(x - y) >= RANGE_MOST) return `${part} is ${Math.abs(x - y) + 1} positions: a range is at most ${RANGE_MOST}`;
+  const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
+  const word = (n: number) => `${prefix}${String(n).padStart(width, '0')}`;
+  const out: string[] = [];
+  for (let n = x; x <= y ? n <= y : n >= y; n += x <= y ? 1 : -1) out.push(word(n));
+  return out;
+}
+
+/**
+ * A level's positions written as `positionsFromText` reads them, as the engine writes them (`positions_words`): three or
+ * more in a run, one prefix counting up or down by one, as a range; the rest as words set off by `, `.
+ */
+export function positionsWords(positions: string[]): string {
+  const plain = positions.join(', ');
+  const parts: string[] = [];
+  for (let i = 0; i < positions.length; ) {
+    const run = runFrom(positions, i);
+    if (run >= 3) {
+      parts.push(`${positions[i]}-${positions[i + run - 1]}`);
+      i += run;
+    } else {
+      parts.push(positions[i]);
+      i += 1;
+    }
+  }
+  const ranged = parts.join(', ');
+  const back = positionsFromText(ranged);
+  return Array.isArray(back) && back.length === positions.length && back.every((w, k) => w === positions[k]) ? ranged : plain;
+}
+
+function runFrom(positions: string[], at: number): number {
+  const first = numberEnd(positions[at]);
+  if (!first || first[0].includes('-')) return 1;
+  const [prefix, from] = first;
+  const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
+  const next = (k: number, step: number) => {
+    const n = Number(from) + step * k;
+    return n < 0 ? null : `${prefix}${String(n).padStart(width, '0')}`;
+  };
+  const step = positions[at + 1] === next(1, 1) ? 1 : -1;
+  let k = 1;
+  while (at + k < positions.length && next(k, step) === positions[at + k]) k += 1;
+  return k;
 }
