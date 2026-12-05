@@ -1,0 +1,114 @@
+// The Edit schema sheet (decision 0118, decision 6; the Levels and fields plan's workstream 3): a row a level then a row
+// a field; Find and one cell setting many, Ctrl+D, Excel copy and paste, Copy from a table, and the one `table.schema`
+// Apply sends. Run with `pnpm test`.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { changeCounts, copyFrom, countWords, fillDown, found, moveRow, pasteCells, schemaChange, setCell, setPicked, sheetOf, sheetProblems, toTsv } from '../src/panels/schemaRows.ts';
+
+const field = (name, more = {}) => ({ name, unit: '', kind: 'written', text: false, rule: null, basis: null, needs_basis: false, adds_up: false, ...more });
+const ash = (stage) => field(`${stage}\\Coal\\ash`, { unit: '%', rule: { by: 'weighted_by', field: `${stage}\\Coal\\tonnes` } });
+const model = () => ({
+  levels: [
+    { name: 'Strip', positions: ['1', '2'] },
+    { name: 'Block', positions: ['B1', 'B2', 'B3'] },
+    { name: 'Seam', positions: ['U', 'L'] },
+  ],
+  fields: [
+    field('volume', { unit: 'm³', kind: 'source', rule: { by: 'sum' } }),
+    field('Insitu\\Coal\\tonnes', { unit: 't', rule: { by: 'sum' }, basis: 'in_situ' }),
+    ash('Insitu'),
+    ash('ROM'),
+    ash('Final'),
+    ash('Product'),
+    field('note', { text: true, kind: 'entered' }),
+  ],
+});
+const names = (rows) => rows.map((r) => r.name);
+
+test('the sheet is the levels top down, then the fields in order', () => {
+  const rows = sheetOf(model());
+  assert.deepEqual(names(rows).slice(0, 4), ['Strip', 'Block', 'Seam', 'volume']);
+  assert.deepEqual(rows.map((r) => r.level), [true, true, true, false, false, false, false, false, false, false]);
+  assert.equal(rows[1].positions, 3);
+  assert.deepEqual(schemaChange(rows, rows).take_out, []);
+  assert.equal(schemaChange(rows, rows).levels, undefined, 'levels as they were are left out');
+  assert.equal(changeCounts(rows, rows).any, false);
+});
+
+test('Find "ash" picks all four ash fields, and air dried typed in one sets them all', () => {
+  const before = sheetOf(model());
+  const picked = found(before, 'ash');
+  assert.equal(picked.size, 4);
+  const { rows, problems } = setPicked(before, picked, 'basis', 'air dried');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(rows.filter((r) => r.basis === 'air_dried').map((r) => r.name), ['Insitu\\Coal\\ash', 'ROM\\Coal\\ash', 'Final\\Coal\\ash', 'Product\\Coal\\ash']);
+  assert.equal(countWords(changeCounts(rows, before)), '4 changed, 0 new, 0 renamed, 0 taken out');
+  const change = schemaChange(rows, before);
+  assert.deepEqual(change.fields.filter((f) => 'basis' in f).map((f) => f.name), [...picked].map((k) => rows.find((r) => r.key === k).name));
+  assert.deepEqual(change.fields[2], { name: 'Insitu\\Coal\\ash', basis: 'air_dried' }, 'only what changed is sent');
+  assert.deepEqual(change.fields[0], { name: 'volume' }, 'every field sent by name, for the order');
+});
+
+test('Ctrl+D copies the first picked row down; words refuse a basis and say which row', () => {
+  const before = sheetOf(model());
+  let rows = setCell(before[5], 'unit', '% ad');
+  rows = before.map((r, i) => (i === 5 ? rows : r));
+  const picked = new Set([rows[5].key, rows[6].key, rows[7].key, rows[9].key]);
+  const filled = fillDown(rows, picked, 'unit');
+  assert.deepEqual(filled.rows.slice(5, 8).map((r) => r.unit), ['% ad', '% ad', '% ad']);
+  assert.equal(filled.problems.length, 1, 'note holds words');
+  assert.match(filled.problems[0], /note holds words/);
+  assert.match(setCell(before[9], 'basis', 'in situ'), /words have no basis/);
+  assert.match(setCell(before[0], 'holds', 'numbers'), /a level holds words/);
+  assert.match(setCell(before[4], 'basis', 'wet'), /isn't a basis/);
+});
+
+test('a rename, a new field, a field taken out, a field made a level and a level made a field, sent as one change', () => {
+  const before = sheetOf(model());
+  let rows = before.map((r) => (r.name === 'volume' ? { ...r, name: 'Volume' } : r));
+  rows = rows.filter((r) => r.name !== 'note');
+  rows = [...rows, { ...rows[3], key: 'new1', was: null, name: 'cv', unit: 'MJ/kg', rule: null, kind: 'entered' }];
+  // Seam down to a field; a words field `Zone` would be made a level by Is → level and dragged up.
+  rows = rows.map((r) => (r.name === 'Seam' ? setCell(r, 'is', 'field') : r));
+  rows = moveRow(rows, 2, 3);
+  const change = schemaChange(rows, before);
+  assert.deepEqual(change.levels, [{ name: 'Strip' }, { name: 'Block' }]);
+  assert.deepEqual(change.take_out, ['note']);
+  assert.deepEqual(change.fields[0], { name: 'Volume', was: 'volume' });
+  assert.deepEqual(change.fields[1], { name: 'Seam', words: true }, 'a level made a field keeps its words');
+  assert.deepEqual(change.fields.at(-1), { name: 'cv', words: false, unit: 'MJ/kg', kind: 'entered' });
+  assert.equal(countWords(changeCounts(rows, before)), '1 changed, 1 new, 1 renamed, 1 taken out, order changed');
+  assert.deepEqual(sheetProblems([...rows, { ...rows[0], key: 'x', name: 'strip' }]), ['strip is on rows 1 and 11']);
+});
+
+test('Copy to Excel and Paste from Excel carry the same columns, a header skipped, rows past the end added', () => {
+  const before = sheetOf(model());
+  const tsv = toTsv(before);
+  const lines = tsv.split('\r\n');
+  assert.equal(lines[0], 'Name\tIs\tHolds\tUnit\tBasis\tAdds up\tWeighted by\tFilled by');
+  assert.equal(lines[2], 'Block\tlevel\twords\t\t–\t–\t\tthe input');
+  assert.equal(lines[6], 'Insitu\\Coal\\ash\tfield\tnumbers\t%\t–\tweighted by\tInsitu\\Coal\\tonnes\ta step');
+  // Pasted over a sheet with nothing in it, from Excel's CRLF lines: the same sheet back, cell for cell.
+  const { rows, problems } = pasteCells([], { row: 0, column: 'name' }, tsv + '\r\n');
+  assert.deepEqual(problems, []);
+  assert.equal(toTsv(rows), tsv.replace(/\tthe input, \d+ positions?/g, '\tthe input'));
+  // Two cells from Excel pasted at a row's Basis: Basis and Adds up set; a bad one said with its row and column.
+  const pasted = pasteCells(before, { row: 4, column: 'basis' }, 'air dried\tadds\nwet\tadds\n');
+  assert.equal(pasted.rows[4].basis, 'air_dried');
+  assert.deepEqual(pasted.problems, ["row 6, Basis: wet isn't a basis: in situ, air dried, as received or dry"]);
+  // Pasted past the last row: rows added, each a field of numbers until said.
+  const more = pasteCells(before, { row: before.length, column: 'name' }, 'cv\tfield\tnumbers\tMJ/kg\n');
+  assert.equal(more.rows.length, before.length + 1);
+  assert.deepEqual(schemaChange(more.rows, before).fields.at(-1), { name: 'cv', words: false, unit: 'MJ/kg', kind: 'source' });
+});
+
+test('Copy from a table lays its levels and settings over the same names and adds the rest', () => {
+  const mine = sheetOf({ levels: [], fields: [field('strip', { text: true, kind: 'source' }), field('volume', { unit: 'm3' })] });
+  const theirs = sheetOf(model());
+  const { rows, set, added } = copyFrom(mine, theirs);
+  assert.equal(set, 2, 'strip (Strip, case ignored) and volume');
+  assert.equal(added, 8, 'the other eight added');
+  assert.deepEqual(names(rows).slice(0, 3), ['strip', 'Block', 'Seam'], 'the levels above the fields, in the other table’s order');
+  assert.equal(rows.find((r) => r.name === 'volume').unit, 'm³');
+  assert.deepEqual(schemaChange(rows, mine).levels, [{ name: 'strip' }, { name: 'Block' }, { name: 'Seam' }]);
+});

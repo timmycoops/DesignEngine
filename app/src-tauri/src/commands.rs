@@ -1013,6 +1013,24 @@ pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result
     .await?
 }
 
+/// The Edit schema sheet's check before Apply (decision 0118, workstream 3): `table.schema`'s change worked out on a copy
+/// of the table and nothing written, what it would do said, or the first refusal naming its row.
+#[tauri::command]
+pub async fn table_schema_check(table: ObjectId, mut schema: serde_json::Value, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let project = app.session.project();
+        let zd_core::Body::Table(t) = &project.object(table).ok_or("no such object")?.body else {
+            return Err("not a table".to_string());
+        };
+        schema["table"] = serde_json::to_value(table).map_err(|e| e.to_string())?;
+        let params: zd_commands::builtin::SchemaParams = serde_json::from_value(schema).map_err(|e| e.to_string())?;
+        zd_commands::builtin::apply_schema(t, &params).map(|(_, said)| said)
+    })
+    .await?
+}
+
 /// A table's levels and fields for the Levels and Fields dialogs (Fields and levels in the app plan).
 #[tauri::command]
 pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {

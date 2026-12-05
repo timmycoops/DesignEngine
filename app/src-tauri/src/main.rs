@@ -24,6 +24,7 @@ fn main() {
             commands::object_details,
             commands::run_command,
             commands::table_model,
+            commands::table_schema_check,
             commands::library_items,
             commands::library_add_preview,
             commands::library_save,

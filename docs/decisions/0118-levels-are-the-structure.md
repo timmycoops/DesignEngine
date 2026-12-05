@@ -121,12 +121,38 @@ the Text view, Copy for AI and Python.
   - The words and order are `app/src/panels/levelWords.ts`; tests `app/tests/levelsApp.test.mjs` (the sets, a level
     typed in from nothing or from a field, refusals, the fill line's words with counts, levels first in the grid).
 
+- **Workstream 3, the Edit schema sheet** (`tables/schema-sheet`).
+  - Build's Edit schema… (in place of Fields… there) opens the whole schema as one sheet, `app/src/panels/SchemaSheet.tsx`:
+    a row a level, shaded, then a row a field, with Name, Is, Holds, Unit, Basis, Adds up, Weighted by and Filled by.
+    Names, units and weights are typed; the rest are picked. Find picks every row whose name holds the words typed;
+    rows are picked by their ⋮ too (Ctrl and Shift for more), and a cell set in one picked row sets them all, each row
+    that can't take it said. Ctrl+D fills a column down the picked rows; ⋮ dragged reorders; Delete takes the picked rows
+    out (their values go on Apply, said); typing under the last row adds one. Ctrl+C copies the picked rows and Copy to
+    Excel the whole sheet, tab-separated with the headings; Ctrl+V or Paste from Excel lays cells over the sheet from the
+    cell clicked, as Excel does, rows past the end added, a header line skipped, each cell refused said by row and
+    column. Copy from a table… lays another table's levels and settings over the same names, case ignored, and adds the
+    rest. A row's Is set to level makes it a level (holds words, no unit, basis or rule); a level set to field keeps its
+    words.
+  - Nothing is written until Apply. As the sheet changes the engine checks the whole change on a copy, nothing written
+    (`table_schema_check` in the shell, `apply_schema`): under the sheet, `4 changed, 1 new, 0 renamed, 0 taken out`,
+    then what Apply would do or the first refusal naming its row; a blank name or a name twice is said before the engine
+    is asked. Apply runs `table.schema` once (`schemaChange`: the levels only where they changed, every field by name
+    for the order with only what changed on it, the fields taken out), one undo. Undo all puts the sheet back.
+  - The sheet's rows, cells, picks, fill, paste, copy and the change it sends are `app/src/panels/schemaRows.ts`.
+  - Tests: `app/tests/schemaSheet.test.mjs` (Find "ash" picks the four ash fields and air dried in one cell sets them
+    all, only that sent; Ctrl+D and its refusals; a rename, a new field, a field taken out and a level made a field
+    sent as one change with the counts; Copy to Excel then Paste from Excel gives the same sheet cell for cell, a paste
+    at a cell and past the end; Copy from a table). `table_levels.rs`: the JSON the sheet sends taken whole, ash still
+    weighted by coal under its new name, 12.667 % to 1e-12.
+
 ## Known limits
 
 - Not yet tried by hand in the app: the two-part Schema, Levels… from nothing, the fill line and its picker, the Grid's
   Levels heading.
 - The fill picker lists the table's fields, not only the columns that input brings.
 - `table.levels` still refuses a numbers field as a level; `table.schema` makes it words first.
-- Until workstream 3 `table.schema` is reached from Python and the command line only; the sheet sends it.
+- Fields… stays for one field's settings from the Grid's header and Ready's fixes (fraction sets, a ratio's fields, a
+  same total's words); the sheet shows a ratio and worked out again but sets them only there.
+- Not yet tried by hand in the app: the sheet, its keys, Excel copy and paste, Copy from a table.
 - A rename isn't followed into scripts (table and object scripts) or a dataflow's own field names; a formula reading
   the old name refuses the rename, a script doesn't.

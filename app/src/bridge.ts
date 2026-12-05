@@ -1544,6 +1544,9 @@ export interface TableModelView {
 }
 
 export const tableModel = (table: string) => invoke<TableModelView>('table_model', { table });
+/** The Edit schema sheet's check before Apply (decision 0118): `table.schema` worked out on a copy, nothing written; what
+ * it would do, or the first refusal (thrown) naming its row. */
+export const tableSchemaCheck = (table: string, schema: Record<string, unknown>) => invoke<string[]>('table_schema_check', { table, schema });
 
 /** A library file's item (Recipe and library plan, decision 4): its name, what it's for, its revision and what it holds. */
 export interface LibraryItem {
