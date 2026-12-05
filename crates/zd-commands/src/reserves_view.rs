@@ -167,6 +167,8 @@ pub struct FieldView {
 pub struct TableModelView {
     pub levels: Vec<zd_core::TableLevel>,
     pub new_positions: Vec<(String, String)>,
+    /// The rows off a Fixed level's list (0119), by level and word.
+    pub off_lists: Vec<zd_core::OffList>,
     pub words: Vec<String>,
     pub fields: Vec<FieldView>,
     pub fraction_sets: Vec<zd_core::FractionSet>,
@@ -199,7 +201,7 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
         adds_up: false,
     }));
     let words = table.columns.iter().filter(|c| !c.name.contains('\\') && !kept.is_level(&c.name) && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
-    TableModelView { levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
+    TableModelView { off_lists: kept.off_lists(), levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
 }
 
 /// Each node of a table with the nodes next to it, by name.

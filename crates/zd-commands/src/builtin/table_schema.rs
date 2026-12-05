@@ -26,6 +26,9 @@ pub struct SchemaLevel {
     /// Its positions in order; as they were unless given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<String>>,
+    /// Whether its positions are the record (decision 0119); as it was unless given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<bool>,
 }
 
 /// One field of the schema; what's left out stays as it is.
@@ -146,8 +149,10 @@ pub fn apply_schema(table: &Table, p: &SchemaParams) -> Result<(Table, Vec<Strin
             .iter()
             .map(|l| {
                 let name = l.name.trim().to_string();
-                let positions = l.positions.clone().unwrap_or_else(|| t.levels.iter().find(|k| k.name == name).map(|k| k.positions.clone()).unwrap_or_default());
-                TableLevel { name, positions }
+                let was = t.levels.iter().find(|k| k.name == name);
+                let positions = l.positions.clone().unwrap_or_else(|| was.map(|k| k.positions.clone()).unwrap_or_default());
+                let fixed = l.fixed.unwrap_or_else(|| was.is_some_and(|k| k.fixed));
+                TableLevel { name, positions, fixed }
             })
             .collect();
         if wanted.is_empty() && !t.levels.is_empty() {

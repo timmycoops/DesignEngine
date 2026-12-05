@@ -553,3 +553,27 @@ fn a_reserves_step_takes_the_table_s_levels_by_name_and_says_what_differs() {
     assert_eq!(zd_commands::builtin::schema_text(&next), text);
     assert!(t.column("Zone").is_some_and(|c| c.kind == zd_core::ColumnKind::Source), "a level the dataflow writes none of keeps its words column, empty");
 }
+
+#[test]
+fn a_reserves_run_again_says_the_blocks_off_a_fixed_list_and_keeps_them() {
+    // 0119 decision 4: the reserves checked against the table's own lists. Block fixed to B1 alone; B2's leaves are off.
+    let (mut s, id, _) = reserves_case();
+    s.run_table(id, &[]).unwrap();
+    let t = table(&s, id);
+    let rows = t.rows();
+    let block = t.levels.iter().position(|l| l.name.eq_ignore_ascii_case("block")).expect("a block level");
+    let mut levels = t.levels.clone();
+    levels[block].positions = vec!["B1".into()];
+    levels[block].fixed = true;
+    s.run("table.levels", json!({ "table": id, "levels": levels })).unwrap();
+    let ran = s.run_table(id, &[]).unwrap();
+    let notes: Vec<&zd_commands::Note> = ran.iter().flat_map(|r| &r.notes).filter(|n| n.code == Some(zd_commands::Code::PositionsOffList)).collect();
+    assert_eq!(notes.len(), 1, "{:?}", ran.iter().flat_map(|r| &r.notes).map(|n| &n.text).collect::<Vec<_>>());
+    let t = table(&s, id);
+    let name = &t.levels[block].name;
+    let b2 = t.level_words()[block].iter().filter(|w| *w == "B2").count();
+    assert!(b2 > 0 && notes[0].text.ends_with(&format!("{name}: B2 isn't on its list, {b2} rows")), "{}", notes[0].text);
+    assert_eq!(t.rows(), rows, "the run goes on: every leaf kept");
+    assert_eq!(t.levels[block].positions, ["B1"], "never added to a fixed list");
+    assert!(!zd_commands::table_ready::table_ready(&t, 0).ready);
+}

@@ -28,7 +28,7 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
     tableModel(table)
       .then((v) => {
         setView(v);
-        setLevels(v.levels.map((l) => ({ name: l.name, positions: [...(l.positions ?? [])] })));
+        setLevels(v.levels.map((l) => ({ ...l, positions: [...(l.positions ?? [])] })));
         setChanged(false);
       })
       .catch((e) => setSaid(saidOfError(e)));

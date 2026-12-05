@@ -293,6 +293,9 @@ fn merged_words(name: &str, label: &str, m: &Merged) -> String {
     if !m.levels.is_empty() {
         said.push_str(&format!("; {}", fills_words(&m.levels)));
     }
+    if let Some(off) = m.table.off_lists_said() {
+        said.push_str(&format!("; off a fixed level's list (0119), kept as they are: {off}"));
+    }
     said
 }
 
@@ -507,6 +510,9 @@ impl Command for AddRows {
         }
         if !merged.levels.is_empty() {
             said.push_str(&format!("; {}", fills_words(&merged.levels)));
+        }
+        if let Some(off) = merged.table.off_lists_said() {
+            said.push_str(&format!("; off a fixed level's list (0119), kept as they are: {off}"));
         }
         Ok(Outcome::new(vec![revised(object, merged.table, None)]).message(said))
     }

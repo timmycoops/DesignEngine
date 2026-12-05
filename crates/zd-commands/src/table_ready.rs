@@ -1,5 +1,5 @@
-//! Whether a schedule can map a table (Build a table plan, workstream 5, decision 0117): four lines, each passing or
-//! saying what's missing. Worked out whenever shown, never stored; nothing here changes anything. Mapping a table to a
+//! Whether a schedule can map a table (Build a table plan, workstream 5, decision 0117; the fifth line 0119's): five
+//! lines, each passing or saying what's missing. Worked out whenever shown, never stored; nothing here changes anything. Mapping a table to a
 //! schedule stays the scheduler's (0100 stage A): this only says the table is ready for it.
 
 use std::collections::{BTreeMap, HashMap};
@@ -18,6 +18,8 @@ pub enum ReadyLine {
     Levels,
     /// Every node named once and none blank: a schedule finds a block by its key.
     Nodes,
+    /// Every row's word for a Fixed level on its list (0119): the record names a schedule keeps to.
+    Positions,
     /// Coal tonnes with a basis and waste BCM, each adding up.
     CoalAndWaste,
     /// Every quality weighted by tonnes (a density by volume).
@@ -30,6 +32,7 @@ impl ReadyLine {
         match self {
             ReadyLine::Levels => ("Levels a schedule can follow", "levels"),
             ReadyLine::Nodes => ("Every node named once", "names"),
+            ReadyLine::Positions => ("Every row on its levels' lists", "positions"),
             ReadyLine::CoalAndWaste => ("Coal tonnes and waste BCM, each with its basis", "coal and waste"),
             ReadyLine::Qualities => ("Qualities carried by tonnes", "qualities"),
         }
@@ -84,9 +87,9 @@ pub fn schedule_ready(project: &Project, table: ObjectId) -> Result<ScheduleRead
     Ok(table_ready(t, failing))
 }
 
-/// The four lines on a table, with how many of its checks fail.
+/// The five lines on a table, with how many of its checks fail.
 pub fn table_ready(t: &Table, checks_failing: usize) -> ScheduleReady {
-    let lines = vec![levels_line(t), nodes_line(t), coal_and_waste_line(t), qualities_line(t)];
+    let lines = vec![levels_line(t), nodes_line(t), positions_line(t), coal_and_waste_line(t), qualities_line(t)];
     let missing: Vec<String> = lines.iter().filter(|l| !l.ok).map(|l| l.line.words().1.to_string()).collect();
     let schedule_fields = scheduled_fields(t);
     let ready = missing.is_empty();
@@ -167,6 +170,28 @@ fn nodes_line(t: &Table) -> ReadyCheck {
     l.rows.dedup();
     if let Some(&(_, i)) = repeated.first() {
         l.when = node_filter(t, &names[i], i);
+    }
+    l
+}
+
+/// Every row on its Fixed levels' lists (0119): the words off them said by level with their rows, the Grid opened on the
+/// first. A table with no Fixed level passes, saying its lists take what the rows bring.
+fn positions_line(t: &Table) -> ReadyCheck {
+    let fixed: Vec<String> = t.levels.iter().filter(|l| l.fixed).map(|l| l.name.clone()).collect();
+    if fixed.is_empty() {
+        return line(ReadyLine::Positions, true, "no level's list is fixed: each takes the words its rows bring".into());
+    }
+    let Some(said) = t.off_lists_said() else {
+        return line(ReadyLine::Positions, true, format!("every row on the fixed list{} of {}", if fixed.len() == 1 { "" } else { "s" }, fixed.join(", ")));
+    };
+    let off = t.off_lists();
+    let mut l = line(ReadyLine::Positions, false, said);
+    l.rows = off.iter().flat_map(|o| o.rows.iter().copied()).collect();
+    l.rows.sort_unstable();
+    l.rows.dedup();
+    l.rows.truncate(2 * LISTED);
+    if let Some(o) = off.iter().find(|o| !o.word.is_empty()) {
+        l.when = BTreeMap::from([(o.level.clone(), o.word.clone())]);
     }
     l
 }
