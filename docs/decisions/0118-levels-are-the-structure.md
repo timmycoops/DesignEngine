@@ -145,6 +145,32 @@ the Text view, Copy for AI and Python.
     at a cell and past the end; Copy from a table). `table_levels.rs`: the JSON the sheet sends taken whole, ash still
     weighted by coal under its new name, 12.667 % to 1e-12.
 
+- **Workstream 4, the schema as text** (`tables/schema-text`).
+  - `zd-commands/src/builtin/table_schema_text.rs`: `schema_text` writes a table's schema a line each, the levels first
+    (`levels: Strip › Block › Seam`, `none` for none), then a line a field in the table's order, calculated fields last:
+    `Insitu\Coal\ash: %, air dried, weighted by Insitu\Coal\tonnes, a step`. Each setting is set off by a comma: words
+    (numbers unsaid), the unit as written, the basis (in situ, air dried, as received, dry), how it adds up (adds,
+    weighted by a field or a field × a factor field, approximate by, same with largest, smallest or words, ratio of one
+    field per another, worked out again), what fills it (the input, typed in, a step, a formula) and `was <old name>`
+    for a rename; `#` starts a note. `schema_from_text` reads it back as one `table.schema` change: a field left out is
+    taken out (`input` and the levels kept), a field named on the levels line becomes a level, `Panel (was Block)`
+    renames a level; a line it can't read is refused as `line N: …`, naming the word. A calculated field sends only its
+    name, unit and rule; its formula stays in its editor. `schema_brief` is Copy for AI's text: the rules, what levels
+    and fields are, and the schema in a fenced block to give back whole.
+  - The app: Edit schema… has Sheet | Text. Text shows the schema in a text box; as it's typed the engine reads it and
+    checks the change on a copy (`table_schema_from_text` in the shell), said under it as the sheet's check is; Apply
+    runs `table.schema` once, one undo; Undo all puts the text back. Copy for AI copies the brief with the text as typed.
+    Changes in one view are applied or undone before the other is shown, since each is read from the table as it stands.
+  - Python: `Session.schema_text(table)`, `schema_brief(table)` and `set_schema_text(table, text)`, which runs
+    `table.schema`.
+  - A reserves Run again kept a level whose column was empty (Zone) without its column; the merged table now owns a
+    column for every level (`Table::own_level_columns`), so the schema reads back the same after a run.
+  - Tests: `table_levels.rs` (the text exactly as written; read back as no change; an edit renaming a level and a field,
+    making seam a level, typing in cv and leaving note out sent as one change, ash still weighted by coal under its new
+    name, 12.667 % to 1e-12, one undo; five lines refused by number); `table_build.rs` (a reserves table's text read
+    back as no change after a run, Zone a level with its column); `test_session.py` (get, edit and set from Python, one
+    undo, a bad line said by number); `schemaSheet.test.mjs` (the Text view's parts and the shell's two commands).
+
 ## Known limits
 
 - Not yet tried by hand in the app: the two-part Schema, Levels… from nothing, the fill line and its picker, the Grid's
@@ -153,6 +179,8 @@ the Text view, Copy for AI and Python.
 - `table.levels` still refuses a numbers field as a level; `table.schema` makes it words first.
 - Fields… stays for one field's settings from the Grid's header and Ready's fixes (fraction sets, a ratio's fields, a
   same total's words); the sheet shows a ratio and worked out again but sets them only there.
-- Not yet tried by hand in the app: the sheet, its keys, Excel copy and paste, Copy from a table.
+- Not yet tried by hand in the app: the sheet, its keys, Excel copy and paste, Copy from a table, the Text view and its
+  Copy for AI.
+- The text sets a ratio's two fields and a same's words, but not a fraction set; those stay in Fields….
 - A rename isn't followed into scripts (table and object scripts) or a dataflow's own field names; a formula reading
   the old name refuses the rename, a script doesn't.

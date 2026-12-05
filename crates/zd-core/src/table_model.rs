@@ -498,6 +498,17 @@ impl Table {
         Ok(LevelsSet { added, made })
     }
 
+    /// Each level without its words column given one, empty in every row (decision 0118: a level owns its words), as a
+    /// run that writes none of a level's words leaves it; the levels given one, in order.
+    pub fn own_level_columns(&mut self) -> Vec<String> {
+        let rows = self.rows();
+        let missing: Vec<String> = self.levels.iter().filter(|l| self.column(&l.name).is_none()).map(|l| l.name.clone()).collect();
+        for name in &missing {
+            self.columns.push(TableColumn { kind: ColumnKind::Source, ..TableColumn::text(name, vec![None; rows]) });
+        }
+        missing
+    }
+
     /// Whether a column is one of the table's levels (decision 0118): its structure, never a field.
     pub fn is_level(&self, column: &str) -> bool {
         self.levels.iter().any(|l| l.name == column)

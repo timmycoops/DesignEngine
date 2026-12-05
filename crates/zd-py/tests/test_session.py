@@ -406,6 +406,33 @@ def a_table_writes_its_own_report(tmp):
         html = f.read()
     assert html.count("<svg ") == 1 and "https://" not in html and "Tonnes by seam" in html
 
+def a_table_schema_is_text_both_ways():
+    """Levels and fields plan, workstream 4: a table's schema as text, a line a field; read back as it was written it
+    changes nothing; edited, it is one change, one undo; a line that can't be read raises with its number."""
+    s = zd.Session()
+    csv = "strip,block,seam,tonnes (t),ash (%)\nS3,B1,U,1000,10\nS3,B2,U,3000,14\n"
+    table = s.run("table.import", name="Blocks", csv=csv)["outputs"][0]["id"]
+    text = s.schema_text(table)
+    assert text.splitlines()[0] == "levels: strip › block › seam", text
+    brief = s.schema_brief(table)
+    assert "how it adds up" in brief and text in brief, brief
+    lines = [line for line in text.splitlines() if not line.startswith(("levels:", "tonnes:"))]
+    edited = "\n".join(["levels: strip › block", *lines, "Coal (t): was tonnes, t, in situ, adds, the input"]) + "\n"
+    edited = edited.replace("ash: %", "ash: %, air dried, weighted by Coal (t)")
+    record = s.set_schema_text(table, edited)
+    assert "renamed tonnes → Coal (t)" in record["messages"][0], record["messages"]
+    after = s.schema_text(table)
+    assert after.splitlines()[0] == "levels: strip › block", after
+    assert "Coal (t): t, in situ, adds, the input" in after and "ash: %, air dried, weighted by Coal (t)" in after, after
+    s.undo()
+    assert s.schema_text(table) == text, "one undo a change"
+    try:
+        s.set_schema_text(table, "levels: none\nash weighted by tonnes\n")
+        raise AssertionError("a line with no colon is refused")
+    except zd.CommandError as e:
+        assert "line 2" in str(e), e
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -420,6 +447,7 @@ def main():
     a_table_keeps_its_charts()
     a_table_keeps_its_checks()
     a_table_says_whether_a_schedule_can_map_it()
+    a_table_schema_is_text_both_ways()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

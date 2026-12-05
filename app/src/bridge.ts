@@ -1547,6 +1547,11 @@ export const tableModel = (table: string) => invoke<TableModelView>('table_model
 /** The Edit schema sheet's check before Apply (decision 0118): `table.schema` worked out on a copy, nothing written; what
  * it would do, or the first refusal (thrown) naming its row. */
 export const tableSchemaCheck = (table: string, schema: Record<string, unknown>) => invoke<string[]>('table_schema_check', { table, schema });
+/** The schema as text (decision 0118, workstream 4): a line for the levels, then a line a field; and Copy for AI's brief. */
+export const tableSchemaText = (table: string) => invoke<{ text: string; brief: string }>('table_schema_text', { table });
+/** Text read as one `table.schema` change, checked on a copy: the change Apply sends and what it would do; a line or row
+ * refused is thrown. */
+export const tableSchemaFromText = (table: string, text: string) => invoke<{ schema: Record<string, unknown>; said: string[] }>('table_schema_from_text', { table, text });
 
 /** A library file's item (Recipe and library plan, decision 4): its name, what it's for, its revision and what it holds. */
 export interface LibraryItem {
