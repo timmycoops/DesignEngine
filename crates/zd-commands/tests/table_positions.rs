@@ -136,6 +136,8 @@ fn a_fixed_list_is_the_record_and_rows_off_it_are_said_never_added() {
     // The Levels dialog says each position's rows: B3 and Strip 4 no rows yet.
     let view = zd_commands::reserves_view::table_model(s.project(), &t);
     assert_eq!(view.rows_at[..2], [vec![8, 0], vec![4, 4, 0]]);
+    // And where each first appears, for As the data brings them: B1's solids first, then B2's; none for an empty node.
+    assert_eq!(view.first_at[..2], [vec![Some(0), None], vec![Some(0), Some(4), None]]);
     let ready = table_ready(&t, 0);
     let line = ready.lines.iter().find(|l| l.line == ReadyLine::Positions).unwrap();
     assert!(line.ok, "{}", line.said);
