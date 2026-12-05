@@ -11,6 +11,7 @@ import { CalculatedEditor } from './CalculatedEditor';
 import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
+import { SchemaSheet } from './SchemaSheet';
 import { fillsAll, fillWords, LEVEL_SETS, levelSet } from './levelWords';
 import { blocksFitting } from './newCase';
 import { runTableSteps } from './tableRun';
@@ -138,7 +139,7 @@ const KIND_WORDS: Record<string, string> = { source: 'from its inputs', entered:
  */
 function Schema({ table, model, onSaid }: { table: { id: string; name: string }; model: TableModelView; onSaid: (s: Said | null) => void }) {
   const { runRecord } = useWorkspace();
-  const [dialog, setDialog] = useState<'levels' | 'fields' | null>(null);
+  const [dialog, setDialog] = useState<'levels' | 'schema' | null>(null);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [words, setWords] = useState(false);
@@ -168,8 +169,8 @@ function Schema({ table, model, onSaid }: { table: { id: string; name: string };
           <PanelButton row onClick={() => setDialog('levels')} data-slot="build-levels">
             Levels…
           </PanelButton>
-          <PanelButton row onClick={() => setDialog('fields')} disabled={model.fields.length === 0} data-slot="build-fields">
-            Fields…
+          <PanelButton row onClick={() => setDialog('schema')} title="The whole schema as one sheet: many changes, Excel copy and paste, one Apply, one undo" data-slot="build-edit-schema">
+            Edit schema…
           </PanelButton>
           <PanelButton row onClick={() => setAdding((a) => !a)} data-slot="build-add-field">
             <Plus className="size-3" /> Field
@@ -258,7 +259,7 @@ function Schema({ table, model, onSaid }: { table: { id: string; name: string };
         )}
       </div>
       {dialog === 'levels' && <LevelsDialog table={table.id} name={table.name} onClose={() => setDialog(null)} />}
-      {dialog === 'fields' && <FieldsDialog table={table.id} name={table.name} onClose={() => setDialog(null)} />}
+      {dialog === 'schema' && <SchemaSheet table={table.id} name={table.name} onClose={() => setDialog(null)} />}
     </Part>
   );
 }

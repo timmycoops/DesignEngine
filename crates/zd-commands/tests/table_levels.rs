@@ -276,3 +276,34 @@ fn a_schema_change_is_checked_whole_first_and_one_refusal_writes_nothing() {
     assert!(record.messages[0].contains("block no longer levels") || record.messages[0].contains("block no longer a level"), "{:?}", record.messages);
     assert!(table(&s, id).levels.is_empty());
 }
+
+#[test]
+fn the_sheet_s_change_as_the_app_sends_it_is_taken_whole() {
+    let mut s = session();
+    let id = export(&mut s);
+    s.run("table.schema", json!({ "table": id, "levels": [{ "name": "Strip", "was": "strip" }, { "name": "Block", "was": "block" }, { "name": "Seam", "was": "seam" }] })).unwrap();
+    // As `schemaChange` in app/src/panels/schemaRows.ts makes it (its test "a rename, a new field, …"): Seam moved down
+    // to be a field, coal renamed, ash set air dried, cv added with its rule, the note taken out; every field by name.
+    let record = s
+        .run("table.schema", json!({ "table": id,
+            "levels": [{ "name": "Strip" }, { "name": "Block" }],
+            "fields": [
+                { "name": "input" },
+                { "name": "Seam", "words": true },
+                { "name": "Coal", "was": "coal", "no_basis": true },
+                { "name": "ash", "basis": "air_dried" },
+                { "name": "cv", "words": false, "unit": "MJ/kg", "kind": "entered", "rule": { "by": "sum" } },
+            ],
+            "take_out": ["note"] }))
+        .unwrap();
+    assert!(record.messages[0].contains("Seam no longer a level"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Strip", "Block"]);
+    assert_eq!(plain(&t, "Seam"), ["U", "U", "L"], "its words kept as a field");
+    assert_eq!(columns(&t), ["input", "Strip", "Block", "Seam", "Coal", "ash", "cv"]);
+    assert_eq!(t.column("ash").unwrap().basis, Some(zd_core::Basis::AirDried));
+    // Ash still weighted by coal under its new name: (10 × 100 + 14 × 300 + 12 × 200) / 600 = 12.666… %, to 1e-12.
+    let all: Vec<usize> = (0..t.rows()).collect();
+    assert!((zd_commands::reserves_view::add_up_column(&t, "ash", &all).unwrap() - 7600.0 / 600.0).abs() < 1e-12);
+    assert!(t.column("note").is_none());
+}
