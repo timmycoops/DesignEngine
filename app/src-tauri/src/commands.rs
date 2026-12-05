@@ -1064,6 +1064,13 @@ pub async fn table_schema_from_text(table: ObjectId, text: String, state: State<
     .await?
 }
 
+/// A level's positions as typed (decision 0119): a list, a range (`1-20`, `B01-B12`) or a column pasted from Excel,
+/// in order; a word twice or a range past 10,000 refused, named. Nothing is read or written.
+#[tauri::command]
+pub fn level_positions(text: String) -> Result<Vec<String>, String> {
+    zd_core::positions_from_text(&text)
+}
+
 /// A table's levels and fields for the Levels and Fields dialogs (Fields and levels in the app plan).
 #[tauri::command]
 pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {

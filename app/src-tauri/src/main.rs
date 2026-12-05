@@ -27,6 +27,7 @@ fn main() {
             commands::table_schema_check,
             commands::table_schema_text,
             commands::table_schema_from_text,
+            commands::level_positions,
             commands::library_items,
             commands::library_add_preview,
             commands::library_save,

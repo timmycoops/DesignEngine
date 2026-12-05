@@ -2,7 +2,7 @@
 // before any data, an input's fill line, and the grid's level columns first. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addLevel, fillsAll, fillWords, LEVEL_SETS, levelSet, levelsFirst } from '../src/panels/levelWords.ts';
+import { addFromData, addLevel, addPositions, fillsAll, fillWords, LEVEL_SETS, levelSet, levelsFirst, offWords, pastedPositions, rowsWords, setFixed, takePosition } from '../src/panels/levelWords.ts';
 
 test('a new table takes Strip › Block › Seam or Strip › Block › Bench in one click, positions to come', () => {
   assert.deepEqual(LEVEL_SETS.map((s) => s.join(' › ')), ['Strip › Block › Seam', 'Strip › Block › Bench']);
@@ -38,4 +38,38 @@ test("the grid shows the levels first, top down, then the fields in their own or
   assert.deepEqual(order.map((i) => columns[i].name), ['Strip', 'Block', 'Seam', 'input', 'coal', 'ash']);
   assert.deepEqual(levelsFirst(columns, []), [0, 1, 2, 3, 4, 5], 'no levels: as they were');
   assert.deepEqual(levelsFirst(columns, ['Pit', 'Seam']).map((i) => columns[i].name)[0], 'Seam', 'a level not shown is skipped');
+});
+
+test('positions typed make the level Fixed, added at the end, those on it already said (0119)', () => {
+  const levels = [{ name: 'Strip', positions: ['3'] }, { name: 'Block', positions: [] }];
+  const done = addPositions(levels, 0, ['3', '4', '5']);
+  assert.deepEqual(done.levels[0], { name: 'Strip', positions: ['3', '4', '5'], fixed: true });
+  assert.deepEqual(done.already, ['3']);
+  assert.equal(done.levels[1], levels[1], 'other levels untouched');
+  assert.deepEqual(takePosition(done.levels, 0, '4')[0].positions, ['3', '5']);
+  assert.equal(setFixed(done.levels, 0, false)[0].fixed, false);
+});
+
+test('rows off a Fixed list are listed by word; Add what the data brings takes all but the blank (0119)', () => {
+  const off = [
+    { level: 'Block', word: 'B1O', rows: [8] },
+    { level: 'Block', word: '', rows: [9, 10] },
+    { level: 'Seam', word: 'LL', rows: [1] },
+  ];
+  assert.deepEqual(offWords(off, 'Block'), [
+    { word: 'B1O', rows: 1 },
+    { word: '', rows: 2 },
+  ]);
+  const levels = [{ name: 'Block', positions: ['B1', 'B2'], fixed: true }];
+  assert.deepEqual(addFromData(levels, 0, off)[0].positions, ['B1', 'B2', 'B1O']);
+  assert.equal(rowsWords(0), 'no rows yet');
+  assert.equal(rowsWords(1), '1 row');
+  assert.equal(rowsWords(1436), '1,436 rows');
+  assert.equal(rowsWords(undefined), '');
+});
+
+test('a column pasted from Excel is laid in as words set off by commas, after what is typed', () => {
+  assert.equal(pastedPositions('', 'B1\r\nB2\r\nB3\r\n'), 'B1, B2, B3');
+  assert.equal(pastedPositions('U, M,', 'L\tLL'), 'U, M, L, LL');
+  assert.equal(pastedPositions('1-5', '\r\n'), '1-5');
 });

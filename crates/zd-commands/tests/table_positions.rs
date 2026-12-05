@@ -133,6 +133,9 @@ fn a_fixed_list_is_the_record_and_rows_off_it_are_said_never_added() {
     // Strip 4 and B3 have no rows yet: kept, empty nodes a schedule can name before the design reaches them.
     assert_eq!(positions(&t, "Strip"), ["3", "4"]);
     assert_eq!(positions(&t, "Block"), ["B1", "B2", "B3"]);
+    // The Levels dialog says each position's rows: B3 and Strip 4 no rows yet.
+    let view = zd_commands::reserves_view::table_model(s.project(), &t);
+    assert_eq!(view.rows_at[..2], [vec![8, 0], vec![4, 4, 0]]);
     let ready = table_ready(&t, 0);
     let line = ready.lines.iter().find(|l| l.line == ReadyLine::Positions).unwrap();
     assert!(line.ok, "{}", line.said);

@@ -65,9 +65,25 @@ with their fixes, empty nodes shown; **ws3** positions in the sheet, the text, C
     to B1: one warning naming B2 and its rows, every leaf kept, the list unchanged, not ready); `scheduleReady.test.mjs`
     (the positions line's fix).
 
+- **Workstream 2, the app** (`tables/positions-app`).
+  - Levels… has a box on each level for its positions: a list, a range (`1-20`, `B01-B12`) or a column pasted from
+    Excel, the paste laid in as words set off by commas, so a one-line box doesn't run them together. The engine reads
+    the words (`level_positions` in the shell, `positions_from_text`); they go at the end of the list and the level is
+    made Fixed, any already on it said. Each level has Open | Fixed. Each position has a × to take it off the list, and
+    says its rows in its tip: `no rows yet`, dashed, for a node named before the design reaches it (`rows_at` in the
+    model). A Fixed level's rows off its list show under it, orange: `+ B1O · 1 row` adds that word with a click, Add
+    what the data brings adds all of them, and `2 rows with none` points at the source. Nothing is written until Set the
+    levels, one `table.levels`, one undo.
+  - The helpers are `app/src/panels/levelWords.ts` (`addPositions`, `takePosition`, `setFixed`, `offWords`,
+    `addFromData`, `rowsWords`, `pastedPositions`).
+  - Tests: `levelsApp.test.mjs` (typed positions make the level Fixed, those on it already said; take one off; Open
+    again; rows off a list by word, Add what the data brings leaving the blank; rows in words; a pasted column);
+    `table_positions.rs` (each position's rows, Strip 4 and B3 none).
+
 ## Known limits
 
-- Typing positions, Fix this list and Add what the data brings come in the app in ws2; until then a level is made Fixed
-  only through `table.levels` or `table.schema` (Python or a script).
+- The tree and breakdown show only nodes with rows: a position with no rows shows in Levels… alone, so a strip of 50
+  blocks doesn't fill the tree with empty ones under every strip.
+- Not yet tried by hand in the app.
 - A row with no word for a Fixed level is off its list, a level a solid can't fill (Bench on waste) included; Open
   such a level, or fill it.

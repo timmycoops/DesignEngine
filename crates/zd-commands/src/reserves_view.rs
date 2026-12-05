@@ -169,6 +169,8 @@ pub struct TableModelView {
     pub new_positions: Vec<(String, String)>,
     /// The rows off a Fixed level's list (0119), by level and word.
     pub off_lists: Vec<zd_core::OffList>,
+    /// How many rows hold each level's positions, in order: 0 an empty node, a position named before the design (0119).
+    pub rows_at: Vec<Vec<usize>>,
     pub words: Vec<String>,
     pub fields: Vec<FieldView>,
     pub fraction_sets: Vec<zd_core::FractionSet>,
@@ -201,7 +203,13 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
         adds_up: false,
     }));
     let words = table.columns.iter().filter(|c| !c.name.contains('\\') && !kept.is_level(&c.name) && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
-    TableModelView { off_lists: kept.off_lists(), levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
+    let rows_at = kept
+        .levels
+        .iter()
+        .zip(kept.level_words())
+        .map(|(l, w)| l.positions.iter().map(|p| w.iter().filter(|x| *x == p).count()).collect())
+        .collect();
+    TableModelView { off_lists: kept.off_lists(), rows_at, levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
 }
 
 /// Each node of a table with the nodes next to it, by name.
