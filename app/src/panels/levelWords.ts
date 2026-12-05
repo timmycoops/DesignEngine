@@ -4,6 +4,8 @@
  * screen shows them apart.
  */
 import type { LevelFill, OffList, TableLevel } from '@/bridge';
+import { positionsFromText, positionsWords } from './schemaRows.ts';
+import { ordered } from './tableFields.ts';
 
 /** The one-click sets Levels… offers a table with none yet: a coal pit's usual structures, top down. */
 export const LEVEL_SETS: string[][] = [
@@ -104,3 +106,121 @@ export function pastedPositions(typed: string, pasted: string): string {
   const before = typed.trim().replace(/,\s*$/, '');
   return [before, ...words].filter((w) => w !== '').join(', ');
 }
+
+/**
+ * The orders Levels… puts a list in (0119, Levels… as a table). Each rewrites the list, its order being the order a
+ * schedule follows: Natural (`B2` before `B10`), A–Z, Z–A, Reverse, Most rows first, As the data brings them (by the
+ * first row holding each, those with none last), Top down for a bench and From the seam model for a seam.
+ */
+export type PositionOrder = 'natural' | 'az' | 'za' | 'reverse' | 'rows' | 'data' | 'bench' | 'model';
+
+export const POSITION_ORDERS: { order: PositionOrder; label: string; tip: string }[] = [
+  { order: 'natural', label: 'Natural', tip: 'Letters, then numbers as numbers: B2 before B10' },
+  { order: 'az', label: 'A–Z', tip: 'As words, A to Z' },
+  { order: 'za', label: 'Z–A', tip: 'As words, Z to A' },
+  { order: 'reverse', label: 'Reverse', tip: 'The list as it stands, turned end for end' },
+  { order: 'rows', label: 'Most rows', tip: 'Most table rows first; those with none last, in their order' },
+  { order: 'data', label: 'As the data brings them', tip: 'In the order the table’s rows first hold them; those with none last' },
+];
+
+/** What Levels… knows of a position from the table: its rows, and the first row holding it (`null` none, undefined new). */
+export interface PositionData {
+  rows: (word: string) => number | undefined;
+  first: (word: string) => number | null | undefined;
+  horizons?: readonly string[];
+}
+
+export function orderPositions(list: readonly string[], order: PositionOrder, data: PositionData): string[] {
+  const at = new Map(list.map((w, i) => [w, i]));
+  const keep = (a: string, b: string) => (at.get(a) ?? 0) - (at.get(b) ?? 0);
+  switch (order) {
+    case 'natural':
+    case 'bench':
+    case 'model':
+      return ordered(list, order, data.horizons ?? []);
+    case 'az':
+      return [...list].sort((a, b) => a.localeCompare(b, 'en') || keep(a, b));
+    case 'za':
+      return [...list].sort((a, b) => b.localeCompare(a, 'en') || keep(a, b));
+    case 'reverse':
+      return [...list].reverse();
+    case 'rows':
+      return [...list].sort((a, b) => (data.rows(b) ?? 0) - (data.rows(a) ?? 0) || keep(a, b));
+    case 'data': {
+      const first = (w: string) => data.first(w) ?? Number.MAX_SAFE_INTEGER;
+      return [...list].sort((a, b) => first(a) - first(b) || keep(a, b));
+    }
+  }
+}
+
+/**
+ * Picked positions moved as one block, keeping their order among themselves: to the top, up or down one place past
+ * the next position not picked, or to the bottom. Nothing picked, or nothing on the list, leaves it as it was.
+ */
+export function movePositions(list: readonly string[], picked: readonly string[], where: 'top' | 'up' | 'down' | 'bottom'): string[] {
+  const moving = list.filter((w) => picked.includes(w));
+  if (moving.length === 0) return [...list];
+  const rest = list.filter((w) => !picked.includes(w));
+  const before = list.slice(0, list.indexOf(moving[0])).filter((w) => !picked.includes(w)).length;
+  const place = where === 'top' ? 0 : where === 'bottom' ? rest.length : where === 'up' ? Math.max(0, before - 1) : Math.min(rest.length, before + 1);
+  return [...rest.slice(0, place), ...moving, ...rest.slice(place)];
+}
+
+/**
+ * Positions typed into Levels… (a word, a list, a range, a pasted column), read as the engine reads them: those not on
+ * the list put above `before` (a position on it) or at the end, in the order typed. Refused, said, where the text
+ * can't be read; words on the list already are left where they are and returned.
+ */
+export function insertPositions(list: readonly string[], typed: string, before: string | null): { list: string[]; added: string[]; already: string[] } | string {
+  const words = positionsFromText(typed);
+  if (typeof words === 'string') return words;
+  const added = words.filter((w) => !list.includes(w));
+  const already = words.filter((w) => list.includes(w));
+  const at = before !== null && list.includes(before) ? list.indexOf(before) : list.length;
+  return { list: [...list.slice(0, at), ...added, ...list.slice(at)], added, already };
+}
+
+/** A level's list as text for As text: in order, runs as ranges (`B01-B12, U`), read back the same. */
+export function listText(list: readonly string[]): string {
+  return positionsWords([...list]);
+}
+
+/**
+ * What a level's list edited as text would change, said before it's applied: how many added and taken off, those with
+ * rows named (their rows would be off a Fixed list), and the order. `next` is the list to apply, absent where the text
+ * can't be read or changes nothing.
+ */
+export function listChange(list: readonly string[], text: string, rows: (word: string) => number | undefined): { said: string; warn: boolean; next?: string[] } {
+  const next = positionsFromText(text);
+  if (typeof next === 'string') return { said: next, warn: true };
+  const added = next.filter((w) => !list.includes(w));
+  const gone = list.filter((w) => !next.includes(w));
+  const withRows = gone.filter((w) => (rows(w) ?? 0) > 0);
+  const reordered = added.length === 0 && gone.length === 0 && next.some((w, i) => w !== list[i]);
+  if (added.length === 0 && gone.length === 0 && !reordered) return { said: `No change: ${count(next.length)}`, warn: false };
+  const parts = [`${added.length} added`, `${gone.length} taken off`];
+  if (reordered) parts.push('the order changed');
+  const held = withRows.length ? `; ${withRows.slice(0, 5).join(', ')}${withRows.length > 5 ? '…' : ''} ${withRows.length === 1 ? 'has rows that' : 'have rows that'} would be off the list` : '';
+  return { said: `${count(next.length)}: ${parts.join(', ')}${held}`, warn: withRows.length > 0, next };
+}
+
+const count = (n: number) => (n === 1 ? '1 position' : `${n.toLocaleString('en-AU')} positions`);
+
+/** A level's list in a few words for the levels table: `B01 … B12 (12)`, all of it up to four, `none yet`. */
+export function listSummary(list: readonly string[]): string {
+  if (list.length === 0) return 'none yet';
+  if (list.length <= 4) return list.join(', ');
+  return `${list[0]} … ${list[list.length - 1]} (${list.length})`;
+}
+
+/** Side by side: every level's list as a column, a row a place in the lists; a list that runs out leaves its cell blank. */
+export function sideBySide(levels: readonly TableLevel[]): string[][] {
+  const most = Math.max(0, ...levels.map((l) => (l.positions ?? []).length));
+  return Array.from({ length: most }, (_, k) => levels.map((l) => (l.positions ?? [])[k] ?? ''));
+}
+
+/** Copy as a table: the levels side by side as tab-separated lines for Excel, their names the first line. */
+export function sideBySideTsv(levels: readonly TableLevel[]): string {
+  return [levels.map((l) => l.name), ...sideBySide(levels)].map((r) => r.join('\t')).join('\r\n');
+}
+

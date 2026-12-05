@@ -100,6 +100,31 @@ with their fixes, empty nodes shown; **ws3** positions in the sheet, the text, C
     `test_session.py` (a CSV table's lists set by text, B9 off its list failing Ready's positions line, brackets
     dropped).
 
+- **Levels… as a table** (`tables/levels-table`), after Tim on 5 Dec: "I really want a simple table that outlines the
+  levels and the positions inside those levels - make it possible to have various sort options as well as manual list
+  changes", then "We can easily update the positions in text as a bulk option as well? Also add manual positions
+  easily?". Agreed on a sketch ("Build it as sketched").
+  - Levels… shows the levels as a table on the left, a row each: Open or Fixed, the list in short (`B01 … B12 (12)`),
+    its rows and the words off it. Picking a level shows its positions on the right as a table: order, position, table
+    rows, and a note only where one is needed (no rows yet, new since the levels were set, typed since it opened); the
+    rows off a Fixed list sit at its foot, each added with a click.
+  - Orders rewrite the list, its order being the one a schedule follows: Natural, A–Z, Z–A, Reverse, Most rows, As the
+    data brings them (by the first row holding each, `first_at` in the model beside `rows_at`), Top down for a bench,
+    From the seam model for a seam.
+  - By hand: rows picked (Ctrl or Shift for several) go to the top, up, down or to the bottom as a block, are dragged, or
+    are taken off; positions typed (a word, a list, a range, a pasted column) go in at the end or above the pick, come
+    in picked, and make the level Fixed. As text shows the whole list written short for a bulk edit, saying what it
+    would change (added, taken off, the order, positions with rows coming off) before Apply.
+  - Side by side shows every level's list in a column with its rows; Copy as a table puts them on the clipboard for
+    Excel. Nothing is written until Set the levels, one `table.levels`, one undo.
+  - The helpers are in `app/src/panels/levelWords.ts` (`orderPositions`, `movePositions`, `insertPositions`,
+    `listText`, `listChange`, `listSummary`, `sideBySide`, `sideBySideTsv`), reading and writing lists through the
+    tested port of the engine's.
+  - Tests: `levelsApp.test.mjs` (every order on Block B01 to B12; moves as a block; typed positions at the end and
+    above a pick, those on it already said, a word twice refused; the text written short, each change said, rows coming
+    off named; the summary; side by side and its Excel text); `table_positions.rs` (`first_at`: B1's solids first, then
+    B2's, none for an empty node).
+
 ## Known limits
 
 - The tree and breakdown show only nodes with rows: a position with no rows shows in Levels… alone, so a strip of 50

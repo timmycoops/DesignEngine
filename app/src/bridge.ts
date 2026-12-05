@@ -1548,6 +1548,8 @@ export interface TableModelView {
   off_lists: OffList[];
   /** How many rows hold each level's positions, in order: 0 is an empty node, named before the design (0119). */
   rows_at: number[][];
+  /** The first row holding each level's positions, in order; null for an empty node (0119). */
+  first_at: (number | null)[][];
   /** Words columns that could be a level. */
   words: string[];
   fields: FieldView[];
