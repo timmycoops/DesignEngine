@@ -106,10 +106,26 @@ the Text view, Copy for AI and Python.
   step on a table with Strip › Block › Seam › Zone takes strip, block, seam by its spelling, leaves Zone empty, says
   pit and bench are written too, and the run keeps the levels and 70,000 m³ of coal.
 
+- **Workstream 2, the app shows levels apart** (`tables/levels-app`).
+  - Build's Schema is two parts: Levels, shaded, the chain top down with each level's count of positions (the first
+    dozen on hover), then Fields. A table with no levels offers Strip › Block › Seam and Strip › Block › Bench in one
+    click (`table.levels`), or Levels… to type its own.
+  - Levels… takes a typed name at the bottom (a new level, its words column made empty; or a words field of that name,
+    case ignored, which it takes), the one-click sets when there are none, and the words fields as before. A level with
+    no positions says an input fills them by name or by a column picked.
+  - Each input on Build says how it fills every level under it (`Strip ← strip ✓`, `Seam: not in it, 8 rows without
+    one`), in the warning colour where rows go without, with a column picker beside each for solids and a CSV
+    (`table.input_levels`; "by its name" takes a pick off).
+  - The Grid puts the level columns first, top down, shaded, under a Levels heading, and the fields after them under
+    Fields, in their own order; a table with no levels shows as it did (`levelsFirst`).
+  - The words and order are `app/src/panels/levelWords.ts`; tests `app/tests/levelsApp.test.mjs` (the sets, a level
+    typed in from nothing or from a field, refusals, the fill line's words with counts, levels first in the grid).
+
 ## Known limits
 
-- Until workstream 2 the app's Levels… still lists only words fields to make levels from; `table.levels` (Python, the
-  command line) takes a new name now.
+- Not yet tried by hand in the app: the two-part Schema, Levels… from nothing, the fill line and its picker, the Grid's
+  Levels heading.
+- The fill picker lists the table's fields, not only the columns that input brings.
 - `table.levels` still refuses a numbers field as a level; `table.schema` makes it words first.
 - Until workstream 3 `table.schema` is reached from Python and the command line only; the sheet sends it.
 - A rename isn't followed into scripts (table and object scripts) or a dataflow's own field names; a formula reading

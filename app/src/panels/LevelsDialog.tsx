@@ -1,14 +1,17 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { tableModel, type TableLevel, type TableModelView } from '@/bridge';
-import { IconButton, KitDialog, PanelButton, type Said, SaidLine, saidOf, saidOfError, Select, TextButton } from '@/design-system/kit';
+import { IconButton, KitDialog, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
+import { addLevel, LEVEL_SETS, levelSet } from './levelWords';
 import { isBenchLevel as isBench, isSeamLevel as isSeam, moved, ordered } from './tableFields';
 
 /**
- * A table's levels and their positions (the Build Plan's "Fields and levels in the app plan", decision 5): the levels
- * top down, each moved up or down or taken out, one added from a words column; each level's positions as chips dragged
+ * A table's levels and their positions (the Build Plan's "Fields and levels in the app plan", decision 5; decision 0118):
+ * the levels top down, each moved up or down or taken out, one added by name before any data (its words column made,
+ * empty, filled by an input bringing it by name) or from a words field; on a table with none, Strip › Block › Seam or
+ * Strip › Block › Bench in one click. Each level's positions as chips dragged
  * into order, with Natural order, From the seam model for a seam and Top down for a bench; a position a run added since
  * flagged new. One Set runs `table.levels`, one undo. The tree, breakdown and grid follow.
  */
@@ -19,6 +22,7 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
   const [changed, setChanged] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [drag, setDrag] = useState<{ level: number; at: number } | null>(null);
+  const [typed, setTyped] = useState('');
 
   const load = () =>
     tableModel(table)
@@ -38,6 +42,13 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
   };
   const isNew = (level: string, word: string) => (view?.new_positions ?? []).some(([l, w]) => l === level && w === word);
   const free = (view?.words ?? []).filter((w) => !levels.some((l) => l.name === w));
+  const add = () => {
+    const next = addLevel(levels, typed, view?.words ?? []);
+    if (typeof next === 'string') return setSaid(refused(next));
+    update(next);
+    setTyped('');
+    setSaid(null);
+  };
 
   const set = async () => {
     try {
@@ -55,7 +66,7 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
       onClose={onClose}
       width={820}
       title={`Levels of ${name}`}
-      line="Top down, each with its positions in order. The tree, breakdown and grid follow them; a word a run adds goes at the end, flagged new."
+      line="The table's structure, top down: every row is a node, a position on each level. Name them before any data; an input fills each by name. The tree, breakdown and grid follow them; a word a run adds goes at the end, flagged new."
       aside={<SaidLine said={said} inline slot="levels-said" />}
       foot={
         <>
@@ -67,6 +78,17 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
       }
     >
       <div className="flex max-h-[60vh] min-h-0 flex-col gap-2 overflow-auto" data-slot="levels-list">
+        {levels.length === 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded border border-dashed p-2 text-xs" data-slot="levels-sets">
+            <span className="text-muted-foreground">No levels yet. In one click:</span>
+            {LEVEL_SETS.map((names) => (
+              <PanelButton row key={names.join('›')} onClick={() => update(levelSet(names))} data-slot="levels-set-of" data-names={names.join(' › ')}>
+                {names.join(' › ')}
+              </PanelButton>
+            ))}
+            <span className="text-muted-foreground">or type each below, top down.</span>
+          </div>
+        )}
         {levels.map((l, i) => (
           <div key={l.name} className="rounded border p-2 text-xs" data-level={l.name}>
             <div className="flex items-center gap-1">
@@ -108,10 +130,16 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
                   {isNew(l.name, w) ? ' · new' : ''}
                 </span>
               ))}
-              {(l.positions ?? []).length === 0 && <span className="text-muted-foreground">No words in this column yet.</span>}
+              {(l.positions ?? []).length === 0 && <span className="text-muted-foreground">No positions yet: an input that brings {l.name} by name fills them, or Build picks the column that does.</span>}
             </div>
           </div>
         ))}
+        <div className="flex flex-wrap items-center gap-2" data-slot="levels-add">
+          <TextInput className="h-7 w-48" value={typed} onChange={setTyped} label="A level's name" placeholder="+ A level: Strip, Block, Seam" onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <PanelButton row disabled={!typed.trim()} onClick={add} data-slot="levels-add-typed">
+            Add at the bottom
+          </PanelButton>
+        </div>
         {free.length > 0 && (
           <Select
             aria-label="Add a level from a words column"

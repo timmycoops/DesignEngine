@@ -11,6 +11,7 @@ import { CalculatedEditor } from './CalculatedEditor';
 import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
+import { fillsAll, fillWords, LEVEL_SETS, levelSet } from './levelWords';
 import { blocksFitting } from './newCase';
 import { runTableSteps } from './tableRun';
 import { byHandRow } from './buildWords';
@@ -68,7 +69,7 @@ export function BuildView({ table }: { table: { id: string; name: string } }) {
       {build && model && (
         <div className="max-w-[72rem] space-y-4 p-3">
           <Schema table={table} model={model} onSaid={setSaid} />
-          <Inputs table={table} build={build} onSaid={setSaid} />
+          <Inputs table={table} build={build} model={model} onSaid={setSaid} />
           <Steps table={table} build={build} model={model} onSaid={setSaid} onSettings={() => setSettings(true)} />
           <Checks table={table} onSaid={setSaid} />
           <Ready table={table} fields={model.fields.length} changed={changed} />
@@ -130,7 +131,11 @@ function RunBar({ table, steps, onSaid }: { table: { id: string; name: string };
 
 const KIND_WORDS: Record<string, string> = { source: 'from its inputs', entered: 'typed in', written: 'by a step', calculated: 'a formula' };
 
-/** Schema (decision 5): the levels top down and the fields with how each adds up; + Field before or after any data. */
+/**
+ * Schema (decision 5; decision 0118): two parts, the levels (the table's structure, top down) and then the fields (what
+ * sits inside it), each with how it adds up; levels named before any data, Strip › Block › Seam in one click; + Field
+ * before or after any data.
+ */
 function Schema({ table, model, onSaid }: { table: { id: string; name: string }; model: TableModelView; onSaid: (s: Said | null) => void }) {
   const { runRecord } = useWorkspace();
   const [dialog, setDialog] = useState<'levels' | 'fields' | null>(null);
@@ -147,11 +152,15 @@ function Schema({ table, model, onSaid }: { table: { id: string; name: string };
     onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') ?? `${name} added`));
     if (!reply.error) (setName(''), setUnit(''));
   };
-  const levels = model.levels.map((l) => l.name);
+  const levels = model.levels;
+  const setOf = async (names: string[]) => {
+    const reply = await runRecord('table.levels', { table: table.id, levels: levelSet(names) });
+    onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') ?? `levels ${names.join(' › ')}`));
+  };
   return (
     <Part
       title="Schema"
-      line="Its levels, top down, and its fields: what each is, its unit and basis, how it adds up."
+      line="Its levels, the structure every row sits in, then its fields, what each row holds."
       slot="build-schema"
       empty={null}
       add={
@@ -169,10 +178,33 @@ function Schema({ table, model, onSaid }: { table: { id: string; name: string };
       }
     >
       <div className="space-y-2">
-        <div>
-          <span className="text-muted-foreground">Levels </span>
-          {levels.length ? levels.join(' › ') : <span className="text-muted-foreground">none yet: Levels… sets them from its words fields, top down</span>}
+        <div className="rounded border border-border bg-muted/40 px-2 py-1.5" data-slot="build-levels-part">
+          <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Levels</div>
+          {levels.length ? (
+            <div className="flex flex-wrap items-center gap-1" data-slot="build-levels-chain">
+              {levels.map((l, i) => (
+                <span key={l.name} className="inline-flex items-center gap-1">
+                  {i > 0 && <span className="text-muted-foreground">›</span>}
+                  <span className="rounded border border-border bg-card px-1.5 py-0.5 font-semibold" data-slot="build-level" data-name={l.name} title={positionsTip(l.positions ?? [])}>
+                    {l.name}
+                  </span>
+                  <span className="text-muted-foreground tabular-nums">{(l.positions ?? []).length.toLocaleString('en-AU')}</span>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2" data-slot="build-levels-none">
+              <span className="text-muted-foreground">None yet. Name them before any data, top down:</span>
+              {LEVEL_SETS.map((names) => (
+                <PanelButton row key={names.join('›')} onClick={() => void setOf(names)} data-slot="build-levels-set" data-names={names.join(' › ')}>
+                  {names.join(' › ')}
+                </PanelButton>
+              ))}
+              <span className="text-muted-foreground">or Levels… to type your own.</span>
+            </div>
+          )}
         </div>
+        <div className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Fields</div>
         {adding && (
           <div className="flex flex-wrap items-center gap-2 rounded border border-border p-1.5" data-slot="build-field-form">
             <TextInput className="h-6 w-40" value={name} onChange={setName} label="The field's name" placeholder="name" />
@@ -231,6 +263,12 @@ function Schema({ table, model, onSaid }: { table: { id: string; name: string };
   );
 }
 
+/** A level's positions on hover: how many, and the first dozen. */
+function positionsTip(positions: string[]): string {
+  if (positions.length === 0) return 'No positions yet: an input fills them';
+  return `${positions.length.toLocaleString('en-AU')} positions: ${positions.slice(0, 12).join(', ')}${positions.length > 12 ? '…' : ''}`;
+}
+
 /** How a field adds up, in a word or two. */
 function ruleWords(rule: { by: string; field?: string }): string {
   if (rule.by === 'sum') return 'adds';
@@ -238,8 +276,11 @@ function ruleWords(rule: { by: string; field?: string }): string {
   return rule.by.replace('_', ' ');
 }
 
-/** Inputs (decision 6): a row each with its rows; Refresh and Remove; + From solids, + From a CSV, + By hand. */
-function Inputs({ table, build, onSaid }: { table: { id: string; name: string }; build: Build; onSaid: (s: Said | null) => void }) {
+/**
+ * Inputs (decision 6): a row each with its rows; Refresh and Remove; + From solids, + From a CSV, + By hand. Under each,
+ * how it fills the table's levels (decision 0118): by name, or a column picked where the names differ.
+ */
+function Inputs({ table, build, model, onSaid }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void }) {
   const { runRecord } = useWorkspace();
   const [form, setForm] = useState<'solids' | 'hand' | 'again' | null>(null);
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
@@ -253,6 +294,8 @@ function Inputs({ table, build, onSaid }: { table: { id: string; name: string };
     said(await runRecord('table.refresh_input', { table: table.id, at }), 'read again');
   };
   const remove = async (at: number) => said(await runRecord('table.remove_input', { table: table.id, at }), 'taken off');
+  const pick = async (at: number, level: string, column: string) => said(await runRecord('table.input_levels', { table: table.id, at, levels: { [level]: column } }), `${level} ← ${column}`);
+  const pickable = model.fields.map((f) => f.name).filter((n) => n !== 'input');
   const hasSolids = build.inputs.some((i) => i.kind === 'solids');
   return (
     <Part
@@ -294,6 +337,31 @@ function Inputs({ table, build, onSaid }: { table: { id: string; name: string };
             <IconButton label="Take this input off, and its rows" onClick={() => void remove(at)} data-slot="build-input-remove">
               <X className="size-3" />
             </IconButton>
+            {input.levels.length > 0 && (
+              <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 pl-28" data-slot="build-input-fills" data-all={fillsAll(input.levels) ? '' : undefined}>
+                {input.levels.map((f) => (
+                  <span key={f.level} className={cn('inline-flex items-center gap-1', (f.from === null || f.without > 0) && 'text-warning')} data-slot="build-input-fill" data-level={f.level}>
+                    {fillWords(f)}
+                    {input.picks && (
+                      <Select
+                        className="h-5 w-32"
+                        aria-label={`The column that fills ${f.level}`}
+                        value={f.from && pickable.includes(f.from) ? f.from : ''}
+                        onChange={(e) => void pick(at, f.level, e.target.value)}
+                        data-slot="build-input-pick"
+                      >
+                        <option value="">{f.from ? 'by its name' : 'pick a column…'}</option>
+                        {pickable.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
           </li>
         ))}
       </ol>
