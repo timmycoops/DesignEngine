@@ -1546,6 +1546,8 @@ export interface TableModelView {
   new_positions: [string, string][];
   /** Rows off a Fixed level's list (0119). */
   off_lists: OffList[];
+  /** How many rows hold each level's positions, in order: 0 is an empty node, named before the design (0119). */
+  rows_at: number[][];
   /** Words columns that could be a level. */
   words: string[];
   fields: FieldView[];
@@ -1563,6 +1565,9 @@ export const tableSchemaText = (table: string) => invoke<{ text: string; brief: 
 /** Text read as one `table.schema` change, checked on a copy: the change Apply sends and what it would do; a line or row
  * refused is thrown. */
 export const tableSchemaFromText = (table: string, text: string) => invoke<{ schema: Record<string, unknown>; said: string[] }>('table_schema_from_text', { table, text });
+/** A level's positions as typed (decision 0119): a list, a range (`1-20`, `B01-B12`) or a column pasted from Excel, in
+ * order; a word twice or a range past 10,000 is thrown, named. */
+export const levelPositions = (text: string) => invoke<string[]>('level_positions', { text });
 
 /** A library file's item (Recipe and library plan, decision 4): its name, what it's for, its revision and what it holds. */
 export interface LibraryItem {
