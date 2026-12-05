@@ -198,7 +198,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
           </PanelButton>
           <PanelButton onClick={onClose}>Close</PanelButton>
           <PanelButton variant="default" disabled={!ready} onClick={() => void apply()} data-slot="schema-apply">
-            Apply {counts.changed + counts.added + counts.renamed + counts.takenOut || ''} {counts.changed + counts.added + counts.renamed + counts.takenOut === 1 ? 'change' : 'changes'}
+            {applyWords(counts)}
           </PanelButton>
         </>
       }
@@ -316,6 +316,13 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
       </div>
     </KitDialog>
   );
+}
+
+/** Apply's button: how many rows it changes, or the new order alone. */
+function applyWords(c: { changed: number; added: number; renamed: number; takenOut: number; moved: boolean }): string {
+  const n = c.changed + c.added + c.renamed + c.takenOut;
+  if (n === 0) return c.moved ? 'Apply the new order' : 'Apply';
+  return `Apply ${n} ${n === 1 ? 'change' : 'changes'}`;
 }
 
 /** One cell: typed for a name, unit or weight; picked from its choices for the rest; shown only where it can't be set. */
