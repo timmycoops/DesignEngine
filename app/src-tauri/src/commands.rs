@@ -1031,6 +1031,39 @@ pub async fn table_schema_check(table: ObjectId, mut schema: serde_json::Value, 
     .await?
 }
 
+/// The Edit schema sheet's Text view (decision 0118, workstream 4): the table's schema as text and the brief Copy for AI
+/// gives.
+#[tauri::command]
+pub async fn table_schema_text(table: ObjectId, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let object = app.session.project().object(table).ok_or("no such object")?;
+        let zd_core::Body::Table(t) = &object.body else {
+            return Err("not a table".to_string());
+        };
+        Ok(serde_json::json!({ "text": zd_commands::builtin::schema_text(t), "brief": zd_commands::builtin::schema_brief(&object.name, t) }))
+    })
+    .await?
+}
+
+/// The Text view's text read as one `table.schema` change and checked on a copy, nothing written: the change Apply sends
+/// and what it would do, or the first line or row refused.
+#[tauri::command]
+pub async fn table_schema_from_text(table: ObjectId, text: String, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let zd_core::Body::Table(t) = &app.session.project().object(table).ok_or("no such object")?.body else {
+            return Err("not a table".to_string());
+        };
+        let schema = zd_commands::builtin::schema_from_text(t, table, &text)?;
+        let (_, said) = zd_commands::builtin::apply_schema(t, &schema)?;
+        Ok(serde_json::json!({ "schema": schema, "said": said }))
+    })
+    .await?
+}
+
 /// A table's levels and fields for the Levels and Fields dialogs (Fields and levels in the app plan).
 #[tauri::command]
 pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {

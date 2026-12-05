@@ -1,7 +1,7 @@
 import { GripVertical } from 'lucide-react';
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react';
-import { tableModel, tableSchemaCheck } from '@/bridge';
-import { KitDialog, ok, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextInput } from '@/design-system/kit';
+import { tableModel, tableSchemaCheck, tableSchemaFromText, tableSchemaText } from '@/bridge';
+import { Choice, KitDialog, ok, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import {
@@ -51,6 +51,12 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
   const [drag, setDrag] = useState<number | null>(null);
   // The row just added by typing at the end, its name cell taking the typing on.
   const [fresh, setFresh] = useState<string | null>(null);
+  // The Text view (workstream 4): the schema a line a field, as read from the table, as typed, and the engine's reading.
+  const [mode, setMode] = useState<'sheet' | 'text'>('sheet');
+  const [text, setText] = useState('');
+  const [textFrom, setTextFrom] = useState('');
+  const [brief, setBrief] = useState('');
+  const [textCheck, setTextCheck] = useState<{ ok: boolean; text: string; schema?: Record<string, unknown> } | null>(null);
 
   const load = () =>
     tableModel(table)
@@ -61,8 +67,18 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
         setPick(new Set());
       })
       .catch((e) => setSaid(saidOfError(e)));
+  const loadText = () =>
+    tableSchemaText(table)
+      .then((t) => {
+        setText(t.text);
+        setTextFrom(t.text);
+        setBrief(t.brief);
+        setTextCheck(null);
+      })
+      .catch((e) => setSaid(saidOfError(e)));
   useEffect(() => {
     void load();
+    if (mode === 'text') void loadText();
   }, [table]);
 
   const counts = useMemo(() => changeCounts(rows, before), [rows, before]);
@@ -83,6 +99,46 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
     };
   }, [change, counts.any, local.length, table]);
 
+  const showText = () => {
+    if (counts.any) return setSaid(refused('Apply or Undo all the sheet’s changes first: the text is read from the table as it stands.'));
+    setSaid(null);
+    setMode('text');
+    void loadText();
+  };
+  const showSheet = () => {
+    if (text !== textFrom) return setSaid(refused('Apply or Undo all the text’s changes first: the sheet is read from the table as it stands.'));
+    setSaid(null);
+    setMode('sheet');
+  };
+  const textChanged = mode === 'text' && text !== textFrom;
+  // The text read as one change and checked on a copy as it's typed: what Apply would do, or the line it refuses.
+  useEffect(() => {
+    if (!textChanged) return setTextCheck(null);
+    let live = true;
+    const wait = setTimeout(() => {
+      tableSchemaFromText(table, text)
+        .then((r) => live && setTextCheck({ ok: true, text: r.said.length ? r.said.join('; ') : 'nothing changes', schema: r.schema }))
+        .catch((e) => live && setTextCheck({ ok: false, text: String(e) }));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [text, textChanged, table]);
+  const copyForAi = async () => {
+    await navigator.clipboard.writeText(brief.replace(textFrom, text));
+    setSaid(ok('The schema and how to write it copied: paste it to an AI, then paste its answer back over the text'));
+  };
+  const applyText = async () => {
+    if (!textCheck?.schema) return;
+    try {
+      const reply = await runRecord('table.schema', textCheck.schema);
+      setSaid(saidOf(reply));
+      if (!reply.error) await Promise.all([load(), loadText()]);
+    } catch (e) {
+      setSaid(saidOfError(e));
+    }
+  };
   const problems = (list: string[], done: string) => setSaid(list.length ? refused(`${list.length} not set: ${list.slice(0, 3).join('; ')}${list.length > 3 ? '…' : ''}`) : done ? ok(done) : null);
   const edit = (at: number, column: Column, text: string) => {
     const row = rows[at];
@@ -185,10 +241,28 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
       onClose={onClose}
       width={1180}
       title={`Schema of ${name}`}
-      line="A row a level, then a row a field. Type over a cell, or pick many (Find, Ctrl or Shift on ⋮) and set them from one. Ctrl+D fills down, Delete takes rows out, Ctrl+C and Ctrl+V go to and from Excel. Nothing is written until Apply."
+      line={
+        mode === 'sheet'
+          ? 'A row a level, then a row a field. Type over a cell, or pick many (Find, Ctrl or Shift on ⋮) and set them from one. Ctrl+D fills down, Delete takes rows out, Ctrl+C and Ctrl+V go to and from Excel. Nothing is written until Apply.'
+          : 'The levels on one line, then a line a field: what it holds, its unit, basis, how it adds up and what fills it. A field left out is taken out; was renames. Copy for AI takes the text and how to write it. Nothing is written until Apply.'
+      }
       aside={<SaidLine said={said} inline slot="schema-said" />}
       foot={
-        <>
+        mode === 'text' ? (
+          <>
+            <span className={cn('mr-auto min-w-0 truncate text-xs', textCheck && !textCheck.ok ? 'text-destructive' : 'text-muted-foreground')} data-slot="schema-text-check" title={textCheck?.text}>
+              {!textChanged ? 'No changes.' : textCheck ? (textCheck.ok ? `Checked: ${textCheck.text}.` : `Refused: ${textCheck.text}`) : 'Checking…'}
+            </span>
+            <PanelButton disabled={!textChanged} onClick={() => (setText(textFrom), setSaid(null))} data-slot="schema-undo-all">
+              Undo all
+            </PanelButton>
+            <PanelButton onClick={onClose}>Close</PanelButton>
+            <PanelButton variant="default" disabled={!textChanged || !textCheck?.schema} onClick={() => void applyText()} data-slot="schema-apply">
+              Apply
+            </PanelButton>
+          </>
+        ) : (
+          <>
           <span className={cn('mr-auto min-w-0 truncate text-xs', check && !check.ok ? 'text-destructive' : 'text-muted-foreground')} data-slot="schema-check" title={check?.text}>
             {countWords(counts)}.{' '}
             {local.length > 0 ? <span className="text-destructive">{local.join('; ')}</span> : check ? (check.ok ? `Checked: ${check.text}.` : `Refused: ${check.text}`) : counts.any ? 'Checking…' : ''}
@@ -200,11 +274,27 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
           <PanelButton variant="default" disabled={!ready} onClick={() => void apply()} data-slot="schema-apply">
             {applyWords(counts)}
           </PanelButton>
-        </>
+          </>
+        )
       }
     >
       <div className="flex min-h-0 flex-col gap-2 text-xs" onKeyDown={onKeyDown} onPaste={onPaste} data-slot="schema-sheet">
         <div className="flex flex-wrap items-center gap-2">
+          <Choice
+            value={mode}
+            options={['sheet', 'text'] as const}
+            labels={{ sheet: 'Sheet', text: 'Text' }}
+            label="The schema as a sheet, a row a field, or as text, a line a field"
+            onChange={(m) => (m === 'text' ? showText() : showSheet())}
+          />
+          {mode === 'text' ? (
+            <span className="ml-auto flex flex-wrap items-center gap-1">
+              <PanelButton row onClick={() => void copyForAi()} title="The text with how to write it, to paste to an AI; paste its answer back over the text" data-slot="schema-copy-ai">
+                Copy for AI
+              </PanelButton>
+            </span>
+          ) : (
+          <>
           <TextInput className="w-56" value={find} onChange={findPick} label="Find: picks every row whose name holds it" placeholder="Find: ash picks every ash field" data-slot="schema-find" />
           <span className="text-muted-foreground" data-slot="schema-picked">
             {picked.size === 0 ? 'none picked' : `${picked.size} row${picked.size === 1 ? '' : 's'} picked: a cell typed in one sets them all`}
@@ -237,7 +327,19 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
               Paste from Excel
             </PanelButton>
           </span>
+          </>
+          )}
         </div>
+        {mode === 'text' ? (
+          <textarea
+            className={cn('h-[60vh] w-full rounded-md border border-input bg-input/20 p-2 font-mono text-xs leading-5 outline-none focus-visible:border-ring', textCheck && !textCheck.ok && 'border-destructive')}
+            aria-label="The schema as text, a line a field"
+            spellCheck={false}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            data-slot="schema-text"
+          />
+        ) : (
         <div className="max-h-[60vh] min-h-0 overflow-auto rounded border border-border">
           <table className="w-full border-separate border-spacing-0" data-slot="schema-rows">
             <thead className="sticky top-0 z-10 bg-card text-left text-[11px] text-muted-foreground">
@@ -313,6 +415,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
             </tbody>
           </table>
         </div>
+        )}
       </div>
     </KitDialog>
   );

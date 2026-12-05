@@ -2,6 +2,7 @@
 // a field; Find and one cell setting many, Ctrl+D, Excel copy and paste, Copy from a table, and the one `table.schema`
 // Apply sends. Run with `pnpm test`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { changeCounts, copyFrom, countWords, fillDown, found, moveRow, pasteCells, schemaChange, setCell, setPicked, sheetOf, sheetProblems, toTsv } from '../src/panels/schemaRows.ts';
 
@@ -111,4 +112,18 @@ test('Copy from a table lays its levels and settings over the same names and add
   assert.deepEqual(names(rows).slice(0, 3), ['strip', 'Block', 'Seam'], 'the levels above the fields, in the other table’s order');
   assert.equal(rows.find((r) => r.name === 'volume').unit, 'm³');
   assert.deepEqual(schemaChange(rows, mine).levels, [{ name: 'strip' }, { name: 'Block' }, { name: 'Seam' }]);
+});
+
+test('the Text view: Sheet or Text, the text read and checked by the engine, Copy for AI, one table.schema on Apply (workstream 4)', () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const sheet = read('src/panels/SchemaSheet.tsx');
+  for (const slot of ['schema-text', 'schema-text-check', 'schema-copy-ai']) assert.ok(sheet.includes(`data-slot="${slot}"`), slot);
+  assert.match(sheet, /labels=\{\{ sheet: 'Sheet', text: 'Text' \}\}/);
+  assert.match(sheet, /tableSchemaFromText\(table, text\)/);
+  assert.match(sheet, /runRecord\('table\.schema', textCheck\.schema\)/);
+  // A view's changes are applied or undone before the other is shown: each is read from the table as it stands.
+  assert.match(sheet, /Apply or Undo all the sheet’s changes first/);
+  assert.match(sheet, /Apply or Undo all the text’s changes first/);
+  const shell = read('src-tauri/src/main.rs');
+  for (const command of ['table_schema_text', 'table_schema_from_text']) assert.ok(shell.includes(`commands::${command}`), command);
 });

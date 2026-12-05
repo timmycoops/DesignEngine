@@ -307,3 +307,51 @@ fn the_sheet_s_change_as_the_app_sends_it_is_taken_whole() {
     assert!((zd_commands::reserves_view::add_up_column(&t, "ash", &all).unwrap() - 7600.0 / 600.0).abs() < 1e-12);
     assert!(t.column("note").is_none());
 }
+
+#[test]
+fn the_schema_as_text_reads_back_as_no_change_and_an_edit_is_one_change() {
+    let mut s = session();
+    let id = export(&mut s);
+    s.run("table.schema", json!({ "table": id, "levels": [{ "name": "Strip", "was": "strip" }, { "name": "Block", "was": "block" }], "fields": [{ "name": "ash", "unit": "%", "basis": "air_dried" }] })).unwrap();
+    let t = table(&s, id);
+    let text = zd_commands::builtin::schema_text(&t);
+    assert_eq!(
+        text,
+        ["levels: Strip › Block", "input: words, the input", "ash: %, air dried, weighted by coal, the input", "seam: words, the input", "coal: adds, the input", "note: words, the input"].join("\n")
+    );
+    // Read back as it was written: a change that changes nothing.
+    let same = zd_commands::builtin::schema_from_text(&t, id, &text).unwrap();
+    let (next, said) = zd_commands::builtin::apply_schema(&t, &same).unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(next, t);
+
+    // Edited as a planner or an AI would: Block renamed Panel, seam moved up to be a level, coal renamed with a unit and
+    // basis, cv added typed in, the note's line gone. One change, one undo.
+    let edited = "# levels first\nlevels: Strip › Panel (was Block) › seam\ninput: words, the input\nash: %, air dried, weighted by Coal (t), the input\n\nCoal (t): was coal, t, in situ, adds, the input\ncv: MJ/kg, typed in\n";
+    let params = zd_commands::builtin::schema_from_text(&t, id, edited).unwrap();
+    assert_eq!(params.take_out, ["note"]);
+    let record = s.run("table.schema", serde_json::to_value(&params).unwrap()).unwrap();
+    assert!(record.messages[0].contains("taken out note (1 value lost)"), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["Strip", "Panel", "seam"]);
+    assert_eq!(columns(&t), ["input", "Strip", "Panel", "seam", "ash", "Coal (t)", "cv"]);
+    assert_eq!(t.column("cv").unwrap().kind, zd_core::ColumnKind::Entered);
+    // Ash weighted by coal under its new name, known: (10 × 100 + 14 × 300 + 12 × 200) / 600 = 12.666… %, to 1e-12.
+    let all: Vec<usize> = (0..t.rows()).collect();
+    assert!((zd_commands::reserves_view::add_up_column(&t, "ash", &all).unwrap() - 7600.0 / 600.0).abs() < 1e-12);
+    s.undo().unwrap();
+    assert_eq!(table(&s, id).level_names(), ["Strip", "Block"], "one undo");
+
+    // A line that can't be read is refused by its number, and nothing is sent.
+    let t = table(&s, id);
+    for (text, said) in [
+        ("levels: Strip › Block\nash weighted by coal", "line 2: ash weighted by coal has no colon"),
+        ("levels: Strip\ncoal: t, kg", "line 2: coal: kg isn't a basis, a rule or what fills it, and its unit is t already"),
+        ("seam: words, t", "line 1: seam holds words: words have no unit"),
+        ("yield: %, a formula", "line 1: yield: a calculated field is made with its formula"),
+        ("coal: adds, adds", "line 1: coal has a rule twice"),
+    ] {
+        let e = zd_commands::builtin::schema_from_text(&t, id, text).err().unwrap_or_default();
+        assert!(e.starts_with(said), "{e:?} for {text:?}");
+    }
+}

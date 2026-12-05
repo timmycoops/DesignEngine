@@ -540,4 +540,16 @@ fn a_reserves_step_takes_the_table_s_levels_by_name_and_says_what_differs() {
     nodes.sort();
     assert_eq!(nodes, ["B1_L", "B1_U", "B2_L", "B2_U"], "strip 3's two blocks, coal and waste on each seam's leaf, strip 3 shared");
     near(total(&t, "Insitu\\Coal\\volume"), 70_000.0, "the coal");
+    // Its schema as text (decision 0118 ws4), every field the run wrote with its folders, reads back as no change.
+    let text = zd_commands::builtin::schema_text(&t);
+    assert!(text.starts_with("levels: strip › block › seam › Zone\n") && text.contains("Insitu\\Coal\\volume: m3, adds, a step"), "{text}");
+    let same = zd_commands::builtin::schema_from_text(&t, id, &text).unwrap();
+    assert!(same.take_out.is_empty(), "{:?}", same.take_out);
+    let (next, said) = zd_commands::builtin::apply_schema(&t, &same).unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    // Every column as it was, by name; only their order put levels first, as an Apply does.
+    assert_eq!(next.columns.len(), t.columns.len());
+    assert!(t.columns.iter().all(|c| next.column(&c.name) == Some(c)));
+    assert_eq!(zd_commands::builtin::schema_text(&next), text);
+    assert!(t.column("Zone").is_some_and(|c| c.kind == zd_core::ColumnKind::Source), "a level the dataflow writes none of keeps its words column, empty");
 }
