@@ -405,6 +405,18 @@ impl PySession {
         to_py(py, &serde_json::to_value(g).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's pivot (decision 0121, workstream 1): `ask` gives `down` and `across` (two of its levels), `field`, and
+    /// optionally `node` (the level words of the node whose leaves go in) and `when` (a filter). Every cell, each row's
+    /// and column's total and the whole are added up by the field's own rule over their own leaves.
+    fn table_pivot(&self, py: Python<'_>, table: &str, ask: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let ask: zd_commands::table_pivot::PivotAsk = serde_json::from_value(from_py(ask)?).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let project = self.inner.project();
+        let o = project.object(object_id(table)?).ok_or_else(|| CommandError::new_err("no such table"))?;
+        let zd_core::Body::Table(t) = &o.body else { return Err(CommandError::new_err(format!("{} isn't a table", o.name))) };
+        let p = zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(p).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// The nodes one of a table's ranges holds now, by name (decision 0113), the range by its name or id.
     fn range_nodes(&self, table: &str, range: &str) -> PyResult<Vec<String>> {
         let all = zd_commands::builtin::table_ranges(self.inner.project(), object_id(table)?).map_err(|e| CommandError::new_err(e.to_string()))?;

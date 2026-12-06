@@ -1130,6 +1130,22 @@ pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: Sta
     .await?
 }
 
+/// A table's pivot (decision 0121, workstream 1): one field, a level down and a level across, over the leaves under a
+/// node, every cell and total added up by the field's own rule.
+#[tauri::command]
+pub async fn table_pivot(table: ObjectId, ask: zd_commands::table_pivot::PivotAsk, state: State<'_, AppState>) -> Result<zd_commands::table_pivot::Pivot, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        let project = app.session.project();
+        match &project.object(table).ok_or("no such object")?.body {
+            zd_core::Body::Table(t) => zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()),
+            _ => Err("not a table".to_string()),
+        }
+    })
+    .await?
+}
+
 /// The rows under one of a chart's marks, as the chart counted them (a scatter's point by its row): the first `limit`
 /// with their words and the chart's fields, and the solids on their leaves, for the grid under the chart and Select its
 /// solids (decision 0117, workstream 3b).

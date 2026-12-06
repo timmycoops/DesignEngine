@@ -4071,3 +4071,39 @@ fn a_move_asking_for_more_than_is_there_stops_the_block() {
 // the demo, PIT B and the large mine (`testdata/synthetic/starter_steps_match.py`); 5c-1 took the built-in steps out,
 // so the tests above, written for them, run the starter steps and give the same known answers.
 
+
+#[test]
+fn a_pivot_s_totals_are_the_breakdown_s_nodes() {
+    use zd_commands::reserves_view::breakdown;
+    use zd_commands::table_pivot::{PivotAsk, pivot};
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = dataflow(&mut s, &["initialise", "in_situ", "join_benches"]);
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
+    let t = table(&s, created(&record)[0]);
+    let pit = breakdown(&t, &["Pit".into()], &[]).unwrap();
+    let mut checked = 0;
+    for f in pit.fields.iter().filter(|f| f.words.is_none() && f.values[0].is_some()) {
+        let rule = t.column(&f.column).and_then(|c| c.rule.clone());
+        if rule.is_none() {
+            continue;
+        }
+        let p = pivot(&t, &PivotAsk { node: vec!["Pit".into()], down: "seam".into(), across: "strip".into(), field: f.column.clone(), ..Default::default() }).unwrap();
+        // The whole is the pit's node; each column's total is its strip's node.
+        assert_eq!(p.total, pit.fields.iter().find(|g| g.column == f.column).unwrap().values[0], "{} total", f.column);
+        for (k, strip) in p.columns.iter().enumerate() {
+            let b = breakdown(&t, &["Pit".into(), strip.clone()], &[]).unwrap();
+            let node = b.fields.iter().find(|g| g.column == f.column && g.words.is_none()).and_then(|g| g.values[0]);
+            assert_eq!(p.column_totals[k], node, "{} in strip {strip}", f.column);
+        }
+        // A field that adds up: each row's and column's cells sum to its total.
+        if p.adds_up {
+            for (r, row) in p.cells.iter().enumerate() {
+                let sum: f64 = row.iter().flatten().sum();
+                assert!(close(sum, p.row_totals[r].unwrap_or(0.0)), "{} seam {}", f.column, p.rows[r]);
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 20, "{checked} fields checked");
+}
