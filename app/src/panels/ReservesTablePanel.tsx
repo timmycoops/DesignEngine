@@ -8,22 +8,22 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { asPutBack, breakdownCsv, cellText, columnsOnScreen, columnsShown, fieldRows, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
-import { onItem, onPickNode, pickedNodeNow, pickNode, setTableView, type TableView, tableViewOf } from '@/workspace/tablesSide';
+import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, type TableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
-import { FieldsDialog } from './FieldsDialog';
-import { LevelsDialog } from './LevelsDialog';
+import { SchemaSheet } from './SchemaSheet';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
 import { useTableAnalyse } from './AnalyseView';
 import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
-import { type Across, type Fields, lookOf, onLook, type Show, setLook } from './tableLook';
+import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
 import { RibbonGroup, RibbonRow, type RibbonTab, TableRibbon } from './TableRibbon';
 import { TableFormButton, useOwnObjects } from './TableItem';
+import { TableSheets } from './TableSheets';
 import { runTableSteps } from './tableRun';
 
 /**
@@ -124,15 +124,16 @@ export function ReservesTable({
   const [updating, setUpdating] = useState(false);
   /** A calculated column open in its editor (decision 6): the one changed, or a new one. */
   const [calcOpen, setCalcOpen] = useState<{ editing: CalculatedColumn | null } | null>(null);
-  // The table's Fields and Levels dialogs (Fields and levels in the app plan, decisions 1, 3 and 5), and an ask for
-  // Fields from What opening changed (decision 6).
-  const [fieldsOpen, setFieldsOpen] = useState<{ focus?: string; needs?: boolean } | null>(null);
-  const [levelsOpen, setLevelsOpen] = useState(false);
+  // The table's Fields and Levels, sheets beside it (decision 0121, decision 7), and an ask for Fields from What opening
+  // changed (decision 6). Edit schema… is the whole schema as one sheet in front of it.
+  const [schemaOpen, setSchemaOpen] = useState(false);
   const needing = useMemo(() => (grid?.every ?? []).filter(needsBasis).length, [grid]);
   useEffect(() => {
     const take = () => {
       const ask = takeFieldsAsk(tableId);
-      if (ask) setFieldsOpen({ needs: ask.needs });
+      if (!ask) return;
+      openSheet(tableId, 'fields', { needsOnly: ask.needs });
+      if (head === undefined) openItem('case', tableId);
     };
     take();
     return onFieldsAsk(take);
@@ -568,15 +569,17 @@ export function ReservesTable({
       live = false;
     };
   }, [tableKey]);
-  const own = useOwnObjects(table?.id ?? null);
+  const ownTables = useOwnObjects(table?.id ?? null).filter((o) => o.kind === 'parameter table');
   /** Run (decision 0117, decision 8): the table's steps one at a time, one undo, the step going said as it runs. */
   const [runLine, setRunLine] = useState<string | null>(null);
+  const cancelRun = useRef(false);
   const runTable = async () => {
     if (!table || runLine !== null) return;
+    cancelRun.current = false;
     setSaid(null);
     setRunLine('Starting…');
     try {
-      setSaid(await runTableSteps(table, { runRecord, undoTo }, setRunLine));
+      setSaid(await runTableSteps(table, { runRecord, undoTo }, setRunLine, () => cancelRun.current));
     } finally {
       setRunLine(null);
     }
@@ -625,27 +628,47 @@ export function ReservesTable({
       {words}
     </PanelButton>
   );
-  const levelsButton = (
-    <PanelButton row disabled={!table} title="The table's levels top down and each one's positions in order: the tree, breakdown and grid follow them" onClick={() => setLevelsOpen(true)} data-slot="open-levels">
-      Levels…
+  // A set-up sheet (decision 7), beside the table on its own tab; the Reserves table docked on Design brings that tab
+  // forward with it, the sheets being the tab's.
+  const docked = head === undefined;
+  const toSheet = (sheet: Sheet, ask: Parameters<typeof openSheet>[2] = {}) => {
+    openSheet(tableId, sheet, ask);
+    if (docked) openItem('case', tableId);
+  };
+  const flipSheet = (sheet: Sheet) => (docked ? toSheet(sheet) : toggleSheet(tableId, sheet));
+  // A set-up sheet's button (decision 7): pressed while its sheet is open beside the table, pressed again to close it.
+  const sheetButton = (sheet: Sheet, words: ReactNode, tip: string, slot: string) => (
+    <PanelButton row variant={look.sheet === sheet ? 'default' : 'outline'} title={tip} onClick={() => flipSheet(sheet)} data-slot={slot}>
+      {words}
     </PanelButton>
   );
-  const fieldsButton = (
-    <PanelButton row disabled={!table} title="How each field splits and adds, its basis and unit, set in one go; a header's right-click opens it at that field" onClick={() => setFieldsOpen({})} data-slot="open-fields">
-      Fields…
-      {needing > 0 && <span className="rounded border border-warning px-1 text-[10px] text-warning" title={`${needing} tonnages or qualities with no basis`}>{needing}</span>}
-    </PanelButton>
+  const levelsButton = sheetButton('levels', 'Levels', "The table's levels top down and each one's positions in order: the tree, breakdown and grid follow them", 'open-levels');
+  const fieldsButton = sheetButton(
+    'fields',
+    <>
+      Fields
+      {needing > 0 && (
+        <span className="rounded border border-warning px-1 text-[10px] text-warning" title={`${needing} tonnages or qualities with no basis`}>
+          {needing}
+        </span>
+      )}
+    </>,
+    "How each field splits and adds, its basis and unit, set in one go; a header's right-click opens it at that field",
+    'open-fields',
   );
+  const parametersButton = sheetButton('parameters', 'Parameters', "The table's own parameter tables, the values its dataflow reads, and Run", 'setup-parameters');
+  const dataflowButton = sheetButton('dataflow', 'Dataflow', 'What Run does to its rows in order, and its reserves dataflow: each step on or off, the parameter tables it reads', 'setup-dataflow');
+  const inputsButton = sheetButton('inputs', 'Inputs', 'Where its rows come from: its solids, a CSV or rows typed in, each read again only on Refresh', 'setup-inputs');
   const setupGroup = (
     <RibbonGroup name="Set up">
       <RibbonRow>
         {levelsButton}
         {fieldsButton}
-        {setupButton('parameters', 'Parameters', "The table's own parameter tables, the values its dataflow reads", 'setup-parameters')}
+        {parametersButton}
       </RibbonRow>
       <RibbonRow>
-        {setupButton('recipe', 'Dataflow', 'Its reserves dataflow a step at a time, each step with what goes in and comes out', 'setup-dataflow')}
-        {setupButton('build', 'Inputs and steps', 'What the table is made from and the steps its Run makes, its checks, and whether a schedule can map it', 'setup-build')}
+        {dataflowButton}
+        {inputsButton}
       </RibbonRow>
     </RibbonGroup>
   );
@@ -669,11 +692,11 @@ export function ReservesTable({
           <ObjectMenu object={table} what="table" onDeleted={onDeleted} />
           <span className="flex flex-wrap items-center" data-slot="table-has">
             {tree && count(filtered ? `${fmt(tree.leaves)} of ${wordsOf(filterRows.length, 'leaf', 'leaves')}` : wordsOf(tree.leaves, 'leaf', 'leaves'), 'Every leaf a row, in the Grid', () => setView('grid'), 'has-leaves')}
-            {breakdown && count(wordsOf(breakdown.levels.length, 'level', 'levels'), breakdown.levels.join(' › '), () => setLevelsOpen(true), 'has-levels')}
-            {fieldCount !== null && count(wordsOf(fieldCount, 'field', 'fields'), 'How each field splits and adds, its basis and unit', () => setFieldsOpen({}), 'has-fields')}
-            {listed && count(wordsOf(listed.inputs.length, 'input', 'inputs'), listed.inputs.join(', ') || 'Nothing goes in yet', () => goTo('build'), 'has-inputs')}
-            {listed && count(wordsOf(listed.steps.length, 'step', 'steps'), listed.steps.join(', ') || 'No steps yet', () => goTo('build'), 'has-steps')}
-            {count(wordsOf(own.length, 'parameter table', 'parameter tables'), own.map((o) => o.name).join(', ') || 'None of its own yet', () => goTo('parameters'), 'has-parameters')}
+            {breakdown && count(wordsOf(breakdown.levels.length, 'level', 'levels'), breakdown.levels.join(' › '), () => flipSheet('levels'), 'has-levels')}
+            {fieldCount !== null && count(wordsOf(fieldCount, 'field', 'fields'), 'How each field splits and adds, its basis and unit', () => flipSheet('fields'), 'has-fields')}
+            {listed && count(wordsOf(listed.inputs.length, 'input', 'inputs'), listed.inputs.join(', ') || 'Nothing goes in yet', () => flipSheet('inputs'), 'has-inputs')}
+            {listed && count(wordsOf(listed.steps.length, 'step', 'steps'), listed.steps.join(', ') || 'No steps yet', () => flipSheet('dataflow'), 'has-steps')}
+            {count(wordsOf(ownTables.length, 'parameter table', 'parameter tables'), ownTables.map((o) => o.name).join(', ') || 'None of its own yet', () => flipSheet('parameters'), 'has-parameters')}
           </span>
           <span
             className={cn('shrink-0 rounded border px-1.5', outOfDate ? 'border-warning text-warning' : listed?.last_run_unix_ms ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
@@ -687,7 +710,7 @@ export function ReservesTable({
               type="button"
               className={cn('shrink-0 rounded border px-1.5 hover:bg-accent', listed.schedule_ready ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
               title={listed.schedule_said}
-              onClick={() => goTo('build')}
+              onClick={() => flipSheet('ready')}
               data-slot="table-ready"
             >
               {listed.schedule_ready ? 'Ready for a schedule' : 'Not ready for a schedule'}
@@ -702,6 +725,11 @@ export function ReservesTable({
                 <PanelButton row variant="default" disabled={runLine !== null} title="Runs the table's steps in order, one undo; never reads an input again (Refresh does)" onClick={() => void runTable()} data-slot="table-run">
                   <Play className="size-3" /> Run
                 </PanelButton>
+                {runLine !== null && (
+                  <PanelButton row onClick={() => (cancelRun.current = true)} title="Stops before the next step and takes back what this Run did" data-slot="table-cancel">
+                    Cancel
+                  </PanelButton>
+                )}
               </RibbonGroup>
               <RibbonGroup name="View">
                 <Choice value={(onTable ? view : '') as Show} options={SHOWS} labels={SHOW_LABELS} onChange={setView} label="The node's fields broken down, every leaf as a grid, or its balance of coal and waste from Imported to Scheduled" />
@@ -879,8 +907,39 @@ export function ReservesTable({
           )}
           {ribbonTab === 'setup' && (
             <>
-              {setupGroup}
+              <RibbonGroup name="Structure">
+                <RibbonRow>
+                  {levelsButton}
+                  {fieldsButton}
+                </RibbonRow>
+                <RibbonRow>
+                  <PanelButton row onClick={() => setSchemaOpen(true)} title="The whole schema as one sheet: many changes, Excel copy and paste, one Apply, one undo" data-slot="setup-edit-schema">
+                    Edit schema…
+                  </PanelButton>
+                </RibbonRow>
+              </RibbonGroup>
+              <RibbonGroup name="Dataflow">
+                <RibbonRow>
+                  {parametersButton}
+                  {dataflowButton}
+                </RibbonRow>
+                <RibbonRow>
+                  {setupButton('recipe', 'A step at a time', 'A block followed through its reserves dataflow in place of the table: what each step read and did', 'setup-step-at-a-time')}
+                  <PanelButton row onClick={() => toSheet('dataflow', { form: 'settings' })} title="Its add-ons, settings tables in order and where each field comes from" data-slot="setup-settings">
+                    Settings…
+                  </PanelButton>
+                </RibbonRow>
+              </RibbonGroup>
               <RibbonGroup name="Inputs">
+                <RibbonRow>
+                  {inputsButton}
+                  <PanelButton row onClick={() => toSheet('inputs', { form: 'solids' })} title="Block solids copied or moved onto a layer of its own, a row a solid" data-slot="setup-add-solids">
+                    + From solids
+                  </PanelButton>
+                  <PanelButton row onClick={() => toSheet('inputs', { form: 'hand' })} title="A row typed in, each field and its value" data-slot="setup-add-hand">
+                    + By hand
+                  </PanelButton>
+                </RibbonRow>
                 <RibbonRow>
                   {forms && <TableFormButton table={tableId} form="template" />}
                   {forms && <TableFormButton table={tableId} form="again" />}
@@ -904,6 +963,7 @@ export function ReservesTable({
                 <RibbonRow>
                   {setupButton('analyse', 'Charts and views', 'Its saved views and charts, and its checks', 'analyse-open')}
                   {setupButton('ranges', 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
+                  {sheetButton('checks', 'Checks', 'Whether its numbers hold: no rows like these, a total within a tolerance, or every block balances', 'analyse-checks')}
                 </RibbonRow>
                 {forms && (
                   <RibbonRow>
@@ -936,9 +996,10 @@ export function ReservesTable({
         </TableRibbon>
         {forms}
       </div>
-      {fieldsOpen && <FieldsDialog table={table.id} name={table.name} focus={fieldsOpen.focus} needsOnly={fieldsOpen.needs} onClose={() => setFieldsOpen(null)} />}
-      {levelsOpen && <LevelsDialog table={table.id} name={table.name} onClose={() => setLevelsOpen(false)} />}
+      {schemaOpen && <SchemaSheet table={table.id} name={table.name} onClose={() => setSchemaOpen(false)} />}
       {updating && <UpdateRecords target={{ of: 'table', table: table.id }} keys={[...levelsNow, 'case']} what={['leaf', 'leaves']} onClose={() => setUpdating(false)} />}
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className={cn('flex min-h-0 flex-1 flex-col', onTable && 'hidden')} data-slot="table-other">
         {other}
       </div>
@@ -1063,7 +1124,7 @@ export function ReservesTable({
                 onEdit={(c, cells) => void enter(c, cells)}
                 onRemove={(c) => void removeColumn(c)}
                 onEditCalc={(c) => c.calculated && setCalcOpen({ editing: c.calculated })}
-                onField={(c) => setFieldsOpen({ focus: c.name })}
+                onField={(c) => toSheet('fields', { focus: c.name })}
               />
             </div>
           )}
@@ -1184,6 +1245,9 @@ export function ReservesTable({
             )}
           </div>
         </div>
+      </div>
+      </div>
+      {!docked && <TableSheets table={table} onRun={() => void runTable()} running={runLine !== null} />}
       </div>
     </div>
   );

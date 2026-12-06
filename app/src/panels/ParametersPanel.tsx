@@ -59,17 +59,22 @@ const isEditable = (o: ObjectSummary) => o.kind === 'parameter_table' || o.kind 
 /** A new script being written, before it's saved (decision 0099). */
 const NEW_SCRIPT = 'new-script';
 
-export function Parameters({ shown = null, list = true }: { shown?: string | null; list?: boolean } = {}) {
+export function Parameters({ shown = null, list = true, again = 0 }: { shown?: string | null; list?: boolean; again?: number } = {}) {
   const { summary, selection, toolAsk } = useWorkspace();
   const objects = useMemo(() => (summary?.objects ?? []).filter(isEditable), [summary]);
   const [id, setId] = useState<string | null>(shown);
-  // The table, dataflow or script opened in the Tables side's list, which then stands for this list (decision 0108).
+  // The table, dataflow or script opened in the Tables side's list, which then stands for this list (decision 0108);
+  // asked for again (`again`, a table's own object picked once more) it comes back after a pick elsewhere.
   useEffect(() => {
     if (shown) setId(shown);
-  }, [shown]);
+  }, [shown, again]);
   const last = selection[selection.length - 1] ?? null;
-  // A table or dataflow picked anywhere is the one shown.
+  // A table or dataflow picked anywhere is the one shown: picked while this is open, not one left picked before it
+  // opened, which would stand in front of the one asked for (a table's Parameters sheet, decision 0121).
+  const pickedBefore = useRef(last);
   useEffect(() => {
+    if (last === pickedBefore.current) return;
+    pickedBefore.current = last;
     if (last && objects.some((o) => o.id === last)) setId(last);
   }, [last, objects]);
   // A formula asked for from elsewhere (a notebook cell's Edit, decision 0081): its dataflow shown, the formula opened.

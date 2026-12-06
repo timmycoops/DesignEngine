@@ -498,8 +498,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const added = await until(() => (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check added') && document.querySelector('[data-slot="row-dataflow"]'), 30_000);
   expect('Add a dataflow puts Check added after the case’s and opens it in the case', !!added, said7());
 
-  // Its settings, today's Setup view, on Build from its steps (decision 0117, decision 2): the dataflows after the
-  // reserves one, in run order.
+  // Its settings, today's Setup view, in the table's Dataflow sheet beside the case (decision 0121, decision 7): the
+  // dataflows after the reserves one, in run order.
   document.querySelector<HTMLElement>('[data-slot="case-setup"]')?.click();
   const afterIt = await until(() => {
     const items = [...document.querySelectorAll<HTMLElement>('[data-slot="setup-row-dataflows"] [data-item]')].map((e) => e.dataset.item);
@@ -513,9 +513,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const inSetup = (slot: string) => !!setupBox?.querySelector(`[data-slot="${slot}"]`);
   const onScreen = (slot: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)].some((e) => e.offsetParent !== null);
   expect(
-    "its settings are their own view on Build: framed with Done, Build's parts and the case's working area out of sight",
-    !!setupBox && inSetup('setup-title') && inSetup('setup-done') && !onScreen('build-schema') && !onScreen('case-flow') && !onScreen('case-columns'),
-    { title: inSetup('setup-title'), build: onScreen('build-schema'), flow: onScreen('case-flow'), columns: onScreen('case-columns') },
+    "its settings open in the Dataflow sheet beside the case, framed with Done, the steps' list out of sight",
+    !!setupBox && !!setupBox.closest('[data-slot="table-sheet"][data-sheet="dataflow"]') && inSetup('setup-title') && inSetup('setup-done') && !onScreen('build-steps'),
+    { title: inSetup('setup-title'), sheet: setupBox?.closest<HTMLElement>('[data-slot="table-sheet"]')?.dataset.sheet, steps: onScreen('build-steps') },
   );
   const setupRuns = [...(setupBox?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim() ?? '').filter((t) => /\bRun\b/.test(t));
   expect('the Setup has no Run of its own', setupRuns.length === 0, setupRuns);
@@ -544,11 +544,11 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock);
   await picture?.('case-setup-view');
   document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
-  // Done: back to Build, the reserves step with Settings… on it.
+  // Done: back to the Dataflow sheet's steps, the reserves step with Settings… on it.
   document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
   const back = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);
-  expect('Done leaves its settings for Build', !!back);
-  // Esc does the same, opened again from the reserves step on Build.
+  expect('Done leaves its settings for the steps', !!back);
+  // Esc does the same, opened again from the reserves step.
   document.querySelector<HTMLElement>('[data-slot="build-step-settings"]')?.click();
   await until(() => document.querySelector('[data-slot="setup-title"]'), 5_000);
   const doneButton = document.querySelector<HTMLElement>('[data-slot="setup-done"]');
@@ -619,7 +619,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     { lines, said: said?.slice(0, 240), undos: undosAfter - undosBefore },
   );
   const steps = [...document.querySelectorAll<HTMLElement>('[data-slot="build-step"]')].map((s) => s.dataset.kind);
-  expect('Build shows its steps: Interrogate, then the reserves dataflow', steps.join() === 'interrogate,reserves', steps);
+  expect('its Dataflow sheet shows its steps: Interrogate, then the reserves dataflow', steps.join() === 'interrogate,reserves', steps);
   const fresh = await until(() => (figure('Check new', 'rom_coal') > 0 ? rowOf('Check new') : null), 30_000);
   expect('Check new has its figures', !!fresh, { rom: figure('Check new', 'rom_coal'), base: figure('Reserves Base', 'rom_coal') });
   results.template_rom_against_base = { check_new: figure('Check new', 'rom_coal'), base: figure('Reserves Base', 'rom_coal') };

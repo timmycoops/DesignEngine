@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type Basis, type FieldRule, type FieldView, type FractionSet, tableModel, type TableModelView } from '@/bridge';
-import { Check, DialogList, KitDialog, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
+import { Check, DialogList, KitDialog, KitSheet, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import { BASIS_WORDS, KIND_WORDS } from './tableGrid';
@@ -33,7 +33,9 @@ interface Edit {
  * factor or what its total shows, its basis and its unit. One Set runs `table.fields` once, one undo; a refusal is said
  * with the field named and nothing written. + Fraction set adds a set's empty columns (`table.fraction_set`).
  */
-export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table: string; name: string; focus?: string; needsOnly?: boolean; onClose: () => void }) {
+export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = false, more }: { table: string; name: string; focus?: string; needsOnly?: boolean; onClose: () => void; docked?: boolean; more?: ReactNode }) {
+  // Docked beside the table on its tab (decision 0121, decision 7), else a dialog in front of it.
+  const Frame = docked ? KitSheet : KitDialog;
   const { runRecord } = useWorkspace();
   const [view, setView] = useState<TableModelView | null>(null);
   const [edits, setEdits] = useState<Map<string, Edit>>(new Map());
@@ -196,9 +198,10 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
 
   const needCount = (view?.fields ?? []).filter((f) => f.needs_basis).length;
   return (
-    <KitDialog
+    <Frame
       open
       onClose={onClose}
+      tools={more}
       width={980}
       title={`Fields of ${name}`}
       line="How each field splits and adds, its basis and unit. Its kind is where it came from and isn't set here."
@@ -275,7 +278,7 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose }: { table
           </tbody>
         </table>
       </DialogList>
-    </KitDialog>
+    </Frame>
   );
 }
 

@@ -9,6 +9,7 @@ import type { DockviewApi } from 'dockview-react';
 import { openProject, projectSummary, type ProjectSummary, runCommand, saveProject, tableScheduleReady, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { openHome, openItem, setTableView } from '../workspace/tablesSide';
+import { closeSheet, openSheet } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
 
@@ -29,10 +30,12 @@ const cell = (id: string) => q(`[data-slot="tables-row"][data-id="${id}"] [data-
 const line = (name: string) => q(`[data-slot="build-ready"] [data-slot="build-ready-line"][data-line="${name}"]`);
 const lines = () => [...document.querySelectorAll<HTMLElement>('[data-slot="build-ready-line"]')];
 const fixOf = (name: string) => line(name)?.querySelector<HTMLButtonElement>('[data-slot="build-ready-fix"]') ?? null;
-const closeDialog = async () => {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await wait(300);
+// The table itself with Ready for a schedule beside it (decision 0121, decision 7), where Build's last part was.
+const readySheet = (table: string) => {
+  setTableView('grid', table);
+  openSheet(table, 'ready');
 };
+const sheetOpen = () => q('[data-slot="table-sheet"]')?.dataset.sheet ?? null;
 
 export async function checkReady(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
   const picture = viewport
@@ -68,13 +71,13 @@ export async function checkReady(path: string, log: (line: string) => void, show
   expect('the Tables list ticks Base and 50m as ready', baseCell?.dataset.tone === 'ok' && cell(other.id)?.dataset.tone === 'ok', { base: baseCell?.textContent, other: cell(other.id)?.textContent });
   await picture?.('ready-1-tables-list');
 
-  // Base on Build: the last part, its four lines met, its Scheduled fields named.
+  // Base's Ready for a schedule, from its header: its four lines met, its Scheduled fields named.
   openItem('case', base.id);
-  setTableView('build');
+  readySheet(base.id);
   const head = await until(() => q('[data-slot="build-ready-head"]'), 20_000);
   q('[data-slot="build-ready"]')?.scrollIntoView();
   const met = lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`);
-  expect('Build ends with Ready for a schedule: four lines met, no buttons', head?.dataset.ready === 'true' && met.length === 4 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
+  expect('Ready for a schedule: four lines met, no buttons', head?.dataset.ready === 'true' && met.length === 4 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
   const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
   expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
   await picture?.('ready-2-build');
@@ -95,7 +98,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
   await picture?.('ready-3-tables-list-missing');
 
   openItem('case', typed);
-  setTableView('build');
+  readySheet(typed);
   const levelsFix = await until(() => fixOf('levels'), 15_000);
   const nodesFix = fixOf('nodes');
   expect('its levels line has Levels… and its names line Show them', levelsFix?.textContent === 'Levels…' && nodesFix?.textContent === 'Show them', {
@@ -105,10 +108,10 @@ export async function checkReady(path: string, log: (line: string) => void, show
   q('[data-slot="build-ready"]')?.scrollIntoView();
   await picture?.('ready-4-missing');
   levelsFix?.click();
-  const levelsDialog = await until(() => q('[data-slot="levels-list"]'), 10_000);
-  expect('Levels… opens the levels dialog', !!levelsDialog);
-  await closeDialog();
-  nodesFix?.click();
+  const levelsSheet = await until(() => q('[data-slot="table-sheet"] [data-slot="levels-list"]'), 10_000);
+  expect('Levels… opens the Levels sheet in its place, beside the table', !!levelsSheet && sheetOpen() === 'levels');
+  readySheet(typed);
+  (await until(() => fixOf('nodes'), 15_000))?.click();
   const filter = await until(() => {
     const v = q<HTMLInputElement>('input[aria-label="Filter the leaves"]')?.value ?? '';
     return v.trim() ? v : null;
@@ -121,15 +124,15 @@ export async function checkReady(path: string, log: (line: string) => void, show
 
   openItem('case', base.id);
   // Its in situ coal tonnes' basis taken off: Fields… on the coal field.
-  setTableView('build');
+  readySheet(base.id);
   await show((await runCommand('table.fields', { table: base.id, fields: [{ name: coal, no_basis: true }] })).summary);
   const coalFix = await until(() => fixOf('coal_and_waste'), 15_000);
   expect('without a basis on its coal tonnes, the coal and waste line has Fields…', coalFix?.textContent === 'Fields…', { said: line('coal_and_waste')?.textContent });
   coalFix?.click();
-  const fieldRow = await until(() => q(`[data-slot="fields-list"] [data-field="${CSS.escape(coal)}"]`), 10_000);
-  expect('Fields… opens on the coal tonnes field', !!fieldRow, { shown: document.querySelectorAll('[data-slot="fields-list"] [data-field]').length });
+  const fieldRow = await until(() => q(`[data-slot="table-sheet"] [data-slot="fields-list"] [data-field="${CSS.escape(coal)}"]`), 10_000);
+  expect('Fields… opens the Fields sheet on the coal tonnes field', !!fieldRow && sheetOpen() === 'fields', { shown: document.querySelectorAll('[data-slot="fields-list"] [data-field]').length });
   await picture?.('ready-6-fields');
-  await closeDialog();
+  closeSheet(base.id);
   await show(await undo());
   const coalBack = await tableScheduleReady(base.id);
   expect('undone, it is ready again', coalBack.ready, coalBack.said);
@@ -146,7 +149,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
   if (again) {
     showPanel(api, 'case');
     openItem('case', again.id);
-    setTableView('build');
+    readySheet(again.id);
     await until(() => q('[data-slot="build-ready-head"]'), 15_000);
     q('[data-slot="build-ready"]')?.scrollIntoView();
     await picture?.('ready-7-reopened');

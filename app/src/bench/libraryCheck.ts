@@ -12,6 +12,7 @@ import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { tabOf, tablesDock } from '../panels/tableTabs';
 import { setTableView, tabsNow } from '../workspace/tablesSide';
+import { closeSheet, lookOf } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
 
@@ -57,7 +58,7 @@ const row = (section: string, name: string) => {
   else if (section !== 'case') q('[data-slot="library-open"]')?.click();
   return null;
 };
-/** One of the table's buttons on its header and ribbon: Grid, Parameters, Inputs and steps (Build), and the like. */
+/** One of the table's buttons on its header and ribbon: Grid, Parameters, Dataflow, and the like. */
 const viewButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-bar"] button')].find((b) => b.textContent?.trim() === words) ?? null;
 /** A tab of the table's ribbon in front (decision 0121, decision 3): Home, Set up, Analyse or Share. */
 const ribbon = async (tab: 'home' | 'setup' | 'analyse' | 'share') => {
@@ -118,7 +119,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const libraryRows = [...document.querySelectorAll<HTMLElement>('[data-slot="library-list"] [data-slot="tables-item"]')].map((r) => r.dataset.name ?? '');
   expect("the library is a page of its own, and no table's own dataflow or parameter table is in it", libraryRows.length > 0 && !libraryRows.some((n) => n.endsWith('(Reserves Base)') || n.endsWith('(Reserves 50m)')), { rows: libraryRows.length });
 
-  // Base on its grid, then its Parameters, then its steps from Build.
+  // Base on its grid, then its Parameters sheet, then its steps from its Dataflow sheet.
   (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
   const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
@@ -130,17 +131,18 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   viewButton('Parameters')?.click();
   const own = await until(() => {
     const o = [...document.querySelectorAll<HTMLElement>('[data-slot="own-objects"] [data-slot="own-object"]')];
-    return o.length >= 2 ? o : null;
+    return o.length >= 1 ? o : null;
   }, 15_000);
-  const editor = await until(() => shown(q('[data-tool-panel="parameters"]')), 10_000);
-  expect('Parameters lists its own objects, every one its own, the first in the editor', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor, { own: own?.length ?? 0 });
+  const editor = await until(() => shown(q('[data-slot="table-sheet"][data-sheet="parameters"] [data-tool-panel="parameters"]')), 10_000);
+  expect('the Parameters sheet lists its own parameter tables and dataflows, every one its own, the first in the editor, the table beside it', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor && !!shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
-  // Its reserves dataflow a step at a time, from its step on Build (decision 0117, decision 2): no Recipe tab.
-  viewButton('Inputs and steps')?.click();
-  (await until(() => q('[data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
+  // Its reserves dataflow a step at a time, from its step in the Dataflow sheet (decision 0121, decision 7): no Recipe tab.
+  viewButton('Dataflow')?.click();
+  (await until(() => q('[data-slot="table-sheet"] [data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
   const recipe = await until(() => shown(q('[data-tool-panel="case"]')), 20_000);
-  expect('Its steps, from the reserves step on Inputs and steps, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
+  expect('A step at a time, from the reserves step in the Dataflow sheet, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
   setTableView('grid');
+  closeSheet(base.id);
 
   // Save one of its parameter tables to the library.
   const assumptions = (await tableRecipe(base.id)).find((o) => o.owned && o.kind === 'parameter table');
@@ -225,20 +227,23 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('+ New table makes New table 1, opened with its name to type over; renamed, it is on the front screen with no rows', named.startsWith('New table') && !!renamed && listed2?.dataset.rows === '0', { named, renamed: !!renamed, rows: listed2?.dataset.rows });
   await picture?.('library-8-new-table');
 
-  // Build (decision 0117, decision 2; workstream 2b): the new table, empty, built from its Build tab: a field laid out
-  // first, the design's 9 blocks taken in, a row each, Interrogate added, then Run, a step at a time, one undo.
+  // Built from its sheets (decision 0121, decision 7; before it, Build of decision 0117): the new table, empty, opens
+  // with its Inputs beside it; a field laid out first in Fields, the design's 9 blocks taken in, a row each, Interrogate
+  // added in Dataflow, then Run, a step at a time, one undo.
   (await until(() => row('case', 'Haul by strip'), 10_000))?.click();
-  const build = await until(() => q('[data-slot="build-schema"]'), 15_000);
-  expect('a new table opens on Build, its empty parts saying what their + buttons do', !!build && !!q('[data-slot="build-inputs-empty"]') && !!q('[data-slot="build-steps-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'build');
-  q('[data-slot="build-add-field"]')?.click();
+  const inputs = await until(() => q('[data-slot="table-sheet"][data-sheet="inputs"]'), 15_000);
+  expect('a new table opens on itself with its Inputs sheet beside it, saying what its + buttons do', !!inputs && !!q('[data-slot="build-inputs-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'grid');
+  q('[data-slot="table-bar"] [data-slot="open-fields"]')?.click();
+  (await until(() => q('[data-slot="sheet-add-field"]'), 10_000))?.click();
   await typeIn("The field's name", 'comment');
   pick(q<HTMLSelectElement>('select[aria-label="Numbers or words"]'), 'words');
   pick(q<HTMLSelectElement>('select[aria-label="What fills it"]'), 'entered');
   await wait(100);
-  q('[data-slot="build-field-add"]')?.click();
-  const field = await until(() => q('[data-slot="build-field"][data-name="comment"]'), 10_000);
-  expect('+ Field lays out a field before any data', !!field && (field.textContent ?? '').includes('typed in'));
-  q('[data-slot="build-add-solids"]')?.click();
+  q('[data-slot="sheet-field-add"]')?.click();
+  const field = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-field="comment"]'), 10_000);
+  expect('+ Field in the Fields sheet lays out a field before any data', !!field && (field.textContent ?? '').includes('entered'));
+  q('[data-slot="table-bar"] [data-slot="setup-inputs"]')?.click();
+  (await until(() => q('[data-slot="build-add-solids"]'), 10_000))?.click();
   const layerPick = await until(() => {
     const sel = q<HTMLSelectElement>('[data-slot="build-solids-form"] select[aria-label="The layer the blocks are on"]');
     return sel && [...sel.options].some((o) => o.textContent?.startsWith('9 blocks (')) ? sel : null;
@@ -249,15 +254,18 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const solidsIn = await until(() => (Number(q('[data-slot="build-input"][data-kind="solids"]')?.dataset.rows ?? 0) > 0 ? q('[data-slot="build-input"][data-kind="solids"]') : null), 60_000);
   const rowsIn = Number(solidsIn?.dataset.rows ?? 0);
   expect('+ From solids takes the 9 blocks in, a row a solid', rowsIn > 1000, { rows: rowsIn });
+  q('[data-slot="table-bar"] [data-slot="setup-dataflow"]')?.click();
+  const noSteps = await until(() => q('[data-slot="table-sheet"][data-sheet="dataflow"] [data-slot="build-steps-empty"]'), 10_000);
+  expect('its Dataflow sheet says it has no steps and what each + button adds', !!noSteps);
   q('[data-slot="build-add-interrogate"]')?.click();
   (await until(() => q('[data-slot="build-interrogate-form-add"]'), 5_000))?.click();
   const step = await until(() => q('[data-slot="build-step"][data-kind="interrogate"]'), 10_000);
   expect('+ Interrogate adds the step against the seam model', !!step);
   await picture?.('library-9-build');
   const undos = await undoMark();
-  q('[data-slot="build-run"]')?.click();
+  q('[data-slot="sheet-run"]')?.click();
   const ran = await until(() => {
-    const text = q('[data-slot="build-said"]')?.textContent ?? '';
+    const text = q('[data-slot="table-bar"]') && q(`[data-tool-panel="reserves-table"][data-table="${q('[data-slot="table-bar"]')?.dataset.table}"] [data-slot="reserves-said"]`)?.textContent || '';
     return text.startsWith('Ran Haul by strip') || text.includes('refused') ? text : null;
   }, 180_000);
   expect('Run runs Interrogate and reads its solids again, one undo', ran === 'Ran Haul by strip: Interrogate and reading its solids, one undo.' && (await undoMark()) === undos + 1, { said: ran?.slice(0, 160), undos: (await undoMark()) - undos });
@@ -283,7 +291,7 @@ async function checkTabs(path: string, base: string, other: string, show: Show, 
   const kept = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === haul ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
   dock?.getPanel(tabOf(base))?.api.setActive();
   const keptBase = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
-  expect('each tab keeps how its table was shown: the new table on Build, Base on its grid', kept === 'build' && keptBase === 'grid', { haul: kept, base: keptBase });
+  expect('each tab keeps how its table was shown: the new table with its Dataflow sheet open, Base on itself', kept === 'grid' && lookOf(haul).sheet === 'dataflow' && keptBase === 'grid', { haul: kept, sheet: lookOf(haul).sheet, base: keptBase });
 
   // Base and 50m side by side, both on their grids, as a drag of 50m's tab to the right of Base's would lay them.
   (await until(() => row('case', 'Reserves 50m'), 10_000))?.click();

@@ -38,9 +38,10 @@ const button = (slot: string) => document.querySelector<HTMLButtonElement>(slot.
 /** An engine call given `ms` to answer, so a stall says where it was instead of holding the run. */
 const within = <T,>(what: string, p: Promise<T>, ms = 30_000): Promise<T> =>
   Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(`${what} gave no answer in ${ms / 1000} s`)), ms))]);
+/** The Fields or Levels sheet beside the table closed (decision 0121, decision 7), as its close in the corner does. */
 const closeDialog = async () => {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await until(() => !document.querySelector('[data-slot="kit-dialog"]'), 5_000);
+  document.querySelector<HTMLElement>('[data-slot="table-sheet"] [data-slot="kit-sheet-close"]')?.click();
+  await until(() => !document.querySelector('[data-slot="table-sheet"]'), 5_000);
 };
 
 export async function checkFields(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
@@ -124,7 +125,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   // A fraction set, empty.
   button('open-fields')?.click();
   await until(() => document.querySelector('[data-slot="fields-list"] [data-field]'));
-  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="kit-dialog"] button')].find((b) => b.textContent?.includes('+ Fraction set'))?.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="kit-sheet"] button')].find((b) => b.textContent?.includes('+ Fraction set'))?.click();
   await until(() => document.querySelector('[data-slot="fraction-set"]'));
   await wait(300);
   const addSet = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="fraction-set"] button')].find((b) => b.textContent?.includes('Add the set'));

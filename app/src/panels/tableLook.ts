@@ -7,6 +7,8 @@
 export type Show = 'breakdown' | 'grid' | 'balance';
 export type Across = 'leaves' | 'children';
 export type Fields = 'key' | 'all';
+/** A set-up sheet docked on the right of the table (decision 7), and Checks and Ready for a schedule beside them. */
+export type Sheet = 'levels' | 'fields' | 'parameters' | 'dataflow' | 'inputs' | 'checks' | 'ready';
 
 export interface TableLook {
   show: Show;
@@ -19,10 +21,14 @@ export interface TableLook {
   node: string[];
   /** The field folders closed, by their path. */
   folded: string[];
+  /** The sheet open beside the table, if one is. */
+  sheet: Sheet | null;
+  /** Its width in pixels, dragged; null is the sheet's own. */
+  width: number | null;
 }
 
 /** A table opens on its Breakdown, the whole table picked, its leaves across and the total last (decision 4). */
-export const LOOK: TableLook = { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [] };
+export const LOOK: TableLook = { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null };
 
 const looks = new Map<string, TableLook>();
 const listeners = new Set<() => void>();
@@ -40,6 +46,14 @@ export function setLook(table: string, change: Partial<TableLook>) {
 }
 
 const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance'];
+export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'inputs', 'checks', 'ready'];
+
+/** Each sheet's width as it first opens: Levels shows its levels and a level's positions side by side. */
+export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 560, checks: 560, ready: 520 };
+
+/** A width dragged, kept between a narrow sheet and most of a wide screen. */
+export const sheetWidth = (px: number) => Math.round(Math.min(1600, Math.max(320, px)));
+
 const ACROSSES: readonly Across[] = ['leaves', 'children'];
 const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((s) => typeof s === 'string') ? v : null);
 
@@ -53,6 +67,8 @@ export function lookToKeep(look: TableLook): Partial<TableLook> {
   if (look.fields !== LOOK.fields) kept.fields = look.fields;
   if (look.node.length > 0) kept.node = look.node;
   if (look.folded.length > 0) kept.folded = look.folded;
+  if (look.sheet !== null) kept.sheet = look.sheet;
+  if (look.width !== null) kept.width = look.width;
   return kept;
 }
 
@@ -67,6 +83,8 @@ export function lookRead(saved: unknown): TableLook {
     fields: s.fields === 'all' ? 'all' : LOOK.fields,
     node: strings(s.node) ?? LOOK.node,
     folded: strings(s.folded) ?? LOOK.folded,
+    sheet: SHEETS.includes(s.sheet as Sheet) ? (s.sheet as Sheet) : LOOK.sheet,
+    width: typeof s.width === 'number' && Number.isFinite(s.width) ? sheetWidth(s.width) : LOOK.width,
   };
 }
 
@@ -86,3 +104,38 @@ export function looksFrom(saved: unknown) {
   if (saved && typeof saved === 'object') for (const [table, look] of Object.entries(saved)) looks.set(table, lookRead(look));
   notify();
 }
+
+/**
+ * What a sheet is opened on: the field to show, only those needing a basis, a form to open first. `n` counts the asks,
+ * so a sheet already open is made afresh on a new one.
+ */
+export interface SheetAsk {
+  n: number;
+  focus?: string;
+  needsOnly?: boolean;
+  form?: 'solids' | 'hand' | 'settings';
+}
+const NO_ASK: SheetAsk = { n: 0 };
+const asks = new Map<string, SheetAsk>();
+let asked = 0;
+
+/**
+ * A sheet opened beside the table, on what's asked; another open one gives way to it. The one open already, asked for
+ * nothing new, is left as it is, so what's typed in it isn't lost.
+ */
+export function openSheet(table: string, sheet: Sheet, ask: Omit<SheetAsk, 'n'> = {}) {
+  if (lookOf(table).sheet === sheet && Object.keys(ask).length === 0) return;
+  asks.set(table, { ...ask, n: ++asked });
+  setLook(table, { sheet });
+}
+
+/** A sheet's button: it opens its sheet, or closes it when it's the one open. */
+export function toggleSheet(table: string, sheet: Sheet) {
+  if (lookOf(table).sheet === sheet) return setLook(table, { sheet: null });
+  openSheet(table, sheet);
+}
+
+export const closeSheet = (table: string) => setLook(table, { sheet: null });
+
+/** What the open sheet was last asked to show; nothing for one opened with the project. */
+export const sheetAskOf = (table: string): SheetAsk => asks.get(table) ?? NO_ASK;

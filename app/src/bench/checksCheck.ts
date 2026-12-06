@@ -9,6 +9,7 @@ import type { DockviewApi } from 'dockview-react';
 import { openProject, type ProjectSummary, saveProject, tableChecks, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { openHome, openItem, setTableView } from '../workspace/tablesSide';
+import { openSheet } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
 
@@ -36,6 +37,11 @@ const form = () => q('[data-slot="check-form"]');
 const inForm = <T extends HTMLElement>(sel: string) => form()?.querySelector<T>(sel) ?? null;
 const button = (within: HTMLElement | null, text: string) => [...(within?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === text) ?? null;
 const row = (name: string) => q(`[data-slot="build-checks"] [data-slot="check-row"][data-name="${CSS.escape(name)}"]`);
+// The table itself with its Checks sheet beside it (decision 0121, decision 7), where Build's Checks part was.
+const checksSheet = (table: string) => {
+  setTableView('grid', table);
+  openSheet(table, 'checks');
+};
 const buildSaid = () => q('[data-slot="build-said"]')?.textContent ?? '';
 
 export async function checkChecks(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
@@ -65,12 +71,12 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   if (!base || !other) return { ...results, failures };
   const coal = 'Insitu\\Coal\\tonnes';
 
-  // Base on Build: a Checks section, empty.
+  // Base with its Checks sheet: empty.
   showPanel(api, 'case');
   openItem('case', base.id);
-  setTableView('build');
+  checksSheet(base.id);
   const part = await until(() => q('[data-slot="build-checks"]'), 20_000);
-  expect('Build has a Checks section, empty, with + Check', !!part && !!q('[data-slot="build-checks-empty"]') && !!q('[data-slot="build-add-check"]'));
+  expect('its Checks sheet is empty, with + Check', !!part && !!q('[data-slot="build-checks-empty"]') && !!q('[data-slot="build-add-check"]'));
   part?.scrollIntoView();
 
   // + Check: Every block balances, named already.
@@ -123,7 +129,7 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
 
   // The failed check's rows, opened from Build onto Analyse; Select its solids picks them.
   openItem('case', base.id);
-  setTableView('build');
+  checksSheet(base.id);
   (await until(() => row('No small coal')?.querySelector<HTMLButtonElement>('[data-slot="check-open"]'), 15_000))?.click();
   const pane = await until(() => q('[data-slot="check-pane"][data-name="No small coal"]'), 15_000);
   const rows = await until(() => q('[data-slot="check-rows"]'), 15_000);
@@ -134,7 +140,7 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   await picture?.('checks-4-analyse');
 
   // Changed on Build: under 500 t; then undone. Taken off; then undone.
-  setTableView('build');
+  checksSheet(base.id);
   (await until(() => row('No small coal')?.querySelector<HTMLButtonElement>('[data-slot="check-edit"]'), 15_000))?.click();
   await until(form, 10_000);
   set(inForm<HTMLInputElement>('input[aria-label="The rows it looks for"]'), `${coal}: <500`);
@@ -164,7 +170,7 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   if (again) {
     showPanel(api, 'case');
     openItem('case', again.id);
-    setTableView('build');
+    checksSheet(again.id);
     await until(() => row('Coal against 50m'), 15_000);
     q('[data-slot="build-checks"]')?.scrollIntoView();
     await picture?.('checks-5-reopened');

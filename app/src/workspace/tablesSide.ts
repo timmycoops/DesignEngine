@@ -1,3 +1,5 @@
+import { openSheet } from '../panels/tableLook.ts';
+
 /**
  * The Tables side (decision 0108; decision 0117, decisions 3 and 4): a Tables tab (the front screen, the library, the
  * schedule) and a tab for each table open, each table's tab showing it its own way. Kept free of React, so the workspace,
@@ -16,8 +18,11 @@
  */
 export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
 
-/** How a table opens (decision 0112): its grid, its recipe a step at a time, or its own parameters. */
-export type TableView = 'build' | 'grid' | 'analyse' | 'recipe' | 'parameters' | 'ranges';
+/**
+ * What a table's tab shows (decision 0121): `grid`, the table itself (Breakdown, Grid or Balance, its set-up in sheets
+ * beside it); in its place, its reserves dataflow a step at a time (`recipe`), Charts and views (`analyse`) or Ranges.
+ */
+export type TableView = 'grid' | 'analyse' | 'recipe' | 'ranges';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';
@@ -115,14 +120,13 @@ export const tableViewNow = (): TableView => tableViewOf(front());
 /** The table's own parameter table or dataflow shown in its Parameters. */
 export const paramOf = (table: string | null): string | null => (table ? (params.get(table) ?? null) : null);
 export const paramNow = (): string | null => paramOf(front());
-/** Shows one of a table's own in its Parameters: the table in front unless named. */
+/** Shows one of a table's own in its Parameters sheet (or a dataflow in its Dataflow sheet): the table in front unless named. */
 export function showParam(id: string, table: string | null = front()) {
   if (!table) return;
   params.set(table, id);
-  views.set(table, 'parameters');
   tell();
 }
-/** Shows a table as its Build, grid, recipe, parameters or ranges: the table in front unless named. */
+/** Shows a table itself, or a step at a time, its charts and views or its ranges: the table in front unless named. */
 export function setTableView(to: TableView, table: string | null = front() ?? caseNow) {
   if (!table) return;
   views.set(table, to);
@@ -159,12 +163,12 @@ export function openItem(section: Section, id: string | null = null) {
     asked = 'grid';
     section = 'case';
   }
-  // Parameters asked for: the table's own, in its Parameters; with no table open, the Library.
+  // Parameters asked for: the table's own, in its Parameters sheet; with no table open, the Library.
   if (section === 'params') {
     const table = front() ?? caseNow;
     if (table) {
       if (id) params.set(table, id);
-      asked = 'parameters';
+      openSheet(table, 'parameters');
       section = 'case';
       id = table;
     } else section = 'dataflows';
@@ -248,7 +252,7 @@ export function openObject(o: Listed) {
   const owner = ownerOf(o);
   if (owner && o.kind !== 'script') {
     params.set(owner, o.id);
-    views.set(owner, 'parameters');
+    openSheet(owner, 'parameters');
     return openItem('case', owner);
   }
   openItem('dataflows', o.id);
@@ -263,31 +267,21 @@ export const openHome = () => openItem('home');
 let naming: string | null = null;
 export function nameOnOpen(table: string) {
   naming = table;
-  // A new table opens on Build: its schema, inputs and steps (decision 0117, decision 2).
-  views.set(table, 'build');
+  // A new table opens on itself, empty, with its Inputs beside it (decision 0121, decision 7).
+  views.set(table, 'grid');
+  openSheet(table, 'inputs');
 }
 export function takeNaming(table: string): boolean {
   if (naming !== table) return false;
   naming = null;
-  settingsAsked = null;
   return true;
 }
 
-/**
- * The reserves dataflow's settings (today's Setup view) asked for from its steps: its Build opens on them (decision 0117,
- * decision 2). Read once, by that table's Build.
- */
-let settingsAsked: string | null = null;
+/** The reserves dataflow's settings (today's Setup view): shown in the table's Dataflow sheet (decision 0121, decision 7). */
 export function openSettings(table: string | null = front() ?? caseNow) {
   if (!table) return;
-  settingsAsked = table;
-  views.set(table, 'build');
+  openSheet(table, 'dataflow', { form: 'settings' });
   tell();
-}
-export function takeSettings(table: string): boolean {
-  if (settingsAsked !== table) return false;
-  settingsAsked = null;
-  return true;
 }
 
 /** Told whenever what's open, or the case, changes. Returns the way to stop. */
@@ -329,7 +323,6 @@ export function resetItems() {
   views.clear();
   params.clear();
   naming = null;
-  settingsAsked = null;
   caseNow = null;
   picked = null;
   last.clear();
