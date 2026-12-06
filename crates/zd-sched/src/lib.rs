@@ -20,6 +20,6 @@ pub mod tasks;
 
 pub use calendar::{Calendar, Clock};
 pub use inputs::{Fleet, Process, Rate};
-pub use periods::{PeriodKind, event_log, period_table};
+pub use periods::{PeriodKind, event_log, leaf_table, period_table};
 pub use sequence::{Event, Why, sequence};
 pub use tasks::{Links, Plan, Task, plan_tasks};

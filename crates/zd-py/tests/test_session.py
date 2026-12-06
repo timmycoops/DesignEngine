@@ -467,7 +467,7 @@ def a_table_is_scheduled():
     said = "\n".join(n["text"] for n in run["notes"])
     assert "2027-03-01 00:00 to 2027-03-02 12:00, 30 operating hours" in said, said
     assert f"Coal dig: 10,000 t from {coal}, equal to the table's total" in said, said
-    assert len(run["outputs"]) == 4, run["outputs"]
+    assert len(run["outputs"]) == 5, run["outputs"]
 
 
 def main():

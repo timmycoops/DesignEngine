@@ -1,6 +1,8 @@
 //! `schedule.run` (decision 0100, amended 6 December, S1): a schedule of a table that is ready for one, from a processes
-//! table, a fleet table and a calendar table (`zd_sched::inputs`). It writes four new tables on the schedule's layer: the
-//! event log (`<name> events`) and the periods cut from it (`<name> by month`, `by quarter`, `by year`). The reserves
+//! table, a fleet table and a calendar table (`zd_sched::inputs`). It writes five new tables on the schedule's layer: the
+//! event log (`<name> events`), the periods cut from it (`<name> by month`, `by quarter`, `by year`, each with a bar chart
+//! a process saved on it for Analyse), and `<name> by leaf` (S2: when each leaf was dug, on the scheduled table's levels
+//! and with its attributes, so the view colours its blocks by period as it colours them by any field). The reserves
 //! table is only read: a schedule follows the chain (objects, the reserves table, its `Scheduled` fields, then the
 //! schedule by process) and writes back into nothing above it.
 //!
@@ -11,13 +13,18 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, ObjectId, ObjectKind, Table};
-use zd_sched::periods::{PeriodKind, event_log, period_table};
+use zd_sched::periods::{PeriodKind, event_log, leaf_table, period_table};
 use zd_sched::{calendar::when, inputs};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The layer a schedule's tables go on unless another is named.
 pub const SCHEDULES_LAYER: &str = "Schedules";
+
+/// The attribute naming the schedule a table is of, and the one naming which of its tables it is (`events`, `by month`,
+/// `by quarter`, `by year`, `by leaf`).
+pub const SCHEDULE_ATTRIBUTE: &str = "schedule";
+pub const SCHEDULE_TABLE_ATTRIBUTE: &str = "schedule table";
 
 pub struct RunSchedule;
 
@@ -91,6 +98,7 @@ impl Command for RunSchedule {
                 Field::object("by month", ObjectKind::Table, "What was done each month"),
                 Field::object("by quarter", ObjectKind::Table, "What was done each quarter"),
                 Field::object("by year", ObjectKind::Table, "What was done each year"),
+                Field::object("by leaf", ObjectKind::Table, "When each leaf was dug, on the table's levels, for colouring its blocks by period"),
             ],
         }
     }
@@ -131,19 +139,27 @@ impl Command for RunSchedule {
         let clock = calendar.clock(end).map_err(invalid("calendar"))?;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
-        let mut tables = vec![("events".to_string(), event_log(&plan, &fleet, &events, &clock))];
+        // The by-leaf table carries the scheduled table's attributes (its case, its levels' defaults), so the view matches
+        // its rows to the same block solids as the scheduled table's and colours them by when they were dug.
+        let mut tables = vec![("events".to_string(), event_log(&plan, &fleet, &events, &clock), Default::default())];
         for kind in PeriodKind::ALL {
-            tables.push((kind.words().to_string(), period_table(&plan, &fleet, &events, &clock, kind)));
+            tables.push((kind.words().to_string(), period_table(&plan, &fleet, &events, &clock, kind), Default::default()));
         }
-        for (_, t) in &tables {
+        tables.push(("by leaf".to_string(), leaf_table(&plan, &events, &clock), table_object.attributes.clone()));
+        for (_, t, _) in &tables {
             t.check().map_err(|e| CommandError::Invalid(format!("a schedule table is out of shape: {e}")))?;
         }
 
-        // Every process's work adds back to the table's total: taken from it, never worked out again.
+        // Every process's work adds back to the table's total: taken from it, never worked out again. Each table says the
+        // schedule it's of (`schedule`) and which of its tables it is (`schedule table`), so a schedule is found by name.
         let mut outcome = Outcome::new(
             tables
                 .into_iter()
-                .map(|(what, t)| Change::Create { name: format!("{name} {what}"), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(t)) })
+                .map(|(what, t, mut attributes): (String, Table, zd_core::Attributes)| {
+                    attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
+                    attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(what.clone()));
+                    Change::Create { name: format!("{name} {what}"), layer: p.layer.clone(), attributes, body: Body::Table(Arc::new(t)) }
+                })
                 .collect(),
         );
         let mut lines = vec![format!(
