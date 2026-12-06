@@ -1,7 +1,8 @@
-# 0100 — The scheduler: medium to long term, dependencies from the table's levels, a coal blender, Spry imported
+# 0100 — The scheduler: medium to long term, dependencies from the table's levels, a coal blender, our own schedule first
 
 Date: 2026-11-22 · Status: accepted (Tim, 2026-11-22: the twelve decisions of the Build Plan's "Scheduler plan" tab with
-his changes, then "Agree all 12" on its "Dependencies plan" sub-tab)
+his changes, then "Agree all 12" on its "Dependencies plan" sub-tab); amended 2026-12-06 (our own schedule first, Spry
+only a later comparison, no phase gate: see the amendment below)
 
 ## Why
 
@@ -124,13 +125,44 @@ and lags, D4 in the view and the schedule, D5 Spry import, D6 geometry option); 
 compare; B10 reporting. Stage C (worked-out haulage, an optimiser to targets and blends, piles across the horizon,
 size-fraction circuits, dragline detail) gets its own plan when B is in use.
 
+## Amended 6 December: our own schedule first
+
+Tim, 6 December, asked to start: "Dont worry about spry at all", then "Importing for comparison is okay but this is all
+about building our own schedule".
+
+1. **Our own sequencer comes first.** Stage A no longer goes first and gates nothing. Reading a Spry schedule (A1),
+   converting its dataflows (A4, decision 11) and mapping its dependencies (dependencies decision 12, D5) stay possible
+   as a later, optional comparison tool, built only when asked for. Decision 2 is replaced by this one.
+2. **No phase gate.** Decision 10 held the work back so a difference from Spry could be chased on reserves that agree.
+   With the schedule our own, nothing waits for the Phase 4 or 5 gate; PIT B is still where a real case is judged.
+3. **A schedule reads a table** (0110–0119): one that passes Ready for a schedule, every row on its levels' lists
+   (0119). The dependencies' levels are that table's levels (0118); a process links to a quantity folder under
+   `Scheduled` (0102); a case is the schedule's, picking its tables and levers.
+4. **The pictures stay** (A2, A3: the event log and period tables cut from it, colour by period, the slider, the period
+   chart, the Gantt) and show our own schedule.
+
+New order:
+
+- **S1, a thin slice end to end:** the `zd-sched` crate and `schedule.run`; a processes table (name, quantity field,
+  order); one fleet table (unit, the processes it does, its rate an hour); a calendar (start date, hours a day,
+  availability); only the three orders (process order in a blast unit, seams and benches down the stack, block order
+  along each strip); the rule-based sequencer digging as fast as the fleet and the orders allow, with no targets and no
+  blend; the event log; monthly, quarterly and yearly period tables cut from it; `Scheduled` filled. Tested on a case
+  worked out by hand: 2 strips × 5 blocks × 2 seams, one unit at a set rate and hours a day, every finish date known,
+  scheduled totals equal to the reserves exactly.
+- **S2, see it:** colour by period, the slider, the period chart and the Gantt, the event log and period tables in the
+  grid.
+- **S3, the dependencies in full:** D2 grouping, D3 leads and lags, fleet limits, the extras, binding links and the why
+  panel, D4 in the view, D6 the geometry option.
+- **S4 on:** B4 to B10 as above (the blends, plant and stockpiles, truck haulage, cases, compare, reporting).
+
 ## Built
 
-Nothing yet. Stage A waits for the Phase 4 gate.
+Nothing yet. S1 is next.
 
 ## Known limits
 
-- Open on the Scheduler plan tab: which PIT B Spry schedule stage A reads; which fleet comes first in stage B; physical
+- Open on the Scheduler plan tab: which fleet comes first in stage B; physical
   levers only or cost and value too; campaign rules for a first real case; an outloading limit in the first build; a
   period's coal as a cap or a target; the period lengths planned in.
 - CSN, fluidity and HGI don't blend linearly: they are blended as weighted averages and marked approximate, or held by a
