@@ -62,9 +62,9 @@ impl Ord for Due {
 pub fn sequence(plan: &Plan, fleet: &Fleet) -> Result<Vec<Event>, String> {
     let tasks = &plan.tasks;
     let processes = plan.processes.len();
-    for p in 0..processes {
+    for (p, process) in plan.processes.iter().enumerate() {
         if tasks.iter().any(|t| t.process == p) && !fleet.rates.iter().any(|r| r.process == p) {
-            return Err(format!("no unit in the fleet does {}", plan.processes[p].name));
+            return Err(format!("no unit in the fleet does {}", process.name));
         }
     }
 
