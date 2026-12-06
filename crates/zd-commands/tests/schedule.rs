@@ -307,3 +307,75 @@ fn a_lookup_with_no_row_for_a_leaf_is_said_with_the_tasks_no_unit_may_do() {
     assert!(e.contains("Waste dig: 4 tasks no unit may do, first S2 › B1 › U"), "{e}");
     assert!(e.contains("ex1_dig: no value on 4 rows, first S2 › B1 › U"), "{e}");
 }
+
+/// The calendar as a table updated from CSV (0120): five strips of one block, seam U, 10,000 BCM a leaf, EX1 at 1,000
+/// BCM/h on the calendar Dig, 24 hours a day, so each strip is 10 h and the strips don't wait on each other. Worked by
+/// hand, each run's end:
+///
+/// - Read in: count 1 (no count column), EX1 digs the five one after another, 50 h, 02:00 on 3 January.
+/// - Update and add: a file giving Dig a count of 1 from 1 January and 2 from 2 January, the new date first. The new
+///   row lands last, after the calendar Other, and the reader sorts it. EX1 #1 digs S1, S2, S3 (0–30 h); EX1 #2 starts
+///   on 2 January (24 h) and takes S4 (24–34); #1 takes S5 at 30, done at 40 h, 16:00 on 2 January.
+/// - Replace the calendars it names: Dig becomes one row, 20 hours a day and 2 machines from the start; Other's row is
+///   left as it is. 10 operating hours is 12 clock hours: #1 S1, S3, S5 and #2 S2, S4, done at 36 h, 12:00 on 2 January.
+/// - Replace the whole table: one row, Dig at 24 hours and 1 machine; Other is taken out. 50 h again.
+#[test]
+fn a_calendar_read_from_csv_counts_machines_by_date() {
+    use zd_commands::builtin::{RecordsMode, RecordsTarget, RemoveRows, UpdateRecordsParams};
+    let mut s = session();
+    let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Dig\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Waste dig,1000\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nDig,2027-01-01,24\nOther,2027-01-01,10\n");
+    let run = |s: &mut Session, name: &str| {
+        let r = s
+            .run("schedule.run", json!({ "table": reserves, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars, "name": name }))
+            .unwrap();
+        r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n")
+    };
+    let read = |csv: &str, mode: RecordsMode, remove: Option<RemoveRows>| UpdateRecordsParams {
+        target: RecordsTarget::Table { table: calendars },
+        csv: csv.into(),
+        key: vec!["calendar".into(), "from".into()],
+        mode,
+        add: true,
+        remove,
+    };
+
+    let said = run(&mut s, "One");
+    assert!(said.contains("One: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-03 02:00"), "{said}");
+
+    let r = s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-02,24,2\nDig,2027-01-01,24,1\n", RecordsMode::Update, None)).unwrap()).unwrap();
+    let notes: Vec<String> = r.notes.iter().map(|n| n.text.clone()).collect();
+    assert_eq!(notes, ["1 of 2 records matched 1 rows; 1 value changed", "1 row added, 0 taken out"]);
+    let cal = table(&s, calendars);
+    assert_eq!(words(&cal, "from"), ["2027-01-01", "2027-01-01", "2027-01-02"], "the new row lands last");
+    let said = run(&mut s, "Two");
+    assert!(said.contains("Two: 5 tasks on 2 units, 2027-01-01 00:00 to 2027-01-02 16:00"), "{said}");
+    let log = by_name(&s, "Two events");
+    let (units, strips, starts) = (words(&log, "Unit"), words(&log, "Strip"), words(&log, "Start"));
+    let second: Vec<(String, String)> = (0..log.rows()).filter(|&i| units[i] == "EX1 #2").map(|i| (strips[i].clone(), starts[i].clone())).collect();
+    assert_eq!(second, [("S4".to_string(), "2027-01-02 00:00".to_string())], "the second machine starts as the count does");
+
+    let r = s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-01,20,2\n", RecordsMode::Replace, Some(RemoveRows::Within("calendar".into())))).unwrap()).unwrap();
+    assert!(r.notes.iter().any(|n| n.text == "0 rows added, 1 taken out"), "{:?}", r.notes);
+    let cal = table(&s, calendars);
+    assert_eq!((words(&cal, "calendar"), numbers(&cal, "hours")), (vec!["Dig".to_string(), "Other".to_string()], vec![20.0, 10.0]), "Other is left as it was");
+    let said = run(&mut s, "Three");
+    assert!(said.contains("Three: 5 tasks on 2 units, 2027-01-01 00:00 to 2027-01-02 12:00"), "{said}");
+
+    s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-01,24,1\n", RecordsMode::Replace, Some(RemoveRows::All))).unwrap()).unwrap();
+    assert_eq!(table(&s, calendars).rows(), 1);
+    let said = run(&mut s, "Four");
+    assert!(said.contains("Four: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-03 02:00"), "{said}");
+
+    // A date given twice in one calendar is refused, naming both rows.
+    s.run("table.update_records", serde_json::to_value(UpdateRecordsParams { key: vec!["calendar".into(), "from".into(), "hours".into()], ..read("calendar,from,hours,count\nDig,2027-01-01,12,1\n", RecordsMode::Update, None) }).unwrap()).unwrap();
+    let e = s
+        .run("schedule.run", json!({ "table": reserves, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars, "name": "Five" }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("the calendar Dig gives 2027-01-01 twice, rows 1 and 2"), "{e}");
+}

@@ -131,7 +131,7 @@ pub use scripts::{NamedTables, SCRIPTS_LAYER, SaveScript, SaveScriptParams, bind
 pub use table_script::{GridWork, RunTableScript, ScriptInto, TABLES_LAYER, TableScriptParams, check_table_script, check_table_steps, compile_table_script};
 pub use zd_script::{Libraries as ScriptLibraries, check_library, help as script_help};
 pub use attributes::{AttributeCell, CalculateInTable, CalculateParams, EnterInTable, EnterParams, Entry, RemoveColumn, RemoveColumnParams, SetAttributes, SetAttributesParams, TableCell};
-pub use update_records::{RecordChange, RecordsMode, RecordsReport, RecordsTarget, UpdateRecords, UpdateRecordsParams, match_records};
+pub use update_records::{RecordChange, RecordsMode, RecordsReport, RecordsTarget, RemoveRows, UpdateRecords, UpdateRecordsParams, match_records};
 
 use crate::{CommandError, Module, Registry};
 

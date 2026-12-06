@@ -92,7 +92,7 @@ mod tests {
     use crate::tasks::tests::{dig_processes, strip_table};
 
     fn unit(name: &str, class: &str) -> Unit {
-        Unit { name: name.into(), class: class.into(), calendar: String::new(), arrives: None, leaves: None }
+        Unit { name: name.into(), class: class.into(), calendar: String::new(), arrives: None, leaves: None, of: String::new(), machine: 1 }
     }
 
     fn row(n: usize, who: &str, process: usize, wh: &str, rate: RateOf, priority: f64) -> RateRow {

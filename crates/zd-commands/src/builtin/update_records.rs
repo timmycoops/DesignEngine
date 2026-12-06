@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, Project, Table, TableColumn, attribute_ci, attribute_word, csv_cells};
+use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, Project, Table, TableColumn, TableIn, attribute_ci, attribute_word, csv_cells};
 
 use super::attributes::NOT_TYPED;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
@@ -41,6 +41,24 @@ pub struct UpdateRecordsParams {
     pub key: Vec<String>,
     #[serde(default)]
     pub mode: RecordsMode,
+    /// The file's records the table hasn't become new rows, in the file's order (a calendar's new dates). Only in a
+    /// table whose rows are its own (read from CSV or typed in), never one a run or its solids give.
+    #[serde(default)]
+    pub add: bool,
+    /// Rows the file hasn't taken out: every one, or those whose `within` column holds a word the file's column of that
+    /// name gives (the calendars it names). The same tables only.
+    #[serde(default)]
+    pub remove: Option<RemoveRows>,
+}
+
+/// Which of a table's rows the file hasn't are taken out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoveRows {
+    /// Every row the file hasn't: the table becomes the file's rows.
+    All,
+    /// A row the file hasn't, where its value in this column is one the file names.
+    Within(String),
 }
 
 /// One value the file would change: the record it's on, the column, what it is and what it would be.
@@ -70,6 +88,9 @@ pub struct RecordsReport {
     /// The values that would change, the first [`SHOWN`], and how many in all.
     pub changes: Vec<RecordChange>,
     pub changed: usize,
+    /// Rows the file adds (`add`), and rows it takes out (`remove`).
+    pub added: usize,
+    pub removed: usize,
     /// Why the file can't be taken as it is: nothing is written while there's any.
     pub refused: Vec<String>,
 }
@@ -163,9 +184,14 @@ pub fn match_records(project: &Project, p: &UpdateRecordsParams) -> Result<(Reco
         report.refused.push(format!("{} key{} in the file more than once: {}", doubled.len(), if doubled.len() == 1 { " is" } else { "s are" }, doubled.into_iter().take(10).collect::<Vec<_>>().join(", ")));
     }
     let keys: Vec<String> = key_at.iter().map(|&c| file.names[c].clone()).collect();
+    let rows = Rows { add: p.add, remove: p.remove.as_ref() };
     let changes = match &p.target {
+        RecordsTarget::Objects { .. } if rows.add || rows.remove.is_some() => {
+            report.refused.push("rows are added or taken out only in a table: objects are made and deleted as objects".into());
+            Vec::new()
+        }
         RecordsTarget::Objects { objects } => objects_changes(project, objects, &file, &keys, &values, &records, p.mode, &mut report)?,
-        RecordsTarget::Table { table } => table_changes(project, *table, &file, &keys, &values, &records, p.mode, &mut report)?,
+        RecordsTarget::Table { table } => table_changes(project, *table, &file, &keys, &values, &records, p.mode, rows, &mut report)?,
     };
     let changes = if report.refused.is_empty() { changes } else { Vec::new() };
     Ok((report, changes))
@@ -262,6 +288,37 @@ fn word_at(t: &Table, column: &str, row: usize) -> String {
     }
 }
 
+/// Whether the file adds rows, and which rows it takes out.
+#[derive(Clone, Copy)]
+struct Rows<'a> {
+    add: bool,
+    remove: Option<&'a RemoveRows>,
+}
+
+/// A table's rows are its own when they're read from CSV or typed in, not given by a run or its solids: a file may then
+/// change any of its columns, add rows and take them out.
+fn rows_its_own(t: &Table) -> bool {
+    t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand))
+}
+
+/// A column's values at the rows kept.
+fn keep_rows<T>(values: &mut Vec<T>, keep: &[bool]) {
+    let mut kept = keep.iter();
+    values.retain(|_| *kept.next().unwrap_or(&true));
+}
+
+/// A cell as the column's kind of value: a number column takes numbers only.
+fn cell_into(values: &mut ColumnValues, cell: &str) -> Result<(), String> {
+    match values {
+        ColumnValues::Number(v) => match cell {
+            "" => v.push(None),
+            c => v.push(Some(c.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| format!("{c} isn't a number"))?)),
+        },
+        ColumnValues::Text(v) => v.push(Some(cell.to_string()).filter(|w| !w.is_empty())),
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn table_changes(
     project: &Project,
@@ -271,12 +328,17 @@ fn table_changes(
     values: &[usize],
     records: &BTreeMap<Vec<String>, usize>,
     mode: RecordsMode,
+    rows: Rows<'_>,
     report: &mut RecordsReport,
 ) -> Result<Vec<Change>, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else {
         return Err(CommandError::WrongKind { id: table, expected: zd_core::ObjectKind::Table, found: object.kind() });
     };
+    let own = rows_its_own(t);
+    if (rows.add || rows.remove.is_some()) && !own {
+        report.refused.push(format!("{}'s rows come from its run or its solids: rows are added or taken out only in a table read from CSV or typed in", object.name));
+    }
     // The table's own column for each key, by name, its case aside.
     let mut key_columns = Vec::new();
     for k in keys {
@@ -285,13 +347,29 @@ fn table_changes(
             None => report.refused.push(format!("{} has no column {k} to match on", object.name)),
         }
     }
-    // Each value column: the table's entered one of that name, or a new one; a written one is never typed over.
+    // Rows taken out within a column: the words the file's column of that name gives.
+    let within: Option<(String, BTreeSet<String>)> = match rows.remove {
+        Some(RemoveRows::Within(name)) => {
+            let in_file = file.names.iter().position(|n| n.eq_ignore_ascii_case(name));
+            let in_table = t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.name.clone());
+            match (in_file, in_table) {
+                (Some(at), Some(column)) => Some((column, file.rows.iter().map(|r| key_word(&r[at])).collect())),
+                _ => {
+                    report.refused.push(format!("rows are taken out within {name}: the file and {} both need that column", object.name));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    // Each value column: the table's of that name, or a new one; in a table a run writes, a written one is never typed
+    // over.
     let mut columns: Vec<TableColumn> = Vec::new();
     for &c in values {
         let (name, unit) = (&file.names[c], &file.units[c]);
         let numbers = file.rows.iter().all(|r| r[c].is_empty() || r[c].parse::<f64>().is_ok());
         match t.columns.iter().find(|tc| tc.name.eq_ignore_ascii_case(name)) {
-            Some(tc) if tc.kind.is_written() => report.refused.push(format!("{} was written by the run: a reserve is changed through its blocks, its parameter rows or a formula, never by a file", tc.name)),
+            Some(tc) if tc.kind.is_written() && !own => report.refused.push(format!("{} was written by the run: a reserve is changed through its blocks, its parameter rows or a formula, never by a file", tc.name)),
             Some(tc) => {
                 if !unit.is_empty() && !tc.unit.is_empty() && !unit.eq_ignore_ascii_case(&tc.unit) {
                     report.refused.push(format!("the file's {name} is in {unit}, the table's in {}", tc.unit));
@@ -316,7 +394,8 @@ fn table_changes(
         if words.is_empty() { format!("row {}", r + 1) } else { words.join(" ") }
     };
     let mut used = BTreeSet::new();
-    for r in 0..t.rows() {
+    let mut keep = vec![true; t.rows()];
+    for (r, kept) in keep.iter_mut().enumerate() {
         let key: Vec<String> = key_columns.iter().map(|k| word_at(t, k, r)).collect();
         let row = records.get(&key).map(|&i| &file.rows[i]);
         if row.is_some() {
@@ -324,7 +403,18 @@ fn table_changes(
             report.targets += 1;
         } else {
             report.target_only += 1;
-            if mode == RecordsMode::Update {
+            let out = match (rows.remove, &within) {
+                (Some(RemoveRows::All), _) => true,
+                (Some(RemoveRows::Within(_)), Some((column, words))) => words.contains(&word_at(t, column, r)),
+                _ => false,
+            };
+            if out {
+                *kept = false;
+                report.removed += 1;
+                continue;
+            }
+            // Replace clears a row the file hasn't, except one outside what the file names (another calendar's).
+            if mode == RecordsMode::Update || matches!(rows.remove, Some(RemoveRows::Within(_))) {
                 continue;
             }
         }
@@ -350,7 +440,19 @@ fn table_changes(
         }
     }
     file_only(report, records, &used);
-    if report.changed == 0 {
+    // The file's records the table hasn't, in the file's order, as new rows.
+    let mut new_rows: Vec<usize> = Vec::new();
+    if rows.add {
+        let key_at: Vec<usize> = keys.iter().map(|k| file.names.iter().position(|n| n.eq_ignore_ascii_case(k)).expect("a key the file has")).collect();
+        for (i, r) in file.rows.iter().enumerate() {
+            let key: Vec<String> = key_at.iter().map(|&c| key_word(&r[c])).collect();
+            if !used.contains(&key) && records.get(&key) == Some(&i) {
+                new_rows.push(i);
+            }
+        }
+        report.added = new_rows.len();
+    }
+    if report.changed == 0 && report.added == 0 && report.removed == 0 {
         return Ok(Vec::new());
     }
     let mut updated: Table = (**t).clone();
@@ -360,6 +462,26 @@ fn table_changes(
             None => updated.columns.push(column),
         }
     }
+    if report.removed > 0 {
+        for c in &mut updated.columns {
+            match &mut c.values {
+                ColumnValues::Number(v) => keep_rows(v, &keep),
+                ColumnValues::Text(v) => keep_rows(v, &keep),
+            }
+        }
+    }
+    for &i in &new_rows {
+        for c in &mut updated.columns {
+            let cell = file.names.iter().position(|n| n.eq_ignore_ascii_case(&c.name)).map_or("", |at| file.rows[i][at].as_str());
+            if let Err(e) = cell_into(&mut c.values, cell) {
+                report.refused.push(format!("the file's {} on row {}: {e}, and {} holds numbers", c.name, i + 1, c.name));
+            }
+        }
+    }
+    if !report.refused.is_empty() {
+        return Ok(Vec::new());
+    }
+    updated.check().map_err(CommandError::Invalid)?;
     Ok(vec![Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(updated))) }])
 }
 
@@ -381,6 +503,8 @@ impl Command for UpdateRecords {
                 Field::new("csv", FieldType::Text, "The file's text, a header row then a record a row"),
                 Field::new("key", FieldType::Text, "The file's columns to match on"),
                 Field::new("mode", FieldType::Text, "update (blank cells leave a value) or replace (the file's columns replaced)"),
+                Field::new("add", FieldType::Bool, "A table's rows its own: the file's records it hasn't added as rows"),
+                Field::new("remove", FieldType::Text, "A table's rows its own: those the file hasn't taken out, all or within a column"),
             ],
             outputs: vec![],
         }
@@ -419,7 +543,10 @@ impl Command for UpdateRecords {
             report.changed,
             if report.changed == 1 { "" } else { "s" }
         )));
-        if report.file_only_count > 0 {
+        if report.added > 0 || report.removed > 0 {
+            out.notes.push(Note::info(format!("{} row{} added, {} taken out", report.added, if report.added == 1 { "" } else { "s" }, report.removed)));
+        }
+        if report.file_only_count > 0 && !p.add {
             out.notes.push(Note::info(format!("{} record{} in the file only: {}", report.file_only_count, if report.file_only_count == 1 { "" } else { "s" }, report.file_only.iter().take(10).cloned().collect::<Vec<_>>().join(", "))));
         }
         Ok(out)
