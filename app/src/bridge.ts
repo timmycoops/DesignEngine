@@ -1016,7 +1016,7 @@ export interface Breakdown {
   node: string[];
   columns: BreakdownColumn[];
   fields: BreakdownField[];
-  /** Leaves past the first 500 not shown, broken down to its leaves. */
+  /** Leaves past the first 5,000 not shown, broken down to its leaves (decision 0121, question 1). */
   hidden: number;
 }
 

@@ -59,8 +59,14 @@ export async function checkTakeInAgain(path: string, log: (line: string) => void
   const form = () => bar()?.querySelector<HTMLElement>('[data-slot="take-again-form"]') ?? null;
   const said = () => bar()?.querySelector('[data-slot="table-said"]')?.textContent ?? '';
   const openForm = async () => {
-    if (form()) bar()?.querySelector<HTMLElement>('[data-slot="table-again"]')?.click();
+    if (form()) {
+      bar()?.querySelector<HTMLElement>('[data-ribbon-tab="setup"]')?.click();
+      await wait(150);
+      bar()?.querySelector<HTMLElement>('[data-slot="table-again"]')?.click();
+    }
     await until(() => !form(), 5_000);
+    // Take in again is on the ribbon's Set up tab (decision 0121, decision 3).
+    (await until(() => bar()?.querySelector<HTMLElement>('[data-ribbon-tab="setup"]'), 20_000))?.click();
     (await until(() => bar()?.querySelector<HTMLElement>('[data-slot="table-again"]'), 20_000))?.click();
   };
   await openForm();

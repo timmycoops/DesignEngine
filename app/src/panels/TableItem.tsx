@@ -1,40 +1,69 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { BookDown, BookUp, Copy, GitCompare, LayoutTemplate, RefreshCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
-import { CellInput, Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { CellInput, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
-import { openItem, setTableView, type TableView, takeNaming } from '@/workspace/tablesSide';
+import { openItem, takeNaming } from '@/workspace/tablesSide';
 import { freeName } from './newCase';
 import { useTableRanges } from './RangesView';
 import { UseTemplate } from './ReservesTemplate';
 import { TakeInAgain } from './TakeInAgain';
 
 /**
- * A table opened on the Tables side (decision 0112): its name, how it's shown (its grid, its recipe a step at a time, or
- * its own parameters), and what's done to it whole: Take in again (decision 0114), Copy table, Compare with another, Save to library and Add from
- * library (Recipe and library plan, decisions 5, 7 and 8), and Use a template… (decision 0117, decision 1). Each form opens
- * under the bar, one at a time.
+ * What's done to a table whole (decision 0112): Use a template… (decision 0117, decision 1), Take in again (decision
+ * 0114), Copy table, Compare with another, Save to library and Add from library (Recipe and library plan, decisions 5, 7
+ * and 8). Each is a form asked from the table's ribbon (decision 0121, decision 3) that opens under it, one at a time.
  */
-type Form = 'template' | 'again' | 'copy' | 'compare' | 'save' | 'add' | null;
+export type TableForm = 'template' | 'again' | 'copy' | 'compare' | 'save' | 'add';
 
-// Build first (decision 0117, decision 2); the Recipe is no tab: its steps open from the reserves step on Build.
-const VIEWS: readonly TableView[] = ['build', 'grid', 'analyse', 'parameters', 'ranges'];
-const VIEW_WORDS: Record<TableView, string> = { build: 'Build', grid: 'Grid', analyse: 'Analyse', recipe: 'Its steps', parameters: 'Parameters', ranges: 'Ranges' };
+export const TABLE_FORMS: Record<TableForm, { icon: ReactNode; words: string; tip: string }> = {
+  template: { icon: <LayoutTemplate className="size-3" />, words: 'Use a template…', tip: 'Reserves: its blocks, seam model and recipe asked, and its solids, Interrogate and reserves dataflow added as steps, one undo' },
+  again: { icon: <RefreshCw className="size-3" />, words: 'Take in again…', tip: "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in" },
+  copy: { icon: <Copy className="size-3" />, words: 'Copy table…', tip: 'A copy with its own solids and its own recipe, to change one and compare' },
+  compare: { icon: <GitCompare className="size-3" />, words: 'Compare with…', tip: "Another table set beside this one: its recipe's differences first, then the totals" },
+  save: { icon: <BookUp className="size-3" />, words: 'Save to library…', tip: 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision' },
+  add: { icon: <BookDown className="size-3" />, words: 'Add from library…', tip: "A library item copied into this table, its keys mapped to the table's levels first" },
+};
 
-export function TableBar({ table, view, lead, tail }: { table: { id: string; name: string }; view: TableView; lead?: React.ReactNode; tail?: React.ReactNode }) {
+const forms = new Map<string, TableForm | null>();
+const formListeners = new Set<() => void>();
+const onForm = (f: () => void) => {
+  formListeners.add(f);
+  return () => void formListeners.delete(f);
+};
+const formOf = (table: string) => forms.get(table) ?? null;
+
+/** A form opened under the table's ribbon, or closed when it's the one open; null closes whatever is. */
+export function askTableForm(table: string, form: TableForm | null) {
+  forms.set(table, form !== null && formOf(table) === form ? null : form);
+  formListeners.forEach((f) => f());
+}
+
+export const useTableForm = (table: string) => useSyncExternalStore(onForm, () => formOf(table));
+
+/** A form's button on the ribbon, pressed while its form is open. */
+export function TableFormButton({ table, form }: { table: string; form: TableForm }) {
+  const open = useTableForm(table) === form;
+  const { icon, words, tip } = TABLE_FORMS[form];
+  return (
+    <PanelButton row variant={open ? 'default' : 'outline'} onClick={() => askTableForm(table, form)} title={tip} data-slot={`table-${form}`}>
+      {icon} {words}
+    </PanelButton>
+  );
+}
+
+/** The table's name in its header line, typed over in place (decision 0117, decision 1); a table just made opens with it ready. */
+export function TableName({ table }: { table: { id: string; name: string } }) {
   const { runRecord } = useWorkspace();
-  const [form, setForm] = useState<Form>(null);
   const [said, setSaid] = useState<Said | null>(null);
-  // Its name, typed over in place (decision 0117, decision 1); a table just made opens with it ready.
   const [naming, setNaming] = useState<string | null>(null);
   // When its name opened to type over: a table just made opens in a new tab, and the dock may take the focus as it puts
   // the tab in front, a moment after; the name keeps it.
   const namingSince = useRef(0);
   useEffect(() => {
-    setForm(null);
     setSaid(null);
     const fresh = takeNaming(table.id);
     namingSince.current = fresh ? performance.now() : 0;
@@ -47,58 +76,53 @@ export function TableBar({ table, view, lead, tail }: { table: { id: string; nam
     const reply = await runRecord('object.rename', { object: table.id, name });
     setSaid(reply.error ? refused(reply.error) : ok(`renamed ${name}`));
   };
-  const pick = (f: Exclude<Form, null>) => (setSaid(null), setForm(form === f ? null : f));
-  const done = (s: Said) => (setSaid(s), s.tone === 'ok' && setForm(null));
-  const button = (f: Exclude<Form, null>, icon: React.ReactNode, words: string, tip: string) => (
-    <PanelButton row variant={form === f ? 'default' : 'outline'} onClick={() => pick(f)} title={tip} data-slot={`table-${f}`}>
-      {icon} {words}
-    </PanelButton>
-  );
   return (
-    <div className="shrink-0 border-b border-border" data-slot="table-bar" data-table={table.id} data-view={view}>
-      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
-        {lead}
-        {naming === null ? (
-          <button type="button" className="max-w-64 truncate rounded px-1 font-semibold hover:bg-accent" title={`${table.name}: click to rename`} onClick={() => setNaming(table.name)} data-slot="table-name">
-            {table.name}
-          </button>
-        ) : (
-          <CellInput
-            className="w-56 border-input font-semibold"
-            value={naming}
-            label="The table's name"
-            autoFocus
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={setNaming}
-            onBlur={(e) => {
-              const box = e.currentTarget;
-              if (performance.now() - namingSince.current < 500 && naming === table.name) return void setTimeout(() => (box.focus(), box.select()));
-              void rename();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') setNaming(null);
-            }}
-            data-slot="table-name-input"
-          />
-        )}
-        <Choice value={view} options={VIEWS} labels={VIEW_WORDS} onChange={(v) => setTableView(v, table.id)} label="Show the table: Build (its schema, inputs and steps, and Run), its grid, its own parameters, or its ranges" />
-        {view === 'recipe' && (
-          <span className="text-muted-foreground" data-slot="table-recipe-note">
-            its reserves dataflow, a step at a time
-          </span>
-        )}
-        <span className="ml-auto flex flex-wrap items-center gap-1">
-          {button('template', <LayoutTemplate className="size-3" />, 'Use a template…', 'Reserves: its blocks, seam model and recipe asked, and its solids, Interrogate and reserves dataflow added as steps, one undo')}
-          {button('again', <RefreshCw className="size-3" />, 'Take in again…', "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in")}
-          {button('copy', <Copy className="size-3" />, 'Copy table…', 'A copy with its own solids and its own recipe, to change one and compare')}
-          {button('compare', <GitCompare className="size-3" />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals")}
-          {button('save', <BookUp className="size-3" />, 'Save to library…', 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision')}
-          {button('add', <BookDown className="size-3" />, 'Add from library…', "A library item copied into this table, its keys mapped to the table's levels first")}
-          {tail}
-        </span>
-      </div>
-      <SaidLine said={said} oneLine className="px-2 pb-1" slot="table-said" />
+    <>
+      {naming === null ? (
+        <button type="button" className="max-w-64 shrink-0 truncate rounded px-1 font-semibold hover:bg-accent" title={`${table.name}: click to rename`} onClick={() => setNaming(table.name)} data-slot="table-name">
+          {table.name}
+        </button>
+      ) : (
+        <CellInput
+          className="w-56 border-input font-semibold"
+          value={naming}
+          label="The table's name"
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={setNaming}
+          onBlur={(e) => {
+            const box = e.currentTarget;
+            if (performance.now() - namingSince.current < 500 && naming === table.name) return void setTimeout(() => (box.focus(), box.select()));
+            void rename();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') setNaming(null);
+          }}
+          data-slot="table-name-input"
+        />
+      )}
+      <SaidLine said={said} inline />
+    </>
+  );
+}
+
+/** The form asked from the ribbon, open under it, and what the last one did. */
+export function TableForms({ table }: { table: { id: string; name: string } }) {
+  const form = useTableForm(table.id);
+  const [said, setSaid] = useState<Said | null>(null);
+  // A form opened clears what the last one said; one closed as it finishes keeps it.
+  useEffect(() => setSaid(null), [table.id]);
+  useEffect(() => {
+    if (form !== null) setSaid(null);
+  }, [form]);
+  const done = (s: Said) => {
+    setSaid(s);
+    if (s.tone === 'ok') askTableForm(table.id, null);
+  };
+  return (
+    <div className="shrink-0" data-slot="table-forms" data-form={form ?? ''}>
+      <SaidLine said={said} oneLine className="px-2 py-1" slot="table-said" />
       {form === 'template' && <UseTemplate table={table} onDone={done} />}
       {form === 'again' && <TakeInAgain table={table} onDone={done} />}
       {form === 'copy' && <CopyTable table={table} onDone={done} />}

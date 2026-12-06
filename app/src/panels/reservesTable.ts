@@ -251,3 +251,74 @@ export function asPutBack<O extends { id: string; hidden: boolean }, L extends {
     objects: objects.map((o) => (shown.has(o.id) ? { ...o, hidden: false } : hidden.has(o.id) ? { ...o, hidden: true } : o)),
   };
 }
+
+/**
+ * The columns across in the order shown (decision 0121, decision 4): the nodes, then the total last when it's on. Each is
+ * the breakdown's own index, so its values are read where the engine put them.
+ */
+export function columnsShown(columns: { depth: number }[], total: boolean): number[] {
+  const nodes = columns.flatMap((c, i) => (c.depth > 0 ? [i] : []));
+  const totals = columns.flatMap((c, i) => (c.depth === 0 ? [i] : []));
+  return total || nodes.length === 0 ? [...nodes, ...totals] : nodes;
+}
+
+interface TreeNode {
+  path: string[];
+  children: TreeNode[];
+}
+
+/**
+ * The node Find takes you to: its words matched in order against a node's level values, whole words first and then the
+ * start of one (`3 b7` finds strip 3's block B7), the nearest the top first. Null when none matches.
+ */
+export function findNode(tree: TreeNode | null, query: string): string[] | null {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tree || words.length === 0) return null;
+  const fits = (path: string[], whole: boolean) => {
+    let at = 0;
+    for (const word of words) {
+      while (at < path.length && !(whole ? path[at].toLowerCase() === word : path[at].toLowerCase().startsWith(word))) at++;
+      if (at === path.length) return false;
+      at++;
+    }
+    return at === path.length;
+  };
+  for (const whole of [true, false]) {
+    let level: TreeNode[] = [tree];
+    while (level.length > 0) {
+      const found = level.find((n) => n.path.length > 0 && fits(n.path, whole));
+      if (found) return found.path;
+      level = level.flatMap((n) => n.children);
+    }
+  }
+  return null;
+}
+
+/** Down to a level: every node above it opened in the tree, by their keys (`depth` 1 shows the first level's nodes). */
+export function openedDownTo(tree: TreeNode | null, depth: number, keyOf: (path: string[]) => string): Set<string> {
+  const keys = new Set<string>();
+  const walk = (n: TreeNode) => {
+    if (n.path.length >= depth) return;
+    keys.add(keyOf(n.path));
+    n.children.forEach(walk);
+  };
+  if (tree) walk(tree);
+  return keys;
+}
+
+/** The node's path and every node above it, opened so it shows in the tree. */
+export function openedTo(path: string[], keyOf: (path: string[]) => string): string[] {
+  return path.map((_, i) => keyOf(path.slice(0, i)));
+}
+
+/**
+ * The columns across that are on screen, and a few either side (decision 0121, question 1): the first and one past the
+ * last, of `count` columns each `width` wide, with `scroll` and `view` the scrolled-off and visible widths past the
+ * fields' own column.
+ */
+export function columnsOnScreen(count: number, width: number, scroll: number, view: number, spare = 4): { first: number; end: number } {
+  if (count === 0 || width <= 0) return { first: 0, end: 0 };
+  const first = Math.max(0, Math.floor(scroll / width) - spare);
+  const end = Math.min(count, Math.ceil((scroll + Math.max(view, width)) / width) + spare);
+  return { first: Math.min(first, end), end };
+}
