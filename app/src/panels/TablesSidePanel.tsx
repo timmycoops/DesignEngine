@@ -12,13 +12,14 @@ import { useCases } from './CasesBar';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
-import { LibraryFileLine, LibraryItemView, OwnObjects, TableBar, useLibraryItems, useOwnObjects } from './TableItem';
+import { LibraryFileLine, LibraryItemView, OwnObjects, TableForms, TableName, useLibraryItems, useOwnObjects } from './TableItem';
 import { AnalyseView } from './AnalyseView';
 import { RangesView } from './RangesView';
 import { BuildView } from './BuildView';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
+import { looksFrom, looksToKeep, onLook } from './tableLook';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -116,6 +117,8 @@ function TablesDock() {
       .then((layout) => {
         if (!live) return;
         forgetPick();
+        // Each table's look as kept (decision 0121, decision 12), before its tab opens on it.
+        looksFrom(layout && typeof layout === 'object' ? (layout as { looks?: unknown }).looks : null);
         syncing.current = true;
         try {
           if (layout) {
@@ -169,13 +172,17 @@ function TablesDock() {
   useEffect(() => {
     if (!api || restored !== session) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const keep = api.onDidLayoutChange(() => {
+    // The tables' looks go with the layout, kept when either changes.
+    const kept = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void setTableTabs(api.toJSON()).catch(() => undefined), 400);
-    });
+      timer = setTimeout(() => void setTableTabs({ ...api.toJSON(), looks: looksToKeep() }).catch(() => undefined), 400);
+    };
+    const keep = api.onDidLayoutChange(kept);
+    const keepLooks = onLook(kept);
     return () => {
       clearTimeout(timer);
       keep.dispose();
+      keepLooks();
     };
   }, [api, restored]);
 
@@ -253,29 +260,44 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
     if (keeps && !seen.has(keeps)) setSeen(new Set([...seen, keeps]));
   }, [keeps]);
   if (!table) return <Empty words="This table is gone." />;
+  // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, or what the
+  // ribbon's Set up and Analyse open in its place until each becomes a sheet beside the table.
   return (
-    <div className="flex h-full min-h-0 flex-col text-xs" data-slot="table-tab" data-table={table.id} data-view={view}>
-      <TableBar table={table} view={view} lead={<AllTables />} tail={<WindowButton />} />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="tables-item-view">
-        {view === 'build' && <BuildView table={table} />}
-        {view === 'grid' && <ReservesTable tableId={table.id} picker={null} onDeleted={openHome} />}
-        {view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={(o) => showParam(o, table.id)} />}
-        {view === 'analyse' && <AnalyseView table={table} />}
-        {view === 'ranges' && <RangesView table={table} />}
-        {seen.has('case') && (
-          <div className={cn('min-h-0 flex-1', view !== 'recipe' && 'hidden')}>
-            {cases.heads.length > 0 && <ReservesCasePanel caseTable={table.id} />}
+    <main className="flex h-full min-h-0 min-w-0 flex-col text-xs" data-slot="tables-item-view" data-table={table.id} data-view={view}>
+      <ReservesTable
+        tableId={table.id}
+        picker={null}
+        onDeleted={openHome}
+        head={
+          <>
+            <AllTables />
+            <TableName table={table} />
+          </>
+        }
+        tail={<WindowButton />}
+        forms={<TableForms table={table} />}
+        other={
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="table-tab" data-table={table.id} data-view={view}>
+            {view === 'build' && <BuildView table={table} />}
+            {view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={(o) => showParam(o, table.id)} />}
+            {view === 'analyse' && <AnalyseView table={table} />}
+            {view === 'ranges' && <RangesView table={table} />}
+            {seen.has('case') && (
+              <div className={cn('min-h-0 flex-1', view !== 'recipe' && 'hidden')}>
+                {cases.heads.length > 0 && <ReservesCasePanel caseTable={table.id} />}
+              </div>
+            )}
+            {seen.has('params') && (
+              <div className={cn('min-h-0 flex-1', view !== 'parameters' && 'hidden')}>
+                <Parameters shown={view === 'parameters' ? ownShown : null} list={false} />
+              </div>
+            )}
+            {view === 'recipe' && !cases.heads.some((h) => h.table === table.id) && <Empty words="This table has no reserves dataflow, so no recipe to follow a step at a time." />}
+            {view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: Add from library, or Use a template…." />}
           </div>
-        )}
-        {seen.has('params') && (
-          <div className={cn('min-h-0 flex-1', view !== 'parameters' && 'hidden')}>
-            <Parameters shown={view === 'parameters' ? ownShown : null} list={false} />
-          </div>
-        )}
-        {view === 'recipe' && !cases.heads.some((h) => h.table === table.id) && <Empty words="This table has no reserves dataflow, so no recipe to follow a step at a time." />}
-        {view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: Add from library, or Use a template…." />}
-      </main>
-    </div>
+        }
+      />
+    </main>
   );
 }
 

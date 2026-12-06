@@ -104,7 +104,8 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
 
   const table = await shown('Reserves assumptions', 'Read top down');
   expect('a parameter table shows its filters, values and rows', !!table && table.includes('Filters on') && table.includes('when material') && table.includes('min_parting (m)') && table.includes('Save as CSV'));
-  const flow = await shown('Reserves', 'Adds up');
+  // Its own steps waited for: "Adds up" heads other pages a table's tab keeps open too.
+  const flow = await shown('Reserves', 'set_aside_small_volumes, initialise');
   // The starter's formulas after initialise, qualities weighed by air-dried tonnes Spry's way (decision 0077, 7c).
   const flowParts = ['set_aside_small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections, loss, dilution, ash_cutoff', 'rom, rom_qualities, final', 'Reserves assumptions', 'by tonnes (tonnes_ad_per_m3)', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
   expect('a dataflow shows its steps, its parameter table by name and its fields', !!flow && flowParts.every(([, ok]) => ok), { found: !!flow, why: notShown, parts: flowParts });
@@ -126,7 +127,8 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(pick, baseTable.id);
     pick.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  // Across and the view are remembered on the machine: the Breakdown by Children first, whatever the last session left.
+  // Across and the view are kept with the project: the Breakdown by Children first, whatever the last session left. The
+  // total is the last column (decision 0121, decision 4).
   for (let k = 0; k < 50 && !panel()?.querySelector('button'); k++) await wait(100);
   [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Breakdown')?.click();
   await wait(100);
@@ -137,17 +139,17 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   for (let k = 0; k < 50 && !nodeRow('Pit > 3 > B1'); k++) await wait(100);
   nodeRow('Pit > 3 > B1')?.click();
   const heads = () => [...(panel()?.querySelectorAll<HTMLElement>('[data-slot="reserves-breakdown"] th[data-col]') ?? [])].map((h) => h.dataset.col ?? '');
-  for (let k = 0; k < 50 && heads()[0] !== 'Pit > 3 > B1'; k++) await wait(100);
-  // Folded folders are remembered on the machine too: every one opened, whatever the last session left.
+  for (let k = 0; k < 50 && heads().at(-1) !== 'Pit > 3 > B1'; k++) await wait(100);
+  // Folded folders are kept too: every one opened, whatever the last session left.
   for (let k = 0; k < 20; k++) {
     const folded = panel()?.querySelector<HTMLButtonElement>('tr[data-folder] button[aria-label^="Open "]');
     if (!folded) break;
     folded.click();
     await wait(50);
   }
-  expect("a block's fields run down the side, its seams across", JSON.stringify(heads()) === JSON.stringify(['Pit > 3 > B1', 'Pit > 3 > B1 > U', 'Pit > 3 > B1 > M', 'Pit > 3 > B1 > L']), heads());
+  expect("a block's fields run down the side, its seams across, its total last", JSON.stringify(heads()) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1 > M', 'Pit > 3 > B1 > L', 'Pit > 3 > B1']), heads());
   const cells = (field: string) => [...(panel()?.querySelectorAll<HTMLElement>(`tr[data-field="${CSS.escape(field)}"] td`) ?? [])].slice(1).map((c) => c.textContent ?? '');
-  expect("its ROM coal is the engine's: 64,519.3 m³, its seams 10,840.1, 18,541.2 and 35,137.9", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['64,519.3', '10,840.1', '18,541.2', '35,137.9']), cells('ROM\\Coal\\volume'));
+  expect("its ROM coal is the engine's: its seams 10,840.1, 18,541.2 and 35,137.9 m³, the block 64,519.3", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['10,840.1', '18,541.2', '35,137.9', '64,519.3']), cells('ROM\\Coal\\volume'));
   expect('each stage folder is a group of rows', ['Imported', 'Insitu', 'Loss', 'Dilution', 'ROM', 'Scheduled', 'Clean coal'].every((f) => !!panel()?.querySelector(`tr[data-folder="${f}"]`)));
   // The leaves filtered (decision 0088, workstream 4): seam U alone, B1's total is its U, 10,840.1 m³, its only column.
   const filterBox = () => panel()?.querySelector<HTMLInputElement>('input[aria-label="Filter the leaves"]') ?? null;
@@ -167,7 +169,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   for (let k = 0; k < 50 && heads().length < 4; k++) await wait(100);
   expect(
     "seam: U in the leaves' filter: B1 adds up its U alone, 10,840.1 m³, its one column; cleared, its three seams again",
-    !!filterBox() && JSON.stringify(filteredHeads) === JSON.stringify(['Pit > 3 > B1', 'Pit > 3 > B1 > U']) && filteredCoal[0] === '10,840.1' && kept.includes(' of ') && heads().length === 4,
+    !!filterBox() && JSON.stringify(filteredHeads) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1']) && filteredCoal.every((c) => c === '10,840.1') && kept.includes(' of ') && heads().length === 4,
     { found: !!filterBox(), heads: filteredHeads, coal: filteredCoal, kept, back: heads().length },
   );
   // Suggestions as it's typed: `se` offers seam, Tab puts it in, then its words with their counts; a field by its
@@ -197,25 +199,46 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   // A seam opened to its benches.
   panel()?.querySelector<HTMLButtonElement>('button[aria-label="Open U"]')?.click();
   for (let k = 0; k < 50 && heads().length < 8; k++) await wait(100);
-  expect('a seam opens to its benches, top down', JSON.stringify(heads().slice(1, 6)) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1 > U > 130', 'Pit > 3 > B1 > U > 120', 'Pit > 3 > B1 > U > 110', 'Pit > 3 > B1 > U > 100']), heads());
+  expect('a seam opens to its benches, top down', JSON.stringify(heads().slice(0, 5)) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1 > U > 130', 'Pit > 3 > B1 > U > 120', 'Pit > 3 > B1 > U > 110', 'Pit > 3 > B1 > U > 100']), heads());
   // Across leaves (Tim, 16 November): every leaf top of the stack to the bottom, no seam subtotals, adding up to the block.
   [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Leaves')?.click();
   for (let k = 0; k < 50 && heads().includes('Pit > 3 > B1 > U'); k++) await wait(100);
-  const leafHeads = heads();
-  const leafLabels = [...(panel()?.querySelectorAll<HTMLElement>('[data-slot="reserves-breakdown"] th[data-col]') ?? [])].map((h) => h.textContent ?? '');
-  const leafVolumes = cells('ROM\\Coal\\volume');
-  const leafSum = leafVolumes.slice(1).reduce((s, v) => s + (Number(v.replaceAll(',', '')) || 0), 0);
+  // Only the columns on screen are drawn (decision 0121, question 1): scrolled across a screen at a time, every one read.
+  const acrossAll = async (field: string) => {
+    const box = panel()?.querySelector<HTMLElement>('[data-slot="reserves-breakdown"]')?.parentElement ?? null;
+    const seen = new Map<string, { label: string; value: string }>();
+    if (!box) return [];
+    for (let left = 0; ; left += Math.max(100, box.clientWidth - 300)) {
+      box.scrollLeft = left;
+      box.dispatchEvent(new Event('scroll'));
+      await wait(150);
+      const row = box.querySelector<HTMLElement>(`tr[data-field="${CSS.escape(field)}"]`);
+      for (const th of box.querySelectorAll<HTMLElement>('th[data-col]')) {
+        const col = th.dataset.col ?? '';
+        if (!seen.has(col)) seen.set(col, { label: th.textContent ?? '', value: row?.querySelector<HTMLElement>(`td[data-col="${CSS.escape(col)}"]`)?.textContent ?? '' });
+      }
+      if (left >= box.scrollWidth - box.clientWidth) break;
+    }
+    box.scrollLeft = 0;
+    box.dispatchEvent(new Event('scroll'));
+    return [...seen.entries()].map(([col, c]) => ({ col, ...c }));
+  };
+  const leaves = await acrossAll('ROM\\Coal\\volume');
+  const leafHeads = leaves.map((c) => c.col);
+  const leafLabels = leaves.map((c) => c.label);
+  const leafSum = leaves.slice(0, -1).reduce((s, c) => s + (Number(c.value.replaceAll(',', '')) || 0), 0);
+  const drawn = panel()?.querySelectorAll('[data-slot="reserves-breakdown"] th[data-col]').length ?? 0;
   expect(
-    'across leaves: the U benches first, then M then L, no seam subtotals, adding up to the block',
-    leafHeads.length > 4 && leafHeads.slice(1).every((h) => h.split(' > ').length === 5) && leafLabels[1] === 'U 130' && leafLabels[leafLabels.length - 1]?.startsWith('L') === true && Math.abs(leafSum - 64_519.3) < 0.05 * leafHeads.length,
-    { leafLabels, leafSum },
+    'across leaves: the U benches first, then M then L, no seam subtotals, adding up to the block, its Total last; only those on screen drawn',
+    leafHeads.length > 4 && leafHeads.slice(0, -1).every((h) => h.split(' > ').length === 5) && leafLabels[0] === 'U 130' && leafLabels.at(-2)?.startsWith('L') === true && leafLabels.at(-1) === 'Total' && Math.abs(leafSum - 64_519.3) < 0.05 * leafHeads.length && Number(panel()?.querySelector<HTMLElement>('[data-slot="reserves-breakdown"]')?.dataset.columns) === leaves.length,
+    { leafLabels, leafSum, drawn, columns: leaves.length },
   );
   [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Children')?.click();
   for (let k = 0; k < 50 && !heads().includes('Pit > 3 > B1 > U'); k++) await wait(100);
   // Its solids picked from the table, and one picked in the view found in it.
   [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.includes('Select its solids'))?.click();
   for (let k = 0; k < 50 && !(panel()?.textContent ?? '').includes('solids picked'); k++) await wait(100);
-  const picked = /([\d,]+) solids? picked/.exec(panel()?.textContent ?? '')?.[1];
+  const picked = /([\d,]+) solids? picked/.exec(panel()?.querySelector('[data-slot="reserves-said"]')?.textContent ?? '')?.[1];
   expect("Select its solids picks the block's 21 solids", picked === '21', picked);
   // Isolate its solids: the block's 21 alone on show; again, everything as it was.
   const onShow = (s: ProjectSummary) => {
@@ -288,7 +311,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     const uOnly = (await reservesSolids(baseTable.id, ['Pit', '3', 'B1'], { seam: 'U' })).sort();
     button('Select its solids')?.click();
     for (let k = 0; k < 50 && !(panel()?.textContent ?? '').includes(`${uOnly.length} solid`); k++) await wait(100);
-    const pickedU = /([\d,]+) solids? picked/.exec(panel()?.textContent ?? '')?.[1];
+    const pickedU = /([\d,]+) solids? picked/.exec(panel()?.querySelector('[data-slot="reserves-said"]')?.textContent ?? '')?.[1];
     const uAttrs = await objectsAttributes(uOnly);
     expect(
       "with the filter on, Select its solids picks only the solids of the leaves it keeps (B1's U)",
@@ -341,7 +364,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     t = performance.now();
     const pitLeaves = await reservesBreakdown(fiftyTable.id, ['Pit'], [], true);
     const pitLeavesMs = performance.now() - t;
-    expect('the pit across leaves shows the first 500 and counts the rest', pitLeaves.columns.length === 501 && pitLeaves.hidden === tree.leaves - 500, { columns: pitLeaves.columns.length, hidden: pitLeaves.hidden, leavesMs: Math.round(pitLeavesMs) });
+    expect('the pit across leaves shows every one of its leaves, up to 5,000 (decision 0121, question 1)', pitLeaves.columns.length === Math.min(tree.leaves, 5000) + 1 && pitLeaves.hidden === Math.max(0, tree.leaves - 5000), { columns: pitLeaves.columns.length, hidden: pitLeaves.hidden, leavesMs: Math.round(pitLeavesMs) });
     const vol = pit.fields.find((f) => f.column === 'ROM\\Coal\\volume');
     const sum = vol ? pit.columns.reduce((s, c, i) => (c.depth === 1 ? s + (vol.values[i] ?? 0) : s), 0) : NaN;
     expect('the pit equals its strips added up', !!vol && Math.abs((vol.values[0] ?? 0) - sum) <= 1e-9 * Math.abs(sum), { pit: vol?.values[0], strips: sum });

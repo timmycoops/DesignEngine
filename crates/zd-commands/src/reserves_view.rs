@@ -261,8 +261,9 @@ pub struct Breakdown {
     pub hidden: usize,
 }
 
-/// The most leaves a node's leaves breakdown shows across; past that, a lower node is picked to see the rest.
-pub const LEAVES_SHOWN: usize = 500;
+/// The most leaves a node's leaves breakdown shows across; past that, a lower node is picked to see the rest. The app
+/// draws only the columns on screen, so a strip's or a small pit's every leaf fits (decision 0121, question 1).
+pub const LEAVES_SHOWN: usize = 5000;
 
 /// The node at `node` (its level values, top down) broken down: the fields down the side, in the table's order, and across
 /// the node's total then its children, each child in `open` followed by its own children. A field with no value in any
@@ -703,6 +704,29 @@ mod tests {
         assert_eq!(f("ROM\\Coal\\volume").folders, ["ROM", "Coal"]);
         let (total, children) = children_sum(&b, "ROM\\Coal\\volume").unwrap();
         assert!((total - children).abs() < 1e-9);
+    }
+
+    /// A strip of 5,001 leaves (decision 0121, question 1): the first 5,000 across and one counted as not shown, the total
+    /// still every leaf's (5,001 m³).
+    #[test]
+    fn up_to_five_thousand_leaves_go_across() {
+        let n_leaves = LEAVES_SHOWN + 1;
+        let blocks: Vec<String> = (0..n_leaves).map(|i| format!("B{i}")).collect();
+        let table = Table {
+            columns: vec![
+                TableColumn::text("strip", vec![Some("1".to_string()); n_leaves]),
+                TableColumn::text("block", blocks.into_iter().map(Some).collect()),
+                TableColumn::adding("ROM\\Coal\\volume", "m3", AddUp::Sum, vec![Some(1.0); n_leaves]),
+            ],
+            calculated: Vec::new(),
+            objects: false,
+            ..Default::default()
+        };
+        assert_eq!(LEAVES_SHOWN, 5_000);
+        let b = breakdown_leaves(&table, &["1".into()]).unwrap();
+        assert_eq!((b.columns.len(), b.hidden), (5_001, 1), "the total and 5,000 leaves, one not shown");
+        let total = b.fields.iter().find(|f| f.column == "ROM\\Coal\\volume").unwrap().values[0];
+        assert_eq!(total, Some(5_001.0));
     }
 
     /// Strip 1 to its leaves, top of the stack to the bottom with no subtotals: B2's U (no bench), then B10's U on 110

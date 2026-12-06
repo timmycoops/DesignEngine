@@ -57,8 +57,18 @@ const row = (section: string, name: string) => {
   else if (section !== 'case') q('[data-slot="library-open"]')?.click();
   return null;
 };
-/** One of the table bar's view buttons: Build, Grid, Parameters or Ranges. */
+/** One of the table's buttons on its header and ribbon: Grid, Parameters, Inputs and steps (Build), and the like. */
 const viewButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-bar"] button')].find((b) => b.textContent?.trim() === words) ?? null;
+/** A tab of the table's ribbon in front (decision 0121, decision 3): Home, Set up, Analyse or Share. */
+const ribbon = async (tab: 'home' | 'setup' | 'analyse' | 'share') => {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(`[data-slot="table-bar"] [data-ribbon-tab="${tab}"]`)) b.click();
+  await wait(150);
+};
+/** A form's button, on the ribbon tab it's on. */
+const formButton = async (tab: 'setup' | 'analyse' | 'share', slot: string) => {
+  await ribbon(tab);
+  return until(() => q(`[data-slot="${slot}"]`), 10_000);
+};
 
 export async function checkLibrary(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
   const picture = viewport
@@ -126,16 +136,16 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('Parameters lists its own objects, every one its own, the first in the editor', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor, { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
   // Its reserves dataflow a step at a time, from its step on Build (decision 0117, decision 2): no Recipe tab.
-  viewButton('Build')?.click();
+  viewButton('Inputs and steps')?.click();
   (await until(() => q('[data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
   const recipe = await until(() => shown(q('[data-tool-panel="case"]')), 20_000);
-  expect('Its steps, from the reserves step on Build, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
+  expect('Its steps, from the reserves step on Inputs and steps, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
   setTableView('grid');
 
   // Save one of its parameter tables to the library.
   const assumptions = (await tableRecipe(base.id)).find((o) => o.owned && o.kind === 'parameter table');
   expect('Base owns a parameter table', !!assumptions, assumptions?.name);
-  q('[data-slot="table-save"]')?.click();
+  (await formButton('share', 'table-save'))?.click();
   const what = await until(() => q<HTMLSelectElement>('select[aria-label="What to save"]'));
   pick(what, assumptions?.id ?? '');
   await wait(300);
@@ -151,7 +161,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   // Add it to the 50m table: keys mapped, rows previewed, added.
   (await until(() => row('case', 'Reserves 50m'), 10_000))?.click();
   await until(() => q('[data-slot="table-bar"]')?.dataset.table === other.id, 10_000);
-  q('[data-slot="table-add"]')?.click();
+  (await formButton('share', 'table-add'))?.click();
   const item = await until(() => q<HTMLSelectElement>('select[aria-label="The library item"]'));
   pick(item, 'Check assumptions');
   const rowsSaid = await until(() => q('[data-slot="add-library-rows"]'), 15_000);
@@ -169,6 +179,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('the table owns a copy noting the item and its revision', !!fromLibrary && fromLibrary.owned && (fromLibrary.library_revision ?? 0) >= 1, { said: said().slice(0, 120), revision: fromLibrary?.library_revision });
 
   // Update from library: what would change, row by row.
+  await ribbon('home');
   viewButton('Parameters')?.click();
   const updateButton = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].find((o) => o.dataset.id === fromLibrary?.id)?.parentElement?.querySelector<HTMLElement>('[data-slot="own-object-update"]'), 15_000);
   updateButton?.click();
@@ -182,12 +193,12 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   // Copy Base, then compare the copy with it: the same.
   (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   await until(() => q('[data-slot="table-bar"]')?.dataset.table === base.id, 10_000);
-  q('[data-slot="table-copy"]')?.click();
+  (await formButton('share', 'table-copy'))?.click();
   await typeIn("The copy's name", 'Check copy');
   q('[data-slot="copy-table-make"]')?.click();
   const copied = await until(() => (q('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Check copy' ? q('[data-slot="table-bar"]') : null), 60_000);
   expect('Copy table makes Check copy and opens it', !!copied, said().slice(0, 120));
-  q('[data-slot="table-compare"]')?.click();
+  (await formButton('analyse', 'table-compare'))?.click();
   const same = await until(() => q('[data-slot="compare-same"]') ?? q('[data-slot="compare-recipe"]') ?? q('[data-slot="compare-totals"]'), 20_000);
   expect('Compare finds the copy the same as Base', same?.dataset.slot === 'compare-same', { slot: same?.dataset.slot, lines: same?.querySelectorAll('li, tr').length });
   await picture?.('library-6-compare');
@@ -282,8 +293,11 @@ async function checkTabs(path: string, base: string, other: string, show: Show, 
   if (left && right) right.api.moveTo({ group: left.group, position: 'right' });
   left?.api.setActive();
   setTableView('grid', base);
-  // Each on its Grid, whatever mode the table last kept (Grid, Breakdown or Balance is kept on the machine).
+  // Each on its Grid, whatever mode the table last kept (Grid, Breakdown or Balance is kept with the project), chosen on
+  // its ribbon's Home tab: the ribbon stays on the tab last used, Share for Base.
   for (const t of [base, other]) {
+    (await until(() => q(`[data-tool-panel="reserves-table"][data-table="${t}"] [data-ribbon-tab="home"]`), 15_000))?.click();
+    await wait(150);
     const mode = await until(() => [...document.querySelectorAll<HTMLButtonElement>(`[data-tool-panel="reserves-table"][data-table="${t}"] button`)].find((b) => b.textContent?.trim() === 'Grid') ?? null, 15_000);
     mode?.click();
   }
