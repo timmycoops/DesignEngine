@@ -1,20 +1,22 @@
-//! `schedule.run` (decision 0100, amended 6 December, S1): a schedule of a table that is ready for one, from a processes
-//! table, a fleet table and a calendar table (`zd_sched::inputs`). It writes five new tables on the schedule's layer: the
+//! `schedule.run` (decision 0100, amended 6 December; its setup, decision 0120): a schedule of a table that is ready for
+//! one, from its setup tables (`zd_sched::inputs`): processes, rates, calendars, and optionally equipment and downtime.
+//! The check before a run (`zd_sched::check`) must pass first. It writes five new tables on the schedule's layer: the
 //! event log (`<name> events`), the periods cut from it (`<name> by month`, `by quarter`, `by year`, each with a bar chart
-//! a process saved on it for Analyse), and `<name> by leaf` (S2: when each leaf was dug, on the scheduled table's levels
-//! and with its attributes, so the view colours its blocks by period as it colours them by any field). The reserves
-//! table is only read: a schedule follows the chain (objects, the reserves table, its `Scheduled` fields, then the
-//! schedule by process) and writes back into nothing above it.
+//! a process saved on it for Analyse), and `<name> by leaf` (when each leaf was dug, on the scheduled table's levels and
+//! with its attributes, so the view colours its blocks by period as it colours them by any field). The scheduled table is
+//! only read: a schedule follows the chain (objects, the reserves table, its fields, then the schedule by process) and
+//! writes back into nothing above it.
 //!
-//! S1 is the thin slice: the three orders only (the process order on a leaf, down the stack, along the strip for
-//! digging), one calendar for every unit, each task worked whole by one unit, no targets and no blend.
+//! The orders are still the three of S1 (the process order on a leaf, down the stack, along the strip for digging);
+//! each task is worked whole by one unit; no targets and no blend.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, ObjectId, ObjectKind, Table};
+use zd_sched::calendar::when;
 use zd_sched::periods::{PeriodKind, event_log, leaf_table, period_table};
-use zd_sched::{calendar::when, inputs};
+use zd_sched::{SetupTables, amount};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -33,10 +35,16 @@ pub struct RunSchedule;
 pub struct RunScheduleParams {
     /// The table scheduled: ready for a schedule as to its levels, names and positions.
     pub table: ObjectId,
-    /// The processes, fleet and calendar tables.
+    /// The setup tables (0120): processes, rates and calendars; equipment and downtime when there are any.
     pub processes: ObjectId,
-    pub fleet: ObjectId,
-    pub calendar: ObjectId,
+    #[serde(alias = "fleet")]
+    pub rates: ObjectId,
+    #[serde(default)]
+    pub equipment: Option<ObjectId>,
+    #[serde(alias = "calendar")]
+    pub calendars: ObjectId,
+    #[serde(default)]
+    pub downtime: Option<ObjectId>,
     /// The schedule's name, which its tables' names start with.
     #[serde(default = "schedule_name")]
     pub name: String,
@@ -60,22 +68,16 @@ fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a
     }
 }
 
-fn invalid(what: &str) -> impl Fn(String) -> CommandError + '_ {
-    move |e| CommandError::Invalid(format!("{what}: {e}"))
-}
-
-/// A quantity as a planner reads it: whole numbers with thousands marked.
-fn amount(x: f64) -> String {
-    let whole = x.round() as i64;
-    let digits = whole.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if whole < 0 { format!("-{out}") } else { out }
+/// Whether a table can be scheduled as to its structure: levels, names and positions, the lines of Ready for a
+/// schedule a schedule follows. Which fields are worked is the processes table's to say.
+pub fn structure_not_ready(table: &Table) -> Vec<String> {
+    let ready = crate::table_ready::table_ready(table, 0);
+    ready
+        .lines
+        .iter()
+        .filter(|l| !l.ok && matches!(l.line, crate::table_ready::ReadyLine::Levels | crate::table_ready::ReadyLine::Nodes | crate::table_ready::ReadyLine::Positions))
+        .map(|l| format!("{}: {}", l.title, l.said))
+        .collect()
 }
 
 impl Command for RunSchedule {
@@ -85,12 +87,14 @@ impl Command for RunSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Schedule a table: a task a process on each leaf with its quantity, linked by the process order, down the stack and along the strip, worked by the fleet on the calendar; writes the event log and tables by month, quarter and year",
+            summary: "Schedule a table from its setup: processes linked to its fields, rates that say which unit may do which task where, calendars and downtime; a task a process on each leaf, linked by the process order, down the stack and along the strip; writes the event log and tables by month, quarter, year and leaf",
             inputs: vec![
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
-                Field::object("processes", ObjectKind::Table, "Processes: process, field, order, digs"),
-                Field::object("fleet", ObjectKind::Table, "Fleet: unit, process, rate an hour"),
-                Field::object("calendar", ObjectKind::Table, "Calendar: from (a date), hours a day"),
+                Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
+                Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field), priority"),
+                Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves"),
+                Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation"),
+                Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
             ],
             params: vec![Field::new("name", FieldType::Text, "The schedule's name"), Field::new("layer", FieldType::Text, "The layer its tables go on")],
             outputs: vec![
@@ -110,42 +114,38 @@ impl Command for RunSchedule {
         }
         let (table_object, table) = table_of(inputs, p.table, "table scheduled")?;
         let (_, processes) = table_of(inputs, p.processes, "processes table")?;
-        let (_, fleet) = table_of(inputs, p.fleet, "fleet table")?;
-        let (_, calendar) = table_of(inputs, p.calendar, "calendar table")?;
+        let (_, rates) = table_of(inputs, p.rates, "rates table")?;
+        let (_, calendars) = table_of(inputs, p.calendars, "calendars table")?;
+        let equipment = p.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
+        let downtime = p.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
 
-        // Ready for a schedule as to its structure: levels, names and positions. Which fields are worked is the processes
-        // table's to say, so the coal, waste and qualities lines aren't asked for here.
-        let ready = crate::table_ready::table_ready(table, 0);
-        let not_ready: Vec<String> = ready
-            .lines
-            .iter()
-            .filter(|l| !l.ok && matches!(l.line, crate::table_ready::ReadyLine::Levels | crate::table_ready::ReadyLine::Nodes | crate::table_ready::ReadyLine::Positions))
-            .map(|l| format!("{}: {}", l.title, l.said))
-            .collect();
+        let not_ready = structure_not_ready(table);
         if !not_ready.is_empty() {
             return Err(CommandError::Invalid(format!("{} isn't ready for a schedule. {}", table_object.name, not_ready.join(". "))));
         }
 
         let started = std::time::Instant::now();
-        let processes = inputs::processes_from_table(processes).map_err(invalid("processes"))?;
-        let fleet = inputs::fleet_from_table(fleet, &processes).map_err(invalid("fleet"))?;
-        let calendar = inputs::calendar_from_table(calendar).map_err(invalid("calendar"))?;
-        let plan = zd_sched::plan_tasks(table, &processes).map_err(CommandError::Invalid)?;
-        if plan.tasks.is_empty() {
-            return Err(CommandError::Invalid(format!("{} has no quantity above zero in any process's field", table_object.name)));
+        let check = zd_sched::check(SetupTables { table, processes, rates, equipment, calendars, downtime });
+        if !check.ready() {
+            return Err(CommandError::Invalid(format!("{name} can't run until its setup is checked. {}", check.refusal())));
         }
-        let events = zd_sched::sequence(&plan, &fleet).map_err(CommandError::Invalid)?;
+        let ready = check.prepared.expect("a check that passes prepares the run");
+        let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
+        let done = zd_sched::sequence(plan, fleet, &ready.assign, clocks);
+        let events = &done.events;
+        if events.is_empty() {
+            return Err(CommandError::Invalid(format!("{name}: no unit could do any task in its hours")));
+        }
         let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
-        let clock = calendar.clock(end).map_err(invalid("calendar"))?;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
         // The by-leaf table carries the scheduled table's attributes (its case, its levels' defaults), so the view matches
         // its rows to the same block solids as the scheduled table's and colours them by when they were dug.
-        let mut tables = vec![("events".to_string(), event_log(&plan, &fleet, &events, &clock), Default::default())];
+        let mut tables = vec![("events".to_string(), event_log(plan, fleet, events, line), Default::default())];
         for kind in PeriodKind::ALL {
-            tables.push((kind.words().to_string(), period_table(&plan, &fleet, &events, &clock, kind), Default::default()));
+            tables.push((kind.words().to_string(), period_table(plan, fleet, events, line, clocks, kind), Default::default()));
         }
-        tables.push(("by leaf".to_string(), leaf_table(&plan, &events, &clock), table_object.attributes.clone()));
+        tables.push(("by leaf".to_string(), leaf_table(plan, events, line), table_object.attributes.clone()));
         for (_, t, _) in &tables {
             t.check().map_err(|e| CommandError::Invalid(format!("a schedule table is out of shape: {e}")))?;
         }
@@ -163,26 +163,43 @@ impl Command for RunSchedule {
                 .collect(),
         );
         let mut lines = vec![format!(
-            "{name}: {} tasks on {} units, {} to {}, {} operating hours ({} links: {} process order, {} down the stack, {} along the strip; {ms:.0} ms)",
-            plan.tasks.len(),
+            "{name}: {} tasks on {} units, {} to {} ({} links: {} process order, {} down the stack, {} along the strip; {ms:.0} ms)",
+            amount(events.len() as f64),
             fleet.units.len(),
-            when(clock.at(0.0)),
-            when(clock.at(end)),
-            amount(end),
+            when(line.at(0.0)),
+            when(line.at(end)),
             plan.links.total(),
             plan.links.process_order,
             plan.links.down_the_stack,
             plan.links.along_the_strip,
         )];
         for (k, process) in plan.processes.iter().enumerate() {
-            let done: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| plan.tasks[e.task].quantity).sum();
+            let did: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| plan.tasks[e.task].quantity).sum();
             let unit = &plan.units[k];
-            let agrees = if (done - plan.totals[k]).abs() <= 1e-9 * plan.totals[k].abs().max(1.0) { "equal to the table's total".to_string() } else { format!("the table holds {}", amount(plan.totals[k])) };
-            lines.push(format!("{}: {} {unit} from {}, {agrees}", process.name, amount(done), process.field));
+            let agrees = if (did - plan.totals[k]).abs() <= 1e-9 * plan.totals[k].abs().max(1.0) { "equal to the table's total".to_string() } else { format!("the table holds {}", amount(plan.totals[k])) };
+            lines.push(format!("{}: {} {unit} from {}, {agrees}", process.name, amount(did), process.field));
         }
-        let idle: Vec<String> = (0..fleet.units.len()).filter(|&u| !events.iter().any(|e| e.unit == u)).map(|u| fleet.units[u].clone()).collect();
-        if !idle.is_empty() {
-            lines.push(format!("Never used: {} (no task it does)", idle.join(", ")));
+        if let Some(&first) = done.undone.first() {
+            lines.push(format!("{} tasks not done: no unit could finish them in its hours, first {}", amount(done.undone.len() as f64), plan.task_words(first)));
+        }
+        // Each unit's hours to the schedule's end, from rostered to worked.
+        for (u, unit) in fleet.units.iter().enumerate() {
+            let worked: f64 = events.iter().filter(|e| e.unit == u).map(|e| e.worked).sum();
+            let h = clocks[u].hours_to(end);
+            if worked <= 0.0 {
+                lines.push(format!("{}: never used ({} operating hours to the end)", unit.name, amount(h.operating)));
+                continue;
+            }
+            let share = if h.operating > 0.0 { worked / h.operating * 100.0 } else { 0.0 };
+            lines.push(format!(
+                "{}: {} h rostered, {} lost to downtime, {} available, {} operating, {} worked ({share:.0} % of operating)",
+                unit.name,
+                amount(h.rostered),
+                amount(h.lost),
+                amount(h.available),
+                amount(h.operating),
+                amount(worked)
+            ));
         }
         outcome.said(lines);
         Ok(outcome)
