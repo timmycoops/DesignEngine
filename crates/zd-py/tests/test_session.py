@@ -452,20 +452,22 @@ def a_level_list_travels_with_the_schema_text():
 
 
 def a_table_is_scheduled():
-    """The scheduler, S1 (0100 amended 6 December): one strip of two blocks, one seam, each 10,000 BCM and 5,000 t; an
-    excavator at 1,000 BCM/h and a loader at 500 t/h, 20 hours a day from 1 March 2027. Waste B1 0-10 h, B2 10-20 h;
-    coal B1 10-20 h, B2 20-30 h: done 30 hours in, noon on 2 March (10 of its 20 hours)."""
+    """The scheduler (0100 amended 6 December; its setup, 0120): one strip of two blocks, one seam, each 10,000 BCM and
+    5,000 t; an excavator at 1,000 BCM/h and a loader at 500 t/h, 20 hours a day from 1 March 2027. Waste B1 0-10 h, B2
+    10-20 h; coal B1 10-20 h, B2 20-30 h of operating time: done noon on 2 March (10 of its 20 hours), 36 clock hours in,
+    30 of them rostered and operating, the excavator working 20."""
     s = zd.Session()
     waste, coal = r"Scheduled\Waste\volume", r"Scheduled\Coal\tonnes"
     csv = f"Strip,Block,Seam,{waste} (m3),{coal} (t)\nS1,B1,U,10000,5000\nS1,B2,U,10000,5000\n"
     table = s.run("table.import", name="Reserves", csv=csv)["outputs"][0]["id"]
     s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
     processes = s.run("table.import", name="Processes", csv=f"process,field,order\nWaste dig,{waste},1\nCoal dig,{coal},2\n")["outputs"][0]["id"]
-    fleet = s.run("table.import", name="Fleet", csv="unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n")["outputs"][0]["id"]
-    calendar = s.run("table.import", name="Calendar", csv="from,hours\n2027-03-01,20\n")["outputs"][0]["id"]
-    run = s.run("schedule.run", table=table, processes=processes, fleet=fleet, calendar=calendar, name="Base")
+    rates = s.run("table.import", name="Rates", csv="unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendars = s.run("table.import", name="Calendars", csv="from,hours\n2027-03-01,20\n")["outputs"][0]["id"]
+    run = s.run("schedule.run", table=table, processes=processes, rates=rates, calendars=calendars, name="Base")
     said = "\n".join(n["text"] for n in run["notes"])
-    assert "2027-03-01 00:00 to 2027-03-02 12:00, 30 operating hours" in said, said
+    assert "2027-03-01 00:00 to 2027-03-02 12:00" in said, said
+    assert "EX1: 30 h rostered, 0 lost to downtime, 30 available, 30 operating, 20 worked (67 % of operating)" in said, said
     assert f"Coal dig: 10,000 t from {coal}, equal to the table's total" in said, said
     assert len(run["outputs"]) == 5, run["outputs"]
 

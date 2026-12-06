@@ -160,6 +160,23 @@ pub fn input_filter_fits(filter: &BTreeMap<String, AttrValue>, object: &Object) 
     })
 }
 
+/// A filter as a planner types it, the bench rules' syntax (0088): `strip: 1-5; horizon: U-M, M-L`, a name and its comma
+/// list each part, parts set off by semicolons. Empty words are everything. A part with no colon is refused, naming it.
+pub fn filter_from_words(words: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut when = BTreeMap::new();
+    for part in words.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, list) = part.split_once(':').ok_or_else(|| format!("{part:?} needs a name and a colon, like strip: 1-5"))?;
+        let (key, list) = (key.trim(), list.trim());
+        if key.is_empty() {
+            return Err(format!("{part:?} has no name before its colon"));
+        }
+        if when.insert(key.to_string(), list.to_string()).is_some() {
+            return Err(format!("{key} is named twice"));
+        }
+    }
+    Ok(when)
+}
+
 /// A filter in a few words, `everything` when it names nothing: `horizon U-M, M-L, strip 1-5`.
 pub fn filter_words(when: &BTreeMap<String, String>) -> String {
     let parts: Vec<String> = when.iter().filter(|(_, l)| !l.trim().is_empty()).map(|(k, l)| format!("{k} {}", l.trim())).collect();
@@ -192,6 +209,10 @@ mod tests {
         assert!(filter_fits(&when, &a));
         assert_eq!(filter_words(&when), "horizon U-M, strip 1-5");
         assert_eq!(filter_words(&BTreeMap::new()), "everything");
+        assert_eq!(filter_from_words(" strip: 1-5 ; horizon:U-M, M-L ").unwrap(), [("horizon".to_string(), "U-M, M-L".to_string()), ("strip".to_string(), "1-5".to_string())].into());
+        assert!(filter_from_words("").unwrap().is_empty());
+        assert!(filter_from_words("strip 1-5").unwrap_err().contains("needs a name and a colon"));
+        assert!(filter_from_words("strip: 1; strip: 2").unwrap_err().contains("named twice"));
     }
 
     #[test]

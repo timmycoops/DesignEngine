@@ -1,25 +1,32 @@
-//! The scheduler (decision 0100, amended 6 December: our own schedule first). S1, a thin slice end to end:
+//! The scheduler (decision 0100, amended 6 December: our own schedule first; its setup, decision 0120):
 //!
-//! - [`inputs`]: the three tables a schedule reads besides the reserves table: processes (a process links to a quantity
-//!   field), the fleet (a unit's rate an hour on each process it does) and the calendar (operating hours a day from a
-//!   date).
+//! - [`inputs`]: the setup tables a schedule reads besides the scheduled table: processes made in the schedule and
+//!   linked to any number field, equipment, rates (who may do what, where, how fast, and in what priority), calendars
+//!   and downtime.
 //! - [`tasks`]: a task is a process on a leaf, wherever the leaf has that process's quantity; the three orders link them
 //!   (the process order on a leaf, down the stack, along the strip for digging).
-//! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit takes the first task it can do in
-//!   the table's order, and every placement says why it started when it did.
-//! - [`calendar`] and [`periods`]: operating hours to dates, the event log, and period tables cut from it.
+//! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits.
+//! - [`calendar`]: each unit's clock, its operating hours against clock hours.
+//! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit takes the released task with its
+//!   best priority, then the first in the table's order, and every placement says why it started when it did.
+//! - [`setup`]: the check before a run, and what a run reads.
+//! - [`periods`]: the event log, and period tables cut from it.
 //!
 //! Quantities come from the table and are never worked out again, so what a schedule digs adds back to the table's
 //! totals by construction. No UI here, f64 throughout, the same inputs give the same schedule.
 
+pub mod assign;
 pub mod calendar;
 pub mod inputs;
 pub mod periods;
 pub mod sequence;
+pub mod setup;
 pub mod tasks;
 
-pub use calendar::{Calendar, Clock};
-pub use inputs::{Fleet, Process, Rate};
+pub use assign::{Assign, Fit};
+pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock};
+pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use periods::{PeriodKind, event_log, leaf_table, period_table};
-pub use sequence::{Event, Why, sequence};
+pub use sequence::{Event, Sequenced, Why, sequence};
+pub use setup::{Check, CheckLine, Part, Prepared, SetupTables, amount, check};
 pub use tasks::{Links, Plan, Task, plan_tasks};

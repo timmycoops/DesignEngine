@@ -268,8 +268,8 @@ pub(crate) mod tests {
 
     pub(crate) fn dig_processes() -> Vec<Process> {
         vec![
-            Process { name: "Waste dig".into(), field: "Scheduled\\Waste\\volume".into(), order: 1.0, digs: true },
-            Process { name: "Coal dig".into(), field: "Scheduled\\Coal\\tonnes".into(), order: 2.0, digs: true },
+            Process::new("Waste dig", "Scheduled\\Waste\\volume", 1.0, true),
+            Process::new("Coal dig", "Scheduled\\Coal\\tonnes", 2.0, true),
         ]
     }
 

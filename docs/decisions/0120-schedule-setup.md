@@ -1,0 +1,117 @@
+# 0120 — The schedule's setup: processes made in the schedule and linked to any field, equipment by class, rates that say where a unit works, calendars with downtime, and a check before a run
+
+Date: 2026-12-06 · Status: accepted (Tim, 2026-12-06: "You can start", on the setup design with processes made in the
+schedule and linked to any field)
+
+Amends 0100 (and its 6 December amendment) for the schedule's inputs. Dependencies, fleet limits and targets stay as
+0100 has them (S3 on).
+
+## Why
+
+Tim, 6 December, once S1 ran: "I want to focus on the setup really. How do process get created. How do we assign tasks
+to equipment. How do calendars and equipment rates work. Assigned tasks to equipment is a key issue for a scheduler to
+ensure its easy to build and run."
+
+S1's setup was three bare tables. Any unit with a rate on a process could take any task of it anywhere in the pit, so a
+dragline couldn't be kept in its strip or an excavator in prestrip; every unit worked one calendar with no
+availability, utilisation or shutdowns; and nothing said before a run that a task had no unit or the fleet was short.
+
+On processes: "I want to create the processes in the schedule independent of the actual table values and then link
+them to the correct field. Don't assume the schedule fields in the table will always be a process this will be too
+restrictive we want to keep it open not lock it down so hard."
+
+## Decision
+
+The setup is five plain tables of the project, each edited in the one grid (0099), read in from CSV or written by a
+script, their columns found by name with case ignored. A schedule names the ones it uses, so two schedules can share a
+fleet and differ in their processes, or the other way round.
+
+1. **Processes are made in the schedule, then linked.** A row a process: `process` (its name), `order` (drill before
+   charge before blast before dig; equal orders don't wait on each other), `digs` (yes or no: digging follows the block
+   order along the strip, drilling and charging may run ahead), `field` (the link) and `on` (yes or no). The link is
+   any number field of the scheduled table, in any folder (`Scheduled`, `ROM`, `Insitu`, a calculated column, a
+   dataflow's output); nothing assumes a folder is a process. A process takes its unit from its field. A leaf whose
+   field is zero or empty has no task, so the field also says where the process applies. A process may be made with no
+   link while the setup is built: the check names it, and a run is refused until it's linked or switched off. 0100's
+   amendment line "a process links to a quantity folder under `Scheduled`" is replaced by this one.
+2. **Equipment is a row a unit**: `unit`, `class` (a fleet type, `PC5500`), `calendar`, `arrives` and `leaves` (dates,
+   either empty for the whole schedule). A unit works only between them, and takes a task only if it finishes it before
+   it leaves. Units are taken in the order listed, which is the order free units choose in. With no equipment table,
+   the units are the names the rates table gives, every one on the only calendar.
+3. **Rates are the assignment.** A row: `unit` (a unit or a class), `process`, `where` (a filter in the one syntax,
+   `strip: 1-5; seam: U`, over the scheduled table's levels and fields; empty is everywhere), `rate` (an operating hour,
+   in the process field's unit; or the name of a number field of the table, a rate a leaf, such as a dig rate worked
+   out from thickness or dip) and `priority` (1 first; empty is 1). For a unit and a task, the **first row that fits**
+   (its unit is the unit or the unit's class, its process the task's, its `where` keeps the task's leaf) gives the rate
+   and the priority, as in parameter tables (0072). So a unit's own row above its class's row overrides it, and a narrow
+   `where` above a broad one overrides it. A unit may do a task only when a row fits; a row with a rate of zero fits
+   and forbids it (a unit kept out of a strip).
+4. **Home first.** A free unit takes, of the released tasks it may do, the one whose row has the best priority, then the
+   first in the table's order (as S1). Priority 1 rows are a unit's home (its strip, its horizon); priority 2 rows are
+   where it helps when home has nothing released. With every priority 1 the run is S1's.
+5. **Calendars and downtime.** A calendar is rows: `calendar` (its name; none for one calendar), `from` (a date),
+   `hours` (rostered a day), `availability` and `utilisation` (%, empty 100), each holding from its date to the next row.
+   Downtime is rows: `who` (a calendar, a class or a unit), `from`, `to` (dates, both days in), `hours` (lost a day;
+   empty is the whole day) and `reason` (Christmas, wet season, a major service). A unit's operating hours a day are
+   (rostered − downtime) × availability × utilisation; rates are an operating hour. The schedule starts on the earliest
+   first date of the calendars its units use. Each unit keeps its own clock: a day's operating hours spread over its 24
+   hours, so a task's finish is when its unit has worked quantity ÷ rate operating hours from its start. The run says
+   each unit's hours from rostered to operating.
+6. **A check before a run**, worked out whenever shown, a line a part, each passing or saying what's wrong in a planner's
+   words, and a run refused while one fails:
+   - every process on is linked to a number field of the table;
+   - every unit has a calendar that exists, and every class or unit a rates row names is in the equipment;
+   - every task has a unit that may do it (counted by process, the first few named: `Coal dig: 12 tasks no unit may do,
+     first 3 › B4 › L`);
+   - units no row gives a task, said, not refused;
+   - a capacity balance, said, not refused: each process's hours of work at its units' rates against its units'
+     operating hours a year (`Coal dig: 5,400 h of work; LD1 and LD2 give 7,800 h a year`), a unit on two processes
+     counted in both and said so.
+
+The setup page sits with the schedule on the Tables side (0109), sketched before it's built (app-ui rule 3).
+
+Workstreams: **ws1** the engine (the five tables read, rates with `where`, priority and field rates, a clock a unit,
+downtime, home first, the check, `schedule.run` taking them, its tests); **ws2** the setup page in the app, after its
+sketch is agreed; **ws3** Python and Copy for AI.
+
+## Built
+
+- **Workstream 1, the engine** (`schedule/setup`).
+  - `zd_sched::inputs`: the five tables read by column name, case ignored, each refused naming its row: processes
+    (`field` may be empty, `on`), equipment, rates (`where` read by `zd_core::filter_from_words`, the bench rules'
+    syntax; `rate` a number or a field's name; `priority`), calendars (several by `calendar`, availability and
+    utilisation in %), downtime. With no equipment the rates name the units, on the only calendar. S1's names for the
+    rates and calendars inputs (`fleet`, `calendar`) still read.
+  - `assign`: each rates row's `where` worked out once over the table's rows; for a unit and a task the first row that
+    fits (unit or class, process, where) gives rate, priority and row; a rate of zero, or a field rate empty on the
+    leaf, forbids. A `where` naming a column the table hasn't, or a rate field of words, is refused.
+  - `calendar`: a `UnitClock` a unit, each day's operating hours (rostered − downtime) × availability × utilisation,
+    zero before it arrives and after it leaves, spread over the day; `time_after`, `next_working`, `hours_to` (the
+    hours chain). Clock times are kept to a billionth of an hour so that equal times stay equal.
+  - `sequence`: clock hours from the earliest first day of the units' calendars; a free unit in working time takes the
+    released task with its best priority, then first in the table's order, only if it can finish before it leaves; a
+    unit free in a time with no hours wakes when they start. Tasks no unit could finish are returned, not dropped.
+    Each event keeps its operating hours, rate and rates row.
+  - `setup::check`: six lines (processes linked; calendars and downtime read, every downtime `who` a calendar, class or
+    unit; every unit with a calendar and every rates row a unit or class; every task with a unit, counted by process,
+    the first named; units never given work, said; capacity in the first year, said), with what a run needs.
+  - `schedule.run` takes `rates`, `calendars`, and optional `equipment` and `downtime`; refused with the check's
+    failing lines; the period tables split an event at an edge by its unit's operating hours; the event log has `Rate`
+    and `Rates row`; the run says, a unit, its hours rostered, lost to downtime, available, operating and worked, and
+    the tasks not done, if any.
+  - Tests: `zd-sched` (20): clocks by hand (17.5-hour days and a day of none; 22 hours at 90 % and 80 % with a lost day,
+    a part day, arriving and leaving: 43.2 h exactly), the first row that fits and a zero rate, a field rate, home first
+    against the table's order, two calendars and downtime by hand (finishes 24, 44, 54, 74 h), a unit that leaves, the
+    check's lines and refusal; the hand-worked strip unchanged. `zd-commands/tests/schedule.rs` (5): the S1 strip, the
+    refusals, and a full setup worked by hand (two strips, home strips, 50 % availability, a day lost: finished 04:00 on
+    6 January, EX1 124 h rostered, 24 lost, 50 operating, 20 worked). Python: `a_table_is_scheduled` with the hours
+    chain.
+  - Timing (debug build): 20 strips × 50 blocks × 3 seams, 6,000 tasks, 10,880 links, five units in three classes, a
+    `where` and priority, two calendar rows, downtime: checked and scheduled in 44 ms, 111 ms with the five tables
+    written (the by-leaf table's leaf order was a search a comparison, 1.1 s; now a lookup).
+
+## Known limits
+
+- A task is still worked whole by one unit: no splitting and no sharing.
+- A unit moves between tasks in no time; travel between strips comes later if wanted.
+- The capacity balance is for the whole horizon, not period by period; periods come with targets (S4).

@@ -1,10 +1,12 @@
-//! `schedule.run` end to end (decision 0100, amended 6 December, S1): four CSVs read in as tables (the reserves table,
-//! processes, fleet, calendar), the reserves table given its levels, then scheduled.
+//! `schedule.run` end to end (decision 0100, amended 6 December; its setup, 0120): CSVs read in as tables (the reserves
+//! table, processes, rates, calendars, and equipment and downtime where a case has them), the reserves table given its
+//! levels, then scheduled.
 //!
 //! The case worked out by hand (as in `zd-sched`'s sequence test): strip S1 of five blocks, seam U over L, each leaf
 //! 10,000 BCM of waste and 5,000 t of coal; an excavator at 1,000 BCM/h and a loader at 500 t/h; from 30 January 2027
 //! at 17.5 hours a day. The last coal is done 120 operating hours in, 20:34 on 5 February. Totals are exact: every
-//! quantity is the table's own, split at a month's edge by hours either side (checked to 1e-9, relative).
+//! quantity is the table's own, split at a month's edge by operating hours either side (a period's share to 1e-6, clock
+//! times being kept to a billionth of an hour; each total to 1e-9, relative).
 
 use serde_json::json;
 use zd_commands::{RunRecord, Session};
@@ -67,17 +69,17 @@ fn reserves_csv(strips: usize, blocks: usize, seams: &[&str], waste: f64, coal: 
 struct Ids {
     table: ObjectId,
     processes: ObjectId,
-    fleet: ObjectId,
-    calendar: ObjectId,
+    rates: ObjectId,
+    calendars: ObjectId,
 }
 
 fn tables(s: &mut Session, reserves: &str, seams: &[&str]) -> Ids {
     let table = import(s, "Reserves", reserves);
     s.run("table.levels", json!({ "table": table, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": seams, "fixed": true }] })).unwrap();
     let processes = import(s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\nCoal dig,Scheduled\\Coal\\tonnes,2,yes\n");
-    let fleet = import(s, "Fleet", "unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n");
-    let calendar = import(s, "Calendar", "from,hours\n2027-01-30,17.5\n");
-    Ids { table, processes, fleet, calendar }
+    let rates = import(s, "Rates", "unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n");
+    let calendars = import(s, "Calendars", "from,hours\n2027-01-30,17.5\n");
+    Ids { table, processes, rates, calendars }
 }
 
 #[test]
@@ -86,11 +88,13 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
     let before = s.project().object(ids.table).unwrap().revision;
     let r = s
-        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.fleet, "calendar": ids.calendar, "name": "Base" }))
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "name": "Base" }))
         .unwrap();
     assert_eq!(created(&r).len(), 5, "the event log, three period tables and the table by leaf");
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
-    assert!(said.contains("Base: 20 tasks on 2 units, 2027-01-30 00:00 to 2027-02-05 20:34, 120 operating hours"), "{said}");
+    assert!(said.contains("Base: 20 tasks on 2 units, 2027-01-30 00:00 to 2027-02-05 20:34"), "{said}");
+    // 120 operating hours at 17.5 a day (all rostered hours operate here); each unit worked 100 of them.
+    assert!(said.contains("EX1: 120 h rostered, 0 lost to downtime, 120 available, 120 operating, 100 worked (83 % of operating)"), "{said}");
     assert!(said.contains("31 links: 10 process order, 5 down the stack, 16 along the strip"), "{said}");
     assert!(said.contains("Waste dig: 100,000 m3 from Scheduled\\Waste\\volume, equal to the table's total"), "{said}");
     assert!(said.contains("Coal dig: 50,000 t from Scheduled\\Coal\\tonnes, equal to the table's total"), "{said}");
@@ -104,8 +108,8 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     assert_eq!(words(&months, "Period"), vec!["2027-01", "2027-02"]);
     let waste = numbers(&months, "Done\\Waste dig");
     let coal = numbers(&months, "Done\\Coal dig");
-    assert_eq!((waste[0], waste[1]), (35_000.0, 65_000.0));
-    assert_eq!((coal[0], coal[1]), (12_500.0, 37_500.0));
+    assert!((waste[0] - 35_000.0).abs() < 1e-6 && (waste[1] - 65_000.0).abs() < 1e-6, "{waste:?}");
+    assert!((coal[0] - 12_500.0).abs() < 1e-6 && (coal[1] - 37_500.0).abs() < 1e-6, "{coal:?}");
     for kind in ["by month", "by quarter", "by year"] {
         let t = by_name(&s, &format!("Base {kind}"));
         let w: f64 = numbers(&t, "Done\\Waste dig").iter().sum();
@@ -128,7 +132,8 @@ fn the_blocks_are_coloured_by_the_month_they_were_dug() {
     use zd_core::{AttrValue, Attributes};
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
-    s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.fleet, "calendar": ids.calendar, "name": "Base" })).unwrap();
+    // S1's names for the rates and calendars tables still read.
+    s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.rates, "calendar": ids.calendars, "name": "Base" })).unwrap();
     let leaf = s.project().objects().find(|o| o.name == "Base by leaf").unwrap().clone();
     let Body::Table(t) = &leaf.body else { panic!("not a table") };
     assert_eq!(leaf.attributes.get("schedule"), Some(&AttrValue::Text("Base".into())), "each table says its schedule");
@@ -150,19 +155,22 @@ fn the_blocks_are_coloured_by_the_month_they_were_dug() {
 }
 
 #[test]
-fn a_table_not_ready_or_a_process_with_no_unit_is_refused_and_nothing_is_made() {
+fn a_table_not_ready_or_a_setup_that_fails_its_check_is_refused_and_nothing_is_made() {
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(1, 2, &["U"], 100.0, 50.0), &["U"]);
     let objects = s.project().objects().count();
-    let fleet = import(&mut s, "Loader only", "unit,process,rate\nLD1,Coal dig,500\n");
-    let e = s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": fleet, "calendar": ids.calendar })).unwrap_err();
-    assert!(e.to_string().contains("no unit in the fleet does Waste dig"), "{e}");
-    assert_eq!(s.project().objects().count(), objects + 1, "only the fleet table read in");
+    let rates = import(&mut s, "Loader only", "unit,process,rate\nLD1,Coal dig,500\n");
+    let e = s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": rates, "calendars": ids.calendars })).unwrap_err();
+    assert!(e.to_string().contains("Every task has a unit that may do it: Waste dig: 2 tasks no unit may do, first S1 › B1 › U."), "{e}");
+    assert_eq!(s.project().objects().count(), objects + 1, "only the rates table read in");
+    let processes = import(&mut s, "Unlinked", "process,field,order\nWaste dig,,1\nCoal dig,Scheduled\\Coal\\tonnes,2\n");
+    let e = s.run("schedule.run", json!({ "table": ids.table, "processes": processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap_err();
+    assert!(e.to_string().contains("Waste dig isn't linked to a field."), "{e}");
 
     // A row whose seam isn't on the Fixed list: the table isn't ready.
     let bad = import(&mut s, "Off list", "Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)\nS1,B1,U,1,1\nS1,B2,X,1,1\n");
     s.run("table.levels", json!({ "table": bad, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
-    let e = s.run("schedule.run", json!({ "table": bad, "processes": ids.processes, "fleet": ids.fleet, "calendar": ids.calendar })).unwrap_err();
+    let e = s.run("schedule.run", json!({ "table": bad, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap_err();
     assert!(e.to_string().contains("isn't ready for a schedule"), "{e}");
 }
 
@@ -172,15 +180,57 @@ fn a_table_not_ready_or_a_process_with_no_unit_is_refused_and_nothing_is_made() 
 fn a_pit_of_six_thousand_tasks_schedules_in_well_under_a_second() {
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(20, 50, &["U", "M", "L"], 40_000.0, 12_000.0), &["U", "M", "L"]);
-    let fleet = import(&mut s, "Big fleet", "unit,process,rate\nEX1,Waste dig,1800\nEX2,Waste dig,1800\nEX3,Waste dig,1500\nLD1,Coal dig,900\nLD2,Coal dig,900\n");
+    let equipment = import(&mut s, "Equipment", "unit,class\nEX1,PC5500\nEX2,PC5500\nEX3,PC4000\nLD1,Loader\nLD2,Loader\n");
+    let rates = import(&mut s, "Big fleet", "unit,process,where,rate,priority\nEX3,Waste dig,seam: U,1500,1\nPC5500,Waste dig,seam: M; strip: S1,1800,1\nPC5500,Waste dig,,1800,2\nEX3,Waste dig,,1500,2\nLoader,Coal dig,,900,1\n");
+    let calendars = import(&mut s, "Calendars", "from,hours,availability,utilisation\n2027-01-30,22,88,85\n2028-01-01,22,90,86\n");
+    let downtime = import(&mut s, "Downtime", "who,from,to,hours,reason\nPC5500,2027-12-24,2027-12-27,,Christmas\nLoader,2027-02-01,2027-02-28,6,Wet\n");
     let started = std::time::Instant::now();
-    let r = s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": fleet, "calendar": ids.calendar, "name": "Pit" })).unwrap();
+    let r = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": rates, "equipment": equipment, "calendars": calendars, "downtime": downtime, "name": "Pit" }))
+        .unwrap();
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     println!("{said}\nwhole command, tables written: {ms:.0} ms");
-    assert!(said.contains("Pit: 6000 tasks on 5 units"), "{said}");
+    assert!(said.contains("Pit: 6,000 tasks on 5 units"), "{said}");
     assert!(said.contains("equal to the table's total"), "{said}");
     let log = by_name(&s, "Pit events");
     let waste: f64 = numbers(&log, "Done\\Waste dig").iter().sum();
     assert!((waste - 3_000.0 * 40_000.0).abs() <= TOLERANCE * waste);
+}
+
+/// The setup in full on a small case worked by hand: two strips of two blocks, seam U, each leaf 10,000 BCM and 5,000 t.
+/// One calendar of 24 hours a day at 50 % availability (12 operating hours a day, half an hour for each of the clock),
+/// with 1 January lost to all of it. EX1's home is strip S1 and EX2's S2, each class-mate's strip second; the loader
+/// loads anywhere. Nothing starts before 2 January (24 h). Each excavator digs its own strip's two blocks, 20 clock
+/// hours each (24–44, 44–64). The loader takes S1 B1 at 44, S1 B2 at 64 (first in the table's order), then S2 B1 (released
+/// at 44, so it waited 40 h) and S2 B2, finishing at 124 h, 04:00 on 6 January. EX1 to then: 124 h rostered, 24 lost,
+/// (124 − 24) × 50 % = 50 available and operating, 20 worked.
+#[test]
+fn units_keep_to_their_home_strips_and_work_their_own_hours() {
+    let mut s = session();
+    let table = import(&mut s, "Reserves", &reserves_csv(2, 2, &["U"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": table, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
+    let processes = import(&mut s, "Processes", "process,field,order,digs,on\nDrill,,0,no,no\nWaste dig,Scheduled\\Waste\\volume,1,yes,\nCoal dig,Scheduled\\Coal\\tonnes,2,yes,\n");
+    let equipment = import(&mut s, "Equipment", "unit,class,calendar\nEX1,PC5500,Fleet\nEX2,PC5500,Fleet\nLD1,Loader,Fleet\n");
+    let rates = import(&mut s, "Rates", "unit,process,where,rate,priority\nEX1,Waste dig,strip: S1,1000,1\nEX2,Waste dig,strip: S2,1000,1\nPC5500,Waste dig,,1000,2\nLoader,Coal dig,,500,\nEX1,Drill,,10,\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours,availability\nFleet,2027-01-01,24,50\n");
+    let downtime = import(&mut s, "Downtime", "who,from,to,reason\nFleet,2027-01-01,2027-01-01,Stand down\n");
+    let r = s
+        .run("schedule.run", json!({ "table": table, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars, "downtime": downtime, "name": "Home" }))
+        .unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("Home: 8 tasks on 3 units, 2027-01-01 00:00 to 2027-01-06 04:00"), "{said}");
+    assert!(said.contains("EX1: 124 h rostered, 24 lost to downtime, 50 available, 50 operating, 20 worked (40 % of operating)"), "{said}");
+    assert!(said.contains("LD1: 124 h rostered, 24 lost to downtime, 50 available, 50 operating, 40 worked (80 % of operating)"), "{said}");
+    let log = by_name(&s, "Home events");
+    let (units, strips, starts) = (words(&log, "Unit"), words(&log, "Strip"), words(&log, "Start"));
+    for i in 0..log.rows() {
+        if units[i] != "LD1" {
+            assert_eq!(strips[i], if units[i] == "EX1" { "S1" } else { "S2" }, "{} left home", units[i]);
+        }
+    }
+    assert!(starts.iter().all(|w| w.as_str() >= "2027-01-02 00:00"), "nothing on the day lost: {starts:?}");
+    let why = words(&log, "Why");
+    assert!(why.iter().any(|w| w.contains("waited 40.0 h for a unit")), "{why:?}");
+    assert_eq!(numbers(&log, "Rates row")[0], 1.0, "EX1's own row gave its rate");
 }
