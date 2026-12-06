@@ -147,7 +147,8 @@ New order:
   order); one fleet table (unit, the processes it does, its rate an hour); a calendar (start date, hours a day,
   availability); only the three orders (process order in a blast unit, seams and benches down the stack, block order
   along each strip); the rule-based sequencer digging as fast as the fleet and the orders allow, with no targets and no
-  blend; the event log; monthly, quarterly and yearly period tables cut from it; `Scheduled` filled. Tested on a case
+  blend; the event log; monthly, quarterly and yearly period tables cut from it; the table's `Scheduled` fields read as
+  the processes' quantities, nothing written back into the table (the chain goes one way). Tested on a case
   worked out by hand: 2 strips × 5 blocks × 2 seams, one unit at a set rate and hours a day, every finish date known,
   scheduled totals equal to the reserves exactly.
 - **S2, see it:** colour by period, the slider, the period chart and the Gantt, the event log and period tables in the
@@ -158,10 +159,45 @@ New order:
 
 ## Built
 
-Nothing yet. S1 is next.
+- **S1, the thin slice end to end** (`schedule/first-slice`).
+  - A new crate, `zd-sched` (no UI, f64, deterministic), with `chrono` direct for dates. `inputs`: three plain tables
+    of the project read by column name, case ignored: processes (`process`, `field`, `order`, `digs`), fleet (`unit`,
+    `process`, `rate` an hour in the field's unit) and calendar (`from`, `hours` a day), each refused naming the row.
+    `tasks::plan_tasks`: a task a process on each leaf whose field holds more than zero; the table's levels read as
+    Ready reads them (block just above the seam, strip above that); the three orders as links (process order on the
+    leaf, the next lower order only; down the stack, a leaf's first tasks after the last of the leaf above in its block;
+    along the strip, a digging process after the same process on the leaf before, blocks by the level's positions or
+    natural order), each closing over a leaf with no task. `sequence`: event driven, a free unit in the fleet's order
+    takes the first released task it can do in the table's order (pit, strip, block, down the stack, process order),
+    works it whole; each placement says why (`Why`: at the start, after the task that released it, or released then and
+    waited for a unit). `calendar`: operating hours to a date, a day's hours spread over its 24, a day of none passed
+    over. `periods`: the event log (unit, process, the leaf's words, `Done\<process>` in the field's unit and basis,
+    hours, start, finish, why) and tables by month, quarter and year (`Period` a Fixed level, `From`, `To`,
+    `Done\<process>`, `Hours\<unit>`), an event split at a period's edge by its hours either side.
+  - `schedule.run` (`builtin/schedule.rs`, under the Reserves module until `schedule` has its licence): the table, the
+    three tables and a name; refused before anything is made when the table fails Ready's levels, names or positions
+    lines, a field is missing or words, a quantity is below zero, a process with work has no unit, or the calendar ends
+    with no hours. Writes `<name> events`, `<name> by month`, `by quarter`, `by year` on the `Schedules` layer; the
+    reserves table is only read. Says the tasks, units, start and finish, operating hours, links by order, milliseconds,
+    and each process's work against the table's total.
+  - Tests: `zd-sched` (11) with the hand-worked strip (one strip, five blocks, U over L, 10,000 BCM and 5,000 t a leaf,
+    1,000 BCM/h and 500 t/h: every event's unit, start and finish as worked by hand, last coal at 120 h, the excavator
+    idle 90–100 h waiting for B5 U's coal); two strips (no unit works two tasks at once, nothing starts before what it
+    waits for, the excavator never idle: 200 h); a month's edge at 35 h from 30 January at 17.5 h a day (35,000 BCM and
+    12,500 t in January, exact); refusals. `zd-commands/tests/schedule.rs` (3): the same strip from four CSVs through the
+    session, totals by month, quarter and year equal to the table's to 1e-9 relative, the table's revision unchanged;
+    refusals; and the timing case. Python: `a_table_is_scheduled` in `test_session.py`.
+  - Timing (debug build): 20 strips × 50 blocks × 3 seams, waste and coal on every leaf, 5 units: 6,000 tasks, 10,880
+    links, scheduled in 30 ms; 72 ms with the four tables written.
+
+Next: S2, see it (colour by period, the slider, the period chart and the Gantt).
 
 ## Known limits
 
+- S1: nothing links across strips, so a free unit moves to the next strip when its own has nothing released; a task is
+  worked whole by one unit, never shared or split; free units choose in the fleet's order, not by rate; one calendar
+  for every unit; no grouping, leads, lags, fleet limits, targets or blend (S3 on). The event log has no levels of its
+  own: it is grouped by its word columns.
 - Open on the Scheduler plan tab: which fleet comes first in stage B; physical
   levers only or cost and value too; campaign rules for a first real case; an outloading limit in the first build; a
   period's coal as a cap or a target; the period lengths planned in.

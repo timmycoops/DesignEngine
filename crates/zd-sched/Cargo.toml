@@ -1,0 +1,11 @@
+[package]
+name = "zd-sched"
+description = "The scheduler for the Zovlyn Pit Design Engine: tasks from a table's leaves, the three orders, a rule-based sequencer, the event log and period tables (decision 0100)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+zd-core.workspace = true
+chrono.workspace = true

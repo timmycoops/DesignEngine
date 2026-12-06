@@ -81,6 +81,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "range.rename",
             "range.save",
             "reserves.run",
+            "schedule.run",
             "script.save",
             "seam.build_model",
             "seam.relink",
