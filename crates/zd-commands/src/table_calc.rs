@@ -205,6 +205,42 @@ pub fn leaf_values(table: &Table, calc: &Calc<'_>, rows: &[usize], label: &dyn F
     (values, said)
 }
 
+/// The table with the calculated columns `wanted` names worked out on every row and written on a copy as numbers, for a
+/// command that reads a table's columns by name (a schedule's process fields, rate fields and `where`s, decision 0120)
+/// to read them as the grid shows them; none where it names none. A name a written column already has is left to that
+/// column. One whose formula won't compile is refused, naming it; the rows a formula stops on have no value, said with
+/// the first, as the grid says them.
+pub fn with_worked_out(table: &Table, wanted: &dyn Fn(&str) -> bool, lookup: ParameterLookup<'_>) -> Result<(Option<Table>, Vec<String>), String> {
+    let calcs: Vec<&CalculatedColumn> = table.calculated.iter().filter(|c| wanted(&c.name) && table.column(&c.name).is_none()).collect();
+    if calcs.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let levels = zd_core::leaves::levels(table);
+    let label = |r: usize| {
+        let words: Vec<String> = levels
+            .iter()
+            .filter_map(|l| match table.column(l).map(|c| &c.values) {
+                Some(ColumnValues::Text(v)) => v[r].clone().filter(|w| !w.is_empty()),
+                _ => None,
+            })
+            .collect();
+        if words.is_empty() { format!("row {}", r + 1) } else { words.join(" › ") }
+    };
+    let rows: Vec<usize> = (0..table.rows()).collect();
+    let mut out = table.clone();
+    let mut said = Vec::new();
+    for c in calcs {
+        let calc = compile(table, c, lookup).map_err(|p| format!("{}: {}", c.name, p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
+        let (values, stops) = leaf_values(table, &calc, &rows, &label);
+        if stops.stopped > 0 {
+            said.push(format!("{}: no value on {} row{}, first {}", c.name, stops.stopped, if stops.stopped == 1 { "" } else { "s" }, stops.first.unwrap_or_default()));
+        }
+        out.columns.push(zd_core::TableColumn::number(&c.name, &c.unit, values));
+        out.calculated.retain(|k| k.name != c.name);
+    }
+    Ok((Some(out), said))
+}
+
 /// A group's value: worked again on its own inputs, or its rows' values added up by the column's rule.
 pub fn group_value(table: &Table, calc: &Calc<'_>, rows: &[usize], values: &[Option<f64>]) -> Option<f64> {
     match &calc.column.rule {

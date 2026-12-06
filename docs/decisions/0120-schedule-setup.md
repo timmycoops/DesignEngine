@@ -110,6 +110,19 @@ sketch is agreed; **ws3** Python and Copy for AI.
     `where` and priority, two calendar rows, downtime: checked and scheduled in 44 ms, 111 ms with the five tables
     written (the by-leaf table's leaf order was a search a comparison, 1.1 s; now a lookup).
 
+- **Calculated columns read as the grid shows them** (`schedule/calculated-columns`). Tim, 6 December, on the setup
+  sketch: "The location based rates would be a lookup formula into the table", then, asked whether the formula logic
+  is consistent across the table and the schedule, "Yes, fix it". The schedule had read only the table's written
+  columns, so a process's field, a rate's field or a `where` naming a calculated column (0099) was refused, against
+  decision 1. Now `schedule.run` works out every calculated column its processes and rates tables name, on every leaf,
+  before the check (`table_calc::with_worked_out`, the grid's own working: the same formula, `lookup`, `nearest` and
+  `between`), and reads them as written columns; the table itself is only read, its columns staying formulas. A leaf
+  a formula stops on (a lookup with no row for it and no `default=`) has no value: no rate, so no unit may do it, and
+  the check's refusal says the column, how many leaves and the first. Tests: a rate column looked up in a parameter
+  table by strip (1,000 BCM/h on S1, 500 on S2: EX1 works 120 h, each event's rate its strip's), a process linked to a
+  calculated column (ROM tonnes, 50,000 t, equal to the table's total) and a `where` on it, exact; and a lookup with no
+  row for S2 refused, naming `ex1_dig` and S2 › B1 › U. The setup page's check (ws2) works the columns out the same way.
+
 ## Known limits
 
 - A task is still worked whole by one unit: no splitting and no sharing.

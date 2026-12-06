@@ -68,6 +68,26 @@ fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a
     }
 }
 
+/// Every name the setup may give a column of the scheduled table by, lower case: each word of the processes and rates
+/// tables (a process's field, a rate that's a field's name), and the names each `where` filters on.
+fn names_in_setup(tables: &[&Table]) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for t in tables {
+        for c in &t.columns {
+            let zd_core::ColumnValues::Text(cells) = &c.values else { continue };
+            for cell in cells.iter().flatten().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+                names.insert(cell.to_lowercase());
+                if cell.contains(':')
+                    && let Ok(filter) = zd_core::filter_from_words(cell)
+                {
+                    names.extend(filter.keys().map(|k| k.to_lowercase()));
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Whether a table can be scheduled as to its structure: levels, names and positions, the lines of Ready for a
 /// schedule a schedule follows. Which fields are worked is the processes table's to say.
 pub fn structure_not_ready(table: &Table) -> Vec<String> {
@@ -125,9 +145,17 @@ impl Command for RunSchedule {
         }
 
         let started = std::time::Instant::now();
+        // The calculated columns the setup names (a process's field, a rate's field, a `where`) worked out on every leaf
+        // first, so the schedule reads the numbers the grid shows: a rate a lookup into a parameter table gives a block.
+        let named = names_in_setup(&[processes, rates]);
+        let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
+        let (worked, calc_said) = crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), &lookup)
+            .map_err(|e| CommandError::Invalid(format!("{name}: a calculated column of {} can't be worked out. {e}", table_object.name)))?;
+        let table = worked.as_ref().unwrap_or(table);
         let check = zd_sched::check(SetupTables { table, processes, rates, equipment, calendars, downtime });
         if !check.ready() {
-            return Err(CommandError::Invalid(format!("{name} can't run until its setup is checked. {}", check.refusal())));
+            let stops = if calc_said.is_empty() { String::new() } else { format!(" ({})", calc_said.join("; ")) };
+            return Err(CommandError::Invalid(format!("{name} can't run until its setup is checked. {}{stops}", check.refusal())));
         }
         let ready = check.prepared.expect("a check that passes prepares the run");
         let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
@@ -173,6 +201,7 @@ impl Command for RunSchedule {
             plan.links.down_the_stack,
             plan.links.along_the_strip,
         )];
+        lines.extend(calc_said);
         for (k, process) in plan.processes.iter().enumerate() {
             let did: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| plan.tasks[e.task].quantity).sum();
             let unit = &plan.units[k];

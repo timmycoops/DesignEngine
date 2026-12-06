@@ -234,3 +234,76 @@ fn units_keep_to_their_home_strips_and_work_their_own_hours() {
     assert!(why.iter().any(|w| w.contains("waited 40.0 h for a unit")), "{why:?}");
     assert_eq!(numbers(&log, "Rates row")[0], 1.0, "EX1's own row gave its rate");
 }
+
+/// Strips S1 and S2 of two blocks, U over L, 10,000 BCM and 5,000 t a leaf, a calendar of 24 hours a day, with its
+/// calculated columns put on as in the grid.
+fn lookup_case(s: &mut Session, dig_rates: &str) -> Ids {
+    let table = import(s, "Reserves", &reserves_csv(2, 2, &["U", "L"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": table, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    s.run("parameters.save", json!({ "name": "Dig rates", "csv": dig_rates })).unwrap();
+    let dig = r#"def formula(row):
+    row.ex1_dig = lookup("Dig rates", "bcm_per_hour", strip=row.Strip)
+"#;
+    let rom = r#"def formula(row):
+    row.rom_t = row["Scheduled\\Coal\\tonnes"] * 1.25
+"#;
+    s.run("table.calculate", json!({ "table": table, "column": { "name": "ex1_dig", "unit": "BCM/h", "script": dig, "adds": { "by": "max" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": table, "column": { "name": "rom_t", "unit": "t", "script": rom, "adds": { "by": "sum" } } })).unwrap();
+    let processes = import(s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\nCoal dig,rom_t,2,yes\n");
+    let rates = import(s, "Rates", "unit,process,where,rate\nEX1,Waste dig,,ex1_dig\nLD1,Coal dig,rom_t: >6000,625\n");
+    let calendars = import(s, "Calendars", "from,hours\n2027-01-01,24\n");
+    Ids { table, processes, rates, calendars }
+}
+
+/// Rates from a lookup (0120): the rate column is a calculated column of the table, each leaf's rate looked up in a
+/// parameter table, and the schedule reads it as the grid shows it. Worked by hand: Dig rates gives EX1 1,000 BCM/h on
+/// S1 and 500 on S2, so EX1 works 4 × 10 + 4 × 20 = 120 h. Coal dig is linked to a calculated column too (ROM tonnes,
+/// 1.25 × the coal: 6,250 t a leaf, 50,000 t in all), and LD1's row keeps to leaves where it is over 6,000 (all eight)
+/// at 625 t/h: 8 × 10 = 80 h. Exact: every rate and quantity divides evenly.
+#[test]
+fn rates_and_fields_from_calculated_columns_are_read_as_the_grid_shows_them() {
+    let mut s = session();
+    let ids = lookup_case(&mut s, "when strip,bcm_per_hour\nS1,1000\nS2,500\n");
+    let before = s.project().object(ids.table).unwrap().revision;
+    let r = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "name": "Base" }))
+        .unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("Base: 16 tasks on 2 units"), "{said}");
+    assert!(said.contains("Waste dig: 80,000 m3 from Scheduled\\Waste\\volume, equal to the table's total"), "{said}");
+    assert!(said.contains("Coal dig: 50,000 t from rom_t, equal to the table's total"), "{said}");
+    let unit_line = |u: &str| said.lines().find(|l| l.starts_with(&format!("{u}: "))).unwrap_or_else(|| panic!("no line for {u}: {said}")).to_string();
+    assert!(unit_line("EX1").contains(", 120 worked ("), "{}", unit_line("EX1"));
+    assert!(unit_line("LD1").contains(", 80 worked ("), "{}", unit_line("LD1"));
+
+    // Each waste dig took its strip's rate from the lookup.
+    let log = by_name(&s, "Base events");
+    let (process, strip, rate) = (words(&log, "Process"), words(&log, "Strip"), numbers(&log, "Rate"));
+    for i in 0..log.rows() {
+        let want = match (process[i].as_str(), strip[i].as_str()) {
+            ("Waste dig", "S1") => 1_000.0,
+            ("Waste dig", _) => 500.0,
+            _ => 625.0,
+        };
+        assert!((rate[i] - want).abs() <= TOLERANCE * want, "{} on {}: {}", process[i], strip[i], rate[i]);
+    }
+    // The table is only read: its calculated columns stay formulas.
+    let after = s.project().object(ids.table).unwrap();
+    assert_eq!(after.revision, before);
+    let Body::Table(t) = &after.body else { panic!("not a table") };
+    assert!(t.column("ex1_dig").is_none() && t.calculated.len() == 2);
+}
+
+/// A lookup that finds no row for S2 (no default) leaves S2's leaves with no rate: EX1 may not dig them, the check
+/// refuses the run, and says why, naming the column and the first leaf it stopped on.
+#[test]
+fn a_lookup_with_no_row_for_a_leaf_is_said_with_the_tasks_no_unit_may_do() {
+    let mut s = session();
+    let ids = lookup_case(&mut s, "when strip,bcm_per_hour\nS1,1000\n");
+    let e = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "name": "Base" }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Waste dig: 4 tasks no unit may do, first S2 › B1 › U"), "{e}");
+    assert!(e.contains("ex1_dig: no value on 4 rows, first S2 › B1 › U"), "{e}");
+}
