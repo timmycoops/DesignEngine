@@ -6,7 +6,9 @@
 //! an event split across a period's edge by its operating hours either side. Both add back to the table's totals.
 
 use chrono::{Datelike, Duration, NaiveDate};
-use zd_core::{FieldRule, Table, TableColumn, TableLevel};
+use zd_core::analyse::ChartKind;
+use zd_core::table_model::SameTotal;
+use zd_core::{FieldRule, ObjectId, Table, TableChart, TableColumn, TableLevel};
 
 use crate::calendar::{Clock, when};
 use crate::inputs::Fleet;
@@ -43,13 +45,25 @@ impl PeriodKind {
         NaiveDate::from_ymd_opt(d.year(), m, 1).expect("the first of a month")
     }
 
-    fn next(self, d: NaiveDate) -> NaiveDate {
-        let months = match self {
+    /// A period's name as a column's: `Month`.
+    pub fn title(self) -> &'static str {
+        match self {
+            PeriodKind::Month => "Month",
+            PeriodKind::Quarter => "Quarter",
+            PeriodKind::Year => "Year",
+        }
+    }
+
+    fn months(self) -> u32 {
+        match self {
             PeriodKind::Month => 1,
             PeriodKind::Quarter => 3,
             PeriodKind::Year => 12,
-        };
-        d.checked_add_months(chrono::Months::new(months)).expect("a date in range")
+        }
+    }
+
+    fn next(self, d: NaiveDate) -> NaiveDate {
+        d.checked_add_months(chrono::Months::new(self.months())).expect("a date in range")
     }
 
     fn label(self, d: NaiveDate) -> String {
@@ -155,7 +169,80 @@ pub fn period_table(plan: &Plan, fleet: &Fleet, events: &[Event], clock: &Clock,
         columns.push(TableColumn::adding(&format!("Hours\\{}", fleet.units[u]), "h", FieldRule::AddsUp, values.into_iter().map(Some).collect()));
     }
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    Table { columns, levels: vec![TableLevel::fixed("Period", &label_refs)], ..Table::default() }
+    // A bar chart a process, drawn by Analyse as any saved chart (S2): what each period did.
+    let charts = (0..processes)
+        .map(|p| TableChart {
+            id: ObjectId::new(),
+            name: plan.processes[p].name.clone(),
+            kind: ChartKind::Bars,
+            when: Default::default(),
+            fields: vec![done_name(plan, p)],
+            along: Some("Period".into()),
+            step: None,
+            by: None,
+            count_rows: false,
+        })
+        .collect();
+    Table { columns, levels: vec![TableLevel::fixed("Period", &label_refs)], charts, ..Table::default() }
+}
+
+/// The schedule by leaf (S2): a row a leaf the schedule worked, on the scheduled table's own levels and positions, so the
+/// view colours each block's solids by when it was dug as it colours them by any field. Its start and finish, the month,
+/// quarter and year it finished in as words (`2027-03`, `2027 Q1`, `2027`) and as a number counted from the schedule's
+/// first (`Month number` 1 is the first month), and what each process did on it. A block's numbers are its leaves'
+/// largest (the last of it dug), its start hour their smallest.
+pub fn leaf_table(plan: &Plan, events: &[Event], clock: &Clock) -> Table {
+    let mut rows: Vec<usize> = Vec::new();
+    let mut at: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut span: Vec<(f64, f64)> = Vec::new();
+    let mut done: Vec<Vec<Option<f64>>> = vec![Vec::new(); plan.processes.len()];
+    for e in events {
+        let task = &plan.tasks[e.task];
+        let k = *at.entry(task.row).or_insert_with(|| {
+            rows.push(task.row);
+            span.push((f64::INFINITY, f64::NEG_INFINITY));
+            for d in done.iter_mut() {
+                d.push(None);
+            }
+            rows.len() - 1
+        });
+        span[k] = (span[k].0.min(e.start), span[k].1.max(e.finish));
+        let cell = &mut done[task.process][k];
+        *cell = Some(cell.unwrap_or(0.0) + task.quantity);
+    }
+    // Leaves in the table's order, as the tasks are.
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    let first_rank = |k: usize| plan.tasks.iter().position(|t| t.row == rows[k]).unwrap_or(usize::MAX);
+    order.sort_by_key(|&k| first_rank(k));
+    let pick = |v: &[Option<f64>]| order.iter().map(|&k| v[k]).collect::<Vec<_>>();
+
+    let mut columns = Vec::new();
+    for (l, level) in plan.levels.iter().enumerate() {
+        columns.push(TableColumn::text(level, order.iter().map(|&k| Some(plan.words[rows[k]][l].clone()).filter(|w| !w.is_empty())).collect()));
+    }
+    let starts: Vec<Option<f64>> = span.iter().map(|s| Some(s.0)).collect();
+    let finishes: Vec<Option<f64>> = span.iter().map(|s| Some(s.1)).collect();
+    columns.push(TableColumn::text("Start", order.iter().map(|&k| Some(when(clock.at(span[k].0)))).collect()));
+    columns.push(TableColumn::text("Finish", order.iter().map(|&k| Some(when(clock.at(span[k].1)))).collect()));
+    columns.push(TableColumn::adding("Start hour", "h", FieldRule::Same(SameTotal::Smallest), pick(&starts)));
+    columns.push(TableColumn::adding("Finish hour", "h", FieldRule::Same(SameTotal::Largest), pick(&finishes)));
+    for kind in PeriodKind::ALL {
+        let first = kind.start_of(clock.start());
+        // The day a leaf's last work was done on: a finish on a day's last moment is that day's, not the next.
+        let day = |k: usize| clock.at((span[k].1 - 1e-6).max(span[k].0)).date();
+        let name = kind.title();
+        columns.push(TableColumn::text(name, order.iter().map(|&k| Some(kind.label(kind.start_of(day(k))))).collect()));
+        let number = |k: usize| {
+            let (a, b) = (first, kind.start_of(day(k)));
+            let months = (b.year() - a.year()) * 12 + b.month() as i32 - a.month() as i32;
+            Some((months / kind.months() as i32 + 1) as f64)
+        };
+        columns.push(TableColumn::adding(&format!("{name} number"), "", FieldRule::Same(SameTotal::Largest), order.iter().map(|&k| number(k)).collect()));
+    }
+    for (p, values) in done.iter().enumerate() {
+        columns.push(done_column(plan, p, pick(values)));
+    }
+    Table { columns, levels: plan.level_defs.clone(), ..Table::default() }
 }
 
 #[cfg(test)]
@@ -210,5 +297,30 @@ mod tests {
         assert_eq!(words(&log, "Finish").last().unwrap(), "2027-02-05 20:34");
         assert_eq!(words(&log, "Strip")[0], "1");
         assert!(words(&log, "Why")[7].contains("waited 20.0 h for a unit"), "{}", words(&log, "Why")[7]);
+    }
+
+    /// The same strip by leaf, January being the first 35 h: B1 U is done at 20 h and B2 U at 30 h (January, month 1);
+    /// B1 L at 40 h, B2 L at 50 h and B5 L at 120 h (February, month 2). The leaves keep the table's levels and order, and each process's work on each.
+    #[test]
+    fn a_leaf_says_when_it_was_dug_on_the_table_s_own_levels() {
+        let plan = plan_tasks(&strip_table(1, 5), &dig_processes()).unwrap();
+        let fleet = crate::sequence::tests::excavator_and_loader();
+        let events = sequence(&plan, &fleet).unwrap();
+        let cal = Calendar::new(vec![(NaiveDate::from_ymd_opt(2027, 1, 30).unwrap(), 17.5)]).unwrap();
+        let clock = cal.clock(120.0).unwrap();
+        let leaves = leaf_table(&plan, &events, &clock);
+        assert_eq!(leaves.rows(), 10);
+        assert_eq!(leaves.level_names(), vec!["Strip", "Block", "Seam"]);
+        assert!(leaves.levels[2].fixed, "the seam keeps its Fixed list");
+        assert_eq!(words(&leaves, "Block")[..3], ["B1", "B1", "B2"]);
+        assert_eq!(words(&leaves, "Seam")[..2], ["U", "L"]);
+        assert_eq!(numbers(&leaves, "Finish hour")[0], 20.0);
+        assert_eq!(words(&leaves, "Month"), ["2027-01", "2027-02", "2027-01", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02"]);
+        assert_eq!(numbers(&leaves, "Month number")[9], 2.0);
+        assert_eq!(numbers(&leaves, "Quarter number")[9], 1.0);
+        assert_eq!(numbers(&leaves, "Done\\Coal dig"), vec![5_000.0; 10]);
+        let months = period_table(&plan, &fleet, &events, &clock, PeriodKind::Month);
+        assert_eq!(months.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Waste dig", "Coal dig"]);
+        assert!(months.charts.iter().all(|c| c.check().is_ok()));
     }
 }

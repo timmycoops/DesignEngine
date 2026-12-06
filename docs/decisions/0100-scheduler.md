@@ -190,7 +190,19 @@ New order:
   - Timing (debug build): 20 strips × 50 blocks × 3 seams, waste and coal on every leaf, 5 units: 6,000 tasks, 10,880
     links, scheduled in 30 ms; 72 ms with the four tables written.
 
-Next: S2, see it (colour by period, the slider, the period chart and the Gantt).
+- **S2, its engine half** (`schedule/periods-on-blocks`): `periods::leaf_table` writes a fifth table, `<name> by leaf`:
+  a row a worked leaf on the scheduled table's levels and with its attributes (its case, its levels' defaults), so
+  Colour by field matches its rows to the same block solids and colours them by when they were dug: `Start` and
+  `Finish` (words), `Start hour` and `Finish hour` (smallest and largest up a level), and for month, quarter and year
+  the period in words and its number from 1 at the schedule's first period (largest up a level, so a block is coloured
+  by the period its last leaf was dug in), and `Done\<process>`. Each period table saves a bar chart a process along
+  `Period` for Analyse. Every schedule table carries `schedule` (its name) and `schedule table` (`events`, `by month`,
+  `by quarter`, `by year`, `by leaf`), so the app finds a schedule's tables by name. Tests: the leaf months and numbers
+  on the hand-worked strip; in `zd-commands`, the blocks coloured through `values_by_solid` by leaf (B1 and B2 by
+  month) and by block (both February, as B2 L's coal finishes at 50 h), a block with no task left uncoloured.
+
+Next: the schedule's setup (equipment, rates by class or unit with where and priority, calendars and downtime, the
+check before a run), agreed 6 December ahead of the S2 screens; then the S2 screens.
 
 ## Known limits
 

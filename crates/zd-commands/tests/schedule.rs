@@ -88,7 +88,7 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     let r = s
         .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.fleet, "calendar": ids.calendar, "name": "Base" }))
         .unwrap();
-    assert_eq!(created(&r).len(), 4, "the event log and three period tables");
+    assert_eq!(created(&r).len(), 5, "the event log, three period tables and the table by leaf");
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Base: 20 tasks on 2 units, 2027-01-30 00:00 to 2027-02-05 20:34, 120 operating hours"), "{said}");
     assert!(said.contains("31 links: 10 process order, 5 down the stack, 16 along the strip"), "{said}");
@@ -114,6 +114,39 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     }
     // The reserves table is only read.
     assert_eq!(s.project().object(ids.table).unwrap().revision, before);
+
+    // Each period table carries a bar chart a process for Analyse.
+    let months = by_name(&s, "Base by month");
+    assert_eq!(months.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Waste dig", "Coal dig"]);
+}
+
+/// Colour by period (S2): the by-leaf table matched to block solids as the view matches any table's, by the solids'
+/// level attributes. January is the first 35 hours: B1 U (done 20 h) and B2 U (30 h) are month 1; B1 L (40 h) and B5 L
+/// (120 h) month 2. By block, a block is its last leaf's: B1 (L at 40 h) and B2 (L at 50 h) are month 2, U and L alike.
+#[test]
+fn the_blocks_are_coloured_by_the_month_they_were_dug() {
+    use zd_core::{AttrValue, Attributes};
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.fleet, "calendar": ids.calendar, "name": "Base" })).unwrap();
+    let leaf = s.project().objects().find(|o| o.name == "Base by leaf").unwrap().clone();
+    let Body::Table(t) = &leaf.body else { panic!("not a table") };
+    assert_eq!(leaf.attributes.get("schedule"), Some(&AttrValue::Text("Base".into())), "each table says its schedule");
+    assert_eq!(leaf.attributes.get("schedule table"), Some(&AttrValue::Text("by leaf".into())));
+    let solid = |block: &str, seam: &str| {
+        let mut a = Attributes::new();
+        a.insert("strip".into(), AttrValue::Text("S1".into()));
+        a.insert("block".into(), AttrValue::Text(block.into()));
+        a.insert("seam".into(), AttrValue::Text(seam.into()));
+        a
+    };
+    let solids = [solid("B1", "U"), solid("B2", "U"), solid("B1", "L"), solid("B5", "L"), solid("B9", "U")];
+    let ids: Vec<ObjectId> = solids.iter().map(|_| ObjectId::new()).collect();
+    let by_leaf = zd_commands::reserves_view::values_by_solid(t, &leaf.attributes, "Month number", false, ids.iter().copied().zip(solids.iter()));
+    let months: Vec<f64> = by_leaf.iter().map(|(_, v)| *v).collect();
+    assert_eq!(months, [1.0, 1.0, 2.0, 2.0], "B9 isn't in the schedule, so it isn't coloured");
+    let by_block = zd_commands::reserves_view::values_by_solid(t, &leaf.attributes, "Month number", true, ids.iter().copied().zip(solids.iter()));
+    assert_eq!(by_block.iter().map(|(_, v)| *v).collect::<Vec<_>>(), [2.0, 2.0, 2.0, 2.0], "B1 and B2 each finish with their L in February");
 }
 
 #[test]

@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use zd_core::{Basis, ColumnValues, Table, table_model::is_seam_level};
+use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level};
 
 use crate::inputs::Process;
 
@@ -54,8 +54,9 @@ impl Links {
 /// The tasks of a table and what read them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// The table's levels, top down.
+    /// The table's levels, top down, and each with its positions as the table keeps them.
     pub levels: Vec<String>,
+    pub level_defs: Vec<TableLevel>,
     /// The strip and block levels, by place in `levels`.
     pub strip: usize,
     pub block: usize,
@@ -227,7 +228,8 @@ pub fn plan_tasks(table: &Table, processes: &[Process]) -> Result<Plan, String> 
         t.waits_on.sort_unstable();
         t.waits_on.dedup();
     }
-    Ok(Plan { levels, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, links })
+    let level_defs = levels.iter().map(|l| table.levels.iter().find(|d| d.name.eq_ignore_ascii_case(l)).cloned().unwrap_or_else(|| TableLevel::new(l))).collect();
+    Ok(Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, links })
 }
 
 #[cfg(test)]
