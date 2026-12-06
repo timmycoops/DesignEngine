@@ -451,6 +451,25 @@ def a_level_list_travels_with_the_schema_text():
     assert s.schema_text(table).splitlines()[0] == "levels: strip › block [B1-B4] › seam"
 
 
+def a_table_is_scheduled():
+    """The scheduler, S1 (0100 amended 6 December): one strip of two blocks, one seam, each 10,000 BCM and 5,000 t; an
+    excavator at 1,000 BCM/h and a loader at 500 t/h, 20 hours a day from 1 March 2027. Waste B1 0-10 h, B2 10-20 h;
+    coal B1 10-20 h, B2 20-30 h: done 30 hours in, noon on 2 March (10 of its 20 hours)."""
+    s = zd.Session()
+    waste, coal = r"Scheduled\Waste\volume", r"Scheduled\Coal\tonnes"
+    csv = f"Strip,Block,Seam,{waste} (m3),{coal} (t)\nS1,B1,U,10000,5000\nS1,B2,U,10000,5000\n"
+    table = s.run("table.import", name="Reserves", csv=csv)["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    processes = s.run("table.import", name="Processes", csv=f"process,field,order\nWaste dig,{waste},1\nCoal dig,{coal},2\n")["outputs"][0]["id"]
+    fleet = s.run("table.import", name="Fleet", csv="unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendar = s.run("table.import", name="Calendar", csv="from,hours\n2027-03-01,20\n")["outputs"][0]["id"]
+    run = s.run("schedule.run", table=table, processes=processes, fleet=fleet, calendar=calendar, name="Base")
+    said = "\n".join(n["text"] for n in run["notes"])
+    assert "2027-03-01 00:00 to 2027-03-02 12:00, 30 operating hours" in said, said
+    assert f"Coal dig: 10,000 t from {coal}, equal to the table's total" in said, said
+    assert len(run["outputs"]) == 4, run["outputs"]
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -467,6 +486,7 @@ def main():
     a_table_says_whether_a_schedule_can_map_it()
     a_table_schema_is_text_both_ways()
     a_level_list_travels_with_the_schema_text()
+    a_table_is_scheduled()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

@@ -56,6 +56,7 @@ mod recipe;
 mod ranges;
 mod table_fields;
 mod table_import;
+mod schedule;
 mod brief;
 mod script_try;
 mod measure;
@@ -118,6 +119,7 @@ pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, Libra
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
+pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULES_LAYER};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
 pub use waste_allocation::{ADD_ON as WASTE_ALLOCATION_ADD_ON, PROCESSES as WASTE_PROCESSES, schedule_fields as waste_schedule_fields, tables as waste_allocation_tables, waste_allocation_add_on};
@@ -266,6 +268,8 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, CalculateInTable);
     registry.register(Module::Reserves, SaveScript);
     registry.register(Module::Reserves, RunTableScript);
+    // The scheduler (0100): under Reserves until its own licence module, `schedule`, comes with the app side.
+    registry.register(Module::Reserves, RunSchedule);
 }
 
 fn finite(point: &[f64; 3]) -> Result<(), CommandError> {

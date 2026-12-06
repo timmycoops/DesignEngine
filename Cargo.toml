@@ -8,6 +8,7 @@ members = [
     "crates/zd-reserves",
     "crates/zd-script",
     "crates/zd-licence",
+    "crates/zd-sched",
     "crates/zd-py",
     "bench",
     "app/src-tauri",
@@ -29,6 +30,7 @@ zd-commands = { path = "crates/zd-commands" }
 zd-reserves = { path = "crates/zd-reserves" }
 zd-script = { path = "crates/zd-script" }
 zd-licence = { path = "crates/zd-licence" }
+zd-sched = { path = "crates/zd-sched" }
 manifold-csg = "0.4.1"
 serde = { version = "1", features = ["derive"] }
 # The locked Parquet/Arrow layer for the project store; only the Arrow bridge and Snappy codec.
@@ -58,6 +60,9 @@ allocative = "0.3.6"
 anyhow = "1"
 spade = "2.15.1"
 meshopt = "0.7.0"
+# Calendar dates for the scheduler (decision 0100, decision 9): already in the build through other crates, now direct.
+# Dates only, no clock or time zone.
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 
 # Starlark without serde_json's `arbitrary_precision`, which it asks for and Cargo would turn on across the whole build,
 # breaking every untagged or flattened number the app reads (decision 0077; vendor/starlark/ZOVLYN.md).

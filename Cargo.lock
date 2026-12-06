@@ -6083,6 +6083,7 @@ dependencies = [
  "zd-geom",
  "zd-io",
  "zd-reserves",
+ "zd-sched",
  "zd-script",
  "zip",
 ]
@@ -6155,6 +6156,14 @@ name = "zd-reserves"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "zd-sched"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "zd-core",
 ]
 
 [[package]]
