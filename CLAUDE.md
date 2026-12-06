@@ -183,8 +183,9 @@ Docks round the view, every tool listed once in `app/src/tools.ts`, every tool p
 
 **Between phases: Phase 3 is closed, and what comes next is not yet agreed.** The proposed order is on the
 "Review 10 Nov" tab of the Build Plan doc; ask Tim before starting any of it. PIT A's seam grids are a load test
-only: judge seam work on PIT B, which holds the only real coal seam models. The scheduler (0100) is agreed but not
-started: stage A waits for the Phase 4 gate, stage B for the Phase 5 gate with Tables ws3 and ws5.
+only: judge seam work on PIT B, which holds the only real coal seam models. The scheduler (0100) is our own
+sequencer first, amended 2026-12-06: no phase gate, a Spry import only a later comparison; S1, a thin slice end to end,
+is next.
 
 The Phase 3 gate (walls and ramps) was closed as it stands on 2026-11-10
 (`docs/decisions/0053-phase3-closed-as-it-stands.md`), with roads on grids, the measured match with Deswik, the merge
