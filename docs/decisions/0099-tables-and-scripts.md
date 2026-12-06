@@ -162,6 +162,11 @@ Timing, release build, on the demo pit's 50m table (3,027 leaves, every field): 
   columns, made where they aren't there with the file's unit. **Update** takes the file's values where a record matches,
   a blank cell leaving a value as it is; **Replace** replaces the file's columns, so a blank cell or a record the file
   hasn't is cleared. It says what matched and what's in the file only.
+- **Rows added and taken out** (7 December, for the schedule's calendars, 0120): in a table whose rows are its own (read
+  from CSV or typed in, no steps), **add** makes the file's records the table hasn't into new rows, in the file's order,
+  and **remove** takes out the rows the file hasn't: every one (the table becomes the file), or those within the values
+  a column of the file names (the calendars it gives), Replace then leaving other calendars' rows as they were. There a
+  column read from the CSV can be updated too. A table a run or its solids give is refused both, its rows being theirs.
 - **The app:** **Update records…** in the Tables tab, for Objects (the rows shown) and for a reserves table. The CSV is
   chosen, its columns ticked to match on (those the table has by name ticked first: a table's levels, a block's cut
   words), Update or Replace, the report shown as it's worked out, and **Update N values** writes it. A refusal shows

@@ -274,7 +274,7 @@ mod tests {
         let plan = plan_tasks(&table, &dig_processes()).unwrap();
         let fleet = excavator_and_loader();
         let cal = Calendar::new("", vec![row(day(2027, 1, 30), hours)]).unwrap();
-        let clocks: Vec<UnitClock> = fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 30), &cal, &[], None, None)).collect();
+        let clocks: Vec<UnitClock> = fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 30), &cal, &[], None, None, 1)).collect();
         let events = run(&table, &plan, &fleet, &clocks);
         (plan, fleet, events, Timeline { start: day(2027, 1, 30) }, clocks)
     }

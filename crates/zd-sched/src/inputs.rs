@@ -11,7 +11,10 @@
 //!   `rate` (an operating hour in the process field's unit, or a number field's name for a rate a leaf) and `priority`
 //!   (1 first; empty is 1). The first row that fits a unit and a task gives its rate and priority.
 //! - **Calendars**: `calendar` (its name; no column, one calendar), `from` (a date), `hours` (rostered a day),
-//!   `availability` and `utilisation` (%, empty 100).
+//!   `availability` and `utilisation` (%, empty 100) and `count` (the machines each unit on it stands for from that
+//!   date, a whole number; empty 1). Rows may come in any order: each calendar's are sorted by date, a date given twice
+//!   refused. A unit whose calendar counts more than one becomes that many machines, `EX1 #1`, `EX1 #2`, each on its own
+//!   clock, the second working only while the count is 2 or more.
 //! - **Downtime** (optional): `who` (a calendar, class or unit), `from`, `to`, `hours` (lost a day; empty the whole day)
 //!   and `reason`.
 
@@ -53,12 +56,22 @@ pub struct Unit {
     pub calendar: String,
     pub arrives: Option<NaiveDate>,
     pub leaves: Option<NaiveDate>,
+    /// The equipment's unit this is a machine of, when its calendar counts more than one; empty when it's the unit.
+    pub of: String,
+    /// Which of its unit's machines, from 1.
+    pub machine: u32,
 }
 
 impl Unit {
-    /// Whether a rates row's `unit` names this unit or its class.
+    /// Whether a rates or downtime row's `unit` names this unit (or the unit it's a machine of) or its class.
     pub fn is(&self, who: &str) -> bool {
-        self.name.eq_ignore_ascii_case(who) || (!self.class.is_empty() && self.class.eq_ignore_ascii_case(who))
+        let named = |n: &str| !n.is_empty() && n.eq_ignore_ascii_case(who);
+        named(&self.name) || named(&self.of) || named(&self.class)
+    }
+
+    /// The equipment's unit: its own name, or the name of the unit it's a machine of.
+    pub fn unit(&self) -> &str {
+        if self.of.is_empty() { &self.name } else { &self.of }
     }
 }
 
@@ -104,7 +117,7 @@ impl Fleet {
         let mut fleet = Fleet::default();
         for (i, (unit, process, rate)) in rates.iter().enumerate() {
             if !fleet.units.iter().any(|u| u.name == *unit) {
-                fleet.units.push(Unit { name: unit.to_string(), class: String::new(), calendar: calendar.into(), arrives: None, leaves: None });
+                fleet.units.push(Unit { name: unit.to_string(), class: String::new(), calendar: calendar.into(), arrives: None, leaves: None, of: String::new(), machine: 1 });
             }
             fleet.rows.push(RateRow { row: i + 1, who: unit.to_string(), process: *process, where_words: String::new(), when: BTreeMap::new(), rate: RateOf::Hourly(*rate), priority: 1.0 });
         }
@@ -205,17 +218,20 @@ pub fn processes_from_table(table: &Table) -> Result<Vec<Process>, String> {
     Ok(out)
 }
 
-/// The calendars table read: a calendar's dates in order, hours a day from 0 to 24. With no `calendar` column it's one
-/// calendar with no name.
+/// The calendars table read: each calendar's rows sorted by date (a date given twice refused), hours a day from 0 to 24,
+/// a count of machines a whole number (empty 1). With no `calendar` column it's one calendar with no name.
 pub fn calendars_from_table(table: &Table) -> Result<Calendars, String> {
     let names = words_or_empty(table, "calendar");
     let from = words(column(table, "calendars", "from")?);
     let hours = numbers(column(table, "calendars", "hours")?);
     let avail_words = words_or_empty(table, "availability");
     let util_words = words_or_empty(table, "utilisation");
+    let count_words = words_or_empty(table, "count");
     let avail = optional(table, "availability").map(numbers).unwrap_or_else(|| vec![None; table.rows()]);
     let util = optional(table, "utilisation").map(numbers).unwrap_or_else(|| vec![None; table.rows()]);
-    let mut rows: Vec<(String, Vec<CalendarRow>)> = Vec::new();
+    let counts = optional(table, "count").map(numbers).unwrap_or_else(|| vec![None; table.rows()]);
+    // Each calendar's rows with the table's row each came from, in the order first listed.
+    let mut rows: Vec<(String, Vec<(usize, CalendarRow)>)> = Vec::new();
     for r in 0..table.rows() {
         let row = r + 1;
         let what = format!("calendars row {row}");
@@ -223,6 +239,11 @@ pub fn calendars_from_table(table: &Table) -> Result<Calendars, String> {
         let h = hours[r].ok_or_else(|| format!("{what}: no hours"))?;
         let availability = share(avail[r], &avail_words[r], &format!("{what}: availability"))?;
         let utilisation = share(util[r], &util_words[r], &format!("{what}: utilisation"))?;
+        let count = match counts[r] {
+            Some(x) if x >= 0.0 && x.fract() == 0.0 && x <= 1000.0 => x as u32,
+            None if count_words[r].is_empty() => 1,
+            _ => return Err(format!("{what}: count is {:?}, a whole number of machines", count_words[r])),
+        };
         let at = match rows.iter().position(|(n, _)| n.eq_ignore_ascii_case(&names[r])) {
             Some(at) => at,
             None => {
@@ -230,16 +251,20 @@ pub fn calendars_from_table(table: &Table) -> Result<Calendars, String> {
                 rows.len() - 1
             }
         };
-        let list = &mut rows[at].1;
-        if list.last().is_some_and(|l| from <= l.from) {
-            return Err(format!("{what}: {from} isn't after the row before of its calendar"));
-        }
-        list.push(CalendarRow { from, hours: h, availability, utilisation });
+        rows[at].1.push((row, CalendarRow { from, hours: h, availability, utilisation, count }));
     }
     if rows.is_empty() {
         return Err("the calendars table has no rows".into());
     }
-    let list = rows.into_iter().map(|(n, r)| Calendar::new(&n, r)).collect::<Result<Vec<_>, _>>()?;
+    let mut list = Vec::with_capacity(rows.len());
+    for (name, mut dated) in rows {
+        dated.sort_by_key(|(row, r)| (r.from, *row));
+        if let Some(w) = dated.windows(2).find(|w| w[0].1.from == w[1].1.from) {
+            let called = if name.is_empty() { "the calendar".to_string() } else { format!("the calendar {name}") };
+            return Err(format!("{called} gives {} twice, rows {} and {}", w[0].1.from, w[0].0, w[1].0));
+        }
+        list.push(Calendar::new(&name, dated.into_iter().map(|(_, r)| r).collect())?);
+    }
     Ok(Calendars { list })
 }
 
@@ -294,7 +319,7 @@ pub fn equipment_from_table(table: &Table, calendars: &Calendars) -> Result<Vec<
         {
             return Err(format!("{name} leaves on {l}, before it arrives on {a}"));
         }
-        units.push(Unit { name: name.clone(), class: class[r].clone(), calendar: cal, arrives, leaves });
+        units.push(Unit { name: name.clone(), class: class[r].clone(), calendar: cal, arrives, leaves, of: String::new(), machine: 1 });
     }
     if units.is_empty() {
         return Err("the equipment table has no rows".into());
@@ -343,7 +368,7 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
             }
         } else if !units.iter().any(|u| u.name.eq_ignore_ascii_case(&who[r])) {
             let cal = only_calendar("", calendars).map_err(|_| format!("{what}: with several calendars, an equipment table says each unit's"))?;
-            units.push(Unit { name: who[r].clone(), class: String::new(), calendar: cal, arrives: None, leaves: None });
+            units.push(Unit { name: who[r].clone(), class: String::new(), calendar: cal, arrives: None, leaves: None, of: String::new(), machine: 1 });
         }
         let rate = match rates[r] {
             Some(x) if x.is_finite() && x >= 0.0 => RateOf::Hourly(x),
@@ -362,7 +387,24 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
     if units.is_empty() {
         return Err("the rates table has no rows".into());
     }
-    Ok(Fleet { units, rows })
+    Ok(Fleet { units: machines(units, calendars), rows })
+}
+
+/// Each unit as many machines as its calendar counts at most, `EX1 #1`, `EX1 #2`, in the unit's place in the order; a
+/// unit its calendar never counts above one stays as it is.
+pub fn machines(units: Vec<Unit>, calendars: &Calendars) -> Vec<Unit> {
+    let mut out = Vec::with_capacity(units.len());
+    for u in units {
+        let most = calendars.named(&u.calendar).map_or(1, Calendar::most);
+        if most <= 1 {
+            out.push(u);
+            continue;
+        }
+        for k in 1..=most {
+            out.push(Unit { name: format!("{} #{k}", u.name), of: u.name.clone(), machine: k, ..u.clone() });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -439,6 +481,32 @@ pub(crate) mod tests {
         assert_eq!(fleet.units[0].calendar, "");
     }
 
+    /// Rows read in after the rest come last in the table; each calendar's are sorted by date. EX1's calendar counts 1,
+    /// then 2 from 1 February, then 0 from 1 March: it's two machines, the rates and downtime naming EX1 fit both, and
+    /// LD1 on a calendar never above one stays as it is.
+    #[test]
+    fn rows_in_any_order_are_sorted_and_a_count_makes_machines() {
+        let cals = calendars_from_table(&table(vec![
+            text("calendar", &["Dig", "Load", "Dig", "Dig"]),
+            text("from", &["2027-01-01", "2027-01-01", "2027-03-01", "2027-02-01"]),
+            TableColumn::number("hours", "", vec![Some(24.0); 4]),
+            TableColumn::number("count", "", vec![None, None, Some(0.0), Some(2.0)]),
+        ]))
+        .unwrap();
+        let dig = cals.named("dig").unwrap();
+        let froms: Vec<String> = dig.rows().iter().map(|r| format!("{} {}", r.from, r.count)).collect();
+        assert_eq!(froms, ["2027-01-01 1", "2027-02-01 2", "2027-03-01 0"]);
+        assert_eq!((dig.most(), cals.named("Load").unwrap().most()), (2, 1));
+        let units = equipment_from_table(&table(vec![text("unit", &["EX1", "LD1"]), text("class", &["PC5500", ""]), text("calendar", &["Dig", "Load"])]), &cals).unwrap();
+        let p = vec![Process::new("A", "x", 1.0, true)];
+        let rates = table(vec![text("unit", &["EX1", "LD1"]), text("process", &["A", "A"]), TableColumn::number("rate", "", vec![Some(1.0), Some(1.0)])]);
+        let fleet = fleet_from_table(&rates, &p, &[], Some(units), &cals).unwrap();
+        assert_eq!(fleet.names(), ["EX1 #1", "EX1 #2", "LD1"]);
+        let second = &fleet.units[1];
+        assert_eq!((second.unit(), second.machine, fleet.units[2].unit(), fleet.units[2].machine), ("EX1", 2, "LD1", 1));
+        assert!(second.is("ex1") && second.is("EX1 #2") && second.is("PC5500") && !second.is("EX1 #1") && !second.is(""));
+    }
+
     #[test]
     fn a_table_that_can_t_be_read_is_refused_naming_the_row() {
         let p = table(vec![text("process", &["A", "a"]), TableColumn::number("order", "", vec![Some(1.0), Some(2.0)])]);
@@ -448,14 +516,16 @@ pub(crate) mod tests {
         let rates = |who: &str, process: &str, rate: &str, wh: &str| table(vec![text("unit", &[who]), text("process", &[process]), text("rate", &[rate]), text("where", &[wh])]);
         assert!(fleet_from_table(&rates("EX1", "B", "1", ""), &p, &[], None, &cal).unwrap_err().contains("isn't a process"));
         assert!(fleet_from_table(&rates("EX1", "A", "1", ""), &p, &[], None, &cal).unwrap_err().contains("with several calendars"));
-        let units = vec![Unit { name: "EX1".into(), class: "PC5500".into(), calendar: "F".into(), arrives: None, leaves: None }];
+        let units = vec![Unit { name: "EX1".into(), class: "PC5500".into(), calendar: "F".into(), arrives: None, leaves: None, of: String::new(), machine: 1 }];
         assert!(fleet_from_table(&rates("DL1", "A", "1", ""), &p, &[], Some(units.clone()), &cal).unwrap_err().contains("no unit or class"));
         assert!(fleet_from_table(&rates("EX1", "A", "-1", ""), &p, &[], Some(units.clone()), &cal).unwrap_err().contains("below zero"));
         assert!(fleet_from_table(&rates("EX1", "A", "1", "strip 1-5"), &p, &[], Some(units), &cal).unwrap_err().contains("needs a name and a colon"));
-        let bad = table(vec![text("calendar", &["F", "F"]), text("from", &["2027-02-01", "2027-01-01"]), TableColumn::number("hours", "", vec![Some(10.0), Some(10.0)])]);
-        assert!(calendars_from_table(&bad).unwrap_err().contains("isn't after the row before"));
+        let bad = table(vec![text("calendar", &["F", "G", "f"]), text("from", &["2027-02-01", "2027-02-01", "2027-02-01"]), TableColumn::number("hours", "", vec![Some(10.0); 3])]);
+        assert_eq!(calendars_from_table(&bad).unwrap_err(), "the calendar F gives 2027-02-01 twice, rows 1 and 3");
         let bad = table(vec![text("from", &["2027-01-01"]), TableColumn::number("hours", "", vec![Some(10.0)]), text("utilisation", &["120"])]);
         assert!(calendars_from_table(&bad).unwrap_err().contains("percentage from 0 to 100"));
+        let bad = table(vec![text("from", &["2027-01-01", "2027-01-02"]), TableColumn::number("hours", "", vec![Some(10.0); 2]), text("count", &["2", "1.5"])]);
+        assert_eq!(calendars_from_table(&bad).unwrap_err(), "calendars row 2: count is \"1.5\", a whole number of machines");
         assert!(equipment_from_table(&table(vec![text("unit", &["EX1"]), text("calendar", &["H"])]), &cal).unwrap_err().contains("isn't in the calendars"));
         let bad = table(vec![text("who", &["Fleet"]), text("from", &["2027-02-01"]), text("to", &["2027-01-01"])]);
         assert!(downtime_from_table(&bad).unwrap_err().contains("is before"));

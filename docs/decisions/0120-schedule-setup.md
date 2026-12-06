@@ -123,7 +123,30 @@ sketch is agreed; **ws3** Python and Copy for AI.
   calculated column (ROM tonnes, 50,000 t, equal to the table's total) and a `where` on it, exact; and a lookup with no
   row for S2 refused, naming `ex1_dig` and S2 › B1 › U. The setup page's check (ws2) works the columns out the same way.
 
+- **The calendar a table read from CSV, with a count of machines** (`schedule/calendar-count-and-csv`). Tim, 6 December:
+  "The calendar needs to be a table that we can update easily with imports from csv. It has the ability to easily have
+  various dates", after asking that each unit have its own "Utilsiation, Availability, equipment count"; then "Yep build
+  the engine pieces". The calendars table gains **`count`**: from its date, the machines each unit on the calendar
+  stands for, a whole number, empty 1. A unit its calendar counts above one becomes that many machines, `EX1 #1`,
+  `EX1 #2`, in its place in the equipment's order, each on its own clock; machine *k* works only on days the count is
+  *k* or more (0 stands it down). A rates or downtime row naming the unit or its class fits every machine; one naming
+  `EX1 #2` that machine alone. The check says "1 unit (2 machines as the calendars count them)". A calendar's rows may
+  now come in any order, each calendar's sorted by date, a date given twice refused naming both rows, so rows read in
+  later (last in the table) need no sorting by hand. Reading a CSV into the calendars table is `table.update_records`
+  (0099) with **add** and **remove**: update and add the file's dates; replace the calendars the file names; or replace
+  the whole table. Tests, worked by hand (five strips of one 10,000 BCM block, EX1 at 1,000 BCM/h, 24 hours a day, each
+  strip 10 h): count 1, 50 h, 02:00 on 3 January; a file adding a count of 2 from 2 January, its new date first, 40 h,
+  16:00 on 2 January, the second machine digging S4 from 00:00 on 2 January; Dig replaced by one row of 20 hours and 2
+  machines with the calendar Other left as it was, 36 h; the whole table replaced by Dig at 1 machine, 50 h again; a
+  date given twice refused. In `zd-sched`: a clock counting 1, 2, then 0 machines (72 h and 48 h), rows out of order
+  sorted, a count of 1.5 refused, machines matched by unit, machine and class. Exact throughout.
+
 ## Known limits
+
+- A count is machines of one unit, all alike: a machine of its own rate or calendar is a unit of its own in the
+  equipment table.
+- Re-reading the calendars table's own CSV file (`table.refresh_input`) puts it back to that file, rows read in later
+  gone; read later files with Update records, or make the calendar the file you keep.
 
 - A task is still worked whole by one unit: no splitting and no sharing.
 - A unit moves between tasks in no time; travel between strips comes later if wanted.

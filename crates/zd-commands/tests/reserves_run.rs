@@ -2310,7 +2310,7 @@ fn a_csv_updates_blocks_matched_on_their_key() {
     let mut s = session();
     let ids = blocks(&mut s, None);
     let csv = "block,horizon,rd (t/m3),note\nB1,U,1.45,resampled\nB2,L,,\nB9,U,1.5,x\n";
-    let p = UpdateRecordsParams { target: RecordsTarget::Objects { objects: ids.clone() }, csv: csv.into(), key: vec!["block".into(), "horizon".into()], mode: RecordsMode::Update };
+    let p = UpdateRecordsParams { target: RecordsTarget::Objects { objects: ids.clone() }, csv: csv.into(), key: vec!["block".into(), "horizon".into()], mode: RecordsMode::Update, add: false, remove: None };
     let (report, changes) = match_records(s.project(), &p).unwrap();
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     assert_eq!((report.rows, report.matched, report.targets, report.target_only), (3, 2, 2, 7));
@@ -2334,7 +2334,7 @@ fn a_record_s_key_matches_every_object_that_has_it() {
     use zd_commands::builtin::{RecordsMode, RecordsTarget, UpdateRecordsParams, match_records};
     let mut s = session();
     let ids = blocks(&mut s, None);
-    let by = |csv: &str, key: &[&str]| UpdateRecordsParams { target: RecordsTarget::Objects { objects: ids.clone() }, csv: csv.into(), key: key.iter().map(|k| k.to_string()).collect(), mode: RecordsMode::Update };
+    let by = |csv: &str, key: &[&str]| UpdateRecordsParams { target: RecordsTarget::Objects { objects: ids.clone() }, csv: csv.into(), key: key.iter().map(|k| k.to_string()).collect(), mode: RecordsMode::Update, add: false, remove: None };
     let (report, _) = match_records(s.project(), &by("block,period\nB1,1\nB2,2\n", &["block"])).unwrap();
     assert_eq!((report.matched, report.targets, report.target_only, report.changed), (2, 9, 0, 9));
     let (report, _) = match_records(s.project(), &by("strip,zone\n03,east\n", &["strip"])).unwrap();
@@ -2358,7 +2358,7 @@ fn a_csv_updates_a_table_s_entered_columns_on_its_leaves() {
     let flow = dataflow(&mut s, &["initialise", "in_situ", "join_benches"]);
     let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
     let id = created(&record)[0];
-    let into = |csv: &str, mode: RecordsMode| UpdateRecordsParams { target: RecordsTarget::Table { table: id }, csv: csv.into(), key: vec!["block".into(), "seam".into()], mode };
+    let into = |csv: &str, mode: RecordsMode| UpdateRecordsParams { target: RecordsTarget::Table { table: id }, csv: csv.into(), key: vec!["block".into(), "seam".into()], mode, add: false, remove: None };
     let first = into("block,seam,period (months),comment\nB1,U,2,dragline first\nB2,L,3,\nB7,U,1,\n", RecordsMode::Update);
     let (report, _) = match_records(s.project(), &first).unwrap();
     assert_eq!((report.matched, report.targets, report.target_only, report.changed), (2, 2, 4, 3));
@@ -2380,6 +2380,10 @@ fn a_csv_updates_a_table_s_entered_columns_on_its_leaves() {
     assert_eq!(report.refused, ["the file's period is in days, the table's in months"]);
     let (report, _) = match_records(s.project(), &into("block,seam,Insitu\\Coal\\volume\nB1,U,1\n", RecordsMode::Update)).unwrap();
     assert!(report.refused[0].contains("written by the run"), "{:?}", report.refused);
+    // Rows are added or taken out only in a table whose rows are its own (read from CSV or typed in), never a run's.
+    let adding = UpdateRecordsParams { add: true, ..into("block,seam,period (months)\nB9,U,1\n", RecordsMode::Update) };
+    let (report, changes) = match_records(s.project(), &adding).unwrap();
+    assert!(changes.is_empty() && report.refused[0].contains("rows come from its run or its solids"), "{:?}", report.refused);
 }
 
 /// A calculated column on a reserves table (Tables and scripts plan, decision 6): B1's strip ratio from its own inputs,
