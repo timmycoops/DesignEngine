@@ -351,6 +351,31 @@ def a_table_keeps_its_charts():
     assert [m["value"] for m in s.table_chart(table, "Tonnes")["series"][0]["marks"]] == [520, 80]
 
 
+def a_table_pivots_under_analyse():
+    """Table screen plan, workstream 1 (0121): ash by seam down and strip across. Strip 2's ash is 13.6 % on its own
+    leaves (12 % on 120 t, 16 % on 80 t), seam U's 16.23 % (8,440 / 520), the whole 16.2 %: never the cells averaged."""
+    s = zd.Session()
+    csv = "strip,seam,tonnes (t),ash (%)\nS1,U,100,10\nS2,U,120,12\nS2,L,80,16\nS3,U,300,20\n"
+    table = s.run("table.import", name="Strips", csv=csv)["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "strip"}, {"name": "seam"}])
+    s.run("table.fields", table=table, fields=[{"name": "tonnes", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "tonnes"}}])
+    p = s.table_pivot(table, {"down": "seam", "across": "strip", "field": "ash"})
+    col = {c: i for i, c in enumerate(p["columns"])}
+    row = {r: i for i, r in enumerate(p["rows"])}
+    assert set(col) == {"S1", "S2", "S3"} and set(row) == {"U", "L"}, p
+    assert p["cells"][row["L"]][col["S1"]] is None and p["cells"][row["L"]][col["S2"]] == 16, p
+    assert abs(p["column_totals"][col["S2"]] - 13.6) < 1e-9, p
+    assert abs(p["row_totals"][row["U"]] - 8440 / 520) < 1e-9, p
+    assert abs(p["total"] - 16.2) < 1e-9 and p["leaves"] == 4, p
+    tonnes = s.table_pivot(table, {"down": "seam", "across": "strip", "field": "tonnes", "when": {"strip": "S2, S3"}})
+    assert tonnes["total"] == 500 and tonnes["leaves"] == 3, tonnes
+    try:
+        s.table_pivot(table, {"down": "seam", "across": "seam", "field": "ash"})
+        raise AssertionError("the same level both ways should be refused")
+    except zd.CommandError as e:
+        assert "both" in str(e), e
+
+
 def a_table_keeps_its_checks():
     """Build a table plan, workstream 4a: checks saved on a table and worked out whenever read. Ash over 15 % is two
     rows; the tonnes add to 600 t, 1.69 % more than 590 t; strip 2's ash by tonnes is 13.6 %, not the rows' 14 %."""
@@ -484,6 +509,7 @@ def main():
     pieces_are_joined_into_one()
     a_case_runs_its_dataflows_in_order()
     a_table_keeps_its_charts()
+    a_table_pivots_under_analyse()
     a_table_keeps_its_checks()
     a_table_says_whether_a_schedule_can_map_it()
     a_table_schema_is_text_both_ways()

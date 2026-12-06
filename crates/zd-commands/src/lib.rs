@@ -23,6 +23,7 @@ pub mod table_ready;
 pub mod table_report;
 pub mod table_report_html;
 pub mod table_grid;
+pub mod table_pivot;
 mod report_html;
 mod result_as;
 mod session;

@@ -836,6 +836,38 @@ export interface ChartView {
 /** A chart on a table worked out, every mark added up by its field's own rule (decision 0117, workstream 3). */
 export const tableChart = (table: string, chart: TableChart) => invoke<ChartView>('table_chart', { table, chart });
 
+/** What to pivot: the node whose leaves go in (none for every leaf), a level down, a level across, one field. */
+export interface PivotAsk {
+  node: string[];
+  down: string;
+  across: string;
+  field: string;
+  when?: Record<string, string>;
+}
+
+/** A pivot worked out in the engine: every cell and total added up by the field's own rule (decision 0121). */
+export interface Pivot {
+  field: string;
+  unit: string;
+  /** Its totals are the sums of its cells; else (a quality, a ratio) worked out again on each total's own leaves. */
+  adds_up: boolean;
+  node: string[];
+  down: string;
+  across: string;
+  rows: string[];
+  columns: string[];
+  cells: (number | null)[][];
+  leaves_in: number[][];
+  row_totals: (number | null)[];
+  column_totals: (number | null)[];
+  total: number | null;
+  leaves: number;
+  said: string[];
+}
+
+/** A table's pivot: a level down, a level across, one field, over the leaves under a node (decision 0121, ws1). */
+export const tablePivot = (table: string, ask: PivotAsk) => invoke<Pivot>('table_pivot', { table, ask });
+
 /** One row under a mark: its row number, its name or level words, and the chart's fields on it. */
 export interface MarkRow {
   row: number;

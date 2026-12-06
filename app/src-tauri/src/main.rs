@@ -81,6 +81,7 @@ fn main() {
             commands::solids_table,
             commands::table_grid,
             commands::table_chart,
+            commands::table_pivot,
             commands::table_chart_rows,
             commands::table_checks,
             commands::table_schedule_ready,
