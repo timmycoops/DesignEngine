@@ -57,13 +57,14 @@ const MOST_LISTED = 6;
 function FieldLegend() {
   const { fieldColoured, colourBlocksByField, summary } = useWorkspace();
   if (!fieldColoured) return null;
-  const { bands, column, byBlock, count, table } = fieldColoured;
+  const { bands, column, byBlock, count, table, upTo } = fieldColoured;
   const tableName = summary?.objects.find((o) => o.id === table)?.name ?? 'a reserves table';
   return (
     <div className="shrink-0 rounded-md border bg-card/90 p-2 text-xs shadow-md backdrop-blur-sm" data-slot="field-legend">
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate font-medium" title={`${column}, from ${tableName}`}>
           Blocks by {column.split('\\').join(' › ')}
+          {upTo !== undefined && ` up to ${fmt(upTo)}`}
         </span>
         <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => colourBlocksByField(null)} title="Colour the blocks by their layers again">
           Stop
@@ -76,7 +77,7 @@ function FieldLegend() {
       </div>
       <div className="mt-1 flex items-center gap-2">
         <label className="flex items-center gap-1.5" title="Each solid takes its block's value, the field added up over the block's seams and benches, not its own leaf's">
-          <Check checked={byBlock} onChange={(c) => colourBlocksByField({ table, column, byBlock: c })} label="By block" />
+          <Check checked={byBlock} onChange={(c) => colourBlocksByField({ table, column, byBlock: c, upTo })} label="By block" />
           By block
         </label>
         <span className="ml-auto text-muted-foreground">

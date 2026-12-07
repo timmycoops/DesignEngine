@@ -5,6 +5,7 @@ import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, PanelHead, refus
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
+import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
 
@@ -83,7 +84,7 @@ function ScheduleList() {
 type View = 'setup' | 'results';
 const VIEWS: readonly RibbonTabOf<View>[] = [
   { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars and downtime, the check, and Run' },
-  { id: 'results', title: 'Results', tip: 'The tables its last run wrote' },
+  { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
 ];
 type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'parts';
 const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'parts'];
@@ -146,6 +147,8 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
   const [checkOn, setCheckOn] = useState(true);
   const [said, setSaid] = useState<Said | null>(null);
   const [running, setRunning] = useState(false);
+  const [look, setLook] = useState<ResultsLook>(NEW_LOOK);
+  const results = useResultsView(tab === 'results' ? schedule.id : null);
 
   const edit: Edit = {
     write: (t, next) => {
@@ -248,16 +251,19 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
         </RibbonGroup>
       </>
     ) : (
-      <RibbonGroup name="Its run's tables">
-        <RibbonRow>
-          {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run schedule on Setup writes them.</span>}
-          {view.results.map((r) => (
-            <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => openItem('results', r.id)} data-slot="schedule-result" data-what={r.what}>
-              {r.what === 'events' ? 'Event log' : r.what === 'by leaf' ? 'By leaf' : r.what[0].toUpperCase() + r.what.slice(1)}
-            </PanelButton>
-          ))}
-        </RibbonRow>
-      </RibbonGroup>
+      <>
+        {results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
+        <RibbonGroup name="Its run's tables">
+          <RibbonRow>
+            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run schedule on Setup writes them.</span>}
+            {view.results.map((r) => (
+              <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => openItem('results', r.id)} data-slot="schedule-result" data-what={r.what}>
+                {r.what === 'events' ? 'Event log' : r.what === 'by leaf' ? 'By leaf' : r.what[0].toUpperCase() + r.what.slice(1)}
+              </PanelButton>
+            ))}
+          </RibbonRow>
+        </RibbonGroup>
+      </>
     );
 
   const tbl = view.table;
@@ -298,10 +304,18 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
           {checkOn && <CheckColumn view={view} />}
         </div>
       ) : (
-        <div className="p-3 text-muted-foreground">{view.results.length ? 'Open a table of its last run from the ribbon: each opens in a tab of its own.' : 'Not run yet.'}</div>
+        <Results results={results} look={look} onLook={setLook} />
       )}
     </div>
   );
+}
+
+/** The Results tab's body: its run read back, or why not. */
+function Results({ results, look, onLook }: { results: ReturnType<typeof useResultsView>; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
+  if (results.error) return <div className="p-3 text-destructive">{results.error}</div>;
+  if (results.view === undefined) return <div className="p-3 text-muted-foreground">Reading its run…</div>;
+  if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run schedule on Setup.</div>;
+  return <ResultsBody view={results.view} look={look} onLook={onLook} />;
 }
 
 // ---- Units -------------------------------------------------------------------------------------------------------------

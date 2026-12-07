@@ -201,8 +201,29 @@ New order:
   on the hand-worked strip; in `zd-commands`, the blocks coloured through `values_by_solid` by leaf (B1 and B2 by
   month) and by block (both February, as B2 L's coal finishes at 50 h), a block with no task left uncoloured.
 
-Next: the schedule's setup (equipment, rates by class or unit with where and priority, calendars and downtime, the
-check before a run), agreed 6 December ahead of the S2 screens; then the S2 screens.
+The schedule's setup came next (decision 0120, built 6 and 7 December), then the S2 screens.
+
+- **S2, the screens** (`schedule/results-screens`, 7 December, Tim: "Build the results screens next"): the schedule
+  page's Results tab, on the sketch of 6 December. Everything on it is read from the tables the run wrote
+  (`schedule_results`), never worked out again, so the screen and the tables can't differ:
+  - a bar chart a process by month, quarter or year, each on its own axis and unit; a click on a bar picks its period;
+  - the units chart: every task a bar on its unit along the dates, coloured by any level (the strip to begin with) or
+    the process, the picked period shaded, a wheel or drag to zoom; hovering a bar reads that task's words, quantity,
+    rate and why it started then from the event log (`schedule_task`);
+  - a slider through the periods, saying how many leaves were dug up to the one picked;
+  - What it did: each process against the scheduled table's total of its field (equal to a billionth, or "differs"),
+    and in the picked period; each unit's tasks, hours worked, operating hours and how busy, over the schedule and in
+    the picked period;
+  - Blocks by when dug: the design's blocks coloured by the period each was dug in (Colour by field on the by-leaf
+    table's `<Month> number`, by block), up to the picked period; blocks dug later keep their layer's colour.
+  The period tables gain `Operating\<unit>`: each unit's operating hours in the period to the schedule's end, so busy is
+  worked over operating. The sketch's strip-by-block plan is left out: the 3D blocks show the same for any levels.
+  Tests: on the hand-worked strip, January's 35 operating hours and February's 85 to the end for both units; in
+  `zd-commands`, the Results view read back from a schedule object (20 tasks to 20:34 on 5 February, 100,000 m3 and
+  50,000 t equal to the table, EX1 100 of 120 h over 10 tasks, two leaves dug in January and eight in February, the
+  first task "at the start"); in the app, the dates, colours, periods and busy share. The bench check (`--schedule`)
+  drives the tab on six strips of four blocks: 96 tasks on 2 units, a chart a process over nine months, six strip
+  colours then two by process, both processes equal to the table, all 48 leaves dug at the last month.
 
 ## Known limits
 

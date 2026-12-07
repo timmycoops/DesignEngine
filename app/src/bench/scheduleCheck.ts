@@ -7,7 +7,7 @@
 // at the path given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage.
 // Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { newProject, openProject, type ProjectSummary, runCommand, saveProject, scheduleSetup, writePicture } from '../bridge';
+import { newProject, openProject, type ProjectSummary, runCommand, saveProject, scheduleSetup, scheduleTask, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { itemNow, openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
@@ -182,6 +182,37 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const said = page()?.querySelector('[data-slot="table-ribbon"]')?.textContent ?? '';
   expect('Run schedule: 96 tasks on 2 units, five tables on Results', !!resultButtons && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
   await picture?.('schedule-6-results');
+
+  // The Results tab (S2): a chart a process by month, every task a bar on its unit coloured by strip, each process equal
+  // to the table's total, each unit's hours; the slider to the last month has all 48 leaves dug; bars by process.
+  const body = await until(() => q('[data-slot="schedule-results"]'));
+  const gantt = await until(() => q('[data-slot="schedule-gantt"]'));
+  const bars = q('[data-slot="schedule-period-bars"]');
+  expect('Results: 96 tasks on 2 units, a chart a process, the Gantt coloured by the six strips', body?.dataset.tasks === '96' && body?.dataset.units === '2' && bars?.dataset.processes === '2' && gantt?.dataset.tasks === '96' && gantt?.dataset.colours === '6', {
+    tasks: body?.dataset.tasks,
+    periods: bars?.dataset.periods,
+    colours: gantt?.dataset.colours,
+  });
+  const did = [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-did"]')].map((r) => `${r.dataset.process}:${r.dataset.agrees}`);
+  expect('What it did: each process equal to the table', did.join(',') === 'Waste dig:yes,Coal dig:yes', did);
+  const unitRows = document.querySelectorAll('[data-slot="schedule-unit-hours"]').length;
+  expect("each unit's hours", unitRows === 2, unitRows);
+  const slider = q<HTMLInputElement>('[data-slot="schedule-slider"]');
+  if (slider) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(slider, slider.max);
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const allDug = await until(() => q('[data-slot="schedule-upto"]')?.dataset.dug === '48');
+  expect('the slider at the last month: all 48 leaves dug', !!allDug, q('[data-slot="schedule-upto"]')?.textContent);
+  await picture?.('schedule-6b-results-last-month');
+  choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
+  const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
+  expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);
+  // The page shows the schedule picked on the Schedule page: its id is the item in front.
+  const base = itemNow().section === 'schedule' ? itemNow().id : null;
+  const first = base ? await scheduleTask(base, 0).catch(() => null) : null;
+  expect("a task's words on hover: the first at the start", first?.why === 'at the start' && first.words.length === 3, { why: first?.why, words: first?.words.length });
+
   resultButtons?.[0].click();
   const opened = await until(() => (itemNow().section === 'case' ? itemNow().id : null));
   expect('Event log opens its table in a tab of its own', !!opened);
