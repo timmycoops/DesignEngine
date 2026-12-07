@@ -841,6 +841,58 @@ export interface ScheduleSetupView {
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });
 
+/** One period table as columns: a row a period; `done[process][period]`, `worked` and `operating` `[unit][period]`. */
+export interface PeriodsView {
+  what: 'by month' | 'by quarter' | 'by year';
+  id: string;
+  labels: string[];
+  from: string[];
+  to: string[];
+  /** Each period's first clock hour. */
+  edges: number[];
+  done: number[][];
+  worked: number[][];
+  operating: number[][];
+  /** Leaves finished in each period. */
+  dug: number[];
+}
+
+/** A schedule's Results tab, read from the tables its last run wrote. Clock hours count from `start`'s midnight. */
+export interface ScheduleResultsView {
+  id: string;
+  name: string;
+  start: string;
+  end: string;
+  end_hour: number;
+  levels: string[];
+  units: string[];
+  processes: { name: string; unit: string; done: number; in_table: number | null; field: string }[];
+  unit_hours: { unit: string; worked: number; operating: number; tasks: number }[];
+  periods: PeriodsView[];
+  /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
+  tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[] };
+  leaves: string[][];
+  by_leaf: string | null;
+  results: { what: string; id: string; name: string }[];
+}
+
+/** One task in words, as the Gantt says it on hover. */
+export interface TaskWordsView {
+  unit: string;
+  process: string;
+  words: string[];
+  done: number | null;
+  done_unit: string;
+  hours: number | null;
+  rate: number | null;
+  start: string;
+  finish: string;
+  why: string;
+}
+
+export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
+export const scheduleTask = (schedule: string, index: number) => invoke<TaskWordsView>('schedule_task', { schedule, index });
+
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });
 

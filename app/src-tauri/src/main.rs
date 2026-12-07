@@ -97,6 +97,8 @@ fn main() {
             commands::reserves_case_step,
             commands::case_state,
             commands::schedule_setup,
+            commands::schedule_results,
+            commands::schedule_task,
             commands::case_headlines,
             commands::tables_list,
             commands::table_run_steps,

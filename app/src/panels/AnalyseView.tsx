@@ -38,7 +38,7 @@ export function useTableAnalyse(table: string | null): AnalyseLists | null {
 const kept = new Map<string, { picked: string | null; draft: Draft | null }>();
 
 /** A colour of the app's look as `rgb(...)`, for ECharts, which reads no `oklch`. */
-function cssColour(at: Element, name: string, fallback: string): string {
+export function cssColour(at: Element, name: string, fallback: string): string {
   const value = getComputedStyle(at).getPropertyValue(name).trim();
   if (!value) return fallback;
   const canvas = document.createElement('canvas');

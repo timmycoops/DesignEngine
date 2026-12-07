@@ -30,6 +30,11 @@ export interface FieldColour {
   table: string;
   column: string;
   byBlock: boolean;
+  /**
+   * Only blocks whose value is at most this take a colour, on the bands of every block's; the rest keep their layer's.
+   * A schedule's slider colours the blocks dug up to a period so (S2).
+   */
+  upTo?: number;
 }
 
 /** Where a right click in the view opened its menu, in client pixels, and what the menu acts on; `n` tells two apart. */

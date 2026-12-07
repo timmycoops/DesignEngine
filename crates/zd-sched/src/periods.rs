@@ -2,8 +2,8 @@
 //!
 //! The event log is a row a unit working a task: the unit, the process, the leaf's word at each level, what it did (a
 //! `Done\<process>` column a process, in that field's unit, adding up), its operating hours and rate, when it started and
-//! finished, and why it started then. A period table is a row a month, quarter or year: what each process did and each
-//! unit's operating hours in it, an event split across a period's edge by its unit's operating hours either side. Both
+//! finished, and why it started then. A period table is a row a month, quarter or year: what each process did, each
+//! unit's hours worked in it (`Hours\<unit>`) and its operating hours to the schedule's end (`Operating\<unit>`), an event split across a period's edge by its unit's operating hours either side. Both
 //! add back to the table's totals. Times are clock hours from the schedule's start (0120).
 
 use chrono::{Datelike, Duration, NaiveDate};
@@ -178,6 +178,17 @@ pub fn period_table(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timelin
     for (u, values) in hours.into_iter().enumerate() {
         columns.push(TableColumn::adding(&format!("Hours\\{}", fleet.units[u].name), "h", FieldRule::AddsUp, values.into_iter().map(Some).collect()));
     }
+    // Each unit's operating hours in the period, to the schedule's end: worked over operating is how busy it was.
+    for (u, unit) in fleet.units.iter().enumerate() {
+        let clock = &clocks[u];
+        let values = (0..periods)
+            .map(|k| {
+                let to = if k + 1 < periods { edges[k + 1].min(end) } else { end };
+                Some((clock.op_at(to) - clock.op_at(edges[k])).max(0.0))
+            })
+            .collect();
+        columns.push(TableColumn::adding(&format!("Operating\\{}", unit.name), "h", FieldRule::AddsUp, values));
+    }
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     // A bar chart a process, drawn by Analyse as any saved chart (S2): what each period did.
     let charts = (0..processes)
@@ -310,6 +321,10 @@ mod tests {
         assert!(close(numbers(&months, "Done\\Coal dig"), &[12_500.0, 37_500.0]));
         assert!(close(numbers(&months, "Hours\\EX1"), &[35.0, 65.0]));
         assert!(close(numbers(&months, "Hours\\LD1"), &[25.0, 75.0]));
+        // Both units are on the one calendar: January's two days are 35 operating hours, and February's to the end (the
+        // last coal at 120 h) 85. The excavator worked 100 of its 120, the loader all 120.
+        assert!(close(numbers(&months, "Operating\\EX1"), &[35.0, 85.0]), "{:?}", numbers(&months, "Operating\\EX1"));
+        assert!(close(numbers(&months, "Operating\\LD1"), &[35.0, 85.0]));
         assert!((numbers(&months, "Done\\Waste dig").iter().sum::<f64>() - 100_000.0).abs() < 1e-9);
         let years = period_table(&plan, &fleet, &events, &line, &clocks, PeriodKind::Year);
         assert_eq!(words(&years, "Period"), vec!["2027"]);

@@ -484,3 +484,63 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     assert_eq!(**read, sch, "saved and opened again, it reads the same tables");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Results tab's view (S2) of the hand-worked strip made as a schedule: read back from its tables, it says what the
+/// hand says. 20 tasks to 20:34 on 5 February (120 operating hours); January (30 and 31, 35 operating hours) has 35,000
+/// BCM and 12,500 t, February the rest; the excavator worked 100 of its 120 operating hours over 10 tasks; B1 U and B2 U
+/// were finished in January, the other eight leaves in February. A task's words come back one at a time.
+#[test]
+fn the_results_tab_reads_back_what_the_run_wrote() {
+    let mut s = session();
+    let reserves = import(&mut s, "Reserves", &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-30" })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    assert!(zd_commands::builtin::schedule_results(s.project(), id).unwrap().is_none(), "not run yet");
+    let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let part = |p: &str| view.tables.iter().find(|t| t.part == p).unwrap().id;
+    let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
+        s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+    };
+    write(&mut s, part("processes"), &["process", "order", "digs", "field", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", ""], vec!["Coal dig", "2", "yes", "Scheduled\\Coal\\tonnes", ""]]);
+    write(&mut s, part("equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "", "Site", "", "", ""], vec!["LD1", "", "Site", "", "", ""]]);
+    write(&mut s, part("rates"), &["unit", "process", "where", "rate", "priority"], vec![vec!["EX1", "Waste dig", "", "1000", ""], vec!["LD1", "Coal dig", "", "500", ""]]);
+    write(&mut s, part("calendars"), &["calendar", "from", "hours", "availability", "utilisation", "count", "note"], vec![vec!["Site", "2027-01-30", "17.5", "", "", "", ""]]);
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+
+    let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
+    assert_eq!((r.start.as_str(), r.end.as_str()), ("2027-01-30", "2027-02-05 20:34"));
+    assert_eq!(r.levels, ["Strip", "Block", "Seam"]);
+    assert_eq!(r.units, ["EX1", "LD1"]);
+    assert_eq!(r.tasks.start.len(), 20);
+    assert_eq!(r.leaves.len(), 10);
+    assert_eq!(r.leaves[r.tasks.leaf[0] as usize], ["S1", "B1", "U"]);
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
+    // 120 operating hours at 17.5 a day: 6 days (144 clock hours) and 15 operating hours, 20.57 clock hours.
+    assert!(near(r.end_hour, 144.0 + 15.0 * 24.0 / 17.5), "{}", r.end_hour);
+    let names: Vec<&str> = r.processes.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Waste dig", "Coal dig"]);
+    assert!(near(r.processes[0].done, 100_000.0) && r.processes[0].in_table == Some(100_000.0), "{:?}", r.processes[0]);
+    assert!(near(r.processes[1].done, 50_000.0) && r.processes[1].in_table == Some(50_000.0));
+    assert_eq!(r.processes[0].field, "Scheduled\\Waste\\volume");
+    let ex1 = &r.unit_hours[0];
+    assert!(near(ex1.worked, 100.0) && near(ex1.operating, 120.0) && ex1.tasks == 10, "{ex1:?}");
+
+    let months = &r.periods[0];
+    assert_eq!(months.what, "by month");
+    assert_eq!(months.labels, ["2027-01", "2027-02"]);
+    assert_eq!(months.edges, [0.0, 48.0], "February starts two days in");
+    assert!(near(months.done[0][0], 35_000.0) && near(months.done[0][1], 65_000.0), "{:?}", months.done);
+    assert!(near(months.done[1][0], 12_500.0) && near(months.done[1][1], 37_500.0));
+    assert!(near(months.worked[0][0], 35.0) && near(months.operating[0][1], 85.0), "{:?} {:?}", months.worked, months.operating);
+    assert_eq!(months.dug, [2, 8]);
+    assert_eq!(r.periods.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["by month", "by quarter", "by year"]);
+    assert_eq!(r.periods[2].dug, [10]);
+    assert_eq!(r.by_leaf, r.results.iter().find(|t| t.what == "by leaf").map(|t| t.id));
+
+    let first = zd_commands::builtin::schedule_task(s.project(), id, 0).unwrap();
+    assert_eq!((first.unit.as_str(), first.process.as_str(), first.why.as_str()), ("EX1", "Waste dig", "at the start"));
+    assert_eq!(first.words, ["S1", "B1", "U"]);
+    assert_eq!((first.done, first.done_unit.as_str(), first.rate), (Some(10_000.0), "m3", Some(1000.0)));
+    assert!(zd_commands::builtin::schedule_task(s.project(), id, 20).is_err());
+}

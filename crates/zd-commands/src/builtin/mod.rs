@@ -57,6 +57,7 @@ mod ranges;
 mod table_fields;
 mod table_import;
 mod schedule;
+mod schedule_results;
 mod schedule_setup;
 mod brief;
 mod script_try;
@@ -121,7 +122,8 @@ pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, R
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
-pub use schedule_setup::{CapacityView, CheckLineView, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, UnitHoursView, rows_written, schedule_setup};
+pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_task};
+pub use schedule_setup::{CapacityView, CheckLineView, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, ResultTableView, UnitHoursView, rows_written, schedule_setup};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
 pub use waste_allocation::{ADD_ON as WASTE_ALLOCATION_ADD_ON, PROCESSES as WASTE_PROCESSES, schedule_fields as waste_schedule_fields, tables as waste_allocation_tables, waste_allocation_add_on};

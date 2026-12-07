@@ -271,6 +271,28 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     .await?
 }
 
+/// A schedule's Results tab (S2): read from the tables its last run wrote; none until it's run.
+#[tauri::command]
+pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_results(app.session.project(), schedule)
+    })
+    .await?
+}
+
+/// One task of a schedule's event log in words, as the Gantt says it on hover.
+#[tauri::command]
+pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_task(app.session.project(), schedule, index)
+    })
+    .await?
+}
+
 /// Every reserves table's headline figures, Base marked (Reserves case plan, decision 13): what the cases along Open
 /// another dataflow's foot show against Base.
 #[tauri::command]

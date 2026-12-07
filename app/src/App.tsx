@@ -242,11 +242,14 @@ export default function App() {
         }
         const values = pairs.map(([, v]) => v);
         const bands = valueBands(Math.min(...values), Math.max(...values));
-        await syncRef.current?.colourBlocks({ values: new Map(pairs), bands });
+        // Up to a value, the bands stay every block's, so a block keeps its colour as the slider moves on.
+        const shown = field.upTo === undefined ? pairs : pairs.filter(([, v]) => v <= (field.upTo as number) + 1e-9);
+        await syncRef.current?.colourBlocks({ values: new Map(shown), bands });
         // One colouring of the blocks at a time: a seam grid's goes.
         setBlocksColouredBy(null);
-        setFieldColoured({ ...field, bands, count: pairs.length });
-        setStatus({ text: `${pairs.length} blocks coloured by ${field.column}, ${field.byBlock ? "each its block's" : 'each its own leaf'}` });
+        setFieldColoured({ ...field, bands, count: shown.length });
+        const upTo = field.upTo === undefined ? '' : ` up to ${field.upTo}`;
+        setStatus({ text: `${shown.length} blocks coloured by ${field.column}${upTo}, ${field.byBlock ? "each its block's" : 'each its own leaf'}` });
       })
       .catch((e) => setStatus({ text: String(e), error: true }));
   }, []);
@@ -261,7 +264,7 @@ export default function App() {
       return;
     }
     if (colouredRevision === null) return colourBlocksByField(null);
-    if (colouredAt.current !== null && colouredAt.current !== colouredRevision) colourBlocksByField({ table: fieldColoured.table, column: fieldColoured.column, byBlock: fieldColoured.byBlock });
+    if (colouredAt.current !== null && colouredAt.current !== colouredRevision) colourBlocksByField({ table: fieldColoured.table, column: fieldColoured.column, byBlock: fieldColoured.byBlock, upTo: fieldColoured.upTo });
     colouredAt.current = colouredRevision;
   }, [colouredRevision, fieldColoured?.table]);
 
