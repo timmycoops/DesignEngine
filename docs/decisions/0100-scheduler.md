@@ -267,7 +267,8 @@ The schedule's setup came next (decision 0120, built 6 and 7 December), then the
 
 - S1: a task is worked whole by one unit, never shared or split; free units choose in the fleet's order, not by rate;
   no leads, fleet limits, targets or blend (S3 on).
-- D1: groups come from a field of the table (D2 adds grouping steps: every n blocks, by length, at split lines); a
+- D1: groups come from a field of the table (D2, 0122, adds the schedule's own groupings: by range, inside a polygon,
+  every n blocks, by length, at split lines, by a field; made groups matched across strips by place); a
   blast unit's task takes its rate and its `where` from its first block; across strips matches groups by their words
   (or block names), so strips whose blocks are named differently need a group field; across strips links every top
   leaf of a group to every leaf at the horizon on the strip before, which on the large mine is most of its 2.2 million

@@ -55,6 +55,8 @@ pub struct RunScheduleParams {
     pub downtime: Option<ObjectId>,
     #[serde(default)]
     pub dependencies: Option<ObjectId>,
+    #[serde(default)]
+    pub groups: Option<ObjectId>,
     /// The schedule's name, which its tables' names start with: the schedule's own, else Schedule.
     #[serde(default)]
     pub name: Option<String>,
@@ -74,6 +76,7 @@ struct Picked {
     equipment: Option<ObjectId>,
     downtime: Option<ObjectId>,
     dependencies: Option<ObjectId>,
+    groups: Option<ObjectId>,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
     again: bool,
 }
@@ -101,6 +104,7 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         equipment: of(p.equipment, |s| s.equipment),
         downtime: of(p.downtime, |s| s.downtime),
         dependencies: of(p.dependencies, |s| s.dependencies),
+        groups: of(p.groups, |s| s.groups),
         again: schedule.is_some(),
         name,
         layer,
@@ -121,6 +125,51 @@ pub(crate) struct Given<'a> {
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
     pub dependencies: Option<&'a Table>,
+    pub groups: Option<&'a Table>,
+    /// Where the leaves are in plan and the project's strings, when a Groups row asks.
+    pub places: Option<&'a zd_sched::Places>,
+}
+
+/// Whether a Groups table has a row placed in plan (inside a string, split by lines).
+fn groups_in_plan(groups: &Table) -> bool {
+    groups.columns.iter().filter(|c| c.name.eq_ignore_ascii_case("how")).any(|c| match &c.values {
+        zd_core::ColumnValues::Text(v) => v.iter().flatten().any(|w| matches!(w.trim().to_ascii_lowercase().as_str(), "inside" | "split lines" | "split")),
+        _ => false,
+    })
+}
+
+/// Where the scheduled table's leaves are in plan, from their solids (each leaf's solids' extent together), and the
+/// project's strings, for a Groups table with a row placed in plan; none otherwise, so a schedule without one reads no
+/// solid.
+pub(crate) fn places_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, layer_of: &dyn Fn(&zd_core::Object) -> String, table_object: &zd_core::Object, table: &Table, groups: Option<&Table>) -> Option<zd_sched::Places> {
+    if !groups.is_some_and(groups_in_plan) {
+        return None;
+    }
+    let level_names = zd_core::leaves::levels(table);
+    let words = table.level_words();
+    let mut row_of: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
+    let by_name: Vec<Vec<String>> = level_names.iter().map(|l| table.level_names().iter().position(|k| k == l).map(|k| words[k].clone()).unwrap_or_else(|| vec![String::new(); table.rows()])).collect();
+    for r in 0..table.rows() {
+        row_of.entry(by_name.iter().map(|w| w[r].clone()).collect()).or_insert(r);
+    }
+    let leaves = zd_core::leaves::TableLeaves::new(table, &table_object.attributes, &std::collections::BTreeMap::new());
+    let mut extents: Vec<Option<[f64; 4]>> = vec![None; table.rows()];
+    let mut strings = Vec::new();
+    for o in objects {
+        match &o.body {
+            Body::Solid(s) => {
+                let Some(r) = leaves.leaf(&o.attributes).and_then(|l| row_of.get(&l).copied()) else { continue };
+                let Some(b) = s.mesh().bounds() else { continue };
+                extents[r] = Some(match extents[r] {
+                    None => [b.min[0], b.min[1], b.max[0], b.max[1]],
+                    Some(e) => [e[0].min(b.min[0]), e[1].min(b.min[1]), e[2].max(b.max[0]), e[3].max(b.max[1])],
+                });
+            }
+            Body::String(p) => strings.push(zd_sched::PlanString { name: o.name.clone(), layer: layer_of(o), closed: p.closed, points: p.vertices.iter().map(|v| [v[0], v[1]]).collect() }),
+            _ => {}
+        }
+    }
+    Some(zd_sched::Places { extents, strings })
 }
 
 /// The tables with their calculated columns worked out, where any are: each setup table's every one, the scheduled
@@ -133,6 +182,7 @@ pub(crate) struct Worked {
     calendars: Option<Table>,
     downtime: Option<Table>,
     dependencies: Option<Table>,
+    groups: Option<Table>,
     pub said: Vec<String>,
 }
 
@@ -146,6 +196,8 @@ impl Worked {
             calendars: self.calendars.as_ref().unwrap_or(g.calendars),
             downtime: self.downtime.as_ref().or(g.downtime),
             dependencies: self.dependencies.as_ref().or(g.dependencies),
+            groups: self.groups.as_ref().or(g.groups),
+            places: g.places,
         }
     }
 }
@@ -171,10 +223,14 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         calendars: own(g.calendars, "calendars")?,
         downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
         dependencies: g.dependencies.map(|t| own(t, "dependencies")).transpose()?.flatten(),
+        groups: g.groups.map(|t| own(t, "groups")).transpose()?.flatten(),
         said: Vec::new(),
     };
     let mut setup = vec![w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)];
     if let Some(d) = w.dependencies.as_ref().or(g.dependencies) {
+        setup.push(d);
+    }
+    if let Some(d) = w.groups.as_ref().or(g.groups) {
         setup.push(d);
     }
     let named = names_in_setup(&setup);
@@ -241,6 +297,7 @@ impl Command for RunSchedule {
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
                 Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, across strips, blast unit, hold, link), with on, processes, where, group, horizon, order, within, at, lag, until, from, to"),
+                Field::object("groups", ObjectKind::Table, "Groups, if any (0122): a row a way to group the leaves (range, inside, every, length, split lines, field), with grouping, group, how, value, where, order; each grouping read by the rules as a level"),
             ],
             params: vec![
                 Field::new("schedule", FieldType::Text, "A schedule: its tables, name and layer, its earlier tables revised"),
@@ -270,6 +327,7 @@ impl Command for RunSchedule {
         let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
         let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
         let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
+        let groups = picked.groups.map(|id| table_of(inputs, id, "groups table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = structure_not_ready(table);
         if !not_ready.is_empty() {
@@ -278,7 +336,8 @@ impl Command for RunSchedule {
 
         let started = std::time::Instant::now();
         let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
-        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies };
+        let places = places_for(inputs.objects().map(|o| &**o), &|o| inputs.layer_name(o), table_object, table, groups);
+        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies, groups, places: places.as_ref() };
         let worked = work_out(given, &lookup).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = worked.said.clone();
         let check = zd_sched::check(worked.tables(given));

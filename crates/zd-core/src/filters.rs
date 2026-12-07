@@ -1,7 +1,8 @@
 //! Filters on what objects carry, one way everywhere (decisions 0071 and 0072, and the Filtering plan's decisions 1, 2
 //! and 8): the bench rules pick solids with them, parameter tables pick rows with them, and a workflow step's input picks
 //! objects with them. A filter names attributes, each with a comma list of the values it may hold: words, numbers, ranges
-//! such as `1-5`, or comparisons such as `<0.3` and `>=120` (`*` or blank is any). An item starting `!` is a value it may
+//! such as `1-5`, ranges of words as positions are written (`B04-B09`, decision 0122), or comparisons such as `<0.3` and
+//! `>=120` (`*` or blank is any). An item starting `!` is a value it may
 //! not hold (`!WASTE`). Names and words match with their case aside. On an object, a name it carries no attribute of may
 //! be one of its measures: `volume`, `area`, `length`, `rl_min` and `rl_max`; or `name`, the object's name, or `id`, its
 //! 128-bit id as 32 hex digits, matched whole as text, a comma list of them picking several (decision 0091).
@@ -32,6 +33,21 @@ fn range(item: &str) -> Option<(f64, f64)> {
         let (a, b) = (item[..i].trim().parse::<f64>().ok()?, item[i + 1..].trim().parse::<f64>().ok()?);
         Some((a.min(b), a.max(b)))
     })
+}
+
+/// A word split into its prefix and the number at its end: `B01` is `("B", 1)`.
+fn word_number(w: &str) -> Option<(&str, u64)> {
+    let digits = w.len() - w.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (prefix, n) = w.split_at(w.len() - digits);
+    (digits > 0).then(|| n.parse().ok().map(|n| (prefix, n))).flatten()
+}
+
+/// Whether a word is in a range of words, as positions are written (decision 0119): `B04-B09` (or `B4-9`) holds `B05` and
+/// `B7`, one prefix with a number counting from one end to the other, case aside. `U-M` is no range.
+fn word_in_range(item: &str, word: &str) -> bool {
+    let Some((a, b)) = item.split_once('-') else { return false };
+    let (Some((prefix, x)), Some((other, y)), Some((own, n))) = (word_number(a.trim()), word_number(b.trim()), word_number(word.trim())) else { return false };
+    !prefix.is_empty() && (other.is_empty() || other.eq_ignore_ascii_case(prefix)) && own.eq_ignore_ascii_case(prefix) && x.min(y) <= n && n <= x.max(y)
 }
 
 /// A comparison such as `<0.3`, `<= 5`, `>120` or `>=-20`: how it compares and the number it compares with. `<abc` is
@@ -69,7 +85,22 @@ fn item_fits(item: &str, value: &AttrValue) -> bool {
             return (x - n).abs() <= 1e-9 * x.abs().max(1.0);
         }
     }
-    compared.is_none() && attribute_word(value).eq_ignore_ascii_case(item)
+    let word = attribute_word(value);
+    compared.is_none() && (word.eq_ignore_ascii_case(item) || word_in_range(item, &word))
+}
+
+#[cfg(test)]
+mod word_range_tests {
+    use super::*;
+
+    #[test]
+    fn a_range_of_words_holds_the_words_numbered_between_its_ends() {
+        let fits = |item: &str, w: &str| item_fits(item, &AttrValue::Text(w.into()));
+        assert!(fits("B04-B09", "B05") && fits("B04-B09", "B9") && fits("b4-9", "B07") && fits("S5-S3", "S4"));
+        assert!(!fits("B04-B09", "B10") && !fits("B04-B09", "C05") && !fits("B04-B09", "B"));
+        // A word with a hyphen in it is still itself: a made group's name `B1-B5` fits only `B1-B5`.
+        assert!(fits("B1-B5", "B1-B5") && !fits("B04-B09", "B1-B5") && !fits("U-M", "U"));
+    }
 }
 
 /// Whether a filter's comma list fits a value. A blank list fits anything. Its items without `!` are the values it may

@@ -781,7 +781,7 @@ export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsRep
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups';
   id: string | null;
   name: string | null;
   gone: boolean;

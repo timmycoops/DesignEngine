@@ -57,15 +57,24 @@ pub(crate) fn rows_by_words(table: &Table, when: &BTreeMap<String, String>) -> V
             (column.map(|c| &c.values), list.as_str())
         })
         .collect();
+    // A row whose value is the row before's fits as it did: tables run in order, so most lists are read once a run.
+    let mut last: Vec<Option<(Option<AttrValue>, bool)>> = vec![None; lists.len()];
     (0..table.rows())
         .filter(|&i| {
-            lists.iter().all(|(values, list)| {
+            lists.iter().zip(last.iter_mut()).all(|((values, list), last)| {
                 let value = match values {
                     Some(ColumnValues::Number(v)) => v[i].filter(|x| x.is_finite()).map(AttrValue::Number),
-                    Some(ColumnValues::Text(v)) => v[i].clone().filter(|w| !w.is_empty()).map(AttrValue::Text),
+                    Some(ColumnValues::Text(v)) => v[i].as_ref().filter(|w| !w.is_empty()).map(|w| AttrValue::Text(w.clone())),
                     None => None,
                 };
-                list_fits(list, value.as_ref())
+                if let Some((v, fits)) = last
+                    && *v == value
+                {
+                    return *fits;
+                }
+                let fits = list_fits(list, value.as_ref());
+                *last = Some((value, fits));
+                fits
             })
         })
         .collect()

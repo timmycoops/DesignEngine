@@ -418,11 +418,11 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
-    assert_eq!(created(&r).len(), 7, "the schedule and its six tables");
+    assert_eq!(created(&r).len(), 8, "the schedule and its seven tables");
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies"]);
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies", "Base groups"]);
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -612,4 +612,58 @@ fn a_pit_with_blast_units_and_across_strips_schedules_in_well_under_a_second() {
     println!("{said}\nwhole command, tables written: {ms:.0} ms");
     assert!(said.contains("Pit: 9,000 tasks on 4 units"), "{said}");
     assert!(said.contains("across strips"), "{said}");
+}
+
+/// A box solid of a leaf, x and y in plan, RL 0 to 10, with the leaf's words as its attributes.
+fn leaf_solid(s: &mut Session, strip: &str, block: &str, x: (f64, f64), y: (f64, f64)) {
+    let vertices: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 1 { x.1 } else { x.0 }, if i >> 1 & 1 == 1 { y.1 } else { y.0 }, if i >> 2 & 1 == 1 { 10.0 } else { 0.0 }]).collect();
+    let triangles = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+    let id = created(&s.run("solid.from_mesh", json!({ "name": format!("{strip} {block}"), "layer": "blocks", "vertices": vertices, "triangles": triangles })).unwrap())[0];
+    let cells: Vec<_> = [("Strip", strip), ("Block", block), ("Seam", "U")].iter().map(|(k, v)| json!({ "object": id, "attribute": k, "value": v })).collect();
+    s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+}
+
+/// Groups (0122) end to end: four strips of three blocks of seam U, each a box solid, strip i at y 50(i-1) to 50i. A
+/// closed string round strips 1 and 2 makes them Area North by their blocks' centres, the rest South by a range. Across
+/// strips kept within Area links strip 2 to strip 1 and strip 4 to strip 3, never 3 to 2: by hand, 12 process order
+/// (coal after waste on each leaf), 16 along the strip (2 a strip a process), 6 across strips (two pairs of strips,
+/// three blocks each, the U coal holding the next strip's U waste): 34 links. Groups made for a schedule by
+/// `schedule.make_part` start empty; a polygon not in the project is refused naming its row.
+#[test]
+fn groups_split_a_pit_north_and_south_by_a_polygon_and_the_rules_keep_within_them() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(4, 3, &["U"], 10_000.0, 5_000.0), &["U"]);
+    for i in 1..=4 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(&mut s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    s.run("string.create", json!({ "name": "Pit A north", "layer": "areas", "closed": true, "points": [[-10.0, -10.0, 0.0], [310.0, -10.0, 0.0], [310.0, 100.0, 0.0], [-10.0, 100.0, 0.0]] })).unwrap();
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,inside,Pit A north\nArea,South,range,\n");
+    let deps = import(&mut s, "Dependencies", "rule,within\nprocess order,\nalong the strip,\nacross strips,Area\n");
+    let run = |s: &mut Session, groups: ObjectId, name: &str| {
+        s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps, "groups": groups, "name": name }))
+    };
+    let r = run(&mut s, groups, "Split").unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("34 links: 12 process order, 16 along the strip, 6 across strips"), "{said}");
+    let log = by_name(&s, "Split events");
+    let row = |process: &str, strip: &str, block: &str| (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Strip")[r] == strip && words(&log, "Block")[r] == block).unwrap();
+    assert!(words(&log, "Why")[row("Waste dig", "S2", "B1")].contains("S1 › B1"), "{}", words(&log, "Why")[row("Waste dig", "S2", "B1")]);
+
+    let nowhere = import(&mut s, "Groups nowhere", "grouping,group,how,value\nArea,North,inside,Nowhere\n");
+    let e = run(&mut s, nowhere, "Nowhere").unwrap_err().to_string();
+    assert!(e.contains("Groups made: groups row 1: no string or layer named \"Nowhere\" to be inside"), "{e}");
+
+    let made = created(&s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps })).unwrap());
+    let schedule = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    assert_eq!(by_name(&s, "Base groups").rows(), 0, "made with the schedule, empty: {made:?}");
+    let view = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
+    let line = view.check.iter().find(|l| l.title == "Groups made").unwrap();
+    assert_eq!((line.ok, line.said.as_str()), (true, "no rows, so each block is its own group."));
+    s.run("schedule.set", json!({ "schedule": schedule, "parts": { "groups": groups } })).unwrap();
+    let view = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
+    let line = view.check.iter().find(|l| l.title == "Groups made").unwrap();
+    assert_eq!(line.said, "Area: 2 groups on 12 leaves.");
 }

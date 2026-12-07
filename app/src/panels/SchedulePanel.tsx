@@ -835,9 +835,10 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
     calendars: 'calendar, from, hours, availability, utilisation, count, note',
     downtime: 'who, from, to, hours, reason (optional)',
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
+    groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
   };
   return (
-    <CardBody title="Its tables" line="A schedule reads seven tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
+    <CardBody title="Its tables" line="A schedule reads eight tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
       <table className="w-full text-xs">
         <tbody>
           {view.parts.map((p) => (
