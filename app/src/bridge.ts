@@ -1042,7 +1042,9 @@ export const reservesFilterRows = (object: string) => invoke<Record<string, bool
  * A reserves table's node with its fields down the side and across its children, each in `open` opened; or, with
  * `leaves`, every leaf under it in stack order with no subtotals.
  */
-export const reservesBreakdown = (object: string, node: string[], open: string[][], leaves = false, when: Record<string, string> = {}) => invoke<Breakdown>('reserves_breakdown', { object, node, open, leaves, when });
+/** With `revision`, the table as it was then while undo keeps it: the numbers before a Run (decision 0121, ws5). */
+export const reservesBreakdown = (object: string, node: string[], open: string[][], leaves = false, when: Record<string, string> = {}, revision: number | null = null) =>
+  invoke<Breakdown>('reserves_breakdown', { object, node, open, leaves, when, revision });
 /** The solids a reserves table's node was made from, to select. */
 /** A node's solids (decisions 0075, 0090): those on the table's leaves under it, and with `when` on the leaves it keeps. */
 export const reservesSolids = (object: string, node: string[], when?: Record<string, string>) => invoke<string[]>('reserves_solids', { object, node, when });

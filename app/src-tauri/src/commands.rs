@@ -1421,14 +1421,21 @@ pub async fn reserves_tree(object: ObjectId, when: Option<std::collections::BTre
 }
 
 /// A reserves table's node broken down (decision 0075): its fields down the side, its total and children across, each
-/// child in `open` followed by its own.
+/// child in `open` followed by its own. With `revision`, the table as it was at that revision while undo keeps it: the
+/// numbers before a Run, to show what it changed (decision 0121, ws5).
 #[tauri::command]
-pub async fn reserves_breakdown(object: ObjectId, node: Vec<String>, open: Vec<Vec<String>>, leaves: Option<bool>, when: Option<std::collections::BTreeMap<String, String>>, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::Breakdown, String> {
+#[allow(clippy::too_many_arguments)]
+pub async fn reserves_breakdown(object: ObjectId, node: Vec<String>, open: Vec<Vec<String>>, leaves: Option<bool>, when: Option<std::collections::BTreeMap<String, String>>, revision: Option<u32>, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::Breakdown, String> {
     let app = state.app.clone();
     let when = when.unwrap_or_default();
     blocking(move || {
         let app = app.lock().unwrap();
-        match &app.session.project().object(object).ok_or("no such object")?.body {
+        let project = app.session.project();
+        let table = match revision {
+            Some(r) => project.revision(object, r).ok_or_else(|| format!("revision {r} of the table isn't kept any more"))?,
+            None => project.object(object).ok_or("no such object")?,
+        };
+        match &table.body {
             zd_core::Body::Table(t) if leaves == Some(true) => zd_commands::reserves_view::breakdown_leaves_where(t, &node, &when),
             zd_core::Body::Table(t) => zd_commands::reserves_view::breakdown_where(t, &node, &open, &when),
             _ => Err("not a table".to_string()),

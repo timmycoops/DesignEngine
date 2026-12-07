@@ -103,7 +103,7 @@ tab holds the five sheets with their actions (Edit schema…, A step at a time, 
 a template…, Take in again…, Update records…); Run has Cancel. App tests: a new table's Inputs, Settings… on the
 Dataflow sheet, a sheet's button opening, giving way and closing, the sheet and its width saved and read back.
 
-**ws4, right-click.** One menu over a whole area, made for what's under the pointer from its data, so a table of
+**ws4, right-click** (#362). One menu over a whole area, made for what's under the pointer from its data, so a table of
 thousands of cells has one (`RightClickMenu` in the kit). A field: sort the nodes across by it, largest or smallest
 first, each block keeping the seams opened under it and a node with no value last, then back to the table's order; colour
 the blocks by it; copy its row with the headings for Excel; its rule and basis in Fields; hide it; a calculated field in
@@ -121,12 +121,29 @@ ties, no total), a field hidden and shown, a row copied, a key Find reads back, 
 (end of `--fields`): a field's menu sorts the drawn nodes falling and back, hides and its folder shows it again, a
 heading's menu opens its balance, the tree's menu and Esc, the down arrow, a level's menu.
 
+**ws5, a run you can see.** A Run that revised the table is kept for its tab: the revision it read and the last one it
+wrote, from the run's own records (not the window's list, whose revision numbers are used again after an undo), and the
+undo mark before it. While the table is as that Run left it, a line under the ribbon says what changed: ROM coal, waste,
+strip ratio and ROM ash before → after with the difference, how many other totals changed, how many leaves of how many
+changed, and whether the balance closes (as the Balance view adds it). Under each number that changed, its difference,
+signed, to the field's places, a change smaller than the last place said as `+<0.1` so it never reads as none. Changed
+only (Show) keeps the nodes across and in the tree that hold a changed leaf. Put it back (Run) undoes to the mark, Run
+and all, and the line goes. The earlier revision is read by the breakdown itself (`reserves_breakdown` takes a revision,
+kept for undo), so the differences are worked out in the app, never stored. App tests: each number's difference by node,
+a node new since, the difference as shown, the leaves changed and the nodes above them, the line (totals, leaves, the
+balance closing or not), the Run kept and forgotten, a Run's revisions from its records. Bench (end of `--fields`): the
+loss settings raised 0.1 and the table run: the line, 539 differences under numbers, Changed only, Put it back taking
+the table back to the revision before.
+
 ## Known limits
 
 - The pivot is a read only: it isn't saved (question 4) and the screen for it comes in ws6.
 - Charts and views and Ranges still show in place of the table until ws6 makes them sheets; Checks is a sheet already,
   because Build, its home, went in ws3.
-- Changed only, Put it back and Plan by strip and block wait for ws5 and later; they aren't on the ribbon yet.
+- Plan by strip and block isn't on the ribbon yet.
+- Changed only compares the first 5,000 leaves, as the breakdown shows them (the line says so when there are more).
+- A Run's differences show while the table is at the revision it left; any later edit, or an undo, and they go. A Run
+  that didn't revise the table (nothing it reads changed) isn't kept.
 - Renaming a field or a position from its right-click needs a command the engine hasn't (`table.fields` and
   `table.levels` set rules and lists, not names); it waits for Tim's word, as a change to the command interface. A value
   for one seam from a parameter's menu waits with it: today a column is added with its filter in the editor.
