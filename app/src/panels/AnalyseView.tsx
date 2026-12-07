@@ -8,14 +8,11 @@ import { type AnalyseLists, type ChartView, type MarkRows, openReport, type Repo
 import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { setTableView } from '@/workspace/tablesSide';
-import { openSheet } from './tableLook';
+import { setLook } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
 import { fmt } from './format';
 import { askGrid, withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
-import { takeAskedCheck } from './checks';
-import { CheckPane, OutcomeMark, useTableChecks } from './ChecksView';
 
 echarts.use([BarChart, LineChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -38,7 +35,7 @@ export function useTableAnalyse(table: string | null): AnalyseLists | null {
 }
 
 /** What each table's Analyse shows, kept while another tab or table is in front: the chart picked and the form as typed. */
-const kept = new Map<string, { picked: string | null; draft: Draft | null; check: string | null }>();
+const kept = new Map<string, { picked: string | null; draft: Draft | null }>();
 
 /** A colour of the app's look as `rgb(...)`, for ECharts, which reads no `oklch`. */
 function cssColour(at: Element, name: string, fallback: string): string {
@@ -61,31 +58,25 @@ function lookAt(el: HTMLElement): ChartLook {
 }
 
 /**
- * Analyse, a view of a table (decision 0117, workstream 3b): down the left its views and charts by name, with + View and
- * + Chart; the chart picked fills the rest, drawn as its short form changes, saved by name. A click on a bar, point or bin
- * shows its rows under the chart, and Select its solids picks them on Design. A view opens the grid as it was kept.
+ * Analyse › Chart (decision 0121, decision 10), in place of the table with the tree beside it: the table's saved charts
+ * as chips above the chart, + Chart for a new one, and the chart drawn over the leaves under the tree's pick and its own
+ * filter. The pick narrows what's drawn but is never saved with the chart.
  */
-export function AnalyseView({ table }: { table: { id: string; name: string } }) {
+export function AnalyseChart({ table, pick, crumbs }: { table: { id: string; name: string }; pick: Record<string, string>; crumbs: string }) {
   const { runRecord, setSelection } = useWorkspace();
   const lists = useTableAnalyse(table.id);
-  const { reports, writing, writeReport, projectPath } = useTableReports(table, (s) => setSaid(s));
   const [picked, setPicked] = useState<string | null>(() => kept.get(table.id)?.picked ?? null);
   const [draft, setDraft] = useState<Draft | null>(() => kept.get(table.id)?.draft ?? null);
-  // A check picked (workstream 4b): its rows in place of the chart. One asked for from Build is taken as Analyse opens.
-  const [check, setCheck] = useState<string | null>(() => kept.get(table.id)?.check ?? null);
-  const { checks } = useTableChecks(table.id);
   const [said, setSaid] = useState<Said | null>(null);
   useEffect(() => {
     const k = kept.get(table.id);
     setPicked(k?.picked ?? null);
     setDraft(k?.draft ?? null);
-    setCheck(takeAskedCheck(table.id) ?? k?.check ?? null);
     setSaid(null);
   }, [table.id]);
   useEffect(() => {
-    kept.set(table.id, { picked, draft, check });
-  }, [table.id, picked, draft, check]);
-  const checked = checks?.find((c) => c.check.id === check) ?? null;
+    kept.set(table.id, { picked, draft });
+  }, [table.id, picked, draft]);
   const saved = lists?.charts.find((c) => c.id === picked) ?? null;
   // The first time a saved chart is picked, or the table opens on none: the first chart, else nothing to draw yet.
   useEffect(() => {
@@ -96,14 +87,8 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
       setDraft(draftOf(lists.charts[0]));
     }
   }, [lists, picked]);
-  const pickChart = (c: TableChart) => (setSaid(null), setCheck(null), setPicked(c.id), setDraft(draftOf(c)));
-  const newChart = () => lists && (setSaid(null), setCheck(null), setPicked(null), setDraft(newDraft(lists)));
-  const openView = (name: string) => {
-    const v = lists?.views.find((x) => x.name === name);
-    if (!v) return;
-    askGrid({ table: table.id, when: v.when ?? {}, then: 'open', group: v.group, columns: v.columns, sort: v.sort });
-    setTableView('grid', table.id);
-  };
+  const pickChart = (c: TableChart) => (setSaid(null), setPicked(c.id), setDraft(draftOf(c)));
+  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists)));
   const run = async (command: string, params: Record<string, unknown>) => {
     const reply = await runRecord(command, params);
     if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not done')), null;
@@ -137,120 +122,110 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
   };
   if (!lists) return <div className="p-2 text-muted-foreground">Reading the table…</div>;
   return (
-    <div className="flex min-h-0 flex-1 text-xs" data-slot="analyse-view" data-table={table.id}>
-      <nav className="flex w-52 shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-1.5" data-slot="analyse-list">
-        <div className="flex items-center gap-1 px-1 pt-0.5 text-muted-foreground">
-          <span className="font-semibold">Views</span>
-          <PanelButton row className="ml-auto h-6" onClick={() => setTableView('grid', table.id)} title="Set the grid's filter, grouping, fields and sort, then Save view… keeps it here by name" data-slot="analyse-new-view">
-            <Plus className="size-3" /> View
-          </PanelButton>
-        </div>
-        {lists.views.length === 0 && <div className="px-1 text-muted-foreground">None yet: + View sets one up on the grid.</div>}
-        {lists.views.map((v) => (
-          <button key={v.id} type="button" className="flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent" title={`Open ${v.name} on the grid`} onClick={() => openView(v.name)} data-slot="analyse-view-item" data-name={v.name}>
-            <Table2 className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{v.name}</span>
-          </button>
-        ))}
-        <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
-          <span className="font-semibold">Charts</span>
-          <PanelButton row className="ml-auto h-6" variant={draft && !saved ? 'default' : 'outline'} onClick={newChart} disabled={lists.fields.length === 0} data-slot="analyse-new-chart">
-            <Plus className="size-3" /> Chart
-          </PanelButton>
-        </div>
-        {lists.charts.length === 0 && !draft && <div className="px-1 text-muted-foreground">None yet: + Chart draws one.</div>}
+    <div className="flex min-h-0 flex-1 flex-col text-xs" data-slot="analyse-view" data-table={table.id}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1" data-slot="analyse-list">
+        <span className="mr-1 font-semibold text-muted-foreground">Charts</span>
         {lists.charts.map((c) => (
           <button
             key={c.id}
             type="button"
-            className={cn('flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent', c.id === saved?.id && 'bg-accent font-semibold')}
+            className={cn('flex items-center gap-1 rounded border border-border px-1.5 py-0.5 hover:bg-accent', c.id === saved?.id && 'border-primary bg-accent font-semibold')}
             onClick={() => pickChart(c)}
+            title={`${c.name}: ${KIND_WORDS[c.kind]}`}
             data-slot="analyse-chart-item"
             data-name={c.name}
           >
-            <BarChart3 className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{c.name}</span>
-            <span className="ml-auto shrink-0 text-muted-foreground">{KIND_WORDS[c.kind]}</span>
+            <BarChart3 className="size-3 shrink-0 text-muted-foreground" /> {c.name}
           </button>
         ))}
         {draft && !saved && (
-          <div className="rounded bg-accent px-1.5 py-1 font-semibold" data-slot="analyse-chart-unsaved">
+          <span className="rounded border border-primary bg-accent px-1.5 py-0.5 font-semibold" data-slot="analyse-chart-unsaved">
             {draft.name.trim() || 'New chart'} <span className="font-normal text-muted-foreground">(not saved)</span>
-          </div>
+          </span>
         )}
-        <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
-          <span className="font-semibold">Checks</span>
-          <PanelButton row className="ml-auto h-6" onClick={() => openSheet(table.id, 'checks')} title="Checks are made and changed in the Checks sheet beside this" data-slot="analyse-new-check">
-            <Plus className="size-3" /> Check
-          </PanelButton>
-        </div>
-        {checks && checks.length === 0 && <div className="px-1 text-muted-foreground">None yet: + Check adds one on Build.</div>}
-        {(checks ?? []).map((c) => (
-          <button
-            key={c.check.id}
-            type="button"
-            className={cn('flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent', c.check.id === checked?.check.id && 'bg-accent font-semibold')}
-            title={c.said}
-            onClick={() => (setSaid(null), setCheck(c.check.id))}
-            data-slot="analyse-check-item"
-            data-name={c.check.name}
-            data-outcome={c.outcome}
-          >
-            <OutcomeMark outcome={c.outcome} /> <span className="truncate">{c.check.name}</span>
-          </button>
-        ))}
-        <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
-          <span className="font-semibold">Reports</span>
-          <PanelButton
-            row
-            className="ml-auto h-6"
-            onClick={() => void writeReport()}
-            disabled={writing || !projectPath}
-            title={projectPath ? 'Write this table’s report, every saved chart drawn with its numbers under it, beside the project, and open it in your browser' : 'Save the project first: reports go in a folder beside it'}
-            data-slot="analyse-write-report"
-          >
-            <Plus className="size-3" /> {writing ? 'Writing…' : 'Report'}
-          </PanelButton>
-        </div>
-        {!projectPath ? (
-          <div className="px-1 text-muted-foreground">Save the project first: reports go in a folder beside it.</div>
-        ) : reports.length === 0 ? (
-          <div className="px-1 text-muted-foreground">None yet: + Report writes one and opens it.</div>
-        ) : (
-          <>
-            {reports.slice(0, 5).map((r) => (
-              <button
-                key={r.path}
-                type="button"
-                className="flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent"
-                title={`Open ${r.path} in your browser`}
-                onClick={() => void openReport(r.path).catch((e) => setSaid(saidOfError(e)))}
-                data-slot="analyse-report-item"
-                data-name={r.name}
-              >
-                <FileText className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{reportWhen(r.name)}</span>
-              </button>
-            ))}
-            {reports.length > 5 && <div className="px-1 text-muted-foreground">and {reports.length - 5} older, in the reports folder beside the project</div>}
-          </>
-        )}
-      </nav>
-      <div className="flex min-w-0 flex-1 flex-col">
-        {checked ? (
-          <CheckPane table={table} result={checked} lists={lists} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} onChange={() => openSheet(table.id, 'checks')} />
-        ) : draft ? (
-          <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
-        ) : (
-          <div className="p-3 text-muted-foreground" data-slot="analyse-empty">
-            {lists.fields.length === 0 ? 'This table has no fields of numbers to chart.' : 'Pick a chart on the left, or + Chart to draw one.'}
-            <SaidLine said={said} oneLine slot="analyse-said" />
-          </div>
-        )}
+        <PanelButton row className="h-6" variant={draft && !saved ? 'default' : 'outline'} onClick={newChart} disabled={lists.fields.length === 0} data-slot="analyse-new-chart">
+          <Plus className="size-3" /> Chart
+        </PanelButton>
       </div>
+      {draft ? (
+        <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} pick={pick} crumbs={crumbs} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
+      ) : (
+        <div className="p-3 text-muted-foreground" data-slot="analyse-empty">
+          {lists.fields.length === 0 ? 'This table has no fields of numbers to chart.' : 'Pick a chart above, or + Chart to draw one.'}
+          <SaidLine said={said} oneLine slot="analyse-said" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Analyse › Saved views, a sheet beside the table (decision 10): each opens the Grid with its filter, groups, fields and sort. */
+export function SavedViews({ table }: { table: { id: string; name: string } }) {
+  const lists = useTableAnalyse(table.id);
+  const openView = (name: string) => {
+    const v = lists?.views.find((x) => x.name === name);
+    if (!v) return;
+    // The table opens its Grid on the view itself.
+    askGrid({ table: table.id, when: v.when ?? {}, then: 'open', group: v.group, columns: v.columns, sort: v.sort });
+  };
+  if (!lists) return <div className="text-muted-foreground">Reading the table…</div>;
+  return (
+    <div className="space-y-1" data-slot="views-sheet">
+      <PanelButton row onClick={() => setLook(table.id, { show: 'grid' })} title="Set the grid's filter, grouping, fields and sort, then Save view… keeps it here by name" data-slot="analyse-new-view">
+        <Plus className="size-3" /> View
+      </PanelButton>
+      {lists.views.length === 0 && <div className="text-muted-foreground">None yet: + View opens the Grid; set it up, then Save view… keeps it here.</div>}
+      {lists.views.map((v) => (
+        <button key={v.id} type="button" className="flex w-full items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent" title={`Open ${v.name} on the Grid`} onClick={() => openView(v.name)} data-slot="analyse-view-item" data-name={v.name}>
+          <Table2 className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{v.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Analyse › Report, a sheet beside the table (decision 10): + Report writes one beside the project and opens it; the last five. */
+export function Reports({ table, onSaid }: { table: { id: string; name: string }; onSaid: (s: Said) => void }) {
+  const { reports, writing, writeReport, projectPath } = useTableReports(table, onSaid);
+  return (
+    <div className="space-y-1" data-slot="report-sheet">
+      <PanelButton
+        row
+        onClick={() => void writeReport()}
+        disabled={writing || !projectPath}
+        title={projectPath ? 'Write this table’s report, every saved chart drawn with its numbers under it, beside the project, and open it in your browser' : 'Save the project first: reports go in a folder beside it'}
+        data-slot="analyse-write-report"
+      >
+        <Plus className="size-3" /> {writing ? 'Writing…' : 'Report'}
+      </PanelButton>
+      {!projectPath ? (
+        <div className="text-muted-foreground">Save the project first: reports go in a folder beside it.</div>
+      ) : reports.length === 0 ? (
+        <div className="text-muted-foreground">None yet: + Report writes one, every saved chart with its numbers, and opens it.</div>
+      ) : (
+        <>
+          {reports.slice(0, 5).map((r) => (
+            <button
+              key={r.path}
+              type="button"
+              className="flex w-full items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-accent"
+              title={`Open ${r.path} in your browser`}
+              onClick={() => void openReport(r.path).catch((e) => onSaid(saidOfError(e)))}
+              data-slot="analyse-report-item"
+              data-name={r.name}
+            >
+              <FileText className="size-3 shrink-0 text-muted-foreground" /> <span className="truncate">{reportWhen(r.name)}</span>
+            </button>
+          ))}
+          {reports.length > 5 && <div className="text-muted-foreground">and {reports.length - 5} older, in the reports folder beside the project</div>}
+        </>
+      )}
     </div>
   );
 }
 
 /** The chart's form, its drawing, and the rows under a mark clicked. */
-function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said, onSelect }: { table: { id: string; name: string }; lists: AnalyseLists; draft: Draft; onDraft: (d: Draft) => void; saved: TableChart | null; onSave: () => void; onRemove: () => void; said: Said | null; onSelect: (ids: string[]) => void }) {
+function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said, pick, crumbs, onSelect }: { table: { id: string; name: string }; lists: AnalyseLists; draft: Draft; onDraft: (d: Draft) => void; saved: TableChart | null; onSave: () => void; onRemove: () => void; said: Said | null; pick: Record<string, string>; crumbs: string; onSelect: (ids: string[]) => void }) {
   const set = (change: Partial<Draft>) => onDraft({ ...draft, ...change });
   const [filterRows, setFilterRows] = useState<Record<string, boolean | number | string>[]>([]);
   useEffect(() => {
@@ -262,7 +237,9 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
   }, [table.id]);
   const suggest = useMemo(() => withRanges(filterRows, lists.ranges.map((name) => ({ id: name, name }))) as typeof filterRows, [filterRows, lists.ranges.join()]);
   const made = chartOf(draft, saved?.id);
-  const chart = 'chart' in made ? made.chart : null;
+  // Drawn over the leaves under the tree's pick as well as its own filter; saved with its own filter alone.
+  const picking = Object.keys(pick).length > 0;
+  const chart = 'chart' in made ? (picking ? { ...made.chart, when: { ...(made.chart.when ?? {}), ...pick } } : made.chart) : null;
   const chartKey = chart ? JSON.stringify({ ...chart, name: '' }) : '';
   const [view, setView] = useState<ChartView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -418,6 +395,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
               <span className="font-semibold text-foreground">{draft.name.trim() || 'New chart'}</span>
               <span>
                 {fmt(view.rows)} row{view.rows === 1 ? '' : 's'}
+                {picking ? ` under ${crumbs}` : ''}
               </span>
               {busy && <span>drawing…</span>}
               <span className="ml-auto">Click a {view.kind === 'scatter' ? 'point' : view.kind === 'histogram' ? 'bin' : view.kind === 'line' ? 'step' : 'bar'} for its rows</span>

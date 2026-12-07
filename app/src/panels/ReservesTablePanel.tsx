@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Columns3, Download, FileUp, Focus, MousePointerSquareDashed, Palette, Play } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Focus, GitCompare, Grid3x3, MousePointerSquareDashed, Palette, Play } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList } from '@/bridge';
@@ -8,7 +8,7 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { asPutBack, breakdownCsv, cellText, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
-import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, type TableView, tableViewOf } from '@/workspace/tablesSide';
+import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
@@ -17,7 +17,8 @@ import { SchemaSheet } from './SchemaSheet';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
-import { useTableAnalyse } from './AnalyseView';
+import { AnalyseChart, useTableAnalyse } from './AnalyseView';
+import { PivotView } from './PivotView';
 import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
@@ -45,7 +46,7 @@ const ACROSS_LABELS: Record<Across, string> = { leaves: 'Leaves', children: 'Chi
 // The node broken down, fields down the page (decision 0121, decision 4), the table as a grid of its leaves grouped
 // (Tables and scripts plan, decision 1), or its balance of coal and waste (decision 0086).
 const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance'];
-const SHOW_LABELS: Record<Show, string> = { breakdown: 'Breakdown', grid: 'Grid', balance: 'Balance' };
+const SHOW_LABELS: Record<Show, string> = { breakdown: 'Breakdown', grid: 'Grid', balance: 'Balance', pivot: 'Pivot table', chart: 'Chart' };
 /** A column across is this wide, so only those on screen need drawing (decision 0121, question 1). */
 const COLUMN_WIDTH = 104;
 const FIELD_WIDTH = 224;
@@ -514,13 +515,15 @@ export function ReservesTable({
     zoomTo(ids);
     setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} alone on show`));
   };
-  // Show or Isolate a range, asked from the Ranges view (0113): the leaves filtered by it at All, then the view filtered
+  // Show or Isolate a range, asked from the Ranges sheet (0113; 0121 ws6): the leaves filtered by it at All, then the view filtered
   // too, or its solids isolated once the grid has the filter.
   useEffect(() => {
     const take = () => {
       if (!table) return;
       const ask = takeGridAsk(table.id);
       if (!ask) return;
+      // Asked from a sheet under Analyse (a range shown, a saved view opened): Home in front, where its filter is.
+      setRibbonTab('home');
       setWhen(ask.when);
       show([]);
       if (ask.then === 'open') {
@@ -665,6 +668,9 @@ export function ReservesTable({
   const canOpenColumn = seamAt > 0 && node.length >= seamAt;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const crumbs: { label: string; path: string[] }[] = [{ label: 'All', path: [] }, ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
+  const pickedWords = crumbs.map((c) => c.label).join(' › ');
+  // The pick as filter words, level by level, for a chart drawn under it.
+  const pickWords = useMemo(() => Object.fromEntries(node.flatMap((w, i) => (levelsNow[i] ? [[levelsNow[i], w]] : []))), [keyOf(node), levelsNow.join()]);
   // The nodes across, then the total last when it's on, only those on screen drawn.
   const sortField = look.sort && breakdown ? breakdown.fields.find((f) => f.column === look.sort?.field && !f.words) : undefined;
   const shownOrder = breakdown ? columnsShown(breakdown.columns, look.total) : [];
@@ -678,9 +684,9 @@ export function ReservesTable({
   const filtered = Object.keys(when).length > 0;
   const fieldCount = breakdown ? breakdown.fields.length : null;
   const outOfDate = changedLine !== '';
-  const goTo = (to: TableView) => setTableView(to, tableId);
-  const setupButton = (to: TableView, words: string, tip: string, slot: string) => (
-    <PanelButton row variant={tableView === to ? 'default' : 'outline'} title={tip} onClick={() => goTo(tableView === to ? 'grid' : to)} data-slot={slot}>
+  // Analyse's Pivot table or Chart (decision 10), in the table's place with the tree beside it; pressed again, Breakdown.
+  const analyseView = (to: 'pivot' | 'chart', words: ReactNode, tip: string, slot: string) => (
+    <PanelButton row variant={onTable && view === to ? 'default' : 'outline'} title={tip} onClick={() => setView(onTable && view === to ? 'breakdown' : to)} data-slot={slot}>
       {words}
     </PanelButton>
   );
@@ -925,7 +931,7 @@ export function ReservesTable({
                 )}
               </RibbonGroup>
               <RibbonGroup name="View">
-                <Choice value={(onTable ? view : '') as Show} options={SHOWS} labels={SHOW_LABELS} onChange={setView} label="The node's fields broken down, every leaf as a grid, or its balance of coal and waste from Imported to Scheduled" />
+                <Choice value={(onTable && SHOWS.includes(view) ? view : '') as Show} options={SHOWS} labels={SHOW_LABELS} onChange={setView} label="The node's fields broken down, every leaf as a grid, or its balance of coal and waste from Imported to Scheduled" />
               </RibbonGroup>
               <RibbonGroup name="Nodes" slot="ribbon-nodes">
                 <RibbonRow>
@@ -1008,7 +1014,7 @@ export function ReservesTable({
                       <PanelButton
                         row
                         onClick={() => setSavingView(viewOpen)}
-                        title="Keep what the grid shows, its filter, grouping, fields and sort, as a view of the table by name; it opens again here and from Analyse › Charts and views"
+                        title="Keep what the grid shows, its filter, grouping, fields and sort, as a view of the table by name; it opens again here and from Analyse › Saved views"
                         data-slot="grid-save-view"
                       >
                         Save view…
@@ -1122,7 +1128,9 @@ export function ReservesTable({
                   {dataflowButton}
                 </RibbonRow>
                 <RibbonRow>
-                  {setupButton('recipe', 'A step at a time', 'A block followed through its reserves dataflow in place of the table: what each step read and did', 'setup-step-at-a-time')}
+                  <PanelButton row variant={tableView === 'recipe' ? 'default' : 'outline'} title="A block followed through its reserves dataflow in place of the table: what each step read and did" onClick={() => setTableView(tableView === 'recipe' ? 'grid' : 'recipe', tableId)} data-slot="setup-step-at-a-time">
+                    A step at a time
+                  </PanelButton>
                   <PanelButton row onClick={() => toSheet('dataflow', { form: 'settings' })} title="Its add-ons, settings tables in order and where each field comes from" data-slot="setup-settings">
                     Settings…
                   </PanelButton>
@@ -1157,17 +1165,24 @@ export function ReservesTable({
           )}
           {ribbonTab === 'analyse' && (
             <>
-              <RibbonGroup name="Analyse">
+              <RibbonGroup name="Look across">
                 <RibbonRow>
-                  {setupButton('analyse', 'Charts and views', 'Its saved views and charts, and its checks', 'analyse-open')}
-                  {setupButton('ranges', 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
+                  {analyseView('pivot', <><Grid3x3 className="size-3.5" /> Pivot table</>, "A level down, a level across and one field, over the leaves under the node picked: each cell and total added up by the field's own rule", 'analyse-pivot')}
+                  {analyseView('chart', <><BarChart3 className="size-3.5" /> Chart</>, 'Its saved charts, and + Chart, drawn over the leaves under the node picked', 'analyse-open')}
+                </RibbonRow>
+              </RibbonGroup>
+              <RibbonGroup name="Kept with the table">
+                <RibbonRow>
+                  {sheetButton('views', 'Saved views', 'Its saved views of the Grid: a filter, groups, fields and sort kept by name', 'analyse-views')}
+                  {sheetButton('ranges', 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
                   {sheetButton('checks', 'Checks', 'Whether its numbers hold: no rows like these, a total within a tolerance, or every block balances', 'analyse-checks')}
                 </RibbonRow>
-                {forms && (
-                  <RibbonRow>
-                    <TableFormButton table={tableId} form="compare" />
-                  </RibbonRow>
-                )}
+              </RibbonGroup>
+              <RibbonGroup name="Beside it">
+                <RibbonRow>
+                  {sheetButton('compare', <><GitCompare className="size-3.5" /> Compare with…</>, "Another table set beside this one: its recipe's differences first, then the totals", 'analyse-compare')}
+                  {sheetButton('report', <><FileText className="size-3.5" /> Report</>, 'Every saved chart with its numbers, written beside the project and opened in your browser', 'analyse-report')}
+                </RibbonRow>
               </RibbonGroup>
             </>
           )}
@@ -1293,7 +1308,7 @@ export function ReservesTable({
               </Button>
             </div>
           )}
-          {view !== 'grid' && breakdown && breakdown.hidden > 0 && (
+          {(view === 'breakdown' || view === 'balance') && breakdown && breakdown.hidden > 0 && (
             <div className="px-2 py-1 text-warning">
               The first {fmt(breakdown.columns.length - 1)} of {fmt(breakdown.columns.length - 1 + breakdown.hidden)} leaves shown: pick a strip or block for the rest. The total holds them all.
             </div>
@@ -1336,7 +1351,7 @@ export function ReservesTable({
           <RightClickMenu menuFor={tableMenu}>
           <div
             ref={scroller}
-            className={cn('min-h-0 flex-1 overflow-auto', view === 'grid' && 'hidden')}
+            className={cn('min-h-0 flex-1 overflow-auto', view !== 'breakdown' && view !== 'balance' && 'hidden')}
             onScroll={(e) => {
               const box = e.currentTarget;
               setScrolled({ left: box.scrollLeft, width: box.clientWidth });
@@ -1459,6 +1474,9 @@ export function ReservesTable({
             )}
           </div>
           </RightClickMenu>
+          {/* Analyse's Pivot table and Chart (decision 0121, decision 10) in the table's place, the tree's pick setting what goes in. */}
+          {view === 'pivot' && breakdown && <PivotView table={tableId} node={node} when={when} levels={breakdown.levels} fields={breakdown.fields} crumbs={pickedWords} />}
+          {view === 'chart' && table && <AnalyseChart table={table} pick={pickWords} crumbs={pickedWords} />}
         </div>
       </div>
       </div>

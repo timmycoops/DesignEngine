@@ -127,15 +127,16 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   expect('the Tables list shows a cross beside Base, naming its failing check', cell?.dataset.tone === 'refused' && /No small coal/.test(cell?.textContent ?? ''), { base: cell?.textContent, other: otherCell?.textContent });
   await picture?.('checks-3-tables-list');
 
-  // The failed check's rows, opened from Build onto Analyse; Select its solids picks them.
+  // The failed check's rows, opened under it in the Checks sheet (0121, ws6); Select its solids picks them.
   openItem('case', base.id);
   checksSheet(base.id);
   (await until(() => row('No small coal')?.querySelector<HTMLButtonElement>('[data-slot="check-open"]'), 15_000))?.click();
   const pane = await until(() => q('[data-slot="check-pane"][data-name="No small coal"]'), 15_000);
   const rows = await until(() => q('[data-slot="check-rows"]'), 15_000);
-  expect('its rows open on Analyse, under the check', !!pane && Number(rows?.dataset.count) > 0, { rows: rows?.dataset.count, solids: rows?.dataset.solids, words: q('[data-slot="check-rows-words"]')?.textContent, listed: [...document.querySelectorAll<HTMLElement>('[data-slot="analyse-check-item"]')].map((e) => `${e.dataset.name}:${e.dataset.outcome}`) });
+  const inSheet = !!pane?.closest('[data-slot="table-sheet"][data-sheet="checks"]');
+  expect('its rows open in the Checks sheet, under the check', !!pane && inSheet && Number(rows?.dataset.count) > 0, { inSheet, rows: rows?.dataset.count, solids: rows?.dataset.solids, words: q('[data-slot="check-rows-words"]')?.textContent });
   q('[data-slot="check-rows-select-solids"]')?.click();
-  const picked = await until(() => (/solids? picked on Design/.test(q('[data-slot="analyse-said"]')?.textContent ?? '') ? q('[data-slot="analyse-said"]')?.textContent : null), 10_000);
+  const picked = await until(() => (/solids? picked on Design/.test(q('[data-slot="build-said"]')?.textContent ?? '') ? q('[data-slot="build-said"]')?.textContent : null), 10_000);
   expect('Select its solids picks them on Design', !!picked && Number(rows?.dataset.solids) > 0, picked);
   await picture?.('checks-4-analyse');
 

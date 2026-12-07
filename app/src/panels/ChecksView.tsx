@@ -182,7 +182,7 @@ export function CheckRow({ result, onEdit, onRemove, onOpen }: { result: CheckRe
         {result.said}
       </span>
       {onOpen && result.rows > 0 && (
-        <PanelButton row onClick={onOpen} title="Its rows on Analyse, with Select its solids" data-slot="check-open">
+        <PanelButton row onClick={onOpen} title="Its rows under the list, with Select its solids; again to close them" data-slot="check-open">
           {fmt(result.rows)} row{result.rows === 1 ? '' : 's'}
         </PanelButton>
       )}

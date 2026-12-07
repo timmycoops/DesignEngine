@@ -4,12 +4,14 @@ import { KitSheet, PanelButton, refused, type Said, SaidLine, Select, TextInput 
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { onItem, paramOf, showParam } from '@/workspace/tablesSide';
+import { Reports, SavedViews } from './AnalyseView';
 import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
 import { Parameters } from './ParametersPanel';
 import { SchemaSheet } from './SchemaSheet';
-import { OwnObjects, useOwnObjects } from './TableItem';
+import { RangesView } from './RangesView';
+import { CompareTables, OwnObjects, useOwnObjects } from './TableItem';
 import { closeSheet, lookOf, onLook, openSheet, type Sheet, SHEET_WIDTH, type SheetAsk, sheetAskOf, sheetWidth, setLook } from './tableLook';
 import { Checks, Inputs, Ready, Steps, useBuild } from './TableSetup';
 
@@ -17,7 +19,8 @@ type Table = { id: string; name: string };
 
 /**
  * The sheet docked on the right of a table (Table screen plan, decision 7): Levels, Fields, Parameters, Dataflow or
- * Inputs, and Checks or Ready for a schedule, never a dialog in front of the table. One at a time, the table still in
+ * Inputs, Checks or Ready for a schedule, and Analyse's Saved views, Ranges, Report and Compare with… (decision 10), never
+ * a dialog in front of the table. One at a time, the table still in
  * sight and still picked; its left edge dragged to widen it. Which one is open and how wide is kept with the project.
  */
 export function TableSheets({ table, onRun, running }: { table: Table; onRun: () => void; running: boolean }) {
@@ -97,6 +100,30 @@ function SheetBody({ table, sheet, ask, onRun, running }: { table: Table; sheet:
       return <ChecksSheet table={table} onClose={close} />;
     case 'ready':
       return <ReadySheet table={table} onClose={close} />;
+    case 'views':
+      return (
+        <KitSheet title={`Saved views of ${table.name}`} line="Each opens the Grid with its filter, groups, fields and sort. Save view… on the Grid adds one." onClose={close}>
+          <SheetScroll>
+            <SavedViews table={table} />
+          </SheetScroll>
+        </KitSheet>
+      );
+    case 'ranges':
+      return (
+        <KitSheet title={`Ranges of ${table.name}`} line="Named filters of its leaves, used by name in its inputs, the dataflows after it, its steps and its grid." onClose={close}>
+          <RangesView table={table} />
+        </KitSheet>
+      );
+    case 'report':
+      return <ReportSheet table={table} onClose={close} />;
+    case 'compare':
+      return (
+        <KitSheet title={`Compare ${table.name} with…`} line="Another table set beside this one: its recipe's differences first, then the totals." onClose={close}>
+          <SheetScroll>
+            <CompareTables table={table} />
+          </SheetScroll>
+        </KitSheet>
+      );
   }
 }
 
@@ -264,6 +291,18 @@ function ChecksSheet({ table, onClose }: { table: Table; onClose: () => void }) 
   return (
     <KitSheet title={`Checks on ${table.name}`} line="Whether its numbers hold, worked out whenever shown. A check never stops Run." onClose={onClose} aside={<SaidLine said={said} inline slot="build-said" />}>
       <Checks table={table} onSaid={setSaid} bare />
+    </KitSheet>
+  );
+}
+
+/** Report (0117, workstream 4): + Report writes one beside the project and opens it in the browser. */
+function ReportSheet({ table, onClose }: { table: Table; onClose: () => void }) {
+  const [said, setSaid] = useState<Said | null>(null);
+  return (
+    <KitSheet title={`Reports on ${table.name}`} line="Every saved chart drawn with its numbers under it, written beside the project." onClose={onClose} aside={<SaidLine said={said} inline slot="analyse-said" />}>
+      <SheetScroll>
+        <Reports table={table} onSaid={setSaid} />
+      </SheetScroll>
     </KitSheet>
   );
 }

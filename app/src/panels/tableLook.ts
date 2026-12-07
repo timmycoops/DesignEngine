@@ -1,14 +1,18 @@
 /**
- * How a table looks on its tab (decision 0121, decision 12): Breakdown, Grid or Balance, its leaves or children across,
+ * How a table looks on its tab (decision 0121, decision 12): Breakdown, Grid or Balance (or, from Analyse, its Pivot table or
+ * Chart), its leaves or children across,
  * the total column, Follow the pick, which fields, the node picked and the folders closed. Display state, kept per table
  * and saved with the project beside the Tables side's tabs (`table_tabs`), never a revision.
  */
 
-export type Show = 'breakdown' | 'grid' | 'balance';
+export type Show = 'breakdown' | 'grid' | 'balance' | 'pivot' | 'chart';
 export type Across = 'leaves' | 'children';
 export type Fields = 'key' | 'all';
-/** A set-up sheet docked on the right of the table (decision 7), and Checks and Ready for a schedule beside them. */
-export type Sheet = 'levels' | 'fields' | 'parameters' | 'dataflow' | 'inputs' | 'checks' | 'ready';
+/**
+ * A sheet docked on the right of the table: set-up (decision 7), Checks and Ready for a schedule, and Analyse's Saved
+ * views, Ranges, Report and Compare with… (decision 10).
+ */
+export type Sheet = 'levels' | 'fields' | 'parameters' | 'dataflow' | 'inputs' | 'checks' | 'ready' | 'views' | 'ranges' | 'report' | 'compare';
 
 export interface TableLook {
   show: Show;
@@ -49,11 +53,11 @@ export function setLook(table: string, change: Partial<TableLook>) {
   notify();
 }
 
-const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance'];
-export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'inputs', 'checks', 'ready'];
+const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance', 'pivot', 'chart'];
+export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'inputs', 'checks', 'ready', 'views', 'ranges', 'report', 'compare'];
 
 /** Each sheet's width as it first opens: Levels shows its levels and a level's positions side by side. */
-export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 560, checks: 560, ready: 520 };
+export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 560, checks: 560, ready: 520, views: 440, ranges: 640, report: 440, compare: 640 };
 
 /** A width dragged, kept between a narrow sheet and most of a wide screen. */
 export const sheetWidth = (px: number) => Math.round(Math.min(1600, Math.max(320, px)));

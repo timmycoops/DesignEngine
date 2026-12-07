@@ -121,7 +121,7 @@ ties, no total), a field hidden and shown, a row copied, a key Find reads back, 
 (end of `--fields`): a field's menu sorts the drawn nodes falling and back, hides and its folder shows it again, a
 heading's menu opens its balance, the tree's menu and Esc, the down arrow, a level's menu.
 
-**ws5, a run you can see.** A Run that revised the table is kept for its tab: the revision it read and the last one it
+**ws5, a run you can see** (#363). A Run that revised the table is kept for its tab: the revision it read and the last one it
 wrote, from the run's own records (not the window's list, whose revision numbers are used again after an undo), and the
 undo mark before it. While the table is as that Run left it, a line under the ribbon says what changed: ROM coal, waste,
 strip ratio and ROM ash before → after with the difference, how many other totals changed, how many leaves of how many
@@ -135,11 +135,29 @@ balance closing or not), the Run kept and forgotten, a Run's revisions from its 
 loss settings raised 0.1 and the table run: the line, 539 differences under numbers, Changed only, Put it back taking
 the table back to the revision before.
 
+**ws6, Analyse.** The Analyse ribbon tab in three groups. Look across: Pivot table and Chart, each shown in the table's
+place with the tree beside it, the tree's pick setting what goes in, and kept as the table's view with its look; pressed
+again, Breakdown. Kept with the table: Saved views, Ranges and Checks, each a sheet beside the table. Beside it: Compare
+with… and Report, sheets too. The Pivot table opens on seams down and strips across of ROM coal tonnes where the table
+has them, any level down or across and any field of numbers picked from its folders; every cell, both edges' totals and
+the grand total come from `table_pivot` (ws1), so a quality says it's weighted, never summed; a cell with no leaves is
+empty, a zero a dash; Copy for Excel puts it on the clipboard exact. The levels and field asked are kept while the app is
+open, not saved (question 4). Chart is the saved charts as chips above the chart, + Chart, and the form as before; the
+tree's pick narrows what's drawn on top of the chart's own filter and is never saved with it. A saved view opens the
+Grid on itself; a range's Show filters the table in the view it's in; either brings Home forward, where the filter is. A
+check opened shows its rows under it in the Checks sheet, with Select its solids. The Analyse and Ranges views of the
+tab went (`TableView` is the table or a step at a time). App tests: the levels and field it opens on, a pick kept where
+it still fits, only fields of numbers, the copy for Excel; Pivot and Chart kept as the view. Bench: `--analyse` opens
+the Pivot from the ribbon (its total 9,234,488.8 t, the Breakdown's for the table; a strip picked narrows it; ash
+weighted; pressed again, Breakdown), then Chart, Save view… on the Grid and the view opened from the Saved views sheet,
+saved and opened again, Report from its sheet; `--ranges` from the Ranges sheet; `--checks` a check's rows in its sheet;
+`--library` Compare with… as a sheet.
+
 ## Known limits
 
-- The pivot is a read only: it isn't saved (question 4) and the screen for it comes in ws6.
-- Charts and views and Ranges still show in place of the table until ws6 makes them sheets; Checks is a sheet already,
-  because Build, its home, went in ws3.
+- A pivot isn't saved (question 4): its levels and field are kept while the app is open. A saved view could keep them
+  later.
+- Copy numbers and Copy picture can't be checked on the bench: its window is refused the clipboard (on main too).
 - Plan by strip and block isn't on the ribbon yet.
 - Changed only compares the first 5,000 leaves, as the breakdown shows them (the line says so when there are more).
 - A Run's differences show while the table is at the revision it left; any later edit, or an undo, and they go. A Run

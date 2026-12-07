@@ -22,7 +22,7 @@ export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'res
  * What a table's tab shows (decision 0121): `grid`, the table itself (Breakdown, Grid or Balance, its set-up in sheets
  * beside it); in its place, its reserves dataflow a step at a time (`recipe`), Charts and views (`analyse`) or Ranges.
  */
-export type TableView = 'grid' | 'analyse' | 'recipe' | 'ranges';
+export type TableView = 'grid' | 'recipe';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';

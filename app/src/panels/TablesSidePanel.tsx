@@ -13,8 +13,6 @@ import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
-import { AnalyseView } from './AnalyseView';
-import { RangesView } from './RangesView';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
@@ -240,9 +238,8 @@ function HomeTab() {
 }
 
 /**
- * A table's tab: its bar, and the table shown its own way (Build, grid, parameters, ranges, or its steps), each kept as it
- * was while another tab is in front. Its steps and its parameters stay in the page once opened, as they hold where you
- * were and any edit not yet saved.
+ * A table's tab: the table on its whole screen, or a step at a time in its place, each kept as it was while another tab
+ * is in front. Its steps stay in the page once opened, as they hold where you were.
  */
 function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
   const { summary } = useWorkspace();
@@ -257,7 +254,7 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
   }, [view]);
   if (!table) return <Empty words="This table is gone." />;
   // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, its set-up in
-  // sheets beside it (decision 7); a step at a time, Charts and views or Ranges shown in its place.
+  // sheets beside it (decision 7); a step at a time shown in its place.
   return (
     <main className="flex h-full min-h-0 min-w-0 flex-col text-xs" data-slot="tables-item-view" data-table={table.id} data-view={view}>
       <ReservesTable
@@ -274,8 +271,6 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
         forms={<TableForms table={table} />}
         other={
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="table-tab" data-table={table.id} data-view={view}>
-            {view === 'analyse' && <AnalyseView table={table} />}
-            {view === 'ranges' && <RangesView table={table} />}
             {seenCase && (
               <div className={cn('min-h-0 flex-1', view !== 'recipe' && 'hidden')}>
                 {cases.heads.length > 0 && <ReservesCasePanel caseTable={table.id} />}
