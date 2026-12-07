@@ -64,11 +64,24 @@ pub struct Prepared {
     pub clocks: Vec<UnitClock>,
 }
 
-/// The check: its lines, and what a run needs when nothing refuses.
+/// A process's capacity in the first year: its hours of work at the fastest unit that may do each task, against the
+/// operating hours of the units that may do any of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capacity {
+    pub process: String,
+    pub work: f64,
+    pub units: Vec<String>,
+    pub hours: f64,
+}
+
+/// The check: its lines, and what a run needs when nothing refuses. Capacity, and each unit's operating hours in the
+/// first year, once the check gets that far.
 #[derive(Debug, Clone)]
 pub struct Check {
     pub lines: Vec<CheckLine>,
     pub prepared: Option<Prepared>,
+    pub capacity: Vec<Capacity>,
+    pub unit_hours: Vec<(String, f64)>,
 }
 
 impl Check {
@@ -230,11 +243,11 @@ pub fn check(s: SetupTables<'_>) -> Check {
             Err((part, e)) if !e.is_empty() => lines.push(line(*part, TASKS, Err(e.clone()))),
             _ => lines.push(waits(Part::Rates, TASKS)),
         }
-        return Check { lines, prepared: None };
+        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new() };
     };
     if plan.tasks.is_empty() {
         lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
-        return Check { lines, prepared: None };
+        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new() };
     }
 
     // Every task with a unit that may do it, and each task's fastest rate.
@@ -283,6 +296,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
     // hours in the first year.
     let year = 24.0 * 365.0;
     let mut cap = Vec::new();
+    let mut capacity = Vec::new();
     let mut shared = false;
     for (p, process) in plan.processes.iter().enumerate() {
         let work: f64 = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] > 0.0).map(|t| plan.tasks[t].quantity / best[t]).sum();
@@ -290,6 +304,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
         shared |= who.iter().any(|&u| on[u].iter().filter(|x| **x).count() > 1);
         let hours: f64 = who.iter().map(|&u| clocks[u].op_at(year)).sum();
         let names: Vec<String> = who.iter().map(|&u| fleet.units[u].name.clone()).collect();
+        capacity.push(Capacity { process: process.name.clone(), work, units: names.clone(), hours });
         cap.push(if who.is_empty() {
             format!("{}: {} h of work and no unit.", process.name, amount(work))
         } else {
@@ -301,8 +316,10 @@ pub fn check(s: SetupTables<'_>) -> Check {
     }
     lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
-    let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, line: Timeline { start }, clocks };
-    Check { lines, prepared: Some(prepared) }
+    let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, line: Timeline { start }, clocks: Vec::new() };
+    let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
+    let prepared = Prepared { clocks, ..prepared };
+    Check { lines, prepared: Some(prepared), capacity, unit_hours }
 }
 
 #[cfg(test)]

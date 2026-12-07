@@ -13,6 +13,7 @@ zd-io.workspace = true
 zd-reserves.workspace = true
 zd-script.workspace = true
 zd-sched.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

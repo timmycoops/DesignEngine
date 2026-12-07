@@ -159,6 +159,24 @@ sketch is agreed; **ws3** Python and Copy for AI.
   `zd-sched`: a clock counting 1, 2, 0.5 then 0 (84 h), a unit counted 1.5 on it (126 h, rostered hours 126 too), a
   count below zero refused, a count in words refused for a calendar row and an equipment row. Exact throughout.
 
+- **Workstream 2a, a schedule an object of the project** (`schedule/setup-page`). Tim, 7 December, asked how a
+  schedule should be kept for its setup page: "A Schedule object". `zd_core::Schedule` names the table scheduled and
+  its five setup tables by id, and the layer its results go on; saved in the `.zdp` as JSON like a script. Commands:
+  `schedule.new` (a schedule of a table, with its own processes, equipment, rates, calendars and downtime tables
+  unless given, each named for it, entered and typed in; a calendar's first row, Site at 24 hours, from its start);
+  `schedule.set` (a part to another table, or none); `table.set_rows` (a table whose rows are its own written whole,
+  every column by name, a number column's cells read as numbers, calculated columns kept, as the setup page edits a
+  setup table); and `schedule.run` taking the schedule in place of the six tables (its name and layer from it), run
+  again writing the same five tables' next revisions, one undo putting the run before back. The page reads
+  `schedule_setup`: the parts, each setup table's rows as words with calculated columns worked out, the scheduled
+  table's levels and number fields, the check's lines with capacity a process (hours of work, its units, their
+  operating hours in the first year) and each unit's operating hours, worked out whenever shown, the same way a run
+  works out its formulas (`work_out`, shared). Test, by hand: made with its tables; the check saying the processes
+  table has no rows; rows written for Waste dig, EX1 a PC5500 counted 2 and the class at 1,000 BCM/h; capacity 50 h
+  of work against 17,520 h; run by the schedule, 25 h; counted 1 and run again, 50 h, the five tables revised, none
+  made, one undo back to 25 h; refusals for a word in a number column and a column left out; equipment taken off; saved
+  and opened again the same.
+
 ## Known limits
 
 - A count speeds a unit up as more machines would; they are alike and share its tasks one at a time. A machine of its

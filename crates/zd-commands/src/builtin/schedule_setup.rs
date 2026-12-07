@@ -1,0 +1,511 @@
+//! A schedule as an object of the project (decision 0120, workstream 2): `schedule.new` makes one with its five setup
+//! tables, `schedule.set` changes which tables it reads, `table.set_rows` writes a setup table's rows as the setup page
+//! edits them, and [`schedule_setup`] is what the page shows: each table's rows (calculated columns worked out), the
+//! scheduled table's fields, and the check before a run, worked out whenever shown. `schedule.run` runs one.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use zd_core::{Body, Change, ColumnValues, INPUT_COLUMN, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn};
+
+use super::schedule::{Given, SCHEDULES_LAYER, structure_not_ready, work_out};
+use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
+
+/// The five setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
+pub const SETUP_PARTS: [(&str, &[&str]); 5] = [
+    ("processes", &["process", "order#", "digs", "field", "on"]),
+    ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
+    ("rates", &["unit", "process", "where", "rate", "priority#"]),
+    ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
+    ("downtime", &["who", "from", "to", "hours#", "reason"]),
+];
+
+fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
+    match part {
+        "table" => s.table,
+        "processes" => s.processes,
+        "rates" => s.rates,
+        "equipment" => s.equipment,
+        "calendars" => s.calendars,
+        "downtime" => s.downtime,
+        _ => None,
+    }
+}
+
+fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), String> {
+    match part {
+        "table" => s.table = id,
+        "processes" => s.processes = id,
+        "rates" => s.rates = id,
+        "equipment" => s.equipment = id,
+        "calendars" => s.calendars = id,
+        "downtime" => s.downtime = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars or downtime")),
+    }
+    Ok(())
+}
+
+/// A new setup table: its columns, entered, and its rows, words to be read as each column's kind.
+fn setup_table(columns: &[&str], rows: &[Vec<&str>]) -> Table {
+    let cols = columns
+        .iter()
+        .enumerate()
+        .map(|(c, name)| match name.strip_suffix('#') {
+            Some(n) => TableColumn::number(n, "", rows.iter().map(|r| r[c].parse::<f64>().ok()).collect()).entered(),
+            None => TableColumn::text(name, rows.iter().map(|r| Some(r[c].to_string()).filter(|w| !w.is_empty())).collect()).entered(),
+        })
+        .collect();
+    Table { columns: cols, inputs: vec![TableIn::ByHand], ..Table::default() }
+}
+
+fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_core::Object>, CommandError> {
+    let o = inputs.object(id)?;
+    match o.body {
+        Body::Table(_) => Ok(o),
+        _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: o.kind() }),
+    }
+}
+
+/// `schedule.new`: a schedule of a table, with a setup table of its own for each part not given (processes, equipment,
+/// rates, calendars, downtime), each named for it and empty but for a calendar's first row from its start.
+pub struct NewSchedule;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewScheduleParams {
+    pub name: String,
+    /// The table scheduled; picked later if none.
+    #[serde(default)]
+    pub table: Option<ObjectId>,
+    /// Setup tables already in the project, used in place of new ones.
+    #[serde(default)]
+    pub processes: Option<ObjectId>,
+    #[serde(default)]
+    pub rates: Option<ObjectId>,
+    #[serde(default)]
+    pub equipment: Option<ObjectId>,
+    #[serde(default)]
+    pub calendars: Option<ObjectId>,
+    #[serde(default)]
+    pub downtime: Option<ObjectId>,
+    /// The first day of a new calendar, `2027-01-01`; none, a calendar with no rows.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// The layer the schedule and its tables go on.
+    #[serde(default = "schedules_layer")]
+    pub layer: String,
+}
+
+fn schedules_layer() -> String {
+    SCHEDULES_LAYER.into()
+}
+
+impl Command for NewSchedule {
+    type Params = NewScheduleParams;
+    const NAME: &'static str = "schedule.new";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make a schedule of a table, with its own processes, equipment, rates, calendars and downtime tables unless given",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table scheduled; picked later if none")],
+            params: vec![
+                Field::new("name", FieldType::Text, "The schedule's name"),
+                Field::new("start", FieldType::Text, "A new calendar's first day, yyyy-mm-dd"),
+                Field::new("layer", FieldType::Text, "The layer it and its tables go on"),
+            ],
+            outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let name = p.name.trim();
+        if name.is_empty() {
+            return Err(CommandError::Invalid("give the schedule a name".into()));
+        }
+        let taken = |n: &str| inputs.objects().any(|o| o.name.eq_ignore_ascii_case(n));
+        if taken(name) {
+            return Err(CommandError::Invalid(format!("there's already something called {name}: name the schedule something else")));
+        }
+        let start = match p.start.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => Some(chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| CommandError::Invalid(format!("the start {s:?} isn't a date like 2027-01-01")))?),
+            None => None,
+        };
+        let mut schedule = Schedule { table: p.table, layer: p.layer.clone(), ..Schedule::default() };
+        if let Some(id) = p.table {
+            table_object(inputs, id)?;
+        }
+        let mut changes = Vec::new();
+        let mut made = Vec::new();
+        for (part, columns) in SETUP_PARTS {
+            let given = match part {
+                "processes" => p.processes,
+                "rates" => p.rates,
+                "equipment" => p.equipment,
+                "calendars" => p.calendars,
+                _ => p.downtime,
+            };
+            if let Some(id) = given {
+                table_object(inputs, id)?;
+                set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
+                continue;
+            }
+            let table_name = format!("{name} {part}");
+            if taken(&table_name) {
+                return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the schedule something else, or give that table")));
+            }
+            let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+            let rows: Vec<Vec<&str>> = if part == "calendars" && start.is_some() { vec![vec!["Site", &day, "24", "", "", "", ""]] } else { Vec::new() };
+            let id = ObjectId::new();
+            changes.push(Change::CreateAs { id, name: table_name.clone(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &rows))) });
+            set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
+            made.push(part);
+        }
+        changes.push(Change::Create { name: name.to_string(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Schedule(Arc::new(schedule)) });
+        let said = if made.is_empty() { format!("made the schedule {name}") } else { format!("made the schedule {name} and its {} tables", made.join(", ")) };
+        Ok(Outcome::new(changes).message(said))
+    }
+}
+
+/// `schedule.set`: which tables a schedule reads, a part at a time; a part given no table is taken off (equipment and
+/// downtime may be none; the others are needed to run).
+pub struct SetSchedule;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetScheduleParams {
+    pub schedule: ObjectId,
+    /// Each part named to its table, or to none to take it off: `table`, `processes`, `rates`, `equipment`,
+    /// `calendars`, `downtime`.
+    #[serde(default)]
+    pub parts: std::collections::BTreeMap<String, Option<ObjectId>>,
+    /// The layer its results go on.
+    #[serde(default)]
+    pub layer: Option<String>,
+}
+
+impl Command for SetSchedule {
+    type Params = SetScheduleParams;
+    const NAME: &'static str = "schedule.set";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
+            outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(s) = &o.body else {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        };
+        let mut next = (**s).clone();
+        let mut said = Vec::new();
+        for (part, id) in &p.parts {
+            if let Some(id) = id {
+                said.push(format!("{part}: {}", table_object(inputs, *id)?.name));
+            } else {
+                said.push(format!("{part}: none"));
+            }
+            set_part(&mut next, part, *id).map_err(CommandError::Invalid)?;
+        }
+        if let Some(l) = &p.layer {
+            next.layer = l.trim().to_string();
+            said.push(format!("results on {}", if next.layer.is_empty() { SCHEDULES_LAYER } else { &next.layer }));
+        }
+        if next == **s {
+            return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
+        }
+        Ok(Outcome::new(vec![Change::revise_body(o, Body::Schedule(Arc::new(next)))]).message(format!("{}: {}", o.name, said.join("; "))))
+    }
+}
+
+/// `table.set_rows`: a table's rows written whole, every column by name, as the schedule's setup page edits a setup
+/// table: cells as words, a number column's read as numbers. Only a table whose rows are its own (read from CSV or
+/// typed, no steps); a column it hasn't is added, numbers where every cell given is one. Calculated columns are kept
+/// as they are and can't be given.
+pub struct SetRows;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetRowsParams {
+    pub table: ObjectId,
+    /// Every written column of the table, by name, and any new.
+    pub columns: Vec<String>,
+    /// A row each, a cell a column, as words; empty is no value.
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Command for SetRows {
+    type Params = SetRowsParams;
+    const NAME: &'static str = "table.set_rows";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Write a table's rows whole, every column by name: a setup table edited on the schedule's setup page",
+            inputs: vec![Field::object("table", ObjectKind::Table, "A table whose rows are its own")],
+            params: vec![Field::new("columns", FieldType::Text, "Every column, by name"), Field::new("rows", FieldType::Text, "A row each, a cell a column, as words")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, its rows written")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = table_object(inputs, p.table)?;
+        let Body::Table(t) = &o.body else { unreachable!("a table") };
+        let next = rows_written(t, &p.columns, &p.rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", o.name)))?;
+        if next == **t {
+            return Err(CommandError::Invalid(format!("{}: nothing changed", o.name)));
+        }
+        let said = format!("{}: {} row{} written", o.name, p.rows.len(), if p.rows.len() == 1 { "" } else { "s" });
+        Ok(Outcome::new(vec![Change::revise_body(o, Body::Table(Arc::new(next)))]).message(said))
+    }
+}
+
+/// The table with its rows replaced by `rows`, every written column named in `columns`.
+pub fn rows_written(t: &Table, columns: &[String], rows: &[Vec<String>]) -> Result<Table, String> {
+    if !(t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand))) || t.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
+        return Err("its rows come from its run or its solids, not typed in".into());
+    }
+    if let Some(r) = rows.iter().position(|r| r.len() != columns.len()) {
+        return Err(format!("row {} has {} cells for {} columns", r + 1, rows[r].len(), columns.len()));
+    }
+    for (i, c) in columns.iter().enumerate() {
+        if c.trim().is_empty() || c == INPUT_COLUMN {
+            return Err(format!("a column can't be named {c:?}"));
+        }
+        if columns[..i].iter().any(|d| d.eq_ignore_ascii_case(c)) {
+            return Err(format!("{c} is given twice"));
+        }
+        if t.calculated.iter().any(|k| k.name.eq_ignore_ascii_case(c)) {
+            return Err(format!("{c} is a calculated column: change its formula instead"));
+        }
+    }
+    if let Some(missing) = t.columns.iter().find(|c| c.name != INPUT_COLUMN && !columns.iter().any(|n| n.eq_ignore_ascii_case(&c.name))) {
+        return Err(format!("give every column: {} is missing", missing.name));
+    }
+    let cells = |i: usize| rows.iter().map(move |r| r[i].trim());
+    let mut out = Vec::new();
+    for c in &t.columns {
+        if c.name == INPUT_COLUMN {
+            out.push(TableColumn { values: ColumnValues::Text(vec![Some("by hand".into()); rows.len()]), ..c.clone() });
+        }
+        let Some(i) = columns.iter().position(|n| n.eq_ignore_ascii_case(&c.name)) else { continue };
+        let values = match &c.values {
+            ColumnValues::Number(_) => ColumnValues::Number(
+                cells(i)
+                    .enumerate()
+                    .map(|(r, w)| if w.is_empty() { Ok(None) } else { w.parse::<f64>().ok().filter(|x| x.is_finite()).map(Some).ok_or_else(|| format!("row {}: {} is {w:?}, a number", r + 1, c.name)) })
+                    .collect::<Result<_, _>>()?,
+            ),
+            ColumnValues::Text(_) => ColumnValues::Text(cells(i).map(|w| Some(w.to_string()).filter(|w| !w.is_empty())).collect()),
+        };
+        out.push(TableColumn { values, ..c.clone() });
+    }
+    for (i, name) in columns.iter().enumerate() {
+        if t.column(name).is_some() || t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let numbers: Vec<Option<f64>> = cells(i).map(|w| w.parse::<f64>().ok().filter(|x| x.is_finite())).collect();
+        let all = cells(i).zip(&numbers).all(|(w, x)| w.is_empty() || x.is_some());
+        out.push(if all { TableColumn::number(name, "", numbers) } else { TableColumn::text(name, cells(i).map(|w| Some(w.to_string()).filter(|w| !w.is_empty())).collect()) }.entered());
+    }
+    let mut next = t.clone();
+    next.columns = out;
+    if !next.inputs.iter().any(|i| matches!(i, TableIn::ByHand)) {
+        next.inputs.push(TableIn::ByHand);
+    }
+    next.check()?;
+    Ok(next)
+}
+
+/// A part of a schedule as the setup page names it: which table, or none, or one since deleted.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetupPartView {
+    pub part: String,
+    pub id: Option<ObjectId>,
+    pub name: Option<String>,
+    /// Picked once, deleted since.
+    pub gone: bool,
+}
+
+/// A column of a setup table: its name, numbers or words, and a calculated column's formula.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetupColumnView {
+    pub name: String,
+    pub numbers: bool,
+    pub unit: String,
+    pub calculated: bool,
+    pub formula: String,
+}
+
+/// A setup table as the page shows it: its columns and its rows as words, calculated columns worked out.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetupTableView {
+    pub part: String,
+    pub id: ObjectId,
+    pub name: String,
+    pub columns: Vec<SetupColumnView>,
+    pub rows: Vec<Vec<String>>,
+    /// Whether its rows may be written (read from CSV or typed, no steps).
+    pub own_rows: bool,
+}
+
+/// A field of the scheduled table a process may link to, or a rate read from.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScheduledField {
+    pub name: String,
+    pub unit: String,
+    pub calculated: bool,
+}
+
+/// The table scheduled, as the setup page needs it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScheduledView {
+    pub id: ObjectId,
+    pub name: String,
+    pub levels: Vec<String>,
+    pub rows: usize,
+    pub numbers: Vec<ScheduledField>,
+    pub words: Vec<String>,
+    /// What keeps it from being scheduled as to its structure.
+    pub not_ready: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckLineView {
+    pub part: String,
+    pub title: String,
+    pub ok: bool,
+    pub refuses: bool,
+    pub said: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CapacityView {
+    pub process: String,
+    pub work: f64,
+    pub units: Vec<String>,
+    pub hours: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UnitHoursView {
+    pub unit: String,
+    pub hours: f64,
+}
+
+/// What the schedule's setup page shows (0120, workstream 2), worked out whenever shown.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScheduleSetupView {
+    pub id: ObjectId,
+    pub name: String,
+    pub layer: String,
+    pub parts: Vec<SetupPartView>,
+    pub table: Option<ScheduledView>,
+    pub tables: Vec<SetupTableView>,
+    pub check: Vec<CheckLineView>,
+    /// Whether Run may go ahead.
+    pub ready: bool,
+    pub capacity: Vec<CapacityView>,
+    /// Each unit's operating hours in the first year.
+    pub unit_hours: Vec<UnitHoursView>,
+}
+
+fn words_of(v: &ColumnValues, r: usize) -> String {
+    match v {
+        ColumnValues::Number(x) => x[r].map(|x| x.to_string()).unwrap_or_default(),
+        ColumnValues::Text(w) => w[r].clone().unwrap_or_default(),
+    }
+}
+
+fn check_line(part: &str, title: &str, ok: bool, said: String) -> CheckLineView {
+    CheckLineView { part: part.into(), title: title.into(), ok, refuses: true, said }
+}
+
+/// The setup page's view of a schedule.
+pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupView, String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
+    let lookup = |id: ObjectId| project.object(id).cloned();
+    let table_named = |id: ObjectId| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((o.name.clone(), t.clone())) } else { None });
+
+    let mut parts = Vec::new();
+    let mut tables = Vec::new();
+    let mut check = Vec::new();
+    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime"] {
+        let pid = part_of(s, part);
+        let found = pid.and_then(table_named);
+        parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()), gone: pid.is_some() && found.is_none() });
+        let Some((name, t)) = found else { continue };
+        if part == "table" {
+            continue;
+        }
+        let (worked, _) = crate::table_calc::with_worked_out(&t, &|_| true, &lookup).unwrap_or((None, Vec::new()));
+        let shown = worked.as_ref().unwrap_or(&t);
+        let columns: Vec<SetupColumnView> = shown
+            .columns
+            .iter()
+            .filter(|c| c.name != INPUT_COLUMN)
+            .map(|c| {
+                let calc = t.calculated.iter().find(|k| k.name == c.name);
+                SetupColumnView { name: c.name.clone(), numbers: matches!(c.values, ColumnValues::Number(_)), unit: c.unit.clone(), calculated: calc.is_some(), formula: calc.map(|k| k.script.clone()).unwrap_or_default() }
+            })
+            .collect();
+        let rows = (0..shown.rows()).map(|r| columns.iter().map(|c| shown.column(&c.name).map(|k| words_of(&k.values, r)).unwrap_or_default()).collect()).collect();
+        let own_rows = t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand));
+        tables.push(SetupTableView { part: part.into(), id: pid.expect("found"), name, columns, rows, own_rows });
+    }
+
+    let scheduled = s.table.and_then(table_named);
+    let table = scheduled.as_ref().map(|(name, t)| {
+        let levels = zd_core::leaves::levels(t);
+        let calculated = t.calculated.iter().map(|c| ScheduledField { name: c.name.clone(), unit: c.unit.clone(), calculated: true });
+        ScheduledView {
+            id: s.table.expect("found"),
+            name: name.clone(),
+            rows: t.rows(),
+            numbers: t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| ScheduledField { name: c.name.clone(), unit: c.unit.clone(), calculated: false }).chain(calculated).collect(),
+            words: t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Text(_)) && !levels.contains(&c.name) && c.name != INPUT_COLUMN).map(|c| c.name.clone()).collect(),
+            not_ready: structure_not_ready(t),
+            levels,
+        }
+    });
+
+    let mut capacity = Vec::new();
+    let mut unit_hours = Vec::new();
+    let get = |part: &str| tables.iter().find(|t| t.part == part).and_then(|t| table_named(t.id)).map(|(_, t)| t);
+    let needed = [("table", "A table to schedule"), ("processes", "A processes table"), ("rates", "A rates table"), ("calendars", "A calendars table")];
+    let missing: Vec<&str> = needed.iter().filter(|(p, _)| if *p == "table" { scheduled.is_none() } else { get(p).is_none() }).map(|(_, w)| *w).collect();
+    if !missing.is_empty() {
+        check.push(check_line("schedule", "Every part picked", false, format!("{} still to pick.", missing.join(", "))));
+    } else if let Some(table) = table.as_ref().filter(|t| !t.not_ready.is_empty()) {
+        check.push(check_line("schedule", "The table is ready for a schedule", false, table.not_ready.join(". ")));
+    } else {
+        let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
+        let (e, d) = (get("equipment"), get("downtime"));
+        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref() };
+        match work_out(given, &lookup) {
+            Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
+            Ok(w) => {
+                let c = zd_sched::check(w.tables(given));
+                for l in &c.lines {
+                    let said = if !l.ok && !w.said.is_empty() { format!("{} ({})", l.said, w.said.join("; ")) } else { l.said.clone() };
+                    check.push(CheckLineView { part: l.part.word().into(), title: l.title.into(), ok: l.ok, refuses: l.refuses, said });
+                }
+                capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
+                unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
+            }
+        }
+    }
+    let ready = check.iter().all(|l| l.ok || !l.refuses);
+    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours })
+}
+
+fn t_name(scheduled: &Option<(String, Arc<Table>)>) -> String {
+    scheduled.as_ref().map(|(n, _)| n.clone()).unwrap_or_default()
+}

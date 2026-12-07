@@ -6077,6 +6077,7 @@ dependencies = [
 name = "zd-commands"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "zd-core",

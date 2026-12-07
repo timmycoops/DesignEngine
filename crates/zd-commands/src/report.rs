@@ -812,6 +812,7 @@ fn kind_words(kind: ObjectKind) -> &'static str {
         ObjectKind::Dataflow => "dataflow",
         ObjectKind::Table => "table",
         ObjectKind::Script => "script",
+        ObjectKind::Schedule => "schedule",
     }
 }
 

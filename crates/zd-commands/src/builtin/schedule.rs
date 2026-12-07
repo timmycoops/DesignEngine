@@ -33,31 +33,142 @@ pub struct RunSchedule;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunScheduleParams {
-    /// The table scheduled: ready for a schedule as to its levels, names and positions.
-    pub table: ObjectId,
+    /// A schedule (0120, workstream 2): the tables it names, its name and its layer. Run again, its tables are revised.
+    #[serde(default)]
+    pub schedule: Option<ObjectId>,
+    /// The table scheduled: ready for a schedule as to its levels, names and positions. Given, it takes the schedule's
+    /// place.
+    #[serde(default)]
+    pub table: Option<ObjectId>,
     /// The setup tables (0120): processes, rates and calendars; equipment and downtime when there are any.
-    pub processes: ObjectId,
-    #[serde(alias = "fleet")]
-    pub rates: ObjectId,
+    #[serde(default)]
+    pub processes: Option<ObjectId>,
+    #[serde(default, alias = "fleet")]
+    pub rates: Option<ObjectId>,
     #[serde(default)]
     pub equipment: Option<ObjectId>,
-    #[serde(alias = "calendar")]
-    pub calendars: ObjectId,
+    #[serde(default, alias = "calendar")]
+    pub calendars: Option<ObjectId>,
     #[serde(default)]
     pub downtime: Option<ObjectId>,
-    /// The schedule's name, which its tables' names start with.
-    #[serde(default = "schedule_name")]
-    pub name: String,
-    #[serde(default = "schedules_layer")]
-    pub layer: String,
+    /// The schedule's name, which its tables' names start with: the schedule's own, else Schedule.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The layer its tables go on: the schedule's, else Schedules.
+    #[serde(default)]
+    pub layer: Option<String>,
 }
 
-fn schedule_name() -> String {
-    "Schedule".into()
+/// What a run reads: the params' tables, or else its schedule's.
+struct Picked {
+    name: String,
+    layer: String,
+    table: ObjectId,
+    processes: ObjectId,
+    rates: ObjectId,
+    calendars: ObjectId,
+    equipment: Option<ObjectId>,
+    downtime: Option<ObjectId>,
+    /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
+    again: bool,
 }
 
-fn schedules_layer() -> String {
-    SCHEDULES_LAYER.into()
+fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandError> {
+    let schedule = match p.schedule {
+        Some(id) => {
+            let o = inputs.object(id)?;
+            match &o.body {
+                Body::Schedule(s) => Some((o.name.clone(), s.clone())),
+                _ => return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() }),
+            }
+        }
+        None => None,
+    };
+    let name = p.name.clone().map(|n| n.trim().to_string()).or_else(|| schedule.as_ref().map(|(n, _)| n.clone())).unwrap_or_else(|| "Schedule".into());
+    let of = |given: Option<ObjectId>, theirs: fn(&zd_core::Schedule) -> Option<ObjectId>| given.or_else(|| schedule.as_ref().and_then(|(_, s)| theirs(s)));
+    let needs = |id: Option<ObjectId>, what: &str| id.ok_or_else(|| CommandError::Invalid(format!("{name} has no {what} picked")));
+    let layer = p.layer.clone().or_else(|| schedule.as_ref().map(|(_, s)| s.layer.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| SCHEDULES_LAYER.into());
+    Ok(Picked {
+        table: needs(of(p.table, |s| s.table), "table to schedule")?,
+        processes: needs(of(p.processes, |s| s.processes), "processes table")?,
+        rates: needs(of(p.rates, |s| s.rates), "rates table")?,
+        calendars: needs(of(p.calendars, |s| s.calendars), "calendars table")?,
+        equipment: of(p.equipment, |s| s.equipment),
+        downtime: of(p.downtime, |s| s.downtime),
+        again: schedule.is_some(),
+        name,
+        layer,
+    })
+}
+
+fn attr_is(a: &zd_core::Attributes, key: &str, value: &str) -> bool {
+    matches!(a.get(key), Some(zd_core::AttrValue::Text(t)) if t == value)
+}
+
+/// The tables a schedule reads, as they are in the project.
+#[derive(Clone, Copy)]
+pub(crate) struct Given<'a> {
+    pub table: &'a Table,
+    pub processes: &'a Table,
+    pub rates: &'a Table,
+    pub equipment: Option<&'a Table>,
+    pub calendars: &'a Table,
+    pub downtime: Option<&'a Table>,
+}
+
+/// The tables with their calculated columns worked out, where any are: each setup table's every one, the scheduled
+/// table's those the setup names. What a formula stopped on in the scheduled table is said.
+pub(crate) struct Worked {
+    table: Option<Table>,
+    processes: Option<Table>,
+    rates: Option<Table>,
+    equipment: Option<Table>,
+    calendars: Option<Table>,
+    downtime: Option<Table>,
+    pub said: Vec<String>,
+}
+
+impl Worked {
+    pub fn tables<'a>(&'a self, g: Given<'a>) -> SetupTables<'a> {
+        SetupTables {
+            table: self.table.as_ref().unwrap_or(g.table),
+            processes: self.processes.as_ref().unwrap_or(g.processes),
+            rates: self.rates.as_ref().unwrap_or(g.rates),
+            equipment: self.equipment.as_ref().or(g.equipment),
+            calendars: self.calendars.as_ref().unwrap_or(g.calendars),
+            downtime: self.downtime.as_ref().or(g.downtime),
+        }
+    }
+}
+
+/// The calculated columns worked out first, so the schedule reads the numbers the grids show. The setup tables' own
+/// (a unit's count a formula, a calendar's hours a lookup into a parameter table) on every row, a row a formula gives
+/// nothing refused, not read as an empty cell; then those of the scheduled table the setup names (a process's field, a
+/// rate's field, a `where`) on every leaf. A refusal names the scheduled table as `{table}`.
+pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
+    let own = |t: &Table, what: &str| -> Result<Option<Table>, String> {
+        let cant = |e: String| format!("a calculated column of the {what} table can't be worked out. {e}");
+        let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, lookup).map_err(cant)?;
+        if !said.is_empty() {
+            return Err(cant(said.join("; ")));
+        }
+        Ok(worked)
+    };
+    let mut w = Worked {
+        table: None,
+        processes: own(g.processes, "processes")?,
+        rates: own(g.rates, "rates")?,
+        equipment: g.equipment.map(|t| own(t, "equipment")).transpose()?.flatten(),
+        calendars: own(g.calendars, "calendars")?,
+        downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
+        said: Vec::new(),
+    };
+    let named = names_in_setup(&[w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)]);
+    let (table, said) = crate::table_calc::with_worked_out(g.table, &|n| named.contains(&n.to_lowercase()), lookup)
+        .map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))?;
+    w.table = table;
+    w.said = said;
+    Ok(w)
 }
 
 fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a zd_core::Object, &'a Table), CommandError> {
@@ -116,7 +227,11 @@ impl Command for RunSchedule {
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
             ],
-            params: vec![Field::new("name", FieldType::Text, "The schedule's name"), Field::new("layer", FieldType::Text, "The layer its tables go on")],
+            params: vec![
+                Field::new("schedule", FieldType::Text, "A schedule: its tables, name and layer, its earlier tables revised"),
+                Field::new("name", FieldType::Text, "The schedule's name"),
+                Field::new("layer", FieldType::Text, "The layer its tables go on"),
+            ],
             outputs: vec![
                 Field::object("events", ObjectKind::Table, "The event log"),
                 Field::object("by month", ObjectKind::Table, "What was done each month"),
@@ -128,16 +243,17 @@ impl Command for RunSchedule {
     }
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
-        let name = p.name.trim();
+        let picked = picked(inputs, p)?;
+        let name = picked.name.as_str();
         if name.is_empty() {
             return Err(CommandError::Invalid("the schedule needs a name".into()));
         }
-        let (table_object, table) = table_of(inputs, p.table, "table scheduled")?;
-        let (_, processes) = table_of(inputs, p.processes, "processes table")?;
-        let (_, rates) = table_of(inputs, p.rates, "rates table")?;
-        let (_, calendars) = table_of(inputs, p.calendars, "calendars table")?;
-        let equipment = p.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
-        let downtime = p.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
+        let (table_object, table) = table_of(inputs, picked.table, "table scheduled")?;
+        let (_, processes) = table_of(inputs, picked.processes, "processes table")?;
+        let (_, rates) = table_of(inputs, picked.rates, "rates table")?;
+        let (_, calendars) = table_of(inputs, picked.calendars, "calendars table")?;
+        let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
+        let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = structure_not_ready(table);
         if !not_ready.is_empty() {
@@ -146,32 +262,10 @@ impl Command for RunSchedule {
 
         let started = std::time::Instant::now();
         let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
-        // The setup tables' own calculated columns worked out on every row first, as their grids show them: a unit's
-        // count a formula, a calendar's hours a lookup into a parameter table. A row a formula gives nothing is refused,
-        // not read as an empty cell.
-        let worked_setup = |t: &Table, what: &str| -> Result<Option<Table>, CommandError> {
-            let cant = |e: String| CommandError::Invalid(format!("{name}: a calculated column of the {what} table can't be worked out. {e}"));
-            let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, &lookup).map_err(cant)?;
-            if !said.is_empty() {
-                return Err(cant(said.join("; ")));
-            }
-            Ok(worked)
-        };
-        let mut calc_said = Vec::new();
-        let (processes_w, rates_w, calendars_w) = (worked_setup(processes, "processes")?, worked_setup(rates, "rates")?, worked_setup(calendars, "calendars")?);
-        let equipment_w = equipment.map(|t| worked_setup(t, "equipment")).transpose()?.flatten();
-        let downtime_w = downtime.map(|t| worked_setup(t, "downtime")).transpose()?.flatten();
-        let (processes, rates, calendars) = (processes_w.as_ref().unwrap_or(processes), rates_w.as_ref().unwrap_or(rates), calendars_w.as_ref().unwrap_or(calendars));
-        let equipment = equipment_w.as_ref().or(equipment);
-        let downtime = downtime_w.as_ref().or(downtime);
-        // The calculated columns the setup names (a process's field, a rate's field, a `where`) worked out on every leaf
-        // first, so the schedule reads the numbers the grid shows: a rate a lookup into a parameter table gives a block.
-        let named = names_in_setup(&[processes, rates]);
-        let (worked, said) = crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), &lookup)
-            .map_err(|e| CommandError::Invalid(format!("{name}: a calculated column of {} can't be worked out. {e}", table_object.name)))?;
-        calc_said.extend(said);
-        let table = worked.as_ref().unwrap_or(table);
-        let check = zd_sched::check(SetupTables { table, processes, rates, equipment, calendars, downtime });
+        let given = Given { table, processes, rates, equipment, calendars, downtime };
+        let worked = work_out(given, &lookup).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
+        let calc_said = worked.said.clone();
+        let check = zd_sched::check(worked.tables(given));
         if !check.ready() {
             let stops = if calc_said.is_empty() { String::new() } else { format!(" ({})", calc_said.join("; ")) };
             return Err(CommandError::Invalid(format!("{name} can't run until its setup is checked. {}{stops}", check.refusal())));
@@ -205,7 +299,14 @@ impl Command for RunSchedule {
                 .map(|(what, t, mut attributes): (String, Table, zd_core::Attributes)| {
                     attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
                     attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(what.clone()));
-                    Change::Create { name: format!("{name} {what}"), layer: p.layer.clone(), attributes, body: Body::Table(Arc::new(t)) }
+                    let earlier = inputs.objects().find(|o| {
+                        matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, &what)
+                    });
+                    match earlier.filter(|_| picked.again) {
+                        // A schedule run again writes its tables' next revisions: one undo puts the last run back.
+                        Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(Body::Table(Arc::new(t))) },
+                        None => Change::Create { name: format!("{name} {what}"), layer: picked.layer.clone(), attributes, body: Body::Table(Arc::new(t)) },
+                    }
                 })
                 .collect(),
         );

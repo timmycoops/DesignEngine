@@ -401,3 +401,82 @@ fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula()
         .to_string();
     assert!(e.contains("Six: a calculated column of the equipment table can't be worked out. count: no value on 1 row, first EX1 › Dig (line 2: no row of Fleet plan gives machines for unit EX1)"), "{e}");
 }
+
+/// A schedule as an object (0120, workstream 2), worked by hand on five strips of one 10,000 BCM block, seam U:
+///
+/// - `schedule.new` makes it and its five setup tables, the calendar one row, Site at 24 hours from 1 January 2027; its
+///   check says the processes table has no rows.
+/// - Rows written as the setup page writes them: Waste dig linked to the waste volume; EX1, a PC5500 counted 2, on
+///   Site; the class's rate 1,000 BCM/h. The check passes: 50 h of work against EX1's 17,520 h in the first year (24 ×
+///   365 × 2). Run by the schedule, 48 operating hours a day: done in 25 h, 01:00 on 2 January.
+/// - EX1 counted 1 and run again: the same five tables revised, 50 h, 02:00 on 3 January; one undo puts the run before
+///   back.
+/// - Saved and opened again, the schedule reads the same tables.
+#[test]
+fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_place() {
+    let mut s = session();
+    let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
+    let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
+    assert_eq!(created(&r).len(), 6, "the schedule and its five tables");
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime"]);
+    let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
+    assert_eq!(cal.rows, [["Site", "2027-01-01", "24", "", "", "", ""]]);
+    assert!(!view.ready && view.check.iter().any(|l| !l.ok && l.said.contains("the processes table has no rows")), "{:?}", view.check);
+
+    let part = |view: &zd_commands::builtin::ScheduleSetupView, p: &str| view.tables.iter().find(|t| t.part == p).unwrap().id;
+    let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
+        s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+    };
+    write(&mut s, part(&view, "processes"), &["process", "order", "digs", "field", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", ""]]);
+    write(&mut s, part(&view, "equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "PC5500", "Site", "", "", "2"]]);
+    write(&mut s, part(&view, "rates"), &["unit", "process", "where", "rate", "priority"], vec![vec!["PC5500", "Waste dig", "", "1000", ""]]);
+    let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    assert!(view.ready, "{:?}", view.check);
+    let cap = &view.capacity[0];
+    assert_eq!((cap.process.as_str(), cap.units.clone()), ("Waste dig", vec!["EX1".to_string()]));
+    assert!((cap.work - 50.0).abs() <= TOLERANCE * 50.0 && (cap.hours - 17_520.0).abs() <= TOLERANCE * 17_520.0, "{cap:?}");
+    assert_eq!(view.unit_hours.len(), 1);
+
+    let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("Base: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 01:00"), "{said}");
+    let events = s.project().objects().find(|o| o.name == "Base events").unwrap().id;
+    let objects = s.project().objects().count();
+
+    write(&mut s, part(&view, "equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "PC5500", "Site", "", "", "1"]]);
+    let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("Base: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-03 02:00"), "{said}");
+    assert_eq!(s.project().objects().count(), objects, "run again, its tables are revised, none made");
+    assert_eq!(r.outputs.iter().filter(|o| o.change == ChangeKind::Revised).count(), 5);
+    assert_eq!(words(&table(&s, events), "Finish").last().unwrap(), "2027-01-03 02:00");
+    s.undo();
+    assert_eq!(words(&table(&s, events), "Finish").last().unwrap(), "2027-01-02 01:00", "one undo puts the run before back");
+
+    // Refused: a number column given words, a column left out, a calculated one given.
+    let e = s.run("table.set_rows", json!({ "table": part(&view, "equipment"), "columns": ["unit", "class", "calendar", "arrives", "leaves", "count"], "rows": [["EX1", "", "Site", "", "", "two"]] })).unwrap_err().to_string();
+    assert!(e.contains("row 1: count is \"two\", a number"), "{e}");
+    let e = s.run("table.set_rows", json!({ "table": part(&view, "equipment"), "columns": ["unit"], "rows": [["EX1"]] })).unwrap_err().to_string();
+    assert!(e.contains("give every column: class is missing"), "{e}");
+    let e = s.run("table.set_rows", json!({ "table": reserves, "columns": ["Strip"], "rows": [] })).unwrap_err().to_string();
+    assert!(e.contains("give every column"), "{e}");
+
+    // Its tables picked again: equipment taken off, the rates naming the unit.
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "equipment": null } })).unwrap();
+    let Body::Schedule(sch) = &s.project().object(id).unwrap().body else { panic!("not a schedule") };
+    let sch = (**sch).clone();
+    assert_eq!(sch.equipment, None);
+
+    let dir = std::env::temp_dir().join(format!("zd-schedule-{}-{}", std::process::id(), zd_core::RunId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Schedule test.zdp");
+    s.save(&path).unwrap();
+    let again = Session::open(&path).unwrap();
+    let Body::Schedule(read) = &again.project().object(id).unwrap().body else { panic!("not a schedule") };
+    assert_eq!(**read, sch, "saved and opened again, it reads the same tables");
+    let _ = std::fs::remove_dir_all(&dir);
+}
