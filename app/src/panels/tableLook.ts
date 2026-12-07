@@ -25,10 +25,14 @@ export interface TableLook {
   sheet: Sheet | null;
   /** Its width in pixels, dragged; null is the sheet's own. */
   width: number | null;
+  /** The nodes across sorted by a field, from a field's right-click (decision 8): largest first when `down`. */
+  sort: { field: string; down: boolean } | null;
+  /** Fields hidden from a field's right-click, by their column; a folder's right-click shows them again. */
+  hidden: string[];
 }
 
 /** A table opens on its Breakdown, the whole table picked, its leaves across and the total last (decision 4). */
-export const LOOK: TableLook = { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null };
+export const LOOK: TableLook = { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null, sort: null, hidden: [] };
 
 const looks = new Map<string, TableLook>();
 const listeners = new Set<() => void>();
@@ -69,6 +73,8 @@ export function lookToKeep(look: TableLook): Partial<TableLook> {
   if (look.folded.length > 0) kept.folded = look.folded;
   if (look.sheet !== null) kept.sheet = look.sheet;
   if (look.width !== null) kept.width = look.width;
+  if (look.sort !== null) kept.sort = look.sort;
+  if (look.hidden.length > 0) kept.hidden = look.hidden;
   return kept;
 }
 
@@ -85,7 +91,14 @@ export function lookRead(saved: unknown): TableLook {
     folded: strings(s.folded) ?? LOOK.folded,
     sheet: SHEETS.includes(s.sheet as Sheet) ? (s.sheet as Sheet) : LOOK.sheet,
     width: typeof s.width === 'number' && Number.isFinite(s.width) ? sheetWidth(s.width) : LOOK.width,
+    sort: sortRead(s.sort),
+    hidden: strings(s.hidden) ?? LOOK.hidden,
   };
+}
+
+function sortRead(v: unknown): TableLook['sort'] {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  return typeof o.field === 'string' && typeof o.down === 'boolean' ? { field: o.field, down: o.down } : LOOK.sort;
 }
 
 /** Every table's look to save with the tabs, those as a table opens left out. */

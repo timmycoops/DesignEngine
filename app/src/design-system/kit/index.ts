@@ -25,3 +25,4 @@ export { Check, Disclosure, PanelButton, TextButton } from './buttons';
 export { TextInput } from './TextInput';
 export { DialogList, KitDialog, KitSheet } from './Dialog';
 export { FlagBadge, PercentSlider, ShownRow, ShownSection } from './shown';
+export { type Menu, type MenuLine, RightClickMenu } from './RightClick';

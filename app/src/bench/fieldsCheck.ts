@@ -3,13 +3,15 @@
 // the Table model) is opened and converted; its Base reserves table opened under Results; the headers' tags read; Fields
 // opened, a basis set on a tonnage that needs one and the tag gone, a weight that can't be one refused and said; a
 // fraction set added; Levels opened and the blocks put in another order, the grid following; each undone. With
-// `--pictures <folder>`, the window at each stage. Prints counts and field names only.
+// `--pictures <folder>`, the window at each stage. Then right-click on the table (`rightClickCheck.ts`). Prints counts and
+// field names only.
 import type { DockviewApi } from 'dockview-react';
 import { checkLinks, openProject, type ProjectSummary, tableModel, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
 import { openHome } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
+import { checkRightClick } from './rightClickCheck';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -160,5 +162,8 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   await closeDialog();
   await within('undo', undo());
   expect('undo puts the order back', ((await within('table_model', tableModel(base.id))).levels.find((l) => l.name === 'block')?.positions ?? [])[0] === was[0]);
+
+  // Right-click on the table and its sheets (decision 0121, decision 8).
+  await checkRightClick(base.id, within_panel, expect, picture);
   return { ...results, failures };
 }

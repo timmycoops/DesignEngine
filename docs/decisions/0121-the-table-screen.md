@@ -103,9 +103,31 @@ tab holds the five sheets with their actions (Edit schema…, A step at a time, 
 a template…, Take in again…, Update records…); Run has Cancel. App tests: a new table's Inputs, Settings… on the
 Dataflow sheet, a sheet's button opening, giving way and closing, the sheet and its width saved and read back.
 
+**ws4, right-click.** One menu over a whole area, made for what's under the pointer from its data, so a table of
+thousands of cells has one (`RightClickMenu` in the kit). A field: sort the nodes across by it, largest or smallest
+first, each block keeping the seams opened under it and a node with no value last, then back to the table's order; colour
+the blocks by it; copy its row with the headings for Excel; its rule and basis in Fields; hide it; a calculated field in
+the Grid; the steps that write it in Dataflow. A cell: its field's menu, and its node's under it. A folder: fold it, fold
+the others, open every folder, show its hidden fields or every hidden field. A node, in the tree or a heading: pick it,
+its leaves or children across, its balance, select or isolate its solids, a step at a time, copy its key (its level
+values, `3 B7 M`, which Find reads back), its level's positions in Levels; the total's heading hides the total. In the
+sheets: a level (its positions, move up or down, Open or Fixed, take it out), a position (to top, up, down, to bottom,
+take off the list, the picked ones with it), a field in Fields (hide or show it on the table, sort by it, copy its name),
+a parameter or filter (which steps read it, move, take out), a step (a step at a time, Settings…, its script, move, take
+out), an input (read it again or take in again, take it off). The sort and the hidden fields are kept with the look.
+By keyboard: the menu key or Shift+F10 opens the menu on what has the focus, arrows walk it, Esc closes it; the tree is
+walked by the arrows, right opening, left closing or going up, Enter picking. App tests: the sort (largest, smallest,
+ties, no total), a field hidden and shown, a row copied, a key Find reads back, sort and hidden saved and read. Bench
+(end of `--fields`): a field's menu sorts the drawn nodes falling and back, hides and its folder shows it again, a
+heading's menu opens its balance, the tree's menu and Esc, the down arrow, a level's menu.
+
 ## Known limits
 
 - The pivot is a read only: it isn't saved (question 4) and the screen for it comes in ws6.
 - Charts and views and Ranges still show in place of the table until ws6 makes them sheets; Checks is a sheet already,
   because Build, its home, went in ws3.
 - Changed only, Put it back and Plan by strip and block wait for ws5 and later; they aren't on the ribbon yet.
+- Renaming a field or a position from its right-click needs a command the engine hasn't (`table.fields` and
+  `table.levels` set rules and lists, not names); it waits for Tim's word, as a change to the command interface. A value
+  for one seam from a parameter's menu waits with it: today a column is added with its filter in the editor.
+- The window pictures (`--pictures`) leave out an open menu: it's drawn above the window's root.

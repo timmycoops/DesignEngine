@@ -1,10 +1,11 @@
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type Basis, type FieldRule, type FieldView, type FractionSet, tableModel, type TableModelView } from '@/bridge';
-import { Check, DialogList, KitDialog, KitSheet, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
+import { Check, DialogList, KitDialog, KitSheet, type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import { BASIS_WORDS, KIND_WORDS } from './tableGrid';
 import { besideName, folderOf, fullName, lastOf, ruleFor } from './tableFields';
+import { lookOf, onLook, setLook } from './tableLook';
 
 type By = FieldRule['by'];
 const BYS: readonly By[] = ['sum', 'weighted_by', 'same', 'from_inputs', 'ratio', 'approximate'];
@@ -197,6 +198,25 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
   };
 
   const needCount = (view?.fields ?? []).filter((f) => f.needs_basis).length;
+  // A field's right-click (decision 0121, decision 8): on the table or hidden, the nodes across sorted by it, its name.
+  const look = useSyncExternalStore(onLook, () => lookOf(table));
+  const fieldMenu = (target: HTMLElement): Menu | null => {
+    const f = (view?.fields ?? []).find((x) => x.name === target.closest('tr[data-field]')?.getAttribute('data-field'));
+    if (!f) return null;
+    const off = look.hidden.includes(f.name);
+    return {
+      kind: 'field',
+      title: f.name,
+      lines: [
+        off
+          ? { label: 'Show it on the table', act: () => setLook(table, { hidden: look.hidden.filter((h) => h !== f.name) }) }
+          : { label: 'Hide it on the table', act: () => setLook(table, { hidden: [...look.hidden, f.name] }) },
+        { label: 'Sort the nodes across by it', act: () => setLook(table, { sort: { field: f.name, down: true } }), off: f.text && 'A field of words', tip: 'Largest first, on the table beside this' },
+        'line',
+        { label: 'Copy its name', act: () => void navigator.clipboard.writeText(f.name).then(() => setSaid(ok(`${f.name} copied`))) },
+      ],
+    };
+  };
   return (
     <Frame
       open
@@ -237,6 +257,7 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
         />
       )}
       <DialogList className="max-h-[56vh]">
+        <RightClickMenu menuFor={fieldMenu}>
         <table className="border-separate border-spacing-0" data-slot="fields-list">
           <thead className="sticky top-0 bg-card text-left text-muted-foreground">
             <tr>
@@ -277,6 +298,7 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
             )}
           </tbody>
         </table>
+        </RightClickMenu>
       </DialogList>
     </Frame>
   );
