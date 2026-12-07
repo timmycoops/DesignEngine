@@ -314,13 +314,15 @@ fn a_lookup_with_no_row_for_a_leaf_is_said_with_the_tasks_no_unit_may_do() {
 ///
 /// - Read in: count 1 (no count column), EX1 digs the five one after another, 50 h, 02:00 on 3 January.
 /// - Update and add: a file giving Dig a count of 1 from 1 January and 2 from 2 January, the new date first. The new
-///   row lands last, after the calendar Other, and the reader sorts it. EX1 #1 digs S1, S2, S3 (0–30 h); EX1 #2 starts
-///   on 2 January (24 h) and takes S4 (24–34); #1 takes S5 at 30, done at 40 h, 16:00 on 2 January.
-/// - Replace the calendars it names: Dig becomes one row, 20 hours a day and 2 machines from the start; Other's row is
-///   left as it is. 10 operating hours is 12 clock hours: #1 S1, S3, S5 and #2 S2, S4, done at 36 h, 12:00 on 2 January.
-/// - Replace the whole table: one row, Dig at 24 hours and 1 machine; Other is taken out. 50 h again.
+///   row lands last, after the calendar Other, and the reader sorts it. The count is a factor on EX1's hours: 24
+///   operating hours on 1 January, then 48 a day, so the other 26 take 13 clock hours, done at 37 h, 13:00 on 2 January.
+/// - Replace the calendars it names: Dig becomes one row, 20 hours a day counting 2 from the start, 40 operating hours
+///   a day; Other's row is left as it is. 50 operating hours is 30 clock hours, 06:00 on 2 January.
+/// - Replace the whole table: one row, Dig at 24 hours counting 1; Other is taken out. 50 h again.
+/// - The equipment's own count a formula, a lookup into the parameter table Fleet plan by unit: EX1 2.5, so 60
+///   operating hours a day and 50 take 20 h, 20:00 on 1 January. The equipment table stays a formula.
 #[test]
-fn a_calendar_read_from_csv_counts_machines_by_date() {
+fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula() {
     use zd_commands::builtin::{RecordsMode, RecordsTarget, RemoveRows, UpdateRecordsParams};
     let mut s = session();
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
@@ -353,18 +355,16 @@ fn a_calendar_read_from_csv_counts_machines_by_date() {
     let cal = table(&s, calendars);
     assert_eq!(words(&cal, "from"), ["2027-01-01", "2027-01-01", "2027-01-02"], "the new row lands last");
     let said = run(&mut s, "Two");
-    assert!(said.contains("Two: 5 tasks on 2 units, 2027-01-01 00:00 to 2027-01-02 16:00"), "{said}");
+    assert!(said.contains("Two: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 13:00"), "{said}");
     let log = by_name(&s, "Two events");
-    let (units, strips, starts) = (words(&log, "Unit"), words(&log, "Strip"), words(&log, "Start"));
-    let second: Vec<(String, String)> = (0..log.rows()).filter(|&i| units[i] == "EX1 #2").map(|i| (strips[i].clone(), starts[i].clone())).collect();
-    assert_eq!(second, [("S4".to_string(), "2027-01-02 00:00".to_string())], "the second machine starts as the count does");
+    assert_eq!(words(&log, "Start")[3], "2027-01-02 03:00", "S4 starts as S3 ends: 4 h of S3 on 1 January, 3 the next day");
 
     let r = s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-01,20,2\n", RecordsMode::Replace, Some(RemoveRows::Within("calendar".into())))).unwrap()).unwrap();
     assert!(r.notes.iter().any(|n| n.text == "0 rows added, 1 taken out"), "{:?}", r.notes);
     let cal = table(&s, calendars);
     assert_eq!((words(&cal, "calendar"), numbers(&cal, "hours")), (vec!["Dig".to_string(), "Other".to_string()], vec![20.0, 10.0]), "Other is left as it was");
     let said = run(&mut s, "Three");
-    assert!(said.contains("Three: 5 tasks on 2 units, 2027-01-01 00:00 to 2027-01-02 12:00"), "{said}");
+    assert!(said.contains("Three: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 06:00"), "{said}");
 
     s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-01,24,1\n", RecordsMode::Replace, Some(RemoveRows::All))).unwrap()).unwrap();
     assert_eq!(table(&s, calendars).rows(), 1);
@@ -378,4 +378,26 @@ fn a_calendar_read_from_csv_counts_machines_by_date() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("the calendar Dig gives 2027-01-01 twice, rows 1 and 2"), "{e}");
+
+    // The row of 12 hours taken out again (keyed by its hours too), so the formula's runs read one row a date.
+    let one = read("calendar,from,hours,count\nDig,2027-01-01,24,1\n", RecordsMode::Replace, Some(RemoveRows::All));
+    s.run("table.update_records", serde_json::to_value(UpdateRecordsParams { key: vec!["calendar".into(), "from".into(), "hours".into()], ..one }).unwrap()).unwrap();
+    assert_eq!(table(&s, calendars).rows(), 1);
+    let plan = created(&s.run("parameters.save", json!({ "name": "Fleet plan", "csv": "when unit,machines\nEX1,2.5\n" })).unwrap())[0];
+    let count = r#"def formula(row):
+    row.count = lookup("Fleet plan", "machines", unit=row.unit)
+"#;
+    s.run("table.calculate", json!({ "table": equipment, "column": { "name": "count", "unit": "", "script": count, "adds": { "by": "sum" } } })).unwrap();
+    let said = run(&mut s, "Counted");
+    assert!(said.contains("Counted: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-01 20:00"), "{said}");
+    let Body::Table(t) = &s.project().object(equipment).unwrap().body else { panic!("not a table") };
+    assert!(t.column("count").is_none() && t.calculated.len() == 1, "the equipment's count stays a formula");
+
+    // A unit the lookup has no row for has no count: refused, not read as 1.
+    s.run("parameters.save", json!({ "table": plan, "name": "Fleet plan", "csv": "when unit,machines\nEX2,2\n" })).unwrap();
+    let e = s
+        .run("schedule.run", json!({ "table": reserves, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars, "name": "Six" }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Six: a calculated column of the equipment table can't be worked out. count: no value on 1 row, first EX1 › Dig (line 2: no row of Fleet plan gives machines for unit EX1)"), "{e}");
 }

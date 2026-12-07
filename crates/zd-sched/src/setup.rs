@@ -217,10 +217,10 @@ pub fn check(s: SetupTables<'_>) -> Check {
         (_, Err((part, e))) => line(*part, FLEET, Err(e.clone())),
         (Ok(f), Ok(_)) => {
             let cals: std::collections::BTreeSet<String> = f.units.iter().map(|u| u.calendar.to_lowercase()).collect();
-            let units: std::collections::BTreeSet<String> = f.units.iter().map(|u| u.unit().to_lowercase()).collect();
-            let machines = if f.units.len() > units.len() { format!(" ({} machines as the calendars count them)", f.units.len()) } else { String::new() };
-            let (n, c) = (units.len(), cals.len());
-            line(Part::Equipment, FLEET, Ok(format!("{n} unit{}{machines} on {c} calendar{}; {} rates rows.", if n == 1 { "" } else { "s" }, if c == 1 { "" } else { "s" }, f.rows.len())))
+            let counted: Vec<String> = f.units.iter().filter(|u| u.count != 1.0).map(|u| format!("{} ×{}", u.name, u.count)).collect();
+            let counted = if counted.is_empty() { String::new() } else { format!(" ({})", counted.join(", ")) };
+            let (n, c) = (f.units.len(), cals.len());
+            line(Part::Equipment, FLEET, Ok(format!("{n} unit{}{counted} on {c} calendar{}; {} rates rows.", if n == 1 { "" } else { "s" }, if c == 1 { "" } else { "s" }, f.rows.len())))
         }
     });
 
@@ -277,7 +277,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
 
     // Each unit's clock from the schedule's start: the earliest first day of the calendars its units use.
     let start: NaiveDate = fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar");
-    let clocks: Vec<UnitClock> = fleet.units.iter().map(|u| UnitClock::new(start, cals.named(&u.calendar).expect("read with its calendar"), &own(down, u), u.arrives, u.leaves, u.machine)).collect();
+    let clocks: Vec<UnitClock> = fleet.units.iter().map(|u| UnitClock::new(start, cals.named(&u.calendar).expect("read with its calendar"), &own(down, u), u.arrives, u.leaves, u.count)).collect();
 
     // Capacity: each process's hours of work at the fastest unit that may do each task, against its units' operating
     // hours in the first year.
