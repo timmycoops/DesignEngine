@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Crossings, Dataflow, FaceDesign, Grid, LayerId, MeshValidity, ObjectId, ParameterTable, RunId, Script, SeamModel, Table, TriMesh, Workflow};
+use crate::{Crossings, Dataflow, FaceDesign, Grid, LayerId, MeshValidity, ObjectId, ParameterTable, RunId, Schedule, Script, SeamModel, Table, TriMesh, Workflow};
 
 /// What kind of thing an object is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -19,6 +19,7 @@ pub enum ObjectKind {
     Dataflow,
     Table,
     Script,
+    Schedule,
 }
 
 /// A string: ordered f64 vertices, open or closed.
@@ -206,6 +207,8 @@ pub enum Body {
     Table(Arc<Table>),
     /// Starlark a formula, a calculated column or another script loads by its name (decision 0099).
     Script(Arc<Script>),
+    /// The tables a schedule reads and where its results go (decision 0120).
+    Schedule(Arc<Schedule>),
 }
 
 impl Body {
@@ -222,6 +225,7 @@ impl Body {
             Body::Dataflow(_) => ObjectKind::Dataflow,
             Body::Table(_) => ObjectKind::Table,
             Body::Script(_) => ObjectKind::Script,
+            Body::Schedule(_) => ObjectKind::Schedule,
         }
     }
 }

@@ -157,6 +157,7 @@ enum StoredBody {
     Dataflow { dataflow: Dataflow },
     Table { table: Box<Table> },
     Script { script: zd_core::Script },
+    Schedule { schedule: zd_core::Schedule },
 }
 
 /// Files already on disk for a shared mesh or grid, so a later save can point at them again.
@@ -271,6 +272,7 @@ impl ProjectStore {
                 StoredBody::Dataflow { dataflow } => Body::Dataflow(Arc::new(dataflow)),
                 StoredBody::Table { table } => Body::Table(Arc::new(*table)),
                 StoredBody::Script { script } => Body::Script(Arc::new(script)),
+                StoredBody::Schedule { schedule } => Body::Schedule(Arc::new(schedule)),
             };
             objects.push(Object {
                 id: stored.id,
@@ -328,6 +330,7 @@ impl ProjectStore {
                 Body::Dataflow(dataflow) => StoredBody::Dataflow { dataflow: (**dataflow).clone() },
                 Body::Table(table) => StoredBody::Table { table: Box::new((**table).clone()) },
                 Body::Script(script) => StoredBody::Script { script: (**script).clone() },
+                Body::Schedule(schedule) => StoredBody::Schedule { schedule: (**schedule).clone() },
             };
             stored.push(StoredObject {
                 id: object.id,

@@ -102,6 +102,8 @@ pub enum Measures {
     Dataflow { dataflow: zd_core::Dataflow },
     /// A script's Starlark (Tables and scripts plan, decision 9).
     Script { script: zd_core::Script },
+    /// What a schedule reads, by id (decision 0120).
+    Schedule { schedule: zd_core::Schedule },
     /// A results table's size, its columns, and its rows added up by write point, horizon and bench (decision 0072).
     Table { rows: usize, columns: Vec<zd_core::ColumnHeader>, figures: zd_commands::report::ReservesFigures },
 }
@@ -145,6 +147,7 @@ fn measure(body: &Body) -> Measures {
         Body::ParameterTable(t) => Measures::ParameterTable { parameters: (**t).clone(), csv: t.to_csv() },
         Body::Dataflow(d) => Measures::Dataflow { dataflow: (**d).clone() },
         Body::Script(s) => Measures::Script { script: (**s).clone() },
+        Body::Schedule(s) => Measures::Schedule { schedule: (**s).clone() },
         Body::Table(t) => Measures::Table { rows: t.rows(), columns: t.headers(), figures: zd_commands::report::reserves_figures("", t) },
     }
 }
@@ -252,6 +255,18 @@ pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::
     blocking(move || {
         let app = app.lock().unwrap();
         Ok(zd_commands::builtin::tables_list(app.session.project(), app.session.log()))
+    })
+    .await?
+}
+
+/// A schedule's setup page (decision 0120, workstream 2): its tables' rows, the scheduled table's fields, and the check
+/// before a run, worked out each time it's asked.
+#[tauri::command]
+pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleSetupView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_setup(app.session.project(), schedule)
     })
     .await?
 }
@@ -2039,7 +2054,7 @@ pub async fn stage_object(id: ObjectId, state: State<'_, AppState>) -> Result<St
                 let buffer = encode_grid(g, origin, header);
                 (buffer, "grid", 2 * (g.cols - 1) * (g.rows - 1))
             }
-            Body::String(_) | Body::SeamModel(_) | Body::FaceDesign(_) | Body::Workflow(_) | Body::ParameterTable(_) | Body::Dataflow(_) | Body::Table(_) | Body::Script(_) => unreachable!("only drawn surfaces are staged"),
+            Body::String(_) | Body::SeamModel(_) | Body::FaceDesign(_) | Body::Workflow(_) | Body::ParameterTable(_) | Body::Dataflow(_) | Body::Table(_) | Body::Script(_) | Body::Schedule(_) => unreachable!("only drawn surfaces are staged"),
         };
         (buffer, kind, triangles, ms(t))
     })
@@ -2444,7 +2459,7 @@ pub async fn build_snap_index(shown: Option<bool>, state: State<'_, AppState>) -
                 let source = match &o.body {
                     Body::Surface(s) => Source::Mesh(o.id, geometry_key(&o.body), s.mesh_arc().clone()),
                     Body::Grid(g) => Source::Grid(o.id, geometry_key(&o.body), g.clone()),
-                    Body::Solid(_) | Body::String(_) | Body::SeamModel(_) | Body::FaceDesign(_) | Body::Workflow(_) | Body::ParameterTable(_) | Body::Dataflow(_) | Body::Table(_) | Body::Script(_) => unreachable!("only drawn surfaces are snapped to one by one"),
+                    Body::Solid(_) | Body::String(_) | Body::SeamModel(_) | Body::FaceDesign(_) | Body::Workflow(_) | Body::ParameterTable(_) | Body::Dataflow(_) | Body::Table(_) | Body::Script(_) | Body::Schedule(_) => unreachable!("only drawn surfaces are snapped to one by one"),
                 };
                 (on_show(o), source)
             });
