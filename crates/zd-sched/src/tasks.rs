@@ -27,6 +27,7 @@ use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level
 
 use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
 use crate::groups::Groups;
+use crate::params::Params;
 use crate::inputs::Process;
 
 /// What a task waits for: another task, by the rule that linked them, and how long after it.
@@ -36,6 +37,8 @@ pub struct Wait {
     /// The rule, its place in the plan's rules.
     pub rule: usize,
     pub lag: Lag,
+    /// The row (from 0) of the rule's lag parameter the lag was read from, for the waiting task's leaf (0122).
+    pub given: Option<u32>,
 }
 
 /// A process on a leaf, or on the leaves of a blast unit.
@@ -76,10 +79,13 @@ pub struct Plan {
     /// the blast unit rule).
     pub rules: Vec<Rule>,
     pub links: Vec<usize>,
-    /// Each task's hold: no start before this day, by this rule.
+    /// Each task's hold: no start before this day, by this rule, and the row of its date parameter it was read from.
     pub held: Vec<Option<(NaiveDate, usize)>>,
+    pub held_given: Vec<Option<u32>>,
     /// The schedule's groupings (0122), a word a leaf each, the rules read as levels.
     pub groups: Groups,
+    /// The parameter tables the setup read (0122, D2b), to name the rows a lag or a date came from.
+    pub params: Params,
 }
 
 impl Plan {
@@ -103,6 +109,19 @@ impl Plan {
     /// A task in words: `Waste dig on 1 › B2 › U`.
     pub fn task_words(&self, t: usize) -> String {
         format!("{} on {}", self.processes[self.tasks[t].process].name, self.leaf_words(t))
+    }
+
+    /// Where a task's lag on a wait came from, for its why: `Area settings row 2, Area: South`; none for a typed lag.
+    pub fn lag_from(&self, w: &Wait) -> Option<String> {
+        let p = self.rules[w.rule].lag_param.as_ref()?;
+        Some(self.params.row_said(&p.table, w.given? as usize))
+    }
+
+    /// Where a task's hold date came from, for its why; none for a typed date.
+    pub fn hold_from(&self, t: usize) -> Option<String> {
+        let (_, rule) = self.held[t]?;
+        let p = self.rules[rule].until_param.as_ref()?;
+        Some(self.params.row_said(&p.table, self.held_given[t]? as usize))
     }
 
     /// All the links the rules made.
@@ -240,6 +259,12 @@ fn within_words(table: &Table, levels: &[String], by_level: &[Vec<String>], rule
 /// The tasks a table's leaves make for these processes, linked by the rules switched on, the groupings read as fields of
 /// the table (0122).
 pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups) -> Result<Plan, String> {
+    plan_tasks_setup(table, processes, rules, groups, &Params::default())
+}
+
+/// The tasks linked as [`plan_tasks_grouped`] links them, a lag or a hold date naming a parameter's column read for each
+/// waiting or held task's leaf (0122, D2b); a leaf no row gives a value for is refused, named.
+pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params) -> Result<Plan, String> {
     let grouped;
     let table = if groups.list.is_empty() {
         table
@@ -349,6 +374,8 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
 
     let mut waits: Vec<Vec<Wait>> = vec![Vec::new(); tasks.len()];
     let mut held: Vec<Option<(NaiveDate, usize)>> = vec![None; tasks.len()];
+    let mut held_given: Vec<Option<u32>> = vec![None; tasks.len()];
+    let leaf_said = |r: usize| words[r].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
     let mut links = vec![0usize; rules.len()];
     // The tasks on a leaf of the processes kept, and the lowest and highest in the process order among some.
     let kept = |r: usize, keep: &[bool], tasks: &[Task]| -> Vec<usize> { of_leaf[r].iter().copied().filter(|&t| keep[tasks[t].process]).collect() };
@@ -359,14 +386,38 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
     };
     let words_at = |r: usize, k: usize| words[r][k].as_str();
 
+    // The first leaf a lag parameter gave nothing for, said once the rules are read.
+    let mut refused_lag: Option<String> = None;
     for (i, rule) in rules.iter().enumerate() {
         if !rule.on {
             continue;
         }
+        // A lag from a parameter, read for each leaf; why a leaf has none is said only for a leaf a link waits on.
+        let lag_read = match &rule.lag_param {
+            None => None,
+            Some(p) => Some(params.read(table, p).map_err(|e| format!("{}: lag: {e}", rule_said(rule)))?),
+        };
+        let lag_at = |r: usize| -> Result<(Lag, u32), String> {
+            let read = lag_read.as_ref().expect("read where there's a lag parameter");
+            let (x, row) = read.number(r, || leaf_said(r)).map_err(|e| format!("{}: lag: {e}", rule_said(rule)))?;
+            Lag::of_column(x, &read.unit, &read.param.column).map(|lag| (lag, row as u32)).map_err(|e| format!("{}: lag: {}: {e}", rule_said(rule), params.row_said(&read.param.table, row)))
+        };
+        let row_of: Vec<usize> = tasks.iter().map(|t| t.row).collect();
         let mut link = |t: usize, u: usize| {
-            if t != u {
-                waits[t].push(Wait { on: u, rule: i, lag: rule.lag });
+            if t == u || refused_lag.is_some() {
+                return;
             }
+            let (lag, given) = match &lag_read {
+                None => (rule.lag, None),
+                Some(_) => match lag_at(row_of[t]) {
+                    Ok((lag, row)) => (lag, Some(row)),
+                    Err(e) => {
+                        refused_lag.get_or_insert(e);
+                        return;
+                    }
+                },
+            };
+            waits[t].push(Wait { on: u, rule: i, lag, given });
         };
         let keep = fitting(table, &rule.when, rule, "where")?;
         match rule.kind {
@@ -554,11 +605,23 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
             // Tasks on the leaves kept start no sooner than the day.
             RuleKind::Hold => {
                 let procs = processes_of(rule, processes, |_| true)?;
-                let until = rule.until.expect("a hold is read with its date");
+                let dates = match &rule.until_param {
+                    None => None,
+                    Some(p) => Some(params.read(table, p).map_err(|e| format!("{}: until: {e}", rule_said(rule)))?),
+                };
                 for r in (0..rows).filter(|&r| keep[r]) {
+                    let (until, given) = match &dates {
+                        None => (rule.until.expect("a hold is read with its date or a parameter"), None),
+                        Some(read) => {
+                            let (word, row) = read.word(r, || leaf_said(r)).map_err(|e| format!("{}: until: {e}", rule_said(rule)))?;
+                            let day = crate::inputs::date(&word, &params.row_said(&read.param.table, row)).map_err(|e| format!("{}: until: {e}", rule_said(rule)))?;
+                            (day, Some(row as u32))
+                        }
+                    };
                     for t in kept(r, &procs, &tasks) {
                         if held[t].is_none_or(|(d, _)| until > d) {
                             held[t] = Some((until, i));
+                            held_given[t] = given;
                         }
                     }
                 }
@@ -587,6 +650,9 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
     }
 
     // Each link once a rule, counted by the rule that made it.
+    if let Some(e) = refused_lag {
+        return Err(e);
+    }
     for (t, w) in waits.into_iter().enumerate() {
         let mut w = w;
         w.sort_by_key(|x| (x.on, x.rule));
@@ -597,7 +663,7 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
         tasks[t].waits_on = w;
     }
     let level_defs = levels.iter().map(|l| table.levels.iter().find(|d| d.name.eq_ignore_ascii_case(l)).cloned().unwrap_or_else(|| TableLevel::new(l))).collect();
-    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, held, groups: groups.clone() };
+    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, held, held_given, groups: groups.clone(), params: params.clone() };
     match find_loop(&plan) {
         None => Ok(plan),
         Some(cycle) => Err(loop_said(&plan, &cycle)),

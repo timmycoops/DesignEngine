@@ -238,12 +238,15 @@ fn units_keep_to_their_home_strips_and_work_their_own_hours() {
 /// Strips S1 and S2 of two blocks, U over L, 10,000 BCM and 5,000 t a leaf, a calendar of 24 hours a day, with its
 /// calculated columns put on as in the grid.
 fn lookup_case(s: &mut Session, dig_rates: &str) -> Ids {
+    lookup_case_by(s, dig_rates, r#"def formula(row):
+    row.ex1_dig = lookup("Dig rates", "bcm_per_hour", strip=row.Strip)
+"#)
+}
+
+fn lookup_case_by(s: &mut Session, dig_rates: &str, dig: &str) -> Ids {
     let table = import(s, "Reserves", &reserves_csv(2, 2, &["U", "L"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": table, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
     s.run("parameters.save", json!({ "name": "Dig rates", "csv": dig_rates })).unwrap();
-    let dig = r#"def formula(row):
-    row.ex1_dig = lookup("Dig rates", "bcm_per_hour", strip=row.Strip)
-"#;
     let rom = r#"def formula(row):
     row.rom_t = row["Scheduled\\Coal\\tonnes"] * 1.25
 "#;
@@ -292,6 +295,29 @@ fn rates_and_fields_from_calculated_columns_are_read_as_the_grid_shows_them() {
     assert_eq!(after.revision, before);
     let Body::Table(t) = &after.body else { panic!("not a table") };
     assert!(t.column("ex1_dig").is_none() && t.calculated.len() == 2);
+}
+
+/// The same rates looked up by passing the row (0122, D2b): `lookup("Dig rates", "bcm_per_hour", row)` fits the
+/// table's `strip` filter from the row's own Strip (case aside) and its `seam` filter from its Seam, so the rows given by
+/// strip and seam give EX1 1,000 BCM/h on S1 and 500 on S2's U and L alike: 120 h, as the keys given by hand give.
+#[test]
+fn a_lookup_passed_the_row_reads_the_table_s_filters_from_it() {
+    let mut s = session();
+    let dig = "def formula(row):
+    row.ex1_dig = lookup(\"Dig rates\", \"bcm_per_hour\", row)
+";
+    let ids = lookup_case_by(&mut s, "when strip,when seam,bcm_per_hour
+S1,,1000
+S2,U,500
+S2,L,500
+", dig);
+    let r = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "name": "Base" }))
+        .unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("
+");
+    let ex1 = said.lines().find(|l| l.starts_with("EX1: ")).unwrap_or_else(|| panic!("no line for EX1: {said}"));
+    assert!(ex1.contains(", 120 worked ("), "{ex1}");
 }
 
 /// A lookup that finds no row for S2 (no default) leaves S2's leaves with no rate: EX1 may not dig them, the check
@@ -666,4 +692,41 @@ fn groups_split_a_pit_north_and_south_by_a_polygon_and_the_rules_keep_within_the
     let view = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
     let line = view.check.iter().find(|l| l.title == "Groups made").unwrap();
     assert_eq!(line.said, "Area: 2 groups on 12 leaves.");
+}
+
+/// Ranged parameters end to end (0122, D2b): the same pit, North inside the string and South the rest, with across
+/// strips' lag read from Area settings for the waiting task, filtered on the grouping Area: S2 waits 2 days on S1
+/// (North's row), S4 4 days on S3 (South's), and each why names the row read. A cell naming a table the project hasn't is
+/// refused before a run, named.
+#[test]
+fn a_lag_from_a_parameter_table_is_read_for_each_area_and_named_in_the_why() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(4, 3, &["U"], 10_000.0, 5_000.0), &["U"]);
+    for i in 1..=4 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(&mut s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    s.run("string.create", json!({ "name": "Pit A north", "layer": "areas", "closed": true, "points": [[-10.0, -10.0, 0.0], [310.0, -10.0, 0.0], [310.0, 100.0, 0.0], [-10.0, 100.0, 0.0]] })).unwrap();
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "when Area,lag_days (days)\nNorth,2\nSouth,4\n" })).unwrap();
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,inside,Pit A north\nArea,South,range,\n");
+    let deps = import(&mut s, "Dependencies", "rule,within,lag\nprocess order,,\nalong the strip,,\nacross strips,Area,Area settings › lag_days\n");
+    let run = |s: &mut Session, deps: ObjectId, name: &str| {
+        s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps, "groups": groups, "name": name }))
+    };
+    run(&mut s, deps, "Lags").unwrap();
+    let log = by_name(&s, "Lags events");
+    let why = |process: &str, strip: &str| {
+        let r = (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Strip")[r] == strip && words(&log, "Block")[r] == "B1").unwrap();
+        words(&log, "Why")[r].clone()
+    };
+    let north = why("Waste dig", "S2");
+    assert!(north.contains("2 days after Coal dig on S1 › B1 › U (across strips; Area settings row 1, Area: North)"), "{north}");
+    let south = why("Waste dig", "S4");
+    assert!(south.contains("4 days after Coal dig on S3 › B1 › U (across strips; Area settings row 2, Area: South)"), "{south}");
+
+    let wrong = import(&mut s, "Dependencies wrong", "rule,within,lag\nacross strips,Area,Haulage › lag_days\n");
+    let e = run(&mut s, wrong, "Wrong").unwrap_err().to_string();
+    assert!(e.contains("dependencies row 1: lag: no parameter table named Haulage (the project has Area settings)"), "{e}");
 }

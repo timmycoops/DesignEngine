@@ -174,7 +174,7 @@ fn a_groups_row_refuses_naming_itself() {
     assert_eq!(refused(&[("grouping", &["Area"]), ("group", &["North"]), ("how", &["inside"]), ("value", &["Pit A north"])], &t, &none), "groups row 1: no string or layer named \"Pit A north\" to be inside");
     assert_eq!(refused(&[("grouping", &["Area"]), ("group", &["North"]), ("how", &["inside"]), ("value", &["Pit A north"])], &t, &Places { extents: vec![None; 8], strings: vec![string("Pit A north", true, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])] }), "groups row 1: 4 blocks have no solid to place them by in plan, B1 the first");
     let rows = group_rows_from_table(&table(vec![text("grouping", &["Mining group"]), text("how", &["every"]), text("value", &["0"])])).unwrap_err();
-    assert_eq!(rows, "groups row 1: every needs a whole number of blocks of 1 or more in value, not \"0\"");
+    assert_eq!(rows, "groups row 1: every needs a whole number of blocks of 1 or more in value, or a parameter's column like Area settings › n, not \"0\"");
     let rows = group_rows_from_table(&table(vec![text("grouping", &["Area"]), text("how", &["range"]), text("value", &["strip: 1"])])).unwrap_err();
     assert_eq!(rows, "groups row 1: name the group its range makes");
 }

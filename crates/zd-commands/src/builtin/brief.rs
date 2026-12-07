@@ -284,7 +284,7 @@ pub fn brief(project: &Project, b: &BriefFor) -> Result<String, CommandError> {
 
     // Parameter tables: `p` reads those listed for it; `lookup("name", ...)` any.
     out.push("## Parameter tables".into());
-    out.push("`p.column` reads the first row that fits the unit's or row's words, tables in the order listed; `lookup(\"table\", \"column\", key=...)` reads any table by name.".into());
+    out.push("`p.column` reads the first row that fits the unit's or row's words, tables in the order listed; `lookup(\"table\", \"column\", key=...)` reads any table by name, and `lookup(\"table\", \"column\", row)` takes every key the table filters on from the row.".into());
     for o in project.objects() {
         let Body::ParameterTable(t) = &o.body else { continue };
         let read = if dataflow_parameters.contains(&o.id) { " (read through `p`)" } else { "" };

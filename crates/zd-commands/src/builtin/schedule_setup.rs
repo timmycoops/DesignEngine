@@ -19,7 +19,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 7] = [
     ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
-    ("groups", &["grouping", "group", "how", "value", "where", "order#"]),
+    ("groups", &["grouping", "group", "how", "value", "where", "order"]),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -593,7 +593,8 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
         let table_object = project.object(s.table.expect("picked")).expect("found");
         let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
         let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
-        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref() };
+        let params = super::schedule::params_for(project.objects().map(|o| &**o));
+        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
         match work_out(given, &lookup) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {

@@ -8,7 +8,8 @@
 //! `horizon` (a field: the blast horizon), `order` (`1 to n`, `n to 1`, or a list of block or strip words), `within`
 //! (`order` or `any`, and any levels or groupings the rule keeps inside, `Area` or `Area, any`), `at` (a
 //! word of a level below the block: the horizon across strips waits for), `lag` (`2 days`, `12 h` or `50 %`), `until`
-//! (a date) and `from` and `to` (filters, for a link by hand).
+//! (a date) and `from` and `to` (filters, for a link by hand). A lag or a date may be a parameter's column instead
+//! (`Area settings › lag_days`, 0122): read for each waiting task's leaf, or each held task's.
 //!
 //! The rules:
 //! - **process order**: a leaf's task waits for its tasks of the next lower order (drill, charge, blast, dig); a blast
@@ -30,6 +31,7 @@ use chrono::NaiveDate;
 use zd_core::Table;
 
 use crate::inputs::{date, optional, words, yes};
+use crate::params::ParamRef;
 
 /// What a rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,16 +88,39 @@ impl Lag {
         let split = w.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(w.len());
         let (number, unit) = (w[..split].trim(), w[split..].trim());
         let x: f64 = number.parse().map_err(|_| format!("the lag {word:?} isn't a number and a unit, like 2 days, 12 h or 50 %"))?;
+        Lag::of(x, unit).map_err(|e| format!("the lag {word:?} {e}"))
+    }
+
+    /// A number in a unit: days, hours or a share in %.
+    pub fn of(x: f64, unit: &str) -> Result<Lag, String> {
         if !x.is_finite() || x < 0.0 {
-            return Err(format!("the lag {word:?} can't be below zero"));
+            return Err("can't be below zero".into());
         }
-        match unit {
+        match unit.trim().to_ascii_lowercase().as_str() {
             "d" | "day" | "days" => Ok(Lag::Hours(24.0 * x)),
             "h" | "hr" | "hrs" | "hour" | "hours" => Ok(Lag::Hours(x)),
             "%" if x <= 100.0 => Ok(Lag::Share(x / 100.0)),
-            "%" => Err(format!("the lag {word:?} is a share above 100 %")),
-            _ => Err(format!("the lag {word:?} needs a unit: days, h or %")),
+            "%" => Err("is a share above 100 %".into()),
+            _ => Err("needs a unit: days, h or %".into()),
         }
+    }
+
+    /// A lag read from a parameter's column (0122, decision 10): the column's unit, else its name's end (`lag_days`,
+    /// `wait_h`, `done_%`), says days, hours or a share.
+    pub fn of_column(x: f64, unit: &str, column: &str) -> Result<Lag, String> {
+        let c = column.trim().to_ascii_lowercase();
+        let unit = if !unit.trim().is_empty() {
+            unit.trim().to_string()
+        } else if c.ends_with("days") || c.ends_with("_d") {
+            "days".into()
+        } else if c.ends_with("hours") || c.ends_with("_h") || c.ends_with("hrs") {
+            "h".into()
+        } else if c.ends_with('%') || c.ends_with("pct") {
+            "%".into()
+        } else {
+            return Err(format!("the lag column {column} has no unit: give it days, h or %, or end its name in days, hours or %"));
+        };
+        Lag::of(x, &unit).map_err(|e| format!("the lag {x} {unit} from {column} {e}"))
     }
 
     /// In a planner's words, or empty for none: `2 days`, `12 h`, `50 % done`.
@@ -161,7 +186,11 @@ pub struct Rule {
     pub within: Vec<String>,
     pub at: String,
     pub lag: Lag,
+    /// A lag read from a parameter's column for each waiting task (0122, decision 10), in place of `lag`.
+    pub lag_param: Option<ParamRef>,
     pub until: Option<NaiveDate>,
+    /// A hold's date read from a parameter's column for each task held, in place of `until`.
+    pub until_param: Option<ParamRef>,
     pub from: BTreeMap<String, String>,
     pub to: BTreeMap<String, String>,
 }
@@ -182,7 +211,9 @@ impl Rule {
             within: Vec::new(),
             at: String::new(),
             lag: Lag::None,
+            lag_param: None,
             until: None,
+            until_param: None,
             from: BTreeMap::new(),
             to: BTreeMap::new(),
         }
@@ -240,12 +271,19 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
             }
         }
         rule.at = at[r].clone();
-        rule.lag = Lag::read(&lag[r]).map_err(say)?;
-        rule.until = if until[r].is_empty() { None } else { Some(date(&until[r], "until").map_err(say)?) };
+        match ParamRef::read(&lag[r]) {
+            Some(p) => rule.lag_param = Some(p),
+            None => rule.lag = Lag::read(&lag[r]).map_err(say)?,
+        }
+        match ParamRef::read(&until[r]) {
+            Some(p) => rule.until_param = Some(p),
+            None if until[r].is_empty() => {}
+            None => rule.until = Some(date(&until[r], "until").map_err(say)?),
+        }
         rule.from = filter(&from[r], "from").map_err(say)?;
         rule.to = filter(&to[r], "to").map_err(say)?;
         match kind {
-            RuleKind::Hold if rule.until.is_none() => return Err(say("a hold needs a date in until".into())),
+            RuleKind::Hold if rule.until.is_none() && rule.until_param.is_none() => return Err(say("a hold needs a date in until".into())),
             RuleKind::Link if rule.from.is_empty() || rule.to.is_empty() => return Err(say("a link needs the leaves it's from and to, like strip: 2; block: B3".into())),
             _ => {}
         }

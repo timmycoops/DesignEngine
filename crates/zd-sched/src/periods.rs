@@ -87,14 +87,22 @@ fn done_column(plan: &Plan, p: usize, values: Vec<Option<f64>>) -> TableColumn {
     c
 }
 
-/// What released a task, in a planner's words: `after Blast on 1 › B1 (process order, 2 days)`.
+/// What released a task, in a planner's words: `after Blast on 1 › B1 (process order)`, `4 days after Coal dig on 3 › B1
+/// › U (across strips; Area settings row 2, Area: South)` where the lag was read from a parameter.
 fn release_words(plan: &Plan, line: &Timeline, task: usize, at: f64, by: Release) -> String {
     match by {
         Release::Start => "at the start".into(),
-        Release::Held { rule } => format!("held to {} ({})", when(line.at(at)), plan.rules[rule].name),
+        Release::Held { rule } => match plan.hold_from(task) {
+            Some(from) => format!("held to {} ({}; {from})", when(line.at(at)), plan.rules[rule].name),
+            None => format!("held to {} ({})", when(line.at(at)), plan.rules[rule].name),
+        },
         Release::After { task: u, rule } => {
-            let lag = plan.tasks[task].waits_on.iter().find(|w| w.on == u && w.rule == rule).map_or(Lag::None, |w| w.lag);
-            let name = &plan.rules[rule].name;
+            let wait = plan.tasks[task].waits_on.iter().find(|w| w.on == u && w.rule == rule);
+            let lag = wait.map_or(Lag::None, |w| w.lag);
+            let name = match wait.and_then(|w| plan.lag_from(w)) {
+                Some(from) => format!("{}; {from}", plan.rules[rule].name),
+                None => plan.rules[rule].name.clone(),
+            };
             match lag {
                 Lag::None => format!("after {} ({name})", plan.task_words(u)),
                 Lag::Hours(_) => format!("{} after {} ({name})", lag.words(), plan.task_words(u)),

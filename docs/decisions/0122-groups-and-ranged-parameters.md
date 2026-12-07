@@ -105,10 +105,43 @@ and 2, 34 links by hand, a polygon not in the project refused naming its row.
 Timing, release, 160 strips of 700 blocks, two seams, 224,000 leaves and 448,000 tasks, three groupings (Area by
 range, Mining group every 5 north and 3 south, Blast group every 2): groups in 190 ms, linked in 1.1 s.
 
+**D2b, ranged parameters** (2026-12-08). `zd_sched::params`: a setup cell holds a number or a parameter's column,
+`Area settings › lag_days` (`>` read as `›`; `Num`, `ParamRef`), and `Params::read` reads that column for every leaf of
+the table as it stands with its groupings on: the first row of the table whose filters fit the leaf's levels, fields,
+groupings and named ranges (`range: North`) and gives the column. Read for its own record: a dependencies `lag` for each
+waiting task's leaf (answer 4), a hold's `until` for each task held, a Groups row's `every` n and `length` for each
+block's first leaf as the walk reaches it (a block reading another n closes the run), and a Groups `order` for each leaf
+once its grouping is made, so `Area settings` filtered on Area gives South's groups their order. A lag's unit is the
+column's (days, h, %), else the end of its name (`lag_days`, `wait_h`). Traced: each link keeps the row its lag came
+from (`Wait.given`), each hold its row (`Plan.held_given`), and a task's why names it, `4 days after Coal dig on S3 › B1
+› U (across strips; Area settings row 2, Area: South)`. Refused, named: a table the project hasn't, a column it hasn't, a
+filter naming nothing the table has (a grouping made by the row reading it included), a leaf no row gives a value for
+(`groups row 3: no row of Area settings gives n for 3 › B1 › U`), an n that isn't a whole number, a lag column with no
+unit. `schedule.run` and the setup page read every parameter table of the project by name (`params_for`), and the
+scheduled table's calculated columns those tables filter on are worked out first. The Groups table's `order` column is
+words now, so a parameter can be typed in it. A formula reads a parameter for its own record by passing the row:
+`lookup("Area settings", "lag_days", row)` takes every key the table filters on from the row's values (case aside), keys
+given by name winning (zd-script).
+
+Tests with known answers (`params_cases.rs`): Pit A in small, four strips of ten blocks, North n 5 gives B1-B5, B6-B10
+and South n 3 gives B1-B3, B4-B6, B7-B9, B10; North's n changed to 4 gives B1-B4, B5-B8, B9-B10 and every one of South's
+80 tasks waits on exactly what it did; along the strip North waits 2 days and South 4, a link North to South waits
+South's 4 days and one South to North North's 2, each naming its row; a hold to 1 July 2027 on South's 80 tasks; group
+orders from the row; refusals word for word. End to end (`zd-commands/tests/schedule.rs`): across strips' lag from Area
+settings on the polygon split, the events' why naming each area's row, a table not in the project refused; the rates
+lookup passed the row gives the same 120 h as the keys by hand.
+
+Timing, release, the large mine's size (224,000 leaves, 448,000 tasks), Mining group every `Area settings › n` and the
+across strips lag from Area settings: groups in 167 ms, linked in 1.24 s.
+
 ## Known limits
 
-- The `formula` way (`def group(row, p):`) is not built in D2a: it needs a script that gives words, which zd-script's
-  formulas don't yet. It follows as its own PR, with D2b.
+- The `formula` way (`def group(row, p):`) is not built in D2a or D2b: it needs a script that gives words, which
+  zd-script's formulas don't yet. It follows as its own PR.
+- A row passed to `lookup` in a formula can't say which named ranges it's in, so a parameter table whose rows name
+  ranges is refused there; the setup's cells read ranges.
+- Rates and calendars cells still take a number or a field; a rate by area is a calculated column with a lookup, as
+  before.
 - A block's centre is the middle of its solids' extent in plan, not its centroid: an L-shaped block could fall the
   wrong side of a polygon that cuts close to it.
 - A link from a whole area to a whole area links every last task of one to every first task of the other (North's 120

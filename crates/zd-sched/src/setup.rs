@@ -10,7 +10,8 @@ use crate::calendar::{Downtime, Timeline, UnitClock};
 use crate::inputs::{self, Fleet, Process};
 use crate::deps::{default_rules, rules_from_table};
 use crate::groups::{self, Groups, Places};
-use crate::tasks::{Plan, plan_tasks_grouped, refused_by_dependencies};
+use crate::params::Params;
+use crate::tasks::{Plan, plan_tasks_setup, refused_by_dependencies};
 
 /// The tables a schedule reads.
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +28,8 @@ pub struct SetupTables<'a> {
     pub groups: Option<&'a Table>,
     /// Where the leaves are in plan and the project's strings, for groups made inside a string or split by lines.
     pub places: Option<&'a Places>,
+    /// The project's parameter tables, for setup cells naming a parameter's column (0122, D2b).
+    pub params: Option<&'a Params>,
 }
 
 /// The part of the setup a check line is about.
@@ -249,9 +252,10 @@ pub fn check(s: SetupTables<'_>) -> Check {
 
     // The groups, worked out before the tasks are linked.
     let no_places = Places::default();
+    let no_params = Params::default();
     let grouped: Result<Groups, String> = match s.groups {
         None => Ok(Groups::default()),
-        Some(t) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out(s.table, &rows, s.places.unwrap_or(&no_places))),
+        Some(t) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out_with(s.table, &rows, s.places.unwrap_or(&no_places), s.params.unwrap_or(&no_params))),
     };
     if s.groups.is_some() {
         lines.push(match &grouped {
@@ -267,7 +271,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
     let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
     let plan = match (&processes, &rules, &grouped) {
         (Ok(_), _, Err(_)) => Err((Part::Groups, String::new())),
-        (Ok((worked, ..)), Ok(rules), Ok(g)) => plan_tasks_grouped(s.table, worked, rules, g).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
+        (Ok((worked, ..)), Ok(rules), Ok(g)) => plan_tasks_setup(s.table, worked, rules, g, s.params.unwrap_or(&no_params)).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
         (Ok(_), Err(e), _) => Err((Part::Dependencies, e.clone())),
         (Err(_), ..) => Err((Part::Processes, String::new())),
     };
@@ -424,7 +428,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -447,16 +451,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }
