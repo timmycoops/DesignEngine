@@ -2,7 +2,7 @@ import { open as openFile } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
-import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, SAID_CLASS, type Said, Select, TextInput } from '@/design-system/kit';
+import { Disclosure, FilterInput, IconButton, type Menu, type MenuLine, ok, PanelButton, refused, RightClickMenu, SAID_CLASS, type Said, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
@@ -86,6 +86,21 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
   const pick = async (at: number, level: string, column: string) => said(await runRecord('table.input_levels', { table: table.id, at, levels: { [level]: column } }), `${level} ← ${column}`);
   const pickable = model.fields.map((f) => f.name).filter((n) => n !== 'input');
   const hasSolids = build.inputs.some((i) => i.kind === 'solids');
+  // An input's right-click (decision 0121, decision 8): read it again or take in again, or take it off.
+  const inputMenu = (target: HTMLElement): Menu | null => {
+    const at = Number(target.closest('li[data-at]')?.getAttribute('data-at') ?? NaN);
+    const input = build.inputs[at];
+    if (!input) return null;
+    return {
+      kind: 'input',
+      title: `${input.kind}${input.label !== input.kind ? `: ${input.label}` : ''} · ${input.rows.toLocaleString('en-AU')} rows`,
+      lines: [
+        { label: input.refresh === 'solids' ? 'Take in again…' : 'Read it again', act: () => input.refresh && void refresh(at, input.refresh), off: !input.refresh && 'Rows typed in are read once', tip: input.refresh === 'solids' ? 'What changed on the design, ticked to take in' : 'The file read again' },
+        'line',
+        { label: 'Take it off, and its rows', act: () => void remove(at) },
+      ],
+    };
+  };
   return (
     <Part
       title="Inputs"
@@ -110,9 +125,10 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
       {form === 'solids' && <FromSolids table={table} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
       {form === 'hand' && <ByHand table={table} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
       {form === 'again' && <TakeInAgain table={table} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
+      <RightClickMenu menuFor={inputMenu}>
       <ol className="space-y-0.5">
         {build.inputs.map((input, at) => (
-          <li key={`${input.label}:${at}`} className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-input" data-kind={input.kind} data-label={input.label} data-rows={input.rows}>
+          <li key={`${input.label}:${at}`} className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-input" data-at={at} data-kind={input.kind} data-label={input.label} data-rows={input.rows}>
             <span className="w-28 font-semibold">{input.kind}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground" title={input.detail}>
               {input.label !== input.kind && input.kind !== 'solids' ? `${input.label}: ` : ''}
@@ -155,6 +171,7 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
           </li>
         ))}
       </ol>
+      </RightClickMenu>
     </Part>
   );
 }
@@ -263,6 +280,33 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
   const scripts = objects.filter((o) => o.kind === 'script');
   const hasReserves = build.steps.some((s) => s.step.kind === 'reserves');
   const numbers = model.fields.filter((f) => !f.text).map((f) => f.name);
+  // A step's right-click (decision 0121, decision 8): open it, move it, take it out.
+  const stepMenu = (target: HTMLElement): Menu | null => {
+    const at = Number(target.closest('li[data-at]')?.getAttribute('data-at') ?? NaN);
+    const s = build.steps[at];
+    if (!s) return null;
+    const opens: MenuLine[] =
+      s.step.kind === 'reserves'
+        ? [
+            { label: 'A step at a time', act: () => setTableView('recipe', table.id), tip: 'Follow a block through its steps in place of the table' },
+            { label: 'Settings…', act: onSettings, tip: 'Its add-ons, settings tables in order and where each field comes from' },
+            'line',
+          ]
+        : s.step.kind === 'script'
+          ? [{ label: 'Open its script', act: () => openItem('dataflows', (s.step as { script: string }).script) }, 'line']
+          : [];
+    return {
+      kind: 'step',
+      title: `${at + 1}. ${s.kind}`,
+      lines: [
+        ...opens,
+        { label: 'Move up', act: () => void move(at, at - 1), off: at === 0 && 'The first step' },
+        { label: 'Move down', act: () => void move(at, at + 1), off: at === build.steps.length - 1 && 'The last step' },
+        'line',
+        { label: 'Take it out', act: () => void remove(at), tip: 'What it wrote stays until Run' },
+      ],
+    };
+  };
   const button = (f: Exclude<typeof form, null>, words: string, tip: string, disabled = false) => (
     <PanelButton row variant={form === f ? 'default' : 'outline'} onClick={() => setForm(form === f ? null : f)} disabled={disabled} title={tip} data-slot={`build-add-${f}`}>
       <Plus className="size-3" /> {words}
@@ -289,9 +333,10 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
       {form === 'rows' && <PickOne label="Row dataflow" none="No dataflow in the project yet" choices={flows} onPick={(id) => void add({ kind: 'rows', dataflow: id })} slot="build-rows-form" />}
       {form === 'script' && <PickOne label="Script" none="No script yet: + New script on the Library page" choices={scripts} onPick={(id) => void add({ kind: 'script', script: id })} slot="build-script-form" />}
       {form === 'formula' && <CalculatedEditor table={table.id} numbers={numbers} editing={null} picked={null} onClose={() => setForm(null)} />}
+      <RightClickMenu menuFor={stepMenu}>
       <ol className="space-y-0.5">
         {build.steps.map((s, at) => (
-          <li key={`${s.kind}:${at}`} className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-step" data-kind={s.step.kind}>
+          <li key={`${s.kind}:${at}`} className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-step" data-at={at} data-kind={s.step.kind}>
             <span className="w-5 text-right tabular-nums text-muted-foreground">{at + 1}</span>
             <span className="w-40 font-semibold">{s.kind}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground" title={s.detail}>
@@ -324,6 +369,7 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
           </li>
         ))}
       </ol>
+      </RightClickMenu>
       {model.fields.some((f) => f.kind === 'calculated') && (
         <div className={cn('pt-1 text-muted-foreground')} data-slot="build-formulas">
           Formulas, worked out whenever shown: {model.fields.filter((f) => f.kind === 'calculated').map((f) => f.name).join(', ')}

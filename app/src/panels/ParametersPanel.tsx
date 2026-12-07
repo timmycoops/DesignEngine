@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Copy, CopyPlus, Plus, Save, Split, Table2, Trash2, Undo2, X } from 'lucide-react';
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type Dataflow, dataflowCheck, type WordField, objectDetails, type ObjectSummary, type ParameterTable, type ParametersPicked, parametersCheck, parametersPicked, parametersReadBy, type ReadBy } from '@/bridge';
-import { CellInput, Choice, IconButton, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, StatusBadge, TextButton, warning } from '@/design-system/kit';
+import { CellInput, Choice, IconButton, type Menu, ObjectMenu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, Select, StatusBadge, TextButton, warning } from '@/design-system/kit';
 import { ProjectScriptEditor } from './ProjectScriptEditor';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -184,6 +184,17 @@ function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMa
   const [picked, setPicked] = useState<ParametersPicked | null>(null);
   // The edits this grid last gave the workspace, as JSON: an edit that isn't these came from another tab.
   const mine = useRef<string | null>(null);
+  // What reads each of its columns, for a parameter's right-click (decision 0121, decision 8).
+  const [readBy, setReadBy] = useState<ReadBy | null>(null);
+  useEffect(() => {
+    let live = true;
+    void parametersReadBy(object.id)
+      .then((r) => live && setReadBy(r))
+      .catch(() => live && setReadBy(null));
+    return () => {
+      live = false;
+    };
+  }, [object.id, object.revision]);
   const draft = drafts[object.id];
   const elsewhere = draft?.kind === 'table' && draft.table ? JSON.stringify(draft.table) : null;
 
@@ -343,6 +354,29 @@ function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMa
       setSaid(ok(`${n} column${n === 1 ? '' : 's'} copied, a parameter a line with its heading, to paste into Excel`));
     });
   const firstValue = grid.columns.findIndex((c) => c.kind === 'value');
+  // A parameter's or filter's right-click (decision 0121, decision 8): what reads it, its moves, out.
+  const paramMenu = (target: HTMLElement): Menu | null => {
+    const key = target.closest('tr[data-param]')?.getAttribute('data-param');
+    const c = grid.columns.find((x) => x.name === key);
+    if (!c) return null;
+    const filter = c.kind === 'filter';
+    const readers = readBy?.columns.find((x) => x.column === c.name)?.read_by ?? null;
+    return {
+      kind: filter ? 'filter' : 'parameter',
+      title: `${c.name}${c.unit ? ` ${c.unit}` : ''} · ${filter ? 'filter' : 'parameter'}`,
+      lines: [
+        {
+          label: 'Which steps read it',
+          act: () => setSaid(readers && readers.length ? ok(`${c.name} is read by ${readers.join(', ')}`) : warning(`No step, field or script names ${c.name}`)),
+          off: (filter && 'A filter picks the column; nothing reads it') || (readers === null && 'Not saved yet, or still reading'),
+        },
+        'line',
+        { label: 'Move up', act: () => update(moveColumn(grid, c.key, -1)) },
+        { label: 'Move down', act: () => update(moveColumn(grid, c.key, 1)) },
+        { label: filter ? 'Take this filter out' : 'Take this parameter out', act: () => update(deleteColumn(grid, c.key)) },
+      ],
+    };
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" onKeyDown={saveKey(() => void save())}>
@@ -393,6 +427,7 @@ function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMa
       )}
       <div className="min-h-0 flex-1 overflow-auto">
         {/* Turned (Tim, 16 November): a filter or parameter a row, the table's rows across as numbered columns, read left to right. */}
+        <RightClickMenu menuFor={paramMenu}>
         <table className="border-separate border-spacing-0" data-slot="parameters-grid">
           <thead className="sticky top-0 z-10 bg-card">
             <tr>
@@ -498,6 +533,7 @@ function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMa
             })}
           </tbody>
         </table>
+        </RightClickMenu>
         <p className="px-3 py-2 text-muted-foreground">
           Read left to right: each value comes from the first column that fits and holds it; a blank filter fits anything. A filter cell takes words, numbers, ranges, comparisons and nots as the bench rules do (U, 1-5, "U, M", &lt;0.3, !P). Paste cells from Excel into any cell: a line along a parameter, across the columns.
         </p>

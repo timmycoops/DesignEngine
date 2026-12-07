@@ -80,12 +80,12 @@ export function unitLabel(unit: string): string {
  * The rows: each top folder in the order the table first has it, then its sub-folders (a material, a kind of loss), each
  * with its fields; fields straight under a top folder (a section's name) first. Folded folders show their heading only.
  */
-export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string>): FieldRow[] {
+export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string>, hidden: ReadonlySet<string> = new Set()): FieldRow[] {
   // Main fields: no detail, but each folder's own density beside its tonnes.
   const namesIn = new Map<string, string[]>();
   const folderOf = (f: BreakdownField) => f.folders.join('/');
   for (const f of b.fields) namesIn.set(folderOf(f), [...(namesIn.get(folderOf(f)) ?? []), f.name]);
-  const fields = b.fields.filter((f) => all || !isDetail(f.name) || f.name === densityOfTonnes(f.folders, namesIn.get(folderOf(f)) ?? []));
+  const fields = b.fields.filter((f) => !hidden.has(f.column) && (all || !isDetail(f.name) || f.name === densityOfTonnes(f.folders, namesIn.get(folderOf(f)) ?? [])));
   const tops: string[] = [];
   for (const f of fields) if (f.folders.length > 0 && !tops.includes(f.folders[0])) tops.push(f.folders[0]);
   const rows: FieldRow[] = [];
@@ -261,6 +261,37 @@ export function columnsShown(columns: { depth: number }[], total: boolean): numb
   const totals = columns.flatMap((c, i) => (c.depth === 0 ? [i] : []));
   return total || nodes.length === 0 ? [...nodes, ...totals] : nodes;
 }
+
+/**
+ * The nodes across sorted by one field's values (a field's right-click, decision 0121, decision 8): each child with the
+ * columns opened under it kept beside it, largest first when `down`, a node without a value last either way; the total
+ * stays last. `order` is the columns as shown, `values` the field's value in each column.
+ */
+export function columnsSorted(columns: { depth: number }[], order: number[], values: readonly (number | null)[], down: boolean): number[] {
+  const groups: number[][] = [];
+  const totals: number[] = [];
+  for (const i of order) {
+    if (columns[i].depth === 0) totals.push(i);
+    else if (columns[i].depth === 1 || groups.length === 0) groups.push([i]);
+    else groups[groups.length - 1].push(i);
+  }
+  const valueOf = (g: number[]) => {
+    const v = values[g[0]];
+    return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  };
+  const sorted = groups
+    .map((g, at) => ({ g, at, v: valueOf(g) }))
+    .sort((a, b) => (a.v === null ? (b.v === null ? a.at - b.at : 1) : b.v === null ? -1 : down ? b.v - a.v || a.at - b.at : a.v - b.v || a.at - b.at));
+  return [...sorted.flatMap((x) => x.g), ...totals];
+}
+
+/** A field's row copied for Excel: the nodes' headings, then its label and each value as shown, tab between. */
+export function fieldRowTsv(label: string, headings: string[], values: string[]): string {
+  return `\t${headings.join('\t')}\n${label}\t${values.join('\t')}\n`;
+}
+
+/** A node's key as Find reads it back: its level values in order, `3 B7 M`. */
+export const nodeKey = (path: string[]) => path.join(' ');
 
 interface TreeNode {
   path: string[];

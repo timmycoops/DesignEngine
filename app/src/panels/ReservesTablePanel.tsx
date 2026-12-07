@@ -1,13 +1,13 @@
 import { ChevronDown, ChevronRight, Columns3, Download, FileUp, Focus, MousePointerSquareDashed, Palette, Play } from 'lucide-react';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList } from '@/bridge';
 import { type When, whenText } from '@/filters';
-import { CellInput, Check, Choice, FilterInput, GroupBy, IconButton, ObjectMenu, PanelButton, refused, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
+import { CellInput, Check, Choice, FilterInput, GroupBy, IconButton, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, columnsOnScreen, columnsShown, fieldRows, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, type TableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
@@ -91,6 +91,7 @@ export function ReservesTable({
   const setFields = (f: Fields) => setLook(tableId, { fields: f });
   const follow = look.follow;
   const folded = useMemo(() => new Set(look.folded), [look.folded]);
+  const hidden = useMemo(() => new Set(look.hidden), [look.hidden]);
   /** Build, Parameters, Analyse, Ranges or the steps open in place of the table, till the ribbon's View goes back. */
   const tableView = useSyncExternalStore(onItem, () => tableViewOf(tableId));
   // Only a table's own tab shows something else in its place; the docked Reserves table panel always shows the table.
@@ -295,7 +296,7 @@ export function ReservesTable({
     // Only a new pick moves the table.
   }, [shared?.at, follow, tree !== null, breakdown !== null]);
 
-  const rows = useMemo(() => (breakdown ? fieldRows(breakdown, fields === 'all', folded) : []), [breakdown, fields, folded]);
+  const rows = useMemo(() => (breakdown ? fieldRows(breakdown, fields === 'all', folded, hidden) : []), [breakdown, fields, folded, hidden]);
 
   // The grid (Tables and scripts plan, decision 1): the fields the Breakdown shows, as columns, over every leaf the
   // filter keeps, grouped and added up in the engine by each field's own rule.
@@ -429,13 +430,14 @@ export function ReservesTable({
     const on = new Set((summary?.objects ?? []).filter((o) => ids.has(o.id)).map((o) => o.layer));
     return (summary?.layers ?? []).filter((l) => on.has(l.id));
   }, [tableSolids, summary]);
-  const selectSolids = async () => {
+  const selectSolids = async (path: string[] = node) => {
     if (!table) return;
-    const ids = await reservesSolids(table.id, node, when);
+    const ids = await reservesSolids(table.id, path, when);
     setSelection(ids);
     setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked`));
   };
-  const isolatedKey = table ? `node:${table.id}|${keyOf(node)}|${whenKey}` : '';
+  const isolatedKeyOf = (path: string[]) => (table ? `node:${table.id}|${keyOf(path)}|${whenKey}` : '');
+  const isolatedKey = isolatedKeyOf(node);
   const layersKey = table ? `layers:${table.id}` : '';
   /** Whatever is alone on screen put back: the layers as they were, and only what was hidden or shown changed back. */
   const putBack = async () => {
@@ -453,16 +455,16 @@ export function ReservesTable({
   /** The layers and objects as they'll be once what's alone is put back: what the next Show or Isolate starts from. */
   const startFrom = () => asPutBack(summary?.objects ?? [], summary?.layers ?? [], alone);
   /** The node's solids (those on leaves the filter keeps) alone on screen, zoomed to; again, everything as it was. */
-  const isolateSolids = async () => {
+  const isolateSolids = async (path: string[] = node) => {
     if (!table || !summary) return;
     const was = alone?.key;
     const start = startFrom();
     await putBack();
-    if (was === isolatedKey) return;
-    const ids = await reservesSolids(table.id, node, when);
+    if (was === isolatedKeyOf(path)) return;
+    const ids = await reservesSolids(table.id, path, when);
     if (ids.length === 0) return setSaid(refused('No solids to isolate'));
     const changed = isolation(ids, start.objects, start.layers);
-    setAlone({ key: isolatedKey, layers: start.layers.map((l) => ({ id: l.id, visible: l.visible })), changed });
+    setAlone({ key: isolatedKeyOf(path), layers: start.layers.map((l) => ({ id: l.id, visible: l.visible })), changed });
     if (changed.unhide.length) await setObjectsVisible(changed.unhide, true);
     if (changed.hide.length) await setObjectsVisible(changed.hide, false);
     await setLayersVisible(changed.showLayers, changed.hideLayers);
@@ -614,7 +616,9 @@ export function ReservesTable({
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const crumbs: { label: string; path: string[] }[] = [{ label: 'All', path: [] }, ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   // The nodes across, then the total last when it's on, only those on screen drawn.
-  const order = breakdown ? columnsShown(breakdown.columns, look.total) : [];
+  const sortField = look.sort && breakdown ? breakdown.fields.find((f) => f.column === look.sort?.field && !f.words) : undefined;
+  const shownOrder = breakdown ? columnsShown(breakdown.columns, look.total) : [];
+  const order = breakdown && sortField && look.sort ? columnsSorted(breakdown.columns, shownOrder, sortField.values, look.sort.down) : shownOrder;
   const shownSpan = columnsOnScreen(order.length, COLUMN_WIDTH, scrolled.left, scrolled.width - FIELD_WIDTH);
   const onScreen = order.slice(shownSpan.first, shownSpan.end);
   const spaceBefore = shownSpan.first * COLUMN_WIDTH;
@@ -672,6 +676,138 @@ export function ReservesTable({
       </RibbonRow>
     </RibbonGroup>
   );
+  // Right-click on everything the table shows (decision 0121, decision 8): a node in the tree or a heading, a field, a
+  // folder, a cell (its field, and its node under More). Each menu is made for what's under the pointer, from its data.
+  const copied = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaid(ok(`${what} copied`));
+    } catch (e) {
+      setSaid(saidOfError(e));
+    }
+  };
+  const pathLabel = (path: string[]) => (path.length === 0 ? 'All' : path.map((w) => w || '(none)').join(' › '));
+  const nodeIn = (path: string[]): ReservesNode | null => {
+    let at = tree;
+    for (let k = 0; at && k < path.length; k++) at = at.children.find((c) => c.path[k] === path[k]) ?? null;
+    return at;
+  };
+  const nodeLines = (path: string[]): MenuLine[] => {
+    const level = breakdown && path.length > 0 ? breakdown.levels[path.length - 1] : null;
+    const below = nodeIn(path)?.children.length ?? 0;
+    const caseFits = seamAt > 0 && path.length >= seamAt;
+    return [
+      { label: 'Pick it', act: () => show(path), off: samePath(path, node) && view === 'breakdown' && 'It is the node picked' },
+      { label: 'Its leaves across', act: () => (show(path), setAcross('leaves'), setView('breakdown')) },
+      { label: 'Its children across', act: () => (show(path), setAcross('children'), setView('breakdown')), off: below === 0 && 'A leaf: nothing under it' },
+      { label: 'Its balance', act: () => (show(path), setView('balance')), tip: 'Coal and waste from in situ to ROM for this node, Unaccounted 0 or the figure' },
+      'line',
+      { label: 'Select its solids', act: () => void selectSolids(path), tip: 'Pick the solids it was made from, on the leaves the filter keeps' },
+      { label: alone?.key === isolatedKeyOf(path) ? 'Show what was shown' : 'Isolate its solids', act: () => void isolateSolids(path) },
+      { label: 'A step at a time', act: () => openNotebook(tableId, path), off: !caseFits && 'Pick a block, or a seam or bench of one', tip: 'This block in the Reserves case tab, a step at a time' },
+      { label: 'Copy its key', act: () => void copied(nodeKey(path), `${pathLabel(path)}'s key`), off: path.length === 0 && 'The whole table has no key', tip: 'Its level values in order, as Find reads them' },
+      'line',
+      { label: level ? `${level}'s positions in Levels…` : 'Levels…', act: () => toSheet('levels'), tip: 'Order, Fixed or Open, and the positions of each level' },
+    ];
+  };
+  const fieldLines = (r: Extract<(typeof rows)[number], { kind: 'field' }>): MenuLine[] => {
+    const words = r.field.words !== null;
+    const sorted = look.sort?.field === r.key ? look.sort : null;
+    return [
+      { label: 'Sort the nodes across by it, largest first', act: () => setLook(tableId, { sort: { field: r.key, down: true } }), off: (words && 'A field of words') || (sorted?.down === true && 'Sorted so already') },
+      { label: 'Sort the nodes across by it, smallest first', act: () => setLook(tableId, { sort: { field: r.key, down: false } }), off: (words && 'A field of words') || (sorted?.down === false && 'Sorted so already') },
+      { label: "The nodes in the table's order", act: () => setLook(tableId, { sort: null }), off: look.sort === null && 'Not sorted' },
+      'line',
+      { label: 'Colour the blocks by it', act: () => colourBlocksByField({ table: tableId, column: r.key, byBlock: false }), off: words && 'A field of words' },
+      {
+        label: 'Copy its row',
+        act: () => breakdown && void copied(fieldRowTsv(`${r.label} ${unitLabel(r.unit)}`.trim(), order.map((i) => (breakdown.columns[i].depth === 0 ? 'Total' : breakdown.columns[i].label)), order.map((i) => cellText(r.field, i))), `${r.label}'s row`),
+        tip: 'Its value under every node across, with their headings, to paste into Excel',
+      },
+      'line',
+      { label: 'Its rule and basis…', act: () => toSheet('fields', { focus: r.key }), tip: 'How it splits and adds, its basis and unit, in Fields' },
+      { label: 'Hide it', act: () => setLook(tableId, { hidden: [...look.hidden, r.key] }), tip: "Off the table till its folder's right-click shows it again" },
+      { label: 'A calculated field…', act: () => (setView('grid'), setCalcOpen({ editing: null })), tip: 'A column worked out from each leaf by a formula, in the Grid' },
+      { label: 'The steps that write it…', act: () => toSheet('dataflow'), tip: 'What Run does to the rows in order, in Dataflow' },
+    ];
+  };
+  const folderLines = (key: string): MenuLine[] => {
+    if (!breakdown) return [];
+    const depth = key.split('\\').length;
+    const folders = fieldRows(breakdown, fields === 'all', new Set(), hidden).flatMap((r) => (r.kind === 'folder' && r.key.split('\\').length === depth ? [r.key] : []));
+    const inIt = breakdown.fields.filter((f) => hidden.has(f.column) && `${f.folders.join('\\')}\\`.startsWith(`${key}\\`));
+    return [
+      { label: folded.has(key) ? 'Open it' : 'Fold it', act: () => toggleFolded(key) },
+      { label: 'Fold the others', act: () => setLook(tableId, { folded: [...look.folded.filter((k) => !folders.includes(k)), ...folders.filter((k) => k !== key)] }), off: folders.length < 2 && 'No others beside it' },
+      { label: 'Open every folder', act: () => setLook(tableId, { folded: [] }), off: look.folded.length === 0 && 'Every folder is open' },
+      'line',
+      { label: `Show its hidden fields${inIt.length ? ` (${inIt.length})` : ''}`, act: () => setLook(tableId, { hidden: look.hidden.filter((c) => !inIt.some((f) => f.column === c)) }), off: inIt.length === 0 && 'None hidden in it' },
+      { label: `Show every hidden field${look.hidden.length ? ` (${look.hidden.length})` : ''}`, act: () => setLook(tableId, { hidden: [] }), off: look.hidden.length === 0 && 'None hidden' },
+    ];
+  };
+  const pathOf = (el: Element | null): string[] | null => {
+    const raw = el?.getAttribute('data-node');
+    if (raw == null) return null;
+    try {
+      const p: unknown = JSON.parse(raw);
+      return Array.isArray(p) && p.every((w) => typeof w === 'string') ? p : null;
+    } catch {
+      return null;
+    }
+  };
+  const tableMenu = (target: HTMLElement): Menu | null => {
+    if (!breakdown) return null;
+    const heading = target.closest('th[data-node]');
+    const headingPath = pathOf(heading);
+    if (heading && headingPath) {
+      if (heading.getAttribute('data-total') === 'yes')
+        return { kind: 'total', title: `Total of ${pathLabel(node)}`, lines: [{ label: 'Hide the total column', act: () => setLook(tableId, { total: false }) }, 'line', ...nodeLines(node)] };
+      return { kind: 'node', title: pathLabel(headingPath), lines: nodeLines(headingPath) };
+    }
+    const folder = target.closest('tr[data-folder]')?.getAttribute('data-folder');
+    if (folder) return { kind: 'folder', title: folder.split('\\').join(' › '), lines: folderLines(folder) };
+    const key = target.closest('tr[data-field]')?.getAttribute('data-field');
+    const r = rows.find((x) => x.kind === 'field' && x.key === key);
+    if (!r || r.kind !== 'field') return null;
+    const cellPath = pathOf(target.closest('td[data-node]'));
+    const more: MenuLine[] = cellPath ? ['line', { label: `Its node, ${pathLabel(cellPath.length ? cellPath : node)}`, lines: nodeLines(cellPath.length ? cellPath : node) }] : [];
+    return { kind: 'field', title: `${r.label} ${unitLabel(r.unit)}`.trim(), lines: [...fieldLines(r), ...more] };
+  };
+  const treeMenu = (target: HTMLElement): Menu | null => {
+    const path = pathOf(target.closest('[data-slot="reserves-node"]'));
+    return path ? { kind: 'node', title: pathLabel(path), lines: nodeLines(path) } : null;
+  };
+  /** The tree by keyboard: up and down a row, right opens, left closes or goes to the parent, Enter picks. */
+  const treeKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const here = items[at];
+    const path = pathOf(here ?? null);
+    const go = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      e.preventDefault();
+      items.forEach((i) => (i.tabIndex = -1));
+      el.tabIndex = 0;
+      el.focus();
+    };
+    if (e.key === 'ArrowDown') return go(items[at + 1] ?? (at < 0 ? items[0] : undefined));
+    if (e.key === 'ArrowUp') return go(items[at - 1]);
+    if (!here || !path) return;
+    const k = keyOf(path);
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      show(path);
+    } else if (e.key === 'ArrowRight' && here.getAttribute('aria-expanded') === 'false') {
+      e.preventDefault();
+      setExpanded((x) => new Set([...x, k]));
+    } else if (e.key === 'ArrowLeft') {
+      if (here.getAttribute('aria-expanded') === 'true') {
+        e.preventDefault();
+        setExpanded((x) => new Set([...x].filter((y) => y !== k)));
+      } else go(items.find((i) => keyOf(pathOf(i) ?? []) === keyOf(path.slice(0, -1))));
+    }
+  };
+
   const csvButton = (
     <PanelButton row disabled={!breakdown} title={view === 'grid' ? 'The grid as shown, its groups and the leaves opened, as CSV, exact values' : "This node's breakdown as CSV, exact values"} onClick={saveCsv}>
       <Download className="size-3.5" /> CSV
@@ -1055,9 +1191,11 @@ export function ReservesTable({
               </div>
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label="Levels">
-              {tree && <TreeRow n={tree} depth={0} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} />}
-            </div>
+            <RightClickMenu menuFor={treeMenu}>
+              <div className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label="Levels" onKeyDown={treeKeys}>
+                {tree && <TreeRow n={tree} depth={0} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} />}
+              </div>
+            </RightClickMenu>
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -1128,6 +1266,7 @@ export function ReservesTable({
               />
             </div>
           )}
+          <RightClickMenu menuFor={tableMenu}>
           <div
             ref={scroller}
             className={cn('min-h-0 flex-1 overflow-auto', view === 'grid' && 'hidden')}
@@ -1157,12 +1296,13 @@ export function ReservesTable({
                         <th
                           key={keyOf(c.path)}
                           data-col={c.path.join(' > ')}
+                          data-node={JSON.stringify(c.path)}
                           data-total={c.depth === 0 ? 'yes' : undefined}
                           style={{ width: COLUMN_WIDTH }}
                           className={cn(
                             'truncate border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap',
                             c.depth === 0 && 'border-l bg-muted/50 font-semibold',
-                            groupStarts.has(i) && 'border-l border-border',
+                            !sortField && groupStarts.has(i) && 'border-l border-border',
                             c.depth > 1 && 'font-normal text-muted-foreground',
                             marked && 'text-primary',
                           )}
@@ -1221,12 +1361,13 @@ export function ReservesTable({
                             <td
                               key={keyOf(c.path)}
                               data-col={c.path.join(' > ')}
+                              data-node={JSON.stringify(c.path)}
                               title={r.field.words ? (r.field.words[i] ?? undefined) : undefined}
                               className={cn(
                                 'truncate px-2 py-px text-right whitespace-nowrap',
                                 c.depth === 0 && 'border-l border-border bg-muted/50 font-semibold',
                                 c.depth === 1 && 'font-medium',
-                                groupStarts.has(i) && 'border-l border-border',
+                                !sortField && groupStarts.has(i) && 'border-l border-border',
                                 c.depth > 1 && 'text-muted-foreground',
                                 leaf !== null && c.depth > 0 && samePath(leaf.slice(0, c.path.length), c.path) && 'text-primary',
                               )}
@@ -1244,6 +1385,7 @@ export function ReservesTable({
               </table>
             )}
           </div>
+          </RightClickMenu>
         </div>
       </div>
       </div>
@@ -1289,6 +1431,8 @@ function TreeRow({
         aria-expanded={n.children.length > 0 ? isOpen : undefined}
         data-slot="reserves-node"
         data-path={n.path.join(' > ')}
+        data-node={JSON.stringify(n.path)}
+        tabIndex={shown ? 0 : -1}
         className={cn('flex cursor-pointer items-center gap-0.5 py-px pr-2 whitespace-nowrap hover:bg-accent', shown && 'bg-selection text-primary', !shown && holdsLeaf && 'text-primary')}
         style={{ paddingLeft: 4 + depth * 12 }}
         onClick={() => show(n.path)}

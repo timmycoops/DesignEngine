@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { tableModel, type TableLevel, type TableModelView } from '@/bridge';
-import { Choice, IconButton, KitDialog, KitSheet, ok, PanelButton, refused, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
+import { Choice, IconButton, KitDialog, KitSheet, type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import {
@@ -97,15 +97,58 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
     update(levels.map((l, i) => (i === at ? { ...l, positions: next, fixed: l.fixed || added > 0 } : l)));
   };
   const order = (how: PositionOrder) => setList(orderPositions(list, how, { rows: rowsOf, first: firstOf, horizons: view?.horizons }), 0);
-  const move = (where: 'top' | 'up' | 'down' | 'bottom') => setList(movePositions(list, picked, where), 0);
-  const takeOff = () => {
+  const move = (where: 'top' | 'up' | 'down' | 'bottom', words: string[] = picked) => {
+    setList(movePositions(list, words, where), 0);
+    setPicked(words);
+  };
+  const takeOff = (words: string[] = picked) => {
     setList(
-      list.filter((w) => !picked.includes(w)),
+      list.filter((w) => !words.includes(w)),
       0,
     );
-    const held = picked.filter((w) => (rowsOf(w) ?? 0) > 0);
-    setSaid(held.length ? warning(`${picked.length} taken off; ${held.join(', ')} ${held.length === 1 ? 'has rows' : 'have rows'}: ${level?.fixed ? 'they’ll be off the list' : 'an Open level takes them back on Set'}.`) : ok(`${picked.length} taken off.`));
+    const held = words.filter((w) => (rowsOf(w) ?? 0) > 0);
+    setSaid(held.length ? warning(`${words.length} taken off; ${held.join(', ')} ${held.length === 1 ? 'has rows' : 'have rows'}: ${level?.fixed ? 'they’ll be off the list' : 'an Open level takes them back on Set'}.`) : ok(`${words.length} taken off.`));
     setPicked([]);
+  };
+  // Right-click (decision 0121, decision 8): a level's moves and Fixed or Open; a position's moves, the picked ones with
+  // it when it's one of them.
+  const levelMenu = (target: HTMLElement): Menu | null => {
+    const name = target.closest('tr[data-level]')?.getAttribute('data-level');
+    const i = levels.findIndex((l) => l.name === name);
+    if (i < 0) return null;
+    const l = levels[i];
+    return {
+      kind: 'level',
+      title: `${l.name} · ${l.fixed ? 'Fixed' : 'Open'}`,
+      lines: [
+        { label: 'Its positions', act: () => pick(i), off: i === at && 'Shown beside it' },
+        'line',
+        { label: 'Move up', act: () => (update(moved(levels, i, i - 1)), setAt(i - 1)), off: i === 0 && 'The top level' },
+        { label: 'Move down', act: () => (update(moved(levels, i, i + 1)), setAt(i + 1)), off: i === levels.length - 1 && 'The bottom level' },
+        { label: l.fixed ? 'Make it Open' : 'Make it Fixed', act: () => update(setFixed(levels, i, !l.fixed)), tip: 'Open takes the words its rows bring; Fixed keeps its list as the record, rows off it said' },
+        'line',
+        { label: 'Take it out of the levels', act: () => (update(levels.filter((_, k) => k !== i)), pick(0)), off: levels.length === 1 && 'A table keeps one level' },
+      ],
+    };
+  };
+  const positionMenu = (target: HTMLElement): Menu | null => {
+    const w = target.closest('tr[data-position]')?.getAttribute('data-position');
+    if (w == null || !level) return null;
+    const words = picked.includes(w) ? picked : [w];
+    const k = list.indexOf(w);
+    const these = words.length === 1 ? w : `${words.length} picked`;
+    return {
+      kind: 'position',
+      title: `${level.name} ${these}`,
+      lines: [
+        { label: 'To top', act: () => move('top', words), off: words.length === 1 && k === 0 && 'At the top' },
+        { label: 'Up', act: () => move('up', words), off: words.length === 1 && k === 0 && 'At the top' },
+        { label: 'Down', act: () => move('down', words), off: words.length === 1 && k === list.length - 1 && 'At the bottom' },
+        { label: 'To bottom', act: () => move('bottom', words), off: words.length === 1 && k === list.length - 1 && 'At the bottom' },
+        'line',
+        { label: words.length === 1 ? 'Take it off the list' : `Take ${words.length} off the list`, act: () => takeOff(words) },
+      ],
+    };
   };
   const add = (above: boolean) => {
     if (!level || !adding.trim()) return;
@@ -232,6 +275,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
         ) : (
           <div className="flex min-h-0 flex-1 gap-3">
             <div className="flex w-[400px] shrink-0 flex-col gap-2" data-slot="levels-table">
+              <RightClickMenu menuFor={levelMenu}>
               <div className="overflow-auto rounded border">
                 <table className="w-full border-separate border-spacing-0">
                   <thead>
@@ -261,6 +305,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                   </tbody>
                 </table>
               </div>
+              </RightClickMenu>
               {level && (
                 <div className="flex items-center gap-1">
                   <IconButton label={`Move ${level.name} up`} disabled={at === 0} onClick={() => (update(moved(levels, at, at - 1)), setAt(at - 1))}>
@@ -380,11 +425,12 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                       <PanelButton row disabled={!picked.length} onClick={() => move('bottom')}>
                         To bottom
                       </PanelButton>
-                      <PanelButton row disabled={!picked.length} onClick={takeOff}>
+                      <PanelButton row disabled={!picked.length} onClick={() => takeOff()}>
                         Take off the list
                       </PanelButton>
                       <span className="ml-auto text-muted-foreground">drag rows; Ctrl or Shift+click picks several</span>
                     </div>
+                    <RightClickMenu menuFor={positionMenu}>
                     <div className="min-h-0 flex-1 overflow-auto rounded border">
                       <table className="w-full border-separate border-spacing-0" data-slot="levels-positions-table">
                         <thead>
@@ -447,6 +493,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                         </tbody>
                       </table>
                     </div>
+                    </RightClickMenu>
                     {off.some((o) => o.word !== '') && (
                       <div className="flex items-center gap-2 text-warning" data-slot="levels-off-list">
                         <span>

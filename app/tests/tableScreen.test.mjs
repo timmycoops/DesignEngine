@@ -48,8 +48,8 @@ test('only the columns on screen are drawn, a few spare either side', () => {
   assert.deepEqual(columnsOnScreen(0, 96, 0, 960), { first: 0, end: 0 });
 });
 
-test('a table opens on its Breakdown, the whole table picked, its leaves across and the total last, no sheet beside it', () => {
-  assert.deepEqual(LOOK, { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null }, 'no sheet open, each at its own width');
+test('a table opens on its Breakdown, the whole table picked, its leaves across and the total last, no sheet beside it, unsorted, no field hidden', () => {
+  assert.deepEqual(LOOK, { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null, sort: null, hidden: [] }, 'no sheet open, each at its own width');
   assert.deepEqual(lookOf('never seen'), LOOK);
 });
 
