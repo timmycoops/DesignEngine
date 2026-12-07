@@ -1483,7 +1483,7 @@ export default function App() {
     },
     'solids.make_table': async () => {
       // New table from these blocks (decision 0117, decision 1): an empty table with the blocks the tool works on as its
-      // first input, opened on Build with its name ready to type over; one undo.
+      // first input, opened with its Inputs beside it and its name ready to type over; one undo.
       const { chosen } = solidsWorkedOn(summary?.objects ?? [], summary?.layers ?? [], selection, worksOn, concealed);
       if (chosen.length === 0) {
         setStatus({ text: 'No blocks to make a table from: pick them in the view, or choose Its layer or On show at the foot of the view.' });

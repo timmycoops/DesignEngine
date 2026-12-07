@@ -90,7 +90,7 @@ export function answered(a: TemplateAnswers): [boolean, boolean, boolean] {
 
 /** Why the template can't be added yet, the first question that wants an answer, in words; none when it can. */
 export function whyNot(a: TemplateAnswers): string | null {
-  if (a.hasReserves) return `${a.table} has its reserves dataflow already: change it from its step on Build (Settings…), or take the step out first.`;
+  if (a.hasReserves) return `${a.table} has its reserves dataflow already: change it from its step in the Dataflow sheet (Settings…), or take the step out first.`;
   const [blocks, model, recipe] = answered(a);
   if (!blocks) {
     if (a.has) return `${a.table}'s solids input has no solids: Take in again, or remove that input.`;

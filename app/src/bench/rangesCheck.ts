@@ -136,7 +136,7 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   }
   expect('the Setup sets the Input by a range', used.includes('its Input'), used);
   await picture?.('ranges-5-setup');
-  setTableView('grid', base.id);
+  setTableView('table', base.id);
   openSheet(base.id, 'ranges');
   (await until(() => rangeRow('Check east')?.querySelector<HTMLElement>('[data-slot="range-delete"]'), 10_000))?.click();
   const refusedSaid = await until(() => (/used by its Input/.test(said()) ? said() : null), 10_000);

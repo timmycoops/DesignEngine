@@ -123,7 +123,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
   const bar = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base.id ? q('[data-slot="table-bar"]') : null), 10_000);
   const grid = await until(() => shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), 15_000);
-  expect('a table opens on its grid', !!bar && bar.dataset.view === 'grid' && !!grid);
+  expect('a table opens on itself', !!bar && bar.dataset.view === 'table' && !!grid);
   // Its recipe made its own as the project opened changes no number: nothing said to have changed since its run.
   await wait(1500);
   expect('a table whose recipe became its own as the project opened is up to date', !q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-slot="table-changed"]`), q('[data-slot="table-changed"]')?.textContent?.slice(0, 120));
@@ -141,7 +141,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   (await until(() => q('[data-slot="table-sheet"] [data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
   const recipe = await until(() => shown(q('[data-tool-panel="case"]')), 20_000);
   expect('A step at a time, from the reserves step in the Dataflow sheet, shows the table a step at a time; no Recipe tab', !!recipe && !viewButton('Recipe'));
-  setTableView('grid');
+  setTableView('table');
   closeSheet(base.id);
 
   // Save one of its parameter tables to the library.
@@ -232,7 +232,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   // added in Dataflow, then Run, a step at a time, one undo.
   (await until(() => row('case', 'Haul by strip'), 10_000))?.click();
   const inputs = await until(() => q('[data-slot="table-sheet"][data-sheet="inputs"]'), 15_000);
-  expect('a new table opens on itself with its Inputs sheet beside it, saying what its + buttons do', !!inputs && !!q('[data-slot="build-inputs-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'grid');
+  expect('a new table opens on itself with its Inputs sheet beside it, saying what its + buttons do', !!inputs && !!q('[data-slot="build-inputs-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'table');
   q('[data-slot="table-bar"] [data-slot="open-fields"]')?.click();
   (await until(() => q('[data-slot="sheet-add-field"]'), 10_000))?.click();
   await typeIn("The field's name", 'comment');
@@ -291,16 +291,16 @@ async function checkTabs(path: string, base: string, other: string, show: Show, 
   const kept = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === haul ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
   dock?.getPanel(tabOf(base))?.api.setActive();
   const keptBase = await until(() => (q('[data-slot="table-bar"]')?.dataset.table === base ? q('[data-slot="table-bar"]')?.dataset.view : null), 10_000);
-  expect('each tab keeps how its table was shown: the new table with its Dataflow sheet open, Base on itself', kept === 'grid' && lookOf(haul).sheet === 'dataflow' && keptBase === 'grid', { haul: kept, sheet: lookOf(haul).sheet, base: keptBase });
+  expect('each tab keeps how its table was shown: the new table with its Dataflow sheet open, Base on itself', kept === 'table' && lookOf(haul).sheet === 'dataflow' && keptBase === 'table', { haul: kept, sheet: lookOf(haul).sheet, base: keptBase });
 
   // Base and 50m side by side, both on their grids, as a drag of 50m's tab to the right of Base's would lay them.
   (await until(() => row('case', 'Reserves 50m'), 10_000))?.click();
-  setTableView('grid', other);
+  setTableView('table', other);
   const left = dock?.getPanel(tabOf(base));
   const right = dock?.getPanel(tabOf(other));
   if (left && right) right.api.moveTo({ group: left.group, position: 'right' });
   left?.api.setActive();
-  setTableView('grid', base);
+  setTableView('table', base);
   // Each on its Grid, whatever mode the table last kept (Grid, Breakdown or Balance is kept with the project), chosen on
   // its ribbon's Home tab: the ribbon stays on the tab last used, Share for Base.
   for (const t of [base, other]) {

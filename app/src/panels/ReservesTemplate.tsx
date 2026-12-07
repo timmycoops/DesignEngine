@@ -28,7 +28,7 @@ export function UseTemplate({ table, onDone }: { table: { id: string; name: stri
           <span className="font-semibold">Reserves</span>
           <span className="text-[11px] text-muted-foreground">Tonnes and qualities for every block, seam and bench, from block solids</span>
         </button>
-        <span className="text-[11px] text-muted-foreground">Fills in what the table hasn't got. Everything it adds is a step on Build, changed or taken out there.</span>
+        <span className="text-[11px] text-muted-foreground">Fills in what the table hasn't got. Everything it adds is a step in its Dataflow sheet, changed or taken out there.</span>
       </div>
       <ReservesTemplate table={table} onDone={onDone} />
     </div>
@@ -173,7 +173,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
         .join('; ')}.`;
       onDone(ran && ran.tone !== 'ok' ? refused(`${words} Run was refused, so its steps are there to change: ${ran.text}`) : ok(ran ? `${words} ${ran.text}` : `${words} Run works it out.`));
       // The table itself shown, its Dataflow beside it: what was added and what Run works out (decision 0121, decision 7).
-      setTableView('grid', table.id);
+      setTableView('table', table.id);
       openSheet(table.id, 'dataflow');
     } catch (e) {
       setSaid(refused(plainRefusal(e instanceof Error ? e.message : String(e))));

@@ -69,7 +69,7 @@ test("why it can't go yet: the first question wanting an answer, said with how t
   assert.equal(whyNot(answers({ has: blocksOf([]) })), "New table 1's solids input has no solids: Take in again, or remove that input.");
   assert.equal(whyNot(answers({ model: null })), 'Pick the seam model the blocks were cut from (question 2).');
   assert.equal(whyNot(answers({ recipe: null })), 'Choose how the blocks are worked out (question 3).');
-  assert.equal(whyNot(answers({ hasReserves: true })), 'New table 1 has its reserves dataflow already: change it from its step on Build (Settings…), or take the step out first.');
+  assert.equal(whyNot(answers({ hasReserves: true })), 'New table 1 has its reserves dataflow already: change it from its step in the Dataflow sheet (Settings…), or take the step out first.');
 });
 
 test("the lines ticked off while it's added, in the order done", () => {

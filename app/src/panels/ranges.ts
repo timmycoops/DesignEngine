@@ -90,7 +90,7 @@ export function pickTree(rows: readonly Record<string, unknown>[], levels: reado
   return root.children;
 }
 
-/** A grid asked to show a range (the Ranges view's Show and Isolate): the table, the filter, and what to do with it. */
+/** A table asked to show a range (the Ranges sheet's Show and Isolate) or a saved view: the table, the filter, and what to do with it. */
 export interface GridAsk {
   table: string;
   when: Record<string, string>;

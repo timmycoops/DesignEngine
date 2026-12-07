@@ -1,5 +1,5 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { BookDown, BookUp, Copy, GitCompare, LayoutTemplate, RefreshCw } from 'lucide-react';
+import { BookDown, BookUp, Copy, LayoutTemplate, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
 import { CellInput, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
@@ -14,16 +14,16 @@ import { TakeInAgain } from './TakeInAgain';
 
 /**
  * What's done to a table whole (decision 0112): Use a template… (decision 0117, decision 1), Take in again (decision
- * 0114), Copy table, Compare with another, Save to library and Add from library (Recipe and library plan, decisions 5, 7
- * and 8). Each is a form asked from the table's ribbon (decision 0121, decision 3) that opens under it, one at a time.
+ * 0114), Copy table, Save to library and Add from library (Recipe and library plan, decisions 5, 7 and 8). Each is a form
+ * asked from the table's ribbon (decision 0121, decision 3) that opens under it, one at a time; Compare with… is a sheet
+ * beside the table (decision 10).
  */
-export type TableForm = 'template' | 'again' | 'copy' | 'compare' | 'save' | 'add';
+export type TableForm = 'template' | 'again' | 'copy' | 'save' | 'add';
 
 export const TABLE_FORMS: Record<TableForm, { icon: ReactNode; words: string; tip: string }> = {
   template: { icon: <LayoutTemplate className="size-3" />, words: 'Use a template…', tip: 'Reserves: its blocks, seam model and recipe asked, and its solids, Interrogate and reserves dataflow added as steps, one undo' },
   again: { icon: <RefreshCw className="size-3" />, words: 'Take in again…', tip: "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in" },
   copy: { icon: <Copy className="size-3" />, words: 'Copy table…', tip: 'A copy with its own solids and its own recipe, to change one and compare' },
-  compare: { icon: <GitCompare className="size-3" />, words: 'Compare with…', tip: "Another table set beside this one: its recipe's differences first, then the totals" },
   save: { icon: <BookUp className="size-3" />, words: 'Save to library…', tip: 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision' },
   add: { icon: <BookDown className="size-3" />, words: 'Add from library…', tip: "A library item copied into this table, its keys mapped to the table's levels first" },
 };
@@ -126,7 +126,6 @@ export function TableForms({ table }: { table: { id: string; name: string } }) {
       {form === 'template' && <UseTemplate table={table} onDone={done} />}
       {form === 'again' && <TakeInAgain table={table} onDone={done} />}
       {form === 'copy' && <CopyTable table={table} onDone={done} />}
-      {form === 'compare' && <CompareTables table={table} />}
       {form === 'save' && <SaveToLibrary table={table} onDone={done} />}
       {form === 'add' && <AddFromLibrary table={table.id} onDone={done} />}
     </div>

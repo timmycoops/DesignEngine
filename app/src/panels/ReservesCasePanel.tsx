@@ -538,7 +538,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => openSettings(table.id)} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from, in the Dataflow sheet beside this">
           <Settings2 className="size-3" /> Settings…
         </Button>
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('grid', table.id)} data-slot="case-build" title="Back to the table">
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('table', table.id)} data-slot="case-build" title="Back to the table">
           ‹ The table
         </Button>
         <span className="ml-auto flex flex-wrap items-center gap-x-3">

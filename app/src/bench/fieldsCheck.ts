@@ -145,7 +145,10 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   const levels = await until(() => document.querySelector('[data-slot="levels-list"] [data-level="block"]'));
   expect('Levels opens with the block level', !!levels);
   await picture?.('fields-4-levels');
-  const chips = [...document.querySelectorAll<HTMLElement>('[data-slot="levels-list"] [data-level="block"] [data-position]')];
+  // The block level picked, its positions listed beside the levels (0119), a row each to drag.
+  document.querySelector<HTMLElement>('[data-slot="levels-list"] tr[data-level="block"]')?.click();
+  await until(() => document.querySelector('[data-slot="levels-positions"][data-level="block"] tr[data-position]'));
+  const chips = [...document.querySelectorAll<HTMLElement>('[data-slot="levels-positions"][data-level="block"] tr[data-position]')];
   const was = chips.map((c) => c.dataset.position ?? '');
   if (chips.length > 1) {
     const last = chips[chips.length - 1];

@@ -54,7 +54,7 @@ export async function checkTakeInAgain(path: string, log: (line: string) => void
   // Base on the Tables side, Take in again from its bar: it follows a design layer, so it takes its blocks in first.
   showPanel(api, 'case');
   openItem('case', base.id);
-  setTableView('grid');
+  setTableView('table');
   const bar = () => q(`[data-slot="table-bar"][data-table="${base.id}"]`);
   const form = () => bar()?.querySelector<HTMLElement>('[data-slot="take-again-form"]') ?? null;
   const said = () => bar()?.querySelector('[data-slot="table-said"]')?.textContent ?? '';
@@ -124,14 +124,14 @@ export async function checkTakeInAgain(path: string, log: (line: string) => void
   expect("taken in, only the table's own edit differs", after?.dataset.differ === '1' && after?.getAttribute('data-table_changed') === '1', { differ: after?.dataset.differ });
   await picture?.('take-again-4-taken');
 
-  // One of the table's solids says its table and node in Properties; Open in the table opens Base's grid.
+  // One of the table's solids says its table and node in Properties; Open in the table opens Base.
   pick([edited.id]);
   showPanel(api, 'properties');
   const line = await until(() => q(`[data-slot="solid-table"][data-table="${base.id}"]`), 20_000);
   expect("a table's own solid says its table and node in Properties", !!line && (line.dataset.node ?? '').length > 0, { node: line?.dataset.node?.split(' › ').length });
   await picture?.('take-again-5-properties');
   line?.querySelector<HTMLElement>('[data-slot="solid-table-open"]')?.click();
-  const opened = await until(() => (bar()?.dataset.view === 'grid' ? bar() : null), 20_000);
-  expect('Open in the table opens its grid on the Tables side', !!opened);
+  const opened = await until(() => (bar()?.dataset.view === 'table' ? bar() : null), 20_000);
+  expect('Open in the table opens it on the Tables side', !!opened);
   return { ...results, failures };
 }

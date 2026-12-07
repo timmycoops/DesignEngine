@@ -39,7 +39,7 @@ const button = (within: HTMLElement | null, text: string) => [...(within?.queryS
 const row = (name: string) => q(`[data-slot="build-checks"] [data-slot="check-row"][data-name="${CSS.escape(name)}"]`);
 // The table itself with its Checks sheet beside it (decision 0121, decision 7), where Build's Checks part was.
 const checksSheet = (table: string) => {
-  setTableView('grid', table);
+  setTableView('table', table);
   openSheet(table, 'checks');
 };
 const buildSaid = () => q('[data-slot="build-said"]')?.textContent ?? '';
@@ -75,8 +75,9 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   showPanel(api, 'case');
   openItem('case', base.id);
   checksSheet(base.id);
-  const part = await until(() => q('[data-slot="build-checks"]'), 20_000);
-  expect('its Checks sheet is empty, with + Check', !!part && !!q('[data-slot="build-checks-empty"]') && !!q('[data-slot="build-add-check"]'));
+  // Its checks are read after the sheet shows: waited for, empty and + Check together.
+  const part = await until(() => (q('[data-slot="build-checks-empty"]') && q('[data-slot="build-add-check"]') ? q('[data-slot="build-checks"]') : null), 20_000);
+  expect('its Checks sheet is empty, with + Check', !!part, { part: !!q('[data-slot="build-checks"]'), empty: !!q('[data-slot="build-checks-empty"]'), add: !!q('[data-slot="build-add-check"]') });
   part?.scrollIntoView();
 
   // + Check: Every block balances, named already.
@@ -98,6 +99,8 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   const wait1 = q('[data-slot="check-wait"]')?.textContent ?? '';
   inForm<HTMLButtonElement>('[data-slot="check-save"]')?.click();
   const small = await until(() => row('No small coal'), 15_000);
+  // Its rows as first found: the row's element stays the same as it changes, so its words are kept now.
+  const smallRows = small?.querySelector('[data-slot="check-open"]')?.textContent;
   expect('No rows like these saved, and fails with its rows counted', !!small && small.dataset.outcome === 'fails' && !!small.querySelector('[data-slot="check-open"]'), { wait: wait1, said: small?.querySelector('[data-slot="check-said"]')?.textContent, rows: small?.querySelector('[data-slot="check-open"]')?.textContent });
 
   // + Check: a total, Base's in situ coal tonnes against 50m's within 0.1 %.
@@ -140,15 +143,16 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   expect('Select its solids picks them on Design', !!picked && Number(rows?.dataset.solids) > 0, picked);
   await picture?.('checks-4-analyse');
 
-  // Changed on Build: under 500 t; then undone. Taken off; then undone.
+  // Changed in its sheet: under 500 t; then undone. Taken off; then undone.
   checksSheet(base.id);
   (await until(() => row('No small coal')?.querySelector<HTMLButtonElement>('[data-slot="check-edit"]'), 15_000))?.click();
   await until(form, 10_000);
   set(inForm<HTMLInputElement>('input[aria-label="The rows it looks for"]'), `${coal}: <500`);
   await wait(200);
   inForm<HTMLButtonElement>('[data-slot="check-save"]')?.click();
-  const fewer = await until(() => (/changed check No small coal/.test(buildSaid()) ? row('No small coal') : null), 15_000);
-  const before = small?.querySelector('[data-slot="check-open"]')?.textContent;
+  // Changed, and worked out again: its rows read once they differ from those first found.
+  const fewer = await until(() => (/changed check No small coal/.test(buildSaid()) && row('No small coal')?.querySelector('[data-slot="check-open"]')?.textContent !== smallRows ? row('No small coal') : null), 15_000);
+  const before = smallRows;
   const after = fewer?.querySelector('[data-slot="check-open"]')?.textContent;
   expect('a check changed in place: fewer rows under 500 t', !!fewer && before !== after, { before, after });
   await show(await undo());

@@ -135,7 +135,7 @@ balance closing or not), the Run kept and forgotten, a Run's revisions from its 
 loss settings raised 0.1 and the table run: the line, 539 differences under numbers, Changed only, Put it back taking
 the table back to the revision before.
 
-**ws6, Analyse.** The Analyse ribbon tab in three groups. Look across: Pivot table and Chart, each shown in the table's
+**ws6, Analyse** (#364). The Analyse ribbon tab in three groups. Look across: Pivot table and Chart, each shown in the table's
 place with the tree beside it, the tree's pick setting what goes in, and kept as the table's view with its look; pressed
 again, Breakdown. Kept with the table: Saved views, Ranges and Checks, each a sheet beside the table. Beside it: Compare
 with… and Report, sheets too. The Pivot table opens on seams down and strips across of ROM coal tonnes where the table
@@ -152,6 +152,17 @@ the Pivot from the ribbon (its total 9,234,488.8 t, the Breakdown's for the tabl
 weighted; pressed again, Breakdown), then Chart, Save view… on the Grid and the view opened from the Saved views sheet,
 saved and opened again, Report from its sheet; `--ranges` from the Ranges sheet; `--checks` a check's rows in its sheet;
 `--library` Compare with… as a sheet.
+
+**ws7, tidy.** What ws2–ws6 left empty is gone: the Compare form on a table's bar (Compare with… is a sheet), the
+Analyse side's ask for a check (a check opens in the Checks sheet), and the `grid` name for a table shown as itself
+(`TableView` is the table or a step at a time). Words that sent a planner to the Build tab now name the Dataflow or
+Inputs sheet, and Ready for a schedule says its five lines. One fault mended on the way: a Parameters editor made after
+an ask (the Dataflow sheet's, on Done from its settings) took that old ask again and opened the dataflow it named in the
+Library, putting the table behind; each ask is now taken once. `.claude/rules/app-ui.md` says how a table's tab works
+now. The table benches were brought up to the screen as it is: Use a template… and Copy… from their ribbon tabs, the
+template's sentence and lines with the check it adds, every block run again from Run ▾ (as since 0107), Ready's five
+lines, the Clean coal stage folder under ROM, the Checks sheet waited for, the case's layout read with no sheet open.
+Every table bench passes but the two clipboard steps of `--analyse` (see below).
 
 ## Known limits
 
