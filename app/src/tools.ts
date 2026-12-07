@@ -320,7 +320,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'tables', stage: 'tables', label: 'Tables side', tip: "every table of the project, + New table, and the library: the Tables side's front screen", icon: 'reserves-table', panel: 'tables' },
   { key: 'dataflows', stage: 'tables', label: 'Library', tip: "the standard parameter tables, dataflows and recipes a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
   { key: 'results', stage: 'tables', label: 'Results', tip: "a table's grid, its leaves grouped by strip, block or seam, or a node broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'results' },
-  { key: 'schedule', stage: 'tables', label: 'Schedule', tip: "the schedule quantities a table's run gives, for the scheduler: its place kept, not built yet (0100)", icon: 'report', panel: 'schedule' },
+  { key: 'schedule', stage: 'tables', label: 'Schedule', tip: 'a schedule of a table: its units, processes, rates, calendars and downtime set up a unit at a time, checked, and run (0100, 0120)', icon: 'report', panel: 'schedule' },
   { key: 'params', stage: 'tables', label: 'Parameters', tip: 'the open table\'s own parameter tables and dataflows edited as grids, a picked solid\'s values marked where they come from', icon: 'parameters', panel: 'params' },
   // The Tables panel under the view: the Objects table, or any table picked at its head (decision 0108: on Design).
   { key: 'restable', stage: 'solids', label: 'Tables', tip: "every table: the objects, and each reserves table's leaves as a grid grouped by strip, block or seam, or a node's fields broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'restable' },

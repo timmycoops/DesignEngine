@@ -2691,6 +2691,9 @@ pub struct BenchConfig {
     take_in_again: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
+    /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
+    /// project saved there and opened again (0120, workstream 2b).
+    schedule: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2756,6 +2759,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
+        schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

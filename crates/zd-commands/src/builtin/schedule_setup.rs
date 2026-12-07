@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, ColumnValues, INPUT_COLUMN, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn};
 
-use super::schedule::{Given, SCHEDULES_LAYER, structure_not_ready, work_out};
+use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_ready, work_out};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The five setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
@@ -414,6 +414,16 @@ pub struct ScheduleSetupView {
     pub capacity: Vec<CapacityView>,
     /// Each unit's operating hours in the first year.
     pub unit_hours: Vec<UnitHoursView>,
+    /// The tables its last run wrote (events, by month, by quarter, by year, by leaf), found by its name.
+    pub results: Vec<ResultTableView>,
+}
+
+/// A table a schedule's run wrote: which of its tables, and the table.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultTableView {
+    pub what: String,
+    pub id: ObjectId,
+    pub name: String,
 }
 
 fn words_of(v: &ColumnValues, r: usize) -> String {
@@ -503,7 +513,18 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
         }
     }
     let ready = check.iter().all(|l| l.ok || !l.refuses);
-    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours })
+    let text = |a: &zd_core::Attributes, key: &str| match a.get(key) {
+        Some(zd_core::AttrValue::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let order = ["events", "by month", "by quarter", "by year", "by leaf"];
+    let mut results: Vec<ResultTableView> = project
+        .objects()
+        .filter(|r| matches!(r.body, Body::Table(_)) && text(&r.attributes, SCHEDULE_ATTRIBUTE).as_deref() == Some(o.name.as_str()))
+        .filter_map(|r| text(&r.attributes, SCHEDULE_TABLE_ATTRIBUTE).map(|what| ResultTableView { what, id: r.id, name: r.name.clone() }))
+        .collect();
+    results.sort_by_key(|r| order.iter().position(|w| *w == r.what).unwrap_or(order.len()));
+    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, results })
 }
 
 fn t_name(scheduled: &Option<(String, Arc<Table>)>) -> String {
