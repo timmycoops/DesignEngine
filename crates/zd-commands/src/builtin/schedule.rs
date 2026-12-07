@@ -112,8 +112,8 @@ impl Command for RunSchedule {
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
                 Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
                 Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field), priority"),
-                Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves"),
-                Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation"),
+                Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
+                Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
             ],
             params: vec![Field::new("name", FieldType::Text, "The schedule's name"), Field::new("layer", FieldType::Text, "The layer its tables go on")],
@@ -145,12 +145,31 @@ impl Command for RunSchedule {
         }
 
         let started = std::time::Instant::now();
+        let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
+        // The setup tables' own calculated columns worked out on every row first, as their grids show them: a unit's
+        // count a formula, a calendar's hours a lookup into a parameter table. A row a formula gives nothing is refused,
+        // not read as an empty cell.
+        let worked_setup = |t: &Table, what: &str| -> Result<Option<Table>, CommandError> {
+            let cant = |e: String| CommandError::Invalid(format!("{name}: a calculated column of the {what} table can't be worked out. {e}"));
+            let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, &lookup).map_err(cant)?;
+            if !said.is_empty() {
+                return Err(cant(said.join("; ")));
+            }
+            Ok(worked)
+        };
+        let mut calc_said = Vec::new();
+        let (processes_w, rates_w, calendars_w) = (worked_setup(processes, "processes")?, worked_setup(rates, "rates")?, worked_setup(calendars, "calendars")?);
+        let equipment_w = equipment.map(|t| worked_setup(t, "equipment")).transpose()?.flatten();
+        let downtime_w = downtime.map(|t| worked_setup(t, "downtime")).transpose()?.flatten();
+        let (processes, rates, calendars) = (processes_w.as_ref().unwrap_or(processes), rates_w.as_ref().unwrap_or(rates), calendars_w.as_ref().unwrap_or(calendars));
+        let equipment = equipment_w.as_ref().or(equipment);
+        let downtime = downtime_w.as_ref().or(downtime);
         // The calculated columns the setup names (a process's field, a rate's field, a `where`) worked out on every leaf
         // first, so the schedule reads the numbers the grid shows: a rate a lookup into a parameter table gives a block.
         let named = names_in_setup(&[processes, rates]);
-        let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
-        let (worked, calc_said) = crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), &lookup)
+        let (worked, said) = crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), &lookup)
             .map_err(|e| CommandError::Invalid(format!("{name}: a calculated column of {} can't be worked out. {e}", table_object.name)))?;
+        calc_said.extend(said);
         let table = worked.as_ref().unwrap_or(table);
         let check = zd_sched::check(SetupTables { table, processes, rates, equipment, calendars, downtime });
         if !check.ready() {

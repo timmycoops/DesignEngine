@@ -3,7 +3,8 @@
 //! A schedule runs in clock hours from its start (its first day at midnight). A calendar gives each day's rostered hours,
 //! availability and utilisation; downtime takes hours off a calendar, a class or a unit; a unit works only between the
 //! day it arrives and the day it leaves, both in. A unit's operating hours on a day are (rostered − downtime) ×
-//! availability × utilisation, spread evenly over the day's 24 hours, so a task's finish is when its unit has worked the
+//! availability × utilisation × count (the unit's own, times its calendar's that day), spread evenly over the day's 24
+//! hours, so a task's finish is when its unit has worked the
 //! task's operating hours from its start. A [`Timeline`] turns a clock hour into a date and time.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
@@ -17,9 +18,9 @@ pub struct CalendarRow {
     /// Availability and utilisation as fractions, 0 to 1.
     pub availability: f64,
     pub utilisation: f64,
-    /// Machines each unit on the calendar stands for from this date, 0 or more: a unit counted 2 is two machines, the
-    /// second working only while the count is 2 or more.
-    pub count: u32,
+    /// A factor on the hours of each unit on the calendar from this date, 0 or more: 2 works a unit as two machines
+    /// would, 0.5 half as long, 0 not at all.
+    pub count: f64,
 }
 
 /// A named calendar: its rows in date order, the last holding on.
@@ -48,6 +49,9 @@ impl Calendar {
             if !(0.0..=1.0).contains(&r.availability) || !(0.0..=1.0).contains(&r.utilisation) {
                 return Err(format!("{called} from {}: availability and utilisation are 0 to 100 %", r.from));
             }
+            if !(r.count.is_finite() && r.count >= 0.0) {
+                return Err(format!("{called} from {}: count is {}, 0 or more", r.from, r.count));
+            }
         }
         Ok(Calendar { name: name.to_string(), rows })
     }
@@ -65,11 +69,6 @@ impl Calendar {
     pub fn row_on(&self, day: NaiveDate) -> Option<&CalendarRow> {
         let at = self.rows.partition_point(|r| r.from <= day);
         (at > 0).then(|| &self.rows[at - 1])
-    }
-
-    /// The most machines any row counts, and at least one.
-    pub fn most(&self) -> u32 {
-        self.rows.iter().map(|r| r.count).max().unwrap_or(1).max(1)
     }
 
     fn last_from(&self) -> NaiveDate {
@@ -120,10 +119,10 @@ pub struct UnitClock {
 }
 
 impl UnitClock {
-    /// A machine's clock from the schedule's first day: its calendar, the downtime that's its own (of its calendar,
-    /// class or name: the caller picks), the days it arrives and leaves, and which of its unit's machines it is, from 1
-    /// (it works only on days the calendar counts that many).
-    pub fn new(start: NaiveDate, calendar: &Calendar, downtime: &[&Downtime], arrives: Option<NaiveDate>, leaves: Option<NaiveDate>, machine: u32) -> UnitClock {
+    /// A unit's clock from the schedule's first day: its calendar, the downtime that's its own (of its calendar, class
+    /// or name: the caller picks), the days it arrives and leaves, and its own count, a factor on its hours as its
+    /// calendar's count is (each day's hours are machine hours: rostered, lost, available and operating all times both).
+    pub fn new(start: NaiveDate, calendar: &Calendar, downtime: &[&Downtime], arrives: Option<NaiveDate>, leaves: Option<NaiveDate>, count: f64) -> UnitClock {
         // Past the last of these nothing changes, so each day after is as the last worked out.
         let mut settled = calendar.last_from();
         for d in downtime {
@@ -143,10 +142,10 @@ impl UnitClock {
             let day = start + Duration::days(i as i64);
             let on_site = arrives.is_none_or(|a| day >= a) && leaves.is_none_or(|l| day <= l);
             let h = match calendar.row_on(day) {
-                Some(r) if on_site && r.count >= machine => {
+                Some(r) if on_site => {
                     let lost: f64 = downtime.iter().filter(|d| d.from <= day && day <= d.to).map(|d| d.hours.unwrap_or(r.hours)).sum::<f64>().min(r.hours);
                     let available = (r.hours - lost) * r.availability;
-                    DayHours { rostered: r.hours, lost, available, operating: available * r.utilisation }
+                    DayHours { rostered: r.hours, lost, available, operating: available * r.utilisation }.scaled(r.count * count)
                 }
                 _ => DayHours::default(),
             };
@@ -264,13 +263,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn row(from: NaiveDate, hours: f64) -> CalendarRow {
-        CalendarRow { from, hours, availability: 1.0, utilisation: 1.0, count: 1 }
+        CalendarRow { from, hours, availability: 1.0, utilisation: 1.0, count: 1.0 }
     }
 
     #[test]
     fn a_day_s_hours_are_spread_over_it_and_a_day_of_none_passed_over() {
         let cal = Calendar::new("Fleet", vec![row(day(2027, 1, 30), 17.5), row(day(2027, 2, 2), 0.0), row(day(2027, 2, 3), 20.0)]).unwrap();
-        let clock = UnitClock::new(day(2027, 1, 30), &cal, &[], None, None, 1);
+        let clock = UnitClock::new(day(2027, 1, 30), &cal, &[], None, None, 1.0);
         let line = Timeline { start: day(2027, 1, 30) };
         assert_eq!(clock.time_after(0.0, 8.75), Some(12.0), "half a 17.5-hour day is noon");
         assert_eq!(when(line.at(clock.time_after(0.0, 35.0).unwrap())), "2027-02-01 00:00");
@@ -287,10 +286,10 @@ pub(crate) mod tests {
     /// leaves after 5 January; 3 January is lost whole and 4 January loses 6 hours: 15.84 + 0 + 11.52 + 15.84 = 43.2.
     #[test]
     fn downtime_availability_and_utilisation_take_hours_off_in_that_order() {
-        let cal = Calendar::new("Fleet", vec![CalendarRow { from: day(2027, 1, 1), hours: 22.0, availability: 0.9, utilisation: 0.8, count: 1 }]).unwrap();
+        let cal = Calendar::new("Fleet", vec![CalendarRow { from: day(2027, 1, 1), hours: 22.0, availability: 0.9, utilisation: 0.8, count: 1.0 }]).unwrap();
         let shut = Downtime { who: "Fleet".into(), from: day(2027, 1, 3), to: day(2027, 1, 3), hours: None, reason: "Shutdown".into() };
         let wet = Downtime { who: "EX1".into(), from: day(2027, 1, 4), to: day(2027, 1, 4), hours: Some(6.0), reason: "Wet".into() };
-        let clock = UnitClock::new(day(2027, 1, 1), &cal, &[&shut, &wet], Some(day(2027, 1, 2)), Some(day(2027, 1, 5)), 1);
+        let clock = UnitClock::new(day(2027, 1, 1), &cal, &[&shut, &wet], Some(day(2027, 1, 2)), Some(day(2027, 1, 5)), 1.0);
         assert!((clock.op_at(120.0) - 43.2).abs() < 1e-9);
         assert!((clock.time_after(0.0, 43.2).unwrap() - 120.0).abs() < 1e-9, "the work ends as 5 January does");
         assert_eq!(clock.time_after(0.0, 43.3), None, "it leaves before more is done");
@@ -300,26 +299,27 @@ pub(crate) mod tests {
         assert!((h.available - 54.0).abs() < 1e-9 && (h.operating - 43.2).abs() < 1e-9);
     }
 
-    /// 24 hours a day, counting 1 machine, then 2 from 2 January, then none from 4 January: the first machine works
-    /// three days (72 h), the second two (48 h), and neither after.
+    /// 24 hours a day, the calendar counting 1, then 2 from 2 January, 0.5 from 3 January and none from 4 January:
+    /// 24 + 48 + 12 = 84 operating hours, and none after. A unit counted 1.5 on it has half as many again, 126; its
+    /// rostered hours are machine hours too.
     #[test]
-    fn a_machine_works_only_while_the_calendar_counts_it() {
+    fn a_count_is_a_factor_on_a_unit_s_hours() {
         let counted = |from, count| CalendarRow { count, ..row(from, 24.0) };
-        let cal = Calendar::new("Dig", vec![counted(day(2027, 1, 1), 1), counted(day(2027, 1, 2), 2), counted(day(2027, 1, 4), 0)]).unwrap();
-        assert_eq!(cal.most(), 2);
-        let first = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1);
-        let second = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 2);
-        assert_eq!((first.op_at(24.0 * 10.0), second.op_at(24.0 * 10.0)), (72.0, 48.0));
-        assert_eq!(second.next_working(0.0), Some(24.0), "the second starts on 2 January");
-        assert_eq!(second.time_after(0.0, 10.0), Some(34.0));
-        assert_eq!(first.time_after(0.0, 73.0), None, "no machine works from 4 January");
-        assert_eq!(second.hours_to(24.0 * 10.0).rostered, 48.0);
+        let cal = Calendar::new("Dig", vec![counted(day(2027, 1, 1), 1.0), counted(day(2027, 1, 2), 2.0), counted(day(2027, 1, 3), 0.5), counted(day(2027, 1, 4), 0.0)]).unwrap();
+        let one = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1.0);
+        let more = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1.5);
+        assert_eq!((one.op_at(24.0 * 10.0), more.op_at(24.0 * 10.0)), (84.0, 126.0));
+        assert_eq!(one.time_after(0.0, 48.0), Some(36.0), "24 h the first day, then 48 h a day: 24 more by noon");
+        assert_eq!(one.time_after(0.0, 84.1), None, "nothing works from 4 January");
+        assert_eq!(more.hours_to(24.0 * 10.0).rostered, 126.0);
+        let bad = Calendar::new("Dig", vec![counted(day(2027, 1, 1), -1.0)]).unwrap_err();
+        assert_eq!(bad, "the calendar Dig from 2027-01-01: count is -1, 0 or more");
     }
 
     #[test]
     fn a_calendar_that_ends_with_no_hours_ends_the_unit_s_work() {
         let cal = Calendar::new("", vec![row(day(2027, 1, 1), 10.0), row(day(2027, 1, 3), 0.0)]).unwrap();
-        let clock = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1);
+        let clock = UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1.0);
         assert_eq!(clock.time_after(0.0, 20.0), Some(48.0));
         assert_eq!(clock.time_after(0.0, 25.0), None);
         assert_eq!(clock.next_working(50.0), None);

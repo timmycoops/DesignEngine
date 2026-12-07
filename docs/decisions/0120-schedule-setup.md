@@ -139,12 +139,30 @@ sketch is agreed; **ws3** Python and Copy for AI.
   16:00 on 2 January, the second machine digging S4 from 00:00 on 2 January; Dig replaced by one row of 20 hours and 2
   machines with the calendar Other left as it was, 36 h; the whole table replaced by Dig at 1 machine, 50 h again; a
   date given twice refused. In `zd-sched`: a clock counting 1, 2, then 0 machines (72 h and 48 h), rows out of order
-  sorted, a count of 1.5 refused, machines matched by unit, machine and class. Exact throughout.
+  sorted, a count of 1.5 refused, machines matched by unit, machine and class. Exact throughout. *Changed the same day:
+  the count is a factor, next bullet.*
+
+- **The count a factor on a unit's hours, and a formula if wanted** (`schedule/count-as-factor`). Tim, 7 December, on
+  the machines above: "Equipment count should just be a factor for each machine and be able to use a formula to
+  calculate it also. You can link it to a calendar if you want though". A unit is no longer split into `EX1 #1`,
+  `EX1 #2`. The equipment table gains **`count`**, each unit's own factor, and the calendar's `count` is a factor from
+  its date; both are numbers of 0 or more (1.5 allowed), empty 1, and a unit's hours each day are times both:
+  (rostered − downtime) × availability × utilisation × the unit's count × its calendar's count. Its rostered, lost,
+  available and operating hours in the period tables are machine hours, times the same. The check says the counted
+  units, "1 unit (EX1 ×2.5)". Any column of the five setup tables may be a calculated column (0099): `schedule.run`
+  works them all out on every row first, as their grids show them, so a unit's count can be
+  `lookup("Fleet plan", "machines", unit=row.unit)` or any formula on its row; a row a formula gives nothing is
+  refused, naming the table, the column and the row, never read as an empty cell. Tests, worked by hand on the same
+  five strips: Dig counting 1 then 2 from 2 January, 24 h on the first day and 48 a day after, done at 37 h, 13:00 on
+  2 January; Dig at 20 hours counting 2, 40 a day, 30 h; Dig at 24 counting 1, 50 h; the equipment's count a lookup
+  giving EX1 2.5, 60 a day, 20 h, the equipment table left a formula; the lookup with no row for EX1 refused. In
+  `zd-sched`: a clock counting 1, 2, 0.5 then 0 (84 h), a unit counted 1.5 on it (126 h, rostered hours 126 too), a
+  count below zero refused, a count in words refused for a calendar row and an equipment row. Exact throughout.
 
 ## Known limits
 
-- A count is machines of one unit, all alike: a machine of its own rate or calendar is a unit of its own in the
-  equipment table.
+- A count speeds a unit up as more machines would; they are alike and share its tasks one at a time. A machine of its
+  own rate or calendar is a unit of its own in the equipment table.
 - Re-reading the calendars table's own CSV file (`table.refresh_input`) puts it back to that file, rows read in later
   gone; read later files with Update records, or make the calendar the file you keep.
 

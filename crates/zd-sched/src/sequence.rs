@@ -223,7 +223,7 @@ pub(crate) mod tests {
     /// Round the clock from 1 January 2027: a clock hour is an operating hour.
     pub(crate) fn round_the_clock(fleet: &Fleet) -> Vec<UnitClock> {
         let cal = Calendar::new("", vec![row(day(2027, 1, 1), 24.0)]).unwrap();
-        fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1)).collect()
+        fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 1), &cal, &[], None, None, 1.0)).collect()
     }
 
     pub(crate) fn run(table: &zd_core::Table, plan: &Plan, fleet: &Fleet, clocks: &[UnitClock]) -> Vec<Event> {
@@ -308,7 +308,7 @@ pub(crate) mod tests {
     }
 
     fn unit(name: &str) -> Unit {
-        Unit { name: name.into(), class: "PC5500".into(), calendar: String::new(), arrives: None, leaves: None, of: String::new(), machine: 1 }
+        Unit { name: name.into(), class: "PC5500".into(), calendar: String::new(), arrives: None, leaves: None, count: 1.0 }
     }
 
     fn rate(n: usize, who: &str, process: usize, wh: &str, x: f64, priority: f64) -> RateRow {
@@ -341,13 +341,13 @@ pub(crate) mod tests {
         let table = strip_table(1, 1);
         let plan = plan_tasks(&table, &dig_processes()).unwrap();
         let fleet = Fleet {
-            units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: "Day".into(), arrives: None, leaves: None, of: String::new(), machine: 1 }, Unit { name: "LD1".into(), class: String::new(), calendar: "Half".into(), arrives: None, leaves: None, of: String::new(), machine: 1 }],
+            units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: "Day".into(), arrives: None, leaves: None, count: 1.0 }, Unit { name: "LD1".into(), class: String::new(), calendar: "Half".into(), arrives: None, leaves: None, count: 1.0 }],
             rows: vec![rate(1, "EX1", 0, "", 1000.0, 1.0), rate(2, "LD1", 1, "", 500.0, 1.0)],
         };
         let full = Calendar::new("Day", vec![row(day(2027, 1, 1), 24.0)]).unwrap();
-        let half = Calendar::new("Half", vec![CalendarRow { from: day(2027, 1, 1), hours: 12.0, availability: 1.0, utilisation: 1.0, count: 1 }]).unwrap();
+        let half = Calendar::new("Half", vec![CalendarRow { from: day(2027, 1, 1), hours: 12.0, availability: 1.0, utilisation: 1.0, count: 1.0 }]).unwrap();
         let lost = Downtime { who: "EX1".into(), from: day(2027, 1, 1), to: day(2027, 1, 1), hours: Some(14.0), reason: "Service".into() };
-        let clocks = vec![UnitClock::new(day(2027, 1, 1), &full, &[&lost], None, None, 1), UnitClock::new(day(2027, 1, 1), &half, &[], None, None, 1)];
+        let clocks = vec![UnitClock::new(day(2027, 1, 1), &full, &[&lost], None, None, 1.0), UnitClock::new(day(2027, 1, 1), &half, &[], None, None, 1.0)];
         let events = run(&table, &plan, &fleet, &clocks);
         // EX1 has 10 hours on 1 January, spread over the day: U waste is done at midnight (24 h). LD1's U coal is 10 of
         // its 12 hours a day: 20 clock hours into 2 January (44 h). L waste waits for it (down the stack), 10 h round the
@@ -360,9 +360,9 @@ pub(crate) mod tests {
     #[test]
     fn a_unit_takes_only_what_it_can_finish_before_it_leaves() {
         let plan = plan_tasks(&strip_table(1, 2), &dig_processes()[..1]).unwrap();
-        let fleet = Fleet { units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: String::new(), arrives: None, leaves: Some(day(2027, 1, 1)), of: String::new(), machine: 1 }], rows: vec![rate(1, "EX1", 0, "", 1000.0, 1.0)] };
+        let fleet = Fleet { units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: String::new(), arrives: None, leaves: Some(day(2027, 1, 1)), count: 1.0 }], rows: vec![rate(1, "EX1", 0, "", 1000.0, 1.0)] };
         let cal = Calendar::new("", vec![row(day(2027, 1, 1), 24.0)]).unwrap();
-        let clocks = vec![UnitClock::new(day(2027, 1, 1), &cal, &[], None, Some(day(2027, 1, 1)), 1)];
+        let clocks = vec![UnitClock::new(day(2027, 1, 1), &cal, &[], None, Some(day(2027, 1, 1)), 1.0)];
         let table = strip_table(1, 2);
         let s = sequence(&plan, &fleet, &Assign::new(&table, &plan, &fleet).unwrap(), &clocks);
         // 24 hours on site: B1 U, then B1 L (first in the table's order), 20 h; B2 U would end at 30 h, past its leaving,
