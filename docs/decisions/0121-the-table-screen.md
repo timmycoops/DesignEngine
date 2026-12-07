@@ -87,7 +87,7 @@ with the project, beside the Tables side's tabs (`tableLook.ts`); a picked node 
 whole table and says so. App tests: which columns show, Find, Down to, the tree opened to a kept node, the look saved
 and read back.
 
-**ws3, set-up as sheets.** Levels, Fields, Parameters, Dataflow and Inputs open docked on the right of the table, one at
+**ws3, set-up as sheets** (#361). Levels, Fields, Parameters, Dataflow and Inputs open docked on the right of the table, one at
 a time, never a dialog in front of it; Checks (from Analyse) and Ready for a schedule (from the header) the same. A
 sheet's left edge is dragged to widen it, a double click puts its own width back; which sheet is open and how wide are
 kept with the project as the rest of the look. Levels and Fields are the dialogs' own contents in a docked frame
