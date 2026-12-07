@@ -804,7 +804,8 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
   const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions (Reserves Base)');
   if (!assumptions) return expect('the demo has its assumptions table', false);
   showPanel(api, 'params');
-  const panel = () => document.querySelector<HTMLElement>('[data-tool-panel="parameters"]');
+  // The table's Parameters sheet (decision 0121, decision 7), not the Library's editor kept in the page behind it.
+  const panel = () => document.querySelector<HTMLElement>('[data-slot="table-sheet"][data-sheet="parameters"] [data-tool-panel="parameters"]');
   await ownChip('Reserves assumptions (Reserves Base)');
   for (let k = 0; k < 50 && !panel()?.querySelector('[data-slot="parameters-grid"]'); k++) await wait(100);
   const details = await objectDetails(assumptions.id);
@@ -812,7 +813,13 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
   const t = details.measures.parameters;
   // Turned: the filters then the parameters down the side, the table's rows across.
   const sides = [...(panel()?.querySelectorAll<HTMLElement>('[data-slot="parameters-grid"] tbody tr[data-param]') ?? [])].map((h) => h.dataset.param);
-  expect("the grid shows the table's filters then its parameters down the side", JSON.stringify(sides) === JSON.stringify([...t.filters, ...t.columns.map((c) => c.name)]), sides.length);
+  expect("the grid shows the table's filters then its parameters down the side", JSON.stringify(sides) === JSON.stringify([...t.filters, ...t.columns.map((c) => c.name)]), {
+    sides: sides.length,
+    editors: document.querySelectorAll('[data-tool-panel="parameters"]').length,
+    sheets: [...document.querySelectorAll<HTMLElement>('[data-slot="table-sheet"]')].map((e) => e.dataset.sheet),
+    chips: [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].map((c) => `${c.dataset.name}${c.className.includes('font-semibold') ? ' *' : ''}`),
+    grids: document.querySelectorAll('[data-slot="parameters-grid"]').length,
+  });
   expect("a column across a row of the table", panel()?.querySelectorAll('[data-slot="parameters-grid"] thead th[data-row]').length === t.rows.length, t.rows.length);
 
   // The picked solid's values, in gold, where the engine says they come from.

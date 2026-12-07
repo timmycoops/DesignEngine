@@ -26,13 +26,13 @@ test('each tab keeps its own view and parameters', () => {
   showParam('resb');
   openItem('case', 'c50');
   assert.equal(tableViewNow(), 'grid', 'a table opens on its grid, whatever another shows');
-  setTableView('build');
-  assert.equal(tableViewOf('base'), 'parameters', "base kept what it showed (its Parameters, asked for last)");
+  setTableView('analyse');
+  assert.equal(tableViewOf('base'), 'ranges', 'base kept what it showed (its Ranges)');
   assert.equal(paramOf('base'), 'resb');
   assert.equal(paramOf('c50'), null);
   setTableView('grid', 'base');
   assert.equal(tableViewOf('base'), 'grid', 'a tab not in front can be switched by name');
-  assert.equal(tableViewNow(), 'build', 'the table in front unchanged');
+  assert.equal(tableViewNow(), 'analyse', 'the table in front unchanged');
   resetItems();
 });
 

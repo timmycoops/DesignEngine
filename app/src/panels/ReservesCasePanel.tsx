@@ -534,12 +534,12 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         <span className="h-4 w-px bg-border" />
         <DataflowChain state={state} open={openState?.dataflow ?? null} addOns={addOnNames} fallback={column?.dataflow ?? '…'} onOpen={(d) => (setSetupOpen(false), setOpenFlow(d.reserves ? null : d.dataflow))} />
         {openRow && <span className="text-muted-foreground">rows, on {rangeWords(openRow)}</span>}
-        {/* Its settings are on Build now, from the reserves step (decision 0117, decision 2). */}
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => openSettings(table.id)} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from: on Build, from its reserves step">
+        {/* Its settings are in the table's Dataflow sheet (decision 0121, decision 7). */}
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => openSettings(table.id)} data-slot="case-setup" title="Its add-ons, settings tables in order and where each field comes from, in the Dataflow sheet beside this">
           <Settings2 className="size-3" /> Settings…
         </Button>
-        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('build', table.id)} data-slot="case-build" title="Back to Build: its schema, inputs and steps">
-          ‹ Build
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setTableView('grid', table.id)} data-slot="case-build" title="Back to the table">
+          ‹ The table
         </Button>
         <span className="ml-auto flex flex-wrap items-center gap-x-3">
           {fold !== 'one' && <CaseFigures cases={cases} open={table.id} />}

@@ -23,5 +23,5 @@ export { ok, quiet, refused, SAID_CLASS, type Said, saidOf, saidOfError, type Sa
 export { SaidLine } from './SaidLine';
 export { Check, Disclosure, PanelButton, TextButton } from './buttons';
 export { TextInput } from './TextInput';
-export { DialogList, KitDialog } from './Dialog';
+export { DialogList, KitDialog, KitSheet } from './Dialog';
 export { FlagBadge, PercentSlider, ShownRow, ShownSection } from './shown';

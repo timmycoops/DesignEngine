@@ -9,6 +9,7 @@ import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButt
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { setTableView } from '@/workspace/tablesSide';
+import { openSheet } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
 import { fmt } from './format';
 import { askGrid, withRanges } from './ranges';
@@ -177,7 +178,7 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
         )}
         <div className="mt-2 flex items-center gap-1 px-1 text-muted-foreground">
           <span className="font-semibold">Checks</span>
-          <PanelButton row className="ml-auto h-6" onClick={() => setTableView('build', table.id)} title="Checks are made and changed on Build, under Checks" data-slot="analyse-new-check">
+          <PanelButton row className="ml-auto h-6" onClick={() => openSheet(table.id, 'checks')} title="Checks are made and changed in the Checks sheet beside this" data-slot="analyse-new-check">
             <Plus className="size-3" /> Check
           </PanelButton>
         </div>
@@ -234,7 +235,7 @@ export function AnalyseView({ table }: { table: { id: string; name: string } }) 
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         {checked ? (
-          <CheckPane table={table} result={checked} lists={lists} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} onChange={() => setTableView('build', table.id)} />
+          <CheckPane table={table} result={checked} lists={lists} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} onChange={() => openSheet(table.id, 'checks')} />
         ) : draft ? (
           <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
         ) : (

@@ -1,289 +1,77 @@
 import { open as openFile } from '@tauri-apps/plugin-dialog';
-import { ArrowDown, ArrowUp, Play, Plus, RefreshCw, X } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
-import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, SAID_CLASS, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
+import { Disclosure, FilterInput, IconButton, ok, PanelButton, refused, SAID_CLASS, type Said, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
-import { onItem, openItem, setTableView, takeSettings } from '@/workspace/tablesSide';
+import { openItem, setTableView } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
-import { CaseSetup } from './CaseSetup';
-import { FieldsDialog } from './FieldsDialog';
-import { LevelsDialog } from './LevelsDialog';
-import { SchemaSheet } from './SchemaSheet';
-import { fillsAll, fillWords, LEVEL_SETS, levelSet } from './levelWords';
+import { fillsAll, fillWords } from './levelWords';
 import { blocksFitting } from './newCase';
-import { runTableSteps } from './tableRun';
 import { byHandRow } from './buildWords';
 import { askCheck } from './checks';
 import { CheckForm, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
 import { askGrid } from './ranges';
+import { openSheet, setLook } from './tableLook';
 import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleReady';
 
 /**
- * A table's Build tab (decision 0117, decisions 2 and 5 to 8; the Build a table plan's workstream 2b): its schema, its
- * inputs and its steps, each with its + buttons, and Run. Nothing has to come first, and an empty part says what its +
- * buttons do. Every change is a command, the table's next revision, one undo; Run runs the steps one at a time with
- * Cancel between them, as one undo.
+ * A table's set-up parts, shown in the sheets docked beside the table (decision 0121, decision 7; before it, the Build
+ * tab of decision 0117): its inputs, its steps, its checks and whether a schedule can map it, each with its + buttons.
+ * Nothing has to come first, and an empty part says what its + buttons do. Every change is a command, the table's next
+ * revision, one undo.
  */
-export function BuildView({ table }: { table: { id: string; name: string } }) {
+
+/** The table's inputs and steps, and its model, read again whenever the project changes. */
+export function useBuild(table: string) {
   const { summary } = useWorkspace();
   const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
   const [build, setBuild] = useState<Build | null>(null);
   const [model, setModel] = useState<TableModelView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [said, setSaid] = useState<Said | null>(null);
-  // The reserves dataflow's own settings, today's Setup view, opened from its step (decision 2).
-  const [settings, setSettings] = useState(() => takeSettings(table.id));
-  // Kept in its tab, so its settings asked for while it shows open here too.
-  useEffect(() => onItem(() => takeSettings(table.id) && setSettings(true)), [table.id]);
   useEffect(() => {
     let live = true;
-    void Promise.all([tableBuildView(table.id), tableModel(table.id)])
+    void Promise.all([tableBuildView(table), tableModel(table)])
       .then(([b, m]) => live && (setBuild(b), setModel(m), setError(null)))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [table.id, changed]);
-  // Keyed by its table, so a table opened is a Build made afresh: its settings asked for are read once, as it's made.
-  useEffect(() => setSaid(null), [table.id]);
-
-  // Esc leaves its settings for Build, as Done does.
-  useEffect(() => {
-    if (!settings) return;
-    const leave = (e: KeyboardEvent) => e.key === 'Escape' && setSettings(false);
-    window.addEventListener('keydown', leave);
-    return () => window.removeEventListener('keydown', leave);
-  }, [settings]);
-
-  if (settings) return <CaseSetup table={table.id} onDone={() => setSettings(false)} />;
-  return (
-    <div className="min-h-0 flex-1 overflow-auto text-xs" data-slot="build" data-table={table.id}>
-      <RunBar table={table} steps={build?.steps.length ?? 0} onSaid={setSaid} />
-      <div className="px-3">
-        <SaidLine said={said} slot="build-said" />
-        {error && <div className="text-destructive">{error}</div>}
-      </div>
-      {build && model && (
-        <div className="max-w-[72rem] space-y-4 p-3">
-          <Schema table={table} model={model} onSaid={setSaid} />
-          <Inputs table={table} build={build} model={model} onSaid={setSaid} />
-          <Steps table={table} build={build} model={model} onSaid={setSaid} onSettings={() => setSettings(true)} />
-          <Checks table={table} onSaid={setSaid} />
-          <Ready table={table} fields={model.fields.length} changed={changed} />
-        </div>
-      )}
-    </div>
-  );
+  }, [table, changed]);
+  return { build, model, error, changed };
 }
-
-/** A part of Build: its title, what it is, its + buttons, and what's in it, or what to do where it's empty. */
-function Part({ title, line, add, empty, children, slot }: { title: string; line: string; add: ReactNode; empty: string | null; children: ReactNode; slot: string }) {
-  return (
-    <section className="rounded border border-border bg-card" data-slot={slot}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
-        <span className="text-sm font-semibold">{title}</span>
-        <span className="text-muted-foreground">{line}</span>
-        <span className="ml-auto flex flex-wrap items-center gap-1">{add}</span>
-      </div>
-      <div className="px-3 py-2">{empty ? <div className="text-muted-foreground" data-slot={`${slot}-empty`}>{empty}</div> : children}</div>
-    </section>
-  );
-}
-
-/** Run (decision 8): the steps one at a time, each said as it goes, Cancel between them, one undo. */
-function RunBar({ table, steps, onSaid }: { table: { id: string; name: string }; steps: number; onSaid: (s: Said | null) => void }) {
-  const { runRecord, undoTo } = useWorkspace();
-  const [line, setLine] = useState<string | null>(null);
-  const cancel = useRef(false);
-  const run = async () => {
-    cancel.current = false;
-    onSaid(null);
-    setLine('Starting…');
-    try {
-      onSaid(await runTableSteps(table, { runRecord, undoTo }, setLine, () => cancel.current));
-    } finally {
-      setLine(null);
-    }
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5" data-slot="build-run-bar">
-      <PanelButton row variant="default" disabled={line !== null} onClick={() => void run()} title="Runs the steps in order, one undo; never reads an input again (Refresh does)" data-slot="build-run">
-        <Play className="size-3" /> Run
-      </PanelButton>
-      {line !== null ? (
-        <>
-          <span className="text-muted-foreground" data-slot="build-running">
-            {line}
-          </span>
-          <PanelButton row onClick={() => (cancel.current = true)} title="Stops before the next step and takes back what this Run did" data-slot="build-cancel">
-            Cancel
-          </PanelButton>
-        </>
-      ) : (
-        <span className="text-muted-foreground">{steps === 0 ? 'No steps: Run reads its solids again, if it has any, and nothing else.' : 'Runs its steps in order, one undo.'}</span>
-      )}
-    </div>
-  );
-}
-
-const KIND_WORDS: Record<string, string> = { source: 'from its inputs', entered: 'typed in', written: 'by a step', calculated: 'a formula' };
 
 /**
- * Schema (decision 5; decision 0118): two parts, the levels (the table's structure, top down) and then the fields (what
- * sits inside it), each with how it adds up; levels named before any data, Strip › Block › Seam in one click; + Field
- * before or after any data.
+ * A part: its title, what it is, its + buttons, and what's in it, or what to do where it's empty. Bare, it is a sheet's
+ * whole body, the sheet's own title and line said above it, so only its buttons and what's in it show.
  */
-function Schema({ table, model, onSaid }: { table: { id: string; name: string }; model: TableModelView; onSaid: (s: Said | null) => void }) {
-  const { runRecord } = useWorkspace();
-  const [dialog, setDialog] = useState<'levels' | 'schema' | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
-  const [words, setWords] = useState(false);
-  const [unit, setUnit] = useState('');
-  const [kind, setKind] = useState('source');
-  // The first ten, so Inputs and Steps stay in sight; the rest a click away.
-  const [allFields, setAllFields] = useState(false);
-  const shown = allFields ? model.fields : model.fields.slice(0, 10);
-  const add = async () => {
-    const reply = await runRecord('table.add_field', { table: table.id, name: name.trim(), words, unit: unit.trim(), kind });
-    onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') ?? `${name} added`));
-    if (!reply.error) (setName(''), setUnit(''));
-  };
-  const levels = model.levels;
-  const setOf = async (names: string[]) => {
-    const reply = await runRecord('table.levels', { table: table.id, levels: levelSet(names) });
-    onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') ?? `levels ${names.join(' › ')}`));
-  };
+function Part({ title, line, add, empty, children, slot, bare = false }: { title: string; line: string; add: ReactNode; empty: string | null; children: ReactNode; slot: string; bare?: boolean }) {
   return (
-    <Part
-      title="Schema"
-      line="Its levels, the structure every row sits in, then its fields, what each row holds."
-      slot="build-schema"
-      empty={null}
-      add={
-        <>
-          <PanelButton row onClick={() => setDialog('levels')} data-slot="build-levels">
-            Levels…
-          </PanelButton>
-          <PanelButton row onClick={() => setDialog('schema')} title="The whole schema as one sheet: many changes, Excel copy and paste, one Apply, one undo" data-slot="build-edit-schema">
-            Edit schema…
-          </PanelButton>
-          <PanelButton row onClick={() => setAdding((a) => !a)} data-slot="build-add-field">
-            <Plus className="size-3" /> Field
-          </PanelButton>
-        </>
-      }
-    >
-      <div className="space-y-2">
-        <div className="rounded border border-border bg-muted/40 px-2 py-1.5" data-slot="build-levels-part">
-          <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Levels</div>
-          {levels.length ? (
-            <div className="flex flex-wrap items-center gap-1" data-slot="build-levels-chain">
-              {levels.map((l, i) => (
-                <span key={l.name} className="inline-flex items-center gap-1">
-                  {i > 0 && <span className="text-muted-foreground">›</span>}
-                  <span className="rounded border border-border bg-card px-1.5 py-0.5 font-semibold" data-slot="build-level" data-name={l.name} title={positionsTip(l.positions ?? [])}>
-                    {l.name}
-                  </span>
-                  <span className="text-muted-foreground tabular-nums">{(l.positions ?? []).length.toLocaleString('en-AU')}</span>
-                </span>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2" data-slot="build-levels-none">
-              <span className="text-muted-foreground">None yet. Name them before any data, top down:</span>
-              {LEVEL_SETS.map((names) => (
-                <PanelButton row key={names.join('›')} onClick={() => void setOf(names)} data-slot="build-levels-set" data-names={names.join(' › ')}>
-                  {names.join(' › ')}
-                </PanelButton>
-              ))}
-              <span className="text-muted-foreground">or Levels… to type your own.</span>
-            </div>
-          )}
+    <section className={cn('min-h-0', bare ? 'flex flex-1 flex-col gap-2' : 'rounded border border-border bg-card')} data-slot={slot}>
+      {bare ? (
+        add && <div className="flex flex-wrap items-center gap-1">{add}</div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
+          <span className="text-sm font-semibold">{title}</span>
+          <span className="text-muted-foreground">{line}</span>
+          <span className="ml-auto flex flex-wrap items-center gap-1">{add}</span>
         </div>
-        <div className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Fields</div>
-        {adding && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-border p-1.5" data-slot="build-field-form">
-            <TextInput className="h-6 w-40" value={name} onChange={setName} label="The field's name" placeholder="name" />
-            <Select className="h-6 w-28" value={words ? 'words' : 'numbers'} onChange={(e) => setWords(e.target.value === 'words')} aria-label="Numbers or words">
-              <option value="numbers">numbers</option>
-              <option value="words">words</option>
-            </Select>
-            {!words && <TextInput className="h-6 w-20" value={unit} onChange={setUnit} label="Its unit" placeholder="unit" />}
-            <Select className="h-6 w-40" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What fills it">
-              <option value="source">from its inputs</option>
-              <option value="entered">typed in</option>
-              <option value="written">by a step</option>
-            </Select>
-            <PanelButton row variant="default" disabled={!name.trim()} onClick={() => void add()} data-slot="build-field-add">
-              Add the field
-            </PanelButton>
-          </div>
-        )}
-        {model.fields.length === 0 ? (
-          <div className="text-muted-foreground" data-slot="build-schema-empty">
-            No fields yet. + Field lays one out before any data; an input or a step that brings fields adds them at the end.
-          </div>
-        ) : (
-          <table className="w-full border-collapse" data-slot="build-fields-table">
-            <thead className="text-left text-[11px] text-muted-foreground">
-              <tr>
-                <th className="py-0.5 pr-2 font-semibold">Field</th>
-                <th className="py-0.5 pr-2 font-semibold">Filled</th>
-                <th className="py-0.5 pr-2 font-semibold">Unit</th>
-                <th className="py-0.5 pr-2 font-semibold">Basis</th>
-                <th className="py-0.5 font-semibold">Adds up</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((f) => (
-                <tr key={f.name} className="border-t border-border" data-slot="build-field" data-name={f.name}>
-                  <td className="py-0.5 pr-2">{f.name}</td>
-                  <td className="py-0.5 pr-2 text-muted-foreground">{KIND_WORDS[f.kind] ?? f.kind}</td>
-                  <td className="py-0.5 pr-2 text-muted-foreground">{f.text ? 'words' : f.unit || '–'}</td>
-                  <td className={cn('py-0.5 pr-2 text-muted-foreground', f.needs_basis && 'text-warning')}>{f.basis ? f.basis.replace('_', ' ') : f.needs_basis ? 'needs one' : '–'}</td>
-                  <td className="py-0.5 text-muted-foreground">{f.rule ? ruleWords(f.rule) : '–'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {model.fields.length > 10 && (
-          <Disclosure open={allFields} onToggle={() => setAllFields((a) => !a)} slot="build-fields-more">
-            {allFields ? 'The first ten only' : `${model.fields.length - shown.length} more fields`}
-          </Disclosure>
-        )}
-      </div>
-      {dialog === 'levels' && <LevelsDialog table={table.id} name={table.name} onClose={() => setDialog(null)} />}
-      {dialog === 'schema' && <SchemaSheet table={table.id} name={table.name} onClose={() => setDialog(null)} />}
-    </Part>
+      )}
+      <div className={cn(bare ? 'min-h-0 flex-1 overflow-auto' : 'px-3 py-2')}>{empty ? <div className="text-muted-foreground" data-slot={`${slot}-empty`}>{empty}</div> : children}</div>
+    </section>
   );
-}
-
-/** A level's positions on hover: how many, and the first dozen. */
-function positionsTip(positions: string[]): string {
-  if (positions.length === 0) return 'No positions yet: an input fills them';
-  return `${positions.length.toLocaleString('en-AU')} positions: ${positions.slice(0, 12).join(', ')}${positions.length > 12 ? '…' : ''}`;
-}
-
-/** How a field adds up, in a word or two. */
-function ruleWords(rule: { by: string; field?: string }): string {
-  if (rule.by === 'sum') return 'adds';
-  if (rule.by === 'weighted_by') return `weighted by ${rule.field ?? ''}`.trim();
-  return rule.by.replace('_', ' ');
 }
 
 /**
  * Inputs (decision 6): a row each with its rows; Refresh and Remove; + From solids, + From a CSV, + By hand. Under each,
  * how it fills the table's levels (decision 0118): by name, or a column picked where the names differ.
  */
-function Inputs({ table, build, model, onSaid }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void }) {
+export function Inputs({ table, build, model, onSaid, bare, opening = null }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; bare?: boolean; opening?: 'solids' | 'hand' | null }) {
   const { runRecord } = useWorkspace();
-  const [form, setForm] = useState<'solids' | 'hand' | 'again' | null>(null);
+  const [form, setForm] = useState<'solids' | 'hand' | 'again' | null>(opening);
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
   const csv = async () => {
     const path = await openFile({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] });
@@ -303,6 +91,7 @@ function Inputs({ table, build, model, onSaid }: { table: { id: string; name: st
       title="Inputs"
       line="Where its rows come from. Each is read when it's added, and again only on Refresh."
       slot="build-inputs"
+      bare={bare}
       empty={build.inputs.length === 0 && !form ? '+ From solids copies block solids onto a layer of its own, a row a solid; + From a CSV reads a file, a row a line; + By hand types rows in.' : null}
       add={
         <>
@@ -451,7 +240,7 @@ function ByHand({ table, onDone }: { table: { id: string; name: string }; onDone
 }
 
 /** Steps (decision 7): a row each, in order, with up, down and Remove; + Interrogate, + Dataflow, + Script, + Formula. */
-function Steps({ table, build, model, onSaid, onSettings }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; onSettings: () => void }) {
+export function Steps({ table, build, model, onSaid, onSettings }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; onSettings: () => void }) {
   const { summary, runRecord } = useWorkspace();
   const [form, setForm] = useState<'interrogate' | 'reserves' | 'rows' | 'script' | 'formula' | null>(null);
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
@@ -510,8 +299,8 @@ function Steps({ table, build, model, onSaid, onSettings }: { table: { id: strin
             </span>
             {s.step.kind === 'reserves' && (
               <>
-                <PanelButton row onClick={() => setTableView('recipe', table.id)} title="Follow a block through its steps: what each read and did" data-slot="build-step-open">
-                  Its steps
+                <PanelButton row onClick={() => setTableView('recipe', table.id)} title="Follow a block through its steps in place of the table: what each read and did" data-slot="build-step-open">
+                  A step at a time
                 </PanelButton>
                 <PanelButton row onClick={onSettings} title="Its add-ons, settings tables in order and where each field comes from" data-slot="build-step-settings">
                   Settings…
@@ -548,7 +337,7 @@ function Steps({ table, build, model, onSaid, onSettings }: { table: { id: strin
  * Checks (0117, workstream 4b): a line each, a tick, cross or question, its name and what it found, worked out whenever
  * shown, so a Run updates them. + Check opens the short form; a failed check's rows open on Analyse.
  */
-function Checks({ table, onSaid }: { table: { id: string; name: string }; onSaid: (s: Said | null) => void }) {
+export function Checks({ table, onSaid, bare }: { table: { id: string; name: string }; onSaid: (s: Said | null) => void; bare?: boolean }) {
   const { runRecord } = useWorkspace();
   const { checks, error } = useTableChecks(table.id);
   const [form, setForm] = useState<{ editing: CheckResult | null } | null>(null);
@@ -567,6 +356,7 @@ function Checks({ table, onSaid }: { table: { id: string; name: string }; onSaid
       title="Checks"
       line={checks && checks.length > 0 ? (failing > 0 ? `${failing} of ${checks.length} failing. A check never stops Run.` : 'Whether its numbers hold, worked out whenever shown.') : 'Whether its numbers hold, worked out whenever shown. None are needed.'}
       slot="build-checks"
+      bare={bare}
       empty={checks && checks.length === 0 && !form ? 'No checks: + Check adds one. No rows like these (ash: >40), a total within a tolerance of a number or another table, or every block balances.' : null}
       add={
         <PanelButton row variant={form && !form.editing ? 'default' : 'outline'} onClick={() => setForm(form && !form.editing ? null : { editing: null })} title="A check on its numbers: no rows like these, a total within a tolerance, or every block balances" data-slot="build-add-check">
@@ -598,10 +388,9 @@ function Checks({ table, onSaid }: { table: { id: string; name: string }; onSaid
  * what's missing, and beside one not met the button that fixes it: Levels…, Fields… on the field it names, or the Grid on
  * the first node named twice. Worked out whenever shown; a failing check is said, never a reason it isn't ready.
  */
-function Ready({ table, fields, changed }: { table: { id: string; name: string }; fields: number; changed: string }) {
+export function Ready({ table, fields, changed, bare }: { table: { id: string; name: string }; fields: number; changed: string; bare?: boolean }) {
   const [ready, setReady] = useState<ScheduleReady | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<ReadyFix | null>(null);
   useEffect(() => {
     let live = true;
     void tableScheduleReady(table.id)
@@ -611,10 +400,12 @@ function Ready({ table, fields, changed }: { table: { id: string; name: string }
       live = false;
     };
   }, [table.id, changed]);
-  useEffect(() => setDialog(null), [table.id]);
+  // Each fix opens where it's made: the Levels or Fields sheet in this one's place, or the Grid on the node named twice.
   const fix = (f: ReadyFix) => {
-    if (f.kind !== 'grid') return setDialog(f);
+    if (f.kind === 'levels') return openSheet(table.id, 'levels');
+    if (f.kind === 'fields') return openSheet(table.id, 'fields', { focus: f.focus, needsOnly: f.needsOnly });
     askGrid({ table: table.id, when: f.when, then: 'open' });
+    setLook(table.id, { show: 'grid' });
     setTableView('grid', table.id);
   };
   const head = ready ? readyHeadline(ready) : null;
@@ -623,6 +414,7 @@ function Ready({ table, fields, changed }: { table: { id: string; name: string }
       title="Ready for a schedule"
       line="The four lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted."
       slot="build-ready"
+      bare={bare}
       empty={null}
       add={null}
     >
@@ -644,8 +436,6 @@ function Ready({ table, fields, changed }: { table: { id: string; name: string }
           )}
         </div>
       )}
-      {dialog?.kind === 'levels' && <LevelsDialog table={table.id} name={table.name} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'fields' && <FieldsDialog table={table.id} name={table.name} focus={dialog.focus} needsOnly={dialog.needsOnly} onClose={() => setDialog(null)} />}
     </Part>
   );
 }

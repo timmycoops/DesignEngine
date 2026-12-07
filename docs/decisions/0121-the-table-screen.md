@@ -77,6 +77,35 @@ Timings: the demo's tables (1,436 and 2,847 leaves) 0.3–0.7 ms a field. A made
 144,000 leaves (60 strips × 200 blocks × 12 seams): seam × strip 34–36 ms, block × strip 56–58 ms, one strip's seam ×
 block 18–20 ms.
 
+**ws2, the screen** (#360). A table's tab is its header line (its name, its menu, what it has: leaves, levels, fields,
+inputs, steps, parameter tables; Up to date or Out of date; Ready for a schedule), the ribbon (Home, Set up, Analyse,
+Share) and the table. The inner tabs, the bar's view choice, the controls row and the filter bar went. Breakdown opens
+first; the total column is last and on; leaf headings, the corner's path and zeros as a dash as decision 4 says. Up to
+5,000 leaves across (question 1), only the columns on screen drawn (`LEAVES_SHOWN`, tested with 5,001 leaves). The view,
+View nodes, the total, Follow the pick, Main or Every fields, the picked node and the folders closed are kept per table
+with the project, beside the Tables side's tabs (`tableLook.ts`); a picked node gone from the table falls back to the
+whole table and says so. App tests: which columns show, Find, Down to, the tree opened to a kept node, the look saved
+and read back.
+
+**ws3, set-up as sheets.** Levels, Fields, Parameters, Dataflow and Inputs open docked on the right of the table, one at
+a time, never a dialog in front of it; Checks (from Analyse) and Ready for a schedule (from the header) the same. A
+sheet's left edge is dragged to widen it, a double click puts its own width back; which sheet is open and how wide are
+kept with the project as the rest of the look. Levels and Fields are the dialogs' own contents in a docked frame
+(`KitSheet`, `KitDialog`'s props), so nothing in them changed; Edit schema… stays a sheet in front, reached from both,
+and + Field moved into Fields. Parameters is what the table owns in the editor, its parameter tables first, then its
+dataflows and their formulas, with Run; the editor follows an object picked in the view while it is open, never one left
+picked from before, and a chip picked again brings its object back. Dataflow is what
+Run does in order (Build's steps, with their + buttons) and the table's own reserves dataflow in the editor, its steps
+on or off; A step at a time shows the case in place of the table, and Settings… shows the dataflow's settings in the
+sheet (Done or Esc back). Inputs is Build's Inputs part. The Build tab, the Parameters view and Its steps as a tab went;
+a table just made opens on itself with Inputs beside it, and Use a template… leaves Dataflow open. The ribbon's Set up
+tab holds the five sheets with their actions (Edit schema…, A step at a time, Settings…, + From solids, + By hand, Use
+a template…, Take in again…, Update records…); Run has Cancel. App tests: a new table's Inputs, Settings… on the
+Dataflow sheet, a sheet's button opening, giving way and closing, the sheet and its width saved and read back.
+
 ## Known limits
 
 - The pivot is a read only: it isn't saved (question 4) and the screen for it comes in ws6.
+- Charts and views and Ranges still show in place of the table until ws6 makes them sheets; Checks is a sheet already,
+  because Build, its home, went in ws3.
+- Changed only, Put it back and Plan by strip and block wait for ws5 and later; they aren't on the ribbon yet.

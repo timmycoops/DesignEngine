@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { tableModel, type TableLevel, type TableModelView } from '@/bridge';
-import { Choice, IconButton, KitDialog, ok, PanelButton, refused, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
+import { Choice, IconButton, KitDialog, KitSheet, ok, PanelButton, refused, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import {
@@ -40,7 +40,9 @@ const TD = 'border-b border-border/40 px-2 py-1';
  * Excel. Rows off a Fixed list show at the foot, added with a click or all by Add what the data brings. One Set runs
  * `table.levels`, one undo.
  */
-export function LevelsDialog({ table, name, onClose }: { table: string; name: string; onClose: () => void }) {
+export function LevelsDialog({ table, name, onClose, docked = false, more }: { table: string; name: string; onClose: () => void; docked?: boolean; more?: ReactNode }) {
+  // Docked beside the table on its tab (decision 0121, decision 7), else a dialog in front of it.
+  const Frame = docked ? KitSheet : KitDialog;
   const { runRecord } = useWorkspace();
   const [view, setView] = useState<TableModelView | null>(null);
   const [levels, setLevels] = useState<TableLevel[]>([]);
@@ -159,9 +161,10 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
   const levelRows = (l: TableLevel) => (view?.rows_at[view.levels.findIndex((v) => v.name === l.name)] ?? []).reduce((a, b) => a + b, 0);
 
   return (
-    <KitDialog
+    <Frame
       open
       onClose={onClose}
+      tools={more}
       width={1120}
       title={`Levels of ${name}`}
       line="The table's structure, top down, and each level's positions in order. Pick a level to order, add to or edit its list. An Open level takes the words its rows bring; a Fixed level's list is the record, rows off it said, never added."
@@ -459,6 +462,6 @@ export function LevelsDialog({ table, name, onClose }: { table: string; name: st
           </div>
         )}
       </div>
-    </KitDialog>
+    </Frame>
   );
 }

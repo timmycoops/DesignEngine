@@ -1,10 +1,11 @@
-// A table's Build tab (decision 0117, the Build a table plan's workstream 2b): a row typed in, Run said a step at a time,
-// and a new table opening on Build. Run with `pnpm test`.
+// A table's set-up (decision 0117, the Build a table plan's workstream 2b; its sheets, decision 0121): a row typed in,
+// Run said a step at a time, a new table opening with its Inputs, and the sheets opened and closed. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { byHandRow } from '../src/panels/buildWords.ts';
 import { ranWords, refusedWords, runningWords } from '../src/panels/tableRunWords.ts';
-import { nameOnOpen, openItem, openSettings, resetItems, takeSettings, tableViewNow, tableViewOf } from '../src/workspace/tablesSide.ts';
+import { nameOnOpen, openItem, openSettings, resetItems, tableViewNow, tableViewOf } from '../src/workspace/tablesSide.ts';
+import { lookOf, looksFrom, openSheet, sheetAskOf, toggleSheet } from '../src/panels/tableLook.ts';
 
 test('a row typed in reads each field and its value, numbers as numbers', () => {
   assert.deepEqual(byHandRow('name: stockpile A; volume: 4000; material: coal'), { name: 'stockpile A', volume: 4000, material: 'coal' });
@@ -28,19 +29,54 @@ test("Run says each step as it goes, what it ran, and which step was refused", (
   assert.equal(refusedWords('Base', plan[1], 'no solids'), 'Base (reading its solids) was refused, so nothing this Run did is kept: no solids');
 });
 
-test('a new table opens on Build; its settings asked for from its steps open Build on them, once', () => {
+test('a new table opens on itself with its Inputs beside it; Settings… opens its Dataflow sheet on them', () => {
   resetItems();
-  assert.equal(tableViewOf('t0'), 'grid', 'a table opens on its grid');
+  looksFrom({});
+  assert.equal(tableViewOf('t0'), 'grid', 'a table opens on itself');
+  assert.equal(lookOf('t0').sheet, null, 'no sheet open');
   nameOnOpen('t1');
-  assert.equal(tableViewOf('t1'), 'build', 'a table just made opens on Build');
+  assert.equal(tableViewOf('t1'), 'grid', 'a table just made opens on itself');
+  assert.equal(lookOf('t1').sheet, 'inputs', 'with its Inputs beside it');
   resetItems();
   openItem('case', 't2');
   openItem('case', 't3');
   openSettings('t2');
-  assert.equal(tableViewOf('t2'), 'build');
+  assert.equal(lookOf('t2').sheet, 'dataflow');
+  assert.equal(sheetAskOf('t2').form, 'settings');
   assert.equal(tableViewNow(), 'grid', "another table's settings leave the table in front as it was");
-  assert.equal(takeSettings('t3'), false, "asked for t2's, so t3's Build doesn't open on them");
-  assert.equal(takeSettings('t2'), true);
-  assert.equal(takeSettings('t2'), false, 'read once');
+  assert.equal(lookOf('t3').sheet, null, "asked for t2's, so t3 opens no sheet");
+  assert.equal(sheetAskOf('t3').form, undefined);
   resetItems();
+  looksFrom({});
+});
+
+test("a sheet's button opens it, closes it pressed again, and another gives way to it; each ask counted", () => {
+  looksFrom({});
+  toggleSheet('t', 'levels');
+  assert.equal(lookOf('t').sheet, 'levels');
+  const first = sheetAskOf('t').n;
+  openSheet('t', 'fields', { focus: 'ash' });
+  assert.equal(lookOf('t').sheet, 'fields', 'Fields takes the place of Levels');
+  assert.equal(sheetAskOf('t').focus, 'ash');
+  assert.ok(sheetAskOf('t').n > first, 'a new ask, so the sheet is made afresh');
+  toggleSheet('t', 'fields');
+  assert.equal(lookOf('t').sheet, null, 'pressed again, it closes');
+  looksFrom({});
+});
+
+test("the sheet open already, asked for again with nothing new, is left as it is", () => {
+  resetItems();
+  looksFrom({});
+  openItem('case', 'base');
+  openSheet('base', 'dataflow');
+  const n = sheetAskOf('base').n;
+  openSheet('base', 'dataflow');
+  assert.equal(sheetAskOf('base').n, n, 'not made afresh, so an edit in it is kept');
+  openItem('params', 'resb');
+  assert.equal(lookOf('base').sheet, 'parameters', 'Parameters asked for: its Parameters sheet');
+  const m = sheetAskOf('base').n;
+  openItem('params');
+  assert.equal(sheetAskOf('base').n, m, 'asked for again while open: left as it is, an edit in it kept');
+  resetItems();
+  looksFrom({});
 });

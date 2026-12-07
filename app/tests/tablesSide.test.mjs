@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
+import { lookOf } from '../src/panels/tableLook.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
 import { TOOLS } from '../src/tools.ts';
 
@@ -87,7 +88,8 @@ test('opening a table puts its tab in front, the one the top row runs; a result 
   assert.equal(tableViewNow(), 'grid', 'a table opens on its grid');
   openItem('params', 'resb');
   assert.deepEqual(itemNow(), { section: 'case', id: 'c50' }, "parameters asked for: the open table's Parameters");
-  assert.equal(tableViewNow(), 'parameters');
+  assert.equal(tableViewNow(), 'grid', 'the table stays in sight');
+  assert.equal(lookOf('c50').sheet, 'parameters', 'its Parameters sheet beside it');
   assert.equal(paramNow(), 'resb');
   openItem('results', 'base');
   assert.equal(caseOpen(), 'base');
@@ -98,6 +100,7 @@ test('opening a table puts its tab in front, the one the top row runs; a result 
   assert.deepEqual(itemNow(), { section: 'case', id: 'base' }, 'Tables asked for bare: the table it showed last');
   // An object a table owns opens in that table; the rest in the Library.
   openObject(objects.find((o) => o.id === 'romb'));
+  assert.equal(lookOf('base').sheet, 'parameters', "a dataflow base owns opens in base's Parameters sheet");
   assert.deepEqual(itemNow(), { section: 'case', id: 'base' });
   assert.equal(paramNow(), 'romb');
   openObject(objects.find((o) => o.id === 'res'));

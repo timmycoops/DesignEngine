@@ -48,8 +48,8 @@ test('only the columns on screen are drawn, a few spare either side', () => {
   assert.deepEqual(columnsOnScreen(0, 96, 0, 960), { first: 0, end: 0 });
 });
 
-test('a table opens on its Breakdown, the whole table picked, its leaves across and the total last', () => {
-  assert.deepEqual(LOOK, { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [] });
+test('a table opens on its Breakdown, the whole table picked, its leaves across and the total last, no sheet beside it', () => {
+  assert.deepEqual(LOOK, { show: 'breakdown', across: 'leaves', total: true, follow: true, fields: 'key', node: [], folded: [], sheet: null, width: null }, 'no sheet open, each at its own width');
   assert.deepEqual(lookOf('never seen'), LOOK);
 });
 
@@ -73,4 +73,17 @@ test("each table keeps its own look, and another project's replace them", () => 
   looksFrom({ d: { total: false } });
   assert.deepEqual(lookOf('a'), LOOK);
   assert.equal(lookOf('d').total, false);
+});
+
+test('the open sheet and its width are kept with the project; a width out of reason is brought back in', () => {
+  looksFrom({ a: { sheet: 'parameters', width: 900 }, b: { sheet: 'nonsense', width: 5 }, c: { width: 'wide' } });
+  assert.equal(lookOf('a').sheet, 'parameters');
+  assert.equal(lookOf('a').width, 900);
+  assert.equal(lookOf('b').sheet, null, 'a sheet it does not know is none');
+  assert.equal(lookOf('b').width, 320, 'too narrow, widened to the least');
+  assert.equal(lookOf('c').width, null, 'not a number: the sheet keeps its own');
+  setLook('c', { sheet: 'ready' });
+  assert.deepEqual(lookToKeep(lookOf('c')), { sheet: 'ready' }, 'only what differs is saved');
+  assert.deepEqual(looksToKeep().a, { sheet: 'parameters', width: 900 });
+  looksFrom({});
 });

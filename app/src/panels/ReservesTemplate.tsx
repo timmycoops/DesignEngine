@@ -6,6 +6,7 @@ import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
 import { setTableView } from '@/workspace/tablesSide';
+import { openSheet } from './tableLook';
 import { blocksFitting } from './newCase';
 import { STARTER_CHECK } from './checks';
 import { useTableChecks } from './ChecksView';
@@ -171,7 +172,9 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
         .map((l) => l.replace(/^Adding /, '').replace(/^\w/, (c) => c.toLowerCase()))
         .join('; ')}.`;
       onDone(ran && ran.tone !== 'ok' ? refused(`${words} Run was refused, so its steps are there to change: ${ran.text}`) : ok(ran ? `${words} ${ran.text}` : `${words} Run works it out.`));
-      setTableView('build', table.id);
+      // The table itself shown, its Dataflow beside it: what was added and what Run works out (decision 0121, decision 7).
+      setTableView('grid', table.id);
+      openSheet(table.id, 'dataflow');
     } catch (e) {
       setSaid(refused(plainRefusal(e instanceof Error ? e.message : String(e))));
     } finally {

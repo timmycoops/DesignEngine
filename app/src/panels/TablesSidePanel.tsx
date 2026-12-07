@@ -6,16 +6,15 @@ import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
 import { useLook } from '@/workspace/useLook';
-import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, paramOf, popBack, popOut, poppedNow, setTabs, showParam, tabsNow, tableViewOf } from '@/workspace/tablesSide';
+import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tabsNow, tableViewOf } from '@/workspace/tablesSide';
 import { PortalRoot } from '@/design-system/portalRoot';
 import { useCases } from './CasesBar';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
-import { LibraryFileLine, LibraryItemView, OwnObjects, TableForms, TableName, useLibraryItems, useOwnObjects } from './TableItem';
+import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
 import { AnalyseView } from './AnalyseView';
 import { RangesView } from './RangesView';
-import { BuildView } from './BuildView';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
@@ -251,17 +250,14 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
   const tableId = params.table;
   const table = summary?.objects.find((o) => o.id === tableId);
   const view = useSyncExternalStore(onItem, () => tableViewOf(tableId));
-  const param = useSyncExternalStore(onItem, () => paramOf(tableId));
-  const own = useOwnObjects(table?.id ?? null);
-  const ownShown = own.find((o) => o.id === param)?.id ?? own[0]?.id ?? null;
-  const [seen, setSeen] = useState<Set<'case' | 'params'>>(new Set());
-  const keeps = view === 'recipe' ? 'case' : view === 'parameters' ? 'params' : null;
+  // Its steps a step at a time stay made once seen, so going back to them finds the block where it was.
+  const [seenCase, setSeenCase] = useState(false);
   useEffect(() => {
-    if (keeps && !seen.has(keeps)) setSeen(new Set([...seen, keeps]));
-  }, [keeps]);
+    if (view === 'recipe') setSeenCase(true);
+  }, [view]);
   if (!table) return <Empty words="This table is gone." />;
-  // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, or what the
-  // ribbon's Set up and Analyse open in its place until each becomes a sheet beside the table.
+  // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, its set-up in
+  // sheets beside it (decision 7); a step at a time, Charts and views or Ranges shown in its place.
   return (
     <main className="flex h-full min-h-0 min-w-0 flex-col text-xs" data-slot="tables-item-view" data-table={table.id} data-view={view}>
       <ReservesTable
@@ -278,22 +274,14 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
         forms={<TableForms table={table} />}
         other={
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="table-tab" data-table={table.id} data-view={view}>
-            {view === 'build' && <BuildView table={table} />}
-            {view === 'parameters' && <OwnObjects table={table.id} own={own} shown={ownShown} onShow={(o) => showParam(o, table.id)} />}
             {view === 'analyse' && <AnalyseView table={table} />}
             {view === 'ranges' && <RangesView table={table} />}
-            {seen.has('case') && (
+            {seenCase && (
               <div className={cn('min-h-0 flex-1', view !== 'recipe' && 'hidden')}>
                 {cases.heads.length > 0 && <ReservesCasePanel caseTable={table.id} />}
               </div>
             )}
-            {seen.has('params') && (
-              <div className={cn('min-h-0 flex-1', view !== 'parameters' && 'hidden')}>
-                <Parameters shown={view === 'parameters' ? ownShown : null} list={false} />
-              </div>
-            )}
             {view === 'recipe' && !cases.heads.some((h) => h.table === table.id) && <Empty words="This table has no reserves dataflow, so no recipe to follow a step at a time." />}
-            {view === 'parameters' && own.length === 0 && <Empty words="This table runs on nothing of its own yet: Add from library, or Use a template…." />}
           </div>
         }
       />
