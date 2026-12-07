@@ -896,7 +896,7 @@ export interface ChartField {
   calculated: boolean;
 }
 
-/** What the Analyse tab lists of a table: views and charts (filters naming ranges by name), columns of words a chart
+/** What Analyse lists of a table: views and charts (filters naming ranges by name), columns of words a chart
  *  goes along, fields of numbers it draws, and the table's ranges. */
 export interface AnalyseLists {
   views: TableView[];
@@ -939,7 +939,7 @@ export interface CheckResult {
 
 export const tableChecks = (table: string) => invoke<CheckResult[]>('table_checks', { table });
 
-/** One of the four lines a schedule asks of a table (0117, workstream 5). */
+/** One of the lines a schedule asks of a table (0117, workstream 5). */
 export interface ReadyCheck {
   line: 'levels' | 'nodes' | 'positions' | 'coal_and_waste' | 'qualities';
   title: string;
@@ -952,7 +952,7 @@ export interface ReadyCheck {
   when?: Record<string, string>;
 }
 
-/** Whether a schedule can map a table: its four lines, what's missing, its schedule fields, its failing checks. */
+/** Whether a schedule can map a table: its lines (levels, nodes, positions, coal and waste, qualities), what's missing, its schedule fields, its failing checks. */
 export interface ScheduleReady {
   ready: boolean;
   lines: ReadyCheck[];
@@ -1385,7 +1385,7 @@ export interface PlannedRun {
   what: string;
 }
 
-/** An input as the Build tab shows it (decision 0117, decision 6). */
+/** An input as its Inputs sheet shows it (decision 0117, decision 6; 0121, decision 7). */
 export interface TableInputView {
   /** `solids`, `a CSV`, `rows by hand`, `another table`. */
   kind: string;
@@ -1416,14 +1416,14 @@ export type RunStep =
   | { kind: 'rows'; dataflow: string; tables?: string[]; range?: Record<string, string> }
   | { kind: 'script'; script: string; parameters?: string[] };
 
-/** A step as the Build tab shows it. */
+/** A step as its Dataflow sheet shows it. */
 export interface TableStepView {
   kind: string;
   detail: string;
   step: RunStep;
 }
 
-/** A table's inputs and steps for its Build tab, names filled in (decision 0117, decision 2). */
+/** A table's inputs and steps for its Inputs and Dataflow sheets, names filled in (decision 0117, decision 2). */
 export interface BuildView {
   table: string;
   name: string;

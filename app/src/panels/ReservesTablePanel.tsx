@@ -98,10 +98,10 @@ export function ReservesTable({
   /** Build, Parameters, Analyse, Ranges or the steps open in place of the table, till the ribbon's View goes back. */
   const tableView = useSyncExternalStore(onItem, () => tableViewOf(tableId));
   // Only a table's own tab shows something else in its place; the docked Reserves table panel always shows the table.
-  const onTable = other === undefined || tableView === 'grid';
+  const onTable = other === undefined || tableView === 'table';
   const setView = (v: Show) => {
     setLook(tableId, { show: v });
-    setTableView('grid', tableId);
+    setTableView('table', tableId);
   };
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
   const [open, setOpen] = useState<string[][]>([]);
@@ -156,7 +156,7 @@ export function ReservesTable({
   /** The table's ranges (0113): picked into the filter, or the filter saved as one. */
   const ranges = useTableRanges(table?.id ?? null);
   const [savingRange, setSavingRange] = useState<string | null>(null);
-  /** Isolate asked from the Ranges view, done once the grid has the range's filter. */
+  /** Isolate asked from the Ranges sheet, done once the table has the range's filter. */
   const [isolateAsked, setIsolateAsked] = useState<string | null>(null);
   /** The leaves filter carried to the view, and only the coal solids on the leaves kept (decision 0090). */
   const [inView, setInView] = useState(false);
@@ -1128,7 +1128,7 @@ export function ReservesTable({
                   {dataflowButton}
                 </RibbonRow>
                 <RibbonRow>
-                  <PanelButton row variant={tableView === 'recipe' ? 'default' : 'outline'} title="A block followed through its reserves dataflow in place of the table: what each step read and did" onClick={() => setTableView(tableView === 'recipe' ? 'grid' : 'recipe', tableId)} data-slot="setup-step-at-a-time">
+                  <PanelButton row variant={tableView === 'recipe' ? 'default' : 'outline'} title="A block followed through its reserves dataflow in place of the table: what each step read and did" onClick={() => setTableView(tableView === 'recipe' ? 'table' : 'recipe', tableId)} data-slot="setup-step-at-a-time">
                     A step at a time
                   </PanelButton>
                   <PanelButton row onClick={() => toSheet('dataflow', { form: 'settings' })} title="Its add-ons, settings tables in order and where each field comes from" data-slot="setup-settings">

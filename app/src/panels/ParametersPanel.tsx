@@ -59,6 +59,9 @@ const isEditable = (o: ObjectSummary) => o.kind === 'parameter_table' || o.kind 
 /** A new script being written, before it's saved (decision 0099). */
 const NEW_SCRIPT = 'new-script';
 
+/** The last of the app's asks of Parameters an editor took (`toolAsk.n`). */
+let askTaken = 0;
+
 export function Parameters({ shown = null, list = true, again = 0 }: { shown?: string | null; list?: boolean; again?: number } = {}) {
   const { summary, selection, toolAsk } = useWorkspace();
   const objects = useMemo(() => (summary?.objects ?? []).filter(isEditable), [summary]);
@@ -83,6 +86,12 @@ export function Parameters({ shown = null, list = true, again = 0 }: { shown?: s
   const [openCell, setOpenCell] = useState<OpenCell | null>(null);
   useEffect(() => {
     if (toolAsk?.panel !== 'params' || !toolAsk.mode) return;
+    // Each ask is taken once, by the first editor in sight: one made later (a Dataflow sheet's, Done on its settings)
+    // never takes an old ask again, which would open that object elsewhere and move the table out of the way. One kept
+    // hidden with nothing shown (the Library's) leaves it for the one that is.
+    if (!list && !shown) return;
+    if (toolAsk.n <= askTaken) return;
+    askTaken = toolAsk.n;
     if (toolAsk.mode.startsWith('formula:')) {
       const [, flowId, step] = toolAsk.mode.split(':');
       setId(flowId);

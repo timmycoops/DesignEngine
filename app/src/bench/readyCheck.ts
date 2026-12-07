@@ -1,6 +1,6 @@
 // `--ready <project.zdp>`: Ready for a schedule driven as Tim would (Build a table plan, workstream 5b; decision 0117).
 // The project (a copy of the demo pit saved by testdata/synthetic/workflow_demo.py) is opened: the Tables list shows a
-// tick beside Base and 50m; Base on Build shows the four lines met and its Scheduled fields. A table typed in by hand,
+// tick beside Base and 50m; Base's Ready for a schedule sheet shows the five lines met and its Scheduled fields. A table typed in by hand,
 // two rows named A and no levels: the list goes orange naming what's missing, Build's levels line has Levels… and its
 // names line Show them, which opens the Grid on the rows named A; undone. Base's in situ coal tonnes' basis taken off:
 // the coal line has Fields…, opening on the coal field; undone. Saved and opened again, still ready. With `--pictures <folder>`, the window at each
@@ -32,7 +32,7 @@ const lines = () => [...document.querySelectorAll<HTMLElement>('[data-slot="buil
 const fixOf = (name: string) => line(name)?.querySelector<HTMLButtonElement>('[data-slot="build-ready-fix"]') ?? null;
 // The table itself with Ready for a schedule beside it (decision 0121, decision 7), where Build's last part was.
 const readySheet = (table: string) => {
-  setTableView('grid', table);
+  setTableView('table', table);
   openSheet(table, 'ready');
 };
 const sheetOpen = () => q('[data-slot="table-sheet"]')?.dataset.sheet ?? null;
@@ -71,13 +71,14 @@ export async function checkReady(path: string, log: (line: string) => void, show
   expect('the Tables list ticks Base and 50m as ready', baseCell?.dataset.tone === 'ok' && cell(other.id)?.dataset.tone === 'ok', { base: baseCell?.textContent, other: cell(other.id)?.textContent });
   await picture?.('ready-1-tables-list');
 
-  // Base's Ready for a schedule, from its header: its four lines met, its Scheduled fields named.
+  // Base's Ready for a schedule, from its header: its five lines met (levels, nodes, positions, coal and waste,
+  // qualities), its Scheduled fields named.
   openItem('case', base.id);
   readySheet(base.id);
   const head = await until(() => q('[data-slot="build-ready-head"]'), 20_000);
   q('[data-slot="build-ready"]')?.scrollIntoView();
   const met = lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`);
-  expect('Ready for a schedule: four lines met, no buttons', head?.dataset.ready === 'true' && met.length === 4 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
+  expect('Ready for a schedule: five lines met, no buttons', head?.dataset.ready === 'true' && met.length === 5 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
   const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
   expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
   await picture?.('ready-2-build');

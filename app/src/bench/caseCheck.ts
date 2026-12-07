@@ -6,6 +6,7 @@ import type { DockviewApi } from 'dockview-react';
 import { type CaseHeadline, caseHeadlines, openProject, type ProjectSummary, runCommand, tableSetupView, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
+import { closeSheet } from '../panels/tableLook';
 import { openHome, setTableView } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
@@ -175,6 +176,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // The working area by the dock's width (Case tab layout plan, decisions 6 and 8): the tab given the window, then
   // narrowed to 1,399 and 999 px. Step, units table and block map side by side to the foot; under 1,400 the block map
   // under the step; under 1,000 the units table under both and the header's figures in the pill's tip.
+  // Parameters opened above is a sheet beside the table (decision 0121, workstream 3): closed, the case has the width.
+  if (base) closeSheet(base.id);
+  await wait(300);
   const caseTab = document.querySelector<HTMLElement>('[data-tool-panel="case"]');
   const casePanel = api.getPanel('case');
   if (casePanel && !api.hasMaximizedGroup()) api.maximizeGroup(casePanel);
@@ -401,9 +405,19 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   }, 15_000);
   expect('then both are up to date', !!upToDate);
   // The case's dataflows are a chain on the header (decision 3): a click on one opens it.
-  document.querySelector<HTMLElement>('[data-slot="case-band"] [data-slot="case-chain-link"][data-dataflow="Check haulage"]')?.click();
-  const rowView = await until(() => document.querySelector('[data-slot="row-dataflow"]'), 15_000);
-  expect('Open shows the row dataflow', !!rowView && (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check haulage'));
+  // Clicked again until it holds: the case view read again after the Run follows the table's pick back to the reserves
+  // dataflow, as a block picked there does.
+  const rowView = await until(() => {
+    const view = document.querySelector('[data-slot="row-dataflow"]');
+    if (!view) document.querySelector<HTMLElement>('[data-slot="case-band"] [data-slot="case-chain-link"][data-dataflow="Check haulage"]')?.click();
+    return view;
+  }, 20_000);
+  expect('Open shows the row dataflow', !!rowView && (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check haulage'), {
+    view: !!rowView,
+    open: document.querySelector('[data-slot="case-dataflow"]')?.textContent,
+    links: [...document.querySelectorAll<HTMLElement>('[data-slot="case-chain-link"]')].map((e) => e.dataset.dataflow),
+    bands: document.querySelectorAll('[data-slot="case-band"]').length,
+  });
   const rowStep = (name: string) => document.querySelector<HTMLElement>(`[data-slot="row-dataflow"] [data-slot="case-step"][data-step="${name}"]`)?.click();
   rowStep('tkm');
   const tkm = () => document.querySelector<HTMLElement>('[data-slot="row-totals"] tr[data-column$="tkm"]');
@@ -466,7 +480,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   };
 
   // Copy table (0112, on the table's bar): Base as Check copy, its own recipe and solids; its row dataflow copied.
-  document.querySelector<HTMLElement>('[data-slot="table-copy"]')?.click();
+  // Copy… is on its Share ribbon tab (decision 0121, workstream 2).
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="table-bar"] [data-ribbon-tab="share"]'), 10_000))?.click();
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="table-copy"]'), 10_000))?.click();
   await typeIn("The copy's name", 'Check copy');
   document.querySelector<HTMLElement>('[data-slot="copy-table-make"]')?.click();
   const copied = await until(() => rowOf('Check copy'), 90_000);
@@ -547,7 +563,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // Done: back to the Dataflow sheet's steps, the reserves step with Settings… on it.
   document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
   const back = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);
-  expect('Done leaves its settings for the steps', !!back);
+  expect('Done leaves its settings for the steps', !!back, { setup: !!document.querySelector('[data-slot="setup"]'), steps: document.querySelectorAll('[data-slot="build-steps"]').length, sheet: document.querySelector('[data-slot="table-sheet"]')?.textContent?.slice(0, 200) ?? null });
+  await picture?.('case-setup-done');
   // Esc does the same, opened again from the reserves step.
   document.querySelector<HTMLElement>('[data-slot="build-step-settings"]')?.click();
   await until(() => document.querySelector('[data-slot="setup-title"]'), 5_000);
@@ -576,7 +593,9 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   naming?.blur();
   await until(() => (document.querySelector('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Check new' ? true : null), 15_000);
   const undosBefore: number = await undoMark();
-  document.querySelector<HTMLElement>('[data-slot="table-template"]')?.click();
+  // Use a template… is on its Set up ribbon tab (decision 0121, workstream 3).
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="table-bar"] [data-ribbon-tab="setup"]'), 10_000))?.click();
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="table-template"]'), 10_000))?.click();
   const form = () => document.querySelector<HTMLElement>('[data-slot="template"]');
   const layerPick = await until(() => {
     const sel = form()?.querySelector<HTMLSelectElement>('select[aria-label="The layer the blocks are on"]');
@@ -599,14 +618,14 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const allDone = [...(form()?.querySelectorAll<HTMLElement>('[data-slot="template-question"]') ?? [])].every((q) => q.dataset.done === 'yes');
   expect(
     'every question answered: the sentence says what it will add, all of it, Run too',
-    allDone && !!modelWas && second()?.done === 'yes' && /^Adds to Check new: [\d,]+ blocks copied onto Check new solids, an Interrogate step reading [\d,]+ coal blocks from .+ and the reserves dataflow, a copy of Reserves Base's recipe and settings; then runs it\. One undo takes it all back\.$/.test(sentence),
+    allDone && !!modelWas && second()?.done === 'yes' && /^Adds to Check new: [\d,]+ blocks copied onto Check new solids, an Interrogate step reading [\d,]+ coal blocks from .+, the reserves dataflow, a copy of Reserves Base's recipe and settings and the check Every block balances; then runs it\. One undo takes it all back\.$/.test(sentence),
     sentence,
   );
   await picture?.('template');
   form()?.querySelector<HTMLElement>('[data-slot="template-go"]')?.click();
   const lines = await until(() => {
     const l = [...(form()?.querySelectorAll('[data-slot="template-progress"] li') ?? [])].map((li) => li.textContent ?? '');
-    return l.length === 4 ? l : null;
+    return l.length === 5 ? l : null;
   }, 10_000);
   const said = await until(() => {
     const t = document.querySelector('[data-slot="table-said"]')?.textContent ?? '';
@@ -614,10 +633,13 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   }, 240_000);
   const undosAfter: number = await undoMark();
   expect(
-    'Add Reserves ticks off its lines, adds the solids, Interrogate and the reserves dataflow and runs them, the template closed, all of it one undo',
-    lines?.[0]?.startsWith('Copying') === true && lines?.[3] === 'Running it' && !!said && said.includes('Ran Check new') && !form() && undosAfter === undosBefore + 1,
+    'Add Reserves ticks off its lines, adds the solids, Interrogate, the reserves dataflow and its check and runs them, the template closed, all of it one undo',
+    lines?.[0]?.startsWith('Copying') === true && lines?.[3] === 'Adding the check Every block balances' && lines?.[4] === 'Running it' && !!said && said.includes('Ran Check new') && !form() && undosAfter === undosBefore + 1,
     { lines, said: said?.slice(0, 240), undos: undosAfter - undosBefore },
   );
+  // Its Dataflow sheet, from Set up (still the ribbon's tab in front after Use a template…).
+  if (!document.querySelector('[data-slot="table-sheet"][data-sheet="dataflow"]')) (await until(() => document.querySelector<HTMLElement>('[data-slot="setup-dataflow"]'), 10_000))?.click();
+  await until(() => document.querySelectorAll('[data-slot="build-step"]').length >= 2, 15_000);
   const steps = [...document.querySelectorAll<HTMLElement>('[data-slot="build-step"]')].map((s) => s.dataset.kind);
   expect('its Dataflow sheet shows its steps: Interrogate, then the reserves dataflow', steps.join() === 'interrogate,reserves', steps);
   const fresh = await until(() => (figure('Check new', 'rom_coal') > 0 ? rowOf('Check new') : null), 30_000);
@@ -627,8 +649,15 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // Its settings, from its reserves step: its own solids, copied onto Check new solids, and its own settings tables.
   document.querySelector<HTMLElement>('[data-slot="build-step-settings"]')?.click();
   const own = await until(() => document.querySelector<HTMLElement>('[data-slot="setup-own-solids"]'), 10_000);
-  const settings = (await tableSetupView(rowOf('Check new')?.table ?? '')).setup;
-  const baseSetup = (await tableSetupView(rowOf('Reserves Base')?.table ?? '')).setup;
+  const checkNew = rowOf('Check new')?.table;
+  const baseTable = rowOf('Reserves Base')?.table;
+  if (!checkNew || !baseTable) {
+    expect("Check new's settings show its own solids", false, { check_new: !!checkNew, base: !!baseTable });
+    clearInterval(freshen);
+    return { ...results, failures };
+  }
+  const settings = (await tableSetupView(checkNew)).setup;
+  const baseSetup = (await tableSetupView(baseTable)).setup;
   expect(
     "Check new's settings show its own solids and read as many settings tables as Reserves Base, its own copies",
     own?.dataset.layer === 'Check new solids' && (settings.tables?.length ?? 0) === (baseSetup.tables?.length ?? 0) && (settings.tables ?? []).every((t) => !(baseSetup.tables ?? []).includes(t)),

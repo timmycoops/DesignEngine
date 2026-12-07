@@ -19,10 +19,10 @@ import { openSheet } from '../panels/tableLook.ts';
 export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule';
 
 /**
- * What a table's tab shows (decision 0121): `grid`, the table itself (Breakdown, Grid or Balance, its set-up in sheets
- * beside it); in its place, its reserves dataflow a step at a time (`recipe`), Charts and views (`analyse`) or Ranges.
+ * What a table's tab shows (decision 0121): `table`, the table itself (its view kept in its look: Breakdown, Grid,
+ * Balance, Pivot table or Chart, its sheets beside it); or in its place its reserves dataflow a step at a time (`recipe`).
  */
-export type TableView = 'grid' | 'recipe';
+export type TableView = 'table' | 'recipe';
 
 /** A library file's item as the list shows it, its id in the list `lib:` and its name. */
 export const LIBRARY_PREFIX = 'lib:';
@@ -113,8 +113,8 @@ const views = new Map<string, TableView>();
 const params = new Map<string, string>();
 /** The table in front, or none with the Tables tab in front. */
 const front = (): string | null => (open.section === 'case' ? open.id : null);
-/** How a table is shown: its tab's own view, its grid until asked otherwise. */
-export const tableViewOf = (table: string | null): TableView => (table ? (views.get(table) ?? 'grid') : 'grid');
+/** How a table is shown: the table itself until a step at a time is asked for. */
+export const tableViewOf = (table: string | null): TableView => (table ? (views.get(table) ?? 'table') : 'table');
 /** How the table in front is shown. */
 export const tableViewNow = (): TableView => tableViewOf(front());
 /** The table's own parameter table or dataflow shown in its Parameters. */
@@ -126,7 +126,7 @@ export function showParam(id: string, table: string | null = front()) {
   params.set(table, id);
   tell();
 }
-/** Shows a table itself, or a step at a time, its charts and views or its ranges: the table in front unless named. */
+/** Shows a table itself, or a step at a time in its place: the table in front unless named. */
 export function setTableView(to: TableView, table: string | null = front() ?? caseNow) {
   if (!table) return;
   views.set(table, to);
@@ -157,10 +157,10 @@ export function openItem(section: Section, id: string | null = null) {
     section = id && id !== OBJECTS ? 'case' : 'home';
     if (section === 'home') id = null;
   }
-  // A result is a table's grid now, opened in Tables (decision 0112).
+  // A result is a table now, opened in Tables (decision 0112).
   let asked: TableView | null = null;
   if (section === 'results') {
-    asked = 'grid';
+    asked = 'table';
     section = 'case';
   }
   // Parameters asked for: the table's own, in its Parameters sheet; with no table open, the Library.
@@ -268,7 +268,7 @@ let naming: string | null = null;
 export function nameOnOpen(table: string) {
   naming = table;
   // A new table opens on itself, empty, with its Inputs beside it (decision 0121, decision 7).
-  views.set(table, 'grid');
+  views.set(table, 'table');
   openSheet(table, 'inputs');
 }
 export function takeNaming(table: string): boolean {

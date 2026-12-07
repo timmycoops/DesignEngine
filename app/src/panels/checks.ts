@@ -113,11 +113,3 @@ export function checkRowsWords(rows: Pick<MarkRows, 'count' | 'rows' | 'solids'>
   return `${head}${shown}; ${n(rows.solids.length)} solid${rows.solids.length === 1 ? '' : 's'} on them`;
 }
 
-/** A check asked for on Analyse (from Build's line), taken once as Analyse opens on that table. */
-const asked = new Map<string, string>();
-export const askCheck = (table: string, check: string) => void asked.set(table, check);
-export function takeAskedCheck(table: string): string | null {
-  const check = asked.get(table) ?? null;
-  asked.delete(table);
-  return check;
-}

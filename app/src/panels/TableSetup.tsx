@@ -447,7 +447,7 @@ export function Checks({ table, onSaid, bare }: { table: { id: string; name: str
 }
 
 /**
- * Ready for a schedule (0117, workstream 5b): the four lines a schedule asks of a table, each a tick or an orange ! with
+ * Ready for a schedule (0117, workstream 5b): the five lines a schedule asks of a table, each a tick or an orange ! with
  * what's missing, and beside one not met the button that fixes it: Levels…, Fields… on the field it names, or the Grid on
  * the first node named twice. Worked out whenever shown; a failing check is said, never a reason it isn't ready.
  */
@@ -469,13 +469,13 @@ export function Ready({ table, fields, changed, bare }: { table: { id: string; n
     if (f.kind === 'fields') return openSheet(table.id, 'fields', { focus: f.focus, needsOnly: f.needsOnly });
     askGrid({ table: table.id, when: f.when, then: 'open' });
     setLook(table.id, { show: 'grid' });
-    setTableView('grid', table.id);
+    setTableView('table', table.id);
   };
   const head = ready ? readyHeadline(ready) : null;
   return (
     <Part
       title="Ready for a schedule"
-      line="The four lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted."
+      line="The five lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted."
       slot="build-ready"
       bare={bare}
       empty={null}
@@ -503,7 +503,7 @@ export function Ready({ table, fields, changed, bare }: { table: { id: string; n
   );
 }
 
-/** One of the four lines: its mark, its title, what it found, and the button that fixes it where it isn't met. */
+/** One of the five lines: its mark, its title, what it found, and the button that fixes it where it isn't met. */
 function ReadyLine({ line, fields, onFix }: { line: ReadyCheck; fields: number; onFix: (f: ReadyFix) => void }) {
   const tone = line.ok ? 'ok' : 'warning';
   const f = readyFix(line);

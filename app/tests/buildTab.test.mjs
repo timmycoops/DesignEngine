@@ -32,10 +32,10 @@ test("Run says each step as it goes, what it ran, and which step was refused", (
 test('a new table opens on itself with its Inputs beside it; Settings… opens its Dataflow sheet on them', () => {
   resetItems();
   looksFrom({});
-  assert.equal(tableViewOf('t0'), 'grid', 'a table opens on itself');
+  assert.equal(tableViewOf('t0'), 'table', 'a table opens on itself');
   assert.equal(lookOf('t0').sheet, null, 'no sheet open');
   nameOnOpen('t1');
-  assert.equal(tableViewOf('t1'), 'grid', 'a table just made opens on itself');
+  assert.equal(tableViewOf('t1'), 'table', 'a table just made opens on itself');
   assert.equal(lookOf('t1').sheet, 'inputs', 'with its Inputs beside it');
   resetItems();
   openItem('case', 't2');
@@ -43,7 +43,7 @@ test('a new table opens on itself with its Inputs beside it; Settings… opens i
   openSettings('t2');
   assert.equal(lookOf('t2').sheet, 'dataflow');
   assert.equal(sheetAskOf('t2').form, 'settings');
-  assert.equal(tableViewNow(), 'grid', "another table's settings leave the table in front as it was");
+  assert.equal(tableViewNow(), 'table', "another table's settings leave the table in front as it was");
   assert.equal(lookOf('t3').sheet, null, "asked for t2's, so t3 opens no sheet");
   assert.equal(sheetAskOf('t3').form, undefined);
   resetItems();

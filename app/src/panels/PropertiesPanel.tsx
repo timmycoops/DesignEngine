@@ -752,7 +752,7 @@ function InTable({ solid, revision }: { solid: string; revision: number }) {
           title={`${found.name}'s grid on the Tables side, its leaf marked`}
           onClick={() => {
             openItem('case', found.table);
-            setTableView('grid');
+            setTableView('table');
             openTool('case');
           }}
           data-slot="solid-table-open"

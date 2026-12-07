@@ -111,7 +111,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   expect('a dataflow shows its steps, its parameter table by name and its fields', !!flow && flowParts.every(([, ok]) => ok), { found: !!flow, why: notShown, parts: flowParts });
   const base = await shown('Reserves Base', 'Insitu by seam');
   for (let k = 0; k < 50 && !(document.body.textContent ?? '').includes('Working section by seam'); k++) await wait(100);
-  const parts = ['Reserves table', 'Imported by seam', 'Insitu by seam', 'Insitu by bench', 'Working section by seam', 'Loss by seam', 'Dilution by seam', 'ROM by seam', 'Scheduled by seam', 'Clean coal by seam', 'Total', '6,461,308', 'tonnes ad t'].map((w) => [w, !!(document.body.textContent ?? '').includes(w)] as const);
+  const parts = ['Reserves table', 'Imported by seam', 'Insitu by seam', 'Insitu by bench', 'Working section by seam', 'Loss by seam', 'Dilution by seam', 'ROM by seam', 'Scheduled by seam', 'Total', '6,461,308', 'tonnes ad t'].map((w) => [w, !!(document.body.textContent ?? '').includes(w)] as const);
   expect('a reserves table shows each top folder by seam and by bench, with its totals', parts.every(([, ok]) => ok), { found: !!base, parts, around: base ? base.slice(Math.max(0, base.indexOf('Reserves table') - 50), base.indexOf('Reserves table') + 400) : null });
 
   // The Reserves table tab (decision 0075): fields as rows, a node's children across, as Tim reads it.
@@ -150,7 +150,10 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   expect("a block's fields run down the side, its seams across, its total last", JSON.stringify(heads()) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1 > M', 'Pit > 3 > B1 > L', 'Pit > 3 > B1']), heads());
   const cells = (field: string) => [...(panel()?.querySelectorAll<HTMLElement>(`tr[data-field="${CSS.escape(field)}"] td`) ?? [])].slice(1).map((c) => c.textContent ?? '');
   expect("its ROM coal is the engine's: its seams 10,840.1, 18,541.2 and 35,137.9 m³, the block 64,519.3", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['10,840.1', '18,541.2', '35,137.9', '64,519.3']), cells('ROM\\Coal\\volume'));
-  expect('each stage folder is a group of rows', ['Imported', 'Insitu', 'Loss', 'Dilution', 'ROM', 'Scheduled', 'Clean coal'].every((f) => !!panel()?.querySelector(`tr[data-folder="${f}"]`)));
+  // Clean coal is ROM's: the engine writes it as ROM\Clean coal (0074), a folder inside ROM.
+  const stageFolders = ['Imported', 'Insitu', 'Loss', 'Dilution', 'ROM', 'Scheduled', 'ROM\\Clean coal'];
+  const missing = stageFolders.filter((f) => !panel()?.querySelector(`tr[data-folder="${CSS.escape(f)}"]`));
+  expect('each stage folder is a group of rows, clean coal inside ROM', missing.length === 0, { missing });
   // The leaves filtered (decision 0088, workstream 4): seam U alone, B1's total is its U, 10,840.1 m³, its only column.
   const filterBox = () => panel()?.querySelector<HTMLInputElement>('input[aria-label="Filter the leaves"]') ?? null;
   const typeFilter = async (text: string) => {
@@ -986,8 +989,13 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
 
   // Every block run again into the table (decision 0086): each block's balance of coal and waste, Imported › Insitu ›
   // ROM › Scheduled with what moved between them, leaves nothing unaccounted; ROM coal in the balance is ROM coal.
-  pressIn(nb()?.querySelector<HTMLElement>('[data-slot="case-run-again"]') ?? null, 'every block');
-  for (let k = 0; k < 300 && !said().startsWith('Every block run again'); k++) await wait(100);
+  // Every block runs from Run ▾ (0107): Run again, the table's next revision.
+  const runSaid = () => document.querySelector('[data-slot="case-run-said"]')?.textContent ?? '';
+  const saidBefore = runSaid();
+  document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
+  for (let k = 0; k < 50 && !document.querySelector('[data-slot="case-run-all"]'); k++) await wait(100);
+  document.querySelector<HTMLElement>('[data-slot="case-run-all"]')?.click();
+  for (let k = 0; k < 600 && !(runSaid() !== saidBefore && runSaid().startsWith('Ran ')); k++) await wait(100);
   const table = summary.objects.find((o) => o.kind === 'table' && o.name === tableName);
   let blocks = 0;
   let worst = 0;
@@ -1011,8 +1019,8 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   }
   expect(
     'every block run again balances: coal and waste through Imported, Insitu, ROM and Scheduled leave nothing unaccounted',
-    said().startsWith('Every block run again') && blocks > 0 && without === 0 && worst < 1e-9 && romMatches,
-    { blocks, without, worst, romMatches },
+    runSaid().startsWith('Ran ') && blocks > 0 && without === 0 && worst < 1e-9 && romMatches,
+    { blocks, without, worst, romMatches, said: runSaid().slice(0, 160) },
   );
   // The Reserves table tab beside (decision 0086, workstream 2): the node's Balance, a row a stage with every check
   // holding; and back on Breakdown, its coal's thickness shown, which no add-up rule gave before.

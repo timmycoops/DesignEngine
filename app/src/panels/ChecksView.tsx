@@ -225,8 +225,8 @@ export function CheckPane({ table, result, lists, said, onSelect, onChange }: { 
         <span className="text-muted-foreground">
           {CHECK_KIND_WORDS[result.check.kind]} · {OUTCOME[result.outcome].words}
         </span>
-        <PanelButton row className="ml-auto" onClick={onChange} title="Change it on Build, under Checks" data-slot="check-pane-change">
-          Change on Build
+        <PanelButton row className="ml-auto" onClick={onChange} title="Its form, above the list" data-slot="check-pane-change">
+          Change it
         </PanelButton>
       </div>
       <div className="mt-1" data-slot="check-pane-said">

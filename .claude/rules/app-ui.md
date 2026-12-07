@@ -32,12 +32,28 @@ changes the map here first, in its own decision.
   each (the engine's `tables_list`: levels, rows, what it's made from, last run, Schedule), + New table (`table.new`,
   opened with its name ready to type over) at the top, Library at the right. The library
   is a page of its own (`libraryRows`: the dataflows and parameter tables no table owns, the scripts, the library
-  file's items, + New script); the Objects table is on Design, not here. A table open fills it: its bar
-  (`TableItem.tsx`) starts with ‹ All tables and its name, renamed in place; its tabs Build (`BuildView.tsx`: Schema,
-  Inputs, Steps and Run, each change a command; Run through `panels/tableRun.ts`, the engine's `table_run_steps` a step at
-  a time, one undo), Grid, Parameters and Ranges, the Recipe opened from the reserves step; as its grid (`TableItem.tsx`) as its grid, its Recipe a step at a
-  time, its own Parameters in the one editor, its Analyse (`AnalyseView.tsx`, 0117 workstream 3b: views and charts by name down the left, a chart's short form redrawn as it changes, drawn with ECharts from `echarts/core` in the app's look through `panels/analyse.ts`, a click showing a mark's rows and Select its solids; the Grid's Save view… and View… picker, a view opened through `askGrid` with `then: 'open'`), its checks (0117 workstream 4b: Build's Checks section under Steps, a line each with a tick, cross or question from `useTableChecks`, + Check's short form `CheckForm` in `ChecksView.tsx`, words in `panels/checks.ts`; Analyse lists them under the charts and a check picked shows its rows in `RowsBox` with Select its solids; the Tables list's Checks column from `tables_list`; Use a template adds Every block balances), or its Ranges (`RangesView.tsx`, 0113: named filters made, changed, renamed, deleted, shown and isolated; the grid's range picker and Save as range, the Setup's Input by a range, all through `panels/ranges.ts`, ranges named by name in the app and by id in the engine), with Copy table, Compare, Save to library and Add from library; a
-  library item; the Parameters editor for one the Library lists. Each section is an item in `PANELS`
+  file's items, + New script); the Objects table is on Design, not here.
+  A table open is the whole screen (0121, `ReservesTablePanel.tsx`): its header line (‹ All tables, its name renamed in place, what it has, each opening its sheet, Up to date or Out of date, Ready for a schedule), its
+  ribbon (`TableRibbon.tsx`: Home, Set up, Analyse, Share), then the table. How it looks is display state per table in
+  `panels/tableLook.ts` (the view, leaves or children across, the total column, the pick, folders, the sort and hidden
+  fields, the open sheet and its width), saved with `table_tabs`, never a revision. The views: Breakdown (the default:
+  the tree of nodes on the left, fields down in their folders, the pick's leaves or children across, the total last),
+  Grid (a leaf a row, `TableGridView.tsx`), Balance, and from Analyse the Pivot table (`PivotView.tsx` over the
+  engine's `table_pivot`, every cell by the field's own rule; `panels/pivotTable.ts`) and Chart (`AnalyseView.tsx`'s
+  `AnalyseChart`, ECharts from `echarts/core` through `panels/analyse.ts`), both beside the tree, the pick setting what
+  goes in. Everything else is a sheet docked on the right (`TableSheets.tsx`, one at a time, its edge dragged), never a
+  dialog in front of the table: Levels, Fields, Parameters, Dataflow, Inputs (set-up, decision 7), Checks (a check's
+  rows open under it), Ready for a schedule, Saved views, Ranges (`RangesView.tsx`, 0113, through `panels/ranges.ts`),
+  Compare with… and Report. A sheet asks the table to show something through `askGrid` (a saved view, a range's Show
+  or Isolate), which brings Home forward. Right-click works on everything the table shows (decision 8): one
+  `RightClickMenu` from the kit an area, the target read from `data-node`, `data-col`, `data-folder` and the like. Run
+  (`panels/tableRun.ts`, the engine's `table_run_steps` a step at a time, one undo) is kept in `panels/tableRuns.ts` by
+  the revisions its records read and wrote; while the table is at that revision the line under the ribbon says what
+  changed, each number shows its difference (`panels/runDiff.ts`, the earlier revision read through
+  `reserves_breakdown`'s `revision`), Changed only narrows, and Put it back undoes it. In the table's place only a step
+  at a time (`setTableView('recipe')`; `'table'` is the table itself). Use a template…, Take in again…, Copy table…,
+  Save to library… and Add from library… are forms under the ribbon (`TableForms`).
+  The side also shows a library item, and the Parameters editor for one the Library lists. Each section is an item in `PANELS`
   (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the
   table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
@@ -54,9 +70,10 @@ changes the map here first, in its own decision.
     solids and Interrogate read it, and say what it takes where their own choice was. A new tool that takes solids
     reads it too.
   - Running a case: Run in the top row (`CaseRun`), on the table in front (no picker: the tab is the table, 0117).
-  - Making a reserves table from solids: Use a template… on a table's bar, Reserves (`ReservesTemplate.tsx`, 0117
+  - Making a reserves table from solids: Use a template… on a table's Set up ribbon tab, Reserves (`ReservesTemplate.tsx`, 0117
     workstream 2c: Make a table's questions of 0116 asked of the table open, steps added, one undo). Design's Solids row
-    has New table from these blocks (works-on): a new table with them as its first input, opened on Build.
+    has New table from these blocks (works-on): a new table with them as its first input, opened with its Inputs sheet
+    beside it.
   - Editing a settings table: Parameters. Elsewhere it's shown and links there.
   - A workflow: one document.
   - Shaping design outputs for a dataflow: a prepared input, under Inputs.

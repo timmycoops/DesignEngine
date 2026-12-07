@@ -307,11 +307,11 @@ function ReportSheet({ table, onClose }: { table: Table; onClose: () => void }) 
   );
 }
 
-/** Ready for a schedule (0117, workstream 5b): the four lines a schedule asks of it, each fix a click away. */
+/** Ready for a schedule (0117, workstream 5b): the five lines a schedule asks of it, each fix a click away. */
 function ReadySheet({ table, onClose }: { table: Table; onClose: () => void }) {
   const { model, changed } = useBuild(table.id);
   return (
-    <KitSheet title="Ready for a schedule" line="The four lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted." onClose={onClose}>
+    <KitSheet title="Ready for a schedule" line="The five lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted." onClose={onClose}>
       <Ready table={table} fields={model?.fields.length ?? 0} changed={changed} bare />
     </KitSheet>
   );
