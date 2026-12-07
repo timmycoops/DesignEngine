@@ -58,7 +58,7 @@ export function CaseRun() {
   if (!table)
     return (
       <span className="ml-3 text-xs text-muted-foreground" data-slot="case-run" data-case="">
-        {other ? `${other.name}: Run on its Build` : 'Open a table to run it here'}
+        {other ? `${other.name}: Run is on its Home tab` : 'Open a table to run it here'}
       </span>
     );
   const run = async (what: 'stale' | 'all' | DataflowState) => {

@@ -291,8 +291,8 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
             ))}
             {view && shown.needs.length + shown.groups.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-2 py-2 text-muted-foreground">
-                  No field fits.
+                <td colSpan={6} className="px-2 py-2 text-muted-foreground" data-slot="fields-none">
+                  {view.fields.length === 0 ? 'No fields yet. + Field lays one out; Use a template… or + From solids brings them with the rows.' : 'No field fits.'}
                 </td>
               </tr>
             )}

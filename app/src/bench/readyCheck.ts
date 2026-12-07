@@ -87,6 +87,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
   const made = await runCommand('table.new', { name: 'Typed in' });
   const typed = made.record.outputs.find((o) => o.change === 'created')?.id ?? '';
   await show(made.summary);
+  await checkEmpty(typed, expect, picture);
   const rows = [
     { name: 'A', strip: 'S1', block: 'B1', coal_t: 100 },
     { name: 'A', strip: 'S1', block: 'B2', coal_t: 120 },
@@ -156,4 +157,38 @@ export async function checkReady(path: string, log: (line: string) => void, show
     await picture?.('ready-7-reopened');
   }
   return { ...results, failures };
+}
+
+/**
+ * A table just made, nothing in it yet (Tim, 7 December 2026): it says it's empty with + From solids, + By hand and Use a
+ * template… in place of a breakdown of nothing; the top row says Run is on its Home tab; Fields opens right beside it,
+ * not at the window's far edge, and says there are no fields yet.
+ */
+async function checkEmpty(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const panel = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
+  openItem('case', table);
+  setTableView('table', table);
+  const empty = await until(() => q(`${panel} [data-slot="table-empty"]`), 15_000);
+  const buttons = ['empty-add-solids', 'empty-add-hand', 'empty-template'].filter((s) => q(`${panel} [data-slot="${s}"]`));
+  expect('an empty table says so, with From solids, By hand and Use a template…', !!empty && buttons.length === 3 && !q(`${panel} [data-slot="reserves-breakdown"]`), { buttons });
+  const top = q('[data-slot="case-run"]')?.textContent ?? '';
+  expect('the top row says Run is on its Home tab', top.endsWith(': Run is on its Home tab'), top);
+  q(`${panel} [data-slot="table-bar"] [data-ribbon-tab="setup"]`)?.click();
+  (await until(() => q(`${panel} [data-slot="open-fields"]`), 5_000))?.click();
+  const none = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-slot="fields-none"]'), 15_000);
+  expect('Fields on it says there are no fields yet', /^No fields yet/.test(none?.textContent ?? ''), none?.textContent);
+  // The table beside the sheet: the sheet's own neighbour, as other tabs' panels are mounted, hidden.
+  const sheetBox = q('[data-slot="table-sheet"]');
+  const main = sheetBox?.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="table-main"]')?.getBoundingClientRect();
+  const sheet = sheetBox?.getBoundingClientRect();
+  const window_ = window.innerWidth;
+  expect('the sheet docks beside the table, not at the window edge', !!main && !!sheet && Math.abs(sheet.left - main.right) < 2 && sheet.right < window_ - 100, {
+    table_right: Math.round(main?.right ?? 0),
+    sheet_left: Math.round(sheet?.left ?? 0),
+    sheet_right: Math.round(sheet?.right ?? 0),
+    window: window_,
+  });
+  await picture?.('ready-0-empty-table');
+  closeSheet(table);
+  await wait(300);
 }

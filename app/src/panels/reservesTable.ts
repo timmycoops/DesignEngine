@@ -347,6 +347,21 @@ export function openedTo(path: string[], keyOf: (path: string[]) => string): str
  * last, of `count` columns each `width` wide, with `scroll` and `view` the scrolled-off and visible widths past the
  * fields' own column.
  */
+/**
+ * How wide the table needs to be with a sheet open beside it (Tim, 7 December: on a wide screen the sheet opened at the
+ * window's far edge, out of sight of the table and the button that opened it): the tree, the fields' column and every
+ * node column, plus room for a scroll bar; or, with nothing to show yet, the width of the words saying how to fill it.
+ * Null where it fills the space (the grid, the balance, a pivot or chart), the sheet then against the right edge.
+ */
+export function widthBesideSheet(view: string, empty: boolean, tree: number, fields: number, columns: number, column: number): number | null {
+  if (empty) return EMPTY_WIDTH;
+  if (view !== 'breakdown') return null;
+  return tree + fields + columns * column + SCROLL_BAR;
+}
+/** The empty table's words and buttons, and a scroll bar's width with some to spare. */
+const EMPTY_WIDTH = 560;
+const SCROLL_BAR = 18;
+
 export function columnsOnScreen(count: number, width: number, scroll: number, view: number, spare = 4): { first: number; end: number } {
   if (count === 0 || width <= 0) return { first: 0, end: 0 };
   const first = Math.max(0, Math.floor(scroll / width) - spare);

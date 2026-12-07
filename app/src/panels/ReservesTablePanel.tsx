@@ -7,7 +7,7 @@ import { CellInput, Check, Choice, FilterInput, GroupBy, IconButton, type Menu, 
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, widthBesideSheet, cellText, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
@@ -23,7 +23,7 @@ import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
 import { RibbonGroup, RibbonRow, type RibbonTab, TableRibbon } from './TableRibbon';
-import { TableFormButton, useOwnObjects } from './TableItem';
+import { askTableForm, TableFormButton, useOwnObjects } from './TableItem';
 import { TableSheets } from './TableSheets';
 import { runTableSteps } from './tableRun';
 import { forgetRun, onRuns, runOf } from './tableRuns';
@@ -50,6 +50,8 @@ const SHOW_LABELS: Record<Show, string> = { breakdown: 'Breakdown', grid: 'Grid'
 /** A column across is this wide, so only those on screen need drawing (decision 0121, question 1). */
 const COLUMN_WIDTH = 104;
 const FIELD_WIDTH = 224;
+/** The tree's width beside the breakdown (`w-52`). */
+const TREE_WIDTH = 208;
 
 const keyOf = (path: string[]) => path.join('\u0001');
 
@@ -698,6 +700,11 @@ export function ReservesTable({
     if (docked) openItem('case', tableId);
   };
   const flipSheet = (sheet: Sheet) => (docked ? toSheet(sheet) : toggleSheet(tableId, sheet));
+  // Nothing in it yet, and no filter hiding its leaves (Tim, 7 December: a new table showed All, (none) and Total): the
+  // table says how to fill it in place of the breakdown.
+  const empty = tree !== null && tree.leaves === 0 && !filtered && (view === 'breakdown' || view === 'balance');
+  // With a sheet open, the table only as wide as it needs, so the sheet docks beside it, not at a wide window's far edge.
+  const besideWidth = look.sheet && onTable && !docked ? widthBesideSheet(view, empty, TREE_WIDTH, FIELD_WIDTH, order.length, COLUMN_WIDTH) : null;
   // A set-up sheet's button (decision 7): pressed while its sheet is open beside the table, pressed again to close it.
   const sheetButton = (sheet: Sheet, words: ReactNode, tip: string, slot: string) => (
     <PanelButton row variant={look.sheet === sheet ? 'default' : 'outline'} title={tip} onClick={() => flipSheet(sheet)} data-slot={slot}>
@@ -1212,12 +1219,12 @@ export function ReservesTable({
       {schemaOpen && <SchemaSheet table={table.id} name={table.name} onClose={() => setSchemaOpen(false)} />}
       {updating && <UpdateRecords target={{ of: 'table', table: table.id }} keys={[...levelsNow, 'case']} what={['leaf', 'leaves']} onClose={() => setUpdating(false)} />}
       <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={besideWidth === null ? undefined : { maxWidth: besideWidth }} data-slot="table-main">
       <div className={cn('flex min-h-0 flex-1 flex-col', onTable && 'hidden')} data-slot="table-other">
         {other}
       </div>
       <div className={cn('flex min-h-0 flex-1', !onTable && 'hidden')} data-slot="table-body">
-        <div className={cn('flex w-52 shrink-0 flex-col border-r border-border', view === 'grid' && !picker && 'w-44')}>
+        <div className={cn('flex w-52 shrink-0 flex-col border-r border-border', view === 'grid' && !picker && 'w-44', empty && 'hidden')}>
           {picker && <div className="flex items-center gap-1 border-b border-border px-2 py-1">{picker}</div>}
           {view === 'grid' ? (
             <div className="min-h-0 flex-1 overflow-auto p-2">
@@ -1357,8 +1364,27 @@ export function ReservesTable({
               setScrolled({ left: box.scrollLeft, width: box.clientWidth });
             }}
           >
-            {breakdown && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={crumbs.map((c) => c.label).join(' › ')} table={tableId} path={node} />}
-            {breakdown && view === 'breakdown' && (
+            {empty && (
+              <div className="max-w-md space-y-2 p-4" data-slot="table-empty">
+                <p className="font-semibold">{table.name} is empty.</p>
+                <p className="text-muted-foreground">Fill it from block solids, rows typed in by hand, or a template that makes it a reserves table from block solids. Its levels and fields come with what goes in, or are added on Levels and Fields first.</p>
+                <div className="flex flex-wrap items-center gap-1">
+                  <PanelButton row onClick={() => toSheet('inputs', { form: 'solids' })} title="Block solids copied or moved onto a layer of its own, a row a solid" data-slot="empty-add-solids">
+                    + From solids
+                  </PanelButton>
+                  <PanelButton row onClick={() => toSheet('inputs', { form: 'hand' })} title="A row typed in, each field and its value" data-slot="empty-add-hand">
+                    + By hand
+                  </PanelButton>
+                  {forms && (
+                    <PanelButton row onClick={() => askTableForm(tableId, 'template')} title="A reserves table from block solids: their coal interrogated, the reserves dataflow, a check, then run" data-slot="empty-template">
+                      Use a template…
+                    </PanelButton>
+                  )}
+                </div>
+              </div>
+            )}
+            {breakdown && !empty && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={crumbs.map((c) => c.label).join(' › ')} table={tableId} path={node} />}
+            {breakdown && !empty && view === 'breakdown' && (
               <table className="table-fixed border-separate border-spacing-0 tabular-nums" style={{ width: FIELD_WIDTH + order.length * COLUMN_WIDTH }} data-slot="reserves-breakdown" data-columns={order.length}>
                 <thead className="sticky top-0 z-10 bg-card">
                   <tr>
