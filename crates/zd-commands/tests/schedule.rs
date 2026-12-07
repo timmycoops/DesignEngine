@@ -404,7 +404,7 @@ fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula()
 
 /// A schedule as an object (0120, workstream 2), worked by hand on five strips of one 10,000 BCM block, seam U:
 ///
-/// - `schedule.new` makes it and its five setup tables, the calendar one row, Site at 24 hours from 1 January 2027; its
+/// - `schedule.new` makes it and its six setup tables, the dependencies the three rules, the calendar one row, Site at 24 hours from 1 January 2027; its
 ///   check says the processes table has no rows.
 /// - Rows written as the setup page writes them: Waste dig linked to the waste volume; EX1, a PC5500 counted 2, on
 ///   Site; the class's rate 1,000 BCM/h. The check passes: 50 h of work against EX1's 17,520 h in the first year (24 ×
@@ -418,11 +418,13 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
-    assert_eq!(created(&r).len(), 6, "the schedule and its five tables");
+    assert_eq!(created(&r).len(), 7, "the schedule and its six tables");
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime"]);
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies"]);
+    let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
+    assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
     assert_eq!(cal.rows, [["Site", "2027-01-01", "24", "", "", "", ""]]);
     assert!(!view.ready && view.check.iter().any(|l| !l.ok && l.said.contains("the processes table has no rows")), "{:?}", view.check);
@@ -431,7 +433,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
         s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
     };
-    write(&mut s, part(&view, "processes"), &["process", "order", "digs", "field", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", ""]]);
+    write(&mut s, part(&view, "processes"), &["process", "order", "digs", "field", "by", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", "", ""]]);
     write(&mut s, part(&view, "equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "PC5500", "Site", "", "", "2"]]);
     write(&mut s, part(&view, "rates"), &["unit", "process", "where", "rate", "priority"], vec![vec!["PC5500", "Waste dig", "", "1000", ""]]);
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
@@ -502,7 +504,7 @@ fn the_results_tab_reads_back_what_the_run_wrote() {
     let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
         s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
     };
-    write(&mut s, part("processes"), &["process", "order", "digs", "field", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", ""], vec!["Coal dig", "2", "yes", "Scheduled\\Coal\\tonnes", ""]]);
+    write(&mut s, part("processes"), &["process", "order", "digs", "field", "by", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", "", ""], vec!["Coal dig", "2", "yes", "Scheduled\\Coal\\tonnes", "", ""]]);
     write(&mut s, part("equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "", "Site", "", "", ""], vec!["LD1", "", "Site", "", "", ""]]);
     write(&mut s, part("rates"), &["unit", "process", "where", "rate", "priority"], vec![vec!["EX1", "Waste dig", "", "1000", ""], vec!["LD1", "Coal dig", "", "500", ""]]);
     write(&mut s, part("calendars"), &["calendar", "from", "hours", "availability", "utilisation", "count", "note"], vec![vec!["Site", "2027-01-30", "17.5", "", "", "", ""]]);
@@ -543,4 +545,58 @@ fn the_results_tab_reads_back_what_the_run_wrote() {
     assert_eq!(first.words, ["S1", "B1", "U"]);
     assert_eq!((first.done, first.done_unit.as_str(), first.rate), (Some(10_000.0), "m3", Some(1000.0)));
     assert!(zd_commands::builtin::schedule_task(s.project(), id, 20).is_err());
+}
+
+/// A dependencies table (D1) read in and run: the hand-worked strip cut to four blocks of seam U, the coal a day after
+/// its block's waste (the process order's lag), B3 held to 10 February. The first coal starts 24 clock hours after B1's
+/// waste is done; B3's waste starts on 10 February at midnight, 264 clock hours in; the run says each rule's links.
+/// A link by hand from B4's waste back to B1's makes a loop with along the strip, and the run is refused naming both.
+#[test]
+fn a_dependencies_table_lags_holds_and_refuses_a_loop() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 4, &["U"], 10_000.0, 5_000.0), &["U"]);
+    let deps = import(&mut s, "Dependencies", "rule,lag,where,until\nprocess order,1 day,,\ndown the stack,,,\nalong the strip,,,\nhold,,block: B3,2027-02-10\n");
+    let r = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps, "name": "Base" }))
+        .unwrap();
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("10 links: 4 process order, 0 down the stack, 6 along the strip, 2 tasks held (hold)"), "{said}");
+    let log = by_name(&s, "Base events");
+    let row = |process: &str, block: &str| (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Block")[r] == block).unwrap();
+    let (b1_waste, b1_coal) = (row("Waste dig", "B1"), row("Coal dig", "B1"));
+    let gap = numbers(&log, "Start hour")[b1_coal] - numbers(&log, "Finish hour")[b1_waste];
+    assert!((gap - 24.0).abs() <= 1e-6, "{gap}");
+    assert_eq!(words(&log, "Why")[b1_coal], "1 day after Waste dig on S1 › B1 › U (process order)");
+    let b3 = row("Waste dig", "B3");
+    assert!((numbers(&log, "Start hour")[b3] - 264.0).abs() <= 1e-6, "{}", numbers(&log, "Start hour")[b3]);
+    assert_eq!(words(&log, "Why")[b3], "held to 2027-02-10 00:00 (hold)");
+    assert!(said.contains("equal to the table's total"), "{said}");
+
+    let looped = import(&mut s, "Looped", "rule,processes,from,to\nalong the strip,,,\nlink,Waste dig,block: B4,block: B1\n");
+    let e = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": looped, "name": "Loop" }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Dependencies link the tasks, with no loop: dependencies make a loop"), "{e}");
+    assert!(e.contains("Switch off or change one of along the strip, link."), "{e}");
+}
+
+/// The pit-sized case with D1's rules: drilling by blast unit (each block's seam its own), across strips at L, and the
+/// three rules: 9,000 tasks. Printed: tasks, links, milliseconds.
+#[test]
+fn a_pit_with_blast_units_and_across_strips_schedules_in_well_under_a_second() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(20, 50, &["U", "M", "L"], 40_000.0, 12_000.0), &["U", "M", "L"]);
+    let processes = import(&mut s, "Drill and dig", "process,field,order,digs,by\nDrill,Scheduled\\Waste\\volume,0.5,no,blast unit\nWaste dig,Scheduled\\Waste\\volume,1,yes,\nCoal dig,Scheduled\\Coal\\tonnes,2,yes,\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nDR1,Drill,6000\nEX1,Waste dig,1800\nEX2,Waste dig,1800\nLD1,Coal dig,900\n");
+    let deps = import(&mut s, "Dependencies", "rule,at\nprocess order,\ndown the stack,\nalong the strip,\nacross strips,L\nblast unit,\n");
+    let started = std::time::Instant::now();
+    let r = s
+        .run("schedule.run", json!({ "table": ids.table, "processes": processes, "rates": rates, "calendars": ids.calendars, "dependencies": deps, "name": "Pit" }))
+        .unwrap();
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
+    println!("{said}\nwhole command, tables written: {ms:.0} ms");
+    assert!(said.contains("Pit: 9,000 tasks on 4 units"), "{said}");
+    assert!(said.contains("across strips"), "{said}");
 }

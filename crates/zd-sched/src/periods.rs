@@ -13,7 +13,8 @@ use zd_core::{FieldRule, ObjectId, Table, TableChart, TableColumn, TableLevel};
 
 use crate::calendar::{Timeline, UnitClock, when};
 use crate::inputs::Fleet;
-use crate::sequence::{Event, Why};
+use crate::deps::Lag;
+use crate::sequence::{Event, Release, Why};
 use crate::tasks::Plan;
 
 /// How long a period is.
@@ -86,15 +87,31 @@ fn done_column(plan: &Plan, p: usize, values: Vec<Option<f64>>) -> TableColumn {
     c
 }
 
-/// Why an event started when it did, in a planner's words.
+/// What released a task, in a planner's words: `after Blast on 1 › B1 (process order, 2 days)`.
+fn release_words(plan: &Plan, line: &Timeline, task: usize, at: f64, by: Release) -> String {
+    match by {
+        Release::Start => "at the start".into(),
+        Release::Held { rule } => format!("held to {} ({})", when(line.at(at)), plan.rules[rule].name),
+        Release::After { task: u, rule } => {
+            let lag = plan.tasks[task].waits_on.iter().find(|w| w.on == u && w.rule == rule).map_or(Lag::None, |w| w.lag);
+            let name = &plan.rules[rule].name;
+            match lag {
+                Lag::None => format!("after {} ({name})", plan.task_words(u)),
+                Lag::Hours(_) => format!("{} after {} ({name})", lag.words(), plan.task_words(u)),
+                Lag::Share(_) => format!("with {} {} ({name})", plan.task_words(u), lag.words()),
+            }
+        }
+    }
+}
+
+/// Why an event started when it did, in a planner's words, naming the rule that held it.
 pub fn why_words(plan: &Plan, line: &Timeline, e: &Event) -> String {
     match e.why {
-        Why::Start => "at the start".into(),
-        Why::After(t) => format!("after {}", plan.task_words(t)),
-        Why::Unit { released, by } => {
+        Why::Released(by) => release_words(plan, line, e.task, e.start, by),
+        Why::Waited { released, by } => {
             let from = match by {
-                Some(t) => format!("released {} after {}", when(line.at(released)), plan.task_words(t)),
-                None => "released at the start".into(),
+                Release::Start => "released at the start".to_string(),
+                _ => format!("released {} {}", when(line.at(released)), release_words(plan, line, e.task, released, by)),
             };
             format!("{from}; waited {:.1} h for a unit", e.start - released)
         }
@@ -109,7 +126,7 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
         TableColumn::text("Process", events.iter().map(|e| Some(plan.processes[plan.tasks[e.task].process].name.clone())).collect()),
     ];
     for (k, level) in plan.levels.iter().enumerate() {
-        columns.push(TableColumn::text(level, events.iter().map(|e| Some(plan.words[plan.tasks[e.task].row][k].clone()).filter(|w| !w.is_empty())).collect()));
+        columns.push(TableColumn::text(level, events.iter().map(|e| Some(plan.level_word(e.task, k)).filter(|w| !w.is_empty())).collect()));
     }
     for p in 0..plan.processes.len() {
         let values = events.iter().map(|e| (plan.tasks[e.task].process == p).then_some(plan.tasks[e.task].quantity)).collect();
@@ -219,22 +236,27 @@ pub fn leaf_table(plan: &Plan, events: &[Event], line: &Timeline) -> Table {
     let mut done: Vec<Vec<Option<f64>>> = vec![Vec::new(); plan.processes.len()];
     for e in events {
         let task = &plan.tasks[e.task];
-        let k = *at.entry(task.row).or_insert_with(|| {
-            rows.push(task.row);
-            span.push((f64::INFINITY, f64::NEG_INFINITY));
-            for d in done.iter_mut() {
-                d.push(None);
-            }
-            rows.len() - 1
-        });
-        span[k] = (span[k].0.min(e.start), span[k].1.max(e.finish));
-        let cell = &mut done[task.process][k];
-        *cell = Some(cell.unwrap_or(0.0) + task.quantity);
+        // A blast unit's task is each of its leaves', its quantity theirs.
+        for &(row, quantity) in &task.parts {
+            let k = *at.entry(row).or_insert_with(|| {
+                rows.push(row);
+                span.push((f64::INFINITY, f64::NEG_INFINITY));
+                for d in done.iter_mut() {
+                    d.push(None);
+                }
+                rows.len() - 1
+            });
+            span[k] = (span[k].0.min(e.start), span[k].1.max(e.finish));
+            let cell = &mut done[task.process][k];
+            *cell = Some(cell.unwrap_or(0.0) + quantity);
+        }
     }
     // Leaves in the table's order, as the tasks are.
     let mut first_rank: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for t in &plan.tasks {
-        first_rank.entry(t.row).or_insert(t.rank);
+        for &(row, _) in &t.parts {
+            first_rank.entry(row).or_insert(t.rank);
+        }
     }
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|&k| first_rank.get(&rows[k]).copied().unwrap_or(usize::MAX));

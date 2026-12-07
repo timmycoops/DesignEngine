@@ -11,14 +11,18 @@ use zd_core::{Body, Change, ColumnValues, INPUT_COLUMN, ObjectId, ObjectKind, Pr
 use super::schedule::{Given, SCHEDULES_LAYER, structure_not_ready, work_out};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
-/// The five setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 5] = [
-    ("processes", &["process", "order#", "digs", "field", "on"]),
+/// The six setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
+pub const SETUP_PARTS: [(&str, &[&str]); 6] = [
+    ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate", "priority#"]),
     ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
+    ("dependencies", &zd_sched::deps::COLUMNS),
 ];
+
+/// The rows a new dependencies table is made with: the three rules a schedule has with none.
+const DEPENDENCY_ROWS: [&str; 3] = ["process order", "down the stack", "along the strip"];
 
 fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
     match part {
@@ -28,6 +32,7 @@ fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "equipment" => s.equipment,
         "calendars" => s.calendars,
         "downtime" => s.downtime,
+        "dependencies" => s.dependencies,
         _ => None,
     }
 }
@@ -40,7 +45,8 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "equipment" => s.equipment = id,
         "calendars" => s.calendars = id,
         "downtime" => s.downtime = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars or downtime")),
+        "dependencies" => s.dependencies = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime or dependencies")),
     }
     Ok(())
 }
@@ -67,7 +73,8 @@ fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_c
 }
 
 /// `schedule.new`: a schedule of a table, with a setup table of its own for each part not given (processes, equipment,
-/// rates, calendars, downtime), each named for it and empty but for a calendar's first row from its start.
+/// rates, calendars, downtime, dependencies), each named for it and empty but for a calendar's first row from its start
+/// and the dependencies' three rules.
 pub struct NewSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +95,8 @@ pub struct NewScheduleParams {
     pub calendars: Option<ObjectId>,
     #[serde(default)]
     pub downtime: Option<ObjectId>,
+    #[serde(default)]
+    pub dependencies: Option<ObjectId>,
     /// The first day of a new calendar, `2027-01-01`; none, a calendar with no rows.
     #[serde(default)]
     pub start: Option<String>,
@@ -107,7 +116,7 @@ impl Command for NewSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Make a schedule of a table, with its own processes, equipment, rates, calendars and downtime tables unless given",
+            summary: "Make a schedule of a table, with its own processes, equipment, rates, calendars, downtime and dependencies tables unless given",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table scheduled; picked later if none")],
             params: vec![
                 Field::new("name", FieldType::Text, "The schedule's name"),
@@ -143,7 +152,8 @@ impl Command for NewSchedule {
                 "rates" => p.rates,
                 "equipment" => p.equipment,
                 "calendars" => p.calendars,
-                _ => p.downtime,
+                "downtime" => p.downtime,
+                _ => p.dependencies,
             };
             if let Some(id) = given {
                 table_object(inputs, id)?;
@@ -155,7 +165,11 @@ impl Command for NewSchedule {
                 return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the schedule something else, or give that table")));
             }
             let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
-            let rows: Vec<Vec<&str>> = if part == "calendars" && start.is_some() { vec![vec!["Site", &day, "24", "", "", "", ""]] } else { Vec::new() };
+            let rows: Vec<Vec<&str>> = match part {
+                "calendars" if start.is_some() => vec![vec!["Site", &day, "24", "", "", "", ""]],
+                "dependencies" => DEPENDENCY_ROWS.iter().map(|r| std::iter::once(*r).chain(std::iter::repeat_n("", columns.len() - 1)).collect()).collect(),
+                _ => Vec::new(),
+            };
             let id = ObjectId::new();
             changes.push(Change::CreateAs { id, name: table_name.clone(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &rows))) });
             set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
@@ -167,8 +181,8 @@ impl Command for NewSchedule {
     }
 }
 
-/// `schedule.set`: which tables a schedule reads, a part at a time; a part given no table is taken off (equipment and
-/// downtime may be none; the others are needed to run).
+/// `schedule.set`: which tables a schedule reads, a part at a time; a part given no table is taken off (equipment,
+/// downtime and dependencies may be none; the others are needed to run).
 pub struct SetSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,7 +190,7 @@ pub struct SetSchedule;
 pub struct SetScheduleParams {
     pub schedule: ObjectId,
     /// Each part named to its table, or to none to take it off: `table`, `processes`, `rates`, `equipment`,
-    /// `calendars`, `downtime`.
+    /// `calendars`, `downtime`, `dependencies`.
     #[serde(default)]
     pub parts: std::collections::BTreeMap<String, Option<ObjectId>>,
     /// The layer its results go on.
@@ -191,7 +205,7 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
@@ -447,7 +461,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime"] {
+    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()), gone: pid.is_some() && found.is_none() });
@@ -497,8 +511,8 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
         check.push(check_line("schedule", "The table is ready for a schedule", false, table.not_ready.join(". ")));
     } else {
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
-        let (e, d) = (get("equipment"), get("downtime"));
-        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref() };
+        let (e, d, k) = (get("equipment"), get("downtime"), get("dependencies"));
+        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref() };
         match work_out(given, &lookup) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
