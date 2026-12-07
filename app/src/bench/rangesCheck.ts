@@ -1,5 +1,6 @@
 // `--ranges <project.zdp>`: a table's ranges driven as Tim would (Ranges plan, workstream 3b; decision 0113). The project
-// (the demo pit saved by testdata/synthetic/workflow_demo.py) is opened and the Base table opened on its Ranges; a range
+// (the demo pit saved by testdata/synthetic/workflow_demo.py) is opened and the Base table's Ranges sheet opened from its
+// Analyse ribbon (0121, ws6); a range
 // made by its words and one by nodes ticked on the tree; Show (the grid filtered by it, the view too) and Isolate (its
 // solids alone); the grid's filter saved as a range; the Input set by a range in the Setup, the range then refused a
 // delete and renamed, and the Input put back by an undo. With `--pictures <folder>`, the window at each stage. Prints
@@ -7,6 +8,7 @@
 import type { DockviewApi } from 'dockview-react';
 import { openProject, type ProjectSummary, tableRanges, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
+import { openSheet } from '../panels/tableLook';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
@@ -63,9 +65,11 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   // Base on its Ranges: none yet.
   showPanel(api, 'case');
   openItem('case', base.id);
-  setTableView('ranges');
-  const view = await until(() => q('[data-slot="ranges-view"]'), 15_000);
-  expect('Ranges is a view of the table, with no ranges yet', !!view && view.dataset.table === base.id && !q('[data-slot="range-row"]'));
+  const within = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;
+  (await until(() => q(`${within} [data-ribbon-tab="analyse"]`), 15_000))?.click();
+  (await until(() => q(`${within} [data-slot="ranges-open"]`), 10_000))?.click();
+  const view = await until(() => q('[data-slot="table-sheet"][data-sheet="ranges"] [data-slot="ranges-view"]'), 15_000);
+  expect('Ranges is a sheet beside the table from Analyse, with no ranges yet', !!view && view.dataset.table === base.id && !q('[data-slot="range-row"]'));
 
   // A range by its words: strips 1 to 2.
   q('[data-slot="range-new"]')?.click();
@@ -102,7 +106,7 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   await picture?.('ranges-3-show');
 
   // Isolate: its solids alone.
-  setTableView('ranges');
+  openSheet(base.id, 'ranges');
   (await until(() => rangeRow('Check east')?.querySelector<HTMLElement>('[data-slot="range-isolate"]'), 10_000))?.click();
   const alone = await until(() => (/alone on show/.test(document.body.textContent ?? '') ? true : null), 20_000);
   expect('Isolate puts the range\'s solids alone on show', !!alone);
@@ -132,7 +136,8 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   }
   expect('the Setup sets the Input by a range', used.includes('its Input'), used);
   await picture?.('ranges-5-setup');
-  setTableView('ranges');
+  setTableView('grid', base.id);
+  openSheet(base.id, 'ranges');
   (await until(() => rangeRow('Check east')?.querySelector<HTMLElement>('[data-slot="range-delete"]'), 10_000))?.click();
   const refusedSaid = await until(() => (/used by its Input/.test(said()) ? said() : null), 10_000);
   expect('a range the Input uses is refused a delete, saying where', !!refusedSaid, said().slice(0, 120));

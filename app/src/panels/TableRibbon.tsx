@@ -10,7 +10,7 @@ export type RibbonTab = 'home' | 'setup' | 'analyse' | 'share';
 const TABS: { id: RibbonTab; title: string; tip: string }[] = [
   { id: 'home', title: 'Home', tip: 'Run, how the table is shown, its nodes, and the node picked' },
   { id: 'setup', title: 'Set up', tip: 'Its levels, fields, parameters, dataflow and inputs, and a template' },
-  { id: 'analyse', title: 'Analyse', tip: 'Charts and saved views, ranges, and another table beside this one' },
+  { id: 'analyse', title: 'Analyse', tip: 'A pivot table and charts in the table’s place; saved views, ranges, checks, another table beside it, and reports' },
   { id: 'share', title: 'Share', tip: 'CSV, a copy of the table, and the library' },
 ];
 

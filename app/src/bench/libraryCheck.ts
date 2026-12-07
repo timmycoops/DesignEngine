@@ -200,7 +200,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   q('[data-slot="copy-table-make"]')?.click();
   const copied = await until(() => (q('[data-slot="table-bar"] [data-slot="table-name"]')?.textContent?.trim() === 'Check copy' ? q('[data-slot="table-bar"]') : null), 60_000);
   expect('Copy table makes Check copy and opens it', !!copied, said().slice(0, 120));
-  (await formButton('analyse', 'table-compare'))?.click();
+  (await formButton('analyse', 'analyse-compare'))?.click();
   const same = await until(() => q('[data-slot="compare-same"]') ?? q('[data-slot="compare-recipe"]') ?? q('[data-slot="compare-totals"]'), 20_000);
   expect('Compare finds the copy the same as Base', same?.dataset.slot === 'compare-same', { slot: same?.dataset.slot, lines: same?.querySelectorAll('li, tr').length });
   await picture?.('library-6-compare');

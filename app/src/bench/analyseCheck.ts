@@ -1,17 +1,20 @@
-// `--analyse <project.zdp>`: a table's Analyse tab driven as Tim would (Build a table plan, workstream 3b; decision 0117).
-// The project (a copy of the demo pit saved by testdata/synthetic/workflow_demo.py) is opened and the Base table opened
-// on Analyse; + Chart draws tonnes by strip stacked by seam; a bar clicked shows its rows and Select its solids picks
+// `--analyse <project.zdp>`: a table's Analyse ribbon driven as Tim would (Build a table plan, workstream 3b, decision
+// 0117; Table screen plan ws6, decision 0121). The project (a copy of the demo pit saved by
+// testdata/synthetic/workflow_demo.py) is opened and the Base table's Pivot table shown: seams down, strips across, its
+// total the table's, a strip picked in the tree narrowing it, ash weighted; then its Chart: + Chart draws tonnes by strip
+// stacked by seam; a bar clicked shows its rows and Select its solids picks
 // them; the chart saved by name; a histogram of a quality drawn; on the grid a view saved, the filter cleared and the
-// view opened again from the picker and from Analyse; then the project saved and opened again, the chart and view still
+// view opened again from the picker and from the Saved views sheet; then the project saved and opened again, the chart and view still
 // there. Then (workstream 3c-b) Copy numbers and Copy picture read back from the clipboard, and + Report written and
 // listed. With `--pictures <folder>`, the window at each stage. Prints counts and names only.
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
-import { openProject, openReport, type ProjectSummary, saveProject, tableAnalyse, writePicture } from '../bridge';
+import { openProject, openReport, type ProjectSummary, reservesBreakdown, saveProject, tableAnalyse, writePicture } from '../bridge';
 import { chartPicture } from '../panels/AnalyseView';
 import type { Viewport } from '../viewport/Viewport';
-import { openItem, setTableView } from '../workspace/tablesSide';
+import { openSheet, setLook } from '../panels/tableLook';
+import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { windowPicture } from './windowPicture';
 
@@ -38,6 +41,12 @@ const set = (el: HTMLInputElement | HTMLSelectElement | null, value: string) => 
 const pick = async (label: string, value: string) => set(await until(() => q<HTMLSelectElement>(`[data-slot="analyse-chart"] select[aria-label="${CSS.escape(label)}"]`), 10_000), value);
 const said = () => q('[data-slot="analyse-said"]')?.textContent ?? '';
 const canvas = () => q<HTMLElement>('[data-slot="chart-canvas"]');
+/** The table's Analyse ribbon tab, then one of its buttons, clicked as a person would. */
+async function onAnalyse(table: string, slot: string) {
+  const within = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
+  (await until(() => q(`${within} [data-ribbon-tab="analyse"]`), 15_000))?.click();
+  (await until(() => q(`${within} [data-slot="${slot}"]`), 10_000))?.click();
+}
 
 let lastHover = '';
 
@@ -92,12 +101,15 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   expect('the table has tonnes and a quality to chart, strip and seam to go along', !!tonnes && !!ash && lists.words.includes('strip') && lists.words.includes('seam'), { tonnes, ash, words: lists.words });
   if (!tonnes || !ash) return { ...results, failures };
 
-  // Base on Analyse: no views or charts yet.
+  // Base's Pivot table: seams down, strips across, ROM coal tonnes, its total the table's.
   showPanel(api, 'case');
   openItem('case', base.id);
-  setTableView('analyse');
+  await pivotSteps(base.id, expect, picture);
+
+  // Its Chart: no charts yet.
+  await onAnalyse(base.id, 'analyse-open');
   const view = await until(() => q('[data-slot="analyse-view"]'), 15_000);
-  expect('Analyse is a view of the table, with no charts yet', !!view && view.dataset.table === base.id && !q('[data-slot="analyse-chart-item"]'));
+  expect('Chart shows in the table\'s place with the tree beside it, with no charts yet', !!view && view.dataset.table === base.id && !q('[data-slot="analyse-chart-item"]') && !!q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [role="tree"]`));
 
   // + Chart: tonnes by strip, stacked by seam.
   q('[data-slot="analyse-new-chart"]')?.click();
@@ -131,7 +143,7 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   await wait(100);
   q('[data-slot="chart-save"]')?.click();
   const item = await until(() => q('[data-slot="analyse-chart-item"][data-name="Check tonnes"]'), 10_000);
-  expect('the chart saved by name, listed on the left', !!item, said().slice(0, 100));
+  expect('the chart saved by name, listed above it', !!item, said().slice(0, 100));
 
   // A histogram of a quality, each bin weighed by tonnes.
   q('[data-slot="analyse-new-chart"]')?.click();
@@ -142,8 +154,9 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   expect('a histogram of a quality is drawn', !!hist, { bins: hist?.dataset.marks, said: [...document.querySelectorAll('[data-slot="chart-said"]')].map((e) => e.textContent) });
   await picture?.('analyse-3-histogram');
 
-  // On the grid: a view saved, the filter cleared, the view opened from the picker.
-  setTableView('grid');
+  // On the grid: a view saved, the filter cleared, the view opened from the picker; Home in front, where they are.
+  setLook(base.id, { show: 'grid' });
+  (await until(() => q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-ribbon-tab="home"]`), 10_000))?.click();
   const grid = (sel: string) => q<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"] ${sel}`);
   const filter = () => grid('input[aria-label="Filter the leaves"]') as HTMLInputElement | null;
   set(await until(filter, 15_000), 'strip: 1-2');
@@ -160,12 +173,13 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   const back = await until(() => (/ of /.test(grid('[data-slot="reserves-filter-kept"]')?.textContent ?? '') ? grid('[data-slot="reserves-filter-kept"]') : null), 10_000);
   expect('the view opened from the picker filters the grid again', !!back, back?.textContent);
 
-  // From Analyse too.
+  // From Analyse's Saved views sheet too, the Chart shown first so the view puts the Grid back.
   set(filter(), '');
-  setTableView('analyse');
-  (await until(() => q('[data-slot="analyse-view-item"][data-name="Check view"]'), 10_000))?.click();
+  setLook(base.id, { show: 'chart' });
+  await onAnalyse(base.id, 'analyse-views');
+  (await until(() => q('[data-slot="table-sheet"][data-sheet="views"] [data-slot="analyse-view-item"][data-name="Check view"]'), 10_000))?.click();
   const fromAnalyse = await until(() => (/ of /.test(grid('[data-slot="reserves-filter-kept"]')?.textContent ?? '') ? grid('[data-slot="reserves-filter-kept"]') : null), 15_000);
-  expect('a view opens the grid from Analyse', !!fromAnalyse, fromAnalyse?.textContent);
+  expect('a view opens the Grid from the Saved views sheet', !!fromAnalyse, fromAnalyse?.textContent);
   await picture?.('analyse-5-view-opened');
 
   // Saved, opened again: the chart and the view are still there, the chart drawn.
@@ -182,12 +196,13 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   if (again) {
     showPanel(api, 'case');
     openItem('case', again.id);
-    setTableView('analyse');
+    setLook(again.id, { show: 'breakdown' });
+    await onAnalyse(again.id, 'analyse-open');
     (await until(() => q('[data-slot="analyse-chart-item"][data-name="Check tonnes"]'), 15_000))?.click();
     const redrawn = await until(() => (Number(canvas()?.dataset.marks) > 0 ? canvas() : null), 20_000);
     expect('opened again, the chart draws as saved', !!redrawn);
     await picture?.('analyse-6-reopened');
-    if (redrawn) await copiesAndReport(redrawn, path, expect, picture);
+    if (redrawn) await copiesAndReport(redrawn, again.id, path, expect, picture);
   }
   return { ...results, failures };
 }
@@ -198,7 +213,7 @@ async function readBack<T>(read: () => Promise<T>): Promise<T | string> {
 }
 
 /** Workstream 3c-b on the chart drawn: its numbers and its picture copied and read back; + Report written and listed. */
-async function copiesAndReport(shown: HTMLElement, path: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+async function copiesAndReport(shown: HTMLElement, table: string, path: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
   const copied = () => q('[data-slot="chart-copied"]')?.textContent ?? '';
   const chart = echarts.getInstanceByDom(shown)!;
   const option = chart.getOption() as { series: { data: (number | null)[] }[] };
@@ -259,6 +274,8 @@ async function copiesAndReport(shown: HTMLElement, path: string, expect: (what: 
   expect('the picture Copy picture makes is the chart at twice its size with its name over it', Array.isArray(made) && made[0] === wanted[0] && made[1] === wanted[1], { made, wanted });
   await picture?.('analyse-7-copied');
 
+  openSheet(table, 'report');
+  await until(() => q('[data-slot="table-sheet"][data-sheet="report"] [data-slot="analyse-write-report"]'), 10_000);
   const before = document.querySelectorAll('[data-slot="analyse-report-item"]').length;
   q('[data-slot="analyse-write-report"]')?.click();
   const listed = await until(() => (document.querySelectorAll('[data-slot="analyse-report-item"]').length > before ? q('[data-slot="analyse-report-item"]') : null), 30_000);
@@ -267,4 +284,52 @@ async function copiesAndReport(shown: HTMLElement, path: string, expect: (what: 
   await openReport(path).catch((e) => (refusedOpen = String(e)));
   expect('Open refuses a file outside the reports folder', /only a report in the project's reports folder/.test(refusedOpen), refusedOpen);
   await picture?.('analyse-8-report');
+}
+
+/**
+ * Table screen plan ws6: the Pivot table from the Analyse ribbon, in the table's place with the tree beside it. Seams
+ * down and strips across of ROM coal tonnes; its total the Breakdown's for the whole table; a strip picked in the tree
+ * narrows it to that strip's leaves, down and across kept; ash says it's weighted, not summed; back to Breakdown with the button again.
+ */
+async function pivotSteps(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const within = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
+  const pivot = (sel: string) => q<HTMLElement>(`${within} [data-slot="pivot-view"] ${sel}`);
+  await onAnalyse(table, 'analyse-pivot');
+  const grid = await until(() => pivot('[data-slot="pivot-table"]'), 15_000);
+  const down = pivot('[data-slot="pivot-down"]') as HTMLSelectElement | null;
+  const across = pivot('[data-slot="pivot-across"]') as HTMLSelectElement | null;
+  const field = pivot('[data-slot="pivot-field"]') as HTMLSelectElement | null;
+  const whole = await reservesBreakdown(table, [], [], false, {});
+  const rom = whole.fields.find((f) => f.column === field?.value)?.values[0] ?? null;
+  const total = Number((pivot('[data-slot="pivot-total"]')?.textContent ?? '').replace(/,/g, ''));
+  expect('Pivot table shows seams down and strips across of ROM coal tonnes, its total the table\'s, the tree beside it', !!grid && down?.value === 'seam' && across?.value === 'strip' && field?.value === 'ROM\\Coal\\tonnes' && typeof rom === 'number' && Math.abs(total - rom) <= 0.05 + 1e-9 * Math.abs(rom) && !!q(`${within} [role="tree"]`), {
+    down: down?.value,
+    across: across?.value,
+    rows: grid?.dataset.rows,
+    columns: grid?.dataset.columns,
+    total,
+    breakdown: rom,
+  });
+  await picture?.('analyse-0-pivot');
+
+  // A strip picked in the tree: its leaves only, the levels down and across kept.
+  const leavesOf = () => Number((pivot('[data-slot="pivot-line"]')?.textContent ?? '').replace(/,/g, '').match(/^(\d+)/)?.[1] ?? NaN);
+  const all = leavesOf();
+  const strip = await until(() => [...document.querySelectorAll<HTMLElement>(`${within} [data-slot="reserves-node"]`)].find((n) => JSON.parse(n.dataset.node ?? '[]').length === 2) ?? null, 10_000);
+  strip?.click();
+  const narrowed = await until(() => (leavesOf() < all ? leavesOf() : null), 10_000);
+  expect('a strip picked in the tree narrows the pivot to its leaves, the levels kept', !!narrowed && narrowed > 0 && (pivot('[data-slot="pivot-across"]') as HTMLSelectElement | null)?.value === 'strip', { all, narrowed, node: strip?.dataset.node });
+
+  // Ash: worked out again on each cell's own leaves.
+  const ashField = [...(field?.options ?? [])].find((o) => /^ROM\\Coal\\as$/.test(o.value))?.value;
+  if (ashField) set(field, ashField);
+  const weighted = await until(() => (/weighted/.test(pivot('[data-slot="pivot-line"]')?.textContent ?? '') ? pivot('[data-slot="pivot-line"]') : null), 10_000);
+  expect('a quality is weighted by its rule, not summed', !!ashField && !!weighted, { field: ashField });
+  if (field) set(field, 'ROM\\Coal\\tonnes');
+  q<HTMLElement>(`${within} [data-slot="reserves-node"][data-path=""]`)?.click();
+
+  // Pressed again: Breakdown back.
+  q<HTMLElement>(`${within} [data-slot="analyse-pivot"]`)?.click();
+  const back = await until(() => (!pivot('') && q(`${within} [data-slot="reserves-breakdown"]`) ? true : null), 10_000);
+  expect('Pivot table pressed again puts the Breakdown back', !!back);
 }

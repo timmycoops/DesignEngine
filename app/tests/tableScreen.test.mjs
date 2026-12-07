@@ -58,7 +58,10 @@ test('a look is saved as only what differs, and read back whatever was saved', (
   assert.deepEqual(lookToKeep({ ...LOOK, show: 'grid', total: false, node: ['Pit', '3'] }), { show: 'grid', total: false, node: ['Pit', '3'] });
   assert.deepEqual(lookRead({ show: 'balance', across: 'children', node: ['Pit'] }), { ...LOOK, show: 'balance', across: 'children', node: ['Pit'] });
   // Anything it can't read is left as a table opens.
-  assert.deepEqual(lookRead({ show: 'pivot', total: 'yes', node: [3], folded: 'x' }), LOOK);
+  assert.deepEqual(lookRead({ show: 'cube', total: 'yes', node: [3], folded: 'x' }), LOOK);
+  // Analyse's Pivot table and Chart are kept as the view too (ws6), and its sheets.
+  assert.equal(lookRead({ show: 'pivot' }).show, 'pivot');
+  assert.equal(lookRead({ show: 'chart', sheet: 'ranges' }).sheet, 'ranges');
   assert.deepEqual(lookRead(null), LOOK);
 });
 

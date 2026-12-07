@@ -11,8 +11,8 @@ import { CalculatedEditor } from './CalculatedEditor';
 import { fillsAll, fillWords } from './levelWords';
 import { blocksFitting } from './newCase';
 import { byHandRow } from './buildWords';
-import { askCheck } from './checks';
-import { CheckForm, CheckRow, useTableChecks } from './ChecksView';
+import { useTableAnalyse } from './AnalyseView';
+import { CheckForm, CheckPane, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
 import { askGrid } from './ranges';
 import { openSheet, setLook } from './tableLook';
@@ -381,21 +381,26 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
 
 /**
  * Checks (0117, workstream 4b): a line each, a tick, cross or question, its name and what it found, worked out whenever
- * shown, so a Run updates them. + Check opens the short form; a failed check's rows open on Analyse.
+ * shown, so a Run updates them. + Check opens the short form; a failed check's rows open under the list, with Select
+ * its solids.
  */
 export function Checks({ table, onSaid, bare }: { table: { id: string; name: string }; onSaid: (s: Said | null) => void; bare?: boolean }) {
-  const { runRecord } = useWorkspace();
+  const { runRecord, setSelection } = useWorkspace();
   const { checks, error } = useTableChecks(table.id);
+  const lists = useTableAnalyse(table.id);
   const [form, setForm] = useState<{ editing: CheckResult | null } | null>(null);
-  useEffect(() => setForm(null), [table.id]);
+  // The check whose rows are open under the list, by its id.
+  const [opened, setOpened] = useState<string | null>(null);
+  useEffect(() => {
+    setForm(null);
+    setOpened(null);
+  }, [table.id]);
+  const openedCheck = checks?.find((c) => c.check.id === opened) ?? null;
   const remove = async (r: CheckResult) => {
     const reply = await runRecord('table.remove_check', { table: table.id, check: r.check.id });
     onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || 'taken off'));
   };
-  const open = (r: CheckResult) => {
-    askCheck(table.id, r.check.id);
-    setTableView('analyse', table.id);
-  };
+  const open = (r: CheckResult) => setOpened(opened === r.check.id ? null : r.check.id);
   const failing = (checks ?? []).filter((c) => c.outcome === 'fails').length;
   return (
     <Part
@@ -425,6 +430,18 @@ export function Checks({ table, onSaid, bare }: { table: { id: string; name: str
           <CheckRow key={r.check.id} result={r} onEdit={() => setForm({ editing: r })} onRemove={() => void remove(r)} onOpen={() => open(r)} />
         ))}
       </ol>
+      {openedCheck && lists && (
+        <div className="flex max-h-[32rem] min-h-40 flex-col rounded border border-border" data-slot="check-rows-open">
+          <CheckPane
+            table={table}
+            result={openedCheck}
+            lists={lists}
+            said={null}
+            onSelect={(ids) => (setSelection(ids), onSaid(ok(`${ids.length} solid${ids.length === 1 ? '' : 's'} picked on Design`)))}
+            onChange={() => setForm({ editing: openedCheck })}
+          />
+        </div>
+      )}
     </Part>
   );
 }

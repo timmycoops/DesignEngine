@@ -4,7 +4,6 @@ import { type RangeView, reservesFilterRows, tableModel, tableRanges } from '@/b
 import { CellInput, Check, Choice, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { setTableView } from '@/workspace/tablesSide';
 import { askGrid, onlyRange, type PickNode, pickTree, placeOf, withRanges } from './ranges';
 
 /** A table's ranges, read again whenever the project changes (decision 0113). */
@@ -28,9 +27,9 @@ export function useTableRanges(table: string | null): RangeView[] {
 type Form = { kind: 'new' } | { kind: 'edit'; range: RangeView } | { kind: 'rename'; range: RangeView } | null;
 
 /**
- * Ranges, a view of a table (Ranges plan, decisions 3 to 6): its named filters, each with what it is, what it holds now,
+ * Ranges, a sheet beside the table under Analyse (Ranges plan, decisions 3 to 6; 0121, decision 10): its named filters, each with what it is, what it holds now,
  * the nodes picked that are gone and where it's used; New range, and each one's Show, Isolate, Edit, Rename and Delete,
- * each a run of its own and one undo. Show and Isolate open the grid filtered by the range.
+ * each a run of its own and one undo. Show filters the table by the range, and the view too; Isolate puts its solids alone.
  */
 export function RangesView({ table }: { table: { id: string; name: string } }) {
   const { runRecord } = useWorkspace();
@@ -49,10 +48,9 @@ export function RangesView({ table }: { table: { id: string; name: string } }) {
   };
   const show = (r: RangeView, then: 'show' | 'isolate') => {
     askGrid({ table: table.id, when: onlyRange(r.name), then });
-    setTableView('grid', table.id);
   };
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-2 text-xs" data-slot="ranges-view" data-table={table.id}>
+    <div className="min-h-0 flex-1 overflow-auto text-xs" data-slot="ranges-view" data-table={table.id}>
       <div className="mb-2 flex items-center gap-2">
         <span className="text-muted-foreground">Named filters on {table.name}, used by name in its Input, the dataflows after it, its steps and its grid.</span>
         <PanelButton row className="ml-auto" variant={form?.kind === 'new' ? 'default' : 'outline'} onClick={() => (setSaid(null), setForm(form?.kind === 'new' ? null : { kind: 'new' }))} data-slot="range-new">

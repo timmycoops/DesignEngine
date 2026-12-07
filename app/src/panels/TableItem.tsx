@@ -171,7 +171,7 @@ function CopyTable({ table, onDone }: { table: { id: string; name: string }; onD
 const number = (v: number | null) => (v === null ? '–' : v.toLocaleString('en-AU', { maximumFractionDigits: 2 }));
 
 /** Compare (decision 8): another table, then the recipe's differences and the totals that differ. */
-function CompareTables({ table }: { table: { id: string; name: string } }) {
+export function CompareTables({ table }: { table: { id: string; name: string } }) {
   const { summary } = useWorkspace();
   const others = (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own && o.id !== table.id);
   const [other, setOther] = useState(() => {
@@ -194,7 +194,7 @@ function CompareTables({ table }: { table: { id: string; name: string } }) {
   }, [table.id, other]);
   const otherName = others.find((o) => o.id === other)?.name ?? 'the other';
   return (
-    <div className="mx-2 mb-1.5 rounded border border-border p-1.5" data-slot="compare-form">
+    <div className="rounded border border-border p-1.5" data-slot="compare-form">
       <div className="flex items-center gap-2">
         <span className="text-muted-foreground">{table.name} against</span>
         <Select className="h-6 w-56" aria-label="The table to compare with" value={other} onChange={(e) => setOther(e.target.value)}>
