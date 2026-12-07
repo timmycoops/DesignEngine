@@ -164,6 +164,14 @@ template's sentence and lines with the check it adds, every block run again from
 lines, the Clean coal stage folder under ROM, the Checks sheet waited for, the case's layout read with no sheet open.
 Every table bench passes but the two clipboard steps of `--analyse` (see below).
 
+**After ws7: an empty table** (Tim, 7 December: "what's going on here?" on a new table). A sheet docked at the window's
+right edge, so on a wide screen Fields opened far off to the right, out of sight of the table and its button: with a sheet
+open the breakdown is now only as wide as its tree, fields and columns need, the sheet beside it (the grid, balance, pivot
+and chart still fill the space). A table with no leaves showed a breakdown of nothing (All, (none), Total): it now says it
+is empty, with + From solids, + By hand and Use a template…. Fields on it said "No field fits." (the words for a filter
+matching nothing): it now says there are no fields yet and how they come. The top row still said Run on its Build: Run is
+on its Home tab. `--ready` checks all four on a table just made.
+
 ## Known limits
 
 - A pivot isn't saved (question 4): its levels and field are kept while the app is open. A saved view could keep them
