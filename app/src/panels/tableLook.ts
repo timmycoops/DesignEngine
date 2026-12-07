@@ -57,7 +57,9 @@ const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance', 'pivot', 'chart'
 export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'inputs', 'checks', 'ready', 'views', 'ranges', 'report', 'compare'];
 
 /** Each sheet's width as it first opens: Levels shows its levels and a level's positions side by side. */
-export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 560, checks: 560, ready: 520, views: 440, ranges: 640, report: 440, compare: 640 };
+// Narrow and against the right edge, the table filling the rest, as the prototype has them (Tim, 8 December). Levels,
+// Fields, Parameters and Dataflow stay wide till their insides are laid out for a narrow sheet.
+export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 400, checks: 420, ready: 420, views: 360, ranges: 480, report: 360, compare: 480 };
 
 /** A width dragged, kept between a narrow sheet and most of a wide screen. */
 export const sheetWidth = (px: number) => Math.round(Math.min(1600, Math.max(320, px)));

@@ -989,14 +989,19 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
 
   // Every block run again into the table (decision 0086): each block's balance of coal and waste, Imported › Insitu ›
   // ROM › Scheduled with what moved between them, leaves nothing unaccounted; ROM coal in the balance is ROM coal.
-  // Every block runs from Run ▾ (0107): Run again, the table's next revision.
-  const runSaid = () => document.querySelector('[data-slot="case-run-said"]')?.textContent ?? '';
-  const saidBefore = runSaid();
-  document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
-  for (let k = 0; k < 50 && !document.querySelector('[data-slot="case-run-all"]'); k++) await wait(100);
-  document.querySelector<HTMLElement>('[data-slot="case-run-all"]')?.click();
-  for (let k = 0; k < 600 && !(runSaid() !== saidBefore && runSaid().startsWith('Ran ')); k++) await wait(100);
+  // Every block runs from the table's own Run on its ribbon (0121; Tim, 8 December: no second Run on the top row): the
+  // table's next revision.
   const table = summary.objects.find((o) => o.kind === 'table' && o.name === tableName);
+  const revisionOf = async () => (await projectSummary()).objects.find((o) => o.id === table?.id)?.revision ?? 0;
+  const ranFrom = await revisionOf();
+  const runButton = () => document.querySelector<HTMLButtonElement>(`[data-tool-panel="reserves-table"][data-table="${table?.id}"] [data-slot="table-bar"] [data-slot="table-run"]`);
+  runButton()?.click();
+  let ranTo = ranFrom;
+  for (let k = 0; k < 600 && !(ranTo > ranFrom && runButton()?.disabled === false); k++) {
+    await wait(100);
+    ranTo = await revisionOf();
+  }
+  const ran = ranTo > ranFrom;
   let blocks = 0;
   let worst = 0;
   let romMatches = true;
@@ -1019,8 +1024,8 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   }
   expect(
     'every block run again balances: coal and waste through Imported, Insitu, ROM and Scheduled leave nothing unaccounted',
-    runSaid().startsWith('Ran ') && blocks > 0 && without === 0 && worst < 1e-9 && romMatches,
-    { blocks, without, worst, romMatches, said: runSaid().slice(0, 160) },
+    ran && blocks > 0 && without === 0 && worst < 1e-9 && romMatches,
+    { blocks, without, worst, romMatches, revisions: [ranFrom, ranTo] },
   );
   // The Reserves table tab beside (decision 0086, workstream 2): the node's Balance, a row a stage with every check
   // holding; and back on Breakdown, its coal's thickness shown, which no add-up rule gave before.

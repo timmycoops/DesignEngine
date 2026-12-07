@@ -63,7 +63,7 @@ export function DataflowChain({ state, open, addOns, fallback, onOpen }: { state
  * date and Run all, in order, each run its own undo. Nothing runs by itself. The reserves dataflow's Run is every block
  * again, the one place the whole case runs from (Case setup and unit plan, decision 2).
  */
-export function CaseSwitcher({ state, open, running, onRun }: { state: CaseState | null; open: string | null; running: boolean; onRun: (what: 'stale' | 'all' | DataflowState) => void }) {
+export function CaseSwitcher({ state, open, running, onRun, compact = false }: { state: CaseState | null; open: string | null; running: boolean; onRun: (what: 'stale' | 'all' | DataflowState) => void; compact?: boolean }) {
   const [shown, setShown] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -76,11 +76,18 @@ export function CaseSwitcher({ state, open, running, onRun }: { state: CaseState
   const stale = toRun(dataflows, false);
   return (
     <div className="relative" ref={box} onKeyDown={(e) => e.key === 'Escape' && shown && (e.stopPropagation(), setShown(false))}>
-      <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setShown((s) => !s)} data-slot="case-switch" title="Run the table: its dataflow, then its row steps after final, one run">
-        <Play className="size-3" /> Run
-        {stale.length > 0 && <span className="text-warning">· out of date</span>}
-        <ChevronDown className="size-3" />
-      </Button>
+      {compact ? (
+        // Beside the table's own Run on its ribbon (Tim, 8 December): what Run runs, in order, and what's out of date.
+        <Button size="sm" variant="ghost" className={cn('h-[3.5rem] w-5 px-0', stale.length > 0 && 'text-warning')} onClick={() => setShown((s) => !s)} data-slot="case-switch" title={stale.length > 0 ? 'Out of date: what Run runs, in order, and which need it' : 'What Run runs, in order, each up to date'}>
+          <ChevronDown className="size-3.5" />
+        </Button>
+      ) : (
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2" onClick={() => setShown((s) => !s)} data-slot="case-switch" title="Run the table: its dataflow, then its row steps after final, one run">
+          <Play className="size-3" /> Run
+          {stale.length > 0 && <span className="text-warning">· out of date</span>}
+          <ChevronDown className="size-3" />
+        </Button>
+      )}
       {shown && (
         <div className={cn(MENU_SURFACE, 'absolute top-7 left-0 z-30 w-[34rem] max-w-[90vw]')} data-slot="case-dataflows">
           <div className="px-1.5 py-1 text-muted-foreground">{state?.name ?? 'The table'} runs these in this order in one Run, its row steps after final; each writes its own columns.</div>

@@ -267,9 +267,9 @@ export const openHome = () => openItem('home');
 let naming: string | null = null;
 export function nameOnOpen(table: string) {
   naming = table;
-  // A new table opens on itself, empty, with its Inputs beside it (decision 0121, decision 7).
+  // A new table opens on itself, empty, saying how to fill it (decision 0121, decision 7; Tim, 8 December: the Inputs
+  // sheet open beside it only said the same again).
   views.set(table, 'table');
-  openSheet(table, 'inputs');
 }
 export function takeNaming(table: string): boolean {
   if (naming !== table) return false;

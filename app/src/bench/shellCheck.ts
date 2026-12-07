@@ -272,8 +272,8 @@ export async function checkShell(
     const runOnTop = !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]');
     const toolRowAway = !shownEl(document.querySelector('[data-slot="tool-row"]'));
     expect(
-      'the Tables side: its front screen of tables with + New table and Library, each opening in the middle, Case and Run on the top row, no row of tools',
-      frontScreen.new_table && frontScreen.library && frontScreen.no_list && tablesWhole && runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => (s === 'case' && frontScreen.rows === 0 ? o.startsWith('home:') && frontScreen.none_said : o.startsWith(`${s}:`) && !o.endsWith(':'))),
+      'the Tables side: its front screen of tables with + New table and Library, each opening in the middle, no Run on the top row (each table runs from its ribbon), no row of tools',
+      frontScreen.new_table && frontScreen.library && frontScreen.no_list && tablesWhole && !runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => (s === 'case' && frontScreen.rows === 0 ? o.startsWith('home:') && frontScreen.none_said : o.startsWith(`${s}:`) && !o.endsWith(':'))),
       { front: frontScreen, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
     );
     await goSide('design');
