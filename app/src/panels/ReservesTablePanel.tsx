@@ -7,7 +7,7 @@ import { CellInput, Check, Choice, FilterInput, GroupBy, IconButton, type Menu, 
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
 import { TableGrid } from './TableGridView';
@@ -38,7 +38,6 @@ import { cellDiffs, changedNodes, diffText, leavesChanged, runLine as runChanged
  */
 
 const FIELDS: readonly Fields[] = ['key', 'all'];
-const FIELD_LABELS: Record<Fields, string> = { key: 'Main fields', all: 'Every field' };
 // Across a node: every leaf under it top of the stack to the bottom, no subtotals between (Tim, 16 November 2026), or its
 // children, each opening to its own.
 const ACROSS: readonly Across[] = ['leaves', 'children'];
@@ -671,6 +670,7 @@ export function ReservesTable({
   const seamAt = breakdown ? breakdown.levels.findIndex((l) => l.toLowerCase() === 'seam') : -1;
   const canOpenColumn = seamAt > 0 && node.length >= seamAt;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
+  const nodeHere = nodeAt(tree, node);
   const crumbs: { label: string; path: string[] }[] = [...(top ? [] : [{ label: 'All', path: [] }]), ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   const pickedWords = crumbs.map((c) => c.label).join(' › ');
   // The pick as filter words, level by level, for a chart drawn under it.
@@ -1061,15 +1061,20 @@ export function ReservesTable({
               )}
               <RibbonGroup name="Show">
                 <RibbonRow>
-                  <Select className="h-6 w-28" aria-label="Open the tree down to a level" value="" disabled={!tree || levelsNow.length < 2} onChange={(e) => e.target.value && downTo(Number(e.target.value) + 1)} data-slot="down-to">
-                    <option value="">Down to…</option>
-                    {levelsNow.slice(0, -1).map((l, i) => (
-                      <option key={l} value={i}>
-                        {l}
-                      </option>
-                    ))}
-                  </Select>
-                  <Choice value={fields} options={FIELDS} labels={FIELD_LABELS} onChange={setFields} label="Which fields" />
+                  {view === 'grid' ? (
+                    <Choice value={fields} options={FIELDS} labels={{ key: 'Main fields', all: 'Every field' }} onChange={setFields} label="Which fields: Main fields (in situ, ROM, scheduled and the ratios) or Every field" />
+                  ) : (
+                  <span className="flex items-center gap-1" role="group" aria-label="Open the tree down to a level" data-slot="down-to">
+                    <span className="text-muted-foreground">Down to</span>
+                    <span className="inline-flex h-7 overflow-hidden rounded-md border border-input">
+                      {levelsNow.slice(0, -1).map((l, i) => (
+                        <button key={l} type="button" className="border-l border-input px-2 first:border-l-0 hover:bg-accent disabled:opacity-50" disabled={!tree} onClick={() => downTo(i + 1)} data-level={l}>
+                          {l}
+                        </button>
+                      ))}
+                    </span>
+                  </span>
+                  )}
                 </RibbonRow>
                 <RibbonRow>
                   <TextInput
@@ -1272,8 +1277,9 @@ export function ReservesTable({
             </div>
           ) : (
             <>
-            <div className="shrink-0 border-b border-border px-2 py-1 font-semibold" data-slot="tree-head">
-              Nodes
+            <div className="flex shrink-0 items-baseline gap-2 border-b border-border px-2 py-1" data-slot="tree-head">
+              <span className="font-semibold">Nodes</span>
+              {tree?.coal_of && <span className="ml-auto text-[11px] text-muted-foreground">{coalWords(tree.coal_of)}, kt</span>}
             </div>
             <RightClickMenu menuFor={treeMenu}>
               <div className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label="Levels" onKeyDown={treeKeys}>
@@ -1286,6 +1292,7 @@ export function ReservesTable({
         <div className="flex min-w-0 flex-1 flex-col">
           <div className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-2 py-1', empty && !said && runLine === null && !ranSaid && 'hidden')} data-slot="table-pick-line">
             <span className={cn('flex items-center gap-1', empty && 'hidden')} aria-label="Node shown">
+              {(view === 'breakdown' || view === 'balance') && <span className="font-semibold">{SHOW_LABELS[view]}:</span>}
               {crumbs.map((c, i) => (
                 <Fragment key={keyOf(c.path)}>
                   {i > 0 && <span className="text-muted-foreground">›</span>}
@@ -1295,6 +1302,21 @@ export function ReservesTable({
                 </Fragment>
               ))}
             </span>
+            {!empty && (view === 'breakdown' || view === 'balance') && breakdown && (
+              <span className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground" data-slot="breakdown-summary">
+                <span>{nodeSummary(breakdown, node, across, look.total)}</span>
+                {nodeHere && nodeHere.children.length > 1 && nodeHere.children.length <= 20 && (
+                  <>
+                    <span>· its {plural(breakdown.levels[node.length] ?? 'node')}:</span>
+                    {nodeHere.children.map((c) => (
+                      <button key={keyOf(c.path)} type="button" className="rounded border border-border px-1.5 text-foreground hover:bg-accent" onClick={() => show(c.path)} data-slot="summary-child">
+                        {childWords(breakdown.levels[node.length], c.label)}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </span>
+            )}
             {runLine !== null && (
               <span className="text-muted-foreground" data-slot="table-running">
                 {runLine}
@@ -1393,9 +1415,15 @@ export function ReservesTable({
                       className="sticky left-0 z-20 truncate border-b border-border bg-card px-2 py-1 text-left font-semibold"
                       style={{ width: FIELD_WIDTH }}
                       title={`The node picked: ${crumbs.map((c) => c.label).join(' › ')}`}
-                      data-slot="breakdown-corner"
                     >
-                      {crumbs.map((c) => c.label).join(' › ')}
+                      <span className="flex items-center gap-1.5">
+                        <span className="min-w-0 flex-1 truncate" data-slot="breakdown-corner">
+                          {crumbs.map((c) => c.label).join(' › ')}
+                        </span>
+                        <span className="font-normal">
+                          <Choice value={fields} options={FIELDS} labels={{ key: 'Main', all: 'Every' }} onChange={setFields} label="Which fields: Main fields (in situ, ROM, scheduled and the ratios) or Every field" />
+                        </span>
+                      </span>
                     </th>
                     {spaceBefore > 0 && <th style={{ width: spaceBefore }} className="border-b border-border" />}
                     {onScreen.map((i) => {
@@ -1513,6 +1541,11 @@ export function ReservesTable({
   );
 }
 
+/** The tree's tonnes in words, by the field they're of: ROM coal for the scheduled or ROM coal tonnes, else in situ coal. */
+function coalWords(field: string): string {
+  return field.startsWith('Insitu') ? 'in situ coal' : 'ROM coal';
+}
+
 function TreeRow({
   n,
   depth,
@@ -1554,7 +1587,7 @@ function TreeRow({
         data-path={n.path.join(' > ')}
         data-node={JSON.stringify(n.path)}
         tabIndex={shown ? 0 : -1}
-        className={cn('flex cursor-pointer items-center gap-0.5 py-px pr-2 whitespace-nowrap hover:bg-accent', shown && 'bg-selection text-primary', !shown && holdsLeaf && 'text-primary')}
+        className={cn('flex min-w-0 cursor-pointer items-center gap-0.5 py-px pr-2 whitespace-nowrap hover:bg-accent', shown && 'bg-selection text-primary', !shown && holdsLeaf && 'text-primary')}
         style={{ paddingLeft: 4 + depth * 12 }}
         onClick={() => show(n.path)}
         title={`${fmt(n.leaves)} lea${n.leaves === 1 ? 'f' : 'ves'}`}
@@ -1574,7 +1607,14 @@ function TreeRow({
         ) : (
           <span className="w-3" />
         )}
-        {n.label}
+        <span className="min-w-0 truncate" data-slot="reserves-node-label">
+          {n.label}
+        </span>
+        {n.coal != null && (
+          <span className="ml-auto shrink-0 pl-2 text-[11px] text-muted-foreground tabular-nums" data-slot="reserves-node-coal">
+            {fmt(Math.round(n.coal / 1000))} kt
+          </span>
+        )}
       </div>
       {isOpen && n.children.filter((c) => !only || only.has(keyOf(c.path))).map((c) => <TreeRow key={keyOf(c.path)} n={c} depth={depth + 1} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} only={only} />)}
     </>

@@ -2,7 +2,7 @@
 // shows, on a made-up breakdown. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdownCsv, cellText, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, nodeForLeaf } from '../src/panels/reservesTable.ts';
+import { breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, nodeForLeaf } from '../src/panels/reservesTable.ts';
 
 const field = (column, unit, values, words = null) => {
   const parts = column.split('\\');
@@ -28,9 +28,11 @@ const b = {
 
 test('rows run by top folder then sub-folder, fields straight under a top folder first, details left out unless asked', () => {
   const rows = fieldRows(b, false, new Set());
-  assert.deepEqual(rows.map((r) => `${r.kind}:${r.label}`), ['folder:Imported', 'folder:Coal', 'field:volume', 'folder:Waste', 'field:volume', 'folder:ROM', 'field:section', 'folder:Coal', 'field:as, ROM basis']);
-  assert.ok(fieldRows(b, true, new Set()).some((r) => r.kind === 'field' && r.key === 'Imported\\Coal\\rd'), 'every field when asked');
-  const folded = fieldRows(b, false, new Set(['Imported', 'ROM\\Coal']));
+  assert.deepEqual(rows.map((r) => `${r.kind}:${r.label}`), ['folder:ROM', 'field:section', 'folder:Coal', 'field:as, ROM basis'], 'Main fields: ROM, what came in left to Every field');
+  const every = fieldRows(b, true, new Set());
+  assert.deepEqual(every.filter((r) => r.kind === 'folder' && r.depth === 0).map((r) => r.label), ['Imported', 'ROM'], 'every field in the order the table has it');
+  assert.ok(every.some((r) => r.kind === 'field' && r.key === 'Imported\\Coal\\rd'), 'every field when asked');
+  const folded = fieldRows(b, true, new Set(['Imported', 'ROM\\Coal']));
   assert.deepEqual(folded.map((r) => r.label), ['Imported', 'ROM', 'section', 'Coal']);
 });
 
@@ -84,10 +86,11 @@ test('Main fields shows beside each folder its own density, the one its tonnes a
   const shown = rows.map((r) => r.key);
   assert.deepEqual(
     shown.filter((k) => /\\(rd|rd_is|rd_rom|rd_adt|tonnes_ad)$/.test(k)),
-    ['Imported\\Coal\\rd', 'Insitu\\Coal\\rd_is', 'ROM\\Coal\\rd_rom'],
+    ['Insitu\\Coal\\rd_is', 'ROM\\Coal\\rd_rom'],
     'one density a folder, the one its tonnes are on; no rd_adt or air-dried tonnes in Main fields',
   );
-  for (const folder of ['Imported\\Coal', 'Insitu\\Coal', 'ROM\\Coal']) {
+  assert.ok(!shown.some((k) => k.startsWith('Imported')), 'what came in is under Every field');
+  for (const folder of ['Insitu\\Coal', 'ROM\\Coal']) {
     const value = (name) => node.fields.find((f) => f.column === `${folder}\\${name}`)?.values[0];
     const density = rows.find((r) => r.key.startsWith(`${folder}\\rd`)).field.values[0];
     assert.ok(Math.abs(value('volume') * density - value('tonnes')) <= 1e-9 * value('tonnes'), folder);
@@ -97,6 +100,29 @@ test('Main fields shows beside each folder its own density, the one its tonnes a
   assert.equal(fieldLabel('tonnes_ad_per_m3'), 'tonnes, air dried, per m³');
   assert.ok(isDetail('rd_adt') && isDetail('tonnes_ad_per_m3'));
   assert.ok(fieldRows(node, true, new Set()).some((r) => r.key === 'Insitu\\Coal\\rd_adt'), 'Every field still shows it');
+});
+
+// Tim, 8 December, beside the prototype: Main fields reads in situ, ROM and scheduled, then the ratios, whatever order
+// the table brought them in; a table with none of those (a CSV of its own) shows every folder.
+test('Main fields: in situ, ROM, scheduled, then the ratios; a table without them shows every folder', () => {
+  const node = {
+    ...b,
+    fields: [
+      field('Imported\\Coal\\tonnes', 't', [1]),
+      field('Scheduled\\Coal\\tonnes', 't', [1]),
+      field('Summary\\Ratios\\rom_waste', 'm3', [9]),
+      field('Summary\\Ratios\\strip_ratio', 'bcm/t', [9]),
+      field('Summary\\Balance\\c_rom', 'm3', [1]),
+      field('ROM\\Coal\\tonnes', 't', [1]),
+      field('Loss\\Roof\\tonnes', 't', [1]),
+      field('Insitu\\Coal\\tonnes', 't', [1]),
+    ],
+  };
+  const rows = fieldRows(node, false, new Set());
+  assert.deepEqual(rows.filter((r) => r.kind === 'folder' && r.depth === 0).map((r) => r.label), ['Insitu', 'ROM', 'Scheduled', 'Summary']);
+  assert.deepEqual(rows.filter((r) => r.kind === 'field' && r.key.startsWith('Summary')).map((r) => r.key), ['Summary\\Ratios\\strip_ratio'], 'the ratio, not the sums it is made of');
+  const own = { ...b, fields: [field('Survey\\volume', 'm3', [1]), field('Grade\\as', '', [1])] };
+  assert.deepEqual(fieldRows(own, false, new Set()).filter((r) => r.kind === 'folder').map((r) => r.label), ['Survey', 'Grade']);
 });
 
 test('fields are worded and shown to their unit', () => {
@@ -208,4 +234,37 @@ test('a table opens on its one top node, else on the whole table', async () => {
   assert.equal(soleTop({ path: [], children: [] }), null, 'an empty table: the whole table');
   assert.equal(soleTop(pit), null, 'only from the top of the tree');
   assert.equal(soleTop(null), null, 'no tree yet');
+});
+
+// Tim, 8 December, beside the prototype: the line above the table reads the node's coal and waste, the scheduled first,
+// then what's across; the tree's node found by its path for its children's buttons.
+test('the line above the table: coal and waste, scheduled first, then what is across', () => {
+  const node = {
+    ...b,
+    node: ['Pit', '3'],
+    columns: [
+      { label: '3', path: ['Pit', '3'], depth: 0, leaves: 120, opens: true, open: true },
+      { label: 'B1', path: ['Pit', '3', 'B1'], depth: 1, leaves: 60, opens: true, open: false },
+      { label: 'B2', path: ['Pit', '3', 'B2'], depth: 1, leaves: 60, opens: true, open: false },
+    ],
+    fields: [
+      field('ROM\\Coal\\tonnes', 't', [5000, 2000, 3000]),
+      field('Scheduled\\Coal\\tonnes', 't', [4800.4, 1900, 2900]),
+      field('Scheduled\\Waste\\volume', 'm3', [64000, 30000, 34000]),
+    ],
+  };
+  assert.equal(nodeSummary(node, ['Pit', '3'], 'leaves', true), '4,800 t ROM coal · 64,000 BCM waste · 120 leaves across, the total on the right');
+  assert.equal(nodeSummary(node, ['Pit', '3'], 'children', false), '4,800 t ROM coal · 64,000 BCM waste · its 2 blocks across');
+  const insitu = { ...node, fields: [field('Insitu\\Coal\\tonnes', 't', [7000, 3000, 4000])] };
+  assert.equal(nodeSummary(insitu, ['Pit', '3'], 'leaves', false), '7,000 t in situ coal · 120 leaves across');
+  const one = { ...node, columns: [{ ...node.columns[0], leaves: 1 }], fields: [] };
+  assert.equal(nodeSummary(one, ['Pit', '3', 'B1', 'U', '110'], 'leaves', true), 'a leaf');
+  assert.equal(plural('strip'), 'strips');
+  assert.equal(plural('bench'), 'benches');
+  assert.equal(childWords('strip', '3'), 'Strip 3');
+  assert.equal(childWords('block', 'B7'), 'B7');
+  const tree = { path: [], children: [{ path: ['Pit'], children: [{ path: ['Pit', '3'], children: [] }] }] };
+  assert.deepEqual(nodeAt(tree, ['Pit', '3'])?.path, ['Pit', '3']);
+  assert.equal(nodeAt(tree, ['Pit', '9']), null);
+  assert.equal(nodeAt(tree, []), tree);
 });

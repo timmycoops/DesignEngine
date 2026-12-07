@@ -1108,6 +1108,10 @@ export interface ReservesNode {
   path: string[];
   label: string;
   leaves: number;
+  /** The coal tonnes under it, the leaves' added up; null where the table has none. */
+  coal: number | null;
+  /** On the root: the field the tonnes are of (Scheduled, else ROM, else Insitu coal tonnes). */
+  coal_of?: string;
   children: ReservesNode[];
 }
 

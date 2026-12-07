@@ -133,7 +133,8 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
     const o = [...document.querySelectorAll<HTMLElement>('[data-slot="own-objects"] [data-slot="own-object"]')];
     return o.length >= 1 ? o : null;
   }, 15_000);
-  const editor = await until(() => shown(q('[data-slot="table-sheet"][data-sheet="parameters"] [data-tool-panel="parameters"]')), 10_000);
+  // Its first parameter table as a list (Tim, 8 December, beside the prototype), the grid a click away.
+  const editor = await until(() => shown(q('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="parameter-values"] [data-param]')), 10_000);
   expect('the Parameters sheet lists its own parameter tables and dataflows, every one its own, the first in the editor, the table beside it', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor && !!shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
   // Its reserves dataflow a step at a time, from its step in the Dataflow sheet (decision 0121, decision 7): no Recipe tab.
@@ -242,7 +243,8 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await wait(100);
   q('[data-slot="sheet-field-add"]')?.click();
   const field = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-field="comment"]'), 10_000);
-  expect('+ Field in the Fields sheet lays out a field before any data', !!field && (field.textContent ?? '').includes('entered'));
+  const settings = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-field-settings="comment"]'), 5_000);
+  expect('+ Field in the Fields sheet lays out a field before any data, its settings open under it', !!field && (settings?.textContent ?? '').includes('entered'));
   q('[data-slot="table-bar"] [data-slot="setup-inputs"]')?.click();
   (await until(() => q('[data-slot="build-add-solids"]'), 10_000))?.click();
   const layerPick = await until(() => {

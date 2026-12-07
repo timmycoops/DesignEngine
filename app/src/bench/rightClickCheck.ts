@@ -108,7 +108,7 @@ export async function checkRightClick(table: string, within: string, expect: Exp
 
   // A level's menu in the Levels sheet.
   panel()?.querySelector<HTMLElement>('[data-slot="open-levels"]')?.click();
-  const level = await until(() => document.querySelector('[data-slot="table-sheet"] [data-slot="levels-table"] tr[data-level]'));
+  const level = await until(() => document.querySelector('[data-slot="table-sheet"] [data-slot="levels-table"] [data-level]'));
   const levelMenu = await rightClick(level);
   const levelLines = lines();
   expect("a level's right-click opens its menu", levelMenu?.dataset.menu === 'level' && levelLines.includes('Move down') && levelLines.some((l) => l.startsWith('Make it ')), { lines: levelLines.length });
