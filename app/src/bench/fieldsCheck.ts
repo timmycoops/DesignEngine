@@ -12,6 +12,7 @@ import { showPanel } from '../workspace/Workspace';
 import { openHome } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 import { checkRightClick } from './rightClickCheck';
+import { checkRunSeen } from './runSeenCheck';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -165,5 +166,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
 
   // Right-click on the table and its sheets (decision 0121, decision 8).
   await checkRightClick(base.id, within_panel, expect, picture);
+  // A run you can see (decision 0121, decision 9).
+  await checkRunSeen(base.id, within_panel, summary, expect, picture);
   return { ...results, failures };
 }

@@ -25,6 +25,8 @@ import { RibbonGroup, RibbonRow, type RibbonTab, TableRibbon } from './TableRibb
 import { TableFormButton, useOwnObjects } from './TableItem';
 import { TableSheets } from './TableSheets';
 import { runTableSteps } from './tableRun';
+import { forgetRun, onRuns, runOf } from './tableRuns';
+import { cellDiffs, changedNodes, diffText, leavesChanged, runLine as runChangedLine } from './runDiff';
 
 /**
  * The reserves table (decision 0075, workstream 5a of 0070), read the way a Spry table reads (decision 0121, decision 4):
@@ -220,6 +222,9 @@ export function ReservesTable({
   }, [tableKey, whenKey]);
 
   const openKey = open.map(keyOf).join('|');
+  // The last Run kept for this table (ws5): each new one reads the breakdown again, even where the table's revision
+  // number reads the same as before it (numbers are used again after an undo).
+  const ranStore = useSyncExternalStore(onRuns, () => runOf(tableId));
   useEffect(() => {
     let live = true;
     if (!table) return setBreakdown(null);
@@ -241,7 +246,45 @@ export function ReservesTable({
     return () => {
       live = false;
     };
-  }, [tableKey, keyOf(node), openKey, across, whenKey]);
+  }, [tableKey, keyOf(node), openKey, across, whenKey, ranStore?.n]);
+
+  // What the last Run changed (decision 0121, decision 9; ws5), while the table is as that Run left it:
+  // the node shown as it was before, read at the table's earlier revision, for each number's difference; and the whole
+  // table before and after, for the line and Changed only.
+  const ran = ranStore && table && table.revision === ranStore.after ? ranStore : null;
+  const [before, setBefore] = useState<Breakdown | null>(null);
+  const [ranSaid, setRanSaid] = useState<{ line: string; nodes: Set<string>; count: number } | null>(null);
+  const [changedOnly, setChangedOnly] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (!table || !ran) return setBefore(null);
+    void reservesBreakdown(table.id, node, open, across === 'leaves', when, ran.before)
+      .then((b) => live && setBefore(b))
+      .catch(() => live && setBefore(null));
+    return () => {
+      live = false;
+    };
+  }, [tableKey, keyOf(node), openKey, across, whenKey, ran?.n]);
+  useEffect(() => {
+    let live = true;
+    if (!table || !ran) {
+      setRanSaid(null);
+      setChangedOnly(false);
+      return;
+    }
+    void Promise.all([reservesBreakdown(table.id, [], [], true, {}, ran.before), reservesBreakdown(table.id, [], [], true, {})])
+      .then(([was, now]) => {
+        if (!live) return;
+        const leaves = leavesChanged(was, now);
+        setRanSaid({ line: runChangedLine(was, now, leaves.length, was.hidden > 0 || now.hidden > 0), nodes: changedNodes(leaves), count: leaves.length });
+      })
+      .catch((e) => live && setRanSaid({ line: `What the Run changed can't be read: ${String(e)}`, nodes: new Set(), count: 0 }));
+    return () => {
+      live = false;
+    };
+  }, [tableKey, ran?.n]);
+  const diffs = useMemo(() => cellDiffs(before, breakdown), [before, breakdown]);
+  const onlyChanged = changedOnly && ranSaid ? ranSaid.nodes : null;
 
   // Across leaves, a line where the leaf's parent changes (one seam's benches from the next).
   const groupStarts = useMemo(() => {
@@ -586,6 +629,13 @@ export function ReservesTable({
       setRunLine(null);
     }
   };
+  /** Put it back (decision 9): the last Run taken back, one undo. */
+  const putRunBack = async () => {
+    if (!ran) return;
+    await undoTo(ran.mark);
+    forgetRun(tableId);
+    setSaid(ok('The last Run is taken back'));
+  };
   /** Find a node by its words (`3 B7`), and Down to a level: the tree opened to it. */
   const [finding, setFinding] = useState('');
   const findIt = (words: string) => {
@@ -618,7 +668,9 @@ export function ReservesTable({
   // The nodes across, then the total last when it's on, only those on screen drawn.
   const sortField = look.sort && breakdown ? breakdown.fields.find((f) => f.column === look.sort?.field && !f.words) : undefined;
   const shownOrder = breakdown ? columnsShown(breakdown.columns, look.total) : [];
-  const order = breakdown && sortField && look.sort ? columnsSorted(breakdown.columns, shownOrder, sortField.values, look.sort.down) : shownOrder;
+  const sortedOrder = breakdown && sortField && look.sort ? columnsSorted(breakdown.columns, shownOrder, sortField.values, look.sort.down) : shownOrder;
+  // Changed only (ws5): the nodes across a changed leaf is under, and the total.
+  const order = breakdown && onlyChanged ? sortedOrder.filter((i) => breakdown.columns[i].depth === 0 || onlyChanged.has(keyOf(breakdown.columns[i].path))) : sortedOrder;
   const shownSpan = columnsOnScreen(order.length, COLUMN_WIDTH, scrolled.left, scrolled.width - FIELD_WIDTH);
   const onScreen = order.slice(shownSpan.first, shownSpan.end);
   const spaceBefore = shownSpan.first * COLUMN_WIDTH;
@@ -866,6 +918,11 @@ export function ReservesTable({
                     Cancel
                   </PanelButton>
                 )}
+                {runLine === null && ran && (
+                  <PanelButton row title="Takes back the last Run, one undo, and anything done after it" onClick={() => void putRunBack()} data-slot="table-put-back">
+                    Put it back
+                  </PanelButton>
+                )}
               </RibbonGroup>
               <RibbonGroup name="View">
                 <Choice value={(onTable ? view : '') as Show} options={SHOWS} labels={SHOW_LABELS} onChange={setView} label="The node's fields broken down, every leaf as a grid, or its balance of coal and waste from Imported to Scheduled" />
@@ -981,6 +1038,11 @@ export function ReservesTable({
                     ))}
                   </Select>
                   <Choice value={fields} options={FIELDS} labels={FIELD_LABELS} onChange={setFields} label="Which fields" />
+                </RibbonRow>
+                <RibbonRow>
+                  <Check checked={changedOnly && !!ranSaid} disabled={!ranSaid || ranSaid.count === 0} onChange={setChangedOnly} label={ranSaid ? `Only the ${ranSaid.count} leaves the last Run changed, and the nodes they're under, in the tree and across` : 'After a Run: only what it changed'} slot="changed-only">
+                    Changed only
+                  </Check>
                 </RibbonRow>
                 <RibbonRow>
                   <TextInput
@@ -1193,7 +1255,7 @@ export function ReservesTable({
           ) : (
             <RightClickMenu menuFor={treeMenu}>
               <div className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label="Levels" onKeyDown={treeKeys}>
-                {tree && <TreeRow n={tree} depth={0} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} />}
+                {tree && <TreeRow n={tree} depth={0} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} only={onlyChanged} />}
               </div>
             </RightClickMenu>
           )}
@@ -1216,6 +1278,11 @@ export function ReservesTable({
               </span>
             )}
             <SaidLine said={said} inline slot="reserves-said" />
+            {ranSaid && runLine === null && (
+              <span className="text-foreground" data-slot="table-run-changed" data-leaves={ranSaid.count}>
+                Last Run: {ranSaid.line}.
+              </span>
+            )}
           </div>
           {error && <div className="px-2 py-1 text-destructive">{error}</div>}
           {changedLine && (
@@ -1374,6 +1441,12 @@ export function ReservesTable({
                             >
                               {/* A zero shows as a quiet dash (decision 0121, decision 4). */}
                               {zero ? <span className="text-muted-foreground/60">–</span> : cellText(r.field, i)}
+                              {/* What the last Run changed, under the number (ws5). */}
+                              {diffs.get(r.key)?.[i] != null && (
+                                <div className="text-[10px] leading-3 text-edited" data-slot="cell-diff">
+                                  {diffText(diffs.get(r.key)?.[i] as number, r.field.unit)}
+                                </div>
+                              )}
                             </td>
                           );
                         })}
@@ -1403,6 +1476,7 @@ function TreeRow({
   expanded,
   setExpanded,
   show,
+  only,
 }: {
   n: ReservesNode;
   depth: number;
@@ -1411,6 +1485,8 @@ function TreeRow({
   expanded: Set<string>;
   setExpanded: (f: (e: Set<string>) => Set<string>) => void;
   show: (path: string[]) => void;
+  /** Changed only (ws5): the nodes kept, by key; null keeps them all. */
+  only: Set<string> | null;
 }) {
   const k = keyOf(n.path);
   const isOpen = expanded.has(k);
@@ -1455,7 +1531,7 @@ function TreeRow({
         )}
         {n.label}
       </div>
-      {isOpen && n.children.map((c) => <TreeRow key={keyOf(c.path)} n={c} depth={depth + 1} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} />)}
+      {isOpen && n.children.filter((c) => !only || only.has(keyOf(c.path))).map((c) => <TreeRow key={keyOf(c.path)} n={c} depth={depth + 1} node={node} leaf={leaf} expanded={expanded} setExpanded={setExpanded} show={show} only={only} />)}
     </>
   );
 }
