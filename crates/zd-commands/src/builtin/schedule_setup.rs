@@ -165,11 +165,7 @@ impl Command for NewSchedule {
                 return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the schedule something else, or give that table")));
             }
             let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
-            let rows: Vec<Vec<&str>> = match part {
-                "calendars" if start.is_some() => vec![vec!["Site", &day, "24", "", "", "", ""]],
-                "dependencies" => DEPENDENCY_ROWS.iter().map(|r| std::iter::once(*r).chain(std::iter::repeat_n("", columns.len() - 1)).collect()).collect(),
-                _ => Vec::new(),
-            };
+            let rows = new_rows(part, columns, &day);
             let id = ObjectId::new();
             changes.push(Change::CreateAs { id, name: table_name.clone(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &rows))) });
             set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
@@ -235,6 +231,69 @@ impl Command for SetSchedule {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
         }
         Ok(Outcome::new(vec![Change::revise_body(o, Body::Schedule(Arc::new(next)))]).message(format!("{}: {}", o.name, said.join("; "))))
+    }
+}
+
+/// `schedule.make_part`: a setup table made for a part a schedule hasn't (a schedule made before dependencies, or one
+/// whose downtime was taken off), as `schedule.new` makes it (the dependencies with their three rules), and picked. One
+/// undo takes both back.
+pub struct MakePart;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MakePartParams {
+    pub schedule: ObjectId,
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime` or `dependencies`.
+    pub part: String,
+}
+
+impl Command for MakePart {
+    type Params = MakePartParams;
+    const NAME: &'static str = "schedule.make_part";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime or dependencies")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(s) = &o.body else {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        };
+        let part = p.part.trim().to_lowercase();
+        let Some(&(part, columns)) = SETUP_PARTS.iter().find(|(k, _)| *k == part) else {
+            return Err(CommandError::Invalid(format!("a schedule has no setup part {:?}: {}", p.part, SETUP_PARTS.map(|(k, _)| k).join(", "))));
+        };
+        if let Some(id) = part_of(s, part).filter(|id| inputs.object(*id).is_ok()) {
+            return Err(CommandError::Invalid(format!("{} reads {} as its {part} already", o.name, inputs.object(id)?.name)));
+        }
+        let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
+        let base = format!("{} {part}", o.name);
+        let name = std::iter::once(base.clone()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name");
+        let id = ObjectId::new();
+        let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
+        let mut next = (**s).clone();
+        set_part(&mut next, part, Some(id)).map_err(CommandError::Invalid)?;
+        let changes = vec![
+            Change::CreateAs { id, name: name.clone(), layer, attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &new_rows(part, columns, "")))) },
+            Change::revise_body(o, Body::Schedule(Arc::new(next))),
+        ];
+        Ok(Outcome::new(changes).message(format!("{}: made {name} and picked it as its {part}", o.name)))
+    }
+}
+
+/// A new setup table's rows: the dependencies' three rules; a calendar's first row from its start, if one is given.
+fn new_rows<'a>(part: &str, columns: &[&'a str], day: &'a str) -> Vec<Vec<&'a str>> {
+    match part {
+        "calendars" if !day.is_empty() => vec![vec!["Site", day, "24", "", "", "", ""]],
+        "dependencies" => DEPENDENCY_ROWS.iter().map(|r| std::iter::once(*r).chain(std::iter::repeat_n("", columns.len() - 1)).collect()).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -428,8 +487,20 @@ pub struct ScheduleSetupView {
     pub capacity: Vec<CapacityView>,
     /// Each unit's operating hours in the first year.
     pub unit_hours: Vec<UnitHoursView>,
+    /// Each dependency rule and the links it makes, by its row (none for the three a schedule has with no table).
+    pub rules: Vec<RuleLinksView>,
     /// The tables its last run wrote (events, by month, by quarter, by year, by leaf), found by its name.
     pub results: Vec<ResultTableView>,
+}
+
+/// A dependency rule as the check read it: its row, its rule and name, whether it's on, and its links.
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleLinksView {
+    pub row: Option<usize>,
+    pub rule: String,
+    pub name: String,
+    pub on: bool,
+    pub links: usize,
 }
 
 /// A table a schedule's run wrote: which of its tables, and the table.
@@ -502,6 +573,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
 
     let mut capacity = Vec::new();
     let mut unit_hours = Vec::new();
+    let mut rules = Vec::new();
     let get = |part: &str| tables.iter().find(|t| t.part == part).and_then(|t| table_named(t.id)).map(|(_, t)| t);
     let needed = [("table", "A table to schedule"), ("processes", "A processes table"), ("rates", "A rates table"), ("calendars", "A calendars table")];
     let missing: Vec<&str> = needed.iter().filter(|(p, _)| if *p == "table" { scheduled.is_none() } else { get(p).is_none() }).map(|(_, w)| *w).collect();
@@ -523,12 +595,13 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
                 }
                 capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
                 unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
+                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links }).collect();
             }
         }
     }
     let ready = check.iter().all(|l| l.ok || !l.refuses);
     let results = super::schedule_results::result_tables(project, &o.name);
-    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, results })
+    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results })
 }
 
 fn t_name(scheduled: &Option<(String, Arc<Table>)>) -> String {

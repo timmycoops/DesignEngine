@@ -442,6 +442,9 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     assert_eq!((cap.process.as_str(), cap.units.clone()), ("Waste dig", vec!["EX1".to_string()]));
     assert!((cap.work - 50.0).abs() <= TOLERANCE * 50.0 && (cap.hours - 17_520.0).abs() <= TOLERANCE * 17_520.0, "{cap:?}");
     assert_eq!(view.unit_hours.len(), 1);
+    // The dependencies' three rules, each by its row; one block a strip, so none links anything.
+    let rules: Vec<(Option<usize>, &str, usize)> = view.rules.iter().map(|r| (r.row, r.name.as_str(), r.links)).collect();
+    assert_eq!(rules, [(Some(1), "process order", 0), (Some(2), "down the stack", 0), (Some(3), "along the strip", 0)]);
 
     let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
@@ -470,6 +473,16 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     assert!(e.contains("give every column: class is missing"), "{e}");
     let e = s.run("table.set_rows", json!({ "table": reserves, "columns": ["Strip"], "rows": [] })).unwrap_err().to_string();
     assert!(e.contains("give every column"), "{e}");
+
+    // A schedule with no dependencies table (as every one before D1) gets one made: the three rules, picked, one undo.
+    let e = s.run("schedule.make_part", json!({ "schedule": id, "part": "dependencies" })).unwrap_err().to_string();
+    assert!(e.contains("Base reads Base dependencies as its dependencies already"), "{e}");
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dependencies": null } })).unwrap();
+    let r = s.run("schedule.make_part", json!({ "schedule": id, "part": "dependencies" })).unwrap();
+    assert_eq!(r.messages[0], "Base: made Base dependencies 2 and picked it as its dependencies");
+    let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
+    assert_eq!((deps.name.as_str(), deps.rows.len(), deps.own_rows), ("Base dependencies 2", 3, true));
 
     // Its tables picked again: equipment taken off, the rates naming the unit.
     s.run("schedule.set", json!({ "schedule": id, "parts": { "equipment": null } })).unwrap();

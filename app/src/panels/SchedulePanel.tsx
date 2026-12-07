@@ -15,7 +15,8 @@ export const ALL_SCHEDULES = 'all-schedules';
 /**
  * A schedule's setup page (decision 0120, workstream 2): picked on the Tables tab's Schedule page, built a unit at a time.
  * Its head says the table it schedules; the ribbon's Setup tab shows a unit's card, the processes, all rates, the
- * calendars, the downtime or which tables it reads, and runs it; Results opens the tables its last run wrote. Every edit
+ * calendars, the downtime, the dependencies (D1, a row a rule, each rule's links counted live) or which tables it reads,
+ * and runs it; Results opens the tables its last run wrote. Every edit
  * writes the setup table's rows whole (`table.set_rows`, one undo), and the check beside it is worked again from the
  * engine on every change.
  */
@@ -83,12 +84,12 @@ function ScheduleList() {
 
 type View = 'setup' | 'results';
 const VIEWS: readonly RibbonTabOf<View>[] = [
-  { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars and downtime, the check, and Run' },
+  { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime and dependencies, the check, and Run' },
   { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
 ];
-type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'parts';
-const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'parts'];
-const SHOW_LABELS: Record<Show, string> = { unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', parts: 'Its tables' };
+type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'parts';
+const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'parts'];
+const SHOW_LABELS: Record<Show, string> = { unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', parts: 'Its tables' };
 const RESULT_TIPS: Record<string, string> = {
   events: 'Every task: unit, start, finish, rate, the rates row that let it',
   'by month': 'Quantities and hours a month',
@@ -221,7 +222,7 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
     tab === 'setup' ? (
       <>
         <RibbonGroup name="Show">
-          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="A unit's card, the processes, every rate, the calendars, the downtime, or the tables it reads" />
+          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="A unit's card, the processes, every rate, the calendars, the downtime, the dependencies, or the tables it reads" />
         </RibbonGroup>
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -299,6 +300,7 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
+            {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
             {show === 'parts' && <PartsCard view={view} say={setSaid} />}
           </div>
           {checkOn && <CheckColumn view={view} />}
@@ -540,8 +542,8 @@ function ProcessesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) 
     return units.filter((u) => who.some((w) => same(w, u.name) || (u.cls && same(w, u.cls)))).map((u) => u.name).join(', ') || 'none';
   };
   return (
-    <CardBody title="Processes" line="The one list every unit picks from, each linked to a number field of the table: a block whose field is zero has no task for it. Equal orders don't wait on each other; digs says a process digs its block.">
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ field: ['', ...fields], digs: ['', 'yes', 'no'], on: ['', 'yes', 'no'] }} fresh={() => ({ order: String(t.rows.length + 1), digs: 'no' })} addLabel="+ Process" extra={{ name: 'units that do it', value: doers }} />
+    <CardBody title="Processes" line="The one list every unit picks from, each linked to a number field of the table: a block whose field is zero has no task for it. Equal orders don't wait on each other; digs says a process digs its block; by blast unit makes one task a blast unit (drill, charge, blast), its blocks' quantities summed.">
+      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ field: ['', ...fields], digs: ['', 'yes', 'no'], by: ['', 'leaf', 'blast unit'], on: ['', 'yes', 'no'] }} fresh={() => ({ order: String(t.rows.length + 1), digs: 'no' })} addLabel="+ Process" extra={{ name: 'units that do it', value: doers }} />
       {view.table && <div className="mt-2 text-muted-foreground">Number fields of {view.table.name}: {fields.join(' · ') || 'none'}</div>}
     </CardBody>
   );
@@ -568,6 +570,77 @@ function DowntimeCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   return (
     <CardBody title="Downtime" line="Each row to a calendar (every unit on it), a class or a unit, from and to a day (both in), hours lost a day or empty for the whole day.">
       <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ who: ['', ...who] }} addLabel="+ Downtime" />
+    </CardBody>
+  );
+}
+
+/** The rules a dependencies row may be, and what each reads besides `on`, `processes` and `where`. */
+const RULES: readonly (readonly [string, string])[] = [
+  ['process order', "a leaf's task after its next lower order (drill, charge, blast, dig); lag"],
+  ['down the stack', "a leaf's first tasks after the last of the leaf above in its block; lag"],
+  ['along the strip', 'digging a block after the one before along its strip; group (a field, else each block), order (1 to n, n to 1 or a list), within (order or any), lag'],
+  ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, lag'],
+  ['blast unit', 'the blocks blasted at once: group (the blast group field) by horizon (the blast horizon field); processes by blast unit are one task a unit'],
+  ['hold', 'the leaves where keeps start no sooner than until (a date)'],
+  ['link', 'the first tasks on the leaves to keeps after the last on the leaves from keeps; lag'],
+];
+
+/** The dependencies (D1): a row a rule, each switched on or off, every rule's links counted from the check. */
+function DependenciesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+  const { runRecord } = useWorkspace();
+  const t = view.tables.find((x) => x.part === 'dependencies');
+  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? `${r.links} units` : `${r.links}`);
+  if (!t) {
+    const make = async () => {
+      const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'dependencies' });
+      edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
+    };
+    return (
+      <CardBody title="Dependencies" line="This schedule has no dependencies table, so its tasks are linked by the three rules: process order, down the stack and along the strip.">
+        <div className="flex flex-col gap-0.5" data-slot="schedule-rules">
+          {view.rules.map((r) => (
+            <span key={r.name}>
+              {r.name}: <span className="tabular-nums">{counted(r)}</span> links
+            </span>
+          ))}
+        </div>
+        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes a dependencies table with the three rules, picked as this schedule's (one undo)" data-slot="schedule-make-dependencies">
+          <Plus className="size-3" /> Make a dependencies table
+        </PanelButton>
+      </CardBody>
+    );
+  }
+  const fields = [...(view.table?.words ?? []), ...(view.table?.numbers.map((f) => f.name) ?? [])];
+  const procs = view.tables.find((x) => x.part === 'processes');
+  const processNames = procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [];
+  // Each row's rule as the check read it, by its row: rows left blank have none.
+  const links = {
+    name: 'links',
+    value: (row: string[], tt: SetupTableView) => {
+      const r = view.rules.find((x) => x.row === tt.rows.indexOf(row) + 1);
+      return r ? counted(r) : '';
+    },
+  };
+  return (
+    <CardBody title="Dependencies" line="A row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own (digging for along and across strips); where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task done). Links are counted as you edit; a loop is named in the check.">
+      <SetupGrid
+        t={t}
+        rows={allRows(t)}
+        edit={edit}
+        choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'], within: ['', 'order', 'any'] }}
+        suggest={{ processes: processNames, group: fields, horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %'] }}
+        fresh={() => ({ rule: '' })}
+        addLabel="+ Rule"
+        extra={links}
+      />
+      <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-rule-words">
+        {RULES.map(([r, w]) => [
+          <span key={`${r}-n`} className="font-medium text-foreground">
+            {r}
+          </span>,
+          <span key={`${r}-w`}>{w}</span>,
+        ])}
+      </div>
     </CardBody>
   );
 }
@@ -756,14 +829,15 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
   };
   const WHAT: Record<string, string> = {
     table: 'The table it schedules: a leaf a task, its levels the places',
-    processes: 'process, order, digs, field, on',
+    processes: 'process, order, digs, field, by (leaf or blast unit), on',
     equipment: 'unit, class, calendar, arrives, leaves, count (optional: without it the rates name the units)',
     rates: 'unit (or class), process, where, rate, priority',
     calendars: 'calendar, from, hours, availability, utilisation, count, note',
     downtime: 'who, from, to, hours, reason (optional)',
+    dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
   };
   return (
-    <CardBody title="Its tables" line="A schedule reads six tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
+    <CardBody title="Its tables" line="A schedule reads seven tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
       <table className="w-full text-xs">
         <tbody>
           {view.parts.map((p) => (
@@ -910,7 +984,7 @@ function SetupGrid({
                   {c.calculated || !t.own_rows ? (
                     (t.rows[r][c.i] ?? '')
                   ) : choices[c.name] ? (
-                    <Select className="h-6 w-full min-w-24" aria-label={`${c.name} of row ${r + 1}`} value={t.rows[r][c.i] ?? ''} onChange={(e) => set(r, c.i, e.target.value)}>
+                    <Select className="h-6 w-full min-w-24" style={{ minWidth: `${Math.min(32, Math.max(...choices[c.name].map((w) => w.length)) + 5)}ch` }} aria-label={`${c.name} of row ${r + 1}`} value={t.rows[r][c.i] ?? ''} onChange={(e) => set(r, c.i, e.target.value)}>
                       {[...new Set([t.rows[r][c.i] ?? '', ...choices[c.name]])].map((w) => (
                         <option key={w} value={w}>
                           {w || '—'}
