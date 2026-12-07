@@ -82,6 +82,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
   const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
   expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
   await picture?.('ready-2-build');
+  await checkLook(base.id, expect);
 
   // A table typed in by hand, two of its rows named A and no levels: the list orange, Levels… and Show them on Build.
   const made = await runCommand('table.new', { name: 'Typed in' });
@@ -160,6 +161,28 @@ export async function checkReady(path: string, log: (line: string) => void, show
 }
 
 /**
+ * The demo table looks as the prototype does (Tim, 8 December): the tree opens on Pit with no All above it, the
+ * breakdown's corner names Pit, the ribbon's buttons each an icon over its words, the Inputs sheet narrow on the right.
+ */
+async function checkLook(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void) {
+  const panel = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
+  closeSheet(table);
+  const first = await until(() => q(`${panel} [role="tree"] [data-slot="reserves-node"]`), 15_000);
+  const corner = (await until(() => q(`${panel} [data-slot="breakdown-corner"]`)?.textContent, 15_000)) ?? '';
+  expect('the tree opens on Pit, no All above it, and the breakdown on Pit', first?.textContent?.trim() === 'Pit' && first.getAttribute('aria-selected') === 'true' && corner === 'Pit', { first: first?.textContent, corner });
+  const big = document.querySelectorAll(`${panel} [data-slot="table-ribbon"] [data-ribbon-button]`).length;
+  expect("Home's buttons are the ribbon's big ones: Run, the views, the set-up and the picked node", big >= 12, big);
+  const has = (await until(() => q(`${panel} [data-slot="has-levels"]`)?.textContent, 15_000)) ?? '';
+  expect('the header names its levels top down', /^\d+ levels: pit › strip/.test(has), has);
+  // Home fits a 1600 px window, nothing scrolled off its right (Tim, 8 December, beside the prototype).
+  const row = q(`${panel} [data-slot="table-ribbon-row"]`);
+  expect("Home's ribbon fits the window", !!row && row.scrollWidth <= row.clientWidth + 1, { needs: row?.scrollWidth, has: row?.clientWidth });
+  // Base's ribbon left on Analyse, to see the next table open on Home.
+  q(`${panel} [data-ribbon-tab="analyse"]`)?.click();
+  await wait(200);
+}
+
+/**
  * A table just made, nothing in it yet (Tim, 7 December 2026): it says it's empty with + From solids, + By hand and Use a
  * template… in place of a breakdown of nothing; the top row says Run is on its Home tab; Fields opens right beside it,
  * not at the window's far edge, and says there are no fields yet.
@@ -172,21 +195,23 @@ async function checkEmpty(table: string, expect: (what: string, ok: boolean, det
   const buttons = ['empty-add-solids', 'empty-add-hand', 'empty-template'].filter((s) => q(`${panel} [data-slot="${s}"]`));
   expect('an empty table says so, with From solids, By hand and Use a template…', !!empty && buttons.length === 3 && !q(`${panel} [data-slot="reserves-breakdown"]`), { buttons });
   const top = q('[data-slot="case-run"]')?.textContent ?? '';
-  expect('the top row says Run is on its Home tab', top.endsWith(': Run is on its Home tab'), top);
+  expect('the top row has no Run of its own: the table runs from its ribbon', !q('[data-slot="ribbon"] [data-slot="case-run"]'), top);
+  expect('a table opens on its Home tab, whatever tab the last one was on', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab === 'home', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab);
+  expect('a new table opens with no sheet beside it', !q(`[data-slot="table-sheet"][data-table="${table}"]`));
   q(`${panel} [data-slot="table-bar"] [data-ribbon-tab="setup"]`)?.click();
   (await until(() => q(`${panel} [data-slot="open-fields"]`), 5_000))?.click();
   const none = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-slot="fields-none"]'), 15_000);
   expect('Fields on it says there are no fields yet', /^No fields yet/.test(none?.textContent ?? ''), none?.textContent);
-  // The table beside the sheet: the sheet's own neighbour, as other tabs' panels are mounted, hidden.
-  const sheetBox = q('[data-slot="table-sheet"]');
+  // As the prototype has it (Tim, 8 December): the sheet against the right edge, the table filling the rest up to it.
+  const sheetBox = q(`[data-slot="table-sheet"][data-table="${table}"]`);
   const main = sheetBox?.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="table-main"]')?.getBoundingClientRect();
   const sheet = sheetBox?.getBoundingClientRect();
-  const window_ = window.innerWidth;
-  expect('the sheet docks beside the table, not at the window edge', !!main && !!sheet && Math.abs(sheet.left - main.right) < 2 && sheet.right < window_ - 100, {
+  const edge = sheetBox?.parentElement?.getBoundingClientRect();
+  expect('the sheet sits against the right edge, the table filling the rest up to it', !!main && !!sheet && !!edge && Math.abs(sheet.left - main.right) < 2 && Math.abs(sheet.right - edge.right) < 2, {
     table_right: Math.round(main?.right ?? 0),
     sheet_left: Math.round(sheet?.left ?? 0),
     sheet_right: Math.round(sheet?.right ?? 0),
-    window: window_,
+    edge: Math.round(edge?.right ?? 0),
   });
   await picture?.('ready-0-empty-table');
   closeSheet(table);

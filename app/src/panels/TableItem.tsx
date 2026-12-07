@@ -79,7 +79,7 @@ export function TableName({ table }: { table: { id: string; name: string } }) {
   return (
     <>
       {naming === null ? (
-        <button type="button" className="max-w-64 shrink-0 truncate rounded px-1 font-semibold hover:bg-accent" title={`${table.name}: click to rename`} onClick={() => setNaming(table.name)} data-slot="table-name">
+        <button type="button" className="max-w-80 shrink-0 truncate rounded px-1 text-base font-semibold hover:bg-accent" title={`${table.name}: click to rename`} onClick={() => setNaming(table.name)} data-slot="table-name">
           {table.name}
         </button>
       ) : (

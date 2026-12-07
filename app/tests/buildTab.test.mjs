@@ -29,14 +29,14 @@ test("Run says each step as it goes, what it ran, and which step was refused", (
   assert.equal(refusedWords('Base', plan[1], 'no solids'), 'Base (reading its solids) was refused, so nothing this Run did is kept: no solids');
 });
 
-test('a new table opens on itself with its Inputs beside it; Settings… opens its Dataflow sheet on them', () => {
+test('a new table opens on itself with no sheet, its empty note saying how to fill it; Settings… opens its Dataflow sheet on them', () => {
   resetItems();
   looksFrom({});
   assert.equal(tableViewOf('t0'), 'table', 'a table opens on itself');
   assert.equal(lookOf('t0').sheet, null, 'no sheet open');
   nameOnOpen('t1');
   assert.equal(tableViewOf('t1'), 'table', 'a table just made opens on itself');
-  assert.equal(lookOf('t1').sheet, 'inputs', 'with its Inputs beside it');
+  assert.equal(lookOf('t1').sheet, null, 'no sheet: the empty table says how to fill it (Tim, 8 December)');
   resetItems();
   openItem('case', 't2');
   openItem('case', 't3');

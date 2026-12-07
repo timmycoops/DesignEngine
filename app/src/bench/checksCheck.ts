@@ -109,7 +109,8 @@ export async function checkChecks(path: string, log: (line: string) => void, sho
   button(form(), 'A total')?.click();
   await wait(300);
   const waits: string[] = [q('[data-slot="check-wait"]')?.textContent ?? ''];
-  set(await until(() => inForm<HTMLSelectElement>('select[aria-label="The field it adds up"]'), 10_000), coal);
+  // Its fields are read after the form shows: waited for till the coal tonnes is among them.
+  set(await until(() => { const f = inForm<HTMLSelectElement>('select[aria-label="The field it adds up"]'); return f && [...f.options].some((o) => o.value === coal) ? f : null; }, 15_000), coal);
   await wait(100);
   waits.push(q('[data-slot="check-wait"]')?.textContent ?? '');
   button(form(), 'Another table')?.click();

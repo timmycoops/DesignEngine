@@ -228,11 +228,12 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await picture?.('library-8-new-table');
 
   // Built from its sheets (decision 0121, decision 7; before it, Build of decision 0117): the new table, empty, opens
-  // with its Inputs beside it; a field laid out first in Fields, the design's 9 blocks taken in, a row each, Interrogate
+  // saying so; a field laid out first in Fields, the design's 9 blocks taken in, a row each, Interrogate
   // added in Dataflow, then Run, a step at a time, one undo.
   (await until(() => row('case', 'Haul by strip'), 10_000))?.click();
-  const inputs = await until(() => q('[data-slot="table-sheet"][data-sheet="inputs"]'), 15_000);
-  expect('a new table opens on itself with its Inputs sheet beside it, saying what its + buttons do', !!inputs && !!q('[data-slot="build-inputs-empty"]') && q('[data-slot="table-bar"]')?.dataset.view === 'table');
+  // Tim, 8 December: no sheet opens with it; the empty table says how to fill it.
+  const empty = await until(() => q('[data-slot="table-bar"]') && q('[data-tool-panel="reserves-table"] [data-slot="table-empty"]:not(.hidden *)'), 15_000);
+  expect('a new table opens on itself, saying it is empty and how to fill it, no sheet beside it', !!empty && !q('[data-slot="table-sheet"]') && q('[data-slot="table-bar"]')?.dataset.view === 'table');
   q('[data-slot="table-bar"] [data-slot="open-fields"]')?.click();
   (await until(() => q('[data-slot="sheet-add-field"]'), 10_000))?.click();
   await typeIn("The field's name", 'comment');

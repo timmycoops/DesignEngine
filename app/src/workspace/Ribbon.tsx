@@ -285,8 +285,9 @@ export function Ribbon({
         ))}
         <SideSwitch side={side} onSide={onSide} />
         <PopTables />
-        {/* The one place on the Tables side to run (decision 0108, workstream 4). */}
-        {(side !== 'design' || popped) && <CaseRun />}
+        {/* Run for the Tables side popped into a window of its own (decision 0109); on the Tables side a table runs from its
+            own ribbon, so the top row doesn't say it again (Tim, 8 December, beside the prototype). */}
+        {design && popped && <CaseRun />}
         {design && (
           <div role="tablist" aria-label="Groups of design tools" className="ml-2 flex h-full items-stretch">
             {STAGES.map((s) => (

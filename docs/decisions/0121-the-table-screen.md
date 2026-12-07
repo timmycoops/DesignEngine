@@ -172,6 +172,21 @@ is empty, with + From solids, + By hand and Use a template…. Fields on it said
 matching nothing): it now says there are no fields yet and how they come. The top row still said Run on its Build: Run is
 on its Home tab. `--ready` checks all four on a table just made.
 
+**Matched to the prototype, the frame** (Tim, 8 December, on a new table: "All the UI is still wrong here"). Laid
+beside prototype v8 the built screen differed almost everywhere; this is the first of two parts. A sheet sits against the
+right edge again, the table filling the rest (the 7 December width beside the table is taken back: it left the sheet
+floating mid-screen on an empty table), and Inputs, Checks, Ready, Saved views, Ranges, Report and Compare with… are
+narrow (360 to 480 px). Every ribbon button is an icon over its words, long words wrapping under it, and Home fits a
+1,600 px window. The header has the table's name larger, then its leaves, levels named top down, fields, inputs, steps and
+parameter tables with their numbers in bold. A table of one pit opens on the pit, the tree headed Nodes, with no All above
+it. The Tables side's top row no longer says the table and its Run again: each table runs from its own ribbon, a ▾ beside
+Run listing what it runs in order and what's out of date (the top row keeps them when the Tables side is popped out). A
+table opens on Home, whichever tab the last was on; a new one opens with no sheet, its empty note saying how to fill it.
+Edit schema… is in the Levels and Fields sheets only; Copy its key and Ready for a schedule are on a node's right-click and
+the header. `--ready` checks each (the tree on Pit, the ribbon's buttons and fit, the sheet's edge, Home on opening); every
+table bench passes on the demo but `--analyse`'s two clipboard steps. The second part lays out the insides of Levels,
+Fields, Parameters and Dataflow for a narrow sheet, and Main fields as the prototype has them.
+
 ## Known limits
 
 - A pivot isn't saved (question 4): its levels and field are kept while the app is open. A saved view could keep them

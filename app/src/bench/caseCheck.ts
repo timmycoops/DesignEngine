@@ -10,6 +10,11 @@ import { closeSheet } from '../panels/tableLook';
 import { openHome, setTableView } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
+// The ▾ beside Run on the table in front (Tim, 8 December), the other tabs' tables mounted too.
+const frontSwitch = () => {
+  const bar = [...document.querySelectorAll<HTMLElement>('[data-slot="table-bar"]')].find((b) => b.getClientRects().length > 0);
+  return document.querySelector<HTMLElement>(`[data-slot="case-run"][data-case="${bar?.dataset.table}"] [data-slot="case-switch"]`);
+};
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -65,13 +70,14 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('the tab opens at loss with the whole case', !!opened, { ms: Math.round(performance.now() - started), row: opened });
   const picked = document.querySelector('[data-tool-panel="case"] [data-slot="case-step"].bg-selection')?.getAttribute('data-step');
   expect('loss is the step picked', picked === 'loss', picked);
-  // The Tables side (decision 0108, workstream 4): the case lit in the list, one Run on the side, on the top row.
-  const runs = [...document.querySelectorAll<HTMLElement>('[data-slot="case-switch"]')];
+  // The case is the table open, run from the one Run on its own ribbon (0121; Tim, 8 December: no second Run on the
+  // top row), no picker (0117, decision 4).
   const barOf = document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table;
+  const runs = document.querySelectorAll(`[data-slot="table-bar"][data-table="${base.id}"] [data-slot="table-run"]`).length;
   expect(
-    'the case is the table open, and run from the one Run on the side, on the top row: the table in front, no picker (0117, decision 4)',
-    barOf === base.id && runs.length === 1 && !!runs[0].closest('[data-slot="ribbon"]') && document.querySelector<HTMLElement>('[data-slot="case-run"]')?.dataset.case === base.id && !document.querySelector('[data-slot="case-pick"]') && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
-    { open: barOf, runs: runs.length, in_ribbon: !!runs[0]?.closest('[data-slot="ribbon"]'), runs_table: document.querySelector<HTMLElement>('[data-slot="case-run"]')?.dataset.case },
+    'the case is the table open, run from the one Run on its own ribbon, none on the top row, no picker (0117, decision 4)',
+    barOf === base.id && runs === 1 && !document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]') && !document.querySelector('[data-slot="case-pick"]') && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
+    { open: barOf, runs, top_row_run: !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]') },
   );
   expect('the band says no ground is made or lost', (document.querySelector('[data-slot="case-band"]')?.textContent ?? '').includes('Balanced'));
   expect('roof loss at 0.1 m is 166,169 m³', (opened?.[1] ?? '').includes('166,169'), opened?.[1]);
@@ -381,7 +387,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     return { ...results, failures };
   }
   const listRow = (name: string) => document.querySelector<HTMLElement>(`[data-slot="case-dataflow-row"][data-dataflow="${CSS.escape(name)}"]`);
-  const switcher = await until(() => document.querySelector<HTMLElement>('[data-slot="case-switch"]'));
+  // Each table's ▾ is on its own ribbon (Tim, 8 December), the other tabs' mounted too: Base's.
+  const switcher = await until(() => document.querySelector<HTMLElement>(`[data-slot="case-run"][data-case="${base.id}"] [data-slot="case-switch"]`));
   const opened2 = async () => {
     if (!document.querySelector('[data-slot="case-dataflows"]')) switcher?.click();
     return until(() => listRow('Check haulage'), 10_000);
@@ -490,13 +497,14 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const openNow = await until(() => document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table === rowOf('Check copy')?.table, 20_000);
   expect('the copy is the case open', !!openNow);
   setTableView('recipe');
-  if (!document.querySelector('[data-slot="case-dataflows"]')) document.querySelector<HTMLElement>('[data-slot="case-switch"]')?.click();
+  const copySwitch = () => document.querySelector<HTMLElement>(`[data-slot="case-run"][data-case="${rowOf('Check copy')?.table}"] [data-slot="case-switch"]`);
+  if (!document.querySelector('[data-slot="case-dataflows"]')) copySwitch()?.click();
   const copiedRow = await until(
     () => (document.querySelector('[data-slot="case-dataflows"]')?.textContent ?? '').startsWith('Check copy') && document.querySelector<HTMLElement>('[data-slot="case-dataflow-row"][data-dataflow^="Check haulage"]'),
     15_000,
   );
   expect("the copy has its own copy of Base's row dataflow", !!copiedRow, { name: copiedRow?.dataset.dataflow, up_to_date: copiedRow?.dataset.upToDate });
-  document.querySelector<HTMLElement>('[data-slot="case-switch"]')?.click();
+  copySwitch()?.click();
 
   // Add a dataflow: a first step to write over, after the copy's, opened.
   await fromMore('case-add-dataflow');
@@ -550,16 +558,16 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   const namesOpen = await until(() => fold?.querySelector('[data-slot="setup-names-open"]'), 3_000);
   const namesListed = namesOpen?.querySelectorAll('span').length ?? 0;
   expect('a settings table read for more than 12 settings folds to its count, the names on a click', !!fold && count > 12 && (fold.textContent ?? '').includes(`${count} settings`) && namesListed === count, { count, listed: namesListed });
-  // One place to run the whole case: Run ▾ is one Run, the table again with its row steps (0115, 5c-2); no dataflow runs
-  // alone. The map keeps its parts.
-  document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
+  // One place to run the whole case: the table's own Run, its ▾ listing what it runs (0115, 5c-2; Tim, 8 December);
+  // no dataflow runs alone. The map keeps its parts.
+  frontSwitch()?.click();
   const everyBlock = await until(() => {
     const again = document.querySelector<HTMLElement>('[data-slot="case-dataflows"] [data-slot="case-run-all"]');
     return again?.textContent?.includes('Run again') && !document.querySelector('[data-slot="case-run-one"]') ? again : null;
   }, 5_000);
-  expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock);
+  expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock && !document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]'));
   await picture?.('case-setup-view');
-  document.querySelector<HTMLElement>('[data-slot="case-run"] [data-slot="case-switch"]')?.click();
+  frontSwitch()?.click();
   // Done: back to the Dataflow sheet's steps, the reserves step with Settings… on it.
   document.querySelector<HTMLElement>('[data-slot="setup-done"]')?.click();
   const back = await until(() => !document.querySelector('[data-slot="setup"]') && onScreen('build-steps'), 5_000);

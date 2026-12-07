@@ -198,13 +198,14 @@ test("words the same under every node as the node itself are said once, in the n
   assert.equal(wordsOnce({ ...audit, words: ['only'] }), false, 'one column: nothing to save');
 });
 
-// With a sheet open the breakdown takes only the width it needs, so the sheet docks beside it (Tim, 7 December 2026).
-test('the table beside a sheet is as wide as its tree, fields and columns', async () => {
-  const { widthBesideSheet } = await import('../src/panels/reservesTable.ts');
-  // Tree 208, fields 224, three columns of 104, a scroll bar 18: 208 + 224 + 312 + 18.
-  assert.equal(widthBesideSheet('breakdown', false, 208, 224, 3, 104), 762);
-  // An empty table: the width of its words, whatever the view.
-  assert.equal(widthBesideSheet('balance', true, 208, 224, 0, 104), 560);
-  // The grid, balance, pivot and chart fill the space.
-  for (const view of ['grid', 'balance', 'pivot', 'chart']) assert.equal(widthBesideSheet(view, false, 208, 224, 3, 104), null);
+// A table of one pit opens on the pit, not on an "All" above it (Tim, 8 December 2026, beside the prototype).
+test('a table opens on its one top node, else on the whole table', async () => {
+  const { soleTop } = await import('../src/panels/reservesTable.ts');
+  const leaf = (path) => ({ path, children: [] });
+  const pit = { path: ['Pit'], children: [leaf(['Pit', '1']), leaf(['Pit', '2'])] };
+  assert.equal(soleTop({ path: [], children: [pit] }), pit, 'one pit: the pit');
+  assert.equal(soleTop({ path: [], children: [pit, { path: ['North'], children: [] }] }), null, 'two pits: the whole table');
+  assert.equal(soleTop({ path: [], children: [] }), null, 'an empty table: the whole table');
+  assert.equal(soleTop(pit), null, 'only from the top of the tree');
+  assert.equal(soleTop(null), null, 'no tree yet');
 });

@@ -51,7 +51,7 @@ export function TableRibbon<T extends string = RibbonTab>({ tab, onTab, children
         </div>
         {after && <div className="ml-3 flex min-w-0 items-center">{after}</div>}
       </div>
-      <div role="tabpanel" className="flex min-h-[4.25rem] items-stretch overflow-x-auto border-t border-border bg-background px-1" data-slot="table-ribbon-row">
+      <div role="tabpanel" className="flex min-h-[4.75rem] items-stretch overflow-x-auto border-t border-border bg-background px-1" data-slot="table-ribbon-row">
         {children}
       </div>
     </div>
@@ -71,4 +71,52 @@ export function RibbonGroup({ name, children, slot, className }: { name: string;
 /** A row inside a group. */
 export function RibbonRow({ children }: { children: ReactNode }) {
   return <div className="flex items-center gap-1.5">{children}</div>;
+}
+
+/**
+ * A ribbon button as the prototype has them (Tim, 8 December: "All the UI is still wrong"): its icon over its words,
+ * pressed while what it opens is open. Every button of a group the same height, so the groups line up.
+ */
+export function RibbonButton({
+  icon,
+  children,
+  onClick,
+  pressed = false,
+  primary = false,
+  disabled = false,
+  title,
+  slot,
+  badge,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  onClick: () => void;
+  pressed?: boolean;
+  primary?: boolean;
+  disabled?: boolean;
+  title?: string;
+  slot?: string;
+  badge?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'relative flex h-[3.5rem] min-w-[3rem] shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-transparent px-1 text-[11px] leading-none whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-5 [&_svg]:shrink-0',
+        pressed ? 'border-primary/60 bg-primary/15 text-foreground' : 'text-foreground hover:bg-accent',
+        primary && !pressed && 'text-primary [&_svg]:text-primary',
+      )}
+      aria-pressed={pressed}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      data-slot={slot}
+      data-ribbon-button=""
+    >
+      {icon}
+      {/* Long words wrap to a second line under the icon, as the prototype's "Show its solids" does. */}
+      <span className="flex max-w-[4.25rem] items-center justify-center gap-0.5 text-center leading-[1.15] whitespace-normal">{children}</span>
+      {badge && <span className="absolute top-0.5 right-0.5">{badge}</span>}
+    </button>
+  );
 }

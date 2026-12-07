@@ -31,10 +31,11 @@ export function useCaseOpen(): string | null {
  * 0117, decision 4: no picker here); Run, its steps, what's out of date or all; and whether it's up to date, with why
  * when it isn't.
  */
-export function CaseRun() {
+export function CaseRun({ of, compact = false }: { of?: string; compact?: boolean } = {}) {
   const { summary, runRecord, undoTo } = useWorkspace();
   const cases = useCases();
-  const picked = useCaseOpen();
+  const front = useCaseOpen();
+  const picked = of ?? front;
   const table = cases.heads.find((h) => h.table === picked) ?? null;
   const other = picked && !table ? summary?.objects.find((o) => o.id === picked) : undefined;
   const changed = useMemo(() => (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(','), [summary]);
@@ -55,6 +56,8 @@ export function CaseRun() {
   }, [table?.table, changed]);
   useEffect(() => setSaid(null), [table?.table]);
 
+  const stale = toRun(state?.dataflows ?? [], false);
+  if (compact && !table) return null;
   if (!table)
     return (
       <span className="ml-3 text-xs text-muted-foreground" data-slot="case-run" data-case="">
@@ -73,7 +76,15 @@ export function CaseRun() {
       setRunning(false);
     }
   };
-  const stale = toRun(state?.dataflows ?? [], false);
+  // On a table's own ribbon (Tim, 8 December): ▾ beside its Run, listing what Run runs; nothing for a table with no
+  // reserves dataflow, whose Run is the button alone.
+  if (compact)
+    return (
+      <div className="flex items-center" data-slot="case-run" data-case={table.table}>
+        <CaseSwitcher compact state={state} open={null} running={running} onRun={(w) => void run(w)} />
+        <SaidLine said={said} oneLine inline slot="case-run-said" className="max-w-48 truncate" />
+      </div>
+    );
   return (
     <div className="ml-3 flex min-w-0 items-center gap-2 text-xs" data-slot="case-run" data-case={table.table}>
       <span className="text-muted-foreground">Table</span>
