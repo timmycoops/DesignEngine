@@ -29,6 +29,7 @@ export const kindLabel: Record<ObjectKind, string> = {
   dataflow: 'Dataflow',
   table: 'Table',
   script: 'Script',
+  schedule: 'Schedule',
 };
 
 /** Coloured by RL or its layer's colour on its own: surfaces and elevation grids. A solid goes by its layer. */

@@ -446,6 +446,10 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     assert!(said.contains("Base: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 01:00"), "{said}");
     let events = s.project().objects().find(|o| o.name == "Base events").unwrap().id;
     let objects = s.project().objects().count();
+    let results = zd_commands::builtin::schedule_setup(s.project(), id).unwrap().results;
+    let whats: Vec<&str> = results.iter().map(|r| r.what.as_str()).collect();
+    assert_eq!(whats, ["events", "by month", "by quarter", "by year", "by leaf"], "the setup view lists its run's tables in order");
+    assert_eq!(results[0].id, events);
 
     write(&mut s, part(&view, "equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "PC5500", "Site", "", "", "1"]]);
     let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();

@@ -296,7 +296,7 @@ export interface Layer {
   visible: boolean;
 }
 
-export type ObjectKind = 'string' | 'surface' | 'solid' | 'grid' | 'seam_model' | 'face_design' | 'workflow' | 'parameter_table' | 'dataflow' | 'table' | 'script';
+export type ObjectKind = 'string' | 'surface' | 'solid' | 'grid' | 'seam_model' | 'face_design' | 'workflow' | 'parameter_table' | 'dataflow' | 'table' | 'script' | 'schedule';
 
 export interface ObjectSummary {
   id: string;
@@ -755,6 +755,10 @@ export interface UpdateRecordsParams {
   csv: string;
   key: string[];
   mode: 'update' | 'replace';
+  /** The file's records the table hasn't become new rows (a table whose rows are its own). */
+  add?: boolean;
+  /** Rows the file hasn't taken out: every one, or those whose `within` column holds a word the file names. */
+  remove?: null | 'all' | { within: string };
 }
 
 /** What a CSV matches and would change, before anything is written. */
@@ -768,10 +772,74 @@ export interface RecordsReport {
   target_only: number;
   changes: { record: string; column: string; old: string | null; new: string | null }[];
   changed: number;
+  added: number;
+  removed: number;
   refused: string[];
 }
 
 export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsReport>('records_preview', { params });
+
+/** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
+export interface SetupPartView {
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime';
+  id: string | null;
+  name: string | null;
+  gone: boolean;
+}
+
+export interface SetupColumnView {
+  name: string;
+  numbers: boolean;
+  unit: string;
+  calculated: boolean;
+  formula: string;
+}
+
+/** A setup table: its columns, its rows as words (calculated columns worked out), and whether they're its own to edit. */
+export interface SetupTableView {
+  part: Exclude<SetupPartView['part'], 'table'>;
+  id: string;
+  name: string;
+  columns: SetupColumnView[];
+  rows: string[][];
+  own_rows: boolean;
+}
+
+/** The table a schedule schedules: its levels, its fields, and why it isn't ready, if it isn't. */
+export interface ScheduledView {
+  id: string;
+  name: string;
+  levels: string[];
+  rows: number;
+  numbers: { name: string; unit: string; calculated: boolean }[];
+  words: string[];
+  not_ready: string[];
+}
+
+export interface CheckLineView {
+  part: string;
+  title: string;
+  ok: boolean;
+  refuses: boolean;
+  said: string;
+}
+
+/** A schedule's setup page: its parts, its tables, the check before a run, capacity, and the tables its last run wrote. */
+export interface ScheduleSetupView {
+  id: string;
+  name: string;
+  layer: string;
+  parts: SetupPartView[];
+  table: ScheduledView | null;
+  tables: SetupTableView[];
+  check: CheckLineView[];
+  ready: boolean;
+  capacity: { process: string; work: number; units: string[]; hours: number }[];
+  unit_hours: { unit: string; hours: number }[];
+  results: { what: string; id: string; name: string }[];
+}
+
+export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });
@@ -2500,6 +2568,8 @@ export interface BenchConfig {
   take_in_again: string | null;
   /** With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b). */
   ready: string | null;
+  /** With `--schedule <project.zdp>`, a schedule made, set up on its page, run and opened again there (0120, 2b). */
+  schedule: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

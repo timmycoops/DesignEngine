@@ -1,7 +1,7 @@
 import { type DockviewApi, DockviewDefaultTab, type DockviewReadyEvent, DockviewReact, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview, themeDark, themeLight } from 'dockview-react';
 import { BookOpen, PictureInPicture2, Plus, SquareArrowOutUpRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ObjectMenu, PanelButton, PanelHead, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
+import { ObjectMenu, PanelButton, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
@@ -15,6 +15,7 @@ import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
+import { SchedulePanel } from './SchedulePanel';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
 import { looksFrom, looksToKeep, onLook } from './tableLook';
 
@@ -225,7 +226,7 @@ function HomeTab() {
         )}
         <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
           {shows === 'dataflows' && isLibraryItem(id) && id && <LibraryItemView key={id} name={id.slice(LIBRARY_PREFIX.length)} />}
-          {shows === 'schedule' && <Schedule />}
+          {shows === 'schedule' && <SchedulePanel id={id} />}
           {seen && (
             <div className={cn('min-h-0 flex-1', !editorOn && 'hidden')}>
               <Parameters shown={editorOn ? id : null} list={false} />
@@ -464,21 +465,6 @@ function ListItem({ row, lit, head, object }: { row: ListRow; lit: boolean; head
     <div className="flex items-center pr-1">
       {button}
       <ObjectMenu object={object} what={object.kind === 'dataflow' ? 'dataflow' : object.kind === 'script' ? 'script' : 'parameter table'} onDeleted={() => openItem(row.section, null)} />
-    </div>
-  );
-}
-
-/** The schedule's place on the Tables side, kept for the scheduler (0100). */
-function Schedule() {
-  return (
-    <div className="flex min-h-0 flex-col" data-slot="tables-schedule">
-      <PanelHead line="The schedule quantities a case's run gives, the last stop on the Tables side." />
-      <div className="space-y-2 p-3 text-muted-foreground">
-        <p>
-          <span className="font-semibold text-foreground">Not built yet.</span> The scheduler (decision 0100) maps to a case's Scheduled folder: its quantities, never worked out again, so the scheduled totals equal the reserves. Its stage A waits for the Phase 4 gate.
-        </p>
-        <p>Until then, a case's Scheduled fields are in its reserves table under Results.</p>
-      </div>
     </div>
   );
 }

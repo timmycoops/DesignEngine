@@ -176,6 +176,26 @@ sketch is agreed; **ws3** Python and Copy for AI.
   of work against 17,520 h; run by the schedule, 25 h; counted 1 and run again, 50 h, the five tables revised, none
   made, one undo back to 25 h; refusals for a word in a number column and a column left out; equipment taken off; saved
   and opened again the same.
+- **Workstream 2b, the setup page** (`schedule/setup-page-app`), on the agreed sketch. The Tables tab's Schedule page
+  lists the project's schedules and makes one (+ New schedule: its name, the table, its start). A schedule's page has
+  its head (the table it schedules, its levels and rows), a ribbon of Setup and Results, and three columns: the units,
+  a card, and the check. Setup shows a unit's card, the processes, all rates, the calendars, the downtime or which
+  tables it reads; New, Copy and Remove unit; the check's count; Run schedule (off until the check passes). A unit's
+  card: its name, class, arrives, leaves and count; its calendar picked and that calendar's rows edited in place, with
+  operating hours a day worked out; its own downtime, with its class's and calendar's under it; each process ticked,
+  with its rates rows (where, rate, priority) and its class's shown. The calendars card has a chip a calendar, a strip
+  of each calendar's operating hours a month over three years, the rows edited in place, + From a date (a copy of the
+  last row), Fill dates (a row a month, each a copy of the last), and Read a CSV (update and add on calendar and from,
+  replace the calendars it names, or replace the whole table, what it would change said before Read it in). Every edit
+  is one `table.set_rows` run, one undo; a unit renamed is renamed in the rates and downtime naming it too, and stays
+  the unit picked. Writes go one at a time, each on the rows as the edit before left them, so two quick edits never
+  write over each other. Results opens the tables the last run wrote, which the view now lists (`results`, found by the
+  schedule's name). Test: the view lists events, by month, by quarter, by year and by leaf in that order after a run.
+  In the app, `zd-app --bench --schedule <project.zdp> --pictures <folder>` drives it from a new project: + New
+  schedule of a 48-row table; Waste dig and Coal dig typed in and linked; EX1 (a PC5500 counted 2, 1,000 BCM/h) and
+  LD1 (500 t/h) made with New unit and their cards; Site filled February to April and a CSV read in (one date
+  changed, one added, said before it's written); the check ready with capacity; Run, 96 tasks on 2 units ending
+  2027-09-16 08:24; the event log opened; saved and opened again, still ready with its five tables. All 12 steps pass.
 
 ## Known limits
 

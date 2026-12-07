@@ -36,6 +36,7 @@ import { checkRanges } from './rangesCheck';
 import { checkAnalyse } from './analyseCheck';
 import { checkChecks } from './checksCheck';
 import { checkReady } from './readyCheck';
+import { checkSchedule } from './scheduleCheck';
 import { checkTakeInAgain } from './takeAgainCheck';
 import { checkSectionGuide } from './sectionGuideCheck';
 import { checkClicks } from './clicksCheck';
@@ -100,7 +101,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.ready) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.ready && !config.schedule) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -125,6 +126,8 @@ export async function runChecks(
       results.select = await checkSelect(viewport, log, show, selection);
     } else if (config.shell) {
       results.shell = await checkShell(viewport, log, dock, show, section, config.pictures ? { project: config.dataflow } : null);
+    } else if (config.schedule) {
+      results.schedule = await checkSchedule(config.schedule, log, show, dock, config.pictures ? viewport : null);
     } else if (config.ready) {
       results.ready = await checkReady(config.ready, log, show, dock, config.pictures ? viewport : null);
     } else if (config.take_in_again) {

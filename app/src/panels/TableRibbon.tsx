@@ -14,12 +14,24 @@ const TABS: { id: RibbonTab; title: string; tip: string }[] = [
   { id: 'share', title: 'Share', tip: 'CSV, a copy of the table, and the library' },
 ];
 
-export function TableRibbon({ tab, onTab, children }: { tab: RibbonTab; onTab: (tab: RibbonTab) => void; children: ReactNode }) {
+/** A ribbon's tab: its id, its title and its tip. */
+export interface RibbonTabOf<T extends string> {
+  id: T;
+  title: string;
+  tip: string;
+}
+
+/**
+ * A ribbon in the table's look: the table's four tabs, or `tabs` of its own (a schedule's Setup and Results), and
+ * `after` the tabs (what a run said).
+ */
+export function TableRibbon<T extends string = RibbonTab>({ tab, onTab, children, tabs, label = "The table's ribbon", after }: { tab: T; onTab: (tab: T) => void; children: ReactNode; tabs?: readonly RibbonTabOf<T>[]; label?: string; after?: ReactNode }) {
+  const shown = tabs ?? (TABS as unknown as readonly RibbonTabOf<T>[]);
   return (
     <div className="shrink-0 border-b border-border bg-card" data-slot="table-ribbon" data-tab={tab}>
       <div className="flex h-7 items-stretch gap-0.5 px-2">
-        <div role="tablist" aria-label="The table's ribbon" className="flex items-stretch">
-          {TABS.map((t) => (
+        <div role="tablist" aria-label={label} className="flex items-stretch">
+          {shown.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -37,6 +49,7 @@ export function TableRibbon({ tab, onTab, children }: { tab: RibbonTab; onTab: (
             </button>
           ))}
         </div>
+        {after && <div className="ml-3 flex min-w-0 items-center">{after}</div>}
       </div>
       <div role="tabpanel" className="flex min-h-[4.25rem] items-stretch overflow-x-auto border-t border-border bg-background px-1" data-slot="table-ribbon-row">
         {children}
