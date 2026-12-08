@@ -207,6 +207,16 @@ with a leaf of none left out). The line above the table reads the view and node,
 across, and a button for each of its children up to 20. Down to is a button a level. `--ready` checks each sheet fits its
 width and the tree's tonnes.
 
+**Main fields, the prototype's eight** (8 December, Tim: "do the eight fields"). Main fields is now the eight the
+prototype reads, worded as a planner says them and in its order, grouped by the folder each came from: In situ coal
+(in situ coal tonnes), Clean coal (ROM clean coal tonnes), ROM coal, ROM ash and ROM sulphur (the scheduled coal's tonnes,
+ash and sulphur on the ROM basis, else the ROM coal's where nothing is scheduled), Waste in BCM (the scheduled waste
+volume, else the ROM, else the in situ), Strip ratio and Yield (the summary's strip ratio and clean coal yield). A field
+hidden stays hidden. Volumes, thicknesses, densities and every other field are under Every field. A table with none of the
+eight (a CSV of its own) shows every folder as before. Tested on made-up breakdowns (each from Scheduled first, never
+ROM where Scheduled has it; the ROM fallback with nothing scheduled) and on the demo, where `--dataflow` reads the eight in
+order and B1's ROM coal volumes under Every field.
+
 ## Known limits
 
 - A pivot isn't saved (question 4): its levels and field are kept while the app is open. A saved view could keep them

@@ -2,7 +2,7 @@
 // shows, on a made-up breakdown. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, nodeForLeaf } from '../src/panels/reservesTable.ts';
+import { breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, mainFields, nodeForLeaf } from '../src/panels/reservesTable.ts';
 
 const field = (column, unit, values, words = null) => {
   const parts = column.split('\\');
@@ -28,7 +28,7 @@ const b = {
 
 test('rows run by top folder then sub-folder, fields straight under a top folder first, details left out unless asked', () => {
   const rows = fieldRows(b, false, new Set());
-  assert.deepEqual(rows.map((r) => `${r.kind}:${r.label}`), ['folder:ROM', 'field:section', 'folder:Coal', 'field:as, ROM basis'], 'Main fields: ROM, what came in left to Every field');
+  assert.deepEqual(rows.map((r) => `${r.kind}:${r.label}`), ['folder:ROM', 'folder:Coal', 'field:ROM ash'], 'Main fields: the ROM ash it has, what came in left to Every field');
   const every = fieldRows(b, true, new Set());
   assert.deepEqual(every.filter((r) => r.kind === 'folder' && r.depth === 0).map((r) => r.label), ['Imported', 'ROM'], 'every field in the order the table has it');
   assert.ok(every.some((r) => r.kind === 'field' && r.key === 'Imported\\Coal\\rd'), 'every field when asked');
@@ -49,7 +49,9 @@ test('schedule fields show under Scheduled, a section a process', () => {
       field('Scheduled\\Waste\\Dragline\\Method', '', [null, null, null], ['Strip', 'Strip', '']),
     ],
   };
-  const rows = fieldRows(node, false, new Set());
+  const main = fieldRows(node, false, new Set());
+  assert.deepEqual(main.map((r) => `${r.kind}:${r.label}:${r.kind === 'field' ? r.unit : ''}`), ['folder:Scheduled:', 'folder:Waste:', 'field:Waste:BCM'], 'Main fields: the scheduled waste, in BCM');
+  const rows = fieldRows(node, true, new Set());
   assert.deepEqual(rows.map((r) => `${r.kind}:${r.label}`), ['folder:Scheduled', 'folder:Waste', 'field:volume', 'folder:Waste › Dragline', 'field:Prime Volume', 'field:Total Volume', 'field:Method', 'folder:Waste › Drill and Blast', 'field:Volume']);
   const prime = rows.find((r) => r.kind === 'field' && r.key === 'Scheduled\\Waste\\Dragline\\Prime Volume');
   assert.equal(prime.kind === 'field' && cellText(prime.field, 0), '40,000.0');
@@ -60,7 +62,7 @@ test('schedule fields show under Scheduled, a section a process', () => {
 // App review brief, 17 Nov, item 2: under each folder, Main fields shows the density its tonnes are on, so volume × it is
 // the tonnes shown (B1's coal, from the brief: lab RD 1.444 under Imported, in situ 1.415 under Insitu, and the ROM
 // density under ROM), never the air-dried tonnes a cubic metre, which an older table called rd_adt.
-test('Main fields shows beside each folder its own density, the one its tonnes are on', () => {
+test("a folder's tonnes are on its own density; Main fields reads the tonnes, Every field every density", () => {
   const v = 1267.8;
   const node = {
     ...b,
@@ -83,17 +85,13 @@ test('Main fields shows beside each folder its own density, the one its tonnes a
     ],
   };
   const rows = fieldRows(node, false, new Set()).filter((r) => r.kind === 'field');
-  const shown = rows.map((r) => r.key);
-  assert.deepEqual(
-    shown.filter((k) => /\\(rd|rd_is|rd_rom|rd_adt|tonnes_ad)$/.test(k)),
-    ['Insitu\\Coal\\rd_is', 'ROM\\Coal\\rd_rom'],
-    'one density a folder, the one its tonnes are on; no rd_adt or air-dried tonnes in Main fields',
-  );
-  assert.ok(!shown.some((k) => k.startsWith('Imported')), 'what came in is under Every field');
-  for (const folder of ['Insitu\\Coal', 'ROM\\Coal']) {
+  assert.deepEqual(rows.map((r) => `${r.key}=${r.label}`), ['Insitu\\Coal\\tonnes=In situ coal', 'Insitu\\Waste\\volume=Waste', 'ROM\\Coal\\tonnes=ROM coal'], 'Main fields: the tonnes, ROM coal from ROM with nothing scheduled, the waste from in situ');
+  const names = (folder) => node.fields.filter((f) => f.folders.join('\\') === folder).map((f) => f.name);
+  assert.equal(densityOfTonnes(['Insitu', 'Coal'], names('Insitu\\Coal')), 'rd_is');
+  assert.equal(densityOfTonnes(['ROM', 'Coal'], names('ROM\\Coal')), 'rd_rom');
+  for (const [folder, rd] of [['Insitu\\Coal', 'rd_is'], ['ROM\\Coal', 'rd_rom']]) {
     const value = (name) => node.fields.find((f) => f.column === `${folder}\\${name}`)?.values[0];
-    const density = rows.find((r) => r.key.startsWith(`${folder}\\rd`)).field.values[0];
-    assert.ok(Math.abs(value('volume') * density - value('tonnes')) <= 1e-9 * value('tonnes'), folder);
+    assert.ok(Math.abs(value('volume') * value(rd) - value('tonnes')) <= 1e-9 * value('tonnes'), folder);
   }
   assert.equal(densityOfTonnes(['Insitu', 'Waste'], ['volume']), null, 'no tonnes, no density shown');
   assert.equal(fieldLabel('rd_adt'), 'tonnes, air dried, per m³', 'an older table reads as it is named now');
@@ -102,9 +100,10 @@ test('Main fields shows beside each folder its own density, the one its tonnes a
   assert.ok(fieldRows(node, true, new Set()).some((r) => r.key === 'Insitu\\Coal\\rd_adt'), 'Every field still shows it');
 });
 
-// Tim, 8 December, beside the prototype: Main fields reads in situ, ROM and scheduled, then the ratios, whatever order
-// the table brought them in; a table with none of those (a CSV of its own) shows every folder.
-test('Main fields: in situ, ROM, scheduled, then the ratios; a table without them shows every folder', () => {
+// Tim, 8 December, beside the prototype: Main fields is the prototype's eight, worded, in its order whatever order the
+// table brought them in, grouped by the folder each came from; a table with none of them (a CSV of its own) shows every
+// folder.
+test("Main fields: the prototype's eight, worded and in order; a table without them shows every folder", () => {
   const node = {
     ...b,
     fields: [
@@ -116,11 +115,29 @@ test('Main fields: in situ, ROM, scheduled, then the ratios; a table without the
       field('ROM\\Coal\\tonnes', 't', [1]),
       field('Loss\\Roof\\tonnes', 't', [1]),
       field('Insitu\\Coal\\tonnes', 't', [1]),
+      field('Summary\\Ratios\\clean_coal_yield', 't/t', [0.9]),
+      field('Scheduled\\Coal\\as_rom', '%', [12]),
+      field('ROM\\Coal\\as_rom', '%', [13]),
+      field('Scheduled\\Coal\\ts_rom', '%', [0.5]),
+      field('Scheduled\\Waste\\volume', 'm3', [9]),
+      field('ROM\\Waste\\volume', 'm3', [9]),
+      field('ROM\\Clean coal\\tonnes', 't', [0.9]),
+      field('ROM\\Clean coal\\as_rom', '%', [8]),
+      field('Insitu\\Coal\\volume', 'm3', [1]),
     ],
   };
   const rows = fieldRows(node, false, new Set());
-  assert.deepEqual(rows.filter((r) => r.kind === 'folder' && r.depth === 0).map((r) => r.label), ['Insitu', 'ROM', 'Scheduled', 'Summary']);
-  assert.deepEqual(rows.filter((r) => r.kind === 'field' && r.key.startsWith('Summary')).map((r) => r.key), ['Summary\\Ratios\\strip_ratio'], 'the ratio, not the sums it is made of');
+  assert.deepEqual(rows.map((r) => (r.kind === 'folder' ? `[${r.label}]` : r.label)), [
+    '[Insitu]', '[Coal]', 'In situ coal',
+    '[ROM]', '[Clean coal]', 'Clean coal',
+    '[Scheduled]', '[Coal]', 'ROM coal', 'ROM ash', 'ROM sulphur', '[Waste]', 'Waste',
+    '[Summary]', '[Ratios]', 'Strip ratio', 'Yield',
+  ]);
+  assert.deepEqual(mainFields(node.fields).map((m) => m.field.column), [
+    'Insitu\\Coal\\tonnes', 'ROM\\Clean coal\\tonnes', 'Scheduled\\Coal\\tonnes', 'Scheduled\\Coal\\as_rom', 'Scheduled\\Coal\\ts_rom', 'Scheduled\\Waste\\volume', 'Summary\\Ratios\\strip_ratio', 'Summary\\Ratios\\clean_coal_yield',
+  ], 'each from Scheduled first, never ROM where Scheduled has it');
+  const hidden = fieldRows(node, false, new Set(), new Set(['Scheduled\\Coal\\as_rom']));
+  assert.ok(!hidden.some((r) => r.label === 'ROM ash'), 'one hidden stays hidden');
   const own = { ...b, fields: [field('Survey\\volume', 'm3', [1]), field('Grade\\as', '', [1])] };
   assert.deepEqual(fieldRows(own, false, new Set()).filter((r) => r.kind === 'folder').map((r) => r.label), ['Survey', 'Grade']);
 });

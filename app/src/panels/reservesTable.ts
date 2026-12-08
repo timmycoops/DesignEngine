@@ -80,9 +80,31 @@ export function unitLabel(unit: string): string {
  * The rows: each top folder in the order the table first has it, then its sub-folders (a material, a kind of loss), each
  * with its fields; fields straight under a top folder (a section's name) first. Folded folders show their heading only.
  */
-/** The folders Main fields shows, in this order, and the ratios it adds from the summary. */
-const MAIN_FOLDERS = ['Insitu', 'ROM', 'Scheduled'];
-const MAIN_RATIOS = ['strip_ratio', 'insitu_strip_ratio', 'clean_coal_yield'];
+/**
+ * Main fields, as the prototype has them (Tim, 8 December): eight a planner reads first, each the first of its columns the
+ * table has (scheduled, else ROM; the waste scheduled, else ROM, else in situ, as the tree's coal is), worded and in this
+ * order, grouped by the folder it came from. Waste reads in BCM.
+ */
+export const MAIN_FIELDS: { label: string; columns: string[]; unit?: string }[] = [
+  { label: 'In situ coal', columns: ['Insitu\\Coal\\tonnes'] },
+  { label: 'Clean coal', columns: ['ROM\\Clean coal\\tonnes'] },
+  { label: 'ROM coal', columns: ['Scheduled\\Coal\\tonnes', 'ROM\\Coal\\tonnes'] },
+  { label: 'ROM ash', columns: ['Scheduled\\Coal\\as_rom', 'ROM\\Coal\\as_rom'] },
+  { label: 'ROM sulphur', columns: ['Scheduled\\Coal\\ts_rom', 'ROM\\Coal\\ts_rom'] },
+  { label: 'Waste', columns: ['Scheduled\\Waste\\volume', 'ROM\\Waste\\volume', 'Insitu\\Waste\\volume'], unit: 'BCM' },
+  { label: 'Strip ratio', columns: ['Summary\\Ratios\\strip_ratio'] },
+  { label: 'Yield', columns: ['Summary\\Ratios\\clean_coal_yield'] },
+];
+const MAIN_TOPS = ['Insitu', 'ROM', 'Scheduled', 'Summary'];
+
+/** The eight Main fields the table has, each with its label (and unit, where it reads otherwise); none for a table of its own. */
+export function mainFields(fields: BreakdownField[]): { field: BreakdownField; label: string; unit?: string }[] {
+  const byColumn = new Map(fields.map((f) => [f.column, f]));
+  return MAIN_FIELDS.flatMap((m) => {
+    const field = m.columns.map((c) => byColumn.get(c)).find((f) => f !== undefined);
+    return field ? [{ field, label: m.label, unit: m.unit }] : [];
+  });
+}
 
 export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string>, hidden: ReadonlySet<string> = new Set()): FieldRow[] {
   // Main fields: no detail, but each folder's own density beside its tonnes.
@@ -92,18 +114,24 @@ export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string
   let fields = b.fields.filter((f) => !hidden.has(f.column) && (all || !isDetail(f.name) || f.name === densityOfTonnes(f.folders, namesIn.get(folderOf(f)) ?? [])));
   let tops: string[] = [];
   for (const f of fields) if (f.folders.length > 0 && !tops.includes(f.folders[0])) tops.push(f.folders[0]);
-  // Main fields as the prototype has them (Tim, 8 December): in situ, ROM and scheduled, then the ratios; what came in,
-  // the losses, dilution and the rest of the summary under Every field. A table with none of them shows every folder.
-  if (!all && tops.some((t) => MAIN_FOLDERS.includes(t))) {
-    fields = fields.filter((f) => MAIN_FOLDERS.includes(f.folders[0]) || (f.folders.length === 2 && f.folders[0] === 'Summary' && f.folders[1] === 'Ratios' && MAIN_RATIOS.includes(f.name)));
-    tops = [...MAIN_FOLDERS, 'Summary'].filter((t) => fields.some((f) => f.folders[0] === t));
+  // Main fields as the prototype has them (Tim, 8 December): the eight, the rest under Every field. A table with none of
+  // them (a CSV of its own) shows every folder.
+  const main = all ? [] : mainFields(b.fields).filter((m) => !hidden.has(m.field.column));
+  const worded = new Map(main.map((m) => [m.field.column, m]));
+  if (main.length) {
+    fields = main.map((m) => m.field);
+    tops = MAIN_TOPS.filter((t) => fields.some((f) => f.folders[0] === t));
   }
+  const row = (f: BreakdownField, depth: number): FieldRow => {
+    const m = worded.get(f.column);
+    return m ? { kind: 'field', key: f.column, label: m.label, unit: m.unit ?? f.unit, depth, field: f } : fieldRow(f, depth);
+  };
   const rows: FieldRow[] = [];
   for (const top of tops) {
     rows.push({ kind: 'folder', key: top, label: top, depth: 0 });
     if (folded.has(top)) continue;
     const here = fields.filter((f) => f.folders[0] === top);
-    for (const f of here.filter((f) => f.folders.length === 1)) rows.push(fieldRow(f, 1));
+    for (const f of here.filter((f) => f.folders.length === 1)) rows.push(row(f, 1));
     const subs: string[] = [];
     for (const f of here) {
       const sub = f.folders.slice(1).join('\\');
@@ -114,7 +142,7 @@ export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string
       // A schedule field's section (Waste allocation plan, decision 5) reads `Waste › Dragline`.
       rows.push({ kind: 'folder', key, label: sub.split('\\').join(' › '), depth: 1 });
       if (folded.has(key)) continue;
-      for (const f of here.filter((f) => f.folders.slice(1).join('\\') === sub)) rows.push(fieldRow(f, 2));
+      for (const f of here.filter((f) => f.folders.slice(1).join('\\') === sub)) rows.push(row(f, 2));
     }
   }
   return rows;
