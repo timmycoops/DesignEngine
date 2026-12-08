@@ -26,6 +26,17 @@ export interface NotebookEdit {
 export type Draft = { name: string; why: string | null } & ({ kind: 'table'; table: ParameterTable | null } | { kind: 'dataflow'; dataflow: Dataflow | null });
 
 /** A reserves field to colour the blocks by: the table, the field's column, and whether by each solid's leaf or its block. */
+/** A schedule's grouping the blocks are coloured by (0122, D2c): each leaf of its table a colour (-1, none). */
+export interface GroupColour {
+  schedule: string;
+  grouping: string;
+  leaf: number[];
+  /** How many colours the ramp is cut in. */
+  count: number;
+  legend: { name: string; colour: number; leaves: number }[];
+  said: string;
+}
+
 export interface FieldColour {
   table: string;
   column: string;
@@ -175,6 +186,11 @@ export interface Workspace {
   colourBlocksByField: (field: FieldColour | null) => void;
   /** The reserves field the blocks are coloured by, with its bands and how many took a colour; or null. */
   fieldColoured: (FieldColour & { bands: Bands; count: number }) | null;
+  /** Colours the blocks by a schedule's grouping, a colour a group (0122, D2c); null puts them back. Replaces the other
+   * colourings of the blocks. */
+  colourBlocksByGroup: (g: GroupColour | null) => void;
+  /** The grouping the blocks are coloured by, and how many solids took a colour; or null. */
+  groupColoured: (GroupColour & { solids: number }) | null;
   /** Shows the horizon an issue is on and flies the view to its worst node. */
   focusIssue: (id: string, horizon: string, issue: number) => void;
   /** Marks crossing sites (world coordinates) in the viewport, replacing any marked; [] clears them. */

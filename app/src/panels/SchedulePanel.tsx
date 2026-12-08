@@ -8,6 +8,8 @@ import { openItem } from '@/workspace/tablesSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
+import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
+import { paramColumns } from './scheduleGroups';
 
 /** The schedule section's page with no schedule picked: the list of schedules and + New schedule. */
 export const ALL_SCHEDULES = 'all-schedules';
@@ -84,12 +86,12 @@ function ScheduleList() {
 
 type View = 'setup' | 'results';
 const VIEWS: readonly RibbonTabOf<View>[] = [
-  { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime and dependencies, the check, and Run' },
+  { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime, dependencies and groups, the check, and Run' },
   { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
 ];
-type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'parts';
-const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'parts'];
-const SHOW_LABELS: Record<Show, string> = { unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', parts: 'Its tables' };
+type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'parts';
+const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'groups', 'parts'];
+const SHOW_LABELS: Record<Show, string> = { unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', groups: 'Groups', parts: 'Its tables' };
 const RESULT_TIPS: Record<string, string> = {
   events: 'Every task: unit, start, finish, rate, the rates row that let it',
   'by month': 'Quantities and hours a month',
@@ -222,7 +224,7 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
     tab === 'setup' ? (
       <>
         <RibbonGroup name="Show">
-          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="A unit's card, the processes, every rate, the calendars, the downtime, the dependencies, or the tables it reads" />
+          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="A unit's card, the processes, every rate, the calendars, the downtime, the dependencies, the groups, or the tables it reads" />
         </RibbonGroup>
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -301,6 +303,7 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
+            {show === 'groups' && <GroupsCard view={view} edit={edit} />}
             {show === 'parts' && <PartsCard view={view} say={setSaid} />}
           </div>
           {checkOn && <CheckColumn view={view} />}
@@ -578,8 +581,8 @@ function DowntimeCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
 const RULES: readonly (readonly [string, string])[] = [
   ['process order', "a leaf's task after its next lower order (drill, charge, blast, dig); lag"],
   ['down the stack', "a leaf's first tasks after the last of the leaf above in its block; lag"],
-  ['along the strip', 'digging a block after the one before along its strip; group (a field, else each block), order (1 to n, n to 1 or a list), within (order or any), lag'],
-  ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, lag'],
+  ['along the strip', 'digging a block after the one before along its strip; group (a grouping or a field, else each block), order (1 to n, n to 1 or a list), within (order, any, or a grouping: Area), lag'],
+  ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, within (a grouping: Area keeps each strip waiting within its area), lag'],
   ['blast unit', 'the blocks blasted at once: group (the blast group field) by horizon (the blast horizon field); processes by blast unit are one task a unit'],
   ['hold', 'the leaves where keeps start no sooner than until (a date)'],
   ['link', 'the first tasks on the leaves to keeps after the last on the leaves from keeps; lag'],
@@ -622,13 +625,13 @@ function DependenciesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit 
     },
   };
   return (
-    <CardBody title="Dependencies" line="A row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own (digging for along and across strips); where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task done). Links are counted as you edit; a loop is named in the check.">
+    <CardBody title="Dependencies" line="A row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own (digging for along and across strips); where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task done), or a parameter's column (Area settings › lag_days) read for the waiting task; until is a date or a parameter's column. Links are counted as you edit; a loop is named in the check.">
       <SetupGrid
         t={t}
         rows={allRows(t)}
         edit={edit}
-        choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'], within: ['', 'order', 'any'] }}
-        suggest={{ processes: processNames, group: fields, horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %'] }}
+        choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'] }}
+        suggest={{ processes: processNames, group: [...groupingsOf(view), ...fields], within: ['order', 'any', ...groupingsOf(view)], horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %', ...paramColumns(view.params, true)], until: paramColumns(view.params, false) }}
         fresh={() => ({ rule: '' })}
         addLabel="+ Rule"
         extra={links}
@@ -641,6 +644,85 @@ function DependenciesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit 
           <span key={`${r}-w`}>{w}</span>,
         ])}
       </div>
+    </CardBody>
+  );
+}
+
+/** The groupings the Groups table names, in its order: words the rules' group, within and where may use. */
+const groupingsOf = (view: ScheduleSetupView) => {
+  const t = view.tables.find((x) => x.part === 'groups');
+  return t ? [...new Set(t.rows.map((r) => cellIn(t, r, 'grouping').trim()).filter(Boolean))] : [];
+};
+
+const HOWS: readonly (readonly [string, string])[] = [
+  ['range', 'filter words or a named range (strip: 1-12; range: North), the group named in the row'],
+  ['inside', 'inside a closed string in plan (its name, or a layer of them), by the block’s centre, so a block is never split'],
+  ['every', 'every n blocks along each strip (a number or a parameter’s column), each group named by its first and last block'],
+  ['length', 'blocks added along the strip until their length reaches the value: a field and the length (Length: 250)'],
+  ['split lines', 'strings crossing the strips: a group ends where a line passes between two blocks'],
+  ['field', 'the word in a field of the table, calculated columns too'],
+];
+
+/**
+ * The groups (0122, D2c): the schedule's Groups table, a row a way of making groups, each row's leaves counted; under
+ * it the plan, coloured by a grouping, where blocks picked go in a group. Rows read top down within a grouping, the
+ * first that fits a leaf winning; a leaf no row fits is its own block's group.
+ */
+function GroupsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+  const { runRecord, summary } = useWorkspace();
+  const t = view.tables.find((x) => x.part === 'groups');
+  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const { plan, error } = useGroupsPlan(view.id, changed);
+  const line =
+    'A grouping is a column every task carries in this schedule only (Area, Mining group, Blast group), read by the dependencies as a level is. Within a grouping the first row that fits a leaf wins; a leaf no row fits is its own block’s group. The reserves table is never changed.';
+  if (!t) {
+    const make = async () => {
+      const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'groups' });
+      edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
+    };
+    return (
+      <CardBody title="Groups" line={line}>
+        <span className="text-muted-foreground">This schedule has no groups table, so each block is its own group.</span>
+        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty groups table, picked as this schedule's (one undo)" data-slot="schedule-make-groups">
+          <Plus className="size-3" /> Make a groups table
+        </PanelButton>
+        {view.table && <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />}
+      </CardBody>
+    );
+  }
+  const strings = (summary?.objects ?? []).filter((o) => o.kind === 'string').map((o) => o.name);
+  const layers = (summary?.layers ?? []).map((l) => l.name);
+  const fields = [...(view.table?.words ?? []), ...(view.table?.numbers.map((f) => f.name) ?? [])];
+  const counted = {
+    name: 'leaves',
+    value: (row: string[], tt: SetupTableView): string => {
+      const n = plan?.row_leaves[tt.rows.indexOf(row)];
+      return n === undefined ? '' : n.toLocaleString();
+    },
+  };
+  return (
+    <CardBody title="Groups" line={line}>
+      <SetupGrid
+        t={t}
+        rows={allRows(t)}
+        edit={edit}
+        choices={{ how: ['', ...HOWS.map(([h]) => h)] }}
+        suggest={{ grouping: [...new Set([...groupingsOf(view), 'Area', 'Mining group', 'Blast group'])], value: [...paramColumns(view.params, true), ...strings, ...layers, ...fields], order: paramColumns(view.params, true) }}
+        fresh={() => ({ how: 'range' })}
+        addLabel="+ Row"
+        extra={counted}
+      />
+      <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-how-words">
+        {HOWS.map(([h, w]) => [
+          <span key={`${h}-n`} className="font-medium text-foreground">
+            {h}
+          </span>,
+          <span key={`${h}-w`}>{w}</span>,
+        ])}
+        <span className="font-medium text-foreground">where, order</span>
+        <span>where keeps a row to some leaves (seam: U), and may name a grouping made above it (Area: North); order is a number or a parameter’s column, else block order.</span>
+      </div>
+      {view.table && <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />}
     </CardBody>
   );
 }

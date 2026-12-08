@@ -136,6 +136,13 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
     for (k, level) in plan.levels.iter().enumerate() {
         columns.push(TableColumn::text(level, events.iter().map(|e| Some(plan.level_word(e.task, k)).filter(|w| !w.is_empty())).collect()));
     }
+    // Each grouping a column of words after the levels (0122), so the event log groups and filters by Area as by strip.
+    for (g, grouping) in plan.groups.list.iter().enumerate() {
+        if plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&grouping.name)) {
+            continue;
+        }
+        columns.push(TableColumn::text(&grouping.name, events.iter().map(|e| Some(plan.group_word(e.task, g)).filter(|w| !w.is_empty())).collect()));
+    }
     for p in 0..plan.processes.len() {
         let values = events.iter().map(|e| (plan.tasks[e.task].process == p).then_some(plan.tasks[e.task].quantity)).collect();
         columns.push(done_column(plan, p, values));
@@ -274,6 +281,12 @@ pub fn leaf_table(plan: &Plan, events: &[Event], line: &Timeline) -> Table {
     for (l, level) in plan.levels.iter().enumerate() {
         columns.push(TableColumn::text(level, order.iter().map(|&k| Some(plan.words[rows[k]][l].clone()).filter(|w| !w.is_empty())).collect()));
     }
+    for grouping in &plan.groups.list {
+        if plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&grouping.name)) {
+            continue;
+        }
+        columns.push(TableColumn::text(&grouping.name, order.iter().map(|&k| Some(grouping.words[rows[k]].clone()).filter(|w| !w.is_empty())).collect()));
+    }
     let starts: Vec<Option<f64>> = span.iter().map(|s| Some(s.0)).collect();
     let finishes: Vec<Option<f64>> = span.iter().map(|s| Some(s.1)).collect();
     columns.push(TableColumn::text("Start", order.iter().map(|&k| Some(when(line.at(span[k].0)))).collect()));
@@ -390,5 +403,45 @@ mod tests {
         let months = period_table(&plan, &fleet, &events, &line, &clocks, PeriodKind::Month);
         assert_eq!(months.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Waste dig", "Coal dig"]);
         assert!(months.charts.iter().all(|c| c.check().is_ok()));
+    }
+
+    /// Each grouping is a column of words after the levels in the event log and by leaf (0122, D2c): on one strip of five
+    /// blocks, every 2 makes B1-B2, B1-B2, B3-B4, B3-B4, B5 down the blocks, and the Area range puts all ten leaves in North.
+    #[test]
+    fn the_run_s_tables_carry_each_grouping_as_a_column() {
+        use crate::groups::{Places, group_rows_from_table, work_out};
+        use crate::inputs::tests::{table, text};
+        let t = strip_table(1, 5);
+        let rows = group_rows_from_table(&table(vec![
+            text("grouping", &["Area", "Mining group"]),
+            text("group", &["North", ""]),
+            text("how", &["range", "every"]),
+            text("value", &["strip: 1", "2"]),
+        ]))
+        .unwrap();
+        let groups = work_out(&t, &rows, &Places::default()).unwrap();
+        let plan = crate::tasks::plan_tasks_setup(&t, &dig_processes(), &crate::deps::default_rules(), &groups, &crate::params::Params::default()).unwrap();
+        let fleet = excavator_and_loader();
+        let cal = Calendar::new("", vec![row(day(2027, 1, 30), 24.0)]).unwrap();
+        let clocks: Vec<UnitClock> = fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 30), &cal, &[], None, None, 1.0)).collect();
+        let events = run(&t, &plan, &fleet, &clocks);
+        let line = Timeline { start: day(2027, 1, 30) };
+        let leaves = leaf_table(&plan, &events, &line);
+        assert_eq!(words(&leaves, "Area"), vec!["North"; 10]);
+        let by_block: Vec<(String, String)> = words(&leaves, "Block").into_iter().zip(words(&leaves, "Mining group")).collect();
+        for (block, group) in &by_block {
+            let want = match block.as_str() {
+                "B1" | "B2" => "B1-B2",
+                "B3" | "B4" => "B3-B4",
+                _ => "B5",
+            };
+            assert_eq!(group, want, "{block}");
+        }
+        let log = event_log(&plan, &fleet, &events, &line);
+        let at = |name: &str| log.columns.iter().position(|c| c.name == name).unwrap_or_else(|| panic!("no {name}"));
+        assert!(at("Seam") < at("Area") && at("Area") < at("Mining group") && at("Mining group") < at(r"Done\Waste dig"), "the groupings come after the levels");
+        for (block, group) in words(&log, "Block").into_iter().zip(words(&log, "Mining group")) {
+            assert_eq!(group, by_block.iter().find(|(b, _)| *b == block).unwrap().1, "{block}");
+        }
     }
 }

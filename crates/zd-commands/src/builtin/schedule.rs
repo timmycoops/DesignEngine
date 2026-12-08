@@ -160,6 +160,12 @@ pub(crate) fn places_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Obje
     if !groups.is_some_and(groups_in_plan) {
         return None;
     }
+    Some(places_always(objects, layer_of, table_object, table))
+}
+
+/// Where the scheduled table's leaves are in plan and the project's strings, whatever the Groups table asks: each leaf's
+/// solids' extent together, none for a leaf with no solid (the Groups card's plan, 0122 D2c).
+pub(crate) fn places_always<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, layer_of: &dyn Fn(&zd_core::Object) -> String, table_object: &zd_core::Object, table: &Table) -> zd_sched::Places {
     let level_names = zd_core::leaves::levels(table);
     let words = table.level_words();
     let mut row_of: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
@@ -184,7 +190,7 @@ pub(crate) fn places_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Obje
             _ => {}
         }
     }
-    Some(zd_sched::Places { extents, strings })
+    zd_sched::Places { extents, strings }
 }
 
 /// The tables with their calculated columns worked out, where any are: each setup table's every one, the scheduled

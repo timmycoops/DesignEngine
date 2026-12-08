@@ -25,6 +25,7 @@ import { concealed,
   projectSummary,
   redo,
   reservesFieldValues,
+  scheduleLeafValues,
   type RunRecord,
   type WorkflowRecord,
   type ModelLinks,
@@ -74,7 +75,7 @@ import { RoadLayer } from './viewport/roads';
 import { type Mode, StringLayer } from './viewport/strings';
 import { typing } from './viewport/camera';
 import { DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT, type FrameStats, triangleWords, Viewport } from './viewport/Viewport';
-import { type AddingTo, type Draft, type FieldColour, type NotebookEdit, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
+import { type AddingTo, type Draft, type FieldColour, type GroupColour, type NotebookEdit, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
 import { ALL_PANELS_KEY, isBeside, type PanelId, placeBeside, resetLayout, showPanel, toggleAllPanels, Workspace } from './workspace/Workspace';
 import { inUse, type Tool, type ToolAction, toolByKey, type ToolNeeds } from './tools';
 import { listenForChords } from './workspace/chords';
@@ -226,6 +227,31 @@ export default function App() {
   /** The blocks coloured by a seam grid's value, as `model#horizon#variable`. */
   const [blocksColouredBy, setBlocksColouredBy] = useState<string | null>(null);
 
+  /** The grouping of a schedule the blocks are coloured by (0122, D2c), a colour a group. */
+  const [groupColoured, setGroupColoured] = useState<(GroupColour & { solids: number }) | null>(null);
+  const colourBlocksByGroup = useCallback((g: GroupColour | null) => {
+    if (!g) {
+      setGroupColoured(null);
+      void syncRef.current?.colourBlocks(null);
+      return;
+    }
+    void scheduleLeafValues(g.schedule, g.leaf)
+      .then(async (pairs) => {
+        // A leaf left to its block (-1) keeps its layer's colour.
+        const shown = pairs.filter(([, v]) => v >= 0);
+        if (shown.length === 0) {
+          setStatus({ text: `No block solid of the schedule's table is in a ${g.grouping} group`, error: true });
+          return;
+        }
+        await syncRef.current?.colourBlocks({ values: new Map(shown), bands: { base: 0, interval: 1, count: g.count, low: 0, high: g.count } });
+        setBlocksColouredBy(null);
+        setFieldColoured(null);
+        setGroupColoured({ ...g, solids: shown.length });
+        setStatus({ text: `${shown.length} blocks coloured by ${g.grouping}: ${g.said}` });
+      })
+      .catch((e) => setStatus({ text: String(e), error: true }));
+  }, []);
+
   /** The reserves field the blocks are coloured by (decision 0075, point 7). */
   const [fieldColoured, setFieldColoured] = useState<(FieldColour & { bands: Bands; count: number }) | null>(null);
   const colourBlocksByField = useCallback((field: FieldColour | null) => {
@@ -247,6 +273,7 @@ export default function App() {
         await syncRef.current?.colourBlocks({ values: new Map(shown), bands });
         // One colouring of the blocks at a time: a seam grid's goes.
         setBlocksColouredBy(null);
+        setGroupColoured(null);
         setFieldColoured({ ...field, bands, count: shown.length });
         const upTo = field.upTo === undefined ? '' : ` up to ${field.upTo}`;
         setStatus({ text: `${shown.length} blocks coloured by ${field.column}${upTo}, ${field.byBlock ? "each its block's" : 'each its own leaf'}` });
@@ -273,6 +300,7 @@ export default function App() {
     // Blocks coloured by another grid's bands would no longer read against what's shown.
     setBlocksColouredBy(null);
     setFieldColoured(null);
+    setGroupColoured(null);
     void syncRef.current?.colourBlocks(null);
     void syncRef.current?.showHorizon(id, code, variable).then(() => setStatus({ text: `Side ${code}, coloured by ${variable ?? 'thickness'}` }));
   }, []);
@@ -290,6 +318,7 @@ export default function App() {
         await syncRef.current?.colourBlocks({ values: new Map(pairs), bands: valueBands(r.value_range[0], r.value_range[1]) });
         setBlocksColouredBy(`${view.id}#${r.horizon}#${variable}`);
         setFieldColoured(null);
+        setGroupColoured(null);
         setStatus({
           text:
             pairs.length === 0
@@ -1358,6 +1387,8 @@ export default function App() {
       blocksColouredBy,
       colourBlocksByField,
       fieldColoured,
+      colourBlocksByGroup,
+      groupColoured,
       sectionOpen,
       sectionPlane: () => (sectionRef.current?.open ? sectionRef.current.plane : null),
       lineWeight: (layer) => sectionRef.current?.weightOf(layer) ?? null,
@@ -1391,7 +1422,7 @@ export default function App() {
       viewMenu,
       closeViewMenu: () => setViewMenu(null),
     }),
-    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
+    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
   );
 
   /** The view's own tools, for the bar on the view (decision 0076). The keys below do the same. */

@@ -840,7 +840,49 @@ export interface ScheduleSetupView {
    * links: tasks held for a hold, blast units for the blast unit rule. */
   rules: RuleLinksView[];
   results: { what: string; id: string; name: string }[];
+  /** The project's parameter tables, what a setup cell may name (`Area settings › lag_days`, 0122). */
+  params: ParamTableView[];
 }
+
+export interface ParamTableView {
+  name: string;
+  filters: string[];
+  columns: { name: string; unit: string; numbers: boolean }[];
+}
+
+/** A grouping as the Groups card's plan colours it (0122, D2c): its groups' words, each leaf's group (an index into
+ * them) and the Groups row that set it (from 1; 0 where the leaf is left to its block). */
+export interface GroupingView {
+  name: string;
+  groups: string[];
+  leaf_group: number[];
+  leaf_row: number[];
+  made: boolean;
+  /** Groups (a strip each for made ones), leaves in a group, leaves left to their block. */
+  counts: [number, number, number];
+}
+
+/** The Groups card's plan (0122, D2c): the table's blocks in plan, each leaf's block, horizon and groups. */
+export interface ScheduleGroupsView {
+  levels: string[];
+  strip: number;
+  block: number;
+  /** Each block's words down to its block level, and its extent in plan `[x min, y min, x max, y max]`. */
+  blocks: string[][];
+  extents: ([number, number, number, number] | null)[];
+  leaf_block: number[];
+  horizons: string[];
+  leaf_horizon: number[];
+  groupings: GroupingView[];
+  /** Leaves each Groups row put in a group, at index row - 1. */
+  row_leaves: number[];
+  strings: { name: string; closed: boolean; points: [number, number][] }[];
+  refused: string | null;
+}
+
+export const scheduleGroups = (schedule: string) => invoke<ScheduleGroupsView>('schedule_groups', { schedule });
+/** Each block solid of the schedule's table with the number its leaf is given (a leaf a row), to colour them. */
+export const scheduleLeafValues = (schedule: string, values: number[]) => invoke<[string, number][]>('schedule_leaf_values', { schedule, values });
 
 export interface RuleLinksView {
   row: number | null;

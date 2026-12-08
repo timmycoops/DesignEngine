@@ -24,12 +24,13 @@ function Swatch({ colour, label }: { colour: string; label: string }) {
 
 /** Colour by RL on show, then every seam model on show, nearest the top the first in the project. */
 function Legends() {
-  const { seamViews, rlShown, sectionOpen, fieldColoured } = useWorkspace();
-  if (seamViews.length === 0 && rlShown.objects.length === 0 && !fieldColoured) return null;
+  const { seamViews, rlShown, sectionOpen, fieldColoured, groupColoured } = useWorkspace();
+  if (seamViews.length === 0 && rlShown.objects.length === 0 && !fieldColoured && !groupColoured) return null;
   return (
     // Under the view bar at the top, and over the section's overview at the foot while one is open.
     <div className={`absolute left-3 z-10 flex w-64 flex-col gap-2 overflow-auto ${sectionOpen ? 'bottom-[264px] max-h-[calc(100%-264px-3.25rem)]' : 'bottom-3 max-h-[calc(100%-4rem)]'}`}>
       {fieldColoured && <FieldLegend />}
+      {groupColoured && <GroupLegend />}
       {rlShown.objects.length > 0 && <RlLegend />}
       {seamViews.map((view) => (
         <SeamLegend key={view.id} seamView={view} />
@@ -83,6 +84,46 @@ function FieldLegend() {
         <span className="ml-auto text-muted-foreground">
           {fmt(count)} solid{count === 1 ? '' : 's'}, {tableName}
         </span>
+      </div>
+    </div>
+  );
+}
+
+/** The blocks coloured by a schedule's grouping (0122, D2c): a colour a named group, or how many made groups, and Stop. */
+function GroupLegend() {
+  const { groupColoured, colourBlocksByGroup } = useWorkspace();
+  if (!groupColoured) return null;
+  const { grouping, legend, count, said, solids } = groupColoured;
+  const shown = legend.slice(0, MOST_LISTED * 2);
+  const swatch = (k: number) => css(rlColour((k + 0.5) / count).map(Math.round) as [number, number, number]);
+  return (
+    <div className="shrink-0 rounded-md border bg-card/90 p-2 text-xs shadow-md backdrop-blur-sm" data-slot="group-legend" data-grouping={grouping}>
+      <div className="flex items-center gap-1">
+        <span className="min-w-0 flex-1 truncate font-medium">Blocks by {grouping}</span>
+        <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => colourBlocksByGroup(null)} title="Colour the blocks by their layers again">
+          Stop
+        </Button>
+      </div>
+      {shown.length > 0 ? (
+        <div className="mt-1 flex flex-col gap-0.5">
+          {shown.map((g) => (
+            <span key={g.name} className="flex items-center gap-1.5">
+              <i className="inline-block size-2.5 rounded-sm" style={{ background: swatch(g.colour) }} />
+              <span className="min-w-0 flex-1 truncate">{g.name}</span>
+              <span className="text-muted-foreground tabular-nums">{fmt(g.leaves)}</span>
+            </span>
+          ))}
+          {legend.length > shown.length && <span className="text-muted-foreground">and {legend.length - shown.length} more</span>}
+        </div>
+      ) : (
+        <div className="mt-1 flex h-2.5 overflow-hidden rounded-sm">
+          {Array.from({ length: count }, (_, k) => (
+            <div key={k} className="flex-1" style={{ background: swatch(k) }} />
+          ))}
+        </div>
+      )}
+      <div className="mt-1 text-muted-foreground">
+        {said}; {fmt(solids)} solid{solids === 1 ? '' : 's'}
       </div>
     </div>
   );

@@ -57,6 +57,7 @@ mod ranges;
 mod table_fields;
 mod table_import;
 mod schedule;
+mod schedule_groups;
 mod schedule_results;
 mod schedule_setup;
 mod brief;
@@ -122,8 +123,9 @@ pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, R
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
+pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_task};
-pub use schedule_setup::{CapacityView, CheckLineView, MakePart, MakePartParams, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, ResultTableView, RuleLinksView, UnitHoursView, rows_written, schedule_setup};
+pub use schedule_setup::{CapacityView, CheckLineView, MakePart, MakePartParams, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, ParamColumnView, ParamTableView, ResultTableView, RuleLinksView, UnitHoursView, rows_written, schedule_setup};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
 pub use waste_allocation::{ADD_ON as WASTE_ALLOCATION_ADD_ON, PROCESSES as WASTE_PROCESSES, schedule_fields as waste_schedule_fields, tables as waste_allocation_tables, waste_allocation_add_on};
@@ -277,6 +279,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, NewSchedule);
     registry.register(Module::Reserves, SetSchedule);
     registry.register(Module::Reserves, MakePart);
+    registry.register(Module::Reserves, PutInGroup);
     registry.register(Module::Reserves, SetRows);
 }
 

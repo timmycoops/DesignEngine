@@ -4,6 +4,8 @@
 // its field); EX1 a PC5500 counted 2 doing Waste dig at 1,000 BCM/h and LD1 doing Coal dig at 500 t/h, made with New
 // unit and their cards; the Site calendar filled a month at a time and a CSV read in (one date changed, one added); the
 // dependencies' three rules counted, one switched off and on, a loop made and named in the check, then taken out; the
+// groups (0122): blocks picked on the plan put in Area North, rows for South and Mining group every Area settings › n,
+// the check counting them, the plan coloured by a grouping and the parameter columns offered in the lists; the
 // check passing with capacity; Run schedule, its five tables on Results and the event log opened; then the project saved
 // at the path given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage.
 // Prints counts and names only.
@@ -201,6 +203,63 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   grid('dependencies')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[3]?.click();
   const fixed = await until(() => rowsIn('dependencies') === 3 && depLine()?.dataset.ok === 'yes');
   expect('the link taken out, the check passes the dependencies again', !!fixed, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
+
+  // Groups (0122, D2c): Area settings, a parameter table keyed by the grouping Area (North n 2 and a 2 day lag, South n 3
+  // and 4 days). On the Groups card the plan has the 24 blocks as strips across and blocks down (the table has no solids);
+  // a box over strips S1 to S3 picks 12 blocks, put in Area North in the fewest words (strip: S1-S3; block: B1-B4); a row
+  // for South (the rest) and one for Mining group every Area settings › n, offered in the value's list. By hand: North's
+  // three strips of four blocks in twos, South's in threes (B1-B3, B4): 12 mining groups on 48 leaves. The dependencies'
+  // lag offers Area settings › lag_days.
+  await show((await runCommand('parameters.save', { name: 'Area settings', csv: 'when Area,n (blocks),lag_days (days)\nNorth,2,2\nSouth,3,4\n' })).summary);
+  showCard('Groups');
+  const plan = await until(() => q<HTMLElement>('[data-slot="groups-plan"]'));
+  expect('Groups: the plan has the 24 blocks as strips across, blocks down', plan?.dataset.blocks === '24' && plan?.dataset.inPlan === 'no' && rowsIn('groups') === 0, { blocks: plan?.dataset.blocks, inPlan: plan?.dataset.inPlan, rows: rowsIn('groups') });
+  const canvas = await until(() => q<HTMLCanvasElement>('[data-slot="groups-canvas"]'));
+  if (canvas) {
+    const fit = JSON.parse(canvas.dataset.fit ?? '{}') as { ox: number; oy: number; k: number; x0: number; y1: number };
+    const r = canvas.getBoundingClientRect();
+    const at = (x: number, y: number) => ({ clientX: r.left + fit.ox + (x - fit.x0) * fit.k, clientY: r.top + fit.oy + (fit.y1 - y) * fit.k });
+    const press = (type: string, p: { clientX: number; clientY: number }) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, ...p }));
+    press('pointerdown', at(0.5, -0.5));
+    await wait(60);
+    press('pointermove', at(2.5, -3.5));
+    await wait(60);
+    press('pointerup', at(2.5, -3.5));
+  }
+  const pickedTwelve = await until(() => q<HTMLElement>('[data-slot="groups-plan"]')?.dataset.picked === '12');
+  expect('a box over strips S1 to S3 picks their 12 blocks', !!pickedTwelve, q<HTMLElement>('[data-slot="groups-plan"]')?.dataset.picked);
+  await type(await until(() => q<HTMLInputElement>('[data-slot="groups-pick"] input[aria-label^="The grouping"]')), 'Area');
+  await type(await until(() => q<HTMLInputElement>('[data-slot="groups-pick"] input[aria-label="The group they go in"]')), 'North');
+  (await until(() => q<HTMLButtonElement>('[data-slot="groups-put"]:not(:disabled)')))?.click();
+  const northRow = await until(() => rowsIn('groups') === 1 && boxIn('groups', 'value of row 1')?.value === 'strip: S1-S3; block: B1-B4');
+  expect('Put in group writes Area North as strip: S1-S3; block: B1-B4', !!northRow, { value: boxIn('groups', 'value of row 1')?.value, said: saidNow() });
+  for (const [k, cells] of [
+    [2, { grouping: 'Area', group: 'South' }],
+    [3, { grouping: 'Mining group', value: 'Area settings › n' }],
+  ] as const) {
+    (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="groups"]')))?.click();
+    await until(() => rowsIn('groups') === k);
+    if (k === 3) choose(await until(() => selectIn('groups', 'how of row 3')), 'every');
+    if (k === 3) await until(() => selectIn('groups', 'how of row 3')?.value === 'every' && !/nothing changed/.test(saidNow() ?? ''));
+    for (const [col, words] of Object.entries(cells)) {
+      await type(await until(() => boxIn('groups', `${col} of row ${k}`)), words);
+      await until(() => boxIn('groups', `${col} of row ${k}`)?.value === words && !boxIn('groups', `${col} of row ${k}`)?.classList.contains('text-edited'));
+      await wait(300);
+    }
+  }
+  const offered = [...(grid('groups')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › n');
+  expect("the value's list offers Area settings › n", offered);
+  const groupsLine = () => q<HTMLElement>('[data-slot="schedule-check-line"][data-part="groups"]');
+  const counted = await until(() => /Area: 2 groups on 48 leaves; Mining group: 12 groups on 48 leaves/.test(groupsLine()?.textContent ?? '') && groupsLine());
+  const leavesOf = () => [...(grid('groups')?.querySelectorAll<HTMLElement>('[data-slot="setup-row"]') ?? [])].map((r) => r.children[r.children.length - 2]?.textContent?.trim() ?? '');
+  expect('the check: Area 2 groups and Mining group 12, every leaf in each; each row its leaves', !!counted && leavesOf().join(',') === '24,24,48', { line: groupsLine()?.textContent?.slice(0, 160), leaves: leavesOf(), said: saidNow() });
+  choose(await until(() => q<HTMLSelectElement>('[data-slot="groups-colour-by"]')), 'Mining group');
+  const byMining = await until(() => q<HTMLElement>('[data-slot="groups-legend"]')?.dataset.groups === '12' && /12 groups over 6 strips/.test(q('[data-slot="groups-legend"]')?.textContent ?? ''));
+  expect('the plan coloured by Mining group: 12 groups over 6 strips', !!byMining, q('[data-slot="groups-legend"]')?.textContent);
+  await picture?.('schedule-5b-groups');
+  showCard('Dependencies');
+  const lagOffered = await until(() => [...(grid('dependencies')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
+  expect("the dependencies' lag offers Area settings › lag_days", !!lagOffered);
 
   // The check passes, with capacity; Run schedule; its five tables on Results, the event log opened.
   const ready = await until(() => page()?.dataset.ready === 'yes');

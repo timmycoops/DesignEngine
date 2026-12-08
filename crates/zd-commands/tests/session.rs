@@ -83,6 +83,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "reserves.run",
             "schedule.make_part",
             "schedule.new",
+            "schedule.put_in_group",
             "schedule.run",
             "schedule.set",
             "script.save",

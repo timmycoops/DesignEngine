@@ -730,3 +730,107 @@ fn a_lag_from_a_parameter_table_is_read_for_each_area_and_named_in_the_why() {
     let e = run(&mut s, wrong, "Wrong").unwrap_err().to_string();
     assert!(e.contains("dependencies row 1: lag: no parameter table named Haulage (the project has Area settings)"), "{e}");
 }
+
+/// The Groups card (0122, D2c) on the same pit: its plan has the twelve blocks, each 100 by 50 m where its solid is, and
+/// the polygon a row names; Area's groups are North (rows 1, six leaves) and South (row 2, six). Put in group on S3 and
+/// S4's B2 and B3 writes `strip: S3, S4; block: B2, B3` ahead of Area's rows, so those four go East and South keeps two;
+/// a pick of whole runs is said short (`strip: S2-S4; block: B1-B3`); a pick that isn't a rectangle is a row a strip. A
+/// schedule with no Groups table is given one. The run's tables carry Area as a column. The setup view lists the
+/// project's parameter tables for the grids' lists.
+#[test]
+fn blocks_picked_on_the_plan_are_put_in_a_group_in_the_fewest_words() {
+    use zd_commands::builtin::schedule_groups;
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(4, 3, &["U"], 10_000.0, 5_000.0), &["U"]);
+    for i in 1..=4 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(&mut s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    s.run("string.create", json!({ "name": "Pit A north", "layer": "areas", "closed": true, "points": [[-10.0, -10.0, 0.0], [310.0, -10.0, 0.0], [310.0, 100.0, 0.0], [-10.0, 100.0, 0.0]] })).unwrap();
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "when Area,lag_days (days),n (blocks)\nNorth,2,5\nSouth,4,3\n" })).unwrap();
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,inside,Pit A north\nArea,South,range,\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "groups": groups })).unwrap();
+    let schedule = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+
+    let view = schedule_groups(s.project(), schedule).unwrap();
+    assert_eq!(view.refused, None);
+    assert_eq!((view.strip, view.block, view.blocks.len()), (0, 1, 12));
+    let at = view.blocks.iter().position(|b| b == &["S3", "B2"]).unwrap();
+    assert_eq!(view.extents[at], Some([100.0, 100.0, 200.0, 150.0]), "S3 B2's solid, exactly");
+    assert_eq!(view.strings.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Pit A north"]);
+    let area = &view.groupings[0];
+    assert_eq!((area.name.as_str(), area.groups.clone(), area.counts), ("Area", vec!["North".to_string(), "South".to_string()], [2, 12, 0]));
+    assert_eq!(view.row_leaves, [6, 6]);
+    let group_of = |v: &zd_commands::builtin::ScheduleGroupsView, strip: &str, block: &str| {
+        let b = v.blocks.iter().position(|x| x == &[strip, block]).unwrap() as u32;
+        let leaf = v.leaf_block.iter().position(|&x| x == b).unwrap();
+        let g = &v.groupings[0];
+        (g.groups[g.leaf_group[leaf] as usize].clone(), g.leaf_row[leaf])
+    };
+    assert_eq!(group_of(&view, "S1", "B1"), ("North".to_string(), 1));
+    assert_eq!(group_of(&view, "S4", "B3"), ("South".to_string(), 2));
+
+    let put = |s: &mut Session, group: &str, blocks: &[[&str; 2]]| s.run("schedule.put_in_group", json!({ "schedule": schedule, "grouping": "Area", "group": group, "blocks": blocks }));
+    let r = put(&mut s, "East", &[["S3", "B2"], ["S3", "B3"], ["S4", "B2"], ["S4", "B3"]]).unwrap();
+    assert_eq!(r.messages[0], "Groups: Area East is strip: S3, S4; block: B2, B3, 4 blocks (row 1, ahead of the grouping's other rows, so it wins there)");
+    let g = by_name(&s, "Groups");
+    assert_eq!(words(&g, "group"), ["East", "North", "South"]);
+    assert_eq!(words(&g, "value")[0], "strip: S3, S4; block: B2, B3");
+    let view = schedule_groups(s.project(), schedule).unwrap();
+    assert_eq!(view.row_leaves, [4, 6, 2]);
+    assert_eq!(group_of(&view, "S3", "B2"), ("East".to_string(), 1));
+    assert_eq!(group_of(&view, "S3", "B1"), ("South".to_string(), 3));
+
+    let r = put(&mut s, "Middle", &[["S2", "B1"], ["S2", "B2"], ["S2", "B3"], ["S3", "B1"], ["S3", "B2"], ["S3", "B3"], ["S4", "B1"], ["S4", "B2"], ["S4", "B3"]]).unwrap();
+    assert!(r.messages[0].contains("Area Middle is strip: S2-S4; block: B1-B3, 9 blocks (row 1"), "{}", r.messages[0]);
+    s.undo().unwrap();
+    let r = put(&mut s, "Steps", &[["S1", "B1"], ["S2", "B2"]]).unwrap();
+    assert!(r.messages[0].contains("Area Steps is strip: S1; block: B1 and strip: S2; block: B2, 2 blocks"), "{}", r.messages[0]);
+    assert_eq!(words(&by_name(&s, "Groups"), "group")[..2], ["Steps", "Steps"]);
+    let e = put(&mut s, "Nowhere", &[["S9", "B1"]]).unwrap_err().to_string();
+    assert!(e.contains("Reserves: it has no block S9 › B1"), "{e}");
+    let e = s.run("schedule.put_in_group", json!({ "schedule": schedule, "grouping": "Strip", "group": "X", "blocks": [["S1", "B1"]] })).unwrap_err().to_string();
+    assert!(e.contains("Strip is a level of Reserves"), "{e}");
+
+    // A schedule with no Groups table is given one, picked, in the same undo.
+    s.run("schedule.new", json!({ "name": "Bare", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "groups": groups })).unwrap();
+    let bare = s.project().objects().find(|o| o.name == "Bare").unwrap().id;
+    s.run("schedule.set", json!({ "schedule": bare, "parts": { "groups": null } })).unwrap();
+    let r = s.run("schedule.put_in_group", json!({ "schedule": bare, "grouping": "Area", "group": "North", "blocks": [["S1", "B1"]] })).unwrap();
+    assert!(r.messages[0].starts_with("Bare: made Bare groups; Area North is strip: S1; block: B1"), "{}", r.messages[0]);
+    assert_eq!(words(&by_name(&s, "Bare groups"), "how"), ["range"]);
+
+    // The run's tables carry the grouping as a column; the setup view lists the parameter tables.
+    s.run("schedule.set", json!({ "schedule": schedule, "parts": { "equipment": null, "downtime": null, "dependencies": null } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": schedule })).unwrap();
+    let log = by_name(&s, "Base events");
+    let r = (0..log.rows()).find(|&r| words(&log, "Strip")[r] == "S1" && words(&log, "Block")[r] == "B1").unwrap();
+    assert_eq!(words(&log, "Area")[r], "Steps");
+    assert!(words(&by_name(&s, "Base by leaf"), "Area").contains(&"East".to_string()));
+    let setup = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
+    let p = setup.params.iter().find(|p| p.name == "Area settings").unwrap();
+    assert_eq!(p.filters, ["Area"]);
+    assert_eq!(p.columns.iter().map(|c| (c.name.as_str(), c.unit.as_str())).collect::<Vec<_>>(), [("lag_days", "days"), ("n", "blocks")]);
+}
+
+/// The Groups card's plan at the large mine's size (0122, D2c): 160 strips of 700 blocks, two seams, 224,000 leaves,
+/// Area by range and Mining group every 5. Run with `cargo test --release -p zd-commands --test schedule -- --ignored
+/// timing_the_groups_plan --nocapture`; it prints the milliseconds and the view's size as JSON.
+#[test]
+#[ignore]
+fn timing_the_groups_plan_at_the_large_mine_s_size() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(160, 700, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,range,strip: S1-S80\nArea,South,range,\nMining group,,every,5\n");
+    s.run("schedule.new", json!({ "name": "Big", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "groups": groups })).unwrap();
+    let schedule = s.project().objects().find(|o| o.name == "Big").unwrap().id;
+    let started = std::time::Instant::now();
+    let view = zd_commands::builtin::schedule_groups(s.project(), schedule).unwrap();
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let bytes = serde_json::to_string(&view).unwrap().len();
+    assert_eq!((view.blocks.len(), view.leaf_block.len()), (112_000, 224_000));
+    assert_eq!(view.groupings[1].counts[0], 160 * 140, "every 5 on 700 blocks is 140 groups a strip");
+    println!("groups plan: 224,000 leaves, 112,000 blocks, two groupings: {ms:.0} ms, {:.1} MB as JSON", bytes as f64 / 1e6);
+}
