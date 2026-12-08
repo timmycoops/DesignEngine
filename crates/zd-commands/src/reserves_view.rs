@@ -12,14 +12,22 @@ use zd_core::{AttrValue, Attributes, ColumnValues, Table};
 
 pub use zd_core::leaves::{case_of, leaf_of, level_defaults, levels};
 
-/// One node of the tree: the level values down to it, its label, how many leaves are under it and its children.
+/// One node of the tree: the level values down to it, its label, how many leaves are under it, its coal tonnes and its
+/// children. The root names the field the tonnes are of (`coal_of`); a table with no coal tonnes has none.
 #[derive(Clone, Debug, Serialize)]
 pub struct TreeNode {
     pub path: Vec<String>,
     pub label: String,
     pub leaves: usize,
+    /// The coal tonnes under it, the leaves' added up (Tim, 8 December: the prototype's tree shows each node's ROM coal).
+    pub coal: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coal_of: Option<String>,
     pub children: Vec<TreeNode>,
 }
+
+/// The coal tonnes a tree shows beside each node: the scheduled ROM coal, else the ROM coal, else the in situ coal.
+pub const TREE_COAL: [&str; 3] = [r"Scheduled\Coal\tonnes", r"ROM\Coal\tonnes", r"Insitu\Coal\tonnes"];
 
 /// The table's tree: the root (every leaf) with a child per value of the first level, and so on down. A leaf with no value
 /// at a level sits under "(none)" there.
@@ -31,7 +39,13 @@ pub fn tree(table: &Table) -> TreeNode {
 pub fn tree_where(table: &Table, when: &BTreeMap<String, String>) -> TreeNode {
     let levels = levels(table);
     let words = level_words(table, &levels);
-    node(table, &levels, &words, Vec::new(), "All".into(), &rows_fitting(table, when))
+    let coal = TREE_COAL.iter().find_map(|name| match table.column(name).map(|c| &c.values) {
+        Some(ColumnValues::Number(v)) => Some((*name, v)),
+        _ => None,
+    });
+    let mut root = node(table, &levels, &words, Vec::new(), "All".into(), &rows_fitting(table, when), coal.map(|(_, v)| v.as_slice()));
+    root.coal_of = coal.map(|(name, _)| name.to_string());
+    root
 }
 
 pub use zd_core::leaves::rows_fitting;
@@ -60,7 +74,7 @@ pub fn filter_rows(table: &Table) -> Vec<Attributes> {
         .collect()
 }
 
-fn node(table: &Table, levels: &[String], words: &[Vec<String>], path: Vec<String>, label: String, leaves: &[usize]) -> TreeNode {
+fn node(table: &Table, levels: &[String], words: &[Vec<String>], path: Vec<String>, label: String, leaves: &[usize], coal: Option<&[Option<f64>]>) -> TreeNode {
     let depth = path.len();
     let children = if depth < levels.len() {
         children_of(Some(table), &levels[depth], &words[depth], leaves)
@@ -68,13 +82,15 @@ fn node(table: &Table, levels: &[String], words: &[Vec<String>], path: Vec<Strin
             .map(|(value, under)| {
                 let mut p = path.clone();
                 p.push(value.clone());
-                node(table, levels, words, p, label_of(&value), &under)
+                node(table, levels, words, p, label_of(&value), &under, coal)
             })
             .collect()
     } else {
         Vec::new()
     };
-    TreeNode { path, label, leaves: leaves.len(), children }
+    // Tonnes add up: the leaves' own, those with none left out.
+    let coal = coal.map(|v| leaves.iter().filter_map(|&i| v.get(i).copied().flatten()).sum());
+    TreeNode { path, label, leaves: leaves.len(), coal, coal_of: None, children }
 }
 
 fn label_of(value: &str) -> String {
@@ -671,6 +687,27 @@ mod tests {
         assert_eq!(words(&["1"], "ROM\\section").as_deref(), Some("U; M; L"), "the strip");
         assert_eq!(words(&["1", "B1"], "ROM\\section").as_deref(), Some("M; L"), "B1's own, top down");
         assert_eq!(words(&[], "Working section\\id").as_deref(), Some("4; 6; 2"), "not seams: in the order met");
+    }
+
+    /// Each node's coal tonnes beside it (Tim, 8 December): the leaves' added up, those with none left out, the scheduled
+    /// ROM coal before the ROM coal; a table with no coal tonnes has none and names none.
+    #[test]
+    fn each_node_carries_its_coal_tonnes_added_up_from_its_leaves() {
+        let mut table = table();
+        table.columns.push(TableColumn::adding(r"ROM\Coal\tonnes", "t", AddUp::Sum, n(&[1_400.0, 4_800.0, 3_000.0, f64::NAN])));
+        let tree = tree(&table);
+        assert_eq!(tree.coal_of.as_deref(), Some(r"ROM\Coal\tonnes"));
+        assert_eq!(tree.coal, Some(9_200.0), "1,400 + 4,800 + 3,000, B2's none left out");
+        let b10 = &tree.children[0].children[1];
+        assert_eq!((b10.label.as_str(), b10.coal), ("B10", Some(9_200.0)));
+        assert_eq!(b10.children.iter().map(|c| c.coal).collect::<Vec<_>>(), [Some(6_200.0), Some(3_000.0)], "U then L");
+        assert_eq!(tree.children[0].children[0].coal, Some(0.0), "B2 has a leaf but no tonnes on it");
+        assert!(b10.children[0].coal_of.is_none(), "named once, at the root");
+        table.columns.push(TableColumn::adding(r"Scheduled\Coal\tonnes", "t", AddUp::Sum, n(&[1.0, 2.0, 3.0, 4.0])));
+        let scheduled = tree_where(&table, &BTreeMap::new());
+        assert_eq!((scheduled.coal_of.as_deref(), scheduled.coal), (Some(r"Scheduled\Coal\tonnes"), Some(10.0)), "the scheduled coal first");
+        let none = super::tree(&super::tests::table());
+        assert_eq!((none.coal, none.coal_of), (None, None));
     }
 
     #[test]

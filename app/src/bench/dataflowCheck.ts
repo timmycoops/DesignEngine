@@ -10,6 +10,7 @@ import type { Viewport } from '../viewport/Viewport';
 import { windowPicture } from './windowPicture';
 import { showPanel } from '../workspace/Workspace';
 import { setTableView } from '../workspace/tablesSide';
+import { setLook } from '../panels/tableLook';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -152,8 +153,20 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   expect("its ROM coal is the engine's: its seams 10,840.1, 18,541.2 and 35,137.9 m³, the block 64,519.3", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['10,840.1', '18,541.2', '35,137.9', '64,519.3']), cells('ROM\\Coal\\volume'));
   // Clean coal is ROM's: the engine writes it as ROM\Clean coal (0074), a folder inside ROM.
   const stageFolders = ['Imported', 'Insitu', 'Loss', 'Dilution', 'ROM', 'Scheduled', 'ROM\\Clean coal'];
+  const tops = () => [...(panel()?.querySelectorAll<HTMLElement>('tr[data-folder]') ?? [])].map((r) => r.dataset.folder ?? '').filter((f) => !f.includes('\\'));
+  expect('Main fields reads in situ, ROM and scheduled, then the ratios', JSON.stringify(tops()) === JSON.stringify(['Insitu', 'ROM', 'Scheduled', 'Summary']), tops());
+  const tableOf = panel()?.dataset.table ?? '';
+  setLook(tableOf, { fields: 'all' });
+  for (let k = 0; k < 30 && !panel()?.querySelector('tr[data-folder="Imported"]'); k++) await wait(100);
+  for (let k = 0; k < 20; k++) {
+    const folded = panel()?.querySelector<HTMLButtonElement>('tr[data-folder] button[aria-label^="Open "]');
+    if (!folded) break;
+    folded.click();
+    await wait(50);
+  }
   const missing = stageFolders.filter((f) => !panel()?.querySelector(`tr[data-folder="${CSS.escape(f)}"]`));
-  expect('each stage folder is a group of rows, clean coal inside ROM', missing.length === 0, { missing });
+  expect('under Every field each stage folder is a group of rows, clean coal inside ROM', missing.length === 0, { missing });
+  setLook(tableOf, { fields: 'key' });
   // The leaves filtered (decision 0088, workstream 4): seam U alone, B1's total is its U, 10,840.1 m³, its only column.
   const filterBox = () => panel()?.querySelector<HTMLInputElement>('input[aria-label="Filter the leaves"]') ?? null;
   const typeFilter = async (text: string) => {
@@ -553,9 +566,18 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     await undo();
     await undo();
     showPanel(api, 'params');
+    // The sheet opens a parameter table as a list (Tim, 8 December); + New script lives with the grid.
+    await wait(300);
+    const scriptGrid = document.querySelector<HTMLElement>('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="sheet-as-grid"]');
+    if (scriptGrid && scriptGrid.getAttribute('aria-pressed') !== 'true') {
+      scriptGrid.click();
+      await wait(200);
+    }
     for (let k = 0; k < 50 && !document.querySelector('[data-slot="new-script"]'); k++) await wait(100);
+    const newScripts = [...document.querySelectorAll<HTMLElement>('[data-slot="new-script"]')].map((b) => `${b.closest('[data-tool-panel]')?.getAttribute('data-tool-panel') ?? '-'}:${b.offsetParent ? 'shown' : 'hidden'}`);
     document.querySelector<HTMLButtonElement>('[data-slot="new-script"]')?.click();
     for (let k = 0; k < 50 && !document.querySelector('[data-slot="project-script"]'); k++) await wait(100);
+    results.new_scripts = { buttons: newScripts, panels: [...document.querySelectorAll<HTMLElement>('[data-tool-panel]')].filter((p) => p.offsetParent).map((p) => p.dataset.toolPanel), sheets: [...document.querySelectorAll<HTMLElement>('[data-slot="table-sheet"]')].map((x) => x.dataset.sheet) };
     await wait(800);
     const starterOpen = !!document.querySelector('[data-slot="project-script"]');
     const starterSource = (() => {
@@ -726,6 +748,12 @@ async function ownChip(name: string) {
   for (let k = 0; k < 50 && !chip(); k++) await wait(100);
   chip()?.click();
   await wait(200);
+  // A parameter table opens in the sheet as a list, as the prototype has it (Tim, 8 December); these steps want its grid.
+  const asGrid = document.querySelector<HTMLElement>('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="sheet-as-grid"]');
+  if (asGrid && asGrid.getAttribute('aria-pressed') !== 'true') {
+    asGrid.click();
+    await wait(200);
+  }
 }
 
 /**

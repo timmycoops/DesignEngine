@@ -517,7 +517,10 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   }, 30_000);
   await wait(800);
   const refused = editing?.textContent?.includes('volume field') ?? true;
-  expect('Add a dataflow opens Check added in the Parameters tab to write, with no reserves field asked for', !!editing && !refused, editing?.textContent?.slice(0, 160));
+  expect('Add a dataflow opens Check added in the Parameters tab to write, with no reserves field asked for', !!editing && !refused, editing?.textContent?.slice(0, 160) ?? {
+    sheets: [...document.querySelectorAll<HTMLElement>('[data-slot="table-sheet"]')].map((x) => `${x.dataset.sheet}: ${(x.textContent ?? '').slice(0, 200)}`),
+    panels: [...document.querySelectorAll<HTMLElement>('[data-tool-panel]')].map((x) => `${x.dataset.toolPanel}:${x.offsetParent ? 'shown' : 'hidden'}`),
+  });
   showPanel(api, 'case'), setTableView('recipe');
   const added = await until(() => (document.querySelector('[data-slot="case-dataflow"]')?.textContent ?? '').includes('Check added') && document.querySelector('[data-slot="row-dataflow"]'), 30_000);
   expect('Add a dataflow puts Check added after the case’s and opens it in the case', !!added, said7());

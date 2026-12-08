@@ -1,4 +1,4 @@
-import { Play, Plus } from 'lucide-react';
+import { Play, Plus, Table2, Workflow } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { KitSheet, PanelButton, refused, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -8,8 +8,9 @@ import { Reports, SavedViews } from './AnalyseView';
 import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
-import { Parameters } from './ParametersPanel';
+import { Parameters, paramsAskOpen, takeParamsAsk } from './ParametersPanel';
 import { SchemaSheet } from './SchemaSheet';
+import { DataflowSteps, ParameterValues } from './SheetLists';
 import { RangesView } from './RangesView';
 import { CompareTables, OwnObjects, useOwnObjects } from './TableItem';
 import { closeSheet, lookOf, onLook, openSheet, type Sheet, SHEET_WIDTH, type SheetAsk, sheetAskOf, sheetWidth, setLook } from './tableLook';
@@ -91,7 +92,7 @@ function SheetBody({ table, sheet, ask, onRun, running }: { table: Table; sheet:
         />
       );
     case 'parameters':
-      return <ParametersSheet table={table} onClose={close} run={run} />;
+      return <ParametersSheet table={table} onClose={close} run={run} onRun={onRun} running={running} />;
     case 'dataflow':
       return <DataflowSheet table={table} onClose={close} run={run} settings={ask.form === 'settings'} />;
     case 'inputs':
@@ -189,34 +190,71 @@ function AddField({ table }: { table: Table }) {
 }
 
 /**
- * Parameters (decision 7): its own parameter tables, the values its dataflow reads, and its own dataflows with their
- * formulas, one in the editor, and Run after a change. Its parameter tables first.
+ * Parameters (decision 7), as the prototype has them (Tim, 8 December): Run at the top, then each parameter of its table a
+ * line with its value and unit, a row of the table at a time. As a grid shows the whole table, its own dataflows'
+ * formulas with it, as it was.
  */
-function ParametersSheet({ table, onClose, run }: { table: Table; onClose: () => void; run: ReactNode }) {
+function ParametersSheet({ table, onClose, run, onRun, running }: { table: Table; onClose: () => void; run: ReactNode; onRun: () => void; running: boolean }) {
   const all = useOwnObjects(table.id);
   const own = [...all.filter((o) => o.kind === 'parameter table'), ...all.filter((o) => o.kind !== 'parameter table')];
   const param = useSyncExternalStore(onItem, () => paramOf(table.id));
-  const shown = own.find((o) => o.id === param)?.id ?? own[0]?.id ?? null;
+  const shown = own.find((o) => o.id === param) ?? own[0] ?? null;
+  // One asked for that isn't among its own yet (a dataflow just added, before the table's own are read again) opens
+  // in the editor, not its first parameter table in its place.
+  const pending = !!param && !own.some((o) => o.id === param);
+  const [grid, setGrid] = useState(false);
   // One of its own picked again: back in the editor after something else picked in the view took its place.
   const [again, setAgain] = useState(0);
+  const list = shown?.kind === 'parameter table' && !grid && !pending;
+  // Asked for from elsewhere (the Setup's Edit, a formula's Edit, a setting's cell, Add a dataflow): the object asked for
+  // shown. One of its own parameter tables reads as a list, taken here; a formula or a cell wants the editor, which
+  // takes the ask itself once it's in sight.
+  const { toolAsk } = useWorkspace();
+  useEffect(() => {
+    if (toolAsk?.panel !== 'params' || !toolAsk.mode || !paramsAskOpen(toolAsk.n)) return;
+    const [kind, id] = toolAsk.mode.split(':');
+    if (!id) return;
+    showParam(id, table.id);
+    if (kind !== 'show') setGrid(true);
+    else if (own.some((o) => o.id === id && o.kind === 'parameter table')) {
+      takeParamsAsk(toolAsk.n);
+      setGrid(false);
+    }
+  }, [toolAsk]);
   return (
-    <KitSheet title={`Parameters of ${table.name}`} line="Its own parameter tables, the values its dataflow reads, and its dataflows' formulas: change one, then Run." onClose={onClose} foot={run}>
+    <KitSheet
+      title={`Parameters of ${table.name}`}
+      line={list ? 'Change a value, then Save and run. One table row at a time; right-click the grid for more.' : "Its own parameter tables, the values its dataflow reads, and its dataflows' formulas: change one, then Run."}
+      onClose={onClose}
+      foot={
+        <>
+          {shown?.kind === 'parameter table' && (
+            <PanelButton row onClick={() => setGrid((g) => !g)} aria-pressed={grid} data-slot="sheet-as-grid" title="The whole table as a grid: every row across, add a parameter, a column or a filter">
+              <Table2 className="size-3" /> {grid ? 'As a list' : 'As a grid'}
+            </PanelButton>
+          )}
+          {!list && run}
+        </>
+      }
+    >
       <OwnObjects
         table={table.id}
         own={own}
-        shown={shown}
+        shown={shown?.id ?? null}
         onShow={(id) => {
           showParam(id, table.id);
           setAgain((n) => n + 1);
         }}
       />
-      {own.length === 0 ? (
+      {own.length === 0 && !pending ? (
         <div className="text-xs text-muted-foreground" data-slot="sheet-parameters-none">
           Nothing of its own yet: Add from library, or Use a template….
         </div>
+      ) : list && shown ? (
+        <ParameterValues key={shown.id} id={shown.id} name={shown.name} onRun={onRun} running={running} />
       ) : (
         <div className="min-h-0 flex-1 rounded border border-border">
-          <Parameters shown={shown} list={false} again={again} />
+          <Parameters shown={pending ? param : (shown?.id ?? null)} list={false} again={again} />
         </div>
       )}
     </KitSheet>
@@ -224,18 +262,23 @@ function ParametersSheet({ table, onClose, run }: { table: Table; onClose: () =>
 }
 
 /**
- * Dataflow (decision 7): what Run does to its rows in order, each step with its + buttons, and its reserves dataflow in
- * the editor, each of its steps switched on or off with the parameter tables it reads; A step at a time follows a block
- * through it in place of the table, and Settings… shows its add-ons and settings tables here.
+ * Dataflow (decision 7), as the prototype has it (Tim, 8 December): what Run does to its rows in order, each with A step
+ * at a time, then its reserves dataflow's steps top down, each ticked on or off. Its levels, fields and tables opens the
+ * whole dataflow in the editor, as it was; Settings… shows its add-ons and settings tables here.
  */
 function DataflowSheet({ table, onClose, run, settings: asked }: { table: Table; onClose: () => void; run: ReactNode; settings: boolean }) {
   const { build, model, error } = useBuild(table.id);
   const flows = useOwnObjects(table.id).filter((o) => o.kind === 'dataflow');
   const [settings, setSettings] = useState(asked);
+  const [whole, setWhole] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   // The one asked for from elsewhere (a dataflow it owns opened from the Library or a formula's Edit), else its first.
   const param = useSyncExternalStore(onItem, () => paramOf(table.id));
-  const flow = flows.find((f) => f.id === param)?.id ?? flows[0]?.id ?? null;
+  const flow = flows.find((f) => f.id === param) ?? flows[0] ?? null;
+  // The reserves dataflow reads as its steps ticked on or off; a row dataflow, or one being written (Add a dataflow, a
+  // formula's Edit), opens in the editor.
+  const reserves = new Set((build?.steps ?? []).flatMap((s) => (s.step.kind === 'reserves' ? [s.step.dataflow] : [])));
+  const editor = whole || (!!flow && !reserves.has(flow.id));
   // Esc leaves its settings for its steps, as Done does.
   useEffect(() => {
     if (!settings) return;
@@ -250,24 +293,45 @@ function DataflowSheet({ table, onClose, run, settings: asked }: { table: Table;
       </div>
     );
   return (
-    <KitSheet title={`Dataflow of ${table.name}`} line="What Run does to its rows, in order, and its reserves dataflow: each of its steps on or off, and the parameter tables it reads." onClose={onClose} aside={<SaidLine said={said} inline slot="sheet-dataflow-said" />} foot={run}>
-      <SheetScroll>
+    <KitSheet
+      title={`Dataflow of ${table.name}`}
+      line="What Run does to its rows, in order, then its reserves dataflow's steps, top to bottom on every leaf: untick a step to run without it."
+      onClose={onClose}
+      aside={<SaidLine said={said} inline slot="sheet-dataflow-said" />}
+      foot={
+        <>
+          {flow && reserves.has(flow.id) && (
+            <PanelButton row onClick={() => setWhole((w) => !w)} aria-pressed={whole} data-slot="sheet-dataflow-whole" title="The whole dataflow in the editor: its levels, fields, parameter tables and every step's settings and formulas">
+              <Workflow className="size-3" /> {whole ? 'Its steps' : 'Its levels, fields and tables'}
+            </PanelButton>
+          )}
+          {run}
+        </>
+      }
+    >
+      <SheetScroll className="overflow-x-hidden">
         {error && <div className="text-destructive">{error}</div>}
         {build && model && <Steps table={table} build={build} model={model} onSaid={setSaid} onSettings={() => setSettings(true)} />}
         {flows.length > 1 && (
           <div className="flex flex-wrap items-center gap-1" data-slot="sheet-dataflows">
             {flows.map((f) => (
-              <PanelButton key={f.id} row variant={f.id === flow ? 'default' : 'outline'} onClick={() => showParam(f.id, table.id)}>
+              <PanelButton key={f.id} row variant={f.id === flow?.id ? 'default' : 'outline'} onClick={() => showParam(f.id, table.id)}>
                 {f.name}
               </PanelButton>
             ))}
           </div>
         )}
-        {flow && (
-          <div className="h-[32rem] min-h-0 rounded border border-border" data-slot="sheet-dataflow-editor">
-            <Parameters shown={flow} list={false} />
-          </div>
-        )}
+        {flow &&
+          (editor ? (
+            <div className="h-[32rem] min-h-0 rounded border border-border" data-slot="sheet-dataflow-editor">
+              <Parameters shown={flow.id} list={false} />
+            </div>
+          ) : (
+            <section className="border-t border-border pt-2" data-slot="sheet-dataflow-list">
+              <div className="mb-1 font-semibold">{flow.name}</div>
+              <DataflowSteps key={flow.id} id={flow.id} name={flow.name} />
+            </section>
+          ))}
       </SheetScroll>
     </KitSheet>
   );

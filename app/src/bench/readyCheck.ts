@@ -82,7 +82,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
   const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
   expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
   await picture?.('ready-2-build');
-  await checkLook(base.id, expect);
+  await checkLook(base.id, expect, picture);
 
   // A table typed in by hand, two of its rows named A and no levels: the list orange, Levels… and Show them on Build.
   const made = await runCommand('table.new', { name: 'Typed in' });
@@ -164,12 +164,15 @@ export async function checkReady(path: string, log: (line: string) => void, show
  * The demo table looks as the prototype does (Tim, 8 December): the tree opens on Pit with no All above it, the
  * breakdown's corner names Pit, the ribbon's buttons each an icon over its words, the Inputs sheet narrow on the right.
  */
-async function checkLook(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void) {
+async function checkLook(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
   const panel = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
   closeSheet(table);
   const first = await until(() => q(`${panel} [role="tree"] [data-slot="reserves-node"]`), 15_000);
   const corner = (await until(() => q(`${panel} [data-slot="breakdown-corner"]`)?.textContent, 15_000)) ?? '';
-  expect('the tree opens on Pit, no All above it, and the breakdown on Pit', first?.textContent?.trim() === 'Pit' && first.getAttribute('aria-selected') === 'true' && corner === 'Pit', { first: first?.textContent, corner });
+  const firstLabel = first?.querySelector('[data-slot="reserves-node-label"]')?.textContent?.trim();
+  const coal = first?.querySelector('[data-slot="reserves-node-coal"]')?.textContent ?? '';
+  expect('each node shows its ROM coal beside it, in kilotonnes', /^[\d,]+ kt$/.test(coal) && /ROM coal, kt/.test(q(`${panel} [data-slot="tree-head"]`)?.textContent ?? ''), coal);
+  expect('the tree opens on Pit, no All above it, and the breakdown on Pit', firstLabel === 'Pit' && first?.getAttribute('aria-selected') === 'true' && corner === 'Pit', { first: firstLabel, corner });
   const big = document.querySelectorAll(`${panel} [data-slot="table-ribbon"] [data-ribbon-button]`).length;
   expect("Home's buttons are the ribbon's big ones: Run, the views, the set-up and the picked node", big >= 12, big);
   const has = (await until(() => q(`${panel} [data-slot="has-levels"]`)?.textContent, 15_000)) ?? '';
@@ -177,6 +180,16 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
   // Home fits a 1600 px window, nothing scrolled off its right (Tim, 8 December, beside the prototype).
   const row = q(`${panel} [data-slot="table-ribbon-row"]`);
   expect("Home's ribbon fits the window", !!row && row.scrollWidth <= row.clientWidth + 1, { needs: row?.scrollWidth, has: row?.clientWidth });
+  // Each set-up sheet laid out for its own width, as the prototype has them: a list read down, nothing scrolled sideways.
+  for (const sheet of ['levels', 'fields', 'parameters', 'dataflow'] as const) {
+    openSheet(table, sheet);
+    const box = await until(() => q(`[data-slot="table-sheet"][data-table="${table}"][data-sheet="${sheet}"]`), 10_000);
+    await wait(1200);
+    const wide = box ? [...box.querySelectorAll<HTMLElement>('*')].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)).length : -1;
+    expect(`the ${sheet} sheet fits its width, nothing scrolled sideways`, wide === 0, wide);
+    await picture?.(`look-${sheet}`);
+  }
+  closeSheet(table);
   // Base's ribbon left on Analyse, to see the next table open on Home.
   q(`${panel} [data-ribbon-tab="analyse"]`)?.click();
   await wait(200);

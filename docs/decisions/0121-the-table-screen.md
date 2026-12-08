@@ -187,6 +187,26 @@ the header. `--ready` checks each (the tree on Pit, the ribbon's buttons and fit
 table bench passes on the demo but `--analyse`'s two clipboard steps. The second part lays out the insides of Levels,
 Fields, Parameters and Dataflow for a narrow sheet, and Main fields as the prototype has them.
 
+**Matched to the prototype, the sheets** (the second part, 8 December). Each set-up sheet reads down as a list, nothing
+scrolled sideways. Levels: a level a line (its number, Fixed or Open, its positions and rows, arrows to move it), the
+picked level's positions under the list, not beside it. Fields: the folders closed with their counts, those needing a
+basis first; each field a line with an eye to show or hide it on the table and its unit, how it adds up and its basis;
+clicked, its settings open under it, one Set for every change as before. Parameters: Run at the top, then each parameter
+of its table a line with its value and unit, one row of the table at a time (coal, waste); a changed value says what it
+was, and Save and run writes the table's next revision then runs (two undos). As a grid shows the whole table as before.
+Dataflow: what Run does, then the reserves dataflow's steps top down, each ticked; unticking one writes the dataflow's
+next revision at once, one undo, and Run uses it. Its levels, fields and tables opens the whole dataflow in the editor;
+a row dataflow, or one just added, opens there anyway. Asked for from elsewhere (the Setup's Edit, a formula's Edit, a
+setting's cell, Add a dataflow) the Parameters sheet shows what was asked for, a formula or a cell in the grid.
+Main fields shows in situ, ROM and scheduled, then the three ratios (strip ratio, in situ strip ratio, clean coal yield),
+whatever order the table brought them in; what came in, the losses, dilution and the rest of the summary are under
+Every field, now a switch in the table's corner beside the field names; a table with none of those folders (a CSV of its
+own) shows every folder. Each node in the tree shows its coal in kilotonnes (the engine's tree adds up the scheduled ROM
+coal tonnes, else the ROM, else the in situ, from the leaves; a synthetic case checks 1,400 + 4,800 + 3,000 = 9,200 t
+with a leaf of none left out). The line above the table reads the view and node, its coal tonnes and waste BCM, what's
+across, and a button for each of its children up to 20. Down to is a button a level. `--ready` checks each sheet fits its
+width and the tree's tonnes.
+
 ## Known limits
 
 - A pivot isn't saved (question 4): its levels and field are kept while the app is open. A saved view could keep them

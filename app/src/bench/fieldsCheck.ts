@@ -10,6 +10,7 @@ import { checkLinks, openProject, type ProjectSummary, tableModel, undo, writePi
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
 import { openHome } from '../workspace/tablesSide';
+import { setLook } from '../panels/tableLook';
 import { windowPicture } from './windowPicture';
 import { checkRightClick } from './rightClickCheck';
 import { checkRunSeen } from './runSeenCheck';
@@ -33,6 +34,17 @@ const pick = (sel: HTMLSelectElement | null, value: string) => {
   return true;
 };
 const select = (label: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${CSS.escape(label)}"]`);
+// A field's settings open under its line when it's clicked (Tim, 8 December, beside the prototype).
+const openField = async (name: string) => {
+  if (document.querySelector(`[data-field-settings="${CSS.escape(name)}"]`)) return;
+  document.querySelector<HTMLElement>(`[data-slot="fields-list"] [data-field="${CSS.escape(name)}"]`)?.click();
+  await until(() => document.querySelector(`[data-field-settings="${CSS.escape(name)}"]`), 5_000);
+};
+const openFolder = async (folder: string) => {
+  const head = document.querySelector<HTMLElement>(`[data-slot="fields-folder"][data-folder="${CSS.escape(folder)}"]`);
+  if (head && head.getAttribute('aria-expanded') !== 'true') head.click();
+  await wait(100);
+};
 /** The Base table's panel: others are mounted, hidden, so every look and click stays inside this one. */
 let within_panel = '';
 const tags = (kind: string) => document.querySelectorAll(`${within_panel} [data-slot="reserves-grid"] [data-tag="${kind}"]`).length;
@@ -81,6 +93,8 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   expect('Results shows the Base table', !!panel);
   within_panel = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;
   [...(panel?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Grid')?.click();
+  // What came in, its source fields, is under Every field (Tim, 8 December: Main fields is in situ, ROM and scheduled).
+  setLook(base.id, { fields: 'all' });
   const grid = await until(() => document.querySelector(`[data-table="${base.id}"] [data-slot="reserves-grid"] th[data-col]`));
   expect('the grid shows', !!grid);
   const before = { basis: tags('basis'), needs: tags('needs-basis'), source: tags('source') };
@@ -96,6 +110,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   expect('the fields needing a basis come first', document.querySelector('[data-slot="fields-list"] [data-field]')?.getAttribute('data-field') === needing[0], { needing: needing.length });
   await picture?.('fields-2-dialog');
   const target = needing[0];
+  await openField(target);
   pick(select(`${target}: its basis`), 'air_dried');
   await wait(200);
   button('fields-set')?.click();
@@ -114,6 +129,8 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   button('open-fields')?.click();
   await until(() => document.querySelector('[data-slot="fields-list"] [data-field]'));
   const volume = model.fields.find((f) => f.adds_up && /\\volume$/.test(f.name))?.name ?? '';
+  await openFolder(volume.slice(0, volume.lastIndexOf('\\')));
+  await openField(volume);
   pick(select(`${volume}: how it splits and adds`), 'weighted_by');
   await wait(200);
   pick(select(`${volume}: weighted by`), volume);
@@ -146,7 +163,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   expect('Levels opens with the block level', !!levels);
   await picture?.('fields-4-levels');
   // The block level picked, its positions listed beside the levels (0119), a row each to drag.
-  document.querySelector<HTMLElement>('[data-slot="levels-list"] tr[data-level="block"]')?.click();
+  document.querySelector<HTMLElement>('[data-slot="levels-list"] [data-level="block"]')?.click();
   await until(() => document.querySelector('[data-slot="levels-positions"][data-level="block"] tr[data-position]'));
   const chips = [...document.querySelectorAll<HTMLElement>('[data-slot="levels-positions"][data-level="block"] tr[data-position]')];
   const was = chips.map((c) => c.dataset.position ?? '');

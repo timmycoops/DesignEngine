@@ -80,14 +80,24 @@ export function unitLabel(unit: string): string {
  * The rows: each top folder in the order the table first has it, then its sub-folders (a material, a kind of loss), each
  * with its fields; fields straight under a top folder (a section's name) first. Folded folders show their heading only.
  */
+/** The folders Main fields shows, in this order, and the ratios it adds from the summary. */
+const MAIN_FOLDERS = ['Insitu', 'ROM', 'Scheduled'];
+const MAIN_RATIOS = ['strip_ratio', 'insitu_strip_ratio', 'clean_coal_yield'];
+
 export function fieldRows(b: Breakdown, all: boolean, folded: ReadonlySet<string>, hidden: ReadonlySet<string> = new Set()): FieldRow[] {
   // Main fields: no detail, but each folder's own density beside its tonnes.
   const namesIn = new Map<string, string[]>();
   const folderOf = (f: BreakdownField) => f.folders.join('/');
   for (const f of b.fields) namesIn.set(folderOf(f), [...(namesIn.get(folderOf(f)) ?? []), f.name]);
-  const fields = b.fields.filter((f) => !hidden.has(f.column) && (all || !isDetail(f.name) || f.name === densityOfTonnes(f.folders, namesIn.get(folderOf(f)) ?? [])));
-  const tops: string[] = [];
+  let fields = b.fields.filter((f) => !hidden.has(f.column) && (all || !isDetail(f.name) || f.name === densityOfTonnes(f.folders, namesIn.get(folderOf(f)) ?? [])));
+  let tops: string[] = [];
   for (const f of fields) if (f.folders.length > 0 && !tops.includes(f.folders[0])) tops.push(f.folders[0]);
+  // Main fields as the prototype has them (Tim, 8 December): in situ, ROM and scheduled, then the ratios; what came in,
+  // the losses, dilution and the rest of the summary under Every field. A table with none of them shows every folder.
+  if (!all && tops.some((t) => MAIN_FOLDERS.includes(t))) {
+    fields = fields.filter((f) => MAIN_FOLDERS.includes(f.folders[0]) || (f.folders.length === 2 && f.folders[0] === 'Summary' && f.folders[1] === 'Ratios' && MAIN_RATIOS.includes(f.name)));
+    tops = [...MAIN_FOLDERS, 'Summary'].filter((t) => fields.some((f) => f.folders[0] === t));
+  }
   const rows: FieldRow[] = [];
   for (const top of tops) {
     rows.push({ kind: 'folder', key: top, label: top, depth: 0 });
@@ -296,6 +306,50 @@ export const nodeKey = (path: string[]) => path.join(' ');
 interface TreeNode {
   path: string[];
   children: TreeNode[];
+}
+
+
+/** The node at a path in the tree, its children with it; null where the tree has none there. */
+export function nodeAt<N extends TreeNode>(tree: N | null, path: string[]): N | null {
+  let at: N | null = tree;
+  for (let i = 0; at && i < path.length; i++) at = (at.children as N[]).find((c) => c.path[i] === path[i]) ?? null;
+  return at;
+}
+
+const COAL = ['Scheduled\\Coal\\tonnes', 'ROM\\Coal\\tonnes', 'Insitu\\Coal\\tonnes'];
+const WASTE = ['Scheduled\\Waste\\volume', 'ROM\\Waste\\volume', 'Insitu\\Waste\\volume'];
+
+/** A level named for many of it: strip › strips, bench › benches. */
+export function plural(level: string): string {
+  return /(s|sh|ch|x)$/i.test(level) ? `${level}es` : `${level}s`;
+}
+
+/** A child's button as the prototype words it: Strip 3 for a number, else its own word (B7, U). */
+export function childWords(level: string | undefined, label: string): string {
+  return level && /^\d+$/.test(label) ? `${level[0].toUpperCase()}${level.slice(1)} ${label}` : label;
+}
+
+/**
+ * The line above the table, as the prototype has it (Tim, 8 December): the node's coal tonnes and waste volume, its
+ * scheduled ones first, then what's across: its leaves or its children, the total on the right when shown.
+ */
+export function nodeSummary(b: Breakdown, node: string[], across: 'leaves' | 'children', total: boolean): string {
+  const at = b.columns.findIndex((c) => c.depth === 0);
+  // The first of the names the node has a value for.
+  const first = (names: string[]) => (at < 0 ? undefined : b.fields.find((x) => names.includes(x.column) && x.values[at] != null && names.every((n, i) => i >= names.indexOf(x.column) || !b.fields.some((y) => y.column === n && y.values[at] != null))));
+  const coal = first(COAL);
+  const waste = first(WASTE);
+  const leaves = at < 0 ? 0 : b.columns[at].leaves;
+  const next = b.levels[node.length];
+  const children = b.columns.filter((c) => c.depth === 1).length;
+  const shown = !next || leaves <= 1 ? 'a leaf' : across === 'leaves' ? `${fmt(leaves, 0)} leaves across` : `its ${fmt(children, 0)} ${children === 1 ? next : plural(next)} across`;
+  return [
+    coal && `${fmt(coal.values[at] as number, 0)} t ${coal.column.startsWith('Insitu') ? 'in situ' : 'ROM'} coal`,
+    waste && `${fmt(waste.values[at] as number, 0)} BCM waste`,
+    `${shown}${total && shown !== 'a leaf' ? ', the total on the right' : ''}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**

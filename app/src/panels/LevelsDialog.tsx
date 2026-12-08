@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { tableModel, type TableLevel, type TableModelView } from '@/bridge';
 import { Choice, IconButton, KitDialog, KitSheet, type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
@@ -113,7 +113,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
   // Right-click (decision 0121, decision 8): a level's moves and Fixed or Open; a position's moves, the picked ones with
   // it when it's one of them.
   const levelMenu = (target: HTMLElement): Menu | null => {
-    const name = target.closest('tr[data-level]')?.getAttribute('data-level');
+    const name = target.closest('[data-level]')?.getAttribute('data-level');
     const i = levels.findIndex((l) => l.name === name);
     if (i < 0) return null;
     const l = levels[i];
@@ -210,7 +210,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
       tools={more}
       width={1120}
       title={`Levels of ${name}`}
-      line="The table's structure, top down, and each level's positions in order. Pick a level to order, add to or edit its list. An Open level takes the words its rows bring; a Fixed level's list is the record, rows off it said, never added."
+      line="The table groups its leaves by these, top to bottom. The arrows move a level; click one for its positions; right-click a level or a position for more."
       aside={<SaidLine said={said} inline slot="levels-said" />}
       foot={
         <>
@@ -225,7 +225,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
         </>
       }
     >
-      <div className="flex h-[62vh] min-h-0 flex-col gap-2 text-xs" data-slot="levels-list">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden text-xs" data-slot="levels-list">
         <div className="flex items-center gap-2">
           <Choice value={shown} options={['one', 'side'] as const} labels={{ one: 'One level', side: 'Side by side' }} label="One level's positions to order and edit, or every level's list side by side" onChange={setShown} />
           {levels.length === 0 && (
@@ -273,55 +273,50 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
             </table>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 gap-3">
-            <div className="flex w-[400px] shrink-0 flex-col gap-2" data-slot="levels-table">
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="flex shrink-0 flex-col gap-1" data-slot="levels-table">
               <RightClickMenu menuFor={levelMenu}>
-              <div className="overflow-auto rounded border">
-                <table className="w-full border-separate border-spacing-0">
-                  <thead>
-                    <tr>
-                      <th className={cn(TH, 'w-6')}>#</th>
-                      <th className={TH}>Level</th>
-                      <th className={TH}>List</th>
-                      <th className={TH}>Positions</th>
-                      <th className={cn(TH, 'text-right')}>Rows</th>
-                      <th className={TH}>Off list</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {levels.map((l, i) => {
-                      const offs = offWords(view?.off_lists ?? [], l.name);
-                      return (
-                        <tr key={l.name} className={cn('cursor-pointer', i === at ? 'bg-primary/15' : 'hover:bg-muted/50')} onClick={() => pick(i)} data-level={l.name}>
-                          <td className={cn(TD, 'text-muted-foreground')}>{i + 1}</td>
-                          <td className={cn(TD, 'font-semibold')}>{l.name}</td>
-                          <td className={TD}>{l.fixed ? 'Fixed' : 'Open'}</td>
-                          <td className={TD}>{listSummary(l.positions ?? [])}</td>
-                          <td className={cn(TD, 'text-right')}>{levelRows(l).toLocaleString('en-AU')}</td>
-                          <td className={cn(TD, 'text-warning')}>{offs.length ? offs.map((o) => `${o.word || '(none)'} · ${o.rows}`).join(', ') : '–'}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              </RightClickMenu>
-              {level && (
-                <div className="flex items-center gap-1">
-                  <IconButton label={`Move ${level.name} up`} disabled={at === 0} onClick={() => (update(moved(levels, at, at - 1)), setAt(at - 1))}>
-                    <ArrowUp className="size-3" />
-                  </IconButton>
-                  <IconButton label={`Move ${level.name} down`} disabled={at === levels.length - 1} onClick={() => (update(moved(levels, at, at + 1)), setAt(at + 1))}>
-                    <ArrowDown className="size-3" />
-                  </IconButton>
-                  <IconButton label={`Take ${level.name} out of the levels`} disabled={levels.length === 1} onClick={() => (update(levels.filter((_, k) => k !== at)), pick(0))}>
-                    <X className="size-3" />
-                  </IconButton>
-                  <span className="text-muted-foreground">{level.name}</span>
+                <div className="flex flex-col">
+                  {levels.map((l, i) => {
+                    const offs = offWords(view?.off_lists ?? [], l.name);
+                    const n = (l.positions ?? []).length;
+                    return (
+                      <div
+                        key={l.name}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={i === at}
+                        className={cn('flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5', i === at ? 'bg-primary/15' : 'hover:bg-muted/60')}
+                        onClick={() => pick(i)}
+                        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), pick(i))}
+                        data-level={l.name}
+                        title={listSummary(l.positions ?? [])}
+                      >
+                        {i === at ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                        <span className="w-4 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}</span>
+                        <span className="font-semibold">{l.name}</span>
+                        <span className={cn('shrink-0 rounded border px-1 text-[10px]', l.fixed ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground')}>{l.fixed ? 'Fixed' : 'Open'}</span>
+                        {offs.length > 0 && (
+                          <span className="min-w-0 truncate text-warning" title={offs.map((o) => `${o.word || '(none)'} · ${o.rows}`).join(', ')}>
+                            {offs.length} off its list
+                          </span>
+                        )}
+                        <span className="ml-auto shrink-0 pl-2 text-muted-foreground tabular-nums">
+                          {n === 1 ? '1 position' : `${n} positions`} · {levelRows(l).toLocaleString('en-AU')} rows
+                        </span>
+                        <IconButton label={`Move ${l.name} up`} className="size-5 shrink-0" disabled={i === 0} onClick={(e) => (e.stopPropagation(), update(moved(levels, i, i - 1)), setAt(i - 1))}>
+                          <ArrowUp className="size-3" />
+                        </IconButton>
+                        <IconButton label={`Move ${l.name} down`} className="size-5 shrink-0" disabled={i === levels.length - 1} onClick={(e) => (e.stopPropagation(), update(moved(levels, i, i + 1)), setAt(i + 1))}>
+                          <ArrowDown className="size-3" />
+                        </IconButton>
+                      </div>
+                    );
+                  })}
                 </div>
-              )}
-              <div className="flex items-center gap-1" data-slot="levels-add">
-                <TextInput className="w-40" value={typed} onChange={setTyped} label="A level's name" placeholder="+ A level: Strip, Block, Seam" onKeyDown={(e) => e.key === 'Enter' && addLevelTyped()} />
+              </RightClickMenu>
+              <div className="flex flex-wrap items-center gap-1" data-slot="levels-add">
+                <TextInput className="min-w-0 flex-1" value={typed} onChange={setTyped} label="A level's name" placeholder="+ A level: Strip, Block, Seam" onKeyDown={(e) => e.key === 'Enter' && addLevelTyped()} />
                 <PanelButton row disabled={!typed.trim()} onClick={addLevelTyped} data-slot="levels-add-typed">
                   Add at the bottom
                 </PanelButton>
@@ -339,7 +334,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
             </div>
 
             {level && (
-              <div className="flex min-w-0 flex-1 flex-col gap-2" data-slot="levels-positions" data-level={level.name}>
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 border-t border-border pt-2" data-slot="levels-positions" data-level={level.name}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">
                     {level.name}: {list.length === 1 ? '1 position' : `${list.length} positions`}
@@ -352,7 +347,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                     onChange={(v) => update(setFixed(levels, at, v === 'fixed'))}
                   />
                   <Choice value={mode} options={['table', 'text'] as const} labels={{ table: 'As a table', text: 'As text' }} label="The list as a table to order and edit row by row, or as text to edit in bulk" onChange={(m) => (setMode(m), setDraft(null))} />
-                  <span className="ml-auto flex flex-wrap items-center gap-1" data-slot="levels-order">
+                  <span className="flex w-full flex-wrap items-center gap-1" data-slot="levels-order">
                     <span className="text-muted-foreground">Order:</span>
                     {POSITION_ORDERS.map((o) => (
                       <TextButton key={o.order} title={o.tip} onClick={() => order(o.order)}>
@@ -389,9 +384,9 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-center gap-1" data-slot="levels-type-positions">
+                    <div className="flex flex-wrap items-center gap-1" data-slot="levels-type-positions">
                       <TextInput
-                        className="flex-1"
+                        className="min-w-0 flex-1 basis-56"
                         value={adding}
                         onChange={setAdding}
                         label={`Positions to add to ${level.name}: a word, a list, a range, or a column pasted from Excel`}
@@ -411,7 +406,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                         Add above picked
                       </PanelButton>
                     </div>
-                    <div className="flex items-center gap-1" data-slot="levels-moves">
+                    <div className="flex flex-wrap items-center gap-1" data-slot="levels-moves">
                       <span className="text-muted-foreground">{picked.length ? `${picked.length} picked:` : 'Pick positions to move them:'}</span>
                       <PanelButton row disabled={!picked.length} onClick={() => move('top')}>
                         To top
@@ -428,10 +423,10 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                       <PanelButton row disabled={!picked.length} onClick={() => takeOff()}>
                         Take off the list
                       </PanelButton>
-                      <span className="ml-auto text-muted-foreground">drag rows; Ctrl or Shift+click picks several</span>
+                      <span className="text-muted-foreground">drag rows; Ctrl or Shift+click picks several</span>
                     </div>
                     <RightClickMenu menuFor={positionMenu}>
-                    <div className="min-h-0 flex-1 overflow-auto rounded border">
+                    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden rounded border">
                       <table className="w-full border-separate border-spacing-0" data-slot="levels-positions-table">
                         <thead>
                           <tr>

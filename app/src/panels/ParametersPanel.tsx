@@ -62,6 +62,21 @@ const NEW_SCRIPT = 'new-script';
 /** The last of the app's asks of Parameters an editor took (`toolAsk.n`). */
 let askTaken = 0;
 
+/**
+ * An ask of Parameters taken by a table's Parameters sheet showing it as a list, where no editor is in sight to take
+ * it: true when it was not taken before, and no editor takes it after.
+ */
+export function takeParamsAsk(n: number): boolean {
+  if (n <= askTaken) return false;
+  askTaken = n;
+  return true;
+}
+
+/** Whether an ask of Parameters is still to be taken. */
+export function paramsAskOpen(n: number): boolean {
+  return n > askTaken;
+}
+
 export function Parameters({ shown = null, list = true, again = 0 }: { shown?: string | null; list?: boolean; again?: number } = {}) {
   const { summary, selection, toolAsk } = useWorkspace();
   const objects = useMemo(() => (summary?.objects ?? []).filter(isEditable), [summary]);
