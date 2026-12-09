@@ -102,7 +102,7 @@ export function ResultsBody({ view, look, onLook }: { view: ScheduleResultsView;
   const [from, to] = periodSpan(periods, pick, view.end_hour);
   const label = periods.labels[pick] ?? '';
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label}>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 [&>*]:shrink-0" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label}>
       <div className="text-muted-foreground">
         <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.tasks.start.length.toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · {view.leaves.length.toLocaleString()} leaves
       </div>

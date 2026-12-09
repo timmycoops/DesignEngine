@@ -2689,6 +2689,8 @@ export interface BenchConfig {
   ready: string | null;
   /** With `--schedule <project.zdp>`, a schedule made, set up on its page, run and opened again there (0120, 2b). */
   schedule: string | null;
+  /** With `--play <project.zdp>`, its schedule played on the Schedule side: ready, frames playing, a year scrubbed (0123, SS2). */
+  play: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

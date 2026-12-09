@@ -2,8 +2,12 @@
 // a texel a solid, sent to the GPU once; a frame only sets the time. The shader works out every solid's state from the
 // time: not started, being dug by a unit (its colour), between tasks, or dug. Nothing is written on a solid, and no
 // solid is cut: a block part dug is clipped where it's drawn, the dug share along its advance or down from its top.
+//
+// The motion (SS2): a block eases to its share dug and is on screen at least half a second at any speed, so faces advance
+// rather than blink out; once dug, its floor glows in its unit's colour and fades.
 import * as THREE from 'three/webgpu';
 import { abs, attribute, clamp, dot, float, int, ivec2, max, min, mix, positionLocal, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { GLOW_SECONDS, MIN_SECONDS, shownFinish, UnitTasks } from './playMotion';
 import type { SolidFlags } from './solidFlags';
 
 /** Texels a row, as the solid flags have it. */
@@ -43,7 +47,27 @@ export const play = {
   onlyUnit: uniform(-1),
   /** The run's last hour, for the when-started colours. */
   end: uniform(1),
+  /** The fewest hours a task is shown being dug: half a second at the speed it plays (SS2), so none blinks out. */
+  minSpan: uniform(0),
+  /** Hours a dug block's floor glows in its unit's colour before it fades (SS2); 0 for none. */
+  glow: uniform(0),
 };
+
+/** Sets the floor and the glow for a speed in hours a second: the clock's speed, kept while paused. */
+export function setPlaySpeed(hoursPerSecond: number): void {
+  play.minSpan.value = MIN_SECONDS * hoursPerSecond;
+  play.glow.value = GLOW_SECONDS * hoursPerSecond;
+}
+
+/** The three looks (decision 0123, point 3): Mining, Progress (coloured by when dug) and Ghost. */
+export type PlayLookName = 'mining' | 'progress' | 'ghost';
+export const PLAY_LOOKS: Record<PlayLookName, PlayLook> = {
+  mining: { done: 'hide', ahead: 'own', part: 'down', colourBy: 'state' },
+  progress: { done: 'ghost', ahead: 'own', part: 'down', colourBy: 'when' },
+  ghost: { done: 'ghost', ahead: 'own', part: 'fade', colourBy: 'state' },
+};
+
+
 
 export function setPlayLook(look: PlayLook): void {
   play.hideDone.value = look.done === 'hide' ? 1 : 0;
@@ -138,6 +162,10 @@ export class PlayTable {
   private readonly spans: Float32Array;
   /** Each solid's middle in the layer's coordinates, three to a solid. */
   private readonly middles: Float32Array;
+  /** Each solid's top. */
+  private readonly tops: Float32Array;
+  /** Each unit's tasks on this layer's solids, by start: for the pin over the block it digs. */
+  private readonly unitTasks: UnitTasks;
 
   constructor(flags: SolidFlags, extents: Extent[], tasksOf: (id: string) => SolidTasks | undefined) {
     const rows = Math.max(1, Math.ceil(flags.ids.length / WIDTH));
@@ -145,9 +173,12 @@ export class PlayTable {
     let reached = 0;
     const startOf = new Float32Array(flags.ids.length).fill(-1);
     const middles = new Float32Array(flags.ids.length * 3);
+    const tops = new Float32Array(flags.ids.length);
+    const all: { unit: number; start: number; finish: number; solid: number }[] = [];
     flags.ids.forEach((id, k) => {
       const e = extents[k];
       const tasks = tasksOf(id)?.tasks ?? [];
+      for (const task of tasks) all.push({ ...task, solid: k });
       const [one, two] = [tasks[0], tasks.length > 1 ? { start: tasks[1].start, finish: Math.max(...tasks.slice(1).map((x) => x.finish)), unit: tasks[1].unit } : undefined];
       if (one) {
         reached++;
@@ -157,6 +188,7 @@ export class PlayTable {
       u.data.set([one?.unit ?? 0, two?.unit ?? 0, e?.zlo ?? 0, e?.zhi ?? 0], 4 * k);
       a.data.set([e?.ax ?? 1, e?.ay ?? 0, e?.alo ?? 0, e?.ahi ?? 0], 4 * k);
       if (e) middles.set([e.cx, e.cy, e.cz], 3 * k);
+      if (e) tops[k] = e.zhi;
     });
     for (const x of [t, u, a]) x.texture.needsUpdate = true;
     this.times = t.texture;
@@ -166,16 +198,29 @@ export class PlayTable {
     this.startOf = startOf;
     this.spans = t.data;
     this.middles = middles;
+    this.tops = tops;
+    this.unitTasks = new UnitTasks(all);
+  }
+
+  /** The solid `unit` is shown digging at `now` on this layer (playMotion's `digging`); -1 for none. */
+  digging(unit: number, now: number, minSpan: number): number {
+    return this.unitTasks.digging(unit, now, minSpan);
+  }
+
+  /** A solid's top middle, in the layer's coordinates: where a unit's pin stands. */
+  topOf(k: number): [number, number, number] {
+    return [this.middles[3 * k], this.middles[3 * k + 1], this.tops[k]];
   }
 
   /**
    * Adds the middles of the solids being dug at `now` to `sum` (x, y, z, then how many), for the view to follow the work:
    * a walk over the layer's solids, a few times a second, not a frame.
    */
-  addWorking(now: number, sum: [number, number, number, number]): void {
+  addWorking(now: number, sum: [number, number, number, number], minSpan = 0): void {
     const n = this.startOf.length;
     for (let k = 0; k < n; k++) {
-      const [s1, f1, s2, f2] = [this.spans[4 * k], this.spans[4 * k + 1], this.spans[4 * k + 2], this.spans[4 * k + 3]];
+      const [s1, s2] = [this.spans[4 * k], this.spans[4 * k + 2]];
+      const [f1, f2] = [shownFinish(s1, this.spans[4 * k + 1], minSpan), shownFinish(s2, this.spans[4 * k + 3], minSpan)];
       const working = (s1 >= 0 && s1 <= now && now < f1) || (s2 >= 0 && s2 <= now && now < f2);
       if (!working) continue;
       sum[0] += this.middles[3 * k];
@@ -212,8 +257,11 @@ export class PlayTable {
     const time = textureLoad(this.times, at);
     const unit = textureLoad(this.units, at);
     const axis = textureLoad(this.axes, at);
-    const { now } = play;
-    const [s1, f1, s2, f2] = [time.x, time.y, time.z, time.w];
+    const { now, minSpan } = play;
+    // Each task shown at least `minSpan` hours (half a second at the speed it plays).
+    const [s1, s2] = [time.x, time.z];
+    const f1 = max(time.y, s1.add(minSpan));
+    const f2 = max(time.w, s2.add(minSpan));
     const has = step(float(0), s1);
     const has2 = step(float(0), s2);
     const act1 = has.mul(step(s1, now)).mul(float(1).sub(step(f1, now)));
@@ -225,13 +273,22 @@ export class PlayTable {
     const between = started.mul(float(1).sub(working)).mul(float(1).sub(done));
     const sNow = mix(s1, s2, act2);
     const fNow = mix(f1, f2, act2);
-    const share = clamp(now.sub(sNow).div(max(fNow.sub(sNow), float(1e-6))), 0, 1);
-    const unitNow = mix(unit.x, unit.y, act2);
+    const raw = clamp(now.sub(sNow).div(max(fNow.sub(sNow), float(1e-6))), 0, 1);
+    // Eased in and out, so a face starts and stops rather than jumps.
+    const share = raw.mul(raw).mul(float(3).sub(raw.mul(2)));
+    // Dug: its floor glows in the unit that finished it for `glow` hours, fading.
+    const glowFor = play.glow;
+    const glowing = done.mul(step(float(1e-6), glowFor)).mul(float(1).sub(step(last.add(glowFor), now)));
+    const glowShare = clamp(float(1).sub(now.sub(last).div(max(glowFor, float(1e-6)))), 0, 1).mul(glowing);
+    const lastUnit = mix(unit.x, unit.y, has2);
+    const unitNow = mix(mix(unit.x, unit.y, act2), lastUnit, glowing);
     const ghost = vec3(0.93, 0.93, 0.93);
     const unitColour = textureLoad(palette, ivec2(int(unitNow.mod(PLAY_UNITS)), int(0))).rgb;
     // Faded: the unit's colour going toward the ghost as the share dug grows.
     const fading = step(float(1.5), play.part).mul(float(1).sub(step(float(2.5), play.part)));
     const digging = mix(unitColour, ghost, share.mul(fading).mul(0.85));
+    // The glow: from the unit's colour (as faded, in the fade look) to what a dug block shows.
+    const glowColour = mix(ghost, mix(unitColour, digging, fading), glowShare);
     // Coloured by a schedule field (colourBy 1 or 2): started by now, in its start's colour or its first unit's.
     const byField = step(float(0.5), play.colourBy);
     const w = clamp(s1.div(max(play.end, float(1))), 0, 1).mul(4);
@@ -245,6 +302,8 @@ export class PlayTable {
     // To the pixels: the state (working, done, between, started) and the two colours it may take.
     const vState = varying(vec4(working, done, between, started));
     const vDigging = varying(digging);
+    const vGlow = varying(vec2(glowing, 0));
+    const vGlowColour = varying(glowColour);
     const vField = varying(field);
     const own = (before.colorNode ?? vec3(0.7, 0.7, 0.7)) as unknown as THREE.Node<'vec3'>;
     const ahead = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
@@ -252,6 +311,7 @@ export class PlayTable {
     let c = mix(ahead, lighter, vState.z);
     c = mix(c, vDigging, vState.x);
     c = mix(c, ghost, vState.y);
+    c = mix(c, vGlowColour, vGlow.x);
     c = mix(c, mix(ahead, vField, vState.w), byField);
     material.colorNode = c as unknown as THREE.Node<'vec3'>;
     // One unit's solids only: the rest folded away, as are solids the run never reached.
@@ -261,17 +321,25 @@ export class PlayTable {
     const keep = max(all, clamp(isUnit.add(isUnit2), 0, 1));
     // Being dug: the solid squashed to what's left, down from its top or along its long side, so it stays closed. A
     // vertex past the cut is moved onto it; one short of it stays where it is.
-    const clipping = working.mul(float(1).sub(step(float(1.5), play.part))).mul(float(1).sub(byField));
+    // Glowing, it stays cut to its floor: a slab a few per cent of its height (at least 15 cm), just above the ground
+    // under it, so it doesn't fight the solid below for the pixels.
+    const cutting = clamp(working.add(glowing), 0, 1);
+    const clipping = cutting.mul(float(1).sub(step(float(1.5), play.part))).mul(float(1).sub(byField));
     const downing = clipping.mul(float(1).sub(step(float(0.5), play.part)));
     const alonging = clipping.mul(step(float(0.5), play.part));
-    const cutZ = unit.w.sub(share.mul(unit.w.sub(unit.z)));
+    const cutShare = mix(share, float(1), glowing);
+    const height = unit.w.sub(unit.z);
+    const slab = min(max(height.mul(0.03), float(0.15)), height.mul(0.5));
+    const cutZ = unit.w.sub(cutShare.mul(height.sub(slab)));
     const z = mix(positionLocal.z, min(positionLocal.z, cutZ), downing);
     const along = dot(vec2(positionLocal.x, positionLocal.y), vec2(axis.x, axis.y));
-    const cutA = axis.z.add(share.mul(axis.w.sub(axis.z)));
+    const length = axis.w.sub(axis.z);
+    const slabA = min(max(length.mul(0.03), float(0.15)), length.mul(0.5));
+    const cutA = axis.z.add(cutShare.mul(length.sub(slabA)));
     const moveA = max(along, cutA).sub(along).mul(alonging);
     const squashed = vec3(positionLocal.x.add(axis.x.mul(moveA)), positionLocal.y.add(axis.y.mul(moveA)), z);
     // Dug and hidden: folded to a point as a hidden solid is, its flags still honoured.
-    const hideDug = done.mul(play.hideDone).mul(float(1).sub(byField));
+    const hideDug = done.mul(float(1).sub(glowing)).mul(play.hideDone).mul(float(1).sub(byField));
     material.positionNode = squashed.mul(float(1).sub(flags.hidden)).mul(float(1).sub(hideDug)).mul(keep);
     material.maskNode = before.maskNode;
     material.needsUpdate = true;

@@ -1024,6 +1024,13 @@ export class Viewport {
     return [((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1];
   }
 
+  /** A point in the view's coordinates on the screen, and whether it's behind the camera or past its far plane. */
+  clientOf(p: THREE.Vector3): { x: number; y: number; off: boolean } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = p.clone().project(this.camera);
+    return { x: rect.left + ((ndc.x + 1) / 2) * rect.width, y: rect.top + ((1 - ndc.y) / 2) * rect.height, off: ndc.z < -1 || ndc.z > 1 };
+  }
+
   projectToClient(p: THREE.Vector3): [number, number] {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = p.clone().project(this.camera);
@@ -1103,7 +1110,7 @@ export class Viewport {
     for (const { group, table } of this.playing) {
       if (!group.visible) continue;
       const part: [number, number, number, number] = [0, 0, 0, 0];
-      table.addWorking(now, part);
+      table.addWorking(now, part, play.minSpan.value as number);
       if (part[3] === 0) continue;
       const middle = new THREE.Vector3(part[0] / part[3], part[1] / part[3], part[2] / part[3]).applyMatrix4(group.matrixWorld);
       sum[0] += middle.x * part[3];
@@ -1112,6 +1119,25 @@ export class Viewport {
       sum[3] += part[3];
     }
     return sum[3] > 0 ? new THREE.Vector3(sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]) : null;
+  }
+
+  /**
+   * Where each unit's pin stands at `now`, in the view's coordinates: over the top of the block it's shown digging, on a
+   * layer playing and on show; null for a unit at rest. `units` is how many the run has.
+   */
+  pinsAt(now: number, units: number): (THREE.Vector3 | null)[] {
+    const minSpan = play.minSpan.value as number;
+    const out: (THREE.Vector3 | null)[] = Array.from({ length: units }, () => null);
+    for (let u = 0; u < units; u++) {
+      for (const { group, table } of this.playing) {
+        if (!group.visible) continue;
+        const k = table.digging(u, now, minSpan);
+        if (k < 0) continue;
+        out[u] = new THREE.Vector3(...table.topOf(k)).applyMatrix4(group.matrixWorld);
+        break;
+      }
+    }
+    return out;
   }
 
   /** Slides the view a `share` of the way from its target toward `point` (Follow the work): its angle and distance kept. */
