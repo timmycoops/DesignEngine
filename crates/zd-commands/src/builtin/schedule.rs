@@ -29,6 +29,11 @@ pub const SCHEDULES_LAYER: &str = "Schedules";
 /// `by quarter`, `by year`, `by leaf`).
 pub const SCHEDULE_ATTRIBUTE: &str = "schedule";
 pub const SCHEDULE_TABLE_ATTRIBUTE: &str = "schedule table";
+/// The attribute giving the revision of the scheduled table a run read (decision 0123, SS3): a run on an older table
+/// is said by the check and the list.
+pub const SCHEDULED_REVISION_ATTRIBUTE: &str = "scheduled revision";
+/// The attribute giving the id of the table a run scheduled: a run on another table than the schedule's now is said too.
+pub const SCHEDULED_TABLE_ATTRIBUTE: &str = "scheduled table";
 
 pub struct RunSchedule;
 
@@ -404,6 +409,8 @@ impl Command for RunSchedule {
                 .map(|(what, t, mut attributes): (String, Table, zd_core::Attributes)| {
                     attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
                     attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(what.clone()));
+                    attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
+                    attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
                     let earlier = inputs.objects().find(|o| {
                         matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, &what)
                     });

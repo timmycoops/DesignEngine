@@ -107,6 +107,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
         cells.push({ object: id, attribute: 'Strip', value: `S${st}` }, { object: id, attribute: 'Block', value: `B${b}` }, { object: id, attribute: 'Seam', value: seam });
       }
   await show((await runCommand('object.set_attributes', { cells })).summary);
+  // A survey to start from (SS3), off to the east of the blocks so it hides none of them.
+  await show((await runCommand('surface.from_mesh', { name: 'Survey Dec 2026', layer: 'Surveys', vertices: [[600, 0, 12], [700, 0, 12], [700, 100, 12], [600, 100, 12]], triangles: [[0, 1, 2], [0, 2, 3]] })).summary);
 
   // The Schedule side: no schedules yet; New schedule of the table.
   showPanel(api, 'schedule');
@@ -125,6 +127,16 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const refusing = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].find((l) => l.dataset.refuses === 'yes'));
   expect('the check refuses at first, Run off', !!refusing && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, refusing?.textContent);
   await picture?.('schedule-1-new');
+
+  // The Tables card first (SS3): it digs from the table; a starting surface picked; dumps wait for stage B.
+  const tablesRow = (part: string) => q<HTMLElement>(`[data-slot="schedule-tables-row"][data-part="${part}"]`);
+  await until(() => tablesRow('table'));
+  expect('the Tables card first: digs from Sample reserves, Dump to waits for stage B', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'tables' && tablesRow('table')?.dataset.picked === 'Sample reserves' && !!tablesRow('dump')?.querySelector('select:disabled'), { picked: tablesRow('table')?.dataset.picked });
+  const survey = made ? (await scheduleSetup(pickedSchedule() ?? '')).parts.find((x) => x.part === 'surface') : null;
+  const surveyId = (document.querySelectorAll<HTMLOptionElement>('[data-slot="schedule-tables-row"][data-part="surface"] option'))[1]?.value ?? '';
+  choose(tablesRow('surface')?.querySelector('select') ?? null, surveyId);
+  const surfaced = await until(() => tablesRow('surface')?.dataset.picked === 'Survey Dec 2026');
+  expect('Starting surface: Survey Dec 2026 picked', !!surfaced && survey?.id === null, { picked: tablesRow('surface')?.dataset.picked, said: saidNow() });
 
   // Its processes typed in, each linked to its field. Each step waits for what it acts on, as a person looks first.
   showCard('Processes');
@@ -399,6 +411,57 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="schedule-item"][data-name="Base"]')?.click();
   const back = await until(() => (timeline() && Math.abs(timeNow() - kept) < 1e-6 ? true : null), 10_000);
   expect('Base picked back plays from the same date', !!back, { kept: Math.round(kept), now: Math.round(timeNow()) });
+
+  // A rates row and a unit shown on the pit (SS3). A third rates row, LD1 digging waste on strips S1 and S2 after EX1,
+  // lights those strips' 16 solids exactly; LD1 itself is first choice on all 48 (the coal); Play puts the play back.
+  const stageSaid = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent ?? '';
+  showCard('All rates');
+  (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="rates"]')))?.click();
+  await until(() => rowsIn('rates') === 3);
+  for (const [col, words, pick] of [
+    ['unit', 'LD1', true],
+    ['process', 'Waste dig', true],
+    ['where', 'strip: S1-S2', false],
+    ['rate', '800', false],
+    ['priority', '2', false],
+  ] as const) {
+    if (pick) choose(await until(() => selectIn('rates', `${col} of row 3`)), words);
+    else await type(await until(() => boxIn('rates', `${col} of row 3`)), words);
+    await until(() => (pick ? selectIn('rates', `${col} of row 3`)?.value === words : boxIn('rates', `${col} of row 3`)?.value === words && !boxIn('rates', `${col} of row 3`)?.classList.contains('text-edited')));
+    await wait(300);
+  }
+  await until(() => page()?.dataset.ready === 'yes');
+  (await until(() => grid('rates')?.querySelector<HTMLButtonElement>('[data-slot="schedule-show-reach"][data-row="3"]')))?.click();
+  const rowShown = await until(() => (play.reach.value === 1 && /rates row 3 \(LD1, Waste dig, strip: S1-S2\): 16 leaves, 16 solids shown/.test(stageSaid()) ? true : null));
+  expect('Show rates row 3 on the pit: strips S1 and S2, 16 solids exactly', !!rowShown, { reach: play.reach.value, said: stageSaid().match(/rates row[^;]*/)?.[0] });
+  await picture?.('schedule-6g-reach-row');
+  showCard('Units');
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="LD1"]')))?.click();
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit-card"][data-unit="LD1"] [data-slot="schedule-show-reach"][data-unit="LD1"]')))?.click();
+  const unitShown = await until(() => (/LD1: first choice on 48 leaves, after another unit on 0; 48 solids shown/.test(stageSaid()) ? true : null));
+  expect('Show LD1 on the pit: first choice on all 48 (the coal)', !!unitShown && play.reach.value === 1, stageSaid().match(/LD1:[^;]*;[^;]*/)?.[0]);
+  await picture?.('schedule-6h-reach-unit');
+  q<HTMLButtonElement>('[data-slot="timeline-play"]')?.click();
+  const reachGone = await until(() => (play.reach.value === 0 ? true : null), 3000);
+  await tap(' ');
+  expect('Play puts the play back over the reach', !!reachGone && timeline()?.dataset.playing === 'no', { reach: play.reach.value });
+  showCard('All rates');
+  (await until(() => grid('rates')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[2]))?.click();
+  await until(() => rowsIn('rates') === 2);
+
+  // A run on an older table (SS3): the table changed after the run is said on the list and in the check, never refused;
+  // Run again keeps the date and says how the finish moved (as before: nothing it digs changed).
+  const dated = timeNow();
+  await show((await runCommand('object.set_attributes', { cells: [{ object: table, attribute: 'note', value: 'survey moved' }] })).summary);
+  const older = await until(() => q('[data-slot="schedule-item"][data-name="Base"] [data-slot="schedule-older"]'));
+  const tableLine = await until(() => q<HTMLElement>('[data-slot="schedule-check-line"][data-part="table"]'));
+  expect('the table changed: "run on an older table" on the list, said in the check, Run still on', !!older && tableLine?.dataset.refuses === 'no' && page()?.dataset.ready === 'yes', { line: tableLine?.textContent?.slice(0, 120) });
+  await picture?.('schedule-6i-older-table');
+  q<HTMLButtonElement>('[data-slot="schedule-run"]')?.click();
+  const moved = await until(() => q('[data-slot="schedule-stage"]')?.textContent?.match(/Base finishes [^;]*?(as before|sooner|later)/)?.[0], 30_000);
+  const fresh = await until(() => (!q('[data-slot="schedule-item"][data-name="Base"] [data-slot="schedule-older"]') ? true : null));
+  expect('Run again: the date kept, the finish said, the list no longer older', !!moved && /as before/.test(moved) && !!fresh && Math.abs(timeNow() - dated) < 1e-6, { moved, kept: Math.round(dated), now: Math.round(timeNow()) });
+  await picture?.('schedule-6j-run-again');
 
   // The event log, from the Results tab again (picking back puts the page on Setup).
   button('Results', '[data-slot="schedule-setup"]')?.click();

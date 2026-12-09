@@ -110,6 +110,37 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   it plays (60.0 fps, p95 16.8 ms) and following the work (60.1 fps, one frame over 33 ms in six seconds); a year
   scrubbed a day a step in 12.2 s, each day drawn in two frames (p95 35.9 ms, worst 37.2 ms).
 
+**SS3, the setup dock** (branch `schedule/setup-dock`):
+
+- The dock opens on **Tables**: Dig from (the table scheduled, changed there), Starting surface (any surface of the
+  project, the ground its mined-out topography will start from) and Dump to, greyed until stage B. The starting surface
+  is a new part of a schedule, `surface`, set by `schedule.set` (a surface, a table refused there), kept by a copy.
+- **Show on the pit**: an eye on each rates row, and Show on the pit on a unit's card, colour the table's solids where
+  it reaches, over whatever plays: a row lights the blocks its where keeps; a unit is strong where it's first choice,
+  pale where it digs after another unit, grey where it can't. Every solid is drawn whole while it's shown; Play, leaving
+  the side or the eye clicked again puts the play back. Asked again as the setup changes. A number a solid beside the
+  play's, drawn by a small shader of its own put on the layers while a reach is shown (in the play's shader it cost
+  6 fps on the large mine while playing, with nothing shown); a layer the run never reached takes a table for it. Engine:
+  `schedule_reach`, the setup checked as a run checks it, then each task's fit for the unit against the best of all
+  units (`Assign::fit`), or a rates row's where (`Assign::keeps`, now public).
+- **Run again** keeps the view and the date, and the side says how the finish moved: "finishes 16 Sept 2027, 3 days
+  sooner", or "as before".
+- **A run on an older table**: a run writes the table's id and revision on its tables (`scheduled table`,
+  `scheduled revision`). The table changed since, or the schedule pointed at another, the check says so ("Run on the
+  table as it is") and the list says "run on an older table". It never refuses a run: a deleted table still does.
+- Tests: `a_rates_row_and_a_unit_are_shown_on_the_blocks_they_reach` (two strips of three blocks, EX1 home on S1 and
+  EX2 on S2 at priority 1, their class anywhere at 2, LD1 the coal: row 1 lights S1's three solids exactly, the class
+  row all six; EX1 strong on S1 and pale on S2, EX2 the other way, LD1 strong on all six; a row or unit not there
+  refused by name); `a_schedule_s_tables_its_surface_a_run_on_an_older_table_and_a_copy_on_another_table` (the surface
+  picked and a table refused there; the table edited after a run said, not refused, gone once run again; a copy kept
+  the surface and, pointed at a two-block table, ran on those two leaves only, the original's six as they were; pointed
+  back, it said it last ran on the other). App test for the finish's words. Bench `--schedule` adds the Tables card and
+  the surface picked, a third rates row (LD1 on S1-S2 after EX1) shown on the pit lighting 16 of the 48 solids, LD1
+  shown strong on all 48, Play putting the play back, and the table edited, "run on an older table" listed, Run again
+  keeping the date and saying the finish is as before: all 47 steps pass. Bench `--play` adds a unit shown on the large
+  mine: worked out in 2.0 s (the setup checked over 140,220 leaves), shown on 71,526 solids in 0.3 s, then 60 fps
+  (p95 17.0 ms). Playing there is as SS2 left it: 60 fps still, playing, orbiting and following.
+
 ## Known limits
 
 - The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
@@ -118,3 +149,7 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
 - A unit counted twice (two machines) has one pin, on the block it started last.
 - The list says only run or not for a schedule not picked; its table and finish show once it's picked.
 - Follow the work averages the middles of the solids being dug, so two units far apart are followed between them.
+- The starting surface is picked and kept, not yet used: the mined-out topography (point 11) will start from it.
+- Showing a row or a unit checks the whole setup each time, 2 s on the large mine; it's asked again after each edit.
+- The list says "run on an older table" when the table a run read has changed; a schedule pointed at another table
+  since is said only in its check, as the list doesn't read each schedule's parts.

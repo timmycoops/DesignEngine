@@ -9,7 +9,7 @@ import { valueColours } from './ramp';
 import { type Bands, bandsFor, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
 import { valueBands } from './bands';
 import { SolidFlags } from './solidFlags';
-import { play, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { play, PLAY_COLOURS, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -189,7 +189,9 @@ export class Viewport {
 
   private surfaces: THREE.Group[] = [];
   /** The layers a schedule is playing on, with their tables (decision 0123). */
-  private playing: { group: THREE.Group; table: PlayTable; material: THREE.NodeMaterial }[] = [];
+  private playing: { group: THREE.Group; table: PlayTable; material: THREE.NodeMaterial; reachOnly?: boolean; reachOn?: boolean }[] = [];
+  /** A rates row or a unit shown on the pit (SS3), kept as a run starts or stops playing. */
+  private reachShown: { levelOf: ReadonlyMap<string, number>; colour: number } | null = null;
   private playPalette: THREE.DataTexture | null = null;
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
@@ -563,7 +565,8 @@ export class Viewport {
       const flags = group.userData.flags as SolidFlags | null | undefined;
       const walls = !flags || flags.hiddenCount > 0 || !!group.userData.seeThrough;
       // Playing, a tile's walls show from its first start on; with one unit's solids only, everywhere.
-      const playing = !!group.userData.playing;
+      // A reach shown draws every solid whole, as a layer not playing.
+      const playing = !!group.userData.playing && (play.reach.value as number) === 0;
       const playAll = playing && (play.onlyUnit.value as number) >= 0;
       const byState = playing && (play.colourBy.value as number) === 0;
       const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (byState && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
@@ -1057,7 +1060,7 @@ export class Viewport {
    * coloured by `colours` a unit. Returns how many solids it reached and how long the tables took to make.
    */
   startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[]): { solids: number; layers: number; ms: number } {
-    this.stopPlay();
+    this.stopPlay(false);
     const t0 = performance.now();
     this.playPalette = unitPalette(colours);
     let solids = 0;
@@ -1082,11 +1085,12 @@ export class Viewport {
         layers++;
       }
     }
+    if (this.reachShown) this.showReach(this.reachShown);
     return { solids, layers, ms: performance.now() - t0 };
   }
 
-  /** Puts every played layer back as it was. */
-  stopPlay(): void {
+  /** Puts every played layer back as it was; a reach shown stays shown unless `keepReach` is false. */
+  stopPlay(keepReach = true): void {
     for (const { group, table, material } of this.playing) {
       stopPlaying(material);
       table.dispose();
@@ -1095,10 +1099,63 @@ export class Viewport {
     this.playing = [];
     this.playPalette?.dispose();
     this.playPalette = null;
+    if (keepReach && this.reachShown) this.showReach(this.reachShown);
+  }
+
+  /**
+   * Shows a rates row's or a unit's reach on the pit (decision 0123, SS3): every solid whole, those in `levelOf` strong
+   * (2) or pale (1) in `colour`, the rest grey, over whatever plays; none puts the play back. Layers not playing take a
+   * table of their own for it. Returns how many solids it shows on layers on show.
+   */
+  showReach(reach: { levelOf: ReadonlyMap<string, number>; colour: number } | null): number {
+    this.reachShown = reach;
+    if (!reach) {
+      play.reach.value = 0;
+      const own = this.playing.filter((p) => p.reachOnly);
+      for (const { group, table, material } of own) {
+        stopPlaying(material);
+        table.dispose();
+        group.userData.playing = false;
+      }
+      this.playing = this.playing.filter((p) => !p.reachOnly);
+      // The play's own look back on the layers that play.
+      for (const p of this.playing) {
+        p.table.setReach(null);
+        if (p.reachOn && this.playPalette) p.table.apply(p.material, p.group.userData.flags as SolidFlags, this.playPalette);
+        p.reachOn = false;
+      }
+      if (this.playing.length === 0) {
+        this.playPalette?.dispose();
+        this.playPalette = null;
+      }
+      return 0;
+    }
+    (play.reachColour.value as THREE.Color).setHex(reach.colour);
+    play.reach.value = 1;
+    this.playPalette ??= unitPalette(PLAY_COLOURS);
+    for (const group of this.surfaces) {
+      if (this.playing.some((p) => p.group === group)) continue;
+      const flags = group.userData.flags as SolidFlags | null | undefined;
+      const first = group.children.find((c) => !c.userData.level) as THREE.Mesh | undefined;
+      if (!flags || !first || !(first.material instanceof THREE.MeshStandardNodeMaterial)) continue;
+      if (!flags.ids.some((id) => reach.levelOf.has(id))) continue;
+      const table = new PlayTable(flags, [], () => undefined);
+      group.userData.playing = true;
+      this.playing.push({ group, table, material: first.material, reachOnly: true });
+    }
+    let shown = 0;
+    for (const p of this.playing) {
+      const n = p.table.setReach(reach.levelOf);
+      // Its shader put on once; a reach asked again only rewrites the numbers.
+      if (!p.reachOn) p.table.applyReach(p.material, p.group.userData.flags as SolidFlags);
+      p.reachOn = true;
+      if (p.group.visible) shown += n;
+    }
+    return shown;
   }
 
   get isPlaying(): boolean {
-    return this.playing.length > 0;
+    return this.playing.some((p) => !p.reachOnly);
   }
 
   /**

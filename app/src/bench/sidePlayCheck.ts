@@ -1,10 +1,10 @@
 // `--play <project.zdp>` (decision 0123, SS2): a project with a schedule run opened, only its table's solids on show, and
 // the schedule played on the Schedule side: how long it takes to be ready, the frame rate still and playing (the whole
 // schedule in a minute, then a month a second), orbiting while it plays, following the work, and a year scrubbed a day a
-// step on the slider. With `--pictures <folder>`, the window at a quarter, half and three quarters in each look. Counts
+// step on the slider; and a unit shown on the pit (SS3). With `--pictures <folder>`, the window at a quarter, half and three quarters in each look. Counts
 // and timings only: no names or values from the project are printed.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, setLayerVisible, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
 import { play } from '../viewport/schedulePlay';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
@@ -163,6 +163,24 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
       }
     }
     setValue(q<HTMLSelectElement>('[data-slot="timeline-look"]'), 'mining', 'change');
+  }
+  // A unit shown on the pit (SS3): asked of the engine (the setup checked, each task's fit), shown, and the view's frame
+  // rate with it; then put back.
+  const firstUnit = (await scheduleResults(schedule.id))?.units[0];
+  if (firstUnit) {
+    const t0 = performance.now();
+    const reach = await scheduleReach(schedule.id, { unit: firstUnit });
+    const asked = performance.now() - t0;
+    const t1 = performance.now();
+    const shown = viewport.showReach({ levelOf: new Map(reach.ids.map((id, k) => [id, reach.level[k]])), colour: 0x2563eb });
+    await settle();
+    const drawn = performance.now() - t1;
+    viewport.fitView();
+    await settle();
+    results.reach_unit = { asked_ms: Math.round(asked), shown_ms: Math.round(drawn), solids: shown, strong_leaves: reach.leaves[0], pale_leaves: reach.leaves[1], ...(await frames(viewport, 4)), drawn: viewport.drawnTriangleCount };
+    if (pictures) log(`play: ${await writePicture('play-reach-unit', await windowPicture(viewport))}`);
+    viewport.showReach(null);
+    log(`play: a unit shown ${JSON.stringify(results.reach_unit)}`);
   }
   results.minSpan_h = Number((play.minSpan.value as number).toFixed(2));
   return results;

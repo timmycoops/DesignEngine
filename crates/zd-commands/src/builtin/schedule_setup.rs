@@ -35,6 +35,7 @@ fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "downtime" => s.downtime,
         "dependencies" => s.dependencies,
         "groups" => s.groups,
+        "surface" => s.surface,
         _ => None,
     }
 }
@@ -49,7 +50,8 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "downtime" => s.downtime = id,
         "dependencies" => s.dependencies = id,
         "groups" => s.groups = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies or groups")),
+        "surface" => s.surface = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups or surface")),
     }
     Ok(())
 }
@@ -72,6 +74,15 @@ pub(crate) fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&
     match o.body {
         Body::Table(_) => Ok(o),
         _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Table, found: o.kind() }),
+    }
+}
+
+/// A surface of the project, for a schedule's starting surface.
+fn surface_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_core::Object>, CommandError> {
+    let o = inputs.object(id)?;
+    match o.body {
+        Body::Surface(_) => Ok(o),
+        _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Surface, found: o.kind() }),
     }
 }
 
@@ -221,7 +232,7 @@ impl Command for CopySchedule {
         if taken(name) {
             return Err(CommandError::Invalid(format!("there's already something called {name}: name the copy something else")));
         }
-        let mut schedule = Schedule { table: from.table, layer: from.layer.clone(), ..Schedule::default() };
+        let mut schedule = Schedule { table: from.table, surface: from.surface, layer: from.layer.clone(), ..Schedule::default() };
         let mut changes = Vec::new();
         let mut copied = Vec::new();
         for (part, _) in SETUP_PARTS {
@@ -251,7 +262,7 @@ pub struct SetSchedule;
 pub struct SetScheduleParams {
     pub schedule: ObjectId,
     /// Each part named to its table, or to none to take it off: `table`, `processes`, `rates`, `equipment`,
-    /// `calendars`, `downtime`, `dependencies`, `groups`.
+    /// `calendars`, `downtime`, `dependencies`, `groups`; and `surface`, the starting surface, to a surface (0123).
     #[serde(default)]
     pub parts: std::collections::BTreeMap<String, Option<ObjectId>>,
     /// The layer its results go on.
@@ -266,7 +277,7 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; and its starting surface",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
@@ -282,7 +293,8 @@ impl Command for SetSchedule {
         let mut said = Vec::new();
         for (part, id) in &p.parts {
             if let Some(id) = id {
-                said.push(format!("{part}: {}", table_object(inputs, *id)?.name));
+                let named = if part == "surface" { surface_object(inputs, *id)? } else { table_object(inputs, *id)? };
+                said.push(format!("{}: {}", if part == "surface" { "starting surface" } else { part }, named.name));
             } else {
                 said.push(format!("{part}: none"));
             }
@@ -639,6 +651,10 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
         tables.push(SetupTableView { part: part.into(), id: pid.expect("found"), name, columns, rows, own_rows });
     }
 
+    // The starting surface (0123, SS3): a surface, not a table, listed with the parts.
+    let surface = s.surface.and_then(|id| project.object(id)).filter(|o| matches!(o.body, Body::Surface(_)));
+    parts.push(SetupPartView { part: "surface".into(), id: s.surface, name: surface.map(|o| o.name.clone()), gone: s.surface.is_some() && surface.is_none() });
+
     let scheduled = s.table.and_then(table_named);
     let table = scheduled.as_ref().map(|(name, t)| {
         let levels = zd_core::leaves::levels(t);
@@ -686,8 +702,23 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
             }
         }
     }
-    let ready = check.iter().all(|l| l.ok || !l.refuses);
     let results = super::schedule_results::result_tables(project, &o.name);
+    // A run on an older table (0123, SS3): said, never refused, so an edit to the table doesn't stop the next run.
+    if let (Some((ran_table, ran)), Some(table_object)) = (results.first().and_then(|r| project.object(r.id)).and_then(|r| ran_on(&r.attributes)), s.table.and_then(|t| project.object(t))) {
+        let now = table_object.revision;
+        let said = if ran_table != table_object.id.to_string() {
+            let other = ObjectId::parse(&ran_table).and_then(|id| project.object(id)).map_or_else(|| "a table since deleted".to_string(), |t| t.name.clone());
+            Some(format!("{} last ran on {other}, not {}. Run again to schedule {} as it is.", o.name, table_object.name, table_object.name))
+        } else if ran != now {
+            Some(format!("{} ran on {} as it was at revision {ran}; it's at revision {now} now. Run again to schedule it as it is.", o.name, table_object.name))
+        } else {
+            None
+        };
+        if let Some(said) = said {
+            check.push(CheckLineView { part: "table".into(), title: "Run on the table as it is".into(), ok: false, refuses: false, said });
+        }
+    }
+    let ready = check.iter().all(|l| l.ok || !l.refuses);
     let mut params: Vec<ParamTableView> = project
         .objects()
         .filter_map(|o| match &o.body {
@@ -703,6 +734,109 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
+/// The table a run scheduled (its id) and the revision it read, from one of its tables; none for a run before 0123's SS3.
+pub(crate) fn ran_on(attributes: &zd_core::Attributes) -> Option<(String, u32)> {
+    let table = match attributes.get(super::schedule::SCHEDULED_TABLE_ATTRIBUTE) {
+        Some(zd_core::AttrValue::Text(t)) => t.clone(),
+        _ => return None,
+    };
+    match attributes.get(super::schedule::SCHEDULED_REVISION_ATTRIBUTE) {
+        Some(zd_core::AttrValue::Number(x)) if x.is_finite() && *x >= 0.0 => Some((table, *x as u32)),
+        _ => None,
+    }
+}
+
 fn t_name(scheduled: &Option<(String, Arc<Table>)>) -> String {
     scheduled.as_ref().map(|(n, _)| n.clone()).unwrap_or_default()
+}
+
+/// What a rates row covers or where a unit may dig, on the scheduled table's solids (decision 0123, SS3): each solid a
+/// level, 2 strong (the row keeps it; the unit is a first choice there), 1 pale (the unit may dig it, after another);
+/// solids at 0 are left out.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ReachView {
+    pub ids: Vec<String>,
+    pub level: Vec<u8>,
+    /// The table's leaves at each level: strong, then pale.
+    pub leaves: [usize; 2],
+    pub said: String,
+}
+
+/// Where a rates row reaches (its row number in the rates table, from 1) or where a unit may dig (by name), as the
+/// schedule's check reads its setup now. Refused while the check doesn't pass, naming why.
+pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
+    let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
+    let need = |pid: Option<ObjectId>, what: &str| table_named(pid).ok_or_else(|| format!("{} has no {what} yet", o.name));
+    let t = need(s.table, "table to schedule")?;
+    let (p, r, c) = (need(s.processes, "processes table")?, need(s.rates, "rates table")?, need(s.calendars, "calendars table")?);
+    let (e, d, k, g) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups));
+    let table_object = project.object(s.table.expect("needed")).expect("found");
+    let lookup = |id: ObjectId| project.object(id).cloned();
+    let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
+    let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
+    let params = super::schedule::params_for(project.objects().map(|o| &**o));
+    let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
+    let worked = work_out(given, &lookup).map_err(|e| e.replace("{table}", &table_object.name))?;
+    let check = zd_sched::check(worked.tables(given));
+    let refusal = check.refusal();
+    let ready = check.prepared.ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
+    let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
+
+    // Each of the table's leaves (a row a leaf): 0, 1 or 2.
+    let mut level = vec![0u8; plan.words.len()];
+    let said_of = match (rates_row, unit) {
+        (Some(n), _) => {
+            let i = fleet.rows.iter().position(|x| x.row == n).ok_or_else(|| format!("the rates table has no row {n}"))?;
+            let row = &fleet.rows[i];
+            for task in plan.tasks.iter().filter(|t| t.process == row.process && assign.keeps(i, t.row)) {
+                for &(leaf, _) in &task.parts {
+                    level[leaf] = 2;
+                }
+            }
+            let where_words = if row.where_words.trim().is_empty() { "everywhere".to_string() } else { row.where_words.trim().to_string() };
+            format!("rates row {n} ({}, {}, {where_words})", row.who, plan.processes[row.process].name)
+        }
+        (None, Some(name)) => {
+            let u = fleet.units.iter().position(|x| x.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("{} has no unit {name}", o.name))?;
+            for task in &plan.tasks {
+                let Some(fit) = assign.fit(fleet, u, task) else { continue };
+                let best = (0..fleet.units.len()).filter_map(|v| assign.fit(fleet, v, task)).map(|f| f.priority).fold(f64::INFINITY, f64::min);
+                let here = if fit.priority <= best { 2 } else { 1 };
+                for &(leaf, _) in &task.parts {
+                    level[leaf] = level[leaf].max(here);
+                }
+            }
+            fleet.units[u].name.clone()
+        }
+        (None, None) => return Err("name a rates row or a unit to show".into()),
+    };
+    let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
+
+    // The table's solids, matched to its leaves by their words, as the play matches them.
+    let levels = zd_core::leaves::levels(&t);
+    let defaults = zd_core::leaves::level_defaults(&table_object.attributes);
+    let case = zd_core::leaves::case_of(&table_object.attributes);
+    let order: Vec<Option<usize>> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
+    let low = |w: &str| w.trim().to_lowercase();
+    let at: std::collections::HashMap<Vec<String>, usize> = plan.words.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k)).collect();
+    let mut out = ReachView { leaves, ..ReachView::default() };
+    for solid in project.objects().filter(|o| matches!(o.body, Body::Solid(_))) {
+        if zd_core::leaves::case_of(&solid.attributes) != case {
+            continue;
+        }
+        let words = zd_core::leaves::leaf_of(&levels, &defaults, &solid.attributes);
+        let key: Vec<String> = order.iter().map(|k| k.map(|k| low(&words[k])).unwrap_or_default()).collect();
+        if let Some(&leaf) = at.get(&key).filter(|&&leaf| level[leaf] > 0) {
+            out.ids.push(solid.id.to_string());
+            out.level.push(level[leaf]);
+        }
+    }
+    out.said = if unit.is_some() && rates_row.is_none() {
+        format!("{said_of}: first choice on {} leaves, after another unit on {}; {} solids shown", leaves[0], leaves[1], out.ids.len())
+    } else {
+        format!("{said_of}: {} leaves, {} solids shown", leaves[0], out.ids.len())
+    };
+    Ok(out)
 }

@@ -317,6 +317,17 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
     .await?
 }
 
+/// Where a rates row reaches or a unit may dig, on the scheduled table's solids (decision 0123, SS3).
+#[tauri::command]
+pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, unit: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, unit.as_deref())
+    })
+    .await?
+}
+
 /// One task of a schedule's event log in words, as the Gantt says it on hover.
 #[tauri::command]
 pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {

@@ -62,6 +62,11 @@ impl Assign {
         Ok(Assign { keeps, field_rates, rows_of })
     }
 
+    /// Whether the rates row at `i` (its place in the fleet's rows) keeps the table's row `row` by its `where`.
+    pub fn keeps(&self, i: usize, row: usize) -> bool {
+        self.keeps.get(i).and_then(|k| k.get(row)).copied().unwrap_or(false)
+    }
+
     /// Whether any row names this unit on this process.
     pub fn names(&self, unit: usize, process: usize) -> bool {
         !self.rows_of[unit][process].is_empty()
