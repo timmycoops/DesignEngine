@@ -4,14 +4,17 @@
 //!
 //! Columns: `grouping` (its name: Area, Mining group, Blast group), `group` (the group's name, for the ways that name
 //! one), `how` (below), `value`, `where` (filter words keeping the row to some leaves, `seam: U`, a grouping made by rows
-//! above included) and `order` (a number setting the groups' order; none is block order).
+//! above included) and `order` (a number setting the groups' order, or a parameter's column read once the grouping is
+//! made, so a table filtered on the grouping itself gives each group its own; none is block order).
 //!
 //! The ways (`how`):
 //! - **range**: the leaves the value's filter words keep (`strip: 1-12`, `range: North`).
 //! - **inside**: the leaves of blocks whose centre in plan is inside the closed string the value names.
 //! - **every**: every n blocks along each strip in block order, starting again on each strip, at a block outside the
-//!   row's `where`, at a block already in a group of the grouping, and where n changes.
-//! - **length**: blocks along the strip until their length reaches the value, `Length: 250` (a field and the length).
+//!   row's `where`, at a block already in a group of the grouping, and where n changes. n may be a parameter's column,
+//!   `Area settings › n`, read for each block's first leaf as the walk reaches it (D2b).
+//! - **length**: blocks along the strip until their length reaches the value, `Length: 250` (a field and the length, the
+//!   length a number or a parameter's column).
 //! - **split lines**: blocks along the strip, a group ending where a string the value names (or a layer's strings)
 //!   passes between two blocks' centres.
 //! - **field**: the leaf's word in the field the value names.
@@ -25,6 +28,7 @@ use zd_core::leaves::rows_fitting;
 use zd_core::{ColumnValues, Table, TableColumn, table_model::is_seam_level};
 
 use crate::inputs::{optional, words};
+use crate::params::{Num, ParamRead, Params};
 use crate::tasks::strip_and_block;
 
 /// The columns a new Groups table is made with.
@@ -35,8 +39,10 @@ pub const COLUMNS: [&str; 6] = ["grouping", "group", "how", "value", "where", "o
 pub enum How {
     Range(BTreeMap<String, String>),
     Inside(String),
-    Every(usize),
-    Length { field: String, length: f64 },
+    /// A whole number of blocks, or a parameter's column read for each block as the walk reaches it.
+    Every(Num),
+    /// A field of lengths and the length a group reaches, or a parameter's column read for each block.
+    Length { field: String, length: Num },
     Split(Vec<String>),
     Field(String),
 }
@@ -59,7 +65,8 @@ pub struct GroupRow {
     pub group: String,
     pub how: How,
     pub when: BTreeMap<String, String>,
-    pub order: Option<f64>,
+    /// The groups' order, a number or a parameter's column read for each group's first leaf; none is block order.
+    pub order: Option<Num>,
 }
 
 fn filter(word: &str, what: &str) -> Result<BTreeMap<String, String>, String> {
@@ -85,16 +92,19 @@ pub fn group_rows_from_table(table: &Table) -> Result<Vec<GroupRow>, String> {
             "range" => How::Range(filter(v, "value").map_err(say)?),
             "inside" if v.is_empty() => return Err(say("inside needs a closed string's name in value".into())),
             "inside" => How::Inside(v.to_string()),
-            "every" => match v.parse::<f64>() {
-                Ok(n) if n >= 1.0 && n.fract() == 0.0 => How::Every(n as usize),
-                _ => return Err(say(format!("every needs a whole number of blocks of 1 or more in value, not {v:?}"))),
+            "every" => match Num::read(v, "every") {
+                Ok(Num::Given(n)) if n >= 1.0 && n.fract() == 0.0 => How::Every(Num::Given(n)),
+                Ok(Num::Param(p)) => How::Every(Num::Param(p)),
+                _ => return Err(say(format!("every needs a whole number of blocks of 1 or more in value, or a parameter's column like Area settings › n, not {v:?}"))),
             },
             "length" => {
-                let f = filter(v, "value").map_err(say)?;
-                let bad = || say(format!("length needs a field and a length in value, like Length: 250, not {v:?}"));
-                let [(field, length)] = f.into_iter().collect::<Vec<_>>().try_into().map_err(|_| bad())?;
-                match length.trim().parse::<f64>() {
-                    Ok(l) if l > 0.0 && l.is_finite() => How::Length { field, length: l },
+                let bad = || say(format!("length needs a field and a length in value, like Length: 250 or Length: Area settings › length, not {v:?}"));
+                let (field, length) = v.split_once(':').ok_or_else(bad)?;
+                let field = field.trim().to_string();
+                match Num::read(length, "length") {
+                    _ if field.is_empty() => return Err(bad()),
+                    Ok(Num::Given(l)) if l > 0.0 => How::Length { field, length: Num::Given(l) },
+                    Ok(Num::Param(p)) => How::Length { field, length: Num::Param(p) },
                     _ => return Err(bad()),
                 }
             }
@@ -114,7 +124,7 @@ pub fn group_rows_from_table(table: &Table) -> Result<Vec<GroupRow>, String> {
         }
         let order = match order[r].trim() {
             "" => None,
-            w => Some(w.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| say(format!("order is {w:?}, a number")))?),
+            w => Some(Num::read(w, "order").map_err(say)?),
         };
         rows.push(GroupRow { row, grouping: grouping[r].trim().to_string(), group: group[r].trim().to_string(), how, when: filter(&wh[r], "where").map_err(say)?, order });
     }
@@ -240,6 +250,15 @@ struct Shape {
     strips: Vec<Vec<Vec<usize>>>,
     block_word: Vec<String>,
     levels_below: Vec<String>,
+    /// Each level's words, a row a leaf, to name a leaf.
+    by_level: Vec<Vec<String>>,
+}
+
+impl Shape {
+    /// A leaf in words: `1 › B4 › U`.
+    fn leaf_said(&self, leaf: usize) -> String {
+        self.by_level.iter().map(|w| w[leaf].as_str()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" › ")
+    }
 }
 
 fn shape(table: &Table) -> Result<Shape, String> {
@@ -293,6 +312,7 @@ fn shape(table: &Table) -> Result<Shape, String> {
         strips,
         block_word: by_level[block].clone(),
         levels_below: levels[block + 1..].to_vec(),
+        by_level,
     })
 }
 
@@ -343,7 +363,8 @@ fn segments(s: &PlanString) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
 struct Run {
     blocks: Vec<usize>,
     leaves: Vec<usize>,
-    n: usize,
+    /// The n or length the run's blocks read: a block reading another closes it.
+    size: f64,
     length: f64,
     last_centre: Option<[f64; 2]>,
 }
@@ -351,6 +372,12 @@ struct Run {
 /// The groupings the rows make, in the order first named. A row may filter on a grouping made by rows above it, not on
 /// one made below or on its own.
 pub fn work_out(table: &Table, rows: &[GroupRow], places: &Places) -> Result<Groups, String> {
+    work_out_with(table, rows, places, &Params::default())
+}
+
+/// The groupings as [`work_out`] makes them, an every count, a length or an order naming a parameter's column read for
+/// each block or leaf (0122, D2b): its table may filter on any level, field or grouping made by rows above.
+pub fn work_out_with(table: &Table, rows: &[GroupRow], places: &Places, params: &Params) -> Result<Groups, String> {
     let mut names: Vec<String> = Vec::new();
     for r in rows {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(&r.grouping)) {
@@ -375,6 +402,11 @@ pub fn work_out(table: &Table, rows: &[GroupRow], places: &Places) -> Result<Gro
             How::Field(f) | How::Length { field: f, .. } => read.push(f.clone()),
             _ => {}
         }
+        for p in row_params(r) {
+            if let Some((_, t)) = params.named(&p.table) {
+                read.extend(t.filters.iter().cloned());
+            }
+        }
     }
     let mut with = if read.iter().any(|k| k.eq_ignore_ascii_case("range")) {
         table.clone()
@@ -396,8 +428,8 @@ pub fn work_out(table: &Table, rows: &[GroupRow], places: &Places) -> Result<Gro
             }
         }
         let mut g = Grouping { name: name.clone(), words: vec![String::new(); n_rows], from: vec![None; n_rows], order: vec![None; n_rows], made: vec![false; n_rows] };
-        for r in mine {
-            work_row(&with, r, &shape, places, &mut g)?;
+        for r in &mine {
+            work_row(&with, r, &shape, places, params, &mut g)?;
         }
         for i in 0..n_rows {
             if g.from[i].is_none() {
@@ -405,6 +437,7 @@ pub fn work_out(table: &Table, rows: &[GroupRow], places: &Places) -> Result<Gro
             }
         }
         with.columns.push(TableColumn::text(&g.name, g.words.iter().map(|w| Some(w.clone())).collect()));
+        orders_read(&with, &mine, &shape, params, &mut g)?;
         groups.list.push(g);
     }
     Ok(groups)
@@ -425,14 +458,38 @@ fn keeps(table: &Table, rows: usize, when: &BTreeMap<String, String>, row: usize
     Ok(keep)
 }
 
+/// The parameters a row reads.
+fn row_params(r: &GroupRow) -> Vec<&crate::params::ParamRef> {
+    let mut out = Vec::new();
+    if let How::Every(Num::Param(p)) | How::Length { length: Num::Param(p), .. } = &r.how {
+        out.push(p);
+    }
+    if let Some(Num::Param(p)) = &r.order {
+        out.push(p);
+    }
+    out
+}
+
+/// A parameter read for a Groups row, refused naming the row.
+fn read_for(table: &Table, r: &GroupRow, num: Option<&Num>, params: &Params) -> Result<Option<ParamRead>, String> {
+    match num {
+        Some(Num::Param(p)) => params.read(table, p).map(Some).map_err(|e| format!("groups row {}: {e}", r.row)),
+        _ => Ok(None),
+    }
+}
+
 /// One Groups row's leaves put in their groups, those in a group of the grouping already passed over.
-fn work_row(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, g: &mut Grouping) -> Result<(), String> {
+fn work_row(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, params: &Params, g: &mut Grouping) -> Result<(), String> {
     let n = g.words.len();
     let fits = keeps(table, n, &r.when, r.row, "where")?;
+    // Each leaf's order: the row's number; a parameter's is read once the grouping is made.
     let mut set = |g: &mut Grouping, leaf: usize, word: String| {
         g.words[leaf] = word;
         g.from[leaf] = Some(r.row);
-        g.order[leaf] = r.order;
+        g.order[leaf] = match r.order {
+            Some(Num::Given(x)) => Some(x),
+            _ => None,
+        };
         g.made[leaf] = r.how.makes();
     };
     let open = |g: &Grouping, leaf: usize| fits[leaf] && g.from[leaf].is_none();
@@ -483,14 +540,36 @@ fn work_row(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, g: &mut
                 return Err(format!("groups row {}: {} block{} have no solid to place {} by in plan, {first} the first", r.row, unplaced.len(), if unplaced.len() == 1 { "" } else { "s" }, if unplaced.len() == 1 { "it" } else { "them" }));
             }
         }
-        How::Every(_) | How::Length { .. } | How::Split(_) => walk(table, r, shape, places, &fits, g, &mut set)?,
+        How::Every(_) | How::Length { .. } | How::Split(_) => walk(table, r, shape, places, params, &fits, g, &mut set)?,
+    }
+    Ok(())
+}
+
+/// The order of the groups each row made, where it names a parameter's column: read for each leaf once the grouping is
+/// on the table, so a row of `Area settings` filtered on Area gives South's groups their order.
+fn orders_read(table: &Table, rows: &[&GroupRow], shape: &Shape, params: &Params, g: &mut Grouping) -> Result<(), String> {
+    for r in rows {
+        let Some(read) = read_for(table, r, r.order.as_ref(), params)? else { continue };
+        for leaf in 0..g.words.len() {
+            if g.from[leaf] == Some(r.row) {
+                let (x, _) = read.number(leaf, || shape.leaf_said(leaf)).map_err(|e| format!("groups row {}: order: {e}", r.row))?;
+                g.order[leaf] = Some(x);
+            }
+        }
     }
     Ok(())
 }
 
 /// Every, length and split lines: each strip's blocks in order, runs closed as the row says, each run a group named by
 /// its first and last block.
-fn walk(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, fits: &[bool], g: &mut Grouping, set: &mut dyn FnMut(&mut Grouping, usize, String)) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn walk(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, params: &Params, fits: &[bool], g: &mut Grouping, set: &mut dyn FnMut(&mut Grouping, usize, String)) -> Result<(), String> {
+    let size_of = match &r.how {
+        How::Every(n) => Some(n),
+        How::Length { length, .. } => Some(length),
+        _ => None,
+    };
+    let size_read = read_for(table, r, size_of, params)?;
     // The row's where above the stack: a block it leaves out breaks a run; one it keeps whose own leaves it leaves out
     // (a block with no U, for seam: U) is passed over.
     let above: BTreeMap<String, String> = r.when.iter().filter(|(k, _)| !shape.levels_below.iter().any(|l| l.eq_ignore_ascii_case(k)) && !is_seam_level(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -551,22 +630,35 @@ fn walk(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, fits: &[boo
                 }
                 _ => None,
             };
-            let n = match r.how {
-                How::Every(n) => n,
-                _ => 0,
+            // The block's n or length: the row's, or its parameter read for the block's first leaf.
+            let size = match (size_of, &size_read) {
+                (Some(Num::Given(x)), _) => *x,
+                (_, Some(read)) => {
+                    let (x, row) = read.number(first, || shape.leaf_said(first)).map_err(|e| format!("groups row {}: {e}", r.row))?;
+                    let fine = match r.how {
+                        How::Every(_) => x >= 1.0 && x.fract() == 0.0,
+                        _ => x > 0.0 && x.is_finite(),
+                    };
+                    if !fine {
+                        let (what, need) = if matches!(r.how, How::Every(_)) { ("every", "a whole number of blocks of 1 or more") } else { ("length", "a length above 0") };
+                        return Err(format!("groups row {}: {} gives {} {x} for {}: {what} needs {need}", r.row, params.row_said(&read.param.table, row), read.param.column, shape.leaf_said(first)));
+                    }
+                    x
+                }
+                _ => 0.0,
             };
-            if !run.blocks.is_empty() && run.n != n {
+            if !run.blocks.is_empty() && run.size != size {
                 close(&mut run, g, set);
             }
-            run.n = n;
+            run.size = size;
             run.blocks.push(first);
             run.leaves.extend(&open);
             run.last_centre = here;
             match (&r.how, &length_of) {
-                (How::Every(n), _) if run.blocks.len() >= *n => close(&mut run, g, set),
-                (How::Length { length, .. }, Some(v)) => {
+                (How::Every(_), _) if run.blocks.len() as f64 >= size => close(&mut run, g, set),
+                (How::Length { .. }, Some(v)) => {
                     run.length += open.iter().filter_map(|&l| v[l]).fold(0.0, f64::max);
-                    if run.length >= *length {
+                    if run.length >= size {
                         close(&mut run, g, set);
                     }
                 }

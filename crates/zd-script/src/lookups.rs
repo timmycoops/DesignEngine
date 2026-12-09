@@ -176,13 +176,43 @@ pub(crate) fn look_up(name: &str, table: &ParameterTable, column: &str, keys: &A
     }
 }
 
+/// The keys a record gives a table (0122, D2b): for each filter the table has and no key given names, the record's value
+/// of that name (its case aside), read as the script reads it, so the trace shows it. A table filtering on named ranges
+/// is refused: a record in a formula doesn't know the ranges it's in.
+fn record_keys<'v>(name: &str, table: &ParameterTable, record: Value<'v>, given: &[(String, Value<'v>)], heap: starlark::values::Heap<'v>) -> anyhow::Result<Vec<(String, Value<'v>)>> {
+    if record.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let names = record.dir_attr();
+    for f in &table.filters {
+        if given.iter().any(|(k, _)| k.eq_ignore_ascii_case(f)) {
+            continue;
+        }
+        if f.eq_ignore_ascii_case("range") {
+            if table.rows.iter().any(|r| r.when.iter().any(|(k, v)| k.eq_ignore_ascii_case("range") && !v.trim().is_empty())) {
+                anyhow::bail!("{name} filters on named ranges, which a row passed to lookup can't say it's in: give the keys by name, or read {name} from the schedule's setup (Area settings › n)");
+            }
+            continue;
+        }
+        let attr = names.iter().find(|n| n.as_str() == f.as_str()).or_else(|| names.iter().find(|n| n.eq_ignore_ascii_case(f))).cloned().unwrap_or_else(|| f.clone());
+        if let Ok(Some(v)) = record.get_attr(&attr, heap) {
+            out.push((f.clone(), v));
+        }
+    }
+    Ok(out)
+}
+
 #[starlark_module]
 pub(crate) fn lookup_globals(builder: &mut GlobalsBuilder) {
     /// A parameter table's value by its name and the keys given: `lookup("Rates", "bcm_per_hour", equipment="DL1",
-    /// bench_height=unit.thickness)`. The first row that fits every key it filters on; `default=` where none does.
+    /// bench_height=unit.thickness)`. The first row that fits every key it filters on; `default=` where none does. A
+    /// row or unit passed after the column gives every key the table filters on from its own values (0122, D2b):
+    /// `lookup("Area settings", "lag_days", row)`; keys given by name win.
     fn lookup<'v>(
         table: &str,
         column: &str,
+        #[starlark(default = NoneOr::None)] record: NoneOr<Value<'v>>,
         #[starlark(require = named, default = NoneOr::None)] default: NoneOr<Value<'v>>,
         #[starlark(kwargs)] keys: UnpackDictEntries<String, Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -195,7 +225,11 @@ pub(crate) fn lookup_globals(builder: &mut GlobalsBuilder) {
                 if named.is_empty() { String::new() } else { format!(" (it looks up {})", named.join(", ")) }
             );
         };
-        let (keys, graded) = split_keys(&keys.entries)?;
+        let mut pairs = keys.entries;
+        if let NoneOr::Other(record) = record {
+            pairs.extend(record_keys(name, t, record, &pairs, eval.heap())?);
+        }
+        let (keys, graded) = split_keys(&pairs)?;
         let log = run.log.clone();
         if !graded.is_empty() {
             let read: Result<zd_core::OnGrid, String> = match t.column(column) {

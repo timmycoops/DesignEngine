@@ -7,6 +7,8 @@
 //!   leaves at once); the dependencies' rules link them, each link naming its rule.
 //! - [`deps`]: the dependencies table, a row a rule: process order, down the stack, along the strip, across strips,
 //!   blast unit, hold and link, each with its lag.
+//! - [`groups`]: the schedule's own groupings of the leaves (0122), made by the Groups table without touching the table.
+//! - [`params`]: setup cells naming a parameter's column (`Area settings › lag_days`), read for each record (0122, D2b).
 //! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits.
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
 //! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit takes the released task with its
@@ -21,8 +23,11 @@ pub mod assign;
 pub mod calendar;
 pub mod deps;
 pub mod groups;
+pub mod params;
 #[cfg(test)]
 mod groups_cases;
+#[cfg(test)]
+mod params_cases;
 #[cfg(test)]
 mod deps_cases;
 pub mod inputs;
@@ -39,4 +44,5 @@ pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use periods::{PeriodKind, event_log, leaf_table, period_table};
 pub use sequence::{Event, Release, Sequenced, Why, sequence};
 pub use setup::{Capacity, Check, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
-pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_with};
+pub use params::{Num, ParamRead, ParamRef, Params};
+pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_setup, plan_tasks_with};

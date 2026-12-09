@@ -128,6 +128,21 @@ pub(crate) struct Given<'a> {
     pub groups: Option<&'a Table>,
     /// Where the leaves are in plan and the project's strings, when a Groups row asks.
     pub places: Option<&'a zd_sched::Places>,
+    /// The project's parameter tables by name, for setup cells naming a parameter's column (0122, D2b).
+    pub params: Option<&'a zd_sched::Params>,
+}
+
+/// The project's parameter tables by name, for setup cells like `Area settings › lag_days` (0122, D2b).
+pub(crate) fn params_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>) -> zd_sched::Params {
+    zd_sched::Params::new(
+        objects
+            .into_iter()
+            .filter_map(|o| match &o.body {
+                Body::ParameterTable(t) => Some((o.name.clone(), t.clone())),
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 /// Whether a Groups table has a row placed in plan (inside a string, split by lines).
@@ -198,6 +213,7 @@ impl Worked {
             dependencies: self.dependencies.as_ref().or(g.dependencies),
             groups: self.groups.as_ref().or(g.groups),
             places: g.places,
+            params: g.params,
         }
     }
 }
@@ -233,7 +249,7 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
     if let Some(d) = w.groups.as_ref().or(g.groups) {
         setup.push(d);
     }
-    let named = names_in_setup(&setup);
+    let named = names_in_setup(&setup, g.params);
     let (table, said) = crate::table_calc::with_worked_out(g.table, &|n| named.contains(&n.to_lowercase()), lookup)
         .map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))?;
     w.table = table;
@@ -250,13 +266,20 @@ fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a
 }
 
 /// Every name the setup may give a column of the scheduled table by, lower case: each word of the processes, rates and
-/// dependencies tables (a process's field, a rate that's a field's name), and the names each `where` filters on.
-fn names_in_setup(tables: &[&Table]) -> std::collections::BTreeSet<String> {
+/// dependencies tables (a process's field, a rate that's a field's name), the names each `where` filters on, and the
+/// filters of each parameter table a cell names (`Area settings › n`).
+fn names_in_setup(tables: &[&Table], params: Option<&zd_sched::Params>) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     for t in tables {
         for c in &t.columns {
             let zd_core::ColumnValues::Text(cells) = &c.values else { continue };
             for cell in cells.iter().flatten().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+                let named = cell.rsplit_once(':').map_or(cell, |(_, v)| v);
+                if let (Some(p), Some(r)) = (params, zd_sched::ParamRef::read(named))
+                    && let Some((_, t)) = p.named(&r.table)
+                {
+                    names.extend(t.filters.iter().map(|f| f.to_lowercase()));
+                }
                 names.insert(cell.to_lowercase());
                 if cell.contains(':')
                     && let Ok(filter) = zd_core::filter_from_words(cell)
@@ -337,7 +360,8 @@ impl Command for RunSchedule {
         let started = std::time::Instant::now();
         let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
         let places = places_for(inputs.objects().map(|o| &**o), &|o| inputs.layer_name(o), table_object, table, groups);
-        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies, groups, places: places.as_ref() };
+        let params = params_for(inputs.objects().map(|o| &**o));
+        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies, groups, places: places.as_ref(), params: Some(&params) };
         let worked = work_out(given, &lookup).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = worked.said.clone();
         let check = zd_sched::check(worked.tables(given));
