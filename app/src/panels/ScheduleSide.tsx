@@ -14,8 +14,10 @@ import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayL
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { onPicked, pickedSchedule, pickSchedule } from '@/workspace/scheduleSide';
+import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { finishMoved } from './runAgain';
+import { ScheduleReports } from './ScheduleReports';
 import { NewScheduleForm, ScheduleSetup } from './SchedulePanel';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
@@ -137,13 +139,17 @@ export function ScheduleSidePanel() {
     <div className="flex h-full min-h-0 text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
       <ScheduleList schedules={schedules} picked={schedule} objects={objects} results={results} making={making} onMaking={setMaking} say={setSaid} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="relative min-h-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
-          <div ref={stage} className="absolute inset-0" />
-          <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
-          <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
-          <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
-            <SaidLine said={said} oneLine inline />
+        <div className="flex min-h-0 flex-1">
+          <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
+            <div ref={stage} className="absolute inset-0" />
+            <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
+            <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
+            <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
+              <SaidLine said={said} oneLine inline />
+            </div>
           </div>
+          {/* The reports follow the date, on show while it plays (0123, point 9). */}
+          {results && played && <ScheduleReports key={results.id} view={results} />}
         </div>
         {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
         {/* Folded to the timeline while it plays, back on pause, as it was left. */}
@@ -332,9 +338,15 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
       play.now.value = time.current;
       dateAt = fixed.origin + time.current * 3_600_000;
       setNow((n) => ({ ...n, t: time.current }));
+      publishDate(time.current);
     },
     [fixed],
   );
+  // The dock's rows and the reports ask the timeline to go to a date (a bar, a row, a task).
+  useEffect(() => {
+    setDateGoer(goTo);
+    return () => setDateGoer(null);
+  }, [goTo]);
   const setRunning = useCallback(
     (on: boolean) => {
       running.current = on;
@@ -401,6 +413,7 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
       frames++;
       if (at - since >= 250) {
         setNow({ t: time.current, fps: (frames * 1000) / (at - since) });
+        publishDate(time.current);
         frames = 0;
         since = at;
       }

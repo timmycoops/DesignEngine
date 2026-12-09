@@ -1022,3 +1022,74 @@ fn a_schedule_s_tables_its_surface_a_run_on_an_older_table_and_a_copy_on_another
     let line = zd_commands::builtin::schedule_setup(s.project(), next).unwrap().check.into_iter().find(|l| l.part == "table").expect("said");
     assert!(line.said.contains("last ran on Reserves 2027, not Reserves"), "{}", line.said);
 }
+
+/// Trace (0123, SS4), worked by hand: one strip of five blocks, seams U and L, each leaf 10,000 BCM of waste and
+/// 5,000 t of coal; EX1 digs waste at 1,000 BCM/h and LD1 coal at 500 t/h, on a 17.5 h day from 30 January, so January
+/// is 35 operating hours. EX1's waste goes B1 U, B2 U, B1 L, B2 L at 10 h each: three whole and half of B2 L in
+/// January, 35,000 BCM, the half split at the month's edge by operating hours (5,000 either side). LD1's coal starts 10 h
+/// in, B1 U, B2 U, B1 L: 25 h, 12,500 t, B1 L split 2,500 either side. February has the rest: 65,000 BCM and 37,500 t.
+/// Each leaf's tasks dig what the table holds; a picked block's leaf shows its tasks and who may dig it.
+#[test]
+fn a_period_s_figure_traces_to_its_tasks_split_at_the_month_s_edge_and_a_picked_block_to_its_leaf() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    leaf_solid(&mut s, "S1", "B2", (100.0, 200.0), (0.0, 50.0));
+    let equipment = import(&mut s, "Equipment", "unit,calendar
+EX1,Site
+LD1,Site
+");
+    let calendars = import(&mut s, "Site calendar", "calendar,from,hours
+Site,2027-01-30,17.5
+");
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let trace = |s: &Session, k: usize, p: &str| zd_commands::builtin::schedule_period_trace(s.project(), id, "by month", k, p).unwrap();
+
+    let jan = trace(&s, 0, "Waste dig");
+    assert_eq!((jan.period.as_str(), jan.unit.as_str()), ("2027-01", "m3"));
+    assert!((jan.in_period_table - 35_000.0).abs() < TOLERANCE * 35_000.0, "{}", jan.in_period_table);
+    let in_jan: Vec<(String, f64)> = jan.tasks.iter().map(|t| (t.words.join(" "), t.in_period)).collect();
+    let by_hand = [("S1 B1 U", 10_000.0), ("S1 B2 U", 10_000.0), ("S1 B1 L", 10_000.0), ("S1 B2 L", 5_000.0)];
+    assert_eq!(in_jan.len(), 4, "{in_jan:?}");
+    for ((w, x), (hw, hx)) in in_jan.iter().zip(by_hand) {
+        assert_eq!(w, hw);
+        assert!((x - hx).abs() < 1e-6, "{w}: {x} against {hx} by hand");
+    }
+    assert_eq!(jan.leaves.len(), 4);
+    assert!(jan.leaves.iter().all(|l| (l.in_table - 10_000.0).abs() < 1e-9 && (l.scheduled - 10_000.0).abs() < 1e-9 && l.rows == 1));
+    assert!(jan.checks[0].ok && jan.checks[1].ok, "{:?}", jan.checks);
+    assert!(jan.checks.iter().any(|c| !c.ok && c.step == "Every leaf has its solids"), "only S1 B2 U has a solid");
+
+    let coal = trace(&s, 0, "Coal dig");
+    assert!((coal.in_period_table - 12_500.0).abs() < 1e-6 && coal.tasks.len() == 3, "{} on {} tasks", coal.in_period_table, coal.tasks.len());
+    assert!((coal.tasks[2].in_period - 2_500.0).abs() < 1e-6, "B1 L's coal split at the edge");
+    let feb_waste = trace(&s, 1, "Waste dig");
+    let feb_coal = trace(&s, 1, "Coal dig");
+    assert!((feb_waste.tasks.iter().map(|t| t.in_period).sum::<f64>() - 65_000.0).abs() < 1e-6 && (feb_coal.tasks.iter().map(|t| t.in_period).sum::<f64>() - 37_500.0).abs() < 1e-6);
+    assert!(feb_waste.checks[0].ok && feb_coal.checks[0].ok, "February agrees with its period table");
+    assert!(zd_commands::builtin::schedule_period_trace(s.project(), id, "by month", 2, "Waste dig").is_err(), "two months only");
+
+    // A picked block: S1 B2 U's leaf, its rows, its two tasks, and who may dig it.
+    let solid = s.project().objects().find(|o| o.name == "S1 B2").unwrap().id;
+    let leaf = zd_commands::builtin::schedule_leaf_trace(s.project(), id, solid).unwrap().expect("in the table");
+    assert_eq!((leaf.words.join(" "), leaf.rows, leaf.solids.len()), ("S1 B2 U".to_string(), 1, 1));
+    let figures: Vec<(String, f64, f64, usize)> = leaf.processes.iter().map(|p| (p.process.clone(), p.in_table, p.scheduled, p.tasks.len())).collect();
+    assert_eq!(figures, [("Waste dig".to_string(), 10_000.0, 10_000.0, 1), ("Coal dig".to_string(), 5_000.0, 5_000.0, 1)]);
+    assert_eq!(leaf.processes[0].tasks[0].unit, "EX1");
+    assert!(leaf.checks.iter().all(|c| c.ok), "{:?}", leaf.checks);
+    let diggers = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().expect("in the table");
+    let who: Vec<(String, String, usize, bool)> = diggers.iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
+    assert_eq!(who, [("Waste dig".to_string(), "EX1".to_string(), 1, true), ("Coal dig".to_string(), "LD1".to_string(), 2, true)]);
+}
+
+/// Who may dig a block, first choice and after (SS4), on the reach case: S2 B1's waste is EX2's first (its own row 2,
+/// priority 1), then EX1's by the class row 3 at priority 2; its coal LD1's.
+#[test]
+fn who_may_dig_a_block_lists_each_unit_by_priority_first_choice_marked() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let solid = s.project().objects().find(|o| o.name == "S2 B1").unwrap().id;
+    let who: Vec<(String, String, usize, bool)> = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
+    assert_eq!(who, [("Waste dig".to_string(), "EX2".to_string(), 2, true), ("Waste dig".to_string(), "EX1".to_string(), 3, false), ("Coal dig".to_string(), "LD1".to_string(), 4, true)]);
+}

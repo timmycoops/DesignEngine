@@ -392,7 +392,10 @@ impl Command for RunSchedule {
 
         // The by-leaf table carries the scheduled table's attributes (its case, its levels' defaults), so the view matches
         // its rows to the same block solids as the scheduled table's and colours them by when they were dug.
-        let mut tables = vec![("events".to_string(), event_log(plan, fleet, events, line), Default::default())];
+        // The event log carries each task's operating start and finish (SS4), so a period's figure traces to its tasks.
+        let mut log = event_log(plan, fleet, events, line);
+        log.columns.extend(zd_sched::periods::operating_columns(events, clocks));
+        let mut tables = vec![("events".to_string(), log, Default::default())];
         for kind in PeriodKind::ALL {
             tables.push((kind.words().to_string(), period_table(plan, fleet, events, line, clocks, kind), Default::default()));
         }

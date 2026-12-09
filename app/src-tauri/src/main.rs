@@ -103,6 +103,8 @@ fn main() {
             commands::schedule_task,
             commands::schedule_solid_leaves,
             commands::schedule_reach,
+            commands::schedule_period_trace,
+            commands::schedule_pick,
             commands::case_headlines,
             commands::tables_list,
             commands::table_run_steps,

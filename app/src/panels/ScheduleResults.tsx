@@ -2,28 +2,36 @@ import { BarChart, CustomChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, MarkAreaComponent, TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleTask, type TaskWordsView } from '@/bridge';
 import { Check, Choice, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
+import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
 import { cssColour } from './AnalyseView';
 import { fmt } from './format';
-import { agrees, busy, type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, type PeriodKey, periodNumberColumn, periodSpan, taskColours } from './schedulePeriods';
+import { byStart, leafSpans, leafState, startedBy, underWay } from './scheduleNow';
+import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodNumberColumn, periodSpan, taskColours } from './schedulePeriods';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 
 echarts.use([BarChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, DataZoomComponent, CanvasRenderer]);
 
-/** What the Results tab is looking at: the periods, the one picked (an index), what colours the bars, and the blocks in 3D. */
+/** What the dock's results show (decision 0123, point 8). */
+export type ResultsShow = 'gantt' | 'log' | 'periods' | 'leaves';
+const SHOWS: readonly ResultsShow[] = ['gantt', 'log', 'periods', 'leaves'];
+const SHOW_WORDS: Record<ResultsShow, string> = { gantt: 'Gantt', log: 'Event log', periods: 'By period', leaves: 'By leaf' };
+
+/** What the Results tab is looking at: which view, what colours the bars, keeping the rows under way in sight, and the
+ * blocks in 3D. The periods and the one at the date are the Schedule side's (`scheduleDate`). */
 export interface ResultsLook {
-  kind: PeriodKey;
-  pick: number;
+  show: ResultsShow;
   colourBy: ColourBy | null;
+  follow: boolean;
   blocks: boolean;
 }
 
-export const NEW_LOOK: ResultsLook = { kind: 'by month', pick: 0, colourBy: null, blocks: false };
+export const NEW_LOOK: ResultsLook = { show: 'gantt', colourBy: null, follow: true, blocks: false };
 
 /** A schedule's results, read again whenever an object changes (a run again revises its tables): undefined while read, or
  * with no id (the tab not in front). */
@@ -45,27 +53,44 @@ export function useResultsView(id: string | null): { view: ScheduleResultsView |
   return { view, error };
 }
 
-/** The Results tab's ribbon groups beside its tables: the periods, what colours the bars, and the blocks in 3D. */
+/** The date and the kind of period, as the Schedule side's timeline has them. */
+export function useScheduleDate(): { hour: number; kind: (typeof PERIOD_KEYS)[number] } {
+  const hour = useSyncExternalStore(onDate, dateHour);
+  const kind = useSyncExternalStore(onDate, periodKind);
+  return { hour, kind };
+}
+
+/** The Results tab's ribbon groups beside its tables: what it shows, the periods, what colours the bars, following the
+ * date, and the blocks in 3D. */
 export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsView; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
   const by = look.colourBy ?? defaultColourBy(view);
+  const { kind } = useScheduleDate();
   return (
     <>
+      <RibbonGroup name="Show">
+        <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="Every task on its unit, the event log, a row a period, or a row a leaf: each at the timeline's date" />
+      </RibbonGroup>
       <RibbonGroup name="Periods">
-        <Choice value={look.kind} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={(kind) => onLook({ ...look, kind, pick: 0 })} label="What the charts, the slider and the blocks go by: months, quarters or years" />
+        <Choice value={kind} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="What the reports, the period rows and the blocks go by: months, quarters or years" />
       </RibbonGroup>
-      <RibbonGroup name="Bars by">
-        <Select className="h-7 w-32" aria-label="What colours each task's bar on the units chart" value={String(by)} onChange={(e) => onLook({ ...look, colourBy: e.target.value === 'process' ? 'process' : Number(e.target.value) })} data-slot="schedule-colour-by">
-          {view.levels.map((l, k) => (
-            <option key={l} value={k}>
-              {l}
-            </option>
-          ))}
-          <option value="process">Process</option>
-        </Select>
-      </RibbonGroup>
-      <RibbonGroup name="In 3D">
+      {look.show === 'gantt' && (
+        <RibbonGroup name="Bars by">
+          <Select className="h-7 w-32" aria-label="What colours each task's bar on the units chart" value={String(by)} onChange={(e) => onLook({ ...look, colourBy: e.target.value === 'process' ? 'process' : Number(e.target.value) })} data-slot="schedule-colour-by">
+            {view.levels.map((l, k) => (
+              <option key={l} value={k}>
+                {l}
+              </option>
+            ))}
+            <option value="process">Process</option>
+          </Select>
+        </RibbonGroup>
+      )}
+      <RibbonGroup name="Date">
         <RibbonRow>
-          <Check checked={look.blocks} disabled={!view.by_leaf} onChange={(blocks) => onLook({ ...look, blocks })} label="Colour the design's blocks by the period they were dug, up to the one picked; the rest keep their layer's colour" slot="schedule-blocks">
+          <Check checked={look.follow} onChange={(follow) => onLook({ ...look, follow })} label="Keep the rows under way at the date in sight as the date moves" slot="schedule-follow-rows">
+            <span>Keep in sight</span>
+          </Check>
+          <Check checked={look.blocks} disabled={!view.by_leaf} onChange={(blocks) => onLook({ ...look, blocks })} label="Colour the design's blocks by the period they were dug, up to the one at the date; the rest keep their layer's colour" slot="schedule-blocks">
             <span>Blocks by when dug</span>
           </Check>
         </RibbonRow>
@@ -75,19 +100,17 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
 }
 
 /**
- * The Results tab (decision 0100, S2): what each period did a process at a time, every task a bar on its unit, the
- * period picked by a click or the slider, and what the schedule did against the table and each unit's hours. All of it
- * read from the tables the run wrote.
+ * The Results tab (decision 0100, S2; 0123, SS4): every task a bar on its unit, the event log, a row a period or a row a
+ * leaf, each following the timeline's date: the period it's in shaded, the rows under way marked and kept in sight. A
+ * row's click takes the date there. All of it read from the tables the run wrote.
  */
-export function ResultsBody({ view, look, onLook }: { view: ScheduleResultsView; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
+export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: ResultsLook }) {
   const { colourBlocksByField, fieldColoured } = useWorkspace();
-  const periods = view.periods.find((p) => p.what === look.kind) ?? view.periods[0];
-  const pick = Math.min(look.pick, Math.max(0, (periods?.labels.length ?? 1) - 1));
-  const by = look.colourBy ?? defaultColourBy(view);
-  const colours = useMemo(() => taskColours(view, by), [view, by]);
-  const setPick = (k: number) => onLook({ ...look, pick: k });
+  const { hour, kind } = useScheduleDate();
+  const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
+  const pick = periods ? periodAt(periods.edges, hour) : 0;
 
-  // The blocks in 3D take the period each was dug in, up to the one picked; off, they go back to their layers'.
+  // The blocks in 3D take the period each was dug in, up to the one at the date; off, they go back to their layers'.
   const byLeaf = view.by_leaf;
   const column = periodNumberColumn(periods?.what ?? 'by month');
   const ours = !!fieldColoured && fieldColoured.table === byLeaf;
@@ -99,49 +122,35 @@ export function ResultsBody({ view, look, onLook }: { view: ScheduleResultsView;
 
   if (!periods) return <div className="p-3 text-muted-foreground">The run wrote no period tables: run it again.</div>;
   const leaves = periods.dug.reduce((a, b) => a + b, 0);
-  const [from, to] = periodSpan(periods, pick, view.end_hour);
   const label = periods.labels[pick] ?? '';
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 [&>*]:shrink-0" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label}>
-      <div className="text-muted-foreground">
-        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.tasks.start.length.toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · {view.leaves.length.toLocaleString()} leaves
-      </div>
-      <div className="grid min-h-0 grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] items-start gap-3">
-        <Card title={`By ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="Click a bar to pick its period">
-          <PeriodBars view={view} periods={periods} pick={pick} onPick={setPick} />
-        </Card>
-        <Card title="Units" note={`every task a bar, coloured by ${by === 'process' ? 'process' : view.levels[by]}; hover for why it started then`}>
-          <Gantt view={view} colours={colours.of} span={[from, to]} />
-          <Legend keys={colours.keys} />
-        </Card>
-      </div>
-      <div className="flex items-center gap-3 rounded-md border border-border px-3 py-1.5">
-        <span className="shrink-0 font-medium">Up to</span>
-        <input type="range" min={0} max={Math.max(0, periods.labels.length - 1)} step={1} value={pick} onChange={(e) => setPick(Number(e.target.value))} aria-label={`The ${PERIOD_WORDS[periods.what].toLowerCase()} picked`} className="h-4 min-w-0 flex-1 accent-primary" data-slot="schedule-slider" />
-        <span className="shrink-0 tabular-nums" data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
-          {label} ({periods.from[pick]} to {periods.to[pick]}): {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
+      <div className="shrink-0 text-muted-foreground">
+        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.tasks.start.length.toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
+        <span className="font-medium text-foreground">{label}</span>:{' '}
+        <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
+          {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug by its end
         </span>
       </div>
-      <div className="grid grid-cols-2 items-start gap-3">
-        <Card title="What it did" note={`the whole schedule, and ${label}`}>
-          <DidTable view={view} periods={periods} pick={pick} />
-        </Card>
-        <Card title="Each unit's hours" note={`worked of operating, to the end and in ${label}`}>
-          <UnitsTable view={view} periods={periods} pick={pick} />
-        </Card>
-      </div>
+      {look.show === 'gantt' && <GanttCard view={view} look={look} span={periodSpan(periods, pick, view.end_hour)} hour={hour} />}
+      {look.show === 'log' && <EventLog view={view} hour={hour} follow={look.follow} />}
+      {look.show === 'periods' && <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />}
+      {look.show === 'leaves' && <LeafRows view={view} hour={hour} follow={look.follow} />}
     </div>
   );
 }
 
-function Card({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+function GanttCard({ view, look, span, hour }: { view: ScheduleResultsView; look: ResultsLook; span: [number, number]; hour: number }) {
+  const by = look.colourBy ?? defaultColourBy(view);
+  const colours = useMemo(() => taskColours(view, by), [view, by]);
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-border p-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto rounded-md border border-border p-2">
       <div className="flex items-baseline gap-2">
-        <span className="font-semibold">{title}</span>
-        {note && <span className="truncate text-muted-foreground">{note}</span>}
+        <span className="font-semibold">Units</span>
+        <span className="truncate text-muted-foreground">every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</span>
       </div>
-      {children}
+      <Gantt view={view} colours={colours.of} span={span} hour={hour} />
+      <Legend keys={colours.keys} />
     </div>
   );
 }
@@ -168,7 +177,7 @@ function Legend({ keys }: { keys: string[] }) {
 }
 
 /** A chart that lives as long as its box, resized with it. */
-function useChart(onReady?: (c: echarts.ECharts) => void) {
+export function useChart(onReady?: (c: echarts.ECharts) => void) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   useEffect(() => {
@@ -187,13 +196,31 @@ function useChart(onReady?: (c: echarts.ECharts) => void) {
   return { box, chart };
 }
 
-/** A bar chart a process, one over another, each on its own axis and unit; the picked period's bars stand out. */
-function PeriodBars({ view, periods, pick, onPick }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; onPick: (k: number) => void }) {
+/**
+ * A bar chart a process, one over another, each on its own axis and unit; the picked period a band laid over the bars,
+ * moved without drawing them again (the date passes six months a quarter second on the large mine's 123 years).
+ */
+export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; onPick: (k: number) => void; each?: number }) {
   const onPickNow = useRef(onPick);
   onPickNow.current = onPick;
-  const { box, chart } = useChart((c) => c.on('click', (e) => typeof e.dataIndex === 'number' && onPickNow.current(e.dataIndex)));
+  const band = useRef<HTMLDivElement>(null);
+  const pickNow = useRef(pick);
+  pickNow.current = pick;
+  const place = (c: echarts.ECharts) => {
+    const b = band.current;
+    if (!b) return;
+    const n = Math.max(1, periods.labels.length);
+    const width = (c.getWidth() - 48 - 6) / n;
+    const x = c.convertToPixel({ xAxisIndex: 0 }, pickNow.current) as number;
+    b.style.display = Number.isFinite(x) ? '' : 'none';
+    b.style.left = `${x - width / 2}px`;
+    b.style.width = `${Math.max(2, width)}px`;
+  };
+  const { box, chart } = useChart((c) => {
+    c.on('click', (e) => typeof e.dataIndex === 'number' && onPickNow.current(e.dataIndex));
+    c.on('finished', () => place(c));
+  });
   const n = view.processes.length;
-  const each = 150;
   useEffect(() => {
     const c = chart.current;
     if (!c || !box.current) return;
@@ -201,33 +228,35 @@ function PeriodBars({ view, periods, pick, onPick }: { view: ScheduleResultsView
     const muted = cssColour(box.current, '--muted-foreground', '#777');
     const line = cssColour(box.current, '--border', '#ddd');
     const colours = palette(box.current);
-    const grids = view.processes.map((_, p) => ({ left: 56, right: 8, top: 22 + p * each, height: each - 52 }));
+    const grids = view.processes.map((_, p) => ({ left: 48, right: 6, top: 18 + p * each, height: each - 40 }));
     c.setOption(
       {
         animation: false,
         tooltip: { trigger: 'item', valueFormatter: (v: unknown) => fmt(Number(v)) },
         grid: grids,
-        xAxis: view.processes.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels, axisLabel: { color: muted, fontSize: 10 }, axisLine: { lineStyle: { color: line } } })),
+        xAxis: view.processes.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels, axisLabel: { color: muted, fontSize: 9 }, axisLine: { lineStyle: { color: line } } })),
         yAxis: view.processes.map((pr, p) => ({
           type: 'value',
           gridIndex: p,
           name: `${pr.name}, ${pr.unit}`,
-          nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -50] },
-          axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => fmt(v) },
+          nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -42] },
+          axisLabel: { color: muted, fontSize: 9, formatter: (v: number) => fmt(v) },
           splitLine: { lineStyle: { color: line } },
         })),
-        series: view.processes.map((pr, p) => ({
-          type: 'bar',
-          name: pr.name,
-          xAxisIndex: p,
-          yAxisIndex: p,
-          data: periods.done[p].map((v, k) => ({ value: v, itemStyle: { color: colours[p % colours.length], opacity: k === pick ? 1 : 0.45 } })),
-        })),
+        series: view.processes.map((pr, p) => ({ type: 'bar', name: pr.name, xAxisIndex: p, yAxisIndex: p, data: periods.done[p], itemStyle: { color: colours[p % colours.length], opacity: 0.8 } })),
       },
       { notMerge: true },
     );
-  }, [view, periods, pick]);
-  return <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={n} />;
+  }, [view, periods, each]);
+  useEffect(() => {
+    if (chart.current) place(chart.current);
+  }, [pick]);
+  return (
+    <div className="relative w-full">
+      <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={n} data-pick={pick} />
+      <div ref={band} className="pointer-events-none absolute inset-y-0 rounded-sm bg-primary/20 ring-1 ring-primary/60" data-slot="schedule-period-band" />
+    </div>
+  );
 }
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
@@ -243,9 +272,40 @@ function taskHtml(t: TaskWordsView): string {
   ].join('<br/>');
 }
 
-/** Every task a bar on its unit's row along the clock hours, dated; the picked period shaded; a wheel or drag zooms. */
-function Gantt({ view, colours, span }: { view: ScheduleResultsView; colours: number[]; span: [number, number] }) {
-  const { box, chart } = useChart();
+/**
+ * Every task a bar on its unit's row along the clock hours, dated; the period at the date shaded; a wheel or drag zooms.
+ * The date is a line laid over the chart, moved without drawing the bars again (the large mine has 140,000 of them).
+ */
+function Gantt({ view, colours, span, hour }: { view: ScheduleResultsView; colours: number[]; span: [number, number]; hour: number }) {
+  const line = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
+  const hourNow = useRef(hour);
+  hourNow.current = hour;
+  const spanNow = useRef(span);
+  spanNow.current = span;
+  // The date's line and its period's shading laid over the bars, moved without drawing them again.
+  const place = (c: echarts.ECharts) => {
+    const at = line.current;
+    const box = shade.current;
+    if (!at || !box) return;
+    const [left, right] = [64, c.getWidth() - 12];
+    const x = c.convertToPixel({ xAxisIndex: 0 }, hourNow.current) as number;
+    at.style.display = Number.isFinite(x) && x >= left && x <= right ? '' : 'none';
+    at.style.left = `${x}px`;
+    const a = Math.max(left, c.convertToPixel({ xAxisIndex: 0 }, spanNow.current[0]) as number);
+    const b = Math.min(right, c.convertToPixel({ xAxisIndex: 0 }, spanNow.current[1]) as number);
+    box.style.display = Number.isFinite(a) && Number.isFinite(b) && b > a ? '' : 'none';
+    box.style.left = `${a}px`;
+    box.style.width = `${b - a}px`;
+  };
+  const { box, chart } = useChart((c) => {
+    c.on('dataZoom', () => place(c));
+    c.on('finished', () => place(c));
+    c.on('click', (e) => {
+      const value = (e as { value?: number[] }).value;
+      if (value) goToHour(value[0]);
+    });
+  });
   const data = useMemo(() => ganttData(view, colours), [view, colours]);
   const rowHeight = 30;
   useEffect(() => {
@@ -253,8 +313,7 @@ function Gantt({ view, colours, span }: { view: ScheduleResultsView; colours: nu
     if (!c || !box.current) return;
     const muted = cssColour(box.current, '--muted-foreground', '#777');
     const ink = cssColour(box.current, '--foreground', '#333');
-    const line = cssColour(box.current, '--border', '#ddd');
-    const pickedFill = cssColour(box.current, '--primary', '#d9a400');
+    const rule = cssColour(box.current, '--border', '#ddd');
     const fills = palette(box.current);
     const id = view.id;
     c.setOption(
@@ -275,8 +334,8 @@ function Gantt({ view, colours, span }: { view: ScheduleResultsView; colours: nu
           },
         },
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'weakFilter' }, { type: 'slider', xAxisIndex: 0, height: 14, bottom: 6, filterMode: 'weakFilter', labelFormatter: (v: number) => hourWhen(view.start, v, false) }],
-        xAxis: { type: 'value', min: 0, max: view.end_hour, axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true }, splitLine: { lineStyle: { color: line } } },
-        yAxis: { type: 'category', data: view.units, inverse: true, axisLabel: { color: ink }, axisLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'value', min: 0, max: view.end_hour, axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true }, splitLine: { lineStyle: { color: rule } } },
+        yAxis: { type: 'category', data: view.units, inverse: true, axisLabel: { color: ink }, axisLine: { lineStyle: { color: rule } } },
         series: [
           {
             type: 'custom',
@@ -292,75 +351,231 @@ function Gantt({ view, colours, span }: { view: ScheduleResultsView; colours: nu
               const shape = echarts.graphic.clipRectByRect({ x: a[0], y: a[1] - h / 2, width: Math.max(1, b[0] - a[0]), height: h }, cs);
               return shape && { type: 'rect', shape, style: { fill: fills[api.value(3) % fills.length] } };
             },
-            markArea: { silent: true, itemStyle: { color: pickedFill, opacity: 0.14 }, data: [[{ xAxis: span[0] }, { xAxis: span[1] }]] },
           },
         ],
       },
       { notMerge: true },
     );
-  }, [view, data, span[0], span[1]]);
-  return <div ref={box} className="w-full" style={{ height: view.units.length * rowHeight + 60 }} data-slot="schedule-gantt" data-tasks={data.length} data-colours={new Set(colours).size} />;
-}
-
-const share = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
-
-function DidTable({ view, periods, pick }: { view: ScheduleResultsView; periods: PeriodsView; pick: number }) {
+  }, [view, data]);
+  useEffect(() => {
+    if (chart.current) place(chart.current);
+  }, [hour, span[0], span[1]]);
   return (
-    <table className="w-full text-xs tabular-nums">
-      <thead className="text-muted-foreground">
-        <tr>
-          <th className="text-left font-normal">Process</th>
-          <th className="text-right font-normal">Done</th>
-          <th className="text-right font-normal">In the table</th>
-          <th />
-          <th className="text-right font-normal">In {periods.labels[pick]}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {view.processes.map((p, k) => {
-          const same = agrees(p.done, p.in_table);
-          return (
-            <tr key={p.name} className="border-t border-border" data-slot="schedule-did" data-process={p.name} data-agrees={same === null ? 'unknown' : same ? 'yes' : 'no'}>
-              <td title={`From ${p.field}`}>{p.name}</td>
-              <td className="text-right">
-                {fmt(p.done)} {p.unit}
-              </td>
-              <td className="text-right">{p.in_table === null ? '—' : fmt(p.in_table)}</td>
-              <td className={cn('pl-2', same === false ? 'text-destructive' : 'text-ok')}>{same === null ? '' : same ? 'equal' : 'differs'}</td>
-              <td className="text-right">{fmt(periods.done[k]?.[pick] ?? 0)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="relative w-full shrink-0">
+      <div ref={box} className="w-full" style={{ height: view.units.length * rowHeight + 60 }} data-slot="schedule-gantt" data-tasks={data.length} data-colours={new Set(colours).size} />
+      <div ref={shade} className="pointer-events-none absolute bottom-11 top-2 bg-primary/15" data-slot="schedule-gantt-period" />
+      <div ref={line} className="pointer-events-none absolute bottom-11 top-2 w-0.5 bg-destructive" data-slot="schedule-gantt-now" />
+    </div>
   );
 }
 
-function UnitsTable({ view, periods, pick }: { view: ScheduleResultsView; periods: PeriodsView; pick: number }) {
+// ---- Rows that follow the date ------------------------------------------------------------------------------------------
+
+const ROW = 22;
+
+/**
+ * Many rows drawn a screenful at a time: the event log of the large mine is 140,000. `target` is the row to keep in sight
+ * as the date moves, while `follow` is on.
+ */
+function Rows({ count, columns, head, row, target, follow, slot, data }: { count: number; columns: string; head: React.ReactNode; row: (i: number) => React.ReactNode; target: number | null; follow: boolean; slot: string; data?: Record<string, string | number> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const [height, setHeight] = useState(400);
+  useEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    const resize = new ResizeObserver(() => setHeight(b.clientHeight));
+    resize.observe(b);
+    return () => resize.disconnect();
+  }, []);
+  // Kept in sight as the date moves, and as the rows are first laid out or the dock resized. The head row sits over the
+  // first row's place, so a row is in sight below it.
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (!b || !follow || target === null || b.clientHeight === 0) return;
+    const y = target * ROW;
+    if (y < b.scrollTop || y + 2 * ROW > b.scrollTop + b.clientHeight) {
+      b.scrollTop = Math.max(0, y - 2 * ROW);
+      setTop(b.scrollTop);
+    }
+  }, [target, follow, height, count]);
+  const first = Math.max(0, Math.floor(top / ROW) - 8);
+  const last = Math.min(count, Math.ceil((top + height) / ROW) + 8);
+  const shown: number[] = [];
+  for (let i = first; i < last; i++) shown.push(i);
   return (
-    <table className="w-full text-xs tabular-nums">
-      <thead className="text-muted-foreground">
-        <tr>
-          <th className="text-left font-normal">Unit</th>
-          <th className="text-right font-normal">Tasks</th>
-          <th className="text-right font-normal">Worked h</th>
-          <th className="text-right font-normal">Operating h</th>
-          <th className="text-right font-normal">Busy</th>
-          <th className="text-right font-normal">Busy in {periods.labels[pick]}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {view.unit_hours.map((u, k) => (
-          <tr key={u.unit} className="border-t border-border" data-slot="schedule-unit-hours" data-unit={u.unit}>
-            <td>{u.unit}</td>
-            <td className="text-right">{u.tasks.toLocaleString()}</td>
-            <td className="text-right">{fmt(u.worked)}</td>
-            <td className="text-right">{fmt(u.operating)}</td>
-            <td className="text-right">{share(busy(u.worked, u.operating))}</td>
-            <td className="text-right">{share(busy(periods.worked[k]?.[pick] ?? 0, periods.operating[k]?.[pick] ?? 0))}</td>
-          </tr>
+    <div ref={box} className="min-h-0 flex-1 overflow-auto rounded-md border border-border tabular-nums" onScroll={(e) => setTop(e.currentTarget.scrollTop)} data-slot={slot} data-rows={count} {...Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [`data-${k}`, v]))}>
+      <div className="sticky top-0 z-[1] grid gap-x-3 border-b border-border bg-card px-2 py-0.5 text-muted-foreground" style={{ gridTemplateColumns: columns }}>
+        {head}
+      </div>
+      <div className="relative" style={{ height: count * ROW }}>
+        {shown.map((i) => (
+          <div key={i} className="absolute inset-x-0" style={{ top: i * ROW, height: ROW }}>
+            {row(i)}
+          </div>
         ))}
-      </tbody>
-    </table>
+      </div>
+    </div>
+  );
+}
+
+const rowClass = (now: boolean, past: boolean) => cn('grid h-full cursor-pointer items-center gap-x-3 px-2 hover:bg-accent', now && 'bg-primary/15 font-medium', past && !now && 'text-muted-foreground');
+
+/** The event log, a row a task in order of its start: the tasks under way at the date marked "now", those finished pale. */
+function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: number; follow: boolean }) {
+  const t = view.tasks;
+  const order = useMemo(() => byStart(t.start), [t.start]);
+  const position = useMemo(() => {
+    const at = new Int32Array(order.length);
+    order.forEach((i, k) => (at[i] = k));
+    return at;
+  }, [order]);
+  const started = startedBy(order, t.start, hour);
+  // The first row under way, and how many are: every task looked at, a long one may have started far back.
+  let firstNow: number | null = null;
+  let under = 0;
+  for (let i = 0; i < t.start.length; i++) {
+    if (!underWay(t.start[i], t.finish[i], hour)) continue;
+    under++;
+    if (firstNow === null || position[i] < firstNow) firstNow = position[i];
+  }
+  const columns = '4rem 6rem minmax(8rem,1fr) 7rem 8.5rem 8.5rem 2.5rem';
+  return (
+    <Rows
+      count={order.length}
+      columns={columns}
+      target={firstNow ?? Math.max(0, started - 1)}
+      follow={follow}
+      slot="schedule-log"
+      data={{ now: under }}
+      head={
+        <>
+          <span>Unit</span>
+          <span>Process</span>
+          <span>{view.levels.join(' › ')}</span>
+          <span className="text-right">Done</span>
+          <span>Start</span>
+          <span>Finish</span>
+          <span />
+        </>
+      }
+      row={(k) => {
+        const i = order[k];
+        const now = underWay(t.start[i], t.finish[i], hour);
+        const p = view.processes[t.process[i]];
+        return (
+          <div className={rowClass(now, t.finish[i] <= hour)} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(t.start[i])} title="Click: the date to its start" data-slot="schedule-log-row" data-now={now ? 'yes' : 'no'}>
+            <span className="truncate">{view.units[t.unit[i]]}</span>
+            <span className="truncate">{p?.name}</span>
+            <span className="truncate">{view.leaves[t.leaf[i]]?.join(' › ')}</span>
+            <span className="text-right">
+              {fmt(t.done?.[i] ?? 0)} {p?.unit}
+            </span>
+            <span>{hourWhen(view.start, t.start[i])}</span>
+            <span>{hourWhen(view.start, t.finish[i])}</span>
+            <span className="text-primary">{now ? 'now' : ''}</span>
+          </div>
+        );
+      }}
+    />
+  );
+}
+
+/** A row a period: what each process did, the leaves finished; the period at the date marked. */
+function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; follow: boolean }) {
+  const columns = `5rem 6rem 6rem ${view.processes.map(() => '8rem').join(' ')} 5rem 2.5rem`;
+  return (
+    <Rows
+      count={periods.labels.length}
+      columns={columns}
+      target={pick}
+      follow={follow}
+      slot="schedule-period-rows"
+      data={{ now: periods.labels[pick] ?? '' }}
+      head={
+        <>
+          <span>{PERIOD_WORDS[periods.what]}</span>
+          <span>From</span>
+          <span>To</span>
+          {view.processes.map((p) => (
+            <span key={p.name} className="text-right">
+              {p.name}, {p.unit}
+            </span>
+          ))}
+          <span className="text-right">Leaves dug</span>
+          <span />
+        </>
+      }
+      row={(k) => (
+        <div className={rowClass(k === pick, k < pick)} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(periods.edges[k])} title="Click: the date to its start" data-slot="schedule-period-row" data-now={k === pick ? 'yes' : 'no'}>
+          <span>{periods.labels[k]}</span>
+          <span>{periods.from[k]}</span>
+          <span>{periods.to[k]}</span>
+          {view.processes.map((p, j) => (
+            <span key={p.name} className="text-right">
+              {fmt(periods.done[j]?.[k] ?? 0)}
+            </span>
+          ))}
+          <span className="text-right">{periods.dug[k]?.toLocaleString()}</span>
+          <span className="text-primary">{k === pick ? 'now' : ''}</span>
+        </div>
+      )}
+    />
+  );
+}
+
+/** A row a leaf in order of its first start: dug, being dug, or ahead at the date. */
+function LeafRows({ view, hour, follow }: { view: ScheduleResultsView; hour: number; follow: boolean }) {
+  const spans = useMemo(() => leafSpans(view), [view]);
+  const starts = useMemo(() => spans.map((s) => s.start), [spans]);
+  const order = useMemo(() => spans.map((_, k) => k), [spans]);
+  const started = startedBy(order, starts, hour);
+  let firstNow: number | null = null;
+  let digging = 0;
+  spans.forEach((s, k) => {
+    if (leafState(s, hour) !== 'digging') return;
+    digging++;
+    if (firstNow === null) firstNow = k;
+  });
+  const columns = `minmax(8rem,1fr) ${view.processes.map(() => '8rem').join(' ')} 8.5rem 8.5rem 4rem`;
+  return (
+    <Rows
+      count={spans.length}
+      columns={columns}
+      target={firstNow ?? Math.max(0, started - 1)}
+      follow={follow}
+      slot="schedule-leaf-rows"
+      data={{ now: digging }}
+      head={
+        <>
+          <span>{view.levels.join(' › ')}</span>
+          {view.processes.map((p) => (
+            <span key={p.name} className="text-right">
+              {p.name}, {p.unit}
+            </span>
+          ))}
+          <span>First start</span>
+          <span>Last finish</span>
+          <span />
+        </>
+      }
+      row={(k) => {
+        const s = spans[k];
+        const state = leafState(s, hour);
+        return (
+          <div className={rowClass(state === 'digging', state === 'dug')} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(s.start)} title="Click: the date to its first start" data-slot="schedule-leaf-row" data-state={state}>
+            <span className="truncate">{view.leaves[s.leaf]?.join(' › ')}</span>
+            {s.done.map((d, j) => (
+              <span key={view.processes[j]?.name ?? j} className="text-right">
+                {fmt(d)}
+              </span>
+            ))}
+            <span>{hourWhen(view.start, s.start)}</span>
+            <span>{hourWhen(view.start, s.finish)}</span>
+            <span className={cn(state === 'digging' && 'text-primary')}>{state === 'digging' ? 'now' : state === 'dug' ? 'dug' : ''}</span>
+          </div>
+        );
+      }}
+    />
   );
 }

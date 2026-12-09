@@ -4,7 +4,7 @@
 // step on the slider; and a unit shown on the pit (SS3). With `--pictures <folder>`, the window at a quarter, half and three quarters in each look. Counts
 // and timings only: no names or values from the project are printed.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, schedulePeriodTrace, schedulePick, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
 import { play } from '../viewport/schedulePlay';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
@@ -104,6 +104,14 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   };
   const speed = (id: string) => setValue(q<HTMLSelectElement>('[data-slot="timeline-speed"]'), id, 'change');
 
+  // The dock on the Results tab's event log, as a planner leaves it (SS4): folded while it plays, but following the date.
+  const tabButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-setup"] button')].find((b) => b.textContent?.trim() === words);
+  tabButton('Results')?.click();
+  for (let k = 0; k < 120 && !tabButton('Event log'); k++) await wait(250);
+  tabButton('Event log')?.click();
+  for (let k = 0; k < 120 && !q('[data-slot="schedule-log"]'); k++) await wait(250);
+  results.event_log_rows = Number(q('[data-slot="schedule-log"]')?.dataset.rows ?? 0);
+
   // Still, at the start: what the view costs whatever plays.
   goTo(0);
   await settle();
@@ -114,6 +122,7 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   await settle();
   results.playing_whole = await run(8);
   log(`play: whole schedule in a minute ${JSON.stringify(results.playing_whole)}`);
+
   speed('month');
   goTo(end / 4);
   await settle();
@@ -182,6 +191,40 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
     viewport.showReach(null);
     log(`play: a unit shown ${JSON.stringify(results.reach_unit)}`);
   }
+  // Trace and a pick (SS4): a month's first process traced to the solids, first after the run is read and again; a
+  // block of the traced month picked, first (the setup checked once) and again. Counts, checks and timings only.
+  const view = await scheduleResults(schedule.id);
+  const months = view?.periods.find((p) => p.what === 'by month');
+  if (view && months && view.processes[0]) {
+    const k = Math.min(3, months.labels.length - 1);
+    const timed = async <T,>(f: () => Promise<T>) => {
+      const t0 = performance.now();
+      const v = await f();
+      return { v, ms: Math.round(performance.now() - t0) };
+    };
+    const first = await timed(() => schedulePeriodTrace(schedule.id, 'by month', k, view.processes[0].name));
+    const again = await timed(() => schedulePeriodTrace(schedule.id, 'by month', k, view.processes[0].name));
+    const solid = first.v.leaves.find((l) => l.solids.length > 0)?.solids[0]?.id;
+    const pickFirst = solid ? await timed(() => schedulePick(schedule.id, solid)) : null;
+    const pickAgain = solid ? await timed(() => schedulePick(schedule.id, solid)) : null;
+    results.trace = {
+      first_ms: first.ms,
+      again_ms: again.ms,
+      engine_ms: Math.round(again.v.ms),
+      tasks: first.v.tasks.length,
+      leaves: first.v.leaves.length,
+      checks_ok: first.v.checks.filter((c) => c.ok).length,
+      checks: first.v.checks.length,
+      pick_first_ms: pickFirst?.ms ?? null,
+      pick_again_ms: pickAgain?.ms ?? null,
+      pick_diggers: pickAgain?.v?.diggers.length ?? null,
+      pick_checks_ok: pickAgain?.v?.leaf.checks.every((c) => c.ok) ?? null,
+    };
+    log(`play: a month traced and a block picked ${JSON.stringify(results.trace)}`);
+  }
+  // Playing with the reports on show at the date, and the dock's event log mounted (SS4): the frame rate as before.
+  const reports = q('[data-slot="schedule-reports"]');
+  results.reports_shown = reports?.dataset.open === 'yes';
   results.minSpan_h = Number((play.minSpan.value as number).toFixed(2));
   return results;
 }

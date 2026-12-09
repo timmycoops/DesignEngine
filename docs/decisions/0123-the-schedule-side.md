@@ -141,6 +141,55 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   mine: worked out in 2.0 s (the setup checked over 140,220 leaves), shown on 71,526 solids in 0.3 s, then 60 fps
   (p95 17.0 ms). Playing there is as SS2 left it: 60 fps still, playing, orbiting and following.
 
+**SS4, results and reports at the date, and Trace** (branch `schedule/results-dock`):
+
+- **The date is the side's.** The timeline says where its clock is a few times a second while it plays and on each step
+  or drag; the dock's results and the reports follow it, and a bar, a period's row, a task or a leaf takes the date to
+  its start. Months, quarters or years are picked once for both.
+- **Results in the dock** (point 8): **Gantt** (every task a bar on its unit, the period at the date shaded, the date a
+  line laid over the chart and moved without drawing the bars again), **Event log** (a row a task in order of its
+  start), **By period** and **By leaf** (a leaf's first start and last finish, and what each process dug of it). The rows
+  under way at the date are marked "now", those done pale, and kept in sight as the date moves (Keep in sight, on by
+  default). Rows are drawn a screenful at a time: the large mine's event log is 140,220 rows.
+- **Reports on the right** (point 9), on show while it plays, folded away with a click: the period at the date, each
+  process's figure with **Trace**, the strip ratio (the processes in m3 over those in t), what was dug before it, a bar a
+  period (a click goes there), each unit's busy share in it and what it digs at the date, and the whole schedule against
+  its table.
+- **Trace** a period's figure: the period table's figure; the tasks in it, a task over the period's edge split by its
+  unit's operating hours as the period tables split it; each task's leaf, what the whole schedule's tasks dig of it
+  against the table's field (its rows added, calculated fields worked out on those rows only), and its solids measured
+  against the table's volume. Each step is checked against the one above to a part in a million (or a thousandth of a
+  unit), and says how far apart where it isn't. A leaf's click picks its solids and frames them.
+- **A picked block** goes on top of the reports: its leaf, its rows and solids, each process's tasks (unit, from, to,
+  why then), what share is dug at the date (by clock hours, as the view cuts it down), who may dig it (each unit a rates
+  row lets, by priority, the first choice marked; said, not refused, while the setup's check doesn't pass), and its
+  checks. Nothing is written on a solid: one kind of number lives in one place.
+- The event log gains **Operating start** and **Operating finish**, each task's start and finish in its unit's operating
+  hours, so a trace splits tasks at a period's edges from the period table's own operating hours with no clock worked
+  out again. A run from before has its clocks worked out from the setup as it stands. The results carry each task's
+  quantity (`tasks.done`).
+- What the side reads of a run is kept by the app against the project's generation (`TraceCache`): the results, the
+  event log, the table's rows by leaf, its solids by leaf, and the setup checked, each read when first asked for and
+  kept until anything changes.
+- Tests: `a_period_s_figure_traces_to_its_tasks_split_at_the_month_s_edge_and_a_picked_block_to_its_leaf`, worked by
+  hand (five blocks of two seams, 10,000 BCM and 5,000 t a leaf, EX1 at 1,000 BCM/h and LD1 at 500 t/h on a 17.5 h day
+  from 30 January, so January is 35 operating hours: EX1's waste is three leaves and half of B2 L in January, 35,000
+  BCM, the half split 5,000 either side of the edge; LD1's coal 12,500 t with B1 L split 2,500 either side; February
+  65,000 BCM and 37,500 t; each leaf's tasks equal the table; a leaf with no solid said; a third month refused; S1 B2 U
+  picked shows its one row, one solid, one task a process, EX1 then LD1 first choice);
+  `who_may_dig_a_block_lists_each_unit_by_priority_first_choice_marked` (S2 B1: EX2 by its own row first, EX1 by the
+  class row after, LD1 the coal). App tests for the rows under way, a leaf's span and state, what each unit digs, the
+  share dug, the strip ratio and what was dug before. Bench `--schedule` adds the reports at February, By period marking
+  it and a row taking the date back, the event log and By leaf marking what's under way in sight, the date line on the
+  Gantt, February's waste traced with every step checking, and a leaf picked from the trace showing its tasks, EX1
+  first for its waste and its checks.
+- Bench `--schedule`: 49 steps, all pass. Bench `--play` on the large mine (140,220 solids, 52.1 M triangles) with the
+  reports on show and the dock on the event log: 60 fps still, 59.9 playing the whole schedule in a minute, 60 a month
+  a second, 60 orbiting while it plays and 60 following (p95 16.8 ms each), as before SS4. A period's figure traced
+  (54 tasks, 54 leaves, 3 checks pass) in 2.1 s the first time after the run is read, 68 ms after (59 ms in the
+  engine); a block picked in 53 ms. The bars a period and the Gantt keep the period at the date as a band laid over
+  them: drawing the bars again for each period cost the large mine 4 fps while it played.
+
 ## Known limits
 
 - The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
@@ -153,3 +202,8 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
 - Showing a row or a unit checks the whole setup each time, 2 s on the large mine; it's asked again after each edit.
 - The list says "run on an older table" when the table a run read has changed; a schedule pointed at another table
   since is said only in its check, as the list doesn't read each schedule's parts.
+- The first trace or pick after a change reads the run again: on the large mine 1.0 s for its results, 0.6 s for the
+  first period trace, then about 50 ms a trace; who may dig a block checks the setup once, 1.5 s, then 1 ms a pick.
+- The share of a picked block dug at the date goes by clock hours, as the view cuts it down; the period figures go by
+  operating hours, so a block mid-dig over a shutdown may read a little ahead of the period's split.
+- The strip ratio reads processes in m3 as waste and in t as coal; a site with other units sees none.

@@ -62,6 +62,9 @@ pub struct AppInner {
     /// A reserves table's case kept at a step for the Reserves case tab (Reserves case plan, decision 9): as saved, and
     /// as edited while there are unsaved edits, each run again from the first step an edit reaches.
     pub case_kept: Option<KeptCase>,
+    /// What the Schedule side's results, traces and picks read of a schedule's run, kept until the project changes
+    /// (decision 0123, SS4).
+    pub traces: zd_commands::builtin::TraceCache,
 }
 
 /// A case kept at a step: its table, the case as saved, and as edited where there are edits.
@@ -109,7 +112,7 @@ fn next_log_session() -> u64 {
 impl AppInner {
     pub fn new(session: Session, path: Option<PathBuf>) -> Self {
         let locked_by = session.locked_by();
-        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None }
+        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default() }
     }
 
     pub fn handle(&mut self) -> u32 {
