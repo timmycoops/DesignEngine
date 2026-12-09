@@ -3,6 +3,7 @@
 // on the Tables tab's Schedule page: + New schedule of it; its processes typed in (Waste dig and Coal dig, each linked to
 // its field); EX1 a PC5500 counted 2 doing Waste dig at 1,000 BCM/h and LD1 doing Coal dig at 500 t/h, made with New
 // unit and their cards; the Site calendar filled a month at a time and a CSV read in (one date changed, one added); the
+// dependencies' three rules counted, one switched off and on, a loop made and named in the check, then taken out; the
 // check passing with capacity; Run schedule, its five tables on Results and the event log opened; then the project saved
 // at the path given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage.
 // Prints counts and names only.
@@ -171,6 +172,35 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   (await until(() => q<HTMLButtonElement>('[data-slot="calendars-read-go"]:not(:disabled)')))?.click();
   const read = await until(() => rowsIn('calendars') === 5);
   expect('Read it in: five dates on Site', !!read, rowsIn('calendars'));
+
+  // The dependencies (D1): the new schedule's three rules, each with its links (48 leaves each coal after waste; 24 blocks
+  // each L after U; none along the strip, the processes typed in left as not digging); down the stack switched off and
+  // on again; a link by hand from seam L to seam U makes a loop with down the stack, named in the check, then taken out.
+  showCard('Dependencies');
+  const linksOf = () => [...(grid('dependencies')?.querySelectorAll<HTMLElement>('[data-slot="setup-row"]') ?? [])].map((r) => r.children[r.children.length - 2]?.textContent?.trim() ?? '');
+  const three = await until(() => linksOf().join(',') === '48,24,0');
+  expect('Dependencies: the three rules, 48, 24 and 0 links', !!three, { links: linksOf(), said: saidNow() });
+  choose(await until(() => selectIn('dependencies', 'on of row 2')), 'no');
+  const off = await until(() => linksOf()[1] === 'off');
+  choose(await until(() => selectIn('dependencies', 'on of row 2')), '');
+  const on = await until(() => linksOf()[1] === '24');
+  expect('down the stack switched off and on, its links counted live', !!off && !!on, { links: linksOf(), said: saidNow() });
+  (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="dependencies"]')))?.click();
+  await until(() => rowsIn('dependencies') === 4);
+  choose(await until(() => selectIn('dependencies', 'rule of row 4')), 'link');
+  await until(() => selectIn('dependencies', 'rule of row 4')?.value === 'link' && !/nothing changed/.test(saidNow() ?? ''));
+  await wait(300);
+  await type(await until(() => boxIn('dependencies', 'from of row 4')), 'seam: L');
+  await until(() => boxIn('dependencies', 'from of row 4')?.value === 'seam: L' && !boxIn('dependencies', 'from of row 4')?.classList.contains('text-edited'));
+  await wait(300);
+  await type(await until(() => boxIn('dependencies', 'to of row 4')), 'seam: U');
+  const depLine = () => q<HTMLElement>('[data-slot="schedule-check-line"][data-part="dependencies"]');
+  const loop = await until(() => depLine()?.dataset.ok === 'no' && /make a loop/.test(depLine()?.textContent ?? '') && depLine());
+  expect('a link from L back to U: the loop named in the check, Run off', !!loop && /down the stack/.test(loop?.textContent ?? '') && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
+  await picture?.('schedule-5a-dependencies-loop');
+  grid('dependencies')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[3]?.click();
+  const fixed = await until(() => rowsIn('dependencies') === 3 && depLine()?.dataset.ok === 'yes');
+  expect('the link taken out, the check passes the dependencies again', !!fixed, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
 
   // The check passes, with capacity; Run schedule; its five tables on Results, the event log opened.
   const ready = await until(() => page()?.dataset.ready === 'yes');

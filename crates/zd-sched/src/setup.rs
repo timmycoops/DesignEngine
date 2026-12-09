@@ -79,6 +79,17 @@ pub struct Capacity {
     pub hours: f64,
 }
 
+/// A rule of the dependencies and how many links it made (tasks held for a hold, blast units for the blast unit rule).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleLinks {
+    /// Its row in the dependencies table, from 1; none for the three a schedule has without one.
+    pub row: Option<usize>,
+    pub rule: &'static str,
+    pub name: String,
+    pub on: bool,
+    pub links: usize,
+}
+
 /// The check: its lines, and what a run needs when nothing refuses. Capacity, and each unit's operating hours in the
 /// first year, once the check gets that far.
 #[derive(Debug, Clone)]
@@ -87,6 +98,8 @@ pub struct Check {
     pub prepared: Option<Prepared>,
     pub capacity: Vec<Capacity>,
     pub unit_hours: Vec<(String, f64)>,
+    /// Each rule's links, once the tasks are linked.
+    pub rules: Vec<RuleLinks>,
 }
 
 impl Check {
@@ -163,6 +176,11 @@ fn linked(table: &Table, all: &[Process]) -> Result<(Vec<Process>, Vec<String>, 
         said.push_str(&format!(" ({} switched off)", and(&off)));
     }
     Ok((worked, off, said))
+}
+
+/// Each rule of a plan with its links.
+fn rule_links(plan: Option<&Plan>) -> Vec<RuleLinks> {
+    plan.map(|p| p.rules.iter().zip(&p.links).map(|(r, &links)| RuleLinks { row: r.row, rule: r.kind.words(), name: r.name.clone(), on: r.on, links }).collect()).unwrap_or_default()
 }
 
 /// The downtime a unit has: of its calendar, its class or its name.
@@ -257,11 +275,11 @@ pub fn check(s: SetupTables<'_>) -> Check {
             Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
             _ => lines.push(waits(Part::Rates, TASKS)),
         }
-        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new() };
+        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok()) };
     };
     if plan.tasks.is_empty() {
         lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
-        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new() };
+        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
     }
 
     // Every task with a unit that may do it, and each task's fastest rate.
@@ -333,7 +351,8 @@ pub fn check(s: SetupTables<'_>) -> Check {
     let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, line: Timeline { start }, clocks: Vec::new() };
     let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
     let prepared = Prepared { clocks, ..prepared };
-    Check { lines, prepared: Some(prepared), capacity, unit_hours }
+    let rules = rule_links(Some(&prepared.plan));
+    Check { lines, prepared: Some(prepared), capacity, unit_hours, rules }
 }
 
 #[cfg(test)]

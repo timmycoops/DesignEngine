@@ -781,7 +781,7 @@ export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsRep
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -836,7 +836,18 @@ export interface ScheduleSetupView {
   ready: boolean;
   capacity: { process: string; work: number; units: string[]; hours: number }[];
   unit_hours: { unit: string; hours: number }[];
+  /** Each dependency rule as the check read it, by its row (none for the three a schedule has with no table), and its
+   * links: tasks held for a hold, blast units for the blast unit rule. */
+  rules: RuleLinksView[];
   results: { what: string; id: string; name: string }[];
+}
+
+export interface RuleLinksView {
+  row: number | null;
+  rule: string;
+  name: string;
+  on: boolean;
+  links: number;
 }
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });

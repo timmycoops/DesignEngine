@@ -251,6 +251,17 @@ The schedule's setup came next (decision 0120, built 6 and 7 December), then the
   3 seams with drilling by blast unit and across strips, 9,000 tasks and 14,830 links, scheduled in 61 ms (165 ms with
   the tables written, debug build); the large mine's size (140 strips × 1,000 blocks × 2 seams, shots of 5, groups of
   10, across strips at L), 448,000 tasks and 2.2 million links, linked in 1.2 s and scheduled in 0.28 s (release).
+- **D1, the Dependencies card** (`schedule/dependencies-card`): the setup page's Show gains Dependencies, the table's
+  rows edited in place (rule, on and within picked; processes, group, horizon, order and lag offered), each row's links
+  counted beside it from the check as it's edited (`off` for a rule switched off, tasks held for a hold, units for the
+  blast unit rule; `ScheduleSetupView.rules`), the seven rules in a line each under it, and a loop named on the check's
+  dependencies line, Run off until it's fixed. The processes card picks `by` (leaf or blast unit). A schedule made
+  before D1 has none: Make a dependencies table (`schedule.make_part`, any part a schedule hasn't, made as
+  `schedule.new` makes it and picked, one undo). Tests: in `zd-commands`, each rule's links read back by its row, and a
+  dependencies table made for a schedule that had it taken off (`Base dependencies 2`, the three rules); the bench check
+  (`--schedule`) counts 48, 24 and 0 links on six strips of four blocks (its processes typed in as not digging, so
+  nothing goes along the strip), switches down the stack off and on, makes a
+  loop from seam L to U and sees it named with Run off, then takes the row out and the check passes again.
 
 ## Known limits
 

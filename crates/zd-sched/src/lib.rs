@@ -34,5 +34,5 @@ pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitCloc
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use periods::{PeriodKind, event_log, leaf_table, period_table};
 pub use sequence::{Event, Release, Sequenced, Why, sequence};
-pub use setup::{Capacity, Check, CheckLine, Part, Prepared, SetupTables, amount, check};
+pub use setup::{Capacity, Check, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
 pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_with};
