@@ -150,7 +150,14 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   }
   expect("a block's fields run down the side, its seams across, its total last", JSON.stringify(heads()) === JSON.stringify(['Pit > 3 > B1 > U', 'Pit > 3 > B1 > M', 'Pit > 3 > B1 > L', 'Pit > 3 > B1']), heads());
   const cells = (field: string) => [...(panel()?.querySelectorAll<HTMLElement>(`tr[data-field="${CSS.escape(field)}"] td`) ?? [])].slice(1).map((c) => c.textContent ?? '');
-  expect("its ROM coal is the engine's: its seams 10,840.1, 18,541.2 and 35,137.9 m³, the block 64,519.3", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['10,840.1', '18,541.2', '35,137.9', '64,519.3']), cells('ROM\\Coal\\volume'));
+  // Main fields is the prototype's eight (Tim, 8 December), worded, each from the scheduled columns where the table has them.
+  const mainLabels = () => [...(panel()?.querySelectorAll<HTMLElement>('tr[data-field] td:first-child') ?? [])].map((c) => (c.firstChild?.textContent ?? '').trim());
+  const mainKeys = () => [...(panel()?.querySelectorAll<HTMLElement>('tr[data-field]') ?? [])].map((r) => r.dataset.field ?? '');
+  expect(
+    "Main fields is the prototype's eight: in situ coal, clean coal, ROM coal, ash and sulphur, waste, strip ratio, yield",
+    JSON.stringify(mainLabels()) === JSON.stringify(['In situ coal', 'Clean coal', 'ROM coal', 'ROM ash', 'ROM sulphur', 'Waste', 'Strip ratio', 'Yield']) && mainKeys()[2] === 'Scheduled\\Coal\\tonnes',
+    { labels: mainLabels(), keys: mainKeys() },
+  );
   // Clean coal is ROM's: the engine writes it as ROM\Clean coal (0074), a folder inside ROM.
   const stageFolders = ['Imported', 'Insitu', 'Loss', 'Dilution', 'ROM', 'Scheduled', 'ROM\\Clean coal'];
   const tops = () => [...(panel()?.querySelectorAll<HTMLElement>('tr[data-folder]') ?? [])].map((r) => r.dataset.folder ?? '').filter((f) => !f.includes('\\'));
@@ -166,7 +173,8 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   }
   const missing = stageFolders.filter((f) => !panel()?.querySelector(`tr[data-folder="${CSS.escape(f)}"]`));
   expect('under Every field each stage folder is a group of rows, clean coal inside ROM', missing.length === 0, { missing });
-  setLook(tableOf, { fields: 'key' });
+  expect("under Every field its ROM coal is the engine's: its seams 10,840.1, 18,541.2 and 35,137.9 m³, the block 64,519.3", JSON.stringify(cells('ROM\\Coal\\volume')) === JSON.stringify(['10,840.1', '18,541.2', '35,137.9', '64,519.3']), cells('ROM\\Coal\\volume'));
+  // The ROM coal volume read below is under Every field; Main fields again after the leaves across.
   // The leaves filtered (decision 0088, workstream 4): seam U alone, B1's total is its U, 10,840.1 m³, its only column.
   const filterBox = () => panel()?.querySelector<HTMLInputElement>('input[aria-label="Filter the leaves"]') ?? null;
   const typeFilter = async (text: string) => {
@@ -249,6 +257,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     leafHeads.length > 4 && leafHeads.slice(0, -1).every((h) => h.split(' > ').length === 5) && leafLabels[0] === 'U 130' && leafLabels.at(-2)?.startsWith('L') === true && leafLabels.at(-1) === 'Total' && Math.abs(leafSum - 64_519.3) < 0.05 * leafHeads.length && Number(panel()?.querySelector<HTMLElement>('[data-slot="reserves-breakdown"]')?.dataset.columns) === leaves.length,
     { leafLabels, leafSum, drawn, columns: leaves.length },
   );
+  setLook(tableOf, { fields: 'key' });
   [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Children')?.click();
   for (let k = 0; k < 50 && !heads().includes('Pit > 3 > B1 > U'); k++) await wait(100);
   // Its solids picked from the table, and one picked in the view found in it.
@@ -1087,8 +1096,12 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
     document.querySelector<HTMLButtonElement>('button[aria-label="Put the tables back under the view"]')?.click();
     await wait(300);
   }
+  // The coal's thickness and ROM coal volume are under Every field; Main fields is the prototype's eight.
+  const rtTable = rt()?.dataset.table ?? '';
+  if (rtTable) setLook(rtTable, { fields: 'all' });
   pressIn(rt(), 'Breakdown');
   for (let k = 0; k < 50 && !rt()?.querySelector('[data-slot="reserves-breakdown"]'); k++) await wait(100);
+  for (let k = 0; k < 50 && !rt()?.querySelector('tr[data-field$="Coal\\\\thickness"]'); k++) await wait(100);
   const thick = [...(rt()?.querySelectorAll<HTMLElement>('tr[data-field]') ?? [])].find((r) => r.dataset.field?.endsWith('Coal\\thickness'));
   const thickness = thick?.querySelectorAll('td')[1]?.textContent?.trim() ?? '';
   expect(
@@ -1117,6 +1130,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
     !!romRow && byLeaf > 0 && title.includes('ROM › Coal › volume') && byBlock >= byLeaf && !legend(),
     { byLeaf, byBlock, title: title.slice(0, 60) },
   );
+  if (rtTable) setLook(rtTable, { fields: 'key' });
 
   showPanel(api, 'case'), setTableView('recipe');
   await wait(300);
