@@ -183,6 +183,65 @@ impl Command for NewSchedule {
     }
 }
 
+/// `schedule.copy`: a new schedule of the same table with a copy of each of its setup tables, named for the copy, so the
+/// copy is set up and run on its own and the original stays as it was (decision 0123, decision 4). One run, one undo. The
+/// table it schedules is shared, not copied; its results aren't copied: the copy runs to make its own.
+pub struct CopySchedule;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyScheduleParams {
+    pub schedule: ObjectId,
+    /// The copy's name.
+    pub name: String,
+}
+
+impl Command for CopySchedule {
+    type Params = CopyScheduleParams;
+    const NAME: &'static str = "schedule.copy";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Copy a schedule: the same table, with a copy of each of its setup tables named for the copy",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule copied")],
+            params: vec![Field::new("name", FieldType::Text, "The copy's name")],
+            outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The copy")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(from) = &o.body else { return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() }) };
+        let name = p.name.trim();
+        if name.is_empty() {
+            return Err(CommandError::Invalid("give the copy a name".into()));
+        }
+        let taken = |n: &str| inputs.objects().any(|o| o.name.eq_ignore_ascii_case(n));
+        if taken(name) {
+            return Err(CommandError::Invalid(format!("there's already something called {name}: name the copy something else")));
+        }
+        let mut schedule = Schedule { table: from.table, layer: from.layer.clone(), ..Schedule::default() };
+        let mut changes = Vec::new();
+        let mut copied = Vec::new();
+        for (part, _) in SETUP_PARTS {
+            let Some(id) = part_of(from, part) else { continue };
+            let t = table_object(inputs, id)?;
+            let table_name = format!("{name} {part}");
+            if taken(&table_name) {
+                return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the copy something else")));
+            }
+            let new = ObjectId::new();
+            changes.push(Change::CreateAs { id: new, name: table_name, layer: inputs.layer_name(t), attributes: t.attributes.clone(), body: t.body.clone() });
+            set_part(&mut schedule, part, Some(new)).map_err(CommandError::Invalid)?;
+            copied.push(part);
+        }
+        changes.push(Change::Create { name: name.to_string(), layer: inputs.layer_name(o), attributes: o.attributes.clone(), body: Body::Schedule(Arc::new(schedule)) });
+        let what = if copied.is_empty() { String::new() } else { format!(" with a copy of its {} tables", copied.join(", ")) };
+        Ok(Outcome::new(changes).message(format!("copied {} as {name}{what}", o.name)))
+    }
+}
+
 /// `schedule.set`: which tables a schedule reads, a part at a time; a part given no table is taken off (equipment,
 /// downtime and dependencies may be none; the others are needed to run).
 pub struct SetSchedule;

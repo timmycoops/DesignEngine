@@ -12,8 +12,11 @@ export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 's
  */
 export type Dock = 'left' | 'tools' | 'inspector' | 'results' | 'document' | 'item';
 
-/** The side of the app a panel is on (decision 0108): Design for the view's work, Tables for the table work. */
-export type PanelSide = 'design' | 'tables';
+/**
+ * The side of the app a panel is on (decisions 0108, 0123): Design for the view's work, Tables for the table work, Schedule
+ * for a schedule played in the view.
+ */
+export type PanelSide = 'design' | 'tables' | 'schedule';
 
 /** The tool dock's width: one width, so the view is as wide with every tool open as with one. */
 export const TOOL_DOCK_WIDTH = 400;
@@ -43,13 +46,15 @@ export const PANELS: readonly { id: PanelId; title: string; dock: Dock; size: nu
   // The Tables side (decision 0108, workstream 4): one panel filling the window, its list down the left, the item picked
   // in the middle, and its items, each one tool for Find a command.
   { id: 'tables', title: 'Tables side', dock: 'results', size: 520, side: 'tables' },
+  // The Schedule side (decision 0123): one panel filling the window, as the Tables side's does, its schedules down the
+  // left, the view (lent by Design) with the timeline under it, and the schedule's setup and results under that.
+  { id: 'schedule', title: 'Schedule side', dock: 'results', size: 520, side: 'schedule' },
   // The tables, each its grid, its recipe a step at a time and its own parameters (decision 0112), and the library.
   { id: 'case', title: 'Table', dock: 'item', size: 0, side: 'tables' },
   { id: 'dataflows', title: 'Library', dock: 'item', size: 0, side: 'tables' },
   // Not listed: asked for, they open in the table open (its Parameters, its grid), else the Library.
   { id: 'params', title: 'Parameters', dock: 'item', size: 0, side: 'tables' },
   { id: 'results', title: 'Results', dock: 'item', size: 0, side: 'tables' },
-  { id: 'schedule', title: 'Schedule', dock: 'item', size: 0, side: 'tables' },
   // Block solids made a reserves table by four questions (decision 0116): opened from the list's + or the Solids row.
   // A design editor, not a result: a document over the view (decision 0108).
   { id: 'face', title: 'Face design', dock: 'document', size: 0 },

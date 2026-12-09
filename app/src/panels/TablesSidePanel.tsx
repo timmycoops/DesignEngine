@@ -15,7 +15,6 @@ import { ReservesTable } from './ReservesTablePanel';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
-import { SchedulePanel } from './SchedulePanel';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
 import { looksFrom, looksToKeep, onLook } from './tableLook';
 
@@ -25,7 +24,7 @@ const NEW_SCRIPT = 'new-script';
 /**
  * The Tables side (decision 0108; decision 0117, decisions 3 and 4), one panel filling the window: a dock of tabs, as
  * Design's panels are (0076). The Tables tab holds the front screen (the project's tables, + New table at the top), the
- * library and the schedule; a table opened from the list opens in a tab of its own, and opening it again goes to its tab.
+ * library; a table opened from the list opens in a tab of its own, and opening it again goes to its tab.
  * Tabs drag side by side, each keeping its own view, filter and step. The tabs and their layout are kept with the
  * project; the pop-out window holds them the same way.
  */
@@ -191,7 +190,7 @@ function TablesDock() {
   );
 }
 
-/** The Tables tab: the front screen, the library or the schedule, as last asked for. */
+/** The Tables tab: the front screen or the library, as last asked for (the schedule has a side of its own, decision 0123). */
 function HomeTab() {
   const { summary } = useWorkspace();
   const home = useSyncExternalStore(onItem, homeNow);
@@ -209,7 +208,6 @@ function HomeTab() {
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-slot="tables-home-tab" data-section={shows} data-item={id ?? ''}>
       {shows === 'home' && <TablesHome />}
-      {shows === 'schedule' && <BackLine title="Schedule" />}
       {shows === 'dataflows' && <BackLine title="Library" />}
       <div className={cn('flex min-h-0 flex-1', shows === 'home' && 'hidden')}>
         {shows === 'dataflows' && (
@@ -226,7 +224,6 @@ function HomeTab() {
         )}
         <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
           {shows === 'dataflows' && isLibraryItem(id) && id && <LibraryItemView key={id} name={id.slice(LIBRARY_PREFIX.length)} />}
-          {shows === 'schedule' && <SchedulePanel id={id} />}
           {seen && (
             <div className={cn('min-h-0 flex-1', !editorOn && 'hidden')}>
               <Parameters shown={editorOn ? id : null} list={false} />

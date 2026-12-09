@@ -305,6 +305,18 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
     .await?
 }
 
+/// The scheduled table's solids each leaf of a schedule's last run is, and their layers, for the Schedule side to play it
+/// in the view (decision 0123, SS1).
+#[tauri::command]
+pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SolidLeavesView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_solid_leaves(app.session.project(), schedule)
+    })
+    .await?
+}
+
 /// One task of a schedule's event log in words, as the Gantt says it on hover.
 #[tauri::command]
 pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {

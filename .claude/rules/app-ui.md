@@ -5,15 +5,16 @@ paths:
 
 # Interface
 
-## The two sides: the map of places (decision 0108)
+## The three sides: the map of places (decisions 0108, 0123)
 
-The app is two sides, Design and Tables, joined by the Objects table and a prepared input (the Build Plan's "Two
-sides plan"). This is where things live. Workstreams 2 to 4 of 0108 brought it in; 0076's docks below hold for
+The app is three sides, Design, Tables and Schedule (0123 added Schedule), Design and Tables joined by the Objects table
+and a prepared input (the Build Plan's "Two sides plan"), Schedule playing the schedule in Design's own view. This is
+where things live. Workstreams 2 to 4 of 0108 brought it in; 0076's docks below hold for
 Design. A plan names where its feature goes on this map; a feature that needs a new place
 changes the map here first, in its own decision.
 
 - **The top row, on both sides:** the project menu (New, Open, Save as, Import, Export, Licence, View controls), the
-  Design or Tables switch, Undo and Redo, Find a command. On Tables, also the case and **Run**, the one place to run a
+  Design · Tables · Schedule switch, Undo and Redo, Find a command. On Tables, also the case and **Run**, the one place to run a
   case.
 - **Design:** the ribbon of five groups (Strings, Walls, Surfaces, Solids, Geology), each tool in one group, with
   Move, Rotate, Mirror and Delete at the end of every row. On the left, the layers, face designs, seam models and
@@ -58,6 +59,15 @@ changes the map here first, in its own decision.
   table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
   picked unit opens under its row in the units table (0107).
+- **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`),
+  no row of tools. Its schedules down the left with New and Copy (`schedule.copy`); in the middle the view itself, lent
+  by Design's view panel while this side is in front (`viewport/viewHome.ts`: `lendView`, `returnView`; never a second
+  canvas), the run playing on its table's solids (`viewport/schedulePlay.ts`, nothing written on a solid, put back on
+  leaving); the timeline always under it (`Timeline`: play, back and on a period, the date dragged, speed, Follow the
+  work; Space tapped plays, ← → step); under that the schedule's setup and results (`ScheduleSetup`), folded while it
+  plays. The schedule picked lives in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
+  schedule asked for on Tables (`openItem('schedule', …)`) opens here. The side in front is `workspace/sideNow.ts`.
+  One set of design objects: what the side shows is the project's layers, never a copy.
 - **Both at once, by the pop-out** (0109): the switch reads Design · Tables, with no Both (taken out on Tim's word, 28
   Nov). To see the table work and the design together, the Tables side pops out into a window of its own, from the
   ribbon's button beside the switch or its list's head (dockview's pop-out into an app window the shell makes,
@@ -131,12 +141,12 @@ one line of what it does (`PanelHead`), and its first control is within 40 px of
 `app/src/tools.ts`, in its stage, with its name, what it does, and the panel it opens or the action App carries out;
 the toolbar, its menus, the Panels menu and the workflow canvas are drawn from the list, so a new tool is added there
 (and its action to App's table), never as a button of its own. The ribbon (`app/src/workspace/Ribbon.tsx`, decision 0108)
-has along its top the project menu (`PROJECT_MENU`), the Design or Tables switch (`showSide` in the workspace, the side
-remembered a project), and on Design a tab a group (Strings · Walls · Surfaces · Solids · Geology) over the row of that
+has along its top the project menu (`PROJECT_MENU`), the Design · Tables · Schedule switch (`showSide` in the workspace,
+the side remembered a project; Tables and Schedule each a group of their own filling the window, `sideGroup`), and on Design a tab a group (Strings · Walls · Surfaces · Solids · Geology) over the row of that
 group's tools, named in words, with `EDIT_ROW` (Move, Rotate, Mirror, Delete) at its end. The rows are `ROWS` in the
 tool list, a row too long folds into More, the tool in use is lit, and switching group changes the row only. A tool is
-on one row; a new tool goes on its group's row there. A panel names its side in `PANELS` (`side`: `tables`, or
-Design by default): asking for one on the other side switches side. Find a command (Ctrl+K, `FindCommand.tsx`) searches
+on one row; a new tool goes on its group's row there. A panel names its side in `PANELS` (`side`: `tables` or
+`schedule`, or Design by default): asking for one on the other side switches side. Find a command (Ctrl+K, `FindCommand.tsx`) searches
 the list by whole words, so a tool's name and its line are what it's found by: write them in the words a planner would
 type. Properties shows only: an object's name, look, attributes, measures and history. A command on an object is a tool
 in a panel on the kit, never a row in Properties (the string tools are the Strings panel, which works on every string

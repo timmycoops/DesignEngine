@@ -54,7 +54,7 @@ test('the Tables tab keeps its page while a table is in front; ‹ All tables br
 
 test('a tab closed: the next to its right in front, or the one before it, or the Tables tab', () => {
   resetItems();
-  openItem('schedule');
+  openItem('dataflows');
   for (const t of ['a', 'b', 'c']) openItem('case', t);
   openItem('case', 'b');
   closeTab('b');
@@ -63,7 +63,7 @@ test('a tab closed: the next to its right in front, or the one before it, or the
   closeTab('c');
   assert.deepEqual(itemNow(), { section: 'case', id: 'a' }, 'the last closed: the one before it');
   closeTab('a');
-  assert.deepEqual(itemNow(), { section: 'schedule', id: null }, 'none left: the Tables tab, on the page it showed');
+  assert.equal(itemNow().section, 'dataflows', 'none left: the Tables tab, on the page it showed');
   assert.equal(caseOpen(), null);
   closeTab('gone');
   assert.deepEqual(tabsNow(), []);

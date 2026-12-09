@@ -1,4 +1,5 @@
 import { openSheet } from '../panels/tableLook.ts';
+import { openSchedule } from './scheduleSide.ts';
 
 /**
  * The Tables side (decision 0108; decision 0117, decisions 3 and 4): a Tables tab (the front screen, the library, the
@@ -152,6 +153,8 @@ export const caseOpen = (): string | null => caseNow;
  * Tables tab's page. An item with no id keeps the one its section showed last.
  */
 export function openItem(section: Section, id: string | null = null) {
+  // The schedule moved to a side of its own (decision 0123): a schedule named here opens it there.
+  if (section === 'schedule') return openSchedule(id && id !== 'all-schedules' ? id : null);
   // A table asked for as an input is a table; the Objects table is on Design (decision 0117, decision 3).
   if (section === 'inputs') {
     section = id && id !== OBJECTS ? 'case' : 'home';

@@ -37,6 +37,20 @@ export interface GroupColour {
   said: string;
 }
 
+/** A schedule playing in the view on the Schedule side (decision 0123): its run, and how many solids it reached. */
+export interface Played {
+  schedule: string;
+  results: import('../bridge').ScheduleResultsView;
+  solids: number;
+  layers: number;
+  /** Milliseconds the tables took to make and send. */
+  ms: number;
+  /** A solid's tasks in the run, by index, first started first; none for a solid the run didn't reach. */
+  tasksOf: (solid: string) => number[];
+  /** The layers the run's solids are on, shown or not: none on show plays nothing, and the side says which to show. */
+  solidLayers: string[];
+}
+
 export interface FieldColour {
   table: string;
   column: string;
@@ -191,6 +205,12 @@ export interface Workspace {
   colourBlocksByGroup: (g: GroupColour | null) => void;
   /** The grouping the blocks are coloured by, and how many solids took a colour; or null. */
   groupColoured: (GroupColour & { solids: number }) | null;
+  /** Readies a schedule's last run to play in the view (decision 0123); null stops it and puts the solids back as they were. */
+  playSchedule: (schedule: string | null) => void;
+  /** The schedule playing in the view, or null. */
+  played: Played | null;
+  /** The view itself, for the play bar to set the time each frame. */
+  viewportNow: () => import('../viewport/Viewport').Viewport | null;
   /** Shows the horizon an issue is on and flies the view to its worst node. */
   focusIssue: (id: string, horizon: string, issue: number) => void;
   /** Marks crossing sites (world coordinates) in the viewport, replacing any marked; [] clears them. */

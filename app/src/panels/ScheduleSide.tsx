@@ -1,0 +1,480 @@
+// The Schedule side (decision 0123, SS1): a third side round the view. Its schedules down the left, New and Copy; the
+// view itself in the middle, lent by Design while this side is in front, the schedule's run playing on its table's
+// solids; the timeline always under it (play, back and on a period, drag the date, speed, Follow the work; Space plays,
+// ← → step a period); and the schedule's setup and results under that, folded to the timeline while it plays. One set of
+// objects: the solids are the table's own, coloured where they're drawn, never written to, put back on leaving.
+import { Copy, Crosshair, Pause, Play, Plus, SkipBack, StepBack, StepForward } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type * as THREE from 'three/webgpu';
+import type { ObjectSummary, ScheduleResultsView } from '@/bridge';
+import { ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { cn } from 'cn';
+import { PLAY_COLOURS, PLAY_UNITS, play } from '@/viewport/schedulePlay';
+import { lendView, returnView } from '@/viewport/viewHome';
+import { useWorkspace } from '@/workspace/context';
+import { onPicked, pickedSchedule, pickSchedule } from '@/workspace/scheduleSide';
+import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { NewScheduleForm, ScheduleSetup } from './SchedulePanel';
+
+/** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
+const SPEEDS: readonly { id: string; label: string; hours: (end: number) => number }[] = [
+  { id: 'whole', label: 'the whole schedule in a minute', hours: (end) => Math.max(1, end / 60) },
+  { id: 'month', label: 'a month a second', hours: () => 730.5 },
+  { id: 'week', label: 'a week a second', hours: () => 168 },
+  { id: 'day', label: 'a day a second', hours: () => 24 },
+];
+
+/** Hours a tap of Space may be held and still play rather than pan (the view pans while Space is held and dragged). */
+const TAP_MS = 250;
+
+/** The date the clock is at, kept as the schedule picked changes: picking another keeps the date (and the camera). */
+let dateAt: number | null = null;
+
+/** The first index whose value is past `t`, in a sorted list. */
+function after(sorted: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
+
+const typing = (t: EventTarget | null) => {
+  const e = t as HTMLElement | null;
+  return !!e && (e.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName));
+};
+
+/** A schedule's run tables, as the summary lists them: its event log, if it has been run. */
+const ranOf = (objects: readonly ObjectSummary[], name: string) => objects.find((o) => o.kind === 'table' && o.attributes.schedule === name && o.attributes['schedule table'] === 'events');
+
+export function ScheduleSidePanel() {
+  const side = useSyncExternalStore(onSideChange, sideNow);
+  const shown = side === 'schedule';
+  const asked = useSyncExternalStore(onPicked, pickedSchedule);
+  const { summary, viewportHost, playSchedule, played, setLayerVisible } = useWorkspace();
+  const objects = useMemo(() => summary?.objects ?? [], [summary]);
+  const schedules = objects.filter((o) => o.kind === 'schedule');
+  const schedule = schedules.find((s) => s.id === asked) ?? schedules[0] ?? null;
+
+  // The view: lent to the stage while this side is in front, back to Design as it goes.
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const at = stage.current;
+    if (!shown || !at) return;
+    lendView(at, viewportHost);
+    return () => returnView(at);
+  }, [shown, viewportHost]);
+
+  // The run readied to play whenever this side is in front with a schedule, again as its run or its solids' layers
+  // change; stopped as the side goes, so Design shows the solids as they are.
+  const runKey = schedule
+    ? objects
+        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name)
+        .map((o) => `${o.id}:${o.revision}`)
+        .join(',')
+    : '';
+  const layersKey = (summary?.layers ?? []).map((l) => `${l.id}:${l.visible ? 1 : 0}`).join(',');
+  const solidsKey = (summary?.solid_layers ?? []).map((l) => JSON.stringify(l)).join(',');
+  useEffect(() => {
+    if (!shown || !schedule) {
+      playSchedule(null);
+      return;
+    }
+    playSchedule(schedule.id);
+  }, [shown, schedule?.id, runKey, layersKey, solidsKey, playSchedule]);
+  useEffect(() => () => playSchedule(null), [playSchedule]);
+  const results = played && played.schedule === schedule?.id ? played.results : null;
+
+  const [playing, setPlaying] = useState(false);
+  const [dockHeight, setDockHeight] = useState(320);
+  const [making, setMaking] = useState(false);
+  const [said, setSaid] = useState<Said | null>(null);
+
+  // The layers a run's solids are on, but none on show.
+  const layerName = (id: string) => summary?.layers.find((l) => l.id === id)?.name ?? id;
+  const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
+
+  return (
+    <div className="flex h-full min-h-0 text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
+      <ScheduleList schedules={schedules} picked={schedule} objects={objects} results={results} making={making} onMaking={setMaking} say={setSaid} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative min-h-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
+          <div ref={stage} className="absolute inset-0" />
+          <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
+          <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
+            <SaidLine said={said} oneLine inline />
+          </div>
+        </div>
+        {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} />}
+        {/* Folded to the timeline while it plays, back on pause, as it was left. */}
+        {schedule && (
+          <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
+            <DockEdge height={dockHeight} onHeight={setDockHeight} />
+            <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: dockHeight }} data-slot="schedule-dock">
+              <ScheduleSetup key={schedule.id} schedule={schedule} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What the stage says over the view when there's nothing to play: no schedule, not run, or its solids not on show. */
+function StageNote({ schedule, ran, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
+  const box = 'absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
+  if (!schedule) return <div className={box}>No schedules yet: New schedule on the left makes one.</div>;
+  if (!ran) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up below and Run schedule, and it plays here.</div>;
+  if (!results) return null;
+  if (hidden.length === 0) return null;
+  return (
+    <div className={box} data-slot="schedule-hidden-layers">
+      {schedule.name}'s solids are on {hidden.length === 1 ? 'a layer' : 'layers'} not on show:{' '}
+      {hidden.map((l) => (
+        <TextButton key={l.id} tone="primary" onClick={() => onShow(l.id)} data-slot="schedule-show-layer">
+          Show {l.name}
+        </TextButton>
+      ))}
+    </div>
+  );
+}
+
+/** The edge between the stage and the dock: dragged to give either more room. */
+function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) => void }) {
+  const drag = (e: React.PointerEvent) => {
+    const from = e.clientY;
+    const was = height;
+    const move = (m: PointerEvent) => onHeight(Math.max(120, Math.min(window.innerHeight - 220, was + from - m.clientY)));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return <div className="h-1 shrink-0 cursor-row-resize bg-border hover:bg-primary/40" onPointerDown={drag} title="Drag: more room for the view or for the setup" />;
+}
+
+// ---- The list ---------------------------------------------------------------------------------------------------------
+
+function ScheduleList({
+  schedules,
+  picked,
+  objects,
+  results,
+  making,
+  onMaking,
+  say,
+}: {
+  schedules: ObjectSummary[];
+  picked: ObjectSummary | null;
+  objects: readonly ObjectSummary[];
+  results: ScheduleResultsView | null;
+  making: boolean;
+  onMaking: (on: boolean) => void;
+  say: (said: Said | null) => void;
+}) {
+  const { runRecord } = useWorkspace();
+  const [copyName, setCopyName] = useState<string | null>(null);
+  const copy = async () => {
+    if (!picked || !copyName?.trim()) return;
+    const outcome = await runRecord('schedule.copy', { schedule: picked.id, name: copyName.trim() });
+    if (outcome.error) return say(refused(outcome.error));
+    const made = outcome.record?.outputs.find((o) => o.change === 'created' && o.name === copyName.trim());
+    setCopyName(null);
+    say(ok(`${outcome.record?.messages?.[0] ?? 'Copied'}; one undo takes it away`));
+    if (made) pickSchedule(made.id);
+  };
+  const end = results ? new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000) : null;
+  return (
+    <nav className="flex w-60 shrink-0 flex-col gap-1 overflow-auto border-r border-border bg-card p-2" aria-label="The schedules" data-slot="schedule-list">
+      <div className="px-1 font-semibold">Schedules</div>
+      {schedules.length === 0 && <div className="px-1 text-muted-foreground">None yet.</div>}
+      {schedules.map((s) => {
+        const lit = s.id === picked?.id;
+        const ran = !!ranOf(objects, s.name);
+        return (
+          <button
+            key={s.id}
+            type="button"
+            className={cn('flex flex-col rounded-md px-2 py-1 text-left hover:bg-accent', lit && 'bg-selection')}
+            onClick={() => pickSchedule(s.id)}
+            data-slot="schedule-item"
+            data-name={s.name}
+            data-lit={lit ? 'yes' : 'no'}
+          >
+            <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
+            <span className="truncate text-muted-foreground">
+              {lit && results && end
+                ? `${results.units.length} units · ${results.tasks.start.length.toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
+                : ran
+                  ? 'run'
+                  : 'not run yet'}
+            </span>
+          </button>
+        );
+      })}
+      <div className="mt-1 flex gap-1">
+        <PanelButton onClick={() => onMaking(!making)} data-slot="schedule-new-open" title="A new schedule of a table, its setup tables made empty beside it">
+          <Plus className="size-3" /> New
+        </PanelButton>
+        <PanelButton disabled={!picked} onClick={() => setCopyName(copyName === null && picked ? `${picked.name} copy` : null)} data-slot="schedule-copy-open" title="A copy of the picked schedule: the same table, a copy of each of its setup tables, to change and run on its own">
+          <Copy className="size-3" /> Copy
+        </PanelButton>
+      </div>
+      {copyName !== null && picked && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-border p-2" data-slot="schedule-copy">
+          <span className="font-semibold">Copy {picked.name}</span>
+          <TextInput label="The copy's name" value={copyName} onChange={setCopyName} />
+          <div className="flex gap-1">
+            <PanelButton variant="default" disabled={!copyName.trim()} onClick={() => void copy()} data-slot="schedule-copy-make">
+              Copy it
+            </PanelButton>
+            <PanelButton onClick={() => setCopyName(null)}>Cancel</PanelButton>
+          </div>
+        </div>
+      )}
+      {making && (
+        <NewScheduleForm
+          onMade={(id) => {
+            onMaking(false);
+            pickSchedule(id);
+          }}
+          onCancel={() => onMaking(false)}
+        />
+      )}
+    </nav>
+  );
+}
+
+// ---- The timeline -----------------------------------------------------------------------------------------------------
+
+/**
+ * The timeline under the view: play and pause, back and on a period, the date dragged, the speed, Follow the work, and
+ * each unit's colour with what it digs now (a click shows that unit's solids only). One number a frame goes to the GPU,
+ * the time; the words change a few times a second.
+ */
+function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleResultsView; shown: boolean; playing: boolean; onPlaying: (on: boolean) => void }) {
+  const { viewportNow } = useWorkspace();
+  const fixed = useMemo(() => {
+    const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
+    const finest = results.periods.reduce<(typeof results.periods)[number] | null>((best, p) => (!best || p.edges.length > best.edges.length ? p : best), null);
+    const years = results.periods.find((p) => p.what === 'by year') ?? null;
+    const byUnit: number[][] = results.units.map(() => []);
+    results.tasks.unit.forEach((u, k) => byUnit[u]?.push(k));
+    for (const list of byUnit) list.sort((a, b) => results.tasks.start[a] - results.tasks.start[b]);
+    const unitStarts = byUnit.map((list) => list.map((k) => results.tasks.start[k]));
+    return { origin, finest, years, byUnit, unitStarts, end: Math.max(results.end_hour, 1e-6) };
+  }, [results]);
+  const edges = fixed.finest?.edges ?? [];
+
+  const time = useRef(0);
+  const running = useRef(false);
+  const [speed, setSpeed] = useState(SPEEDS[0].id);
+  const speedRef = useRef(SPEEDS[0].hours(fixed.end));
+  const [follow, setFollow] = useState(false);
+  const followRef = useRef(false);
+  const [only, setOnly] = useState<number | null>(null);
+  const [now, setNow] = useState({ t: 0, fps: 0 });
+
+  const goTo = useCallback(
+    (t: number) => {
+      time.current = Math.max(0, Math.min(fixed.end, t));
+      play.now.value = time.current;
+      dateAt = fixed.origin + time.current * 3_600_000;
+      setNow((n) => ({ ...n, t: time.current }));
+    },
+    [fixed],
+  );
+  const setRunning = useCallback(
+    (on: boolean) => {
+      running.current = on;
+      onPlaying(on);
+    },
+    [onPlaying],
+  );
+  const toggle = useCallback(() => {
+    if (!running.current && time.current >= fixed.end) goTo(0);
+    setRunning(!running.current);
+  }, [fixed, goTo, setRunning]);
+  // Back: to the start of the period it's in, or, on its start, of the one before.
+  const back = useCallback(() => goTo(edges[Math.max(0, after(edges, time.current - 1e-6) - 1)] ?? 0), [edges, goTo]);
+  const on = useCallback(() => goTo(edges[after(edges, time.current)] ?? fixed.end), [edges, fixed, goTo]);
+
+  // A new run: the clock where the date was, paused; every unit's solids.
+  useEffect(() => {
+    goTo(dateAt === null ? 0 : (dateAt - fixed.origin) / 3_600_000);
+    setRunning(false);
+    play.onlyUnit.value = -1;
+    play.colourBy.value = 0;
+    setOnly(null);
+  }, [fixed, goTo, setRunning]);
+  useEffect(() => {
+    speedRef.current = (SPEEDS.find((s) => s.id === speed) ?? SPEEDS[0]).hours(fixed.end);
+  }, [speed, fixed]);
+  useEffect(() => {
+    followRef.current = follow;
+  }, [follow]);
+  useEffect(() => {
+    play.onlyUnit.value = only ?? -1;
+  }, [only]);
+  // Leaving the side pauses it.
+  useEffect(() => {
+    if (!shown) setRunning(false);
+  }, [shown, setRunning]);
+
+  // Each frame: the clock on, the time to the GPU, and, following the work, the view slid toward it.
+  useEffect(() => {
+    const viewport = viewportNow();
+    if (!viewport || !shown) return;
+    let last = performance.now();
+    let frames = 0;
+    let since = last;
+    let target: THREE.Vector3 | null = null;
+    let sought = 0;
+    const hook = (at: number) => {
+      const dt = Math.min(0.1, (at - last) / 1000);
+      last = at;
+      if (running.current) {
+        time.current = Math.min(fixed.end, time.current + dt * speedRef.current);
+        dateAt = fixed.origin + time.current * 3_600_000;
+        if (time.current >= fixed.end) setRunning(false);
+      }
+      play.now.value = time.current;
+      if (followRef.current) {
+        if (at - sought > 250) {
+          sought = at;
+          target = viewport.workAt(time.current) ?? target;
+        }
+        if (target) viewport.followTowards(target, dt * 1.5);
+      }
+      frames++;
+      if (at - since >= 250) {
+        setNow({ t: time.current, fps: (frames * 1000) / (at - since) });
+        frames = 0;
+        since = at;
+      }
+    };
+    viewport.beforeRender.add(hook);
+    return () => {
+      viewport.beforeRender.delete(hook);
+    };
+  }, [fixed, shown, viewportNow, setRunning]);
+
+  // Space plays (a tap: held and dragged, it pans the view); ← → step a period. Only while this side is in front.
+  useEffect(() => {
+    if (!shown) return;
+    let spaceAt = 0;
+    let moved = false;
+    const down = (e: KeyboardEvent) => {
+      if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === ' ' && !e.repeat) {
+        spaceAt = performance.now();
+        moved = false;
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        back();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        on();
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || typing(e.target) || !spaceAt) return;
+      if (!moved && performance.now() - spaceAt < TAP_MS) toggle();
+      spaceAt = 0;
+    };
+    const drag = (e: PointerEvent) => {
+      if (e.buttons) moved = true;
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('pointermove', drag);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('pointermove', drag);
+    };
+  }, [shown, back, on, toggle]);
+
+  const periodAt = Math.max(0, after(edges, now.t) - 1);
+  const date = new Date(fixed.origin + now.t * 3_600_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const yearEdges = fixed.years?.edges ?? [];
+
+  return (
+    <div className="flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5" data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'}>
+      <div className="flex items-center gap-1">
+        <PanelButton variant="ghost" className="size-7 p-0" title="Back to the start" onClick={() => goTo(0)} data-slot="timeline-start">
+          <SkipBack className="size-4" />
+        </PanelButton>
+        <PanelButton variant="ghost" className="size-7 p-0" title="Back a period (←)" onClick={back} data-slot="timeline-back">
+          <StepBack className="size-4" />
+        </PanelButton>
+        <PanelButton variant="default" className="size-7 p-0" title={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={toggle} data-slot="timeline-play">
+          {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+        </PanelButton>
+        <PanelButton variant="ghost" className="size-7 p-0" title="On a period (→)" onClick={on} data-slot="timeline-on">
+          <StepForward className="size-4" />
+        </PanelButton>
+        <span className="ml-1 w-24 font-semibold tabular-nums" data-slot="timeline-date">
+          {date}
+        </span>
+        <span className="w-16 truncate text-muted-foreground" title={fixed.finest?.what}>
+          {fixed.finest?.labels[periodAt] ?? ''}
+        </span>
+        <div className="relative mx-1 flex min-w-0 flex-1 flex-col">
+          <input type="range" className="w-full" min={0} max={fixed.end} step="any" value={now.t} onChange={(e) => goTo(Number(e.target.value))} aria-label="The date: drag to any time in the schedule" data-slot="timeline-slider" />
+          <div className="pointer-events-none relative h-3 text-[10px] text-muted-foreground">
+            {yearEdges.map((e, k) => (
+              <span key={e} className="absolute top-0 border-l border-border pl-0.5" style={{ left: `${(100 * e) / fixed.end}%` }}>
+                {fixed.years?.labels[k]}
+              </span>
+            ))}
+          </div>
+        </div>
+        <Select className="h-7 w-52" aria-label="How fast it plays" value={speed} onChange={(e) => setSpeed(e.target.value)} data-slot="timeline-speed">
+          {SPEEDS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </Select>
+        <PanelButton variant={follow ? 'default' : 'outline'} onClick={() => setFollow(!follow)} title="Follow the work: the view slides to where the units are digging, its angle and distance kept" data-slot="timeline-follow">
+          <Crosshair className="size-3" /> Follow
+        </PanelButton>
+        <span className="w-12 text-right tabular-nums text-muted-foreground" title="Frames a second">
+          {Math.round(now.fps)} fps
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" data-slot="timeline-units">
+        {results.units.map((unit, u) => {
+          const list = fixed.byUnit[u];
+          const k = after(fixed.unitStarts[u], now.t) - 1;
+          const task = k >= 0 ? list[k] : undefined;
+          const working = task !== undefined && results.tasks.finish[task] > now.t;
+          const words = working ? results.leaves[results.tasks.leaf[task]]?.join(' ') : 'idle';
+          return (
+            <button
+              type="button"
+              key={unit}
+              className={cn('flex min-w-0 max-w-64 items-center gap-1 rounded px-0.5 text-left hover:bg-accent', only === u && 'ring-1 ring-ring')}
+              title={`Click: ${unit}'s solids only; again, every unit's${u >= PLAY_UNITS ? '. More units than colours: this one shares a colour' : ''}`}
+              onClick={() => setOnly(only === u ? null : u)}
+              data-slot="timeline-unit"
+              data-unit={unit}
+            >
+              <span className="inline-block size-2.5 shrink-0 rounded-sm" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
+              <span className="font-medium">{unit}</span>
+              <span className={cn('truncate', !working && 'text-muted-foreground')}>{words}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

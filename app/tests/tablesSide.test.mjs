@@ -118,8 +118,12 @@ test('opening a table puts its tab in front, the one the top row runs; a result 
 test("what other places ask for opens in the Tables panel, never a tab of its own; the Objects table isn't on it", () => {
   assert.deepEqual(
     PANELS.filter((p) => isItem(p.id)).map((p) => p.id),
-    ['case', 'dataflows', 'params', 'results', 'schedule'],
+    ['case', 'dataflows', 'params', 'results'],
   );
+  // The schedule has a side of its own (decision 0123): asked for here, it opens there and the Tables side stays as it was.
+  resetItems();
+  openItem('schedule', 'a schedule');
+  assert.equal(itemNow().section, 'home');
   assert.ok(!isItem('tables') && !isItem('restable'));
   assert.ok(!PANELS.some((p) => p.id === 'inputs'), 'the Objects table stays on Design (decision 0117, decision 3)');
 });

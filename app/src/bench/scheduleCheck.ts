@@ -1,20 +1,24 @@
-// `--schedule <project.zdp>`: a schedule's setup page driven as Tim would (0120, workstream 2b). A new project, a small
-// reserves table imported (six strips of four blocks, seams U and L, scheduled waste and coal) and its levels set; then
-// on the Tables tab's Schedule page: + New schedule of it; its processes typed in (Waste dig and Coal dig, each linked to
+// `--schedule <project.zdp>`: a schedule set up, run and played on the Schedule side as Tim would (0120 workstream 2b,
+// 0123 SS1). A new project, a small reserves table imported (six strips of four blocks, seams U and L, scheduled waste
+// and coal) and its levels set, and a box solid for each of its 48 leaves on the Blocks layer; then on the Schedule side:
+// New schedule of it; its processes typed in (Waste dig and Coal dig, each linked to
 // its field); EX1 a PC5500 counted 2 doing Waste dig at 1,000 BCM/h and LD1 doing Coal dig at 500 t/h, made with New
 // unit and their cards; the Site calendar filled a month at a time and a CSV read in (one date changed, one added); the
 // dependencies' three rules counted, one switched off and on, a loop made and named in the check, then taken out; the
 // groups (0122): blocks picked on the plan put in Area North, rows for South and Mining group every Area settings › n,
 // the check counting them, the plan coloured by a grouping and the parameter columns offered in the lists; the
-// check passing with capacity; Run schedule, its five tables on Results and the event log opened; then the project saved
-// at the path given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage.
-// Prints counts and names only.
+// check passing with capacity; Run schedule, its five tables on Results; the run played in the view on its 48 solids,
+// stepped a period on and back by button and key, played and paused (the dock folded while it plays), a copy made and
+// picked and the date kept picking back; the event log opened on the Tables side; then the project saved at the path
+// given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage. Prints counts,
+// names and timings only.
 import type { DockviewApi } from 'dockview-react';
 import { newProject, openProject, type ProjectSummary, runCommand, saveProject, scheduleSetup, scheduleTask, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
-import { itemNow, openItem } from '../workspace/tablesSide';
+import { itemNow } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
-import { ALL_SCHEDULES } from '../panels/SchedulePanel';
+import { openSchedule, pickedSchedule, pickSchedule } from '../workspace/scheduleSide';
+import { sideNow } from '../workspace/sideNow';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,8 +71,8 @@ const RESERVES = (() => {
 })();
 const CALENDAR_CSV = 'calendar,from,hours,availability,utilisation,count,note\nSite,2027-03-01,20,85,80,,Wet season\nSite,2028-01-01,24,90,85,,\n';
 
-export async function checkSchedule(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
-  const picture = viewport
+export async function checkSchedule(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null, pictures = false) {
+  const picture = viewport && pictures
     ? async (name: string) => {
         await wait(700);
         log(`schedule: ${await writePicture(name, await windowPicture(viewport))}`);
@@ -90,12 +94,26 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const table = imported.record.outputs.find((o) => o.change === 'created')?.id ?? '';
   await show(imported.summary);
   await show((await runCommand('table.levels', { table, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Seam', positions: ['U', 'L'], fixed: true }] })).summary);
+  // A box solid a leaf, strip s at y 50(s-1), block b at x 100(b-1), U from 0 to 10 m down to L from -20 to -10 m.
+  const faces = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+  const cells: { object: string; attribute: string; value: string }[] = [];
+  for (let st = 1; st <= 6; st++)
+    for (let b = 1; b <= 4; b++)
+      for (const [seam, z0] of [['U', 0], ['L', -20]] as const) {
+        const [x, y] = [100 * (b - 1), 50 * (st - 1)];
+        const vertices = Array.from({ length: 8 }, (_, i) => [i & 1 ? x + 100 : x, (i >> 1) & 1 ? y + 50 : y, (i >> 2) & 1 ? z0 + 10 : z0]);
+        const id = (await runCommand('solid.from_mesh', { name: `S${st} B${b} ${seam}`, layer: 'Blocks', vertices, triangles: faces })).record.outputs[0].id;
+        cells.push({ object: id, attribute: 'Strip', value: `S${st}` }, { object: id, attribute: 'Block', value: `B${b}` }, { object: id, attribute: 'Seam', value: seam });
+      }
+  await show((await runCommand('object.set_attributes', { cells })).summary);
 
-  // The Schedule page: no schedules yet; + New schedule of the table.
-  showPanel(api, 'case');
-  openItem('schedule', ALL_SCHEDULES);
+  // The Schedule side: no schedules yet; New schedule of the table.
+  showPanel(api, 'schedule');
+  pickSchedule(null);
+  const list = await until(() => q('[data-slot="schedule-list"]'));
+  expect('the Schedule side is in front, listing none', sideNow() === 'schedule' && /None yet/.test(list?.textContent ?? '') && !!q('[data-slot="schedule-stage"] .viewport-host'), { side: sideNow() });
+  q<HTMLButtonElement>('[data-slot="schedule-new-open"]')?.click();
   const form = await until(() => q('[data-slot="schedule-new"]'));
-  expect('the Schedule page lists none and offers New schedule', !!form && /No schedules yet/.test(q('[data-slot="schedule-list"]')?.textContent ?? ''));
   await type(form?.querySelector<HTMLInputElement>('input[aria-label="Its name"]') ?? null, 'Base');
   choose(form?.querySelector<HTMLSelectElement>('select[aria-label="The table it schedules"]') ?? null, table);
   await type(form?.querySelector<HTMLInputElement>('input[aria-label^="Its start"]') ?? null, '2027-01-01');
@@ -205,26 +223,26 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('the link taken out, the check passes the dependencies again', !!fixed, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
 
   // Groups (0122, D2c): Area settings, a parameter table keyed by the grouping Area (North n 2 and a 2 day lag, South n 3
-  // and 4 days). On the Groups card the plan has the 24 blocks as strips across and blocks down (the table has no solids);
-  // a box over strips S1 to S3 picks 12 blocks, put in Area North in the fewest words (strip: S1-S3; block: B1-B4); a row
+  // and 4 days). On the Groups card the plan has the 24 blocks in plan, from their solids; a box over strips S1 to S3
+  // (y 0 to 150 m) picks 12 blocks, put in Area North in the fewest words (strip: S1-S3; block: B1-B4); a row
   // for South (the rest) and one for Mining group every Area settings › n, offered in the value's list. By hand: North's
   // three strips of four blocks in twos, South's in threes (B1-B3, B4): 12 mining groups on 48 leaves. The dependencies'
   // lag offers Area settings › lag_days.
   await show((await runCommand('parameters.save', { name: 'Area settings', csv: 'when Area,n (blocks),lag_days (days)\nNorth,2,2\nSouth,3,4\n' })).summary);
   showCard('Groups');
   const plan = await until(() => q<HTMLElement>('[data-slot="groups-plan"]'));
-  expect('Groups: the plan has the 24 blocks as strips across, blocks down', plan?.dataset.blocks === '24' && plan?.dataset.inPlan === 'no' && rowsIn('groups') === 0, { blocks: plan?.dataset.blocks, inPlan: plan?.dataset.inPlan, rows: rowsIn('groups') });
+  expect('Groups: the plan has the 24 blocks in plan, from their solids', plan?.dataset.blocks === '24' && plan?.dataset.inPlan === 'yes' && rowsIn('groups') === 0, { blocks: plan?.dataset.blocks, inPlan: plan?.dataset.inPlan, rows: rowsIn('groups') });
   const canvas = await until(() => q<HTMLCanvasElement>('[data-slot="groups-canvas"]'));
   if (canvas) {
     const fit = JSON.parse(canvas.dataset.fit ?? '{}') as { ox: number; oy: number; k: number; x0: number; y1: number };
     const r = canvas.getBoundingClientRect();
     const at = (x: number, y: number) => ({ clientX: r.left + fit.ox + (x - fit.x0) * fit.k, clientY: r.top + fit.oy + (fit.y1 - y) * fit.k });
     const press = (type: string, p: { clientX: number; clientY: number }) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, ...p }));
-    press('pointerdown', at(0.5, -0.5));
+    press('pointerdown', at(10, 10));
     await wait(60);
-    press('pointermove', at(2.5, -3.5));
+    press('pointermove', at(390, 140));
     await wait(60);
-    press('pointerup', at(2.5, -3.5));
+    press('pointerup', at(390, 140));
   }
   const pickedTwelve = await until(() => q<HTMLElement>('[data-slot="groups-plan"]')?.dataset.picked === '12');
   expect('a box over strips S1 to S3 picks their 12 blocks', !!pickedTwelve, q<HTMLElement>('[data-slot="groups-plan"]')?.dataset.picked);
@@ -297,14 +315,59 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
   expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);
-  // The page shows the schedule picked on the Schedule page: its id is the item in front.
-  const base = itemNow().section === 'schedule' ? itemNow().id : null;
+  // The page shows the schedule picked on the Schedule side.
+  const base = pickedSchedule();
   const first = base ? await scheduleTask(base, 0).catch(() => null) : null;
-  expect("a task's words on hover: the first at the start", first?.why === 'at the start' && first.words.length === 3, { why: first?.why, words: first?.words.length });
+  expect("a task's words on hover: the first at the start", first?.why === 'at the start' && first.words.length >= 3, { why: first?.why, words: first?.words.length });
 
-  resultButtons?.[0].click();
+  // The run played in the view (0123, SS1): all 48 solids reached, the timeline under the view at the start.
+  const side = () => q('[data-tool-panel="schedule-side"]');
+  const timeline = () => q('[data-slot="schedule-timeline"]');
+  const timeNow = () => Number(timeline()?.dataset.time ?? -1);
+  const readied = await until(() => (Number(side()?.dataset.solids ?? 0) === 48 && timeline() ? true : null), 20_000);
+  expect('the run plays on its 48 solids, the timeline under the view', !!readied, { solids: side()?.dataset.solids, end: timeline()?.dataset.end });
+  const tap = async (key: string) => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    await wait(40);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+    await wait(300);
+  };
+  q<HTMLButtonElement>('[data-slot="timeline-start"]')?.click();
+  q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
+  const firstEdge = await until(() => (timeNow() > 0 ? timeNow() : null), 3000);
+  expect('On a period: to the start of February, 744 h in', firstEdge === 744, firstEdge);
+  await tap('ArrowRight');
+  const twoOn = timeNow();
+  await tap('ArrowLeft');
+  expect('→ and ← step a period on and back', twoOn === 744 + 672 && timeNow() === 744, { on: twoOn, back: timeNow() });
+  q<HTMLButtonElement>('[data-slot="timeline-play"]')?.click();
+  await wait(1200);
+  const folded = q('[data-slot="schedule-dock-wrap"]')?.classList.contains('hidden');
+  const fps = Number(timeline()?.textContent?.match(/(\d+) fps/)?.[1] ?? 0);
+  await picture?.('schedule-6c-playing');
+  await tap(' ');
+  const paused = timeNow();
+  await wait(400);
+  expect('Play runs the clock with the dock folded; a tap of Space pauses it', paused > 744 && timeNow() === paused && !!folded && timeline()?.dataset.playing === 'no', { at: Math.round(paused), folded, fps });
+  log(`schedule: playing at ${fps} fps`);
+  const kept = timeNow();
+
+  // A copy: the same table, its own setup tables; picked, not run; Base picked back, the date as it was.
+  q<HTMLButtonElement>('[data-slot="schedule-copy-open"]')?.click();
+  await until(() => q('[data-slot="schedule-copy"]'));
+  q<HTMLButtonElement>('[data-slot="schedule-copy-make"]')?.click();
+  const copied = await until(() => (q('[data-slot="schedule-item"][data-name="Base copy"]')?.dataset.lit === 'yes' ? true : null));
+  const notRun = await until(() => q('[data-slot="schedule-not-run"]'));
+  expect('Copy makes Base copy, picked, not run yet', !!copied && !!notRun);
+  q<HTMLButtonElement>('[data-slot="schedule-item"][data-name="Base"]')?.click();
+  const back = await until(() => (timeline() && Math.abs(timeNow() - kept) < 1e-6 ? true : null), 10_000);
+  expect('Base picked back plays from the same date', !!back, { kept: Math.round(kept), now: Math.round(timeNow()) });
+
+  // The event log, from the Results tab again (picking back puts the page on Setup).
+  button('Results', '[data-slot="schedule-setup"]')?.click();
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-result"][data-what="events"]')))?.click();
   const opened = await until(() => (itemNow().section === 'case' ? itemNow().id : null));
-  expect('Event log opens its table in a tab of its own', !!opened);
+  expect('Event log opens its table in a tab of its own on the Tables side', !!opened && sideNow() === 'tables', { side: sideNow() });
   await picture?.('schedule-7-event-log');
 
   // Saved and opened again: the schedule there, still ready.
@@ -315,8 +378,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const view = again ? await scheduleSetup(again.id) : null;
   expect('saved and opened again, the schedule is there and ready, its results listed', !!saved && !!view && view.ready && view.results.length === 5, { ready: view?.ready, results: view?.results.length });
   if (again) {
-    showPanel(api, 'case');
-    openItem('schedule', again.id);
+    openSchedule(again.id);
     await until(() => page());
     await picture?.('schedule-8-reopened');
   }

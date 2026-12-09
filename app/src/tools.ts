@@ -11,10 +11,13 @@ import type { PanelId } from './workspace/panels';
  * Where a tool belongs (decision 0108): the project menu, one of the Design side's five groups, the Tables side, or
  * `always` for what's there whatever the side or group.
  */
-export type Stage = 'project' | 'strings' | 'walls' | 'surfaces' | 'solids' | 'geology' | 'tables' | 'always';
+export type Stage = 'project' | 'strings' | 'walls' | 'surfaces' | 'solids' | 'geology' | 'tables' | 'schedule' | 'always';
 
-/** The two sides of the app (decision 0108): design work in the view, and table work on to the schedule. */
-export type Side = 'design' | 'tables';
+/**
+ * The three sides of the app (decisions 0108, 0123): design work in the view, table work, and the schedule played in the
+ * view with its setup and results round it.
+ */
+export type Side = 'design' | 'tables' | 'schedule';
 
 /** The Design side's groups, a tab each on the ribbon, in the order the work is done. */
 export const STAGES: readonly { id: Group; title: string }[] = [
@@ -40,6 +43,7 @@ const TITLES: Record<Exclude<Stage, 'always'>, string> = {
   solids: 'Solids',
   geology: 'Geology',
   tables: 'Tables',
+  schedule: 'Schedule',
 };
 
 /** The pictures tools are drawn with, by name. */
@@ -320,7 +324,8 @@ export const TOOLS: readonly Tool[] = [
   { key: 'tables', stage: 'tables', label: 'Tables side', tip: "every table of the project, + New table, and the library: the Tables side's front screen", icon: 'reserves-table', panel: 'tables' },
   { key: 'dataflows', stage: 'tables', label: 'Library', tip: "the standard parameter tables, dataflows and recipes a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
   { key: 'results', stage: 'tables', label: 'Results', tip: "a table's grid, its leaves grouped by strip, block or seam, or a node broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'results' },
-  { key: 'schedule', stage: 'tables', label: 'Schedule', tip: 'a schedule of a table: its units, processes, rates, calendars and downtime set up a unit at a time, checked, and run (0100, 0120)', icon: 'report', panel: 'schedule' },
+  // The Schedule side (decision 0123): its schedules down the left, the view with the timeline under it, setup and results under that.
+  { key: 'schedule', stage: 'schedule', label: 'Schedule side', tip: 'each schedule of a table set up, run and played in the view, a period at a time, with its setup and results under it (0100, 0120, 0123)', icon: 'report', panel: 'schedule' },
   { key: 'params', stage: 'tables', label: 'Parameters', tip: 'the open table\'s own parameter tables and dataflows edited as grids, a picked solid\'s values marked where they come from', icon: 'parameters', panel: 'params' },
   // The Tables panel under the view: the Objects table, or any table picked at its head (decision 0108: on Design).
   { key: 'restable', stage: 'solids', label: 'Tables', tip: "every table: the objects, and each reserves table's leaves as a grid grouped by strip, block or seam, or a node's fields broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'restable' },
@@ -474,7 +479,7 @@ export const ROWS: Record<RowId, readonly RowItem[]> = {
   geology: ['import.vulcan_grid', 'seam.suggest', 'seam.build', 'seam.relink', '|', 'reserves:interrogate', 'reserves:compare'],
   // The Tables side's list down the left (decision 0108, workstream 4), in the order the work flows: no ribbon row of its
   // own there, the list is the row; Find a command lists them.
-  tables: ['case', 'dataflows', 'schedule', '|', 'tables'],
+  tables: ['case', 'dataflows', '|', 'tables'],
 };
 
 /** At the end of every Design row: what works on whatever is picked, strings, surfaces, solids and grids alike. */
@@ -549,12 +554,12 @@ export function findScore(tool: Tool, typed: string): number {
   return score;
 }
 
-/** Every tool for Find a command: the project menu, each Design group in the order the work is done, the Tables side, then what's always there. */
+/** Every tool for Find a command: the project menu, each Design group in the order the work is done, the Tables side, the Schedule side, then what's always there. */
 export const findGroups = (): { title: string; tools: Tool[] }[] =>
-  (['project', ...STAGES.map((s) => s.id), 'tables', 'always'] as const).map((stage) => ({ title: stageTitle(stage), tools: stageTools(stage) }));
+  (['project', ...STAGES.map((s) => s.id), 'tables', 'schedule', 'always'] as const).map((stage) => ({ title: stageTitle(stage), tools: stageTools(stage) }));
 
 /** The side a tool's work is on: the Tables side's own, or Design for the rest (the project menu and what's always there go with either). */
-export const sideOfStage = (stage: Stage): Side | null => (stage === 'tables' ? 'tables' : stage === 'project' || stage === 'always' ? null : 'design');
+export const sideOfStage = (stage: Stage): Side | null => (stage === 'tables' || stage === 'schedule' ? stage : stage === 'project' || stage === 'always' ? null : 'design');
 
 /** The tools that can add a step to a workflow, for the canvas. */
 export const stepTools = (): (Tool & { panel: PanelId; command: string; step: { takes: string } })[] =>

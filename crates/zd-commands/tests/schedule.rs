@@ -834,3 +834,82 @@ fn timing_the_groups_plan_at_the_large_mine_s_size() {
     assert_eq!(view.groupings[1].counts[0], 160 * 140, "every 5 on 700 blocks is 140 groups a strip");
     println!("groups plan: 224,000 leaves, 112,000 blocks, two groupings: {ms:.0} ms, {:.1} MB as JSON", bytes as f64 / 1e6);
 }
+
+/// The Schedule side plays a run on its table's solids (0123, SS1): two strips of three blocks of seam U, each a box solid
+/// on the blocks layer with its Strip, Block and Seam, and one more block, S9 B1, that the table hasn't. Run, each of the
+/// six is found as the leaf of the same words, S9 B1 isn't listed, and the one layer is named once. Before a run, nothing.
+#[test]
+fn a_run_s_leaves_are_found_on_its_table_s_solids_for_the_view_to_play() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(2, 3, &["U"], 10_000.0, 5_000.0), &["U"]);
+    for i in 1..=2 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(&mut s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    leaf_solid(&mut s, "S9", "B1", (0.0, 100.0), (500.0, 550.0));
+    let equipment = import(&mut s, "Equipment", "unit,calendar
+EX1,Site
+LD1,Site
+");
+    let calendars = import(&mut s, "Site calendar", "calendar,from,hours
+Site,2027-01-30,17.5
+");
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    let before = zd_commands::builtin::schedule_solid_leaves(s.project(), id).unwrap();
+    assert!(before.ids.is_empty() && before.layers.is_empty(), "no run, nothing to play");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+
+    let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
+    let found = zd_commands::builtin::schedule_solid_leaves(s.project(), id).unwrap();
+    assert_eq!(found.ids.len(), 6, "S9 B1 isn't in the table");
+    for (solid, &leaf) in found.ids.iter().zip(&found.leaf) {
+        let o = s.project().objects().find(|o| o.id.to_string() == *solid).unwrap();
+        assert_eq!(r.leaves[leaf as usize].join(" "), format!("{} U", o.name), "{} is the leaf of its own words", o.name);
+    }
+    let blocks = s.project().objects().find(|o| o.name == "S1 B1").unwrap().layer.to_string();
+    assert_eq!(found.layers, [blocks]);
+}
+
+/// Copy (0123, decision 4): the copy schedules the same table with a copy of each setup table named for it, so a change
+/// to the copy's rates leaves the original's as they were; it has no run until it's run, then finishes when the original
+/// did (same setup, same answer). One undo takes the copy and its tables away; a name taken is refused.
+#[test]
+fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\nLD1,Site\n");
+    let calendars = import(&mut s, "Site calendar", "calendar,from,hours\nSite,2027-01-30,17.5\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let base = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    s.run("schedule.run", json!({ "schedule": base })).unwrap();
+    let objects = s.project().objects().count();
+
+    let r = s.run("schedule.copy", json!({ "schedule": base, "name": "Faster" })).unwrap();
+    assert_eq!(created(&r).len(), 8, "seven setup tables and the schedule");
+    let copy = s.project().objects().find(|o| o.name == "Faster").unwrap().id;
+    let setup = |s: &Session, id| zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let part = |v: &zd_commands::builtin::ScheduleSetupView, p: &str| v.parts.iter().find(|x| x.part == p).unwrap().clone();
+    let (b, c) = (setup(&s, base), setup(&s, copy));
+    assert_eq!(part(&b, "table").id, part(&c, "table").id, "the same table scheduled");
+    assert_ne!(part(&b, "rates").id, part(&c, "rates").id, "its own rates table");
+    assert_eq!(part(&c, "rates").name.as_deref(), Some("Faster rates"));
+    assert!(zd_commands::builtin::schedule_results(s.project(), copy).unwrap().is_none(), "no run of its own yet");
+
+    let rates = part(&c, "rates").id.unwrap();
+    s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "rate"], "rows": [["EX1", "Waste dig", "2000"], ["LD1", "Coal dig", "500"]] })).unwrap();
+    assert_eq!(numbers(&table(&s, ids.rates), "rate"), [1000.0, 500.0], "the original's rates as they were");
+    s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "rate"], "rows": [["EX1", "Waste dig", "1000"], ["LD1", "Coal dig", "500"]] })).unwrap();
+    s.run("schedule.run", json!({ "schedule": copy })).unwrap();
+    let end = |s: &Session, id| zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap().end;
+    assert_eq!(end(&s, copy), end(&s, base));
+
+    let e = s.run("schedule.copy", json!({ "schedule": base, "name": "faster" })).unwrap_err().to_string();
+    assert!(e.contains("there's already something called faster"), "{e}");
+    for _ in 0..4 {
+        s.undo().unwrap();
+    }
+    assert_eq!(s.project().objects().count(), objects, "the copy and its tables gone");
+}

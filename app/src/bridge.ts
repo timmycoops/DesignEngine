@@ -945,6 +945,16 @@ export interface TaskWordsView {
 
 export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
 export const scheduleTask = (schedule: string, index: number) => invoke<TaskWordsView>('schedule_task', { schedule, index });
+/**
+ * The scheduled table's solids each leaf of a schedule's last run is, for the Schedule side to play it in the view
+ * (decision 0123): a solid's id and its leaf among the results' leaves, and the layers those solids are on.
+ */
+export interface SolidLeavesView {
+  ids: string[];
+  leaf: number[];
+  layers: string[];
+}
+export const scheduleSolidLeaves = (schedule: string) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

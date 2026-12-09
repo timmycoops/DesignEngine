@@ -26,9 +26,9 @@ function engineCommands() {
 test('every tool is listed once, in one stage', () => {
   const keys = TOOLS.map((t) => t.key);
   assert.equal(new Set(keys).size, keys.length, 'a key twice');
-  const stages = new Set([...STAGES.map((s) => s.id), 'project', 'tables', 'always']);
+  const stages = new Set([...STAGES.map((s) => s.id), 'project', 'tables', 'schedule', 'always']);
   for (const tool of TOOLS) assert.ok(stages.has(tool.stage), `${tool.key} is in ${tool.stage}, which is no stage`);
-  for (const id of [...STAGES.map((s) => s.id), 'project', 'tables']) assert.ok(stageTools(id).length > 0, `${id} has no tools`);
+  for (const id of [...STAGES.map((s) => s.id), 'project', 'tables', 'schedule']) assert.ok(stageTools(id).length > 0, `${id} has no tools`);
   // The Design side's groups, a ribbon tab each (decision 0108).
   assert.equal(STAGES.map((s) => s.title).join(' · '), 'Strings · Walls · Surfaces · Solids · Geology');
 });
@@ -92,8 +92,9 @@ test('every row holds tools that exist, named in words, and each tool is on one 
   assert.deepEqual(names(ROWS.surfaces), ['Compare', 'Merge', 'Trim plan', 'Triangulate', 'Surface between']);
   assert.deepEqual(names(ROWS.solids), ['Between surfaces', 'Strips by faces', 'By surface or RL', 'By seams', 'By benches', 'By blocks', 'Objects table', 'Repair', 'New table']);
   assert.deepEqual(names(ROWS.geology), ['Import seam grids', 'Suggest definition', 'Build seam model', 'Relink geology', 'Interrogate', 'Compare blocks']);
-  // The Tables side's list down the chain (decision 0108, workstream 4), then the side's own panel.
-  assert.deepEqual(names(ROWS.tables), ['Table', 'Library', 'Schedule', 'Tables side']);
+  // The Tables side's list down the chain (decision 0108, workstream 4), then the side's own panel; the schedule has a
+  // side of its own (decision 0123).
+  assert.deepEqual(names(ROWS.tables), ['Table', 'Library', 'Tables side']);
   assert.deepEqual(names(EDIT_ROW), ['Move', 'Rotate', 'Mirror', 'Delete']);
   // The project menu: the project's files, Open, Import and Export as menus within it, and the machine's settings.
   assert.deepEqual(names(PROJECT_MENU), ['New', 'Save as', 'Licence', 'View controls']);
@@ -124,7 +125,9 @@ test('every tool on the old one row is one click from its group or side, and eve
   assert.ok(opens('walls', 'face') && opens('walls', 'builder'));
   assert.ok(opens('solids', 'cut') && opens('solids', 'restable'));
   assert.ok(opens('geology', 'reserves'));
-  assert.ok(['case', 'dataflows', 'schedule'].every((item) => opens('tables', item)));
+  assert.ok(['case', 'dataflows'].every((item) => opens('tables', item)));
+  // The schedule is a side of its own, one click on the switch (decision 0123).
+  assert.equal(toolByKey('schedule').stage, 'schedule');
   assert.deepEqual(ALWAYS_ROW, ['workflow']);
   const project = new Set(itemTools(PROJECT_MENU).map((t) => t.key));
   for (const tool of [...menuTools('open'), ...menuTools('import'), ...menuTools('export')]) assert.ok(project.has(tool.key), tool.key);
@@ -136,6 +139,7 @@ test('every tool on the old one row is one click from its group or side, and eve
 
 test('a tool is on a side: the Tables side its own, Design the groups, the project menu and what is always there either', () => {
   assert.equal(sideOfStage('tables'), 'tables');
+  assert.equal(sideOfStage('schedule'), 'schedule');
   for (const { id } of STAGES) assert.equal(sideOfStage(id), 'design');
   assert.equal(sideOfStage('project'), null);
   assert.equal(sideOfStage('always'), null);
@@ -143,9 +147,10 @@ test('a tool is on a side: the Tables side its own, Design the groups, the proje
     const tool = panelTool(p.id);
     const side = sideOfStage(tool.stage);
     if (p.side === 'tables') assert.equal(side, 'tables', `${p.id} is a Tables panel, its tool on Tables`);
+    if (p.side === 'schedule') assert.equal(side, 'schedule', `${p.id} is the Schedule side's panel, its tool on Schedule`);
     if (!p.side && side) assert.equal(side, 'design', `${p.id} is a Design panel, its tool on Design`);
   }
-  assert.deepEqual(PANELS.filter((p) => p.side).map((p) => `${p.id} ${p.side}`), ['tables tables', 'case tables', 'dataflows tables', 'params tables', 'results tables', 'schedule tables']);
+  assert.deepEqual(PANELS.filter((p) => p.side).map((p) => `${p.id} ${p.side}`), ['tables tables', 'schedule schedule', 'case tables', 'dataflows tables', 'params tables', 'results tables']);
   assert.equal(panelSide('case'), 'tables');
   assert.equal(panelSide('restable'), 'design', 'the Objects table under the view; the Tables side has its own');
   assert.equal(panelSide('builder'), 'design');
@@ -256,7 +261,7 @@ test("a panel's choices take their names and their lines from the list", () => {
 
 test('Find a command lists every tool once, under its own name, a stage at a time', () => {
   const groups = findGroups();
-  assert.deepEqual(groups.map((g) => g.title), ['Project', 'Strings', 'Walls', 'Surfaces', 'Solids', 'Geology', 'Tables', 'Always there']);
+  assert.deepEqual(groups.map((g) => g.title), ['Project', 'Strings', 'Walls', 'Surfaces', 'Solids', 'Geology', 'Tables', 'Schedule', 'Always there']);
   const keys = groups.flatMap((g) => g.tools.map((t) => t.key));
   assert.deepEqual([...keys].sort(), TOOLS.map((t) => t.key).sort());
   // A tool is found and picked by its name, so no two tools share one.

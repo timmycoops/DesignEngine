@@ -32,6 +32,9 @@ import { SurfacesPanel } from '@/panels/SurfacesPanel';
 import { LicencePanel } from '@/panels/LicencePanel';
 import { ViewControlsPanel } from '@/panels/ViewControlsPanel';
 import { TablesSidePanel } from '@/panels/TablesSidePanel';
+import { ScheduleSidePanel } from '@/panels/ScheduleSide';
+import { setScheduleShower } from './scheduleSide';
+import { setSideNow } from './sideNow';
 import { type Dock, isItem, type PanelId, PANELS, panelSide, TOOL_DOCK_WIDTH } from './panels';
 import { openItem, poppedNow, type Section, setPopped, setPopper } from './tablesSide';
 import type { Side } from '@/tools';
@@ -64,7 +67,7 @@ const components: Record<PanelId | 'viewport' | (typeof RETIRED)[number], () => 
   dataflows: () => null,
   params: () => null,
   results: () => null,
-  schedule: () => null,
+  schedule: ScheduleSidePanel,
   make: () => null,
   licence: LicencePanel,
   viewcontrols: ViewControlsPanel,
@@ -123,43 +126,50 @@ function writeEdges(edges: Record<string, Edge>) {
   }
 }
 
-/** The side the workspace is on (decision 0108): Design's docks round the view, or the Tables side's group filling the window. */
+/**
+ * The side the workspace is on (decisions 0108, 0123): Design's docks round the view, or the Tables or Schedule side's
+ * group filling the window.
+ */
 let currentSide: Side = 'design';
-/** Design's docks' sizes as they stood the last time Design was in front, put back as the Tables side comes and goes. */
+/** The side changed: kept here and said to the panels that follow it (the Schedule side lends itself the view). */
+function setCurrentSide(side: Side) {
+  currentSide = side;
+  setSideNow(side);
+}
+/** Design's docks' sizes as they stood the last time Design was in front, put back as the other sides come and go. */
 let designDocks: Held[] = [];
 /** Told when a panel of the other side is asked for, so App switches its side and ribbon with it. */
 let onSideAsked: ((side: Side) => void) | null = null;
 
-
-/** A panel the Tables side shows: its own, and one that goes with either side. */
-const onTables = (id: string) => panelSide(id) !== 'design';
+/** The sides that fill the window with a group of their own, and the panel that's each side's own. */
+type OwnSide = Exclude<Side, 'design'>;
+const OWN_SIDES: readonly OwnSide[] = ['tables', 'schedule'];
+const SIDE_PANEL: Record<OwnSide, PanelId> = { tables: 'tables', schedule: 'schedule' };
 
 /**
- * The Tables side's group: the one holding a Tables panel and none of Design's, never the view's. It fills the window on
- * the Tables side and is hidden on Design, its panels kept as they were left.
+ * A side's group: the one holding that side's panels and none of another's, never the view's. It fills the window on its
+ * side and is hidden on the others, its panels kept as they were left.
  */
-function tablesGroup(api: DockviewApi): DockviewGroupPanel | undefined {
+function sideGroup(api: DockviewApi, side: OwnSide): DockviewGroupPanel | undefined {
   return api.groups.find(
-    (g) =>
-      g.api.location.type === 'grid' &&
-      g.panels.length > 0 &&
-      !g.panels.some((p) => p.id === 'viewport') &&
-      g.panels.every((p) => onTables(p.id)) &&
-      g.panels.some((p) => panelSide(p.id) === 'tables'),
+    (g) => g.api.location.type === 'grid' && g.panels.length > 0 && !g.panels.some((p) => p.id === 'viewport') && g.panels.every((p) => panelSide(p.id) === side),
   );
 }
+
+/** Whether a group is the Tables or the Schedule side's own: no dock of Design's. */
+const isSideGroup = (api: DockviewApi, group: DockviewGroupPanel) => OWN_SIDES.some((side) => sideGroup(api, side) === group);
 
 /** A group of its own under the view, empty, for a side's panels to be moved into. */
 const groupUnderView = (api: DockviewApi) => api.addGroup({ referencePanel: 'viewport', direction: 'below' });
 
 /**
- * The Tables panels open, gathered into the Tables side's group (made under the view if there's none): those of a
- * layout saved before the two sides sat in the tables dock beside Design's.
+ * A side's panels open, gathered into its group (made under the view if there's none): those of a layout saved before
+ * the sides sat in the tables dock beside Design's.
  */
-function gatherTables(api: DockviewApi): DockviewGroupPanel | undefined {
-  let group = tablesGroup(api);
+function gatherSide(api: DockviewApi, side: OwnSide): DockviewGroupPanel | undefined {
+  let group = sideGroup(api, side);
   for (const p of PANELS) {
-    if (p.side !== 'tables') continue;
+    if (p.side !== side) continue;
     const panel = api.getPanel(p.id);
     // One in a window of its own stays there (decision 0109).
     if (!panel || panel.group === group || panel.group.api.location.type !== 'grid') continue;
@@ -170,13 +180,13 @@ function gatherTables(api: DockviewApi): DockviewGroupPanel | undefined {
 }
 
 /**
- * Puts the workspace on a side (decision 0108). Tables: its panels gathered into their group, which fills the window
- * (the Reserves case opened if none is). Design: that group hidden, Design's docks round the view as they were left.
+ * Puts the workspace on a side (decisions 0108, 0123). Tables or Schedule: its panels gathered into their group, which
+ * fills the window, the other side's group hidden. Design: both hidden, Design's docks round the view as they were left.
  */
 export function showSide(api: DockviewApi, side: Side) {
-  // Design's docks keep their sizes as the Tables side's group comes and goes beside them: as they stood on Design.
+  // Design's docks keep their sizes as the other sides' groups come and go beside them: as they stood on Design.
   if (currentSide === 'design' && !api.hasMaximizedGroup()) designDocks = dockSizes(api);
-  currentSide = side;
+  setCurrentSide(side);
   // Tables asked for while the Tables side is in its own window (decision 0109): it comes back first, and the side is
   // put on the layout once it's back in the grid (`backFromWindow`).
   if (side === 'tables' && poppedGroup(api)) {
@@ -185,14 +195,21 @@ export function showSide(api: DockviewApi, side: Side) {
   }
   if (side === 'design') {
     if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
-    gatherTables(api)?.api.setVisible(false);
-    const tables = tablesGroup(api);
-    holdDocks(api, designDocks.filter((h) => h.group !== tables));
+    const away = OWN_SIDES.map((s) => gatherSide(api, s));
+    for (const g of away) g?.api.setVisible(false);
+    holdDocks(api, designDocks.filter((h) => !away.includes(h.group)));
     keepMounted(api);
     onMinimisedChange?.();
     return;
   }
-  const group = tablesSideGroup(api);
+  const group = ownSideGroup(api, side);
+  for (const other of OWN_SIDES) {
+    const g = other === side ? undefined : sideGroup(api, other);
+    if (g && g !== group && g.api.isVisible) {
+      if (g.api.isMaximized()) api.exitMaximizedGroup();
+      g.api.setVisible(false);
+    }
+  }
   holdDocks(api, designDocks);
   if (!group.api.isMaximized()) {
     if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
@@ -202,17 +219,18 @@ export function showSide(api: DockviewApi, side: Side) {
   onMinimisedChange?.();
 }
 
-/** The Tables side's group, its panels gathered in, made under the view if there's none, and shown. */
-function tablesSideGroup(api: DockviewApi): DockviewGroupPanel {
-  let group = gatherTables(api);
+/** A side's group, its panels gathered in, made under the view if there's none, and shown. */
+function ownSideGroup(api: DockviewApi, side: OwnSide): DockviewGroupPanel {
+  const own = SIDE_PANEL[side];
+  let group = gatherSide(api, side);
   if (!group) {
-    const made = PANELS.find((p) => p.id === 'tables')!;
+    const made = PANELS.find((p) => p.id === own)!;
     api.addPanel({ id: made.id, component: made.id, title: made.title, position: { referencePanel: 'viewport', direction: 'below' } });
-    group = api.getPanel('tables')!.group;
+    group = api.getPanel(own)!.group;
   }
   if (!group.api.isVisible) group.api.setVisible(true);
-  // The Tables panel alone fills its group with no tab over it, as the view has none (decision 0108, workstream 4).
-  const alone = group.panels.length === 1 && group.panels[0].id === 'tables';
+  // The side's own panel alone fills its group with no tab over it, as the view has none (decision 0108, workstream 4).
+  const alone = group.panels.length === 1 && group.panels[0].id === own;
   if (group.header.hidden !== alone) group.header.hidden = alone;
   return group;
 }
@@ -232,7 +250,7 @@ let poppedWindow: Window | null = null;
 async function popOutTables(api: DockviewApi) {
   if (poppedGroup(api)) return poppedWindow?.focus();
   if (currentSide === 'design' && !api.hasMaximizedGroup()) designDocks = dockSizes(api);
-  const group = tablesSideGroup(api);
+  const group = ownSideGroup(api, 'tables');
   if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
   const position = {
     left: window.screenX + 60,
@@ -275,7 +293,7 @@ function backFromWindow(api: DockviewApi) {
   poppedWindow = null;
   closePoppedWindows();
   if (backToTables && currentSide !== 'tables') {
-    currentSide = 'tables';
+    setCurrentSide('tables');
     onSideAsked?.('tables');
   }
   backToTables = false;
@@ -415,9 +433,8 @@ function toggleFill(group: DockviewGroupPanel) {
  */
 function dockGroup(api: DockviewApi, dock: Dock): DockviewGroupPanel | undefined {
   const count = (g: DockviewGroupPanel) => g.panels.filter((p) => dockOf(p.id) === dock).length;
-  const tables = tablesGroup(api);
   return api.groups
-    .filter((g) => g.api.location.type === 'grid' && count(g) > 0 && g !== tables && !g.panels.some((p) => p.id === 'viewport'))
+    .filter((g) => g.api.location.type === 'grid' && count(g) > 0 && !isSideGroup(api, g) && !g.panels.some((p) => p.id === 'viewport'))
     .sort((a, b) => count(b) - count(a))[0];
 }
 
@@ -519,14 +536,14 @@ export function showPanel(api: DockviewApi, id: PanelId) {
     onSideAsked?.(side);
     showSide(api, side);
   }
-  if (currentSide !== 'design' && onTables(id)) return showOnTables(api, id);
+  if (currentSide !== 'design' && panelSide(id) === currentSide) return showOnSide(api, id, currentSide);
   bringToFront(api, id);
   keepMounted(api);
 }
 
-/** A panel shown on the Tables side: a tab in its group, which fills the window. */
-function showOnTables(api: DockviewApi, id: PanelId) {
-  const group = tablesGroup(api) ?? groupUnderView(api);
+/** A panel shown on its side: a tab in the side's group, which fills the window. */
+function showOnSide(api: DockviewApi, id: PanelId, side: OwnSide) {
+  const group = sideGroup(api, side) ?? groupUnderView(api);
   const open = api.getPanel(id);
   if (open && open.group !== group) open.api.moveTo({ group, position: 'center' });
   if (!open) {
@@ -534,7 +551,7 @@ function showOnTables(api: DockviewApi, id: PanelId) {
     api.addPanel({ id, component: id, title: made.title, position: { referenceGroup: group, direction: 'within' } });
   }
   api.getPanel(id)?.api.setActive();
-  showSide(api, 'tables');
+  showSide(api, side);
 }
 
 /**
@@ -542,7 +559,7 @@ function showOnTables(api: DockviewApi, id: PanelId) {
  * not yet saved, which a tab put away would lose, as Run in notebook brings the Notebook to the front beside it
  * (decision 0081, point 7).
  */
-const KEEP_MOUNTED: readonly PanelId[] = ['tables'];
+const KEEP_MOUNTED: readonly PanelId[] = ['tables', 'schedule'];
 
 function keepMounted(api: DockviewApi) {
   for (const id of KEEP_MOUNTED) {
@@ -626,7 +643,7 @@ export function resetLayout(api: DockviewApi) {
   if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
   // The layout from the start is Design's: the side goes back with it.
   if (currentSide !== 'design') onSideAsked?.('design');
-  currentSide = 'design';
+  setCurrentSide('design');
   api.clear();
   writeEdges({});
   defaultLayout(api);
@@ -649,8 +666,8 @@ function GroupActions({ group, panels, location }: IDockviewHeaderActionsProps) 
     return () => changed.dispose();
   }, [api, group]);
   if (!api || panels.some((p) => p.id === 'viewport') || (location && location.type !== 'grid')) return null;
-  // The Tables side's group is the side itself, filling the window or hidden: nothing to minimise, or put back under the view.
-  if (group === tablesGroup(api)) return null;
+  // A side's group is the side itself, filling the window or hidden: nothing to minimise, or put back under the view.
+  if (isSideGroup(api, group)) return null;
   const names = panels.map((p) => p.title ?? p.id).join(', ');
   const tables = panels.some((p) => dockOf(p.id) === 'results');
   const button = 'flex h-full items-center px-2 text-muted-foreground hover:text-foreground';
@@ -736,11 +753,10 @@ export function Workspace({
     if (!api) return;
     const refresh = () => {
       const edges = readEdges();
-      const tables = tablesGroup(api);
       setMinimised(
         api.groups
           // An empty group is no dock to bring back: the one dockview keeps while the Tables side is in its window.
-          .filter((g) => !g.api.isVisible && g.api.location.type === 'grid' && g !== tables && g.panels.length > 0)
+          .filter((g) => !g.api.isVisible && g.api.location.type === 'grid' && !isSideGroup(api, g) && g.panels.length > 0)
           .map((g) => ({ groupId: g.id, edge: edges[g.id] ?? 'right', panels: g.panels.map((p) => ({ id: p.id, title: p.title ?? p.id })) })),
       );
       setAllHidden(api.hasMaximizedGroup());
@@ -775,8 +791,8 @@ export function Workspace({
     });
     const closed = api.onDidRemoveGroup(() => {
       holdDocks(api, held);
-      // The Tables side's last tab closed: the side keeps a group, with the Reserves case in it.
-      if (currentSide !== 'design' && !tablesGroup(api)) showSide(api, currentSide);
+      // A side's last tab closed: the side keeps a group, with its own panel in it.
+      if (currentSide !== 'design' && !sideGroup(api, currentSide)) showSide(api, currentSide);
     });
     const fronted = api.onDidActivePanelChange(() => refresh());
     // The window resized, or the strips came or went: dockview scales every panel, so once it has, the docks are put
@@ -798,6 +814,12 @@ export function Workspace({
   }, [api, onShown]);
 
   onSideAsked = onSide;
+  // A schedule opened from anywhere (the Tables side, Find a command, the bench) puts the Schedule side in front (0123).
+  useEffect(() => {
+    if (!api) return;
+    setScheduleShower(() => showPanel(api, 'schedule'));
+    return () => setScheduleShower(null);
+  }, [api]);
   // The side App holds, put on the layout as it changes.
   useEffect(() => {
     if (api && side !== currentSide) showSide(api, side);

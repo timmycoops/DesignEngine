@@ -13,7 +13,7 @@ use zd_core::{Attributes, Body, Display, Layer, LayerId, Object, ObjectId, Objec
 use crate::state::{AppInner, TileId, geometry_key, is_drawn_surface, solid_tile_keys};
 
 /// The attributes the app reads by name, which go with each row. Everything else stays in the shell until asked for.
-pub const ROW_ATTRIBUTES: &[&str] = &["build", "build_id", "build_on", "build_record", "build_step", "copied_from", "face_design", "library", "library_item", "library_revision", "not_a_solid", "owner", "road", "road_face", "step", "strip"];
+pub const ROW_ATTRIBUTES: &[&str] = &["build", "build_id", "build_on", "build_record", "build_step", "copied_from", "face_design", "library", "library_item", "library_revision", "not_a_solid", "owner", "road", "road_face", "schedule", "schedule table", "step", "strip"];
 
 /// Attributes named this way go with a row too: the roads a crest records (decision 0041).
 pub const ROW_ATTRIBUTE_FAMILIES: &[&str] = &["road_top "];
