@@ -55,7 +55,7 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
 }
 
 /// A new setup table: its columns, entered, and its rows, words to be read as each column's kind.
-fn setup_table(columns: &[&str], rows: &[Vec<&str>]) -> Table {
+pub(crate) fn setup_table(columns: &[&str], rows: &[Vec<&str>]) -> Table {
     let cols = columns
         .iter()
         .enumerate()
@@ -67,7 +67,7 @@ fn setup_table(columns: &[&str], rows: &[Vec<&str>]) -> Table {
     Table { columns: cols, inputs: vec![TableIn::ByHand], ..Table::default() }
 }
 
-fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_core::Object>, CommandError> {
+pub(crate) fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_core::Object>, CommandError> {
     let o = inputs.object(id)?;
     match o.body {
         Body::Table(_) => Ok(o),
@@ -497,6 +497,24 @@ pub struct ScheduleSetupView {
     pub rules: Vec<RuleLinksView>,
     /// The tables its last run wrote (events, by month, by quarter, by year, by leaf), found by its name.
     pub results: Vec<ResultTableView>,
+    /// The project's parameter tables, each with what it filters on and its value columns: what a setup cell may name
+    /// (`Area settings › lag_days`, 0122 D2b), offered in the grids' lists (D2c).
+    pub params: Vec<ParamTableView>,
+}
+
+/// A parameter table as a setup cell may name it: its filters and its value columns with their units.
+#[derive(Debug, Clone, Serialize)]
+pub struct ParamTableView {
+    pub name: String,
+    pub filters: Vec<String>,
+    pub columns: Vec<ParamColumnView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ParamColumnView {
+    pub name: String,
+    pub unit: String,
+    pub numbers: bool,
 }
 
 /// A dependency rule as the check read it: its row, its rule and name, whether it's on, and its links.
@@ -517,7 +535,7 @@ pub struct ResultTableView {
     pub name: String,
 }
 
-fn words_of(v: &ColumnValues, r: usize) -> String {
+pub(crate) fn words_of(v: &ColumnValues, r: usize) -> String {
     match v {
         ColumnValues::Number(x) => x[r].map(|x| x.to_string()).unwrap_or_default(),
         ColumnValues::Text(w) => w[r].clone().unwrap_or_default(),
@@ -611,7 +629,19 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     }
     let ready = check.iter().all(|l| l.ok || !l.refuses);
     let results = super::schedule_results::result_tables(project, &o.name);
-    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results })
+    let mut params: Vec<ParamTableView> = project
+        .objects()
+        .filter_map(|o| match &o.body {
+            Body::ParameterTable(t) => Some(ParamTableView {
+                name: o.name.clone(),
+                filters: t.filters.clone(),
+                columns: t.columns.iter().map(|c| ParamColumnView { name: c.name.clone(), unit: c.unit.clone(), numbers: !c.text }).collect(),
+            }),
+            _ => None,
+        })
+        .collect();
+    params.sort_by_key(|a| a.name.to_lowercase());
+    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
 fn t_name(scheduled: &Option<(String, Arc<Table>)>) -> String {

@@ -94,6 +94,19 @@ impl Plan {
         (0..self.levels.len()).map(|k| self.level_word(t, k)).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" › ")
     }
 
+    /// A task's group in a grouping (0122), its leaves' groups each once, joined by `+`, as [`Plan::level_word`].
+    pub fn group_word(&self, t: usize, g: usize) -> String {
+        let words = &self.groups.list[g].words;
+        let mut said: Vec<&str> = Vec::new();
+        for &(r, _) in &self.tasks[t].parts {
+            let w = words[r].as_str();
+            if !said.contains(&w) {
+                said.push(w);
+            }
+        }
+        said.join("+")
+    }
+
     /// A task's word at a level: its leaves' words, each once, joined by `+`.
     pub fn level_word(&self, t: usize, k: usize) -> String {
         let mut said: Vec<&str> = Vec::new();

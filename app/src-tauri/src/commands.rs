@@ -271,6 +271,29 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     .await?
 }
 
+/// The Groups card's plan (0122, D2c): the scheduled table's blocks in plan and each leaf's groups, worked out each time
+/// it's asked.
+#[tauri::command]
+pub async fn schedule_groups(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleGroupsView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::schedule_groups(app.session.project(), schedule)
+    })
+    .await?
+}
+
+/// Each block solid of a schedule's table with the number its leaf is given, to colour the blocks by their group.
+#[tauri::command]
+pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::leaf_values_by_solid(app.session.project(), schedule, &values)
+    })
+    .await?
+}
+
 /// A schedule's Results tab (S2): read from the tables its last run wrote; none until it's run.
 #[tauri::command]
 pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {

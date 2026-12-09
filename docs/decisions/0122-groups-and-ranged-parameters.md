@@ -134,6 +134,37 @@ lookup passed the row gives the same 120 h as the keys by hand.
 Timing, release, the large mine's size (224,000 leaves, 448,000 tasks), Mining group every `Area settings › n` and the
 across strips lag from Area settings: groups in 167 ms, linked in 1.24 s.
 
+**D2c, the app** (2026-12-08). The schedule's setup page has a Groups card (Show › Groups): the Groups table edited
+in place on the Dependencies card's grid, `how` from a list, each row's leaves counted beside it, and the six ways said
+under it; Make a groups table where the schedule has none. Under the grid, the plan (`ScheduleGroupsPlan.tsx`): the
+scheduled table's blocks in plan from their solids (strips across and blocks down where the table has none), coloured by
+the grouping picked (named groups a colour each, made groups a colour each in turn along a strip, each strip one on, so
+neighbours differ both ways), the seam or bench each block shows picked where groups differ by horizon, the strings its
+rows name dashed over it, and on hover a block's groups and the rows that set them. A box dragged picks blocks (Shift
+adds); Put in group writes `schedule.put_in_group`: a range row in the fewest words that keep exactly the picked blocks
+(`strip: S1-S3; block: B1-B4`; strips sharing their blocks together, a level above the strip said only where the table
+has more than one word on it, each block by name where a short list would keep another, a row a run of strips
+otherwise), read back through the filter to prove it, put ahead of the grouping's other rows so it wins there; a
+schedule with no Groups table is given one in the same undo. Colour the blocks in the view gives the table's block
+solids the plan's colours (`schedule_leaf_values`), a legend over the view with Stop; one colouring of the blocks at a
+time, as by a field or a seam grid. The run's event log and by-leaf table carry each grouping as a column of words after
+the levels. Every setup grid's cells a parameter may fill offer the project's parameter columns in their list
+(`ScheduleSetupView.params`): the dependencies' `lag` and `until`, the Groups `value` and `order`; `group` and `within`
+offer the groupings. The check's `Groups made` line is D2a's.
+
+Tests: `schedule_groups` on the twelve box solids gives each block's extent exactly (S3 B2 at 100-200 by 100-150 m),
+Area's groups and the rows that set them, the polygon; Put in group on S3 and S4's B2 and B3 writes `strip: S3, S4;
+block: B2, B3` ahead of Area's rows, so those four go East and South keeps two; a pick of whole runs is said `strip:
+S2-S4; block: B1-B3`; one that isn't a rectangle a row a strip; a block not in the table and a grouping named as a level
+refused; the run's tables carry Area (`zd-commands/tests/schedule.rs`, `zd-sched` periods tests). The plan's colours,
+boxes and picks (`app/tests/scheduleGroups.test.mjs`). Bench `--schedule`: Area settings saved, the plan's 24 blocks, a
+box over S1 to S3 picks 12, put in Area North as `strip: S1-S3; block: B1-B4`, rows for South and Mining group every
+`Area settings › n` (offered in the list), the check's 2 and 12 groups on 48 leaves and each row's 24, 24 and 48 leaves,
+the plan coloured by Mining group, the lag's list offering `Area settings › lag_days`.
+
+Timing, release, the large mine's size (160 strips of 700 blocks, two seams, 224,000 leaves; Area by range, Mining group
+every 5; no solids): the plan's view worked out in 548 ms, 6.1 MB as JSON, again on each edit while the card is open.
+
 ## Known limits
 
 - The `formula` way (`def group(row, p):`) is not built in D2a or D2b: it needs a script that gives words, which
@@ -144,5 +175,9 @@ across strips lag from Area settings: groups in 167 ms, linked in 1.24 s.
   before.
 - A block's centre is the middle of its solids' extent in plan, not its centroid: an L-shaped block could fall the
   wrong side of a polygon that cuts close to it.
+- Put in group picks on the Groups card's plan only, not yet in the 3D view or the task table; a pick is said as range
+  rows, never yet saved as a named range on the table (decision 6's second half).
+- The plan draws a block as its solids' extent, a rectangle in plan: blocks of a strip at an angle overlap at their
+  corners, and a box picks what its rectangle touches.
 - A link from a whole area to a whole area links every last task of one to every first task of the other (North's 120
   U leaves to South's first block is 120 links); D4's holding links will cut them down.
