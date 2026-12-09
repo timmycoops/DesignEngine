@@ -101,6 +101,7 @@ fn main() {
             commands::schedule_leaf_values,
             commands::schedule_results,
             commands::schedule_task,
+            commands::schedule_solid_leaves,
             commands::case_headlines,
             commands::tables_list,
             commands::table_run_steps,

@@ -12,7 +12,7 @@ const MOST = 50;
 
 const isGroup = (value: unknown): value is Group => STAGES.some((s) => s.id === value);
 // Both, remembered before it was taken out (decision 0109), reads as Design.
-const isSide = (value: unknown): value is Side => value === 'design' || value === 'tables';
+const isSide = (value: unknown): value is Side => value === 'design' || value === 'tables' || value === 'schedule';
 
 /** What's remembered under `key`, a project's path to its value, newest last; anything that isn't one dropped. */
 function remembered<T>(storage: Pick<Storage, 'getItem'>, key: string, is: (v: unknown) => v is T): [string, T][] {

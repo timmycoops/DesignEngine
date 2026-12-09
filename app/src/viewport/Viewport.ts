@@ -9,6 +9,7 @@ import { valueColours } from './ramp';
 import { type Bands, bandsFor, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
 import { valueBands } from './bands';
 import { SolidFlags } from './solidFlags';
+import { play, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -187,6 +188,9 @@ export class Viewport {
   readonly controls: CameraController;
 
   private surfaces: THREE.Group[] = [];
+  /** The layers a schedule is playing on, with their tables (decision 0123). */
+  private playing: { group: THREE.Group; table: PlayTable; material: THREE.NodeMaterial }[] = [];
+  private playPalette: THREE.DataTexture | null = null;
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
   private statFrames = 0;
@@ -558,10 +562,15 @@ export class Viewport {
       // the layer is seen through.
       const flags = group.userData.flags as SolidFlags | null | undefined;
       const walls = !flags || flags.hiddenCount > 0 || !!group.userData.seeThrough;
+      // Playing, a tile's walls show from its first start on; with one unit's solids only, everywhere.
+      const playing = !!group.userData.playing;
+      const playAll = playing && (play.onlyUnit.value as number) >= 0;
+      const byState = playing && (play.colourBy.value as number) === 0;
+      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (byState && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
       const details = group.userData.detail as ChunkDetail[] | undefined;
       if (!details) {
         for (const child of group.children) {
-          if (child.userData.shared) child.visible = walls;
+          if (child.userData.shared) child.visible = wallsOf(child);
           const geometry = (child as THREE.Mesh).geometry;
           if (child.visible && geometry?.boundingBox && this.frustum.intersectsBox(geometry.boundingBox)) drawn += (geometry.index?.count ?? 0) / 3;
         }
@@ -570,8 +579,8 @@ export class Viewport {
       for (const chunk of details) {
         const box = chunk.full.geometry.boundingBox!;
         if (chunk.full.userData.shared) {
-          chunk.full.visible = walls;
-          if (walls && this.frustum.intersectsBox(box)) drawn += chunk.triangles[0];
+          chunk.full.visible = wallsOf(chunk.full);
+          if (chunk.full.visible && this.frustum.intersectsBox(box)) drawn += chunk.triangles[0];
           continue;
         }
         let pick = 0;
@@ -1034,6 +1043,89 @@ export class Viewport {
 
   holdFrames(ms: number): void {
     this.heldUntil = ms > 0 ? performance.now() + ms : 0;
+  }
+
+  /**
+   * Plays a schedule on the solid layers it reached (decision 0123): each layer's solids take their tasks from `tasksOf` by id,
+   * coloured by `colours` a unit. Returns how many solids it reached and how long the tables took to make.
+   */
+  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[]): { solids: number; layers: number; ms: number } {
+    this.stopPlay();
+    const t0 = performance.now();
+    this.playPalette = unitPalette(colours);
+    let solids = 0;
+    let layers = 0;
+    for (const group of this.surfaces) {
+      const flags = group.userData.flags as SolidFlags | null | undefined;
+      const first = group.children.find((c) => !c.userData.level) as THREE.Mesh | undefined;
+      if (!flags || !first || !(first.material instanceof THREE.MeshStandardNodeMaterial)) continue;
+      const table = new PlayTable(flags, solidExtents(group, flags.ids.length), tasksOf);
+      if (table.reached === 0) {
+        table.dispose();
+        continue;
+      }
+      table.apply(first.material, flags, this.playPalette);
+      group.userData.playing = true;
+      // Each tile's shared walls: needed only once one of its solids has started.
+      for (const child of group.children) if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
+      this.playing.push({ group, table, material: first.material });
+      // Hidden layers play too (shown later, they're at the same time), but only those on show are counted.
+      if (group.visible) {
+        solids += table.reached;
+        layers++;
+      }
+    }
+    return { solids, layers, ms: performance.now() - t0 };
+  }
+
+  /** Puts every played layer back as it was. */
+  stopPlay(): void {
+    for (const { group, table, material } of this.playing) {
+      stopPlaying(material);
+      table.dispose();
+      group.userData.playing = false;
+    }
+    this.playing = [];
+    this.playPalette?.dispose();
+    this.playPalette = null;
+  }
+
+  get isPlaying(): boolean {
+    return this.playing.length > 0;
+  }
+
+  /**
+   * The middle of the work at `now`, in the view's coordinates: the solids being dug, on every layer playing and on show;
+   * null with none being dug.
+   */
+  workAt(now: number): THREE.Vector3 | null {
+    const sum: [number, number, number, number] = [0, 0, 0, 0];
+    for (const { group, table } of this.playing) {
+      if (!group.visible) continue;
+      const part: [number, number, number, number] = [0, 0, 0, 0];
+      table.addWorking(now, part);
+      if (part[3] === 0) continue;
+      const middle = new THREE.Vector3(part[0] / part[3], part[1] / part[3], part[2] / part[3]).applyMatrix4(group.matrixWorld);
+      sum[0] += middle.x * part[3];
+      sum[1] += middle.y * part[3];
+      sum[2] += middle.z * part[3];
+      sum[3] += part[3];
+    }
+    return sum[3] > 0 ? new THREE.Vector3(sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]) : null;
+  }
+
+  /** Slides the view a `share` of the way from its target toward `point` (Follow the work): its angle and distance kept. */
+  followTowards(point: THREE.Vector3, share: number): void {
+    const by = point.clone().sub(this.controls.target).multiplyScalar(Math.min(1, Math.max(0, share)));
+    if (by.lengthSq() > 1e-6) this.slideBy(by);
+  }
+
+  /** Moves the camera's target, and the camera with it, by `by`: the view slid along, its angle and distance kept. */
+  slideBy(by: THREE.Vector3): void {
+    this.controls.target.add(by);
+    this.perspective.position.add(by);
+    if (this.plan) this.placePlanCamera(this.controls.target);
+    this.controls.update();
   }
 
   private frame = (): void => {

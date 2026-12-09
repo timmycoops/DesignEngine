@@ -127,7 +127,7 @@ export async function runChecks(
     } else if (config.shell) {
       results.shell = await checkShell(viewport, log, dock, show, section, config.pictures ? { project: config.dataflow } : null);
     } else if (config.schedule) {
-      results.schedule = await checkSchedule(config.schedule, log, show, dock, config.pictures ? viewport : null);
+      results.schedule = await checkSchedule(config.schedule, log, show, dock, viewport, !!config.pictures);
     } else if (config.ready) {
       results.ready = await checkReady(config.ready, log, show, dock, config.pictures ? viewport : null);
     } else if (config.take_in_again) {

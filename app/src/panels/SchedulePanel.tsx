@@ -1,39 +1,28 @@
 import { CalendarPlus, Copy, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
-import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, PanelHead, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
+import { pickSchedule } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
 
-/** The schedule section's page with no schedule picked: the list of schedules and + New schedule. */
+/** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
 export const ALL_SCHEDULES = 'all-schedules';
 
+// ---- A new schedule ---------------------------------------------------------------------------------------------------
+
 /**
- * A schedule's setup page (decision 0120, workstream 2): picked on the Tables tab's Schedule page, built a unit at a time.
- * Its head says the table it schedules; the ribbon's Setup tab shows a unit's card, the processes, all rates, the
- * calendars, the downtime, the dependencies (D1, a row a rule, each rule's links counted live) or which tables it reads,
- * and runs it; Results opens the tables its last run wrote. Every edit
- * writes the setup table's rows whole (`table.set_rows`, one undo), and the check beside it is worked again from the
- * engine on every change.
+ * New schedule (decision 0120; on the Schedule side's list, 0123): its name, the table it schedules and its start; made
+ * with its setup tables empty beside it, then picked.
  */
-export function SchedulePanel({ id }: { id: string | null }) {
-  const { summary } = useWorkspace();
-  const schedule = id && id !== ALL_SCHEDULES ? summary?.objects.find((o) => o.id === id && o.kind === 'schedule') : undefined;
-  if (!schedule) return <ScheduleList />;
-  return <ScheduleSetup key={schedule.id} schedule={schedule} />;
-}
-
-// ---- The list, and a new schedule ----------------------------------------------------------------------------------
-
-function ScheduleList() {
+export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => void; onCancel: () => void }) {
   const { summary, runRecord } = useWorkspace();
-  const schedules = (summary?.objects ?? []).filter((o) => o.kind === 'schedule');
   const tables = (summary?.objects ?? []).filter((o) => o.kind === 'table');
   const [name, setName] = useState('');
   const [table, setTable] = useState('');
@@ -44,40 +33,29 @@ function ScheduleList() {
     if (outcome.error) return setSaid(refused(outcome.error));
     const made = outcome.record?.outputs.find((o) => o.change === 'created' && o.name === name.trim());
     setName('');
-    if (made) openItem('schedule', made.id);
+    if (made) onMade(made.id);
     else setSaid(ok(outcome.record?.messages?.[0] ?? 'Made'));
   };
   return (
-    <div className="flex min-h-0 flex-col overflow-auto" data-slot="schedule-list">
-      <PanelHead line="A schedule names the table it schedules and its setup tables: processes, equipment, rates, calendars and downtime. Pick one to set it up and run it." />
-      <div className="flex flex-col gap-0.5 p-2">
-        {schedules.length === 0 && <div className="px-1 text-muted-foreground">No schedules yet.</div>}
-        {schedules.map((s) => (
-          <div key={s.id} className="flex items-center gap-1">
-            <TextButton tone="plain" className="min-w-0 flex-1 truncate text-left font-semibold" onClick={() => openItem('schedule', s.id)} data-slot="schedule-item" data-name={s.name}>
-              {s.name}
-            </TextButton>
-            <ObjectMenu object={s} what="schedule" />
-          </div>
+    <div className="flex flex-col gap-1.5 rounded-md border border-border p-2" data-slot="schedule-new">
+      <span className="font-semibold">New schedule</span>
+      <TextInput label="Its name" placeholder="Base" value={name} onChange={setName} />
+      <Select className="h-7" aria-label="The table it schedules" value={table} onChange={(e) => setTable(e.target.value)}>
+        <option value="">the table: pick later</option>
+        {tables.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
         ))}
-      </div>
-      <div className="mx-2 flex flex-wrap items-center gap-2 rounded-md border border-border p-2" data-slot="schedule-new">
-        <span className="font-semibold">New schedule</span>
-        <TextInput label="Its name" placeholder="Base" value={name} onChange={setName} className="w-40" />
-        <Select className="h-7 w-56" aria-label="The table it schedules" value={table} onChange={(e) => setTable(e.target.value)}>
-          <option value="">the table: pick later</option>
-          {tables.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </Select>
-        <TextInput label="Its start, yyyy-mm-dd: its site calendar's first date" value={start} onChange={setStart} className="w-28" />
-        <PanelButton variant="default" disabled={!name.trim()} onClick={() => void make()} data-slot="schedule-make" title="The schedule, with its five setup tables made empty beside it (a site calendar of 24 h from its start), on the Schedules layer">
+      </Select>
+      <TextInput label="Its start, yyyy-mm-dd: its site calendar's first date" value={start} onChange={setStart} />
+      <div className="flex items-center gap-1">
+        <PanelButton variant="default" disabled={!name.trim()} onClick={() => void make()} data-slot="schedule-make" title="The schedule, with its setup tables made empty beside it (a site calendar of 24 h from its start), on the Schedules layer">
           <Plus className="size-3" /> Make it
         </PanelButton>
-        <SaidLine said={said} inline />
+        <PanelButton onClick={onCancel}>Cancel</PanelButton>
       </div>
+      <SaidLine said={said} />
     </div>
   );
 }
@@ -138,8 +116,15 @@ interface Edit {
   say: (said: Said) => void;
 }
 
-function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
-  const { runRecord } = useWorkspace();
+/**
+ * A schedule's setup and results (decision 0120, workstream 2), under the view on the Schedule side (0123), built a unit
+ * at a time. Its head says the table it schedules; the ribbon's Setup tab shows a unit's card, the processes, all rates,
+ * the calendars, the downtime, the dependencies (D1, a row a rule, each rule's links counted live) or which tables it
+ * reads, and runs it; Results opens the tables its last run wrote. Every edit writes the setup table's rows whole
+ * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
+ */
+export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
+  const { runRecord, openTool } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
   latest.current = view;
@@ -260,7 +245,11 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
           <RibbonRow>
             {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run schedule on Setup writes them.</span>}
             {view.results.map((r) => (
-              <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => openItem('results', r.id)} data-slot="schedule-result" data-what={r.what}>
+              <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
+                  openItem('results', r.id);
+                  openTool('case');
+                }}
+                data-slot="schedule-result" data-what={r.what}>
                 {r.what === 'events' ? 'Event log' : r.what === 'by leaf' ? 'By leaf' : r.what[0].toUpperCase() + r.what.slice(1)}
               </PanelButton>
             ))}
@@ -273,13 +262,20 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>
       <div className="flex shrink-0 flex-wrap items-baseline gap-2 px-3 py-1.5">
-        <TextButton onClick={() => openItem('schedule', ALL_SCHEDULES)}>‹ Schedules</TextButton>
         <span className="text-sm font-bold">{view.name}</span>
         <span className="text-muted-foreground">
           {tbl ? (
             <>
               a schedule of{' '}
-              <TextButton tone="plain" className="font-medium" onClick={() => openItem('case', tbl.id)}>
+              <TextButton
+                tone="plain"
+                className="font-medium"
+                title="The table on the Tables side"
+                onClick={() => {
+                  openItem('case', tbl.id);
+                  openTool('case');
+                }}
+              >
                 {tbl.name}
               </TextButton>{' '}
               · {tbl.levels.join(' › ') || 'no levels'} · {tbl.rows.toLocaleString()} rows · results on {view.layer}
@@ -288,7 +284,7 @@ function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
             'no table picked yet: pick it under Its tables'
           )}
         </span>
-        <ObjectMenu object={schedule} what="schedule" onDeleted={() => openItem('schedule', ALL_SCHEDULES)} />
+        <ObjectMenu object={schedule} what="schedule" onDeleted={() => pickSchedule(null)} />
       </div>
       <TableRibbon tab={tab} onTab={setTab} tabs={VIEWS} label="The schedule's ribbon" after={<SaidLine said={said} oneLine inline />}>
         {ribbon}

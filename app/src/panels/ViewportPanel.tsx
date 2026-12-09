@@ -12,6 +12,7 @@ import { fmt } from './format';
 import { ViewBar } from './ViewBar';
 import { WorksOnBar } from './WorksOnBar';
 import { ViewMenu } from './ViewMenu';
+import { homeView } from '@/viewport/viewHome';
 
 function Swatch({ colour, label }: { colour: string; label: string }) {
   return (
@@ -332,9 +333,10 @@ export function ViewportPanel() {
   const { viewportHost, viewportMounted } = useWorkspace();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current!.appendChild(viewportHost);
+    // Its home: lent to the Schedule side's stage while that side is in front (decision 0123).
+    const away = homeView(ref.current!, viewportHost);
     viewportMounted();
-    return () => viewportHost.remove();
+    return away;
   }, [viewportHost, viewportMounted]);
   return (
     <div className="view-panel relative h-full w-full overflow-hidden bg-[var(--view-background)]">

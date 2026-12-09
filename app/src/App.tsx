@@ -26,6 +26,8 @@ import { concealed,
   redo,
   reservesFieldValues,
   scheduleLeafValues,
+  scheduleResults,
+  scheduleSolidLeaves,
   type RunRecord,
   type WorkflowRecord,
   type ModelLinks,
@@ -74,8 +76,9 @@ import { planPoint, SectionView } from './viewport/section';
 import { RoadLayer } from './viewport/roads';
 import { type Mode, StringLayer } from './viewport/strings';
 import { typing } from './viewport/camera';
+import { play, PLAY_COLOURS } from './viewport/schedulePlay';
 import { DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT, type FrameStats, triangleWords, Viewport } from './viewport/Viewport';
-import { type AddingTo, type Draft, type FieldColour, type GroupColour, type NotebookEdit, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
+import { type AddingTo, type Draft, type FieldColour, type GroupColour, type NotebookEdit, type Played, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
 import { ALL_PANELS_KEY, isBeside, type PanelId, placeBeside, resetLayout, showPanel, toggleAllPanels, Workspace } from './workspace/Workspace';
 import { inUse, type Tool, type ToolAction, toolByKey, type ToolNeeds } from './tools';
 import { listenForChords } from './workspace/chords';
@@ -248,6 +251,51 @@ export default function App() {
         setFieldColoured(null);
         setGroupColoured({ ...g, solids: shown.length });
         setStatus({ text: `${shown.length} blocks coloured by ${g.grouping}: ${g.said}` });
+      })
+      .catch((e) => setStatus({ text: String(e), error: true }));
+  }, []);
+
+  /** The schedule playing in the view on the Schedule side (decision 0123): its run, and the solids it reached. */
+  const [played, setPlayed] = useState<Played | null>(null);
+  const viewportNow = useCallback(() => viewportRef.current, []);
+  const playSchedule = useCallback((schedule: string | null) => {
+    const viewport = viewportRef.current;
+    if (!schedule || !viewport) {
+      viewport?.stopPlay();
+      setPlayed(null);
+      return;
+    }
+    const asked = performance.now();
+    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule)])
+      .then(([r, s]) => {
+        // Not run yet: nothing to play, the side says so.
+        if (!r) {
+          viewport.stopPlay();
+          setPlayed(null);
+          return;
+        }
+        const fetched = performance.now();
+        const indexes: number[][] = r.leaves.map(() => []);
+        r.tasks.leaf.forEach((l, k) => indexes[l]?.push(k));
+        for (const list of indexes) list.sort((a, b) => r.tasks.start[a] - r.tasks.start[b]);
+        const byLeaf = indexes.map((list) => list.map((k) => ({ start: r.tasks.start[k], finish: r.tasks.finish[k], unit: r.tasks.unit[k] })));
+        play.end.value = r.end_hour;
+        const leafOf = new Map(s.ids.map((id, k) => [id, s.leaf[k]]));
+        const got = viewport.startPlay((id) => {
+          const l = leafOf.get(id);
+          return l === undefined ? undefined : { tasks: byLeaf[l] };
+        }, PLAY_COLOURS);
+        if (got.solids === 0) {
+          viewport.stopPlay();
+          setPlayed({ schedule, results: r, solids: 0, layers: 0, ms: 0, tasksOf: () => [], solidLayers: s.layers });
+          return;
+        }
+        const tasksOf = (id: string) => {
+          const l = leafOf.get(id);
+          return l === undefined ? [] : (indexes[l] ?? []);
+        };
+        setPlayed({ schedule, results: r, solids: got.solids, layers: got.layers, ms: performance.now() - fetched, tasksOf, solidLayers: s.layers });
+        setStatus({ text: `${r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
       })
       .catch((e) => setStatus({ text: String(e), error: true }));
   }, []);
@@ -1389,6 +1437,9 @@ export default function App() {
       fieldColoured,
       colourBlocksByGroup,
       groupColoured,
+      playSchedule,
+      played,
+      viewportNow,
       sectionOpen,
       sectionPlane: () => (sectionRef.current?.open ? sectionRef.current.plane : null),
       lineWeight: (layer) => sectionRef.current?.weightOf(layer) ?? null,
@@ -1422,7 +1473,7 @@ export default function App() {
       viewMenu,
       closeViewMenu: () => setViewMenu(null),
     }),
-    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
+    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, playSchedule, played, viewportNow, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
   );
 
   /** The view's own tools, for the bar on the view (decision 0076). The keys below do the same. */

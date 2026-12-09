@@ -199,13 +199,14 @@ function ProjectMenu({ use }: { use: ToolUse }) {
 }
 
 /**
- * Design or Tables (decision 0108): which side of the app is in front, each with its own layout. To see both, the Tables
- * side pops out into a window of its own (0109), from the button beside the switch.
+ * Design, Tables or Schedule (decisions 0108, 0123): which side of the app is in front, each with its own layout. To see
+ * the Tables side beside another, it pops out into a window of its own (0109), from the button beside the switch.
  */
 function SideSwitch({ side, onSide }: { side: Side; onSide: (side: Side) => void }) {
   const sides: { id: Side; title: string; tip: string }[] = [
     { id: 'design', title: 'Design', tip: 'Design: strings, walls, surfaces, solids and geology, in the view' },
-    { id: 'tables', title: 'Tables', tip: 'Tables: inputs, cases, dataflows, parameters and results, on to the schedule' },
+    { id: 'tables', title: 'Tables', tip: 'Tables: build and check the tables a schedule reads' },
+    { id: 'schedule', title: 'Schedule', tip: 'Schedule: each schedule set up, run and played in the view, a period at a time' },
   ];
   return (
     <div role="radiogroup" aria-label="Side of the app" data-slot="side-switch" className="ml-3 flex h-6 items-center rounded-md border border-input p-0.5">

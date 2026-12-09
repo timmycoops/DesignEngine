@@ -334,3 +334,48 @@ pub fn schedule_task(project: &Project, id: ObjectId, index: usize) -> Result<Ta
         process,
     })
 }
+
+/// Which of the scheduled table's solids each leaf of a run is, for the Schedule side to play it in the view (0123, SS1):
+/// a solid's id, the index of its leaf among the results' `leaves`, and the layers those solids are on. A solid the run
+/// never reached isn't listed. Nothing is written on a solid: the view looks the run up by id.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SolidLeavesView {
+    pub ids: Vec<String>,
+    pub leaf: Vec<u32>,
+    /// The layers the matched solids are on, each once, in the order first met.
+    pub layers: Vec<String>,
+}
+
+/// The run's leaves found on the scheduled table's solids, matched by the words a solid's attributes give the levels, as
+/// the view colours any table's solids (case-blind, a level's default for a solid without it). Empty with no run.
+pub fn schedule_solid_leaves(project: &Project, id: ObjectId) -> Result<SolidLeavesView, String> {
+    let Some(view) = schedule_results(project, id)? else { return Ok(SolidLeavesView::default()) };
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
+    let t = s.table.and_then(|t| project.object(t)).ok_or_else(|| format!("{} has no table picked", o.name))?;
+    let Body::Table(table) = &t.body else { return Err(format!("{} isn't a table", t.name)) };
+    let levels = zd_core::leaves::levels(table);
+    let defaults = zd_core::leaves::level_defaults(&t.attributes);
+    let case = zd_core::leaves::case_of(&t.attributes);
+    // The results' levels in the table's order: a solid's words put in the order the run wrote them.
+    let order: Vec<Option<usize>> = view.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
+    let low = |w: &str| w.trim().to_lowercase();
+    let at: HashMap<Vec<String>, u32> = view.leaves.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k as u32)).collect();
+    let mut out = SolidLeavesView::default();
+    for solid in project.objects().filter(|o| matches!(o.body, Body::Solid(_))) {
+        if zd_core::leaves::case_of(&solid.attributes) != case {
+            continue;
+        }
+        let words = zd_core::leaves::leaf_of(&levels, &defaults, &solid.attributes);
+        let key: Vec<String> = order.iter().map(|k| k.map(|k| low(&words[k])).unwrap_or_default()).collect();
+        if let Some(&k) = at.get(&key) {
+            out.ids.push(solid.id.to_string());
+            out.leaf.push(k);
+            let layer = solid.layer.to_string();
+            if !out.layers.contains(&layer) {
+                out.layers.push(layer);
+            }
+        }
+    }
+    Ok(out)
+}
