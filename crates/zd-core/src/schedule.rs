@@ -1,4 +1,4 @@
-//! A schedule (decision 0120, workstream 2): the table it schedules and the five setup tables it reads, each a table
+//! A schedule (decision 0120, workstream 2): the table it schedules and the six setup tables it reads, each a table
 //! of the project named by id, and the layer its results go on. Two schedules may share a fleet and differ in their
 //! processes, or the other way round. It holds no rows of its own: what it reads is in its tables, edited as tables.
 
@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ObjectId;
 
-/// What a schedule reads, by id; a part not picked yet is none. Equipment and downtime may stay none for good.
+/// What a schedule reads, by id; a part not picked yet is none. Equipment, downtime and dependencies may stay none for
+/// good: with no dependencies table a schedule links its tasks by the three rules (process order, down the stack, along
+/// the strip).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     /// The table scheduled, ready for a schedule (0117).
@@ -22,6 +24,9 @@ pub struct Schedule {
     pub calendars: Option<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub downtime: Option<ObjectId>,
+    /// The dependencies (D1): a row a rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<ObjectId>,
     /// The layer its results are written on; empty is the schedule's own layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,
@@ -30,7 +35,7 @@ pub struct Schedule {
 impl Schedule {
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

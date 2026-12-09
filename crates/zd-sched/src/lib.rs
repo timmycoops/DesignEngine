@@ -3,8 +3,10 @@
 //! - [`inputs`]: the setup tables a schedule reads besides the scheduled table: processes made in the schedule and
 //!   linked to any number field, equipment, rates (who may do what, where, how fast, and in what priority), calendars
 //!   and downtime.
-//! - [`tasks`]: a task is a process on a leaf, wherever the leaf has that process's quantity; the three orders link them
-//!   (the process order on a leaf, down the stack, along the strip for digging).
+//! - [`tasks`]: a task is a process on a leaf, wherever the leaf has that process's quantity (or on a blast unit's
+//!   leaves at once); the dependencies' rules link them, each link naming its rule.
+//! - [`deps`]: the dependencies table, a row a rule: process order, down the stack, along the strip, across strips,
+//!   blast unit, hold and link, each with its lag.
 //! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits.
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
 //! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit takes the released task with its
@@ -17,6 +19,9 @@
 
 pub mod assign;
 pub mod calendar;
+pub mod deps;
+#[cfg(test)]
+mod deps_cases;
 pub mod inputs;
 pub mod periods;
 pub mod sequence;
@@ -24,9 +29,10 @@ pub mod setup;
 pub mod tasks;
 
 pub use assign::{Assign, Fit};
+pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock};
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use periods::{PeriodKind, event_log, leaf_table, period_table};
-pub use sequence::{Event, Sequenced, Why, sequence};
+pub use sequence::{Event, Release, Sequenced, Why, sequence};
 pub use setup::{Capacity, Check, CheckLine, Part, Prepared, SetupTables, amount, check};
-pub use tasks::{Links, Plan, Task, plan_tasks};
+pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_with};

@@ -225,11 +225,42 @@ The schedule's setup came next (decision 0120, built 6 and 7 December), then the
   drives the tab on six strips of four blocks: 96 tasks on 2 units, a chart a process over nine months, six strip
   colours then two by process, both processes equal to the table, all 48 leaves dug at the last month.
 
+- **D1, the dependencies engine** (`schedule/dependencies`, 7 December, Tim: "Yes, build D1"): a schedule's sixth setup
+  table, Dependencies, a row a rule, each switched `on` or off, and every link it makes carrying the rule's name, so a
+  task's why says which rule held it. The rules: **process order** (a leaf's task after its next lower order),
+  **down the stack** (a leaf's first tasks after the last of the leaf above in its block), **along the strip** (digging
+  by default, so drilling and charging run ahead; groups from a `group` field, else each block; `order` `1 to n`,
+  `n to 1` or a list; blocks in a group in order or `within` any order), **across strips** (a group's top leaves after
+  the same group on the strip before, dug to the horizon `at`), **blast unit** (blast group × blast horizon from the
+  `group` and `horizon` fields; with none, each block and each place in the stack), **hold** (`where` keeps, no start
+  before `until`) and **link** (the first tasks on `to`'s leaves after the last on `from`'s). Every row has
+  `processes` (empty: the rule's default) and `where` (the 0088 filter). A lag is clock hours (`12 h`), calendar days
+  (`2 days`) or a share done (`50 %`, by its unit's operating hours). The processes table gains `by` (`leaf` or
+  `blast unit`): drill, charge and blast by blast unit are one task a unit, quantities summed, and each block's dig
+  waits for its unit's blast; the event log says the unit's blocks (`B1+B2`), and by leaf each block gets its own
+  share. Checked before a run: a loop is refused with its tasks and rules named (a seam order set both ways), as is a
+  process by blast unit with no blast unit rule, a field or filter name the table hasn't, or a process name that isn't
+  one. `schedule.new` makes the table with the three rules; a schedule with none (every one before D1) keeps the three
+  and schedules as it did. Tests, each worked by hand round the clock: drill 2 days, charge 1, a 1-hour blast and the
+  dig 2 days after starts at 121 h, on day 6; a shot of two blocks drilled, charged and blasted as one (200 m), each dig
+  after its shot's blast; the lower horizon drilled at 22 h, when the upper is dug; shot 2 drilled (10–20 h) while
+  shot 1 is dug (13–33 h); `n to 1` with groups of five digs B10 to B6 first; B2 held to 10 January starts at 216 h;
+  a link by hand from strip 2's B3 to strip 1's B1; across strips at L and at U; the seam order set both ways refused
+  naming down the stack and link; along the strip at 50 % starts B2 5 h in. In `zd-commands`, a table read from CSV:
+  the coal a day after its waste, B3 held to 10 February (264 h), a loop refused. Timings: 20 strips × 50 blocks ×
+  3 seams with drilling by blast unit and across strips, 9,000 tasks and 14,830 links, scheduled in 61 ms (165 ms with
+  the tables written, debug build); the large mine's size (140 strips × 1,000 blocks × 2 seams, shots of 5, groups of
+  10, across strips at L), 448,000 tasks and 2.2 million links, linked in 1.2 s and scheduled in 0.28 s (release).
+
 ## Known limits
 
-- S1: nothing links across strips, so a free unit moves to the next strip when its own has nothing released; a task is
-  worked whole by one unit, never shared or split; free units choose in the fleet's order, not by rate; one calendar
-  for every unit; no grouping, leads, lags, fleet limits, targets or blend (S3 on). The event log has no levels of its
+- S1: a task is worked whole by one unit, never shared or split; free units choose in the fleet's order, not by rate;
+  no leads, fleet limits, targets or blend (S3 on).
+- D1: groups come from a field of the table (D2 adds grouping steps: every n blocks, by length, at split lines); a
+  blast unit's task takes its rate and its `where` from its first block; across strips matches groups by their words
+  (or block names), so strips whose blocks are named differently need a group field; across strips links every top
+  leaf of a group to every leaf at the horizon on the strip before, which on the large mine is most of its 2.2 million
+  links; binding links, trace and the link table in the view are D4. The event log has no levels of its
   own: it is grouped by its word columns.
 - Open on the Scheduler plan tab: which fleet comes first in stage B; physical
   levers only or cost and value too; campaign rules for a first real case; an outloading limit in the first build; a

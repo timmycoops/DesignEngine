@@ -1,5 +1,6 @@
 //! `schedule.run` (decision 0100, amended 6 December; its setup, decision 0120): a schedule of a table that is ready for
-//! one, from its setup tables (`zd_sched::inputs`): processes, rates, calendars, and optionally equipment and downtime.
+//! one, from its setup tables (`zd_sched::inputs`): processes, rates, calendars, and optionally equipment, downtime and
+//! dependencies.
 //! The check before a run (`zd_sched::check`) must pass first. It writes five new tables on the schedule's layer: the
 //! event log (`<name> events`), the periods cut from it (`<name> by month`, `by quarter`, `by year`, each with a bar chart
 //! a process saved on it for Analyse), and `<name> by leaf` (when each leaf was dug, on the scheduled table's levels and
@@ -7,8 +8,9 @@
 //! only read: a schedule follows the chain (objects, the reserves table, its fields, then the schedule by process) and
 //! writes back into nothing above it.
 //!
-//! The orders are still the three of S1 (the process order on a leaf, down the stack, along the strip for digging);
-//! each task is worked whole by one unit; no targets and no blend.
+//! The dependencies table's rules link the tasks (D1: process order, down the stack, along the strip, across strips, blast
+//! units, holds and links by hand, each with its lag); with none, the three of S1. Each task is worked whole by one
+//! unit; no targets and no blend.
 
 use std::sync::Arc;
 
@@ -51,6 +53,8 @@ pub struct RunScheduleParams {
     pub calendars: Option<ObjectId>,
     #[serde(default)]
     pub downtime: Option<ObjectId>,
+    #[serde(default)]
+    pub dependencies: Option<ObjectId>,
     /// The schedule's name, which its tables' names start with: the schedule's own, else Schedule.
     #[serde(default)]
     pub name: Option<String>,
@@ -69,6 +73,7 @@ struct Picked {
     calendars: ObjectId,
     equipment: Option<ObjectId>,
     downtime: Option<ObjectId>,
+    dependencies: Option<ObjectId>,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
     again: bool,
 }
@@ -95,6 +100,7 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         calendars: needs(of(p.calendars, |s| s.calendars), "calendars table")?,
         equipment: of(p.equipment, |s| s.equipment),
         downtime: of(p.downtime, |s| s.downtime),
+        dependencies: of(p.dependencies, |s| s.dependencies),
         again: schedule.is_some(),
         name,
         layer,
@@ -114,6 +120,7 @@ pub(crate) struct Given<'a> {
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
+    pub dependencies: Option<&'a Table>,
 }
 
 /// The tables with their calculated columns worked out, where any are: each setup table's every one, the scheduled
@@ -125,6 +132,7 @@ pub(crate) struct Worked {
     equipment: Option<Table>,
     calendars: Option<Table>,
     downtime: Option<Table>,
+    dependencies: Option<Table>,
     pub said: Vec<String>,
 }
 
@@ -137,6 +145,7 @@ impl Worked {
             equipment: self.equipment.as_ref().or(g.equipment),
             calendars: self.calendars.as_ref().unwrap_or(g.calendars),
             downtime: self.downtime.as_ref().or(g.downtime),
+            dependencies: self.dependencies.as_ref().or(g.dependencies),
         }
     }
 }
@@ -161,9 +170,14 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         equipment: g.equipment.map(|t| own(t, "equipment")).transpose()?.flatten(),
         calendars: own(g.calendars, "calendars")?,
         downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
+        dependencies: g.dependencies.map(|t| own(t, "dependencies")).transpose()?.flatten(),
         said: Vec::new(),
     };
-    let named = names_in_setup(&[w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)]);
+    let mut setup = vec![w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)];
+    if let Some(d) = w.dependencies.as_ref().or(g.dependencies) {
+        setup.push(d);
+    }
+    let named = names_in_setup(&setup);
     let (table, said) = crate::table_calc::with_worked_out(g.table, &|n| named.contains(&n.to_lowercase()), lookup)
         .map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))?;
     w.table = table;
@@ -179,8 +193,8 @@ fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a
     }
 }
 
-/// Every name the setup may give a column of the scheduled table by, lower case: each word of the processes and rates
-/// tables (a process's field, a rate that's a field's name), and the names each `where` filters on.
+/// Every name the setup may give a column of the scheduled table by, lower case: each word of the processes, rates and
+/// dependencies tables (a process's field, a rate that's a field's name), and the names each `where` filters on.
 fn names_in_setup(tables: &[&Table]) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     for t in tables {
@@ -218,7 +232,7 @@ impl Command for RunSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Schedule a table from its setup: processes linked to its fields, rates that say which unit may do which task where, calendars and downtime; a task a process on each leaf, linked by the process order, down the stack and along the strip; writes the event log and tables by month, quarter, year and leaf",
+            summary: "Schedule a table from its setup: processes linked to its fields, rates that say which unit may do which task where, calendars and downtime; a task a process on each leaf or blast unit, linked by the dependencies' rules; writes the event log and tables by month, quarter, year and leaf",
             inputs: vec![
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
                 Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
@@ -226,6 +240,7 @@ impl Command for RunSchedule {
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
+                Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, across strips, blast unit, hold, link), with on, processes, where, group, horizon, order, within, at, lag, until, from, to"),
             ],
             params: vec![
                 Field::new("schedule", FieldType::Text, "A schedule: its tables, name and layer, its earlier tables revised"),
@@ -254,6 +269,7 @@ impl Command for RunSchedule {
         let (_, calendars) = table_of(inputs, picked.calendars, "calendars table")?;
         let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
         let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
+        let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = structure_not_ready(table);
         if !not_ready.is_empty() {
@@ -262,7 +278,7 @@ impl Command for RunSchedule {
 
         let started = std::time::Instant::now();
         let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
-        let given = Given { table, processes, rates, equipment, calendars, downtime };
+        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies };
         let worked = work_out(given, &lookup).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = worked.said.clone();
         let check = zd_sched::check(worked.tables(given));
@@ -272,7 +288,7 @@ impl Command for RunSchedule {
         }
         let ready = check.prepared.expect("a check that passes prepares the run");
         let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
-        let done = zd_sched::sequence(plan, fleet, &ready.assign, clocks);
+        let done = zd_sched::sequence(plan, fleet, &ready.assign, clocks, line);
         let events = &done.events;
         if events.is_empty() {
             return Err(CommandError::Invalid(format!("{name}: no unit could do any task in its hours")));
@@ -311,15 +327,12 @@ impl Command for RunSchedule {
                 .collect(),
         );
         let mut lines = vec![format!(
-            "{name}: {} tasks on {} units, {} to {} ({} links: {} process order, {} down the stack, {} along the strip; {ms:.0} ms)",
+            "{name}: {} tasks on {} units, {} to {} ({}; {ms:.0} ms)",
             amount(events.len() as f64),
             fleet.units.len(),
             when(line.at(0.0)),
             when(line.at(end)),
-            plan.links.total(),
-            plan.links.process_order,
-            plan.links.down_the_stack,
-            plan.links.along_the_strip,
+            plan.links_said(),
         )];
         lines.extend(calc_said);
         for (k, process) in plan.processes.iter().enumerate() {

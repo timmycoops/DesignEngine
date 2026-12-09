@@ -8,7 +8,8 @@ use zd_core::{ColumnValues, Table};
 use crate::assign::Assign;
 use crate::calendar::{Downtime, Timeline, UnitClock};
 use crate::inputs::{self, Fleet, Process};
-use crate::tasks::{Plan, plan_tasks};
+use crate::deps::{default_rules, rules_from_table};
+use crate::tasks::{Plan, plan_tasks_with, refused_by_dependencies};
 
 /// The tables a schedule reads.
 #[derive(Debug, Clone, Copy)]
@@ -19,6 +20,8 @@ pub struct SetupTables<'a> {
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
+    /// The dependencies, if any: with none, the three rules (process order, down the stack, along the strip).
+    pub dependencies: Option<&'a Table>,
 }
 
 /// The part of the setup a check line is about.
@@ -29,6 +32,7 @@ pub enum Part {
     Rates,
     Calendars,
     Downtime,
+    Dependencies,
 }
 
 impl Part {
@@ -39,6 +43,7 @@ impl Part {
             Part::Rates => "rates",
             Part::Calendars => "calendars",
             Part::Downtime => "downtime",
+            Part::Dependencies => "dependencies",
         }
     }
 }
@@ -171,6 +176,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
     const CALENDARS: &str = "Calendars and downtime read";
     const FLEET: &str = "Every unit has a calendar; every rates row names a unit or class";
     const TASKS: &str = "Every task has a unit that may do it";
+    const DEPS: &str = "Dependencies link the tasks, with no loop";
     const IDLE: &str = "Units no row gives a task";
     const CAPACITY: &str = "Capacity, the first year";
 
@@ -216,10 +222,18 @@ pub fn check(s: SetupTables<'_>) -> Check {
     });
 
     // The plan and the assignment.
-    let plan = match &processes {
-        Ok((worked, ..)) => plan_tasks(s.table, worked).map_err(|e| (Part::Processes, e)),
-        Err(_) => Err((Part::Processes, String::new())),
+    let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
+    let plan = match (&processes, &rules) {
+        (Ok((worked, ..)), Ok(rules)) => plan_tasks_with(s.table, worked, rules).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
+        (Ok(_), Err(e)) => Err((Part::Dependencies, e.clone())),
+        (Err(_), _) => Err((Part::Processes, String::new())),
     };
+    lines.push(match &plan {
+        Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.", plan.links_said()))),
+        Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.", plan.links_said()))),
+        Err((Part::Dependencies, e)) => line(Part::Dependencies, DEPS, Err(e.clone())),
+        Err(_) => waits(Part::Dependencies, DEPS),
+    });
     let assign = match (&plan, &fleet) {
         (Ok(plan), Ok(fleet)) => Assign::new(s.table, plan, fleet).map(Some).map_err(|e| (Part::Rates, e)),
         _ => Ok(None),
@@ -240,7 +254,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
     let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(cals), Ok(down)) = (plan.as_ref(), fleet.as_ref(), assign, calendars.as_ref(), downtime.as_ref()) else {
         // A plan the table can't give is said on the tasks line; the rest wait.
         match &plan {
-            Err((part, e)) if !e.is_empty() => lines.push(line(*part, TASKS, Err(e.clone()))),
+            Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
             _ => lines.push(waits(Part::Rates, TASKS)),
         }
         return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new() };
@@ -366,7 +380,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d) };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -389,16 +403,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d) });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d) });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

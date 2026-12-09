@@ -3,7 +3,8 @@
 //!
 //! - **Processes**: `process`, `order` (on a leaf a process waits for those of a lower order; equal orders don't wait on
 //!   each other), `digs` (yes or no; empty is yes), `field` (the link: any number field of the scheduled table; empty
-//!   while it's being built) and `on` (yes or no; empty is yes).
+//!   while it's being built), `on` (yes or no; empty is yes) and `by` (`leaf`, or `blast unit` for drill, charge and
+//!   blast: a task a blast unit, its leaves' quantities summed; empty is leaf).
 //! - **Equipment** (optional): `unit`, `class`, `calendar`, `arrives` and `leaves` (dates, both days in) and `count` (a
 //!   factor on the unit's hours, 0 or more; empty 1). Units are taken in the order listed, the order free units choose
 //!   in. With none, the units are the names the rates table gives, on
@@ -38,12 +39,15 @@ pub struct Process {
     pub digs: bool,
     /// Whether this schedule works it.
     pub on: bool,
+    /// Whether it's worked a blast unit at a time (drill, charge, blast), its leaves' quantities summed, not a leaf at a
+    /// time.
+    pub by_blast_unit: bool,
 }
 
 impl Process {
     /// A process switched on and linked: what the tests and simple callers make.
     pub fn new(name: &str, field: &str, order: f64, digs: bool) -> Process {
-        Process { name: name.into(), field: field.into(), order, digs, on: true }
+        Process { name: name.into(), field: field.into(), order, digs, on: true, by_blast_unit: false }
     }
 }
 
@@ -135,12 +139,12 @@ fn column<'a>(table: &'a Table, what: &str, name: &str) -> Result<&'a TableColum
     optional(table, name).ok_or_else(|| format!("the {what} table has no {name} column"))
 }
 
-fn optional<'a>(table: &'a Table, name: &str) -> Option<&'a TableColumn> {
+pub(crate) fn optional<'a>(table: &'a Table, name: &str) -> Option<&'a TableColumn> {
     table.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name))
 }
 
 /// A column's cells as words, numbers written as they read.
-fn words(c: &TableColumn) -> Vec<String> {
+pub(crate) fn words(c: &TableColumn) -> Vec<String> {
     match &c.values {
         ColumnValues::Text(v) => v.iter().map(|w| w.as_deref().unwrap_or("").trim().to_string()).collect(),
         ColumnValues::Number(v) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
@@ -155,11 +159,11 @@ fn numbers(c: &TableColumn) -> Vec<Option<f64>> {
     }
 }
 
-fn words_or_empty(table: &Table, name: &str) -> Vec<String> {
+pub(crate) fn words_or_empty(table: &Table, name: &str) -> Vec<String> {
     optional(table, name).map(words).unwrap_or_else(|| vec![String::new(); table.rows()])
 }
 
-fn yes(word: &str) -> Option<bool> {
+pub(crate) fn yes(word: &str) -> Option<bool> {
     match word.trim().to_ascii_lowercase().as_str() {
         "" | "yes" | "y" | "true" | "1" => Some(true),
         "no" | "n" | "false" | "0" => Some(false),
@@ -167,7 +171,7 @@ fn yes(word: &str) -> Option<bool> {
     }
 }
 
-fn date(word: &str, what: &str) -> Result<NaiveDate, String> {
+pub(crate) fn date(word: &str, what: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(word.trim(), "%Y-%m-%d").map_err(|_| format!("{what}: {word:?} isn't a date like 2027-01-30"))
 }
 
@@ -192,6 +196,7 @@ pub fn processes_from_table(table: &Table) -> Result<Vec<Process>, String> {
     let fields = words_or_empty(table, "field");
     let digs = words_or_empty(table, "digs");
     let on = words_or_empty(table, "on");
+    let by = words_or_empty(table, "by");
     let mut out: Vec<Process> = Vec::with_capacity(names.len());
     for (r, name) in names.iter().enumerate() {
         let row = r + 1;
@@ -204,7 +209,12 @@ pub fn processes_from_table(table: &Table) -> Result<Vec<Process>, String> {
         let order = orders[r].filter(|x| x.is_finite()).ok_or_else(|| format!("the process {name} has no order number"))?;
         let digs = yes(&digs[r]).ok_or_else(|| format!("the process {name}: digs is {:?}, yes or no", digs[r]))?;
         let on = yes(&on[r]).ok_or_else(|| format!("the process {name}: on is {:?}, yes or no", on[r]))?;
-        out.push(Process { name: name.clone(), field: fields[r].clone(), order, digs, on });
+        let by_blast_unit = match by[r].trim().to_ascii_lowercase().as_str() {
+            "" | "leaf" => false,
+            "blast unit" => true,
+            w => return Err(format!("the process {name}: by is {w:?}, leaf or blast unit")),
+        };
+        out.push(Process { name: name.clone(), field: fields[r].clone(), order, digs, on, by_blast_unit });
     }
     if out.is_empty() {
         return Err("the processes table has no rows".into());
