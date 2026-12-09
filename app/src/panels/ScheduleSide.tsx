@@ -3,13 +3,14 @@
 // solids; the timeline always under it (play, back and on a period, drag the date, speed, Follow the work; Space plays,
 // ← → step a period); and the schedule's setup and results under that, folded to the timeline while it plays. One set of
 // objects: the solids are the table's own, coloured where they're drawn, never written to, put back on leaving.
-import { Copy, Crosshair, Pause, Play, Plus, SkipBack, StepBack, StepForward } from 'lucide-react';
+import { Copy, Crosshair, MapPin, Pause, Play, Plus, SkipBack, StepBack, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
 import type { ObjectSummary, ScheduleResultsView } from '@/bridge';
 import { ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
-import { PLAY_COLOURS, PLAY_UNITS, play } from '@/viewport/schedulePlay';
+import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { onPicked, pickedSchedule, pickSchedule } from '@/workspace/scheduleSide';
@@ -23,6 +24,16 @@ const SPEEDS: readonly { id: string; label: string; hours: (end: number) => numb
   { id: 'week', label: 'a week a second', hours: () => 168 },
   { id: 'day', label: 'a day a second', hours: () => 24 },
 ];
+
+/** The three looks (decision 0123, point 3). */
+const LOOKS: readonly { id: PlayLookName; label: string; tip: string }[] = [
+  { id: 'mining', label: 'Mining', tip: 'Mining: each block cut down from its top as it is dug, its floor glowing in its unit\'s colour, then gone' },
+  { id: 'progress', label: 'Progress', tip: 'Progress: every block dug by the date coloured by when it was dug, early blue to late red' },
+  { id: 'ghost', label: 'Ghost', tip: 'Ghost: each block fades from its unit\'s colour to a pale ghost as it is dug, and stays' },
+];
+
+/** The look, kept as the schedule picked changes. */
+let lookAt: PlayLookName = 'mining';
 
 /** Hours a tap of Space may be held and still play rather than pan (the view pans while Space is held and dragged). */
 const TAP_MS = 250;
@@ -91,6 +102,7 @@ export function ScheduleSidePanel() {
   const results = played && played.schedule === schedule?.id ? played.results : null;
 
   const [playing, setPlaying] = useState(false);
+  const [pinsInto, setPinsInto] = useState<HTMLDivElement | null>(null);
   const [dockHeight, setDockHeight] = useState(320);
   const [making, setMaking] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
@@ -105,12 +117,13 @@ export function ScheduleSidePanel() {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
           <div ref={stage} className="absolute inset-0" />
+          <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
           <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
           <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
             <SaidLine said={said} oneLine inline />
           </div>
         </div>
-        {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} />}
+        {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
         {/* Folded to the timeline while it plays, back on pause, as it was left. */}
         {schedule && (
           <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
@@ -259,7 +272,7 @@ function ScheduleList({
  * each unit's colour with what it digs now (a click shows that unit's solids only). One number a frame goes to the GPU,
  * the time; the words change a few times a second.
  */
-function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleResultsView; shown: boolean; playing: boolean; onPlaying: (on: boolean) => void }) {
+function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: ScheduleResultsView; shown: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null }) {
   const { viewportNow } = useWorkspace();
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
@@ -280,6 +293,8 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
   const [follow, setFollow] = useState(false);
   const followRef = useRef(false);
   const [only, setOnly] = useState<number | null>(null);
+  const [look, setLook] = useState<PlayLookName>(lookAt);
+  const [pins, setPins] = useState(true);
   const [now, setNow] = useState({ t: 0, fps: 0 });
 
   const goTo = useCallback(
@@ -310,19 +325,20 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
   useEffect(() => {
     goTo(dateAt === null ? 0 : (dateAt - fixed.origin) / 3_600_000);
     setRunning(false);
-    play.onlyUnit.value = -1;
-    play.colourBy.value = 0;
     setOnly(null);
   }, [fixed, goTo, setRunning]);
   useEffect(() => {
     speedRef.current = (SPEEDS.find((s) => s.id === speed) ?? SPEEDS[0]).hours(fixed.end);
+    // The half-second floor and the glow at this speed, kept while paused, so stepping shows what playing shows.
+    setPlaySpeed(speedRef.current);
   }, [speed, fixed]);
   useEffect(() => {
     followRef.current = follow;
   }, [follow]);
   useEffect(() => {
-    play.onlyUnit.value = only ?? -1;
-  }, [only]);
+    lookAt = look;
+    setPlayLook({ ...PLAY_LOOKS[look], onlyUnit: only });
+  }, [look, only]);
   // Leaving the side pauses it.
   useEffect(() => {
     if (!shown) setRunning(false);
@@ -405,6 +421,8 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
   const periodAt = Math.max(0, after(edges, now.t) - 1);
   const date = new Date(fixed.origin + now.t * 3_600_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const yearEdges = fixed.years?.edges ?? [];
+  // A tick a year; a name every few years on a long schedule, a dozen or so across.
+  const yearEvery = Math.max(1, Math.ceil(yearEdges.length / 12));
 
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5" data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'}>
@@ -432,7 +450,7 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
           <div className="pointer-events-none relative h-3 text-[10px] text-muted-foreground">
             {yearEdges.map((e, k) => (
               <span key={e} className="absolute top-0 border-l border-border pl-0.5" style={{ left: `${(100 * e) / fixed.end}%` }}>
-                {fixed.years?.labels[k]}
+                {k % yearEvery === 0 ? fixed.years?.labels[k] : ''}
               </span>
             ))}
           </div>
@@ -444,6 +462,16 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
             </option>
           ))}
         </Select>
+        <Select className="h-7 w-28" aria-label="How the schedule looks" title={LOOKS.find((l) => l.id === look)?.tip} value={look} onChange={(e) => setLook(e.target.value as PlayLookName)} data-slot="timeline-look">
+          {LOOKS.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </Select>
+        <PanelButton variant={pins ? 'default' : 'outline'} onClick={() => setPins(!pins)} title="Pins: one over each unit, on the block it digs" data-slot="timeline-pins">
+          <MapPin className="size-3" /> Pins
+        </PanelButton>
         <PanelButton variant={follow ? 'default' : 'outline'} onClick={() => setFollow(!follow)} title="Follow the work: the view slides to where the units are digging, its angle and distance kept" data-slot="timeline-follow">
           <Crosshair className="size-3" /> Follow
         </PanelButton>
@@ -475,6 +503,76 @@ function Timeline({ results, shown, playing, onPlaying }: { results: ScheduleRes
           );
         })}
       </div>
+      {pinsInto && pins && shown && createPortal(<Pins units={results.units} only={only} into={pinsInto} />, pinsInto)}
     </div>
+  );
+}
+
+/**
+ * A pin over each unit, on the top of the block it's shown digging (as the view shows it, with the half-second floor),
+ * in its colour; none for a unit at rest, or past the edge of the view. Moved each frame without React: a style a pin.
+ */
+/** A pin's stem, in pixels, before any is raised clear of another's name. */
+const STEM = 20;
+
+function Pins({ units, only, into }: { units: readonly string[]; only: number | null; into: HTMLDivElement }) {
+  const { viewportNow } = useWorkspace();
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  useEffect(() => {
+    const viewport = viewportNow();
+    if (!viewport) return;
+    const hook = () => {
+      const box = into.getBoundingClientRect();
+      const at = viewport.pinsAt(play.now.value as number, units.length);
+      // Names that would cover each other (units digging close together, seen from far off) stand on taller stems.
+      const placed: { x: number; y: number; stem: number }[] = [];
+      at.forEach((p, u) => {
+        const pin = refs.current[u];
+        if (!pin) return;
+        const where = p && (only === null || only === u) ? viewport.clientOf(p) : null;
+        if (!where || where.off) {
+          if (pin.style.display !== 'none') pin.style.display = 'none';
+          pin.dataset.at = '';
+          return;
+        }
+        const [x, y] = [where.x - box.left, where.y - box.top];
+        let stem = STEM;
+        while (placed.some((o) => Math.abs(o.x - x) < 56 && Math.abs(o.y - o.stem - (y - stem)) < 16)) stem += 16;
+        placed.push({ x, y, stem });
+        pin.style.display = '';
+        pin.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+        pin.style.setProperty('--stem', `${stem}px`);
+        // The shorter in front, so a taller stem passes behind the names below it.
+        pin.style.zIndex = String(1000 - stem);
+        pin.dataset.at = `${Math.round(x)},${Math.round(y)}`;
+      });
+    };
+    viewport.beforeRender.add(hook);
+    return () => {
+      viewport.beforeRender.delete(hook);
+    };
+  }, [viewportNow, units, only, into]);
+  return (
+    <>
+      {units.map((unit, u) => (
+        <div
+          key={unit}
+          ref={(el) => {
+            refs.current[u] = el;
+          }}
+          className="absolute left-0 top-0"
+          style={{ display: 'none' }}
+          data-slot="schedule-pin"
+          data-unit={unit}
+        >
+          {/* The point at the pin's foot; the stem and the name above it. */}
+          <div className="absolute -left-px bottom-0 h-[var(--stem,20px)] w-0.5" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
+          <div className="absolute -left-1 -bottom-1 size-2 rounded-full border border-white" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
+          <div className="absolute bottom-[var(--stem,20px)] -translate-x-1/2 whitespace-nowrap rounded px-1 py-px text-[10px] font-semibold text-white shadow-sm" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }}>
+            {unit}
+          </div>
+        </div>
+      ))}
+    </>
   );
 }

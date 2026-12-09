@@ -20,6 +20,7 @@ import { showPanel } from '../workspace/Workspace';
 import { openSchedule, pickedSchedule, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
 import { windowPicture } from './windowPicture';
+import { play } from '../viewport/schedulePlay';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -350,6 +351,42 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await wait(400);
   expect('Play runs the clock with the dock folded; a tap of Space pauses it', paused > 744 && timeNow() === paused && !!folded && timeline()?.dataset.playing === 'no', { at: Math.round(paused), folded, fps });
   log(`schedule: playing at ${fps} fps`);
+
+  // The motion (0123, SS2): each task shown half a second at the least, at the speed it plays (the whole schedule in a
+  // minute: end / 60 h a second), the floor's glow three times that; a pin over each unit at work, on the stage; the looks.
+  const end = Number(timeline()?.dataset.end ?? 0);
+  const floorOk = Math.abs((play.minSpan.value as number) - 0.5 * (end / 60)) < 1e-6 && Math.abs((play.glow.value as number) - 1.5 * (end / 60)) < 1e-6;
+  expect('the half-second floor and the glow at the speed it plays', floorOk, { minSpan: play.minSpan.value, glow: play.glow.value, end });
+  const pinsShown = () => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-pin"]')].filter((p) => p.style.display !== 'none' && p.dataset.at);
+  const stageBox = q('[data-slot="schedule-stage"]')?.getBoundingClientRect();
+  const pinned = await until(() => (pinsShown().length > 0 ? pinsShown() : null), 3000);
+  const onStage = (pinned ?? []).every((p) => {
+    const [x, y] = (p.dataset.at ?? '').split(',').map(Number);
+    return !!stageBox && x >= 0 && y >= 0 && x <= stageBox.width && y <= stageBox.height;
+  });
+  expect('a pin over each unit at work, on the stage', !!pinned && onStage, { pins: pinned?.map((p) => `${p.dataset.unit}@${p.dataset.at}`) });
+  await picture?.('schedule-6d-pins');
+  choose(await until(() => q<HTMLSelectElement>('[data-slot="timeline-speed"]')), 'day');
+  await wait(200);
+  expect('a day a second: each task shown 12 h at the least, its floor glowing 36 h', play.minSpan.value === 12 && play.glow.value === 36, { minSpan: play.minSpan.value, glow: play.glow.value });
+  choose(q<HTMLSelectElement>('[data-slot="timeline-speed"]'), 'whole');
+  choose(await until(() => q<HTMLSelectElement>('[data-slot="timeline-look"]')), 'progress');
+  await wait(200);
+  const progress = play.colourBy.value === 1 && play.hideDone.value === 0;
+  await picture?.('schedule-6e-progress');
+  choose(q<HTMLSelectElement>('[data-slot="timeline-look"]'), 'ghost');
+  await wait(200);
+  const ghost = play.colourBy.value === 0 && play.part.value === 2 && play.hideDone.value === 0;
+  await picture?.('schedule-6f-ghost');
+  choose(q<HTMLSelectElement>('[data-slot="timeline-look"]'), 'mining');
+  await wait(200);
+  const mining = play.colourBy.value === 0 && play.part.value === 0 && play.hideDone.value === 1;
+  expect('the looks: Progress coloured by when dug, Ghost faded and kept, Mining cut down and gone', progress && ghost && mining, { progress, ghost, mining });
+  q<HTMLButtonElement>('[data-slot="timeline-pins"]')?.click();
+  const pinsOff = await until(() => (document.querySelectorAll('[data-slot="schedule-pin"]').length === 0 ? true : null), 2000);
+  q<HTMLButtonElement>('[data-slot="timeline-pins"]')?.click();
+  const pinsBack = await until(() => (pinsShown().length > 0 ? true : null), 3000);
+  expect('Pins off takes them away, on puts them back', !!pinsOff && !!pinsBack);
   const kept = timeNow();
 
   // A copy: the same table, its own setup tables; picked, not run; Base picked back, the date as it was.

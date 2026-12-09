@@ -2751,6 +2751,9 @@ pub struct BenchConfig {
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
     /// project saved there and opened again (0120, workstream 2b).
     schedule: Option<String>,
+    /// With `--play <project.zdp>`, its schedule played on the Schedule side: ready, frames playing, a year scrubbed
+    /// (decision 0123, SS2). Counts and timings only.
+    play: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -2817,6 +2820,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
+        play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

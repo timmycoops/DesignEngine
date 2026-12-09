@@ -85,9 +85,36 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   the run read in 14 ms and readied to play in 1 ms, playing at 60 fps. Not yet timed on the large mine (the spike's
   4.1 s start-up and 60 fps there are the figures to keep).
 
+**SS2, the motion** (branch `schedule/motion`):
+
+- Each task is shown at least half a second at the speed it plays (`MIN_SECONDS`), its share dug eased in and out, so a
+  face advances rather than blinks out: the whole schedule in a minute on a 6,200 h run shows a 2 h dig for 52 h, at a
+  day a second for 12 h. The floor goes with the speed picked, kept while paused, so stepping shows what playing shows.
+- Dug, a block stays cut to its floor, a slab 3 % of its height (at least 15 cm, clear of the ground under it), glowing
+  in the colour of the unit that finished it and fading over a second and a half, then it's gone (Mining) or a ghost.
+- A pin over each unit at work, on the top of the block it's shown digging, in its colour, its name on a stem; names
+  that would cover each other stand on taller stems. One unit picked, its pin only. Pins on and off on the timeline.
+- Look on the timeline: Mining (cut down from the top, glow, gone), Progress (every block dug by the date coloured by
+  when, early blue to late red), Ghost (faded from the unit's colour to a pale ghost, kept). Kept as the schedule
+  picked changes. Follow the work follows what's shown being dug, floor and all.
+- The schedule's results in the dock now scroll rather than squash over each other in its height; a long schedule's
+  years are named every few years, a tick each.
+- The motion's numbers are in `viewport/playMotion.ts`, which the shader follows: tests for the floor at three speeds,
+  the easing, and the pin (the block started last of those under way, none at rest, the floor keeping it past its
+  finish; 100,000 tasks searched). Bench `--schedule` adds the floor and glow at two speeds, the pins on the stage, the
+  three looks and Pins off and on: 40 steps pass. Bench `--play <project>` is new: the schedule played on the Schedule
+  side, its frames still, playing, orbiting and following, and a year scrubbed a day a step.
+- The large mine (140,220 solids, 52.1 M triangles, a 123-year run on 5 units), bench `--play`: ready to play in 5.6 s
+  from picking the schedule (the spike's 4.1 s did less: no list, no setup page); 60 fps still (p95 17.0 ms), playing
+  the whole schedule in a minute (60.1 fps, p95 17.2 ms) and a month a second (60.2 fps, p95 16.9 ms), orbiting while
+  it plays (60.0 fps, p95 16.8 ms) and following the work (60.1 fps, one frame over 33 ms in six seconds); a year
+  scrubbed a day a step in 12.2 s, each day drawn in two frames (p95 35.9 ms, worst 37.2 ms).
+
 ## Known limits
 
-- SS1 plays the spike's look (dug solids gone, a block being dug cut down from its top in its unit's colour); the
-  motion (easing, glow, unit pins, Looks) is SS2.
+- The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
+  large mine at the whole schedule in a minute, each task is shown at least a year (a second of play is two years).
+  A unit's chip on the timeline says what it's really digging; its pin, what the view shows.
+- A unit counted twice (two machines) has one pin, on the block it started last.
 - The list says only run or not for a schedule not picked; its table and finish show once it's picked.
 - Follow the work averages the middles of the solids being dug, so two units far apart are followed between them.
