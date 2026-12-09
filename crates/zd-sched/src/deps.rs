@@ -4,8 +4,9 @@
 //!
 //! Columns: `rule` (one of the words below), `on` (yes or no; empty is yes), `processes` (the processes it links, by
 //! name, comma separated; empty is the rule's own default), `where` (a filter on the leaves, `strip: 1-5; seam: U`;
-//! empty is every leaf), `group` (a field of the table: the mining group, or the blast group), `horizon` (a field: the
-//! blast horizon), `order` (`1 to n`, `n to 1`, or a list of block or strip words), `within` (`order` or `any`), `at` (a
+//! empty is every leaf), `group` (a field of the table or a grouping (0122): the mining group, or the blast group),
+//! `horizon` (a field: the blast horizon), `order` (`1 to n`, `n to 1`, or a list of block or strip words), `within`
+//! (`order` or `any`, and any levels or groupings the rule keeps inside, `Area` or `Area, any`), `at` (a
 //! word of a level below the block: the horizon across strips waits for), `lag` (`2 days`, `12 h` or `50 %`), `until`
 //! (a date) and `from` and `to` (filters, for a link by hand).
 //!
@@ -155,6 +156,9 @@ pub struct Rule {
     pub order: Order,
     /// Blocks in a group in any order: only group after group is kept.
     pub any_within: bool,
+    /// The levels or groupings along the strip and across strips keep inside (0122): `Area` links North's strips
+    /// only to North's.
+    pub within: Vec<String>,
     pub at: String,
     pub lag: Lag,
     pub until: Option<NaiveDate>,
@@ -175,6 +179,7 @@ impl Rule {
             horizon: String::new(),
             order: Order::Forward,
             any_within: false,
+            within: Vec::new(),
             at: String::new(),
             lag: Lag::None,
             until: None,
@@ -227,11 +232,13 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
         rule.group = group[r].clone();
         rule.horizon = horizon[r].clone();
         rule.order = Order::read(&order[r]);
-        rule.any_within = match within[r].trim().to_ascii_lowercase().as_str() {
-            "" | "order" | "in order" => false,
-            "any" | "any order" => true,
-            w => return Err(say(format!("within is {w:?}: order or any"))),
-        };
+        for w in within[r].split(',').map(str::trim).filter(|w| !w.is_empty()) {
+            match w.to_ascii_lowercase().as_str() {
+                "order" | "in order" => rule.any_within = false,
+                "any" | "any order" => rule.any_within = true,
+                _ => rule.within.push(w.to_string()),
+            }
+        }
         rule.at = at[r].clone();
         rule.lag = Lag::read(&lag[r]).map_err(say)?;
         rule.until = if until[r].is_empty() { None } else { Some(date(&until[r], "until").map_err(say)?) };

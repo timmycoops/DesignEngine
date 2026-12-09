@@ -26,6 +26,7 @@ use zd_core::leaves::rows_fitting;
 use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level};
 
 use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
+use crate::groups::Groups;
 use crate::inputs::Process;
 
 /// What a task waits for: another task, by the rule that linked them, and how long after it.
@@ -77,6 +78,8 @@ pub struct Plan {
     pub links: Vec<usize>,
     /// Each task's hold: no start before this day, by this rule.
     pub held: Vec<Option<(NaiveDate, usize)>>,
+    /// The schedule's groupings (0122), a word a leaf each, the rules read as levels.
+    pub groups: Groups,
 }
 
 impl Plan {
@@ -200,11 +203,14 @@ fn processes_of(rule: &Rule, processes: &[Process], default: impl Fn(&Process) -
     Ok(keep)
 }
 
-/// A line along the strip: the strip, the place in the stack and the process.
-type LineKey<'a> = (&'a [usize], &'a [usize], usize);
+/// A line along the strip: the strip, the place in the stack, the process and the words of what it's kept within.
+type LineKey<'a> = (&'a [usize], &'a [usize], usize, String);
 
 /// A group's strips in the order, each with its leaves.
 type StripsInOrder = BTreeMap<usize, Vec<usize>>;
+
+/// A strip's made groups, each with its first block's place.
+type GroupsAlong = Vec<(usize, String)>;
 
 /// A blast unit's key: the strip, the blast group (or the block) and the blast horizon (or the place in the stack). A
 /// leaf outside the rule's `where` is a unit of its own.
@@ -216,6 +222,31 @@ enum UnitKey {
 
 /// The tasks a table's leaves make for these processes, linked by the rules switched on.
 pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> Result<Plan, String> {
+    plan_tasks_grouped(table, processes, rules, &Groups::default())
+}
+
+/// A leaf's words in what a rule keeps within (levels, fields or groupings), joined: the key that keeps its links inside.
+fn within_words(table: &Table, levels: &[String], by_level: &[Vec<String>], rule: &Rule) -> Result<Vec<String>, String> {
+    let mut each: Vec<Vec<String>> = Vec::new();
+    for name in &rule.within {
+        match levels.iter().position(|l| l.eq_ignore_ascii_case(name)) {
+            Some(k) => each.push(by_level[k].clone()),
+            None => each.push(field_words(table, name, rule, "within")?),
+        }
+    }
+    Ok((0..table.rows()).map(|r| each.iter().map(|w| w[r].as_str()).collect::<Vec<_>>().join("\u{1}")).collect())
+}
+
+/// The tasks a table's leaves make for these processes, linked by the rules switched on, the groupings read as fields of
+/// the table (0122).
+pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups) -> Result<Plan, String> {
+    let grouped;
+    let table = if groups.list.is_empty() {
+        table
+    } else {
+        grouped = groups.on(table);
+        &grouped
+    };
     let levels = table.level_names();
     let (strip, block) = strip_and_block(&levels)?;
     let by_level = table.level_words();
@@ -392,11 +423,13 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
             RuleKind::AlongTheStrip => {
                 let procs = processes_of(rule, processes, |p| p.digs)?;
                 let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "group")?) };
+                let set_order = groups.named(&rule.group).map(|g| &g.order);
+                let within = within_words(table, &levels, &by_level, rule)?;
                 let blocks = place[block].len();
                 let mut lines: BTreeMap<LineKey, Vec<usize>> = BTreeMap::new();
                 for &r in order_rows.iter().filter(|&&r| keep[r]) {
                     for t in kept(r, &procs, &tasks) {
-                        let line = lines.entry((&at[r][..=strip], &at[r][block + 1..], tasks[t].process)).or_default();
+                        let line = lines.entry((&at[r][..=strip], &at[r][block + 1..], tasks[t].process, within[r].clone())).or_default();
                         if !line.contains(&t) {
                             line.push(t);
                         }
@@ -406,7 +439,9 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
                     // Each task's group and block rank, from its first leaf.
                     let group_of = |t: usize| group.as_ref().map(|g| g[tasks[t].row].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| words_at(tasks[t].row, block).to_string());
                     let block_rank = |t: usize| rule.order.rank(words_at(tasks[t].row, block), at[tasks[t].row][block], blocks);
+                    // A group's place: a grouping's order where its row gives one (those first), else its first block.
                     let mut groups: Vec<(usize, String, Vec<usize>)> = Vec::new();
+                    let mut ordered: Vec<Option<f64>> = Vec::new();
                     for &t in line {
                         let g = group_of(t);
                         match groups.iter_mut().find(|x| x.1 == g) {
@@ -414,7 +449,10 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
                                 x.0 = x.0.min(block_rank(t));
                                 x.2.push(t);
                             }
-                            None => groups.push((block_rank(t), g, vec![t])),
+                            None => {
+                                groups.push((block_rank(t), g, vec![t]));
+                                ordered.push(set_order.and_then(|o| o[tasks[t].row]));
+                            }
                         }
                     }
                     if let Order::List(list) = &rule.order {
@@ -424,7 +462,14 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
                             }
                         }
                     }
-                    groups.sort_by_key(|g| g.0);
+                    let mut by: Vec<usize> = (0..groups.len()).collect();
+                    by.sort_by(|&a, &b| match (ordered[a], ordered[b]) {
+                        (Some(x), Some(y)) => x.total_cmp(&y).then(groups[a].0.cmp(&groups[b].0)),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => groups[a].0.cmp(&groups[b].0),
+                    });
+                    let mut groups: Vec<(usize, String, Vec<usize>)> = by.into_iter().map(|i| std::mem::take(&mut groups[i])).collect();
                     for g in groups.iter_mut() {
                         g.2.sort_by_key(|&t| (block_rank(t), tasks[t].rank));
                     }
@@ -448,16 +493,40 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
             RuleKind::AcrossStrips => {
                 let procs = processes_of(rule, processes, |p| p.digs)?;
                 let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "group")?) };
+                let made = groups.named(&rule.group).map(|g| &g.made);
+                let within = within_words(table, &levels, &by_level, rule)?;
                 let strips = place[strip].len();
-                // Per pit and group, the strips in the order, each with its leaves that have tasks.
-                let mut by_group: BTreeMap<(&[usize], String), StripsInOrder> = BTreeMap::new();
-                for &r in &order_rows {
-                    if kept(r, &procs, &tasks).is_empty() {
-                        continue;
+                let with_tasks: Vec<usize> = order_rows.iter().copied().filter(|&r| !kept(r, &procs, &tasks).is_empty()).collect();
+                let group_word = |r: usize| group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| words_at(r, block).to_string());
+                // A made group (every, length, split lines) is matched by its place along its strip, within what the
+                // rule keeps inside: the first on strip 3 waits for the first on strip 2.
+                let mut place_of: HashMap<(&[usize], &str, String), usize> = HashMap::new();
+                if let Some(made) = made {
+                    let mut firsts: BTreeMap<(&[usize], &str), GroupsAlong> = BTreeMap::new();
+                    for &r in with_tasks.iter().filter(|&&r| made[r]) {
+                        let along = firsts.entry((&at[r][..=strip], within[r].as_str())).or_default();
+                        let g = group_word(r);
+                        match along.iter_mut().find(|x| x.1 == g) {
+                            Some(x) => x.0 = x.0.min(at[r][block]),
+                            None => along.push((at[r][block], g)),
+                        }
                     }
-                    let g = group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| words_at(r, block).to_string());
+                    for ((s, w), mut along) in firsts {
+                        along.sort();
+                        for (k, (_, g)) in along.into_iter().enumerate() {
+                            place_of.insert((s, w, g), k);
+                        }
+                    }
+                }
+                // Per pit, what it's kept within and group, the strips in the order, each with its leaves that have tasks.
+                let mut by_group: BTreeMap<(&[usize], &str, String), StripsInOrder> = BTreeMap::new();
+                for &r in &with_tasks {
+                    let mut g = group_word(r);
+                    if made.is_some_and(|m| m[r]) {
+                        g = format!("\u{1}{}", place_of[&(&at[r][..=strip], within[r].as_str(), g)]);
+                    }
                     let s = rule.order.rank(words_at(r, strip), at[r][strip], strips);
-                    by_group.entry((&at[r][..strip], g)).or_default().entry(s).or_default().push(r);
+                    by_group.entry((&at[r][..strip], within[r].as_str(), g)).or_default().entry(s).or_default().push(r);
                 }
                 let matches_at = |r: usize| words[r][block + 1..].iter().any(|w| w.eq_ignore_ascii_case(&rule.at));
                 for in_order in by_group.values() {
@@ -528,7 +597,7 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
         tasks[t].waits_on = w;
     }
     let level_defs = levels.iter().map(|l| table.levels.iter().find(|d| d.name.eq_ignore_ascii_case(l)).cloned().unwrap_or_else(|| TableLevel::new(l))).collect();
-    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, held };
+    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, held, groups: groups.clone() };
     match find_loop(&plan) {
         None => Ok(plan),
         Some(cycle) => Err(loop_said(&plan, &cycle)),

@@ -11,14 +11,15 @@ use zd_core::{Body, Change, ColumnValues, INPUT_COLUMN, ObjectId, ObjectKind, Pr
 use super::schedule::{Given, SCHEDULES_LAYER, structure_not_ready, work_out};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
-/// The six setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 6] = [
+/// The seven setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
+pub const SETUP_PARTS: [(&str, &[&str]); 7] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate", "priority#"]),
     ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
+    ("groups", &["grouping", "group", "how", "value", "where", "order#"]),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -33,6 +34,7 @@ fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "calendars" => s.calendars,
         "downtime" => s.downtime,
         "dependencies" => s.dependencies,
+        "groups" => s.groups,
         _ => None,
     }
 }
@@ -46,7 +48,8 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "calendars" => s.calendars = id,
         "downtime" => s.downtime = id,
         "dependencies" => s.dependencies = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime or dependencies")),
+        "groups" => s.groups = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies or groups")),
     }
     Ok(())
 }
@@ -73,8 +76,8 @@ fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_c
 }
 
 /// `schedule.new`: a schedule of a table, with a setup table of its own for each part not given (processes, equipment,
-/// rates, calendars, downtime, dependencies), each named for it and empty but for a calendar's first row from its start
-/// and the dependencies' three rules.
+/// rates, calendars, downtime, dependencies, groups), each named for it and empty but for a calendar's first row from its
+/// start and the dependencies' three rules.
 pub struct NewSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +100,8 @@ pub struct NewScheduleParams {
     pub downtime: Option<ObjectId>,
     #[serde(default)]
     pub dependencies: Option<ObjectId>,
+    #[serde(default)]
+    pub groups: Option<ObjectId>,
     /// The first day of a new calendar, `2027-01-01`; none, a calendar with no rows.
     #[serde(default)]
     pub start: Option<String>,
@@ -153,7 +158,8 @@ impl Command for NewSchedule {
                 "equipment" => p.equipment,
                 "calendars" => p.calendars,
                 "downtime" => p.downtime,
-                _ => p.dependencies,
+                "dependencies" => p.dependencies,
+                _ => p.groups,
             };
             if let Some(id) = given {
                 table_object(inputs, id)?;
@@ -186,7 +192,7 @@ pub struct SetSchedule;
 pub struct SetScheduleParams {
     pub schedule: ObjectId,
     /// Each part named to its table, or to none to take it off: `table`, `processes`, `rates`, `equipment`,
-    /// `calendars`, `downtime`, `dependencies`.
+    /// `calendars`, `downtime`, `dependencies`, `groups`.
     #[serde(default)]
     pub parts: std::collections::BTreeMap<String, Option<ObjectId>>,
     /// The layer its results go on.
@@ -201,7 +207,7 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
@@ -243,7 +249,7 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime` or `dependencies`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies` or `groups`.
     pub part: String,
 }
 
@@ -256,7 +262,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime or dependencies")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies or groups")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -532,7 +538,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies"] {
+    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()), gone: pid.is_some() && found.is_none() });
@@ -583,8 +589,11 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
         check.push(check_line("schedule", "The table is ready for a schedule", false, table.not_ready.join(". ")));
     } else {
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
-        let (e, d, k) = (get("equipment"), get("downtime"), get("dependencies"));
-        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref() };
+        let (e, d, k, g) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"));
+        let table_object = project.object(s.table.expect("picked")).expect("found");
+        let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
+        let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
+        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref() };
         match work_out(given, &lookup) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
