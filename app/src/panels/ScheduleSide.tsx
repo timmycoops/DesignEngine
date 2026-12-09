@@ -15,6 +15,7 @@ import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { onPicked, pickedSchedule, pickSchedule } from '@/workspace/scheduleSide';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { finishMoved } from './runAgain';
 import { NewScheduleForm, ScheduleSetup } from './SchedulePanel';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
@@ -61,6 +62,14 @@ const typing = (t: EventTarget | null) => {
 };
 
 /** A schedule's run tables, as the summary lists them: its event log, if it has been run. */
+/** Whether a run's table has changed since it ran (SS3): its events table names the table and the revision it read. */
+const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
+  const [table, revision] = [events.attributes['scheduled table'], events.attributes['scheduled revision']];
+  if (typeof table !== 'string' || typeof revision !== 'number') return false;
+  const now = objects.find((o) => o.id === table);
+  return !!now && now.revision !== revision;
+};
+
 const ranOf = (objects: readonly ObjectSummary[], name: string) => objects.find((o) => o.kind === 'table' && o.attributes.schedule === name && o.attributes['schedule table'] === 'events');
 
 export function ScheduleSidePanel() {
@@ -107,6 +116,19 @@ export function ScheduleSidePanel() {
   const [making, setMaking] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
 
+  // Run again (SS3): the view and the date stay put, and the side says how the finish moved, once the run's results
+  // come back to play.
+  const lastEnd = useRef(new Map<string, number>());
+  const ranNow = useRef<string | null>(null);
+  useEffect(() => {
+    if (!results || !schedule || results.id !== schedule.id) return;
+    const was = lastEnd.current.get(schedule.id);
+    lastEnd.current.set(schedule.id, results.end_hour);
+    if (ranNow.current !== schedule.id) return;
+    ranNow.current = null;
+    if (was !== undefined) setSaid(ok(finishMoved(schedule.name, results, was)));
+  }, [results, schedule]);
+
   // The layers a run's solids are on, but none on show.
   const layerName = (id: string) => summary?.layers.find((l) => l.id === id)?.name ?? id;
   const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
@@ -129,7 +151,7 @@ export function ScheduleSidePanel() {
           <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
             <DockEdge height={dockHeight} onHeight={setDockHeight} />
             <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: dockHeight }} data-slot="schedule-dock">
-              <ScheduleSetup key={schedule.id} schedule={schedule} />
+              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} />
             </div>
           </div>
         )}
@@ -210,7 +232,9 @@ function ScheduleList({
       {schedules.length === 0 && <div className="px-1 text-muted-foreground">None yet.</div>}
       {schedules.map((s) => {
         const lit = s.id === picked?.id;
-        const ran = !!ranOf(objects, s.name);
+        const events = ranOf(objects, s.name);
+        const ran = !!events;
+        const older = !!events && isOlder(objects, events);
         return (
           <button
             key={s.id}
@@ -229,6 +253,11 @@ function ScheduleList({
                   ? 'run'
                   : 'not run yet'}
             </span>
+            {older && (
+              <span className="truncate text-warning" data-slot="schedule-older" title="Its table has changed since it ran: Run again to schedule it as it is">
+                run on an older table
+              </span>
+            )}
           </button>
         );
       })}

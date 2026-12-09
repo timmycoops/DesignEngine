@@ -1,6 +1,7 @@
-import { CalendarPlus, Copy, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { CalendarPlus, Copy, Eye, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -67,9 +68,27 @@ const VIEWS: readonly RibbonTabOf<View>[] = [
   { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime, dependencies and groups, the check, and Run' },
   { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
 ];
-type Show = 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'parts';
-const SHOWS: readonly Show[] = ['unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'groups', 'parts'];
-const SHOW_LABELS: Record<Show, string> = { unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', groups: 'Groups', parts: 'Its tables' };
+type Show = 'tables' | 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'parts';
+const SHOWS: readonly Show[] = ['tables', 'unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'groups', 'parts'];
+const SHOW_LABELS: Record<Show, string> = { tables: 'Tables', unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', groups: 'Groups', parts: 'Its tables' };
+
+/** A rates row (its number in the rates table, from 1) or a unit shown on the pit (decision 0123, SS3). */
+type Reach = { ratesRow: number; unit?: undefined } | { unit: string; ratesRow?: undefined };
+const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void } | null>(null);
+const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.unit === b.unit;
+
+/** A Show on the pit toggle: lit while its reach is shown. */
+function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: boolean }) {
+  const r = useContext(ReachContext);
+  if (!r) return null;
+  const on = sameReach(r.asked, reach);
+  return (
+    <TextButton tone={on ? 'primary' : 'plain'} className={cn(on && 'font-semibold')} title={on ? 'Showing on the pit: click to put the play back' : label} onClick={() => r.ask(on ? null : reach)} data-slot="schedule-show-reach" data-on={on ? 'yes' : 'no'} data-row={reach.ratesRow} data-unit={reach.unit}>
+      <Eye className="size-3" />
+      {row ? '' : on ? ' Shown on the pit' : ' Show on the pit'}
+    </TextButton>
+  );
+}
 const RESULT_TIPS: Record<string, string> = {
   events: 'Every task: unit, start, finish, rate, the rates row that let it',
   'by month': 'Quantities and hours a month',
@@ -123,14 +142,15 @@ interface Edit {
  * reads, and runs it; Results opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
-  const { runRecord, openTool } = useWorkspace();
+export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void }) {
+  const { runRecord, openTool, viewportNow } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
   latest.current = view;
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [tab, setTab] = useState<View>('setup');
-  const [show, setShow] = useState<Show>('unit');
+  const [show, setShow] = useState<Show>('tables');
+  const [reach, setReach] = useState<Reach | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [checkOn, setCheckOn] = useState(true);
   const [said, setSaid] = useState<Said | null>(null);
@@ -161,6 +181,41 @@ export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
     say: setSaid,
   };
 
+  // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is.
+  useEffect(() => {
+    if (quiet) setReach(null);
+  }, [quiet]);
+  // A row or a unit shown on the pit: asked again as the setup changes, put back as it's let go or the dock goes.
+  useEffect(() => {
+    if (!reach || !view) {
+      viewportNow()?.showReach(null);
+      return;
+    }
+    let live = true;
+    scheduleReach(view.id, reach)
+      .then((r) => {
+        if (!live) return;
+        const levelOf = new Map(r.ids.map((id, k) => [id, r.level[k]]));
+        const units = unitsOf(view);
+        const unitName = reach.unit ?? (() => {
+          const rates = view.tables.find((t) => t.part === 'rates');
+          return rates ? (rates.rows[reach.ratesRow - 1]?.[colIndex(rates, 'unit')] ?? '') : '';
+        })();
+        const k = units.findIndex((u) => same(u.name, unitName));
+        const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb }) ?? 0;
+        setSaid(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString()} on layers not on show` : ''}`));
+      })
+      .catch((e) => {
+        if (!live) return;
+        setReach(null);
+        setSaid(refused(String(e)));
+      });
+    return () => {
+      live = false;
+    };
+  }, [reach, view, viewportNow]);
+  useEffect(() => () => void viewportNow()?.showReach(null), [viewportNow]);
+
   if (error && !view) return <div className="p-3 text-destructive">{error}</div>;
   if (!view) return <div className="p-3 text-muted-foreground">Reading the schedule…</div>;
 
@@ -171,9 +226,11 @@ export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
 
   const run = async () => {
     setRunning(true);
+    setReach(null);
     const outcome = await runRecord('schedule.run', { schedule: view.id });
     setRunning(false);
     if (outcome.error) return setSaid(refused(outcome.error));
+    onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
     setTab('results');
   };
@@ -209,7 +266,7 @@ export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
     tab === 'setup' ? (
       <>
         <RibbonGroup name="Show">
-          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="A unit's card, the processes, every rate, the calendars, the downtime, the dependencies, the groups, or the tables it reads" />
+          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="What it digs from and its starting surface, a unit's card, the processes, every rate, the calendars, the downtime, the dependencies, the groups, or the tables it reads" />
         </RibbonGroup>
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -290,9 +347,11 @@ export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
         {ribbon}
       </TableRibbon>
       {tab === 'setup' ? (
+        <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
           {show === 'unit' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
+            {show === 'tables' && <TablesCard view={view} say={setSaid} />}
             {show === 'unit' && (picked ? <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} /> : <Empty words="No units yet: New unit makes one." />)}
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
@@ -304,6 +363,7 @@ export function ScheduleSetup({ schedule }: { schedule: ObjectSummary }) {
           </div>
           {checkOn && <CheckColumn view={view} />}
         </div>
+        </ReachContext.Provider>
       ) : (
         <Results results={results} look={look} onLook={setLook} />
       )}
@@ -442,6 +502,7 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
           <span className="text-sm font-bold">{unit.name}</span>
         )}
         <span className="ml-auto text-muted-foreground">{hours !== undefined ? `${fmt(hours, 0)} operating h in its first year` : ''}</span>
+        <ShowReach reach={{ unit: unit.name }} label={`The blocks ${unit.name} may dig, on the pit: strong where it's first choice, pale where it digs after another unit, grey where it can't`} />
       </div>
       {!eq && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Pick an equipment table under Its tables to give each its own.</div>}
 
@@ -898,6 +959,61 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
 }
 
 /** Which table each part of the schedule reads, picked from the project's tables. */
+/**
+ * The Tables card (decision 0123, SS3), first in the dock: the table it digs from, its starting surface, and where it
+ * dumps to (stage B). A copy may dig from another table or start from another survey.
+ */
+function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
+  const { summary, runRecord } = useWorkspace();
+  const objects = summary?.objects ?? [];
+  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined);
+  const surfaces = objects.filter((o) => o.kind === 'surface');
+  const part = (p: string) => view.parts.find((x) => x.part === p) ?? null;
+  const set = async (p: string, id: string) => {
+    const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [p]: id || null } });
+    say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
+  };
+  const row = (p: string, label: string, list: ObjectSummary[], line: string, none: string) => {
+    const at = part(p);
+    return (
+      <tr className="border-b border-border" data-slot="schedule-tables-row" data-part={p} data-picked={at?.name ?? ''}>
+        <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">{label}</td>
+        <td className="py-1.5 pr-3">
+          <Select className="h-6 w-64" aria-label={label} value={at?.id ?? ''} onChange={(e) => void set(p, e.target.value)}>
+            <option value="">{none}</option>
+            {[...list, ...(at?.id && !list.some((o) => o.id === at.id) && !at.gone ? [{ id: at.id, name: at.name ?? at.id }] : [])].map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </Select>
+          {at?.gone && <span className="ml-2 text-destructive">deleted since</span>}
+        </td>
+        <td className="py-1.5 text-muted-foreground">{line}</td>
+      </tr>
+    );
+  };
+  return (
+    <CardBody title="Tables" line="What it digs from and the ground it starts from. A copy of a schedule may dig from another table (next year's reserves) or start from another survey; its results say which it ran on.">
+      <table className="w-full text-xs">
+        <tbody>
+          {row('table', 'Dig from', tables, "The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.", 'none picked')}
+          {row('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
+          <tr className="border-b border-border text-muted-foreground" data-slot="schedule-tables-row" data-part="dump">
+            <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">Dump to</td>
+            <td className="py-1.5 pr-3">
+              <Select className="h-6 w-64" aria-label="Dump to" value="" disabled onChange={() => undefined}>
+                <option value="">with stage B</option>
+              </Select>
+            </td>
+            <td className="py-1.5">Where the waste goes, with the dumps of the scheduler's stage B.</td>
+          </tr>
+        </tbody>
+      </table>
+    </CardBody>
+  );
+}
+
 function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
   const tables = (summary?.objects ?? []).filter((o) => o.kind === 'table');
@@ -919,7 +1035,7 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
     <CardBody title="Its tables" line="A schedule reads eight tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
       <table className="w-full text-xs">
         <tbody>
-          {view.parts.map((p) => (
+          {view.parts.filter((p) => p.part !== 'surface').map((p) => (
             <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
               <td className="py-1 pr-2 font-semibold capitalize">{p.part}</td>
               <td className="py-1 pr-2">
@@ -1052,6 +1168,7 @@ function SetupGrid({
               </th>
             ))}
             {extra && <th className="px-1 py-0.5 text-right font-medium whitespace-nowrap">{extra.name}</th>}
+            {t.part === 'rates' && <th className="w-6" />}
             <th className="w-6" />
           </tr>
         </thead>
@@ -1076,6 +1193,11 @@ function SetupGrid({
                 </td>
               ))}
               {extra && <td className="px-1 text-right text-muted-foreground tabular-nums">{show(extra.value(t.rows[r], t))}</td>}
+              {t.part === 'rates' && (
+                <td className="w-6">
+                  <ShowReach row reach={{ ratesRow: r + 1 }} label={`The blocks rates row ${r + 1}'s where covers, on the pit`} />
+                </td>
+              )}
               <td>
                 {t.own_rows && (
                   <TextButton tone="danger" title="Take this row out" onClick={() => remove(r)} data-slot="setup-row-remove">

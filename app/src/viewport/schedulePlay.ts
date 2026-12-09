@@ -51,6 +51,10 @@ export const play = {
   minSpan: uniform(0),
   /** Hours a dug block's floor glows in its unit's colour before it fades (SS2); 0 for none. */
   glow: uniform(0),
+  /** A rates row or a unit shown on the pit (SS3): 1 while one is, its layers on the reach's own shader. */
+  reach: uniform(0),
+  /** The colour a reach is shown in: strong where it's first, pale where it's after another. */
+  reachColour: uniform(new THREE.Color(0x2563eb)),
 };
 
 /** Sets the floor and the glow for a speed in hours a second: the clock's speed, kept while paused. */
@@ -154,6 +158,10 @@ export class PlayTable {
   readonly times: THREE.DataTexture;
   readonly units: THREE.DataTexture;
   readonly axes: THREE.DataTexture;
+  /** Each solid's reach (SS3) in its first number: 2 strong, 1 pale, 0 none. */
+  readonly reach: THREE.DataTexture;
+  private readonly reachData: Float32Array;
+  private readonly ids: readonly string[];
   /** Solids of this layer the run reached. */
   readonly reached: number;
   /** Each solid's first start (hours), or -1 for one the run didn't reach. */
@@ -169,7 +177,7 @@ export class PlayTable {
 
   constructor(flags: SolidFlags, extents: Extent[], tasksOf: (id: string) => SolidTasks | undefined) {
     const rows = Math.max(1, Math.ceil(flags.ids.length / WIDTH));
-    const t = floatTable(rows), u = floatTable(rows), a = floatTable(rows);
+    const t = floatTable(rows), u = floatTable(rows), a = floatTable(rows), r = floatTable(rows);
     let reached = 0;
     const startOf = new Float32Array(flags.ids.length).fill(-1);
     const middles = new Float32Array(flags.ids.length * 3);
@@ -194,12 +202,31 @@ export class PlayTable {
     this.times = t.texture;
     this.units = u.texture;
     this.axes = a.texture;
+    this.reach = r.texture;
+    this.reachData = r.data;
+    this.ids = flags.ids;
     this.reached = reached;
     this.startOf = startOf;
     this.spans = t.data;
     this.middles = middles;
     this.tops = tops;
     this.unitTasks = new UnitTasks(all);
+  }
+
+  /** Each solid's reach from `levelOf` by id (none for every solid at 0); how many this layer shows. */
+  setReach(levelOf: ReadonlyMap<string, number> | null): number {
+    this.reachData.fill(0);
+    let shown = 0;
+    if (levelOf)
+      this.ids.forEach((id, k) => {
+        const l = levelOf.get(id);
+        if (l) {
+          this.reachData[4 * k] = l;
+          shown++;
+        }
+      });
+    this.reach.needsUpdate = true;
+    return shown;
   }
 
   /** The solid `unit` is shown digging at `now` on this layer (playMotion's `digging`); -1 for none. */
@@ -345,10 +372,31 @@ export class PlayTable {
     material.needsUpdate = true;
   }
 
+  /**
+   * Puts the reach's own look on a layer's material (SS3), in place of the play's while a row or a unit is shown, so the
+   * play's shader carries nothing for it: every solid whole, strong where the reach is first, pale where it's after
+   * another unit, grey elsewhere. `apply` puts the play back.
+   */
+  applyReach(material: THREE.NodeMaterial, flags: SolidFlags): void {
+    if (!material.userData.beforePlay) material.userData.beforePlay = { colorNode: material.colorNode, positionNode: material.positionNode, maskNode: material.maskNode };
+    const before = material.userData.beforePlay as { maskNode: THREE.Node | null };
+    const solid = attribute('solid', 'float').add(0.5).floor();
+    const at = ivec2(int(solid.mod(WIDTH)), int(solid.div(WIDTH).floor()));
+    const level = textureLoad(this.reach, at).x;
+    const strong = step(float(1.5), level);
+    const pale = step(float(0.5), level).mul(float(1).sub(strong));
+    const colour = mix(mix(vec3(0.86, 0.86, 0.86), mix(play.reachColour, vec3(1, 1, 1), float(0.6)), pale), play.reachColour, strong);
+    material.colorNode = varying(colour) as unknown as THREE.Node<'vec3'>;
+    material.positionNode = positionLocal.mul(float(1).sub(flags.hidden));
+    material.maskNode = before.maskNode;
+    material.needsUpdate = true;
+  }
+
   dispose(): void {
     this.times.dispose();
     this.units.dispose();
     this.axes.dispose();
+    this.reach.dispose();
   }
 }
 

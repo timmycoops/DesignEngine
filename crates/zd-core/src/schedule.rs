@@ -30,6 +30,10 @@ pub struct Schedule {
     /// The groups (0122): a row a way to make groups of the table's leaves the rules read as levels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<ObjectId>,
+    /// The starting surface (decision 0123, SS3): the ground its mined-out topography starts from, a surface of the
+    /// project. A copy may start from another survey.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<ObjectId>,
     /// The layer its results are written on; empty is the schedule's own layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,

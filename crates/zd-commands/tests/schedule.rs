@@ -448,7 +448,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies", "Base groups"]);
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies", "Base groups", ""], "its tables, and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -912,4 +912,113 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
         s.undo().unwrap();
     }
     assert_eq!(s.project().objects().count(), objects, "the copy and its tables gone");
+}
+
+/// Six box solids, two strips of three blocks of seam U, and three units: EX1 and EX2 of class PC, LD1. Rates: EX1 digs
+/// waste on strip S1 first (row 1), EX2 on S2 first (row 2), and class PC anywhere after (row 3, priority 2); LD1 digs
+/// all the coal (row 4).
+fn reach_case(s: &mut Session) -> ObjectId {
+    let ids = tables(s, &reserves_csv(2, 3, &["U"], 10_000.0, 5_000.0), &["U"]);
+    for i in 1..=2 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    let equipment = import(s, "Equipment", "unit,class,calendar\nEX1,PC,Site\nEX2,PC,Site\nLD1,,Site\n");
+    let calendars = import(s, "Site calendar", "calendar,from,hours\nSite,2027-01-30,17.5\n");
+    let rates = import(
+        s,
+        "Pit rates",
+        "unit,process,where,rate,priority\nEX1,Waste dig,strip: S1,1200,1\nEX2,Waste dig,strip: S2,1200,1\nPC,Waste dig,,1000,2\nLD1,Coal dig,,500,1\n",
+    );
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    s.project().objects().find(|o| o.name == "Base").unwrap().id
+}
+
+/// The solids a reach shows, by name, each with its level.
+fn reached(s: &Session, view: &zd_commands::builtin::ReachView) -> Vec<(String, u8)> {
+    let mut out: Vec<(String, u8)> = view.ids.iter().zip(&view.level).map(|(id, &l)| (s.project().objects().find(|o| o.id.to_string() == *id).unwrap().name.clone(), l)).collect();
+    out.sort();
+    out
+}
+
+/// A row or a unit shown on the pit (0123, SS3), against the rates worked out by hand: row 1 keeps strip S1's three
+/// blocks; row 3 (class PC, no where) all six. EX1 is first choice on S1 (its own row, priority 1) and after EX2 on S2
+/// (only the class row, priority 2, where EX2 has priority 1); EX2 the other way round; LD1 first choice on all six for
+/// the coal. A row or unit the setup hasn't is refused by name.
+#[test]
+fn a_rates_row_and_a_unit_are_shown_on_the_blocks_they_reach() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let reach = |s: &Session, row: Option<usize>, unit: Option<&str>| zd_commands::builtin::schedule_reach(s.project(), id, row, unit);
+    let s1 = vec![("S1 B1".to_string(), 2u8), ("S1 B2".into(), 2), ("S1 B3".into(), 2)];
+    let row1 = reach(&s, Some(1), None).unwrap();
+    assert_eq!(reached(&s, &row1), s1);
+    assert_eq!(row1.leaves, [3, 0]);
+    assert!(row1.said.starts_with("rates row 1 (EX1, Waste dig, strip: S1): 3 leaves"), "{}", row1.said);
+    let row3 = reach(&s, Some(3), None).unwrap();
+    assert_eq!(row3.leaves, [6, 0]);
+    assert!(row3.said.contains("everywhere"), "{}", row3.said);
+
+    let ex1 = reach(&s, None, Some("ex1")).unwrap();
+    assert_eq!(reached(&s, &ex1), [("S1 B1", 2), ("S1 B2", 2), ("S1 B3", 2), ("S2 B1", 1), ("S2 B2", 1), ("S2 B3", 1)].map(|(n, l)| (n.to_string(), l)));
+    assert_eq!(ex1.leaves, [3, 3]);
+    assert_eq!(ex1.said, "EX1: first choice on 3 leaves, after another unit on 3; 6 solids shown");
+    let ex2 = reach(&s, None, Some("EX2")).unwrap();
+    assert_eq!(reached(&s, &ex2), [("S1 B1", 1), ("S1 B2", 1), ("S1 B3", 1), ("S2 B1", 2), ("S2 B2", 2), ("S2 B3", 2)].map(|(n, l)| (n.to_string(), l)));
+    assert_eq!(reach(&s, None, Some("LD1")).unwrap().leaves, [6, 0]);
+
+    assert_eq!(reach(&s, Some(9), None).unwrap_err(), "the rates table has no row 9");
+    assert_eq!(reach(&s, None, Some("EX9")).unwrap_err(), "Base has no unit EX9");
+    assert!(reach(&s, None, None).is_err());
+}
+
+/// The Tables part (0123, SS3): a starting surface picked (a table refused there), kept by a copy; a run records the
+/// table's revision, so an edit to the table after it is said by the check (never refused) until it runs again; and a
+/// copy pointed at another table runs on that table's leaves only, the original's results as they were.
+#[test]
+fn a_schedule_s_tables_its_surface_a_run_on_an_older_table_and_a_copy_on_another_table() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let table = zd_commands::builtin::schedule_setup(s.project(), id).unwrap().parts.iter().find(|p| p.part == "table").unwrap().id.unwrap();
+
+    let vertices = [[0.0, 0.0, 10.0], [300.0, 0.0, 10.0], [300.0, 100.0, 10.0], [0.0, 100.0, 10.0]];
+    let surface = created(&s.run("surface.from_mesh", json!({ "name": "Survey 2026", "layer": "surveys", "vertices": vertices, "triangles": [[0, 1, 2], [0, 2, 3]] })).unwrap())[0];
+    let r = s.run("schedule.set", json!({ "schedule": id, "parts": { "surface": surface } })).unwrap();
+    assert!(r.messages[0].contains("starting surface: Survey 2026"), "{:?}", r.messages);
+    let part = |s: &Session, id, p: &str| zd_commands::builtin::schedule_setup(s.project(), id).unwrap().parts.iter().find(|x| x.part == p).unwrap().clone();
+    assert_eq!(part(&s, id, "surface").name.as_deref(), Some("Survey 2026"));
+    let e = s.run("schedule.set", json!({ "schedule": id, "parts": { "surface": table } })).unwrap_err().to_string();
+    assert!(e.to_lowercase().contains("surface"), "a table isn't a surface: {e}");
+
+    // A run, then the table edited: said, not refused; run again, gone.
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let older = |s: &Session| zd_commands::builtin::schedule_setup(s.project(), id).unwrap().check.into_iter().find(|l| l.part == "table");
+    assert!(older(&s).is_none(), "run on the table as it is");
+    s.run("object.set_attributes", json!({ "cells": [{ "object": table, "attribute": "note", "value": "survey moved" }] })).unwrap();
+    let line = older(&s).expect("the run is on an older table");
+    assert!(!line.ok && !line.refuses, "said, never refused");
+    assert!(line.said.contains("Run again to schedule it as it is"), "{}", line.said);
+    assert!(zd_commands::builtin::schedule_setup(s.project(), id).unwrap().ready, "it may still run");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert!(older(&s).is_none(), "run again, on the table as it is now");
+
+    // A copy keeps the surface; pointed at another table (strip S7 of two blocks), it schedules those leaves only.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Next" })).unwrap();
+    let next = s.project().objects().find(|o| o.name == "Next").unwrap().id;
+    assert_eq!(part(&s, next, "surface").id, Some(surface));
+    let other = import(&mut s, "Reserves 2027", "Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)\nS7,B1,U,8000,4000\nS7,B2,U,8000,4000\n");
+    s.run("table.levels", json!({ "table": other, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
+    s.run("schedule.set", json!({ "schedule": next, "parts": { "table": other } })).unwrap();
+    let rates = part(&s, next, "rates").id.unwrap();
+    s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "where", "rate", "priority"], "rows": [["PC", "Waste dig", "", "1000", "1"], ["LD1", "Coal dig", "", "500", "1"]] })).unwrap();
+    s.run("schedule.run", json!({ "schedule": next })).unwrap();
+    let leaves = |s: &Session, id| zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap().leaves.iter().map(|w| w.join(" ")).collect::<Vec<_>>();
+    assert_eq!(leaves(&s, next), ["S7 B1 U", "S7 B2 U"]);
+    assert_eq!(leaves(&s, id).len(), 6, "the original's results as they were");
+    // Pointed back at the first table, its run is said to be on the other.
+    s.run("schedule.set", json!({ "schedule": next, "parts": { "table": table } })).unwrap();
+    let line = zd_commands::builtin::schedule_setup(s.project(), next).unwrap().check.into_iter().find(|l| l.part == "table").expect("said");
+    assert!(line.said.contains("last ran on Reserves 2027, not Reserves"), "{}", line.said);
 }

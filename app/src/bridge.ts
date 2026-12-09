@@ -781,7 +781,7 @@ export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsRep
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -955,6 +955,18 @@ export interface SolidLeavesView {
   layers: string[];
 }
 export const scheduleSolidLeaves = (schedule: string) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule });
+/**
+ * Where a rates row reaches or a unit may dig, on the scheduled table's solids (decision 0123, SS3): each solid shown
+ * with its level, 2 strong (the row keeps it; the unit is first choice there), 1 pale (the unit may dig it after another).
+ */
+export interface ReachView {
+  ids: string[];
+  level: number[];
+  leaves: [number, number];
+  said: string;
+}
+export const scheduleReach = (schedule: string, ask: { ratesRow?: number; unit?: string }) =>
+  invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, unit: ask.unit ?? null });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

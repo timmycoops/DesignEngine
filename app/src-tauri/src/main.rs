@@ -102,6 +102,7 @@ fn main() {
             commands::schedule_results,
             commands::schedule_task,
             commands::schedule_solid_leaves,
+            commands::schedule_reach,
             commands::case_headlines,
             commands::tables_list,
             commands::table_run_steps,
