@@ -526,8 +526,13 @@ pub struct TableInputView {
     /// How it fills each of the table's levels, its rows with a word there and without (decision 0118); empty for a
     /// reserves table, whose dataflow names the levels.
     pub levels: Vec<super::LevelFill>,
-    /// Whether a column can be picked to fill a level (solids and a CSV).
+    /// Whether a column can be picked to fill a level (solids and a CSV read before 0124).
     pub picks: bool,
+    /// Whether it's a CSV read through a mapping (decision 0124), which Its mapping… opens: its mapping says how each
+    /// level is filled. A CSV read before 0124 opens its guess, its picks kept.
+    pub mapped: bool,
+    /// Whether Its mapping… can open it: a CSV read from a file.
+    pub mappable: bool,
 }
 
 /// A step as the Build tab shows it: its kind in words, what it names, and the step itself as `table.set_step` takes it.
@@ -621,7 +626,9 @@ pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<B
                 TableIn::ByHand => ("typed in".to_string(), ""),
             };
             let levels = if reserves { Vec::new() } else { input_fills(t, input, &label, labels.as_deref(), i == 0) };
-            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string(), levels, picks: input.level_picks().is_some() }
+            let mapped = matches!(input, TableIn::Csv(c) if c.mapping.is_some());
+            let mappable = matches!(input, TableIn::Csv(c) if !c.file.is_empty());
+            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string(), levels, picks: input.level_picks().is_some() && !mapped, mapped, mappable }
         })
         .collect();
     let steps = t

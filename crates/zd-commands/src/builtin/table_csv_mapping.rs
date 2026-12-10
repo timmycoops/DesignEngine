@@ -169,6 +169,20 @@ fn field(name: &str, unit: &str, rule: Option<FieldRule>, words: bool) -> Column
     ColumnAs::Field { name: name.to_string(), unit: unit.to_string(), rule, words }
 }
 
+/// The folder a field new to the table is guessed into, as Spry's imported snapshot is (decision 0124, decision 3):
+/// a table's breakdown shows the fields under a folder.
+pub const IMPORTED: &str = "Imported";
+
+/// A column new to the table as the guess names its field: under `Imported`.
+fn imported(column: &str) -> String {
+    format!("{IMPORTED}\\{column}")
+}
+
+/// A field's last part, as a reason says it.
+fn short(name: &str) -> &str {
+    name.rsplit('\\').next().unwrap_or(name)
+}
+
 /// The columns a quality or density is weighed by, as the guess names them: a coal column first, else the first.
 struct Weights {
     volume: Option<String>,
@@ -213,7 +227,8 @@ fn guess_from(file: &File, seen: &[Seen], table: Option<&Table>, picks: Option<&
             guesses[k] = Some(ColumnGuess { becomes: ColumnAs::Level { level: level.clone() }, reason: format!("the table's level {level}, {how}") });
             continue;
         }
-        if let Some(c) = table.columns.iter().find(|c| !table.is_level(&c.name) && c.name != zd_core::INPUT_COLUMN && c.name != NAME_COLUMN && c.name.eq_ignore_ascii_case(s.name)) {
+        let same = |c: &zd_core::TableColumn| c.name.eq_ignore_ascii_case(s.name) || c.name.eq_ignore_ascii_case(&imported(s.name));
+        if let Some(c) = table.columns.iter().find(|c| !table.is_level(&c.name) && c.name != zd_core::INPUT_COLUMN && c.name != NAME_COLUMN && same(c)) {
             let words = matches!(c.values, ColumnValues::Text(_));
             guesses[k] = Some(ColumnGuess { becomes: field(&c.name, &c.unit, c.rule.clone(), words), reason: format!("the table's field {}, by name", c.name) });
         }
@@ -237,7 +252,7 @@ fn guess_from(file: &File, seen: &[Seen], table: Option<&Table>, picks: Option<&
             let kind = if s.all_numbers() { "numbers" } else { "words" };
             if has_levels {
                 guesses[k] = Some(ColumnGuess {
-                    becomes: field(s.name, s.unit, None, true),
+                    becomes: field(&imported(s.name), s.unit, None, true),
                     reason: format!("{kind}, named like a level: the table has no {like} level, so it's a field; make it a level to add one"),
                 });
             } else if !new_levels.iter().any(|(_, _, l)| l == like) {
@@ -252,7 +267,7 @@ fn guess_from(file: &File, seen: &[Seen], table: Option<&Table>, picks: Option<&
     // Fields: words as they are; numbers with a rule after, once the columns they're weighed by are known.
     let name_of = |k: usize, g: &[Option<ColumnGuess>]| match g[k].as_ref().map(|g| &g.becomes) {
         Some(ColumnAs::Field { name, .. }) => Some(name.clone()),
-        None => Some(seen[k].name.to_string()),
+        None => Some(imported(seen[k].name)),
         _ => None,
     };
     let numbers: Vec<usize> = (0..seen.len()).filter(|&k| seen[k].all_numbers() && (guesses[k].is_none() || matches!(guesses[k].as_ref().map(|g| &g.becomes), Some(ColumnAs::Field { words: false, .. })))).collect();
@@ -266,11 +281,11 @@ fn guess_from(file: &File, seen: &[Seen], table: Option<&Table>, picks: Option<&
         let s = &seen[k];
         if !s.all_numbers() {
             let reason = if s.numbers > 0 { format!("mostly numbers, words in {}: read as words", plural(s.filled - s.numbers, "row")) } else { format!("words, {} different", s.different) };
-            guesses[k] = Some(ColumnGuess { becomes: field(s.name, s.unit, None, true), reason });
+            guesses[k] = Some(ColumnGuess { becomes: field(&imported(s.name), s.unit, None, true), reason });
             continue;
         }
         let (rule, reason) = rule_guess(s, &weights);
-        guesses[k] = Some(ColumnGuess { becomes: field(s.name, s.unit, rule, false), reason });
+        guesses[k] = Some(ColumnGuess { becomes: field(&imported(s.name), s.unit, rule, false), reason });
     }
     let guesses: Vec<ColumnGuess> = guesses.into_iter().map(|g| g.expect("every column guessed")).collect();
     let columns = seen.iter().zip(&guesses).map(|(s, g)| CsvColumnAs { column: s.name.to_string(), becomes: g.becomes.clone() }).collect();
@@ -289,7 +304,7 @@ fn rule_guess(s: &Seen, w: &Weights) -> (Option<FieldRule>, String) {
     match number_is(s) {
         NumberIs::AddsUp => (Some(FieldRule::AddsUp), format!("numbers{unit}: adds up")),
         NumberIs::Density => match &w.volume {
-            Some(v) => (Some(FieldRule::WeightedBy(WeightBy::field(v))), format!("a density: weighted by volume ({v})")),
+            Some(v) => (Some(FieldRule::WeightedBy(WeightBy::field(v))), format!("a density: weighted by volume ({})", short(v))),
             None => (None, "a density, and no volume in the file to weigh it by: no rule yet".into()),
         },
         is @ (NumberIs::Quality | NumberIs::Approximate) => {
@@ -299,9 +314,9 @@ fn rule_guess(s: &Seen, w: &Weights) -> (Option<FieldRule>, String) {
                 _ => "a quality",
             };
             let (weight, by) = match (&w.tonnes, &w.volume, &w.density) {
-                (Some(t), _, _) => (Some(WeightBy::field(t)), format!("tonnes ({t})")),
-                (None, Some(v), Some(d)) => (Some(WeightBy::times(v, d)), format!("volume × RD ({v} × {d})")),
-                (None, Some(v), None) => (Some(WeightBy::field(v)), format!("volume ({v}), as the file has no tonnes or RD")),
+                (Some(t), _, _) => (Some(WeightBy::field(t)), format!("tonnes ({})", short(t))),
+                (None, Some(v), Some(d)) => (Some(WeightBy::times(v, d)), format!("volume × RD ({} × {})", short(v), short(d))),
+                (None, Some(v), None) => (Some(WeightBy::field(v)), format!("volume ({}), as the file has no tonnes or RD", short(v))),
                 _ => (None, String::new()),
             };
             match (weight, is) {
@@ -487,11 +502,12 @@ pub(crate) fn map_csv(file: &File, mapping: &CsvMapping, table: &Table) -> Mappe
         columns.push(column);
     }
     // A weight on a field that isn't read.
-    for (_, name, _, rule, _) in &fields {
+    for (k, name, _, rule, _) in &fields {
         if let Some(w) = rule.as_ref().and_then(FieldRule::weight) {
             for by in std::iter::once(&w.field).chain(w.times.as_ref()) {
                 if !weight_found(by, name, &field_names, table) {
-                    problems.push(format!("{name} is weighted by {by}, which isn't read: read {by} as a field, or weigh {name} by another"));
+                    let column = &file.names[*k];
+                    problems.push(format!("{column} is weighted by {by}, which isn't read: read it as a field, or weigh {column} by another"));
                 }
             }
         }
@@ -791,4 +807,24 @@ pub(crate) fn mapped_words(mapped: &Mapped) -> String {
         parts.push(format!("gone from the file: {}", mapped.gone.join(", ")));
     }
     parts.join("; ")
+}
+
+/// The preview for a table of the project (decision 0124, decision 7): a file about to be added at `path`, or the table's
+/// CSV input `at` read again from its file, through `mapping`, else the input's kept mapping, else the guess (with an
+/// older input's level picks).
+pub fn csv_preview_for(project: &zd_core::Project, table: zd_core::ObjectId, path: Option<&str>, at: Option<usize>, mapping: Option<&CsvMapping>) -> Result<CsvPreview, String> {
+    let object = project.object(table).ok_or("the table isn't in the project")?;
+    let zd_core::Body::Table(t) = &object.body else { return Err(format!("{} isn't a table", object.name)) };
+    let (file, kept, picks) = match (path.map(str::trim).filter(|p| !p.is_empty()), at) {
+        (Some(p), _) => (p.to_string(), None, None),
+        (None, Some(at)) => match t.inputs.get(at) {
+            Some(zd_core::TableIn::Csv(c)) if !c.file.is_empty() => (c.file.clone(), c.mapping.as_ref(), (!c.levels.is_empty()).then_some(&c.levels)),
+            Some(zd_core::TableIn::Csv(c)) => return Err(format!("{} was given as text, not a file: add it again to map it", c.name)),
+            Some(other) => return Err(format!("{} has no mapping: only a CSV is read through one", other.kind_words())),
+            None => return Err(format!("{} has no input {}", object.name, at + 1)),
+        },
+        (None, None) => return Err("give the CSV's file, or which input".into()),
+    };
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{file} can't be read: {e}"))?;
+    csv_preview(t, &text, mapping.or(kept), picks)
 }

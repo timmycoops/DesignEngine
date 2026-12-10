@@ -124,7 +124,7 @@ pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, Libra
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
-pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview};
+pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview, csv_preview_for};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};

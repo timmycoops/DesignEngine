@@ -1346,6 +1346,19 @@ pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, 
     .await?
 }
 
+/// What reading a CSV into a table through a mapping would do (decision 0124, decision 7): a file about to be added at
+/// `path`, or the table's CSV input `at` read again, through `mapping` (else the kept one, else the guess). Nothing is
+/// written; `table.add_input` and `table.csv_mapping` read the same way.
+#[tauri::command]
+pub async fn table_csv_preview(table: ObjectId, path: Option<String>, at: Option<usize>, mapping: Option<zd_core::CsvMapping>, state: State<'_, AppState>) -> Result<zd_commands::builtin::CsvPreview, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::csv_preview_for(app.session.project(), table, path.as_deref(), at, mapping.as_ref())
+    })
+    .await?
+}
+
 /// A calculated column as edited, its formula's loads bound to the project's scripts by name (decision 0099).
 fn bound_column(project: &zd_core::Project, mut column: zd_core::CalculatedColumn) -> Result<zd_core::CalculatedColumn, String> {
     column.scripts = zd_commands::builtin::bind_loads(project.objects(), &[column.script.as_str()])?.0;
@@ -2799,6 +2812,8 @@ pub struct BenchConfig {
     checks: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
+    /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
+    csv_mapping: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
@@ -2871,6 +2886,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
+        csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),
