@@ -91,6 +91,7 @@ fn main() {
             commands::table_analyse,
             commands::reserves_changed,
             commands::records_preview,
+            commands::table_csv_preview,
             commands::calc_check,
             commands::calc_trace,
             commands::calc_parameters,

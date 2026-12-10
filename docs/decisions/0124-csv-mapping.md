@@ -24,7 +24,9 @@ read, and a column couldn't be left out, renamed or given a rule on the way in. 
 2. **Each column becomes one of four things**: a **level** (its words are the positions), a **field** (numbers or words,
    with a name, which may hold its folders, `Imported\Coal\volume`, a unit and how it adds up), the **row name** (one
    column at most, read into `name`, each node's name and what entered values are kept by), or **left out** (not read,
-   not stored).
+   not stored). A field new to the table is guessed under `Imported\` (`Imported\Coal vol`), as Spry's imported
+   snapshot is, because a table's Breakdown shows the fields under a folder; a column of a field the table has, with or
+   without that folder, is guessed into it.
 3. **Each column is guessed, with the reason said.** A column of the table's own level or field is that level or field.
    Into a table with no levels, a column named like a level (pit, area, panel, strip, block, cut, seam, horizon, ply,
    bench, flitch; `BLK` and `STRIP_NO` too, but not `Block name` or `Seam ID`) is a level, ordered pit to bench. Into a
@@ -80,6 +82,25 @@ gone; a changed mapping taking off the two fields only the old one brought. Two 
 with every column a field, as a CSV was read before 0124.
 
 Timings (release, 140,000 rows of 8 columns, 20 strips × 70 blocks × 100 seams): preview 0.68 s, read in 0.41 s.
+
+**ws2, the app** (2026-12-10). + From a CSV on a table's Inputs sheet opens the mapping step
+(`app/src/panels/CsvMappingDialog.tsx`) before anything is read: a card a column with its first words, Level, Field,
+Row name or Leave out, its detail (the level it fills; the field's name with folders, unit and rule, a weighted rule
+with its weight and what that's multiplied by) and the guess and why, or Set by you with Back to the guess; the levels
+top down with their nodes, a word for one the file hasn't got, new ones moved up or down, a level added by its word, the
+leaves and the checks; the tree of nodes with the field it adds up; the first rows as they'll read in. A change is shown
+again from `table_csv_preview` (`csv_preview_for`: a file by its path, or an input through its kept mapping) after a
+quarter-second pause. Read it in runs `table.add_input` with the mapping; anything marked ✕ keeps it off. Its mapping…
+on a CSV input's right-click opens the kept mapping and Read it again runs `table.csv_mapping`. A mapped input no longer
+shows the level picks of 0118. Fields new to the table are guessed under `Imported\`: tried in the app, a CSV read
+into a new table with its fields at the top showed nothing in the Breakdown, which lists only fields under a folder.
+
+Tests: `the_preview_for_a_table_reads_a_new_file_or_an_input_through_its_kept_mapping` (the chain 1, 3, 12, 24 before
+the read, Comment kept left out and set by you after it, a given mapping in place of the kept one, a CSV given as text
+and an input that isn't there refused with why). Bench `--csv-mapping testdata/synthetic/tables/strip_blocks.csv`
+(made-up, 6 strips × 5 blocks × 3 seams, two rows with no seam) drives + From a CSV on a new table: pit › strip › block
+› seam with 1, 6, 30 and 88 nodes, Block name the row's name, Ash by Coal vol × RD, a check on the 2 rows with no seam;
+Comment left out; Read it in, 90 rows; Its mapping… opens it with Comment still left out.
 
 ## Known limits
 

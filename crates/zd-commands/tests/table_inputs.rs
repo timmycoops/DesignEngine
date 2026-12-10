@@ -168,10 +168,10 @@ fn a_csv_a_table_s_fields_were_laid_out_for_fills_them_and_brings_the_rest() {
     s.run("table.add_field", json!({ "table": id, "name": "block", "words": true, "kind": "source" })).unwrap();
     s.run("table.add_field", json!({ "table": id, "name": "coal", "unit": "t", "rule": { "by": "sum" } })).unwrap();
     let record = s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": "block,coal (t),ash (%)\nB1,1200,10.5\nB2,800,\n", "name": "export" } })).unwrap();
-    assert!(record.messages[0].contains("2 rows from export") && record.messages[0].contains("a field it brought added at the end: ash"), "{:?}", record.messages);
+    assert!(record.messages[0].contains("2 rows from export") && record.messages[0].contains("a field it brought added at the end: Imported\\ash"), "{:?}", record.messages);
     let t = table(&s, id);
     let names: Vec<&str> = t.columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["input", "block", "coal", "ash"], "the schema's order kept, the new field at the end");
+    assert_eq!(names, ["input", "block", "coal", "Imported\\ash"], "the schema's order kept, the new field at the end, under Imported (0124)");
     near(total(&t, "coal"), 2_000.0, "the CSV's coal");
     assert!(t.column("coal").unwrap().rule.is_some(), "the field keeps its rule");
     assert_eq!(words(&t, "block"), [Some("B1".into()), Some("B2".into())]);

@@ -781,6 +781,65 @@ export interface RecordsReport {
 
 export const recordsPreview = (params: UpdateRecordsParams) => invoke<RecordsReport>('records_preview', { params });
 
+/** What a CSV's column becomes (decision 0124): a level, a field (its name with folders, unit, rule, words), the row's name, or left out. */
+export type ColumnAs =
+  | { as: 'level'; level: string }
+  | { as: 'field'; name: string; unit?: string; rule?: FieldRule | null; words?: boolean }
+  | { as: 'row_name' }
+  | { as: 'leave_out' };
+
+/** How a CSV is read into a table (decision 0124): a column each, the levels top down, a word for a level the file hasn't got. */
+export interface CsvMapping {
+  columns: ({ column: string } & ColumnAs)[];
+  levels?: string[];
+  words?: Record<string, string>;
+}
+
+/** A column of the file as the mapping step shows it: what it holds, its guess and why, and what the mapping makes it. */
+export interface CsvColumnSeen {
+  column: string;
+  unit: string;
+  numbers: boolean;
+  filled: number;
+  different: number;
+  first: string[];
+  guess: ColumnAs;
+  reason: string;
+  becomes: ColumnAs;
+  by_you: boolean;
+}
+
+/** What fills a level: a column of the file, or one word for every row. */
+export type CsvFilled = { by: 'column'; column: string } | { by: 'word'; word: string };
+
+/** A level of the chain: what fills it, whether it's new to the table, its nodes, its rows without a word. */
+export interface CsvChainLevel {
+  level: string;
+  filled_by: CsvFilled | null;
+  new: boolean;
+  nodes: number;
+  without: number;
+}
+
+/** What reading a CSV through a mapping would do (decision 0124, decision 7), nothing written. */
+export interface CsvPreview {
+  rows: number;
+  mapping: CsvMapping;
+  columns: CsvColumnSeen[];
+  levels: CsvChainLevel[];
+  leaves: number;
+  checks: { stops: boolean; words: string }[];
+  tree: { depth: number; word: string; rows: number; total: number | null }[];
+  more_nodes: number;
+  total_of: [string, string] | null;
+  headers: string[];
+  first_rows: (string | null)[][];
+}
+
+/** The preview of a file about to be added (`path`) or of the table's CSV input `at` read again, through `mapping` (else the kept one, else the guess). */
+export const tableCsvPreview = (table: string, source: { path: string } | { at: number }, mapping: CsvMapping | null) =>
+  invoke<CsvPreview>('table_csv_preview', { table, path: 'path' in source ? source.path : null, at: 'at' in source ? source.at : null, mapping });
+
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
 export interface SetupPartView {
   part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'surface';
@@ -1678,8 +1737,12 @@ export interface TableInputView {
   refresh: string;
   /** How it fills each of the table's levels (decision 0118); empty for a reserves table. */
   levels: LevelFill[];
-  /** Whether a column can be picked to fill a level (`table.input_levels`): solids and a CSV. */
+  /** Whether a column can be picked to fill a level (`table.input_levels`): solids and a CSV read before 0124. */
   picks: boolean;
+  /** A CSV read through a mapping (decision 0124): its mapping says how each level is filled. */
+  mapped: boolean;
+  /** Whether Its mapping… can open it: a CSV read from a file. */
+  mappable: boolean;
 }
 
 /** How an input fills one level (decision 0118): the column that does, picked or of its name, and its rows with a word there and without. */
@@ -2783,6 +2846,7 @@ export interface BenchConfig {
   checks: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
+  csv_mapping: string | null;
   /** With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b). */
   ready: string | null;
   /** With `--schedule <project.zdp>`, a schedule made, set up on its page, run and opened again there (0120, 2b). */
