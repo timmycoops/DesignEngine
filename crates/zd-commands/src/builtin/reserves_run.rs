@@ -3002,7 +3002,7 @@ fn prepared_table_word(run: &ColumnRun<'_>, table: usize) -> String {
     run.table_words.get(table).cloned().unwrap_or_else(|| format!("parameter table {}", table + 1))
 }
 
-fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
+fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> Table {
     let fields = prepared.fields.list();
     // The leaves in the order they were first written, and what each holds.
     // A leaf: its key (case and level values), each folder's pieces' values, and its words by column.
@@ -3152,6 +3152,10 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str) -> Table {
     // Read from a table, not solids (decision 12 of 0099): its volumes are imported, not of record.
     if let Some(from) = &prepared.imported_from {
         audit.push(("input", format!("imported from {from}: volumes not of record")));
+    }
+    // What the run left out stays with its table: the run's notes aren't there when the table is read later.
+    if !left_out.is_empty() {
+        audit.push(("left out", left_out.to_string()));
     }
     for (name, words) in audit {
         columns.push(TableColumn::text(&format!("Summary\\Audit\\{name}"), leaves.iter().map(|_| Some(words.clone()).filter(|w| !w.is_empty())).collect()));
@@ -3704,8 +3708,19 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
     }
     let mut changes = Vec::new();
     let mut messages = Vec::new();
+    // Blocks stopped and solids no level placed, whose volume is in none of the run's tables.
+    let mut short = Vec::new();
+    if !stopped.is_empty() {
+        let all = ran.len() + stopped.len();
+        short.push(format!("{} of {all} block{} left out", stopped.len(), plural(all)));
+    }
+    if !prepared.unplaced.is_empty() {
+        let n = prepared.unplaced.len();
+        short.push(format!("{n} solid{} not placed on the levels", plural(n)));
+    }
+    let left_out = short.join("; ");
     for (case, of) in &cases {
-        let mut table = table_of(prepared, of, when);
+        let mut table = table_of(prepared, of, when, &left_out);
         table.set_setup(setup.clone());
         zd_core::table_model::settle_written(&mut table);
         let rows = table.rows();

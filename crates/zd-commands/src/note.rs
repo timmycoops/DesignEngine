@@ -114,6 +114,7 @@ codes! {
     CutNothingOnSide = "cut.nothing_on_side", "A solid lying wholly on one side of what cuts it";
     CutNotCovered = "cut.not_covered", "Solids the cutting surface doesn't cover in plan";
     CutUncut = "cut.uncut", "Solids left uncut, nothing saved for them";
+    CutVolumeDiffers = "cut.volume_differs", "A solid whose parts below and above a cut don't add back to its volume";
     ExportLeftOut = "export.left_out", "Solids left out of an export, as their files don't read back the same";
     SeamLeftOut = "seam.left_out", "A seam left out of a suggested definition";
     SeamFloorAboveRoof = "seam.floor_above_roof", "A horizon whose floor lies above its roof";

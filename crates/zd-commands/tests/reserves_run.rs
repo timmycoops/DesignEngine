@@ -263,6 +263,7 @@ fn the_levels_set_the_columns_and_the_leaves() {
     assert!(close(value(&t, u2, &at(COAL, "volume")).unwrap(), 20_000.0) && close(value(&t, u2, &at(COAL, "rd")).unwrap(), 1.5));
     let stopped: Vec<&str> = record.notes.iter().filter(|n| n.code == Some(Code::ReservesBlockStopped)).map(|n| n.text.as_str()).collect();
     assert_eq!(stopped, ["1 solid with no strip and no default for it left out: stray"]);
+    assert_eq!(texts(&t, "Summary\\Audit\\left out")[0].as_deref(), Some("1 solid not placed on the levels"), "kept on the table");
 }
 
 #[test]
@@ -295,6 +296,8 @@ fn a_block_that_can_t_run_is_left_out_with_why_and_the_rest_go_on() {
     assert_eq!(stopped, ["1 block left out: 3_B1_X: its horizon 'X' isn't in the stack (OB, U, U-L, L, below L)"]);
     let t = table(&s, created(&record)[0]);
     assert!(texts(&t, "block").iter().all(|b| b.as_deref() == Some("B2")));
+    // The note goes with the run; the table says it too, on every row, for whoever reads it later.
+    assert!(texts(&t, "Summary\\Audit\\left out").iter().all(|w| w.as_deref() == Some("1 of 2 blocks left out")));
 }
 
 #[test]
@@ -1898,6 +1901,7 @@ fn clean_coal_is_under_rom_and_the_summary_has_ratios_and_an_audit() {
     assert!(close(yield_, total(&t, "ROM\\Clean coal\\tonnes") / total(&t, "ROM\\Coal\\tonnes")), "{yield_}");
     let audit = |name: &str| texts(&t, &format!("Summary\\Audit\\{name}"))[0].clone().unwrap_or_default();
     assert!(audit("run").ends_with(" UTC") && audit("dataflow") == "Reserves r1" && audit("parameters") == "assumptions r1", "{} | {} | {}", audit("run"), audit("dataflow"), audit("parameters"));
+    assert!(t.column("Summary\\Audit\\left out").is_none(), "nothing was left out, so nothing is said");
 }
 
 /// A dataflow with no in situ step writes no Insitu: the balance checks ROM against what came in, coal 25,000 m³ plus
