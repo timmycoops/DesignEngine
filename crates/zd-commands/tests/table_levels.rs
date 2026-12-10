@@ -86,6 +86,22 @@ fn blocks(s: &mut Session) {
     }
 }
 
+/// A mapping that reads every column of the CSV as a field of its own name (decision 0124), as a CSV was read before
+/// 0124: the levels are then set by hand.
+fn as_fields(csv: &str) -> serde_json::Value {
+    let columns: Vec<serde_json::Value> = csv
+        .lines()
+        .next()
+        .unwrap()
+        .split(',')
+        .map(|h| match h.split_once(" (") {
+            Some((name, unit)) => json!({ "column": name, "as": "field", "name": name, "unit": unit.trim_end_matches(')') }),
+            None => json!({ "column": h, "as": "field", "name": h }),
+        })
+        .collect();
+    json!({ "columns": columns })
+}
+
 fn levels(names: &[&str]) -> serde_json::Value {
     json!(names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>())
 }
@@ -152,7 +168,8 @@ fn levels_are_named_before_any_data_and_an_input_fills_them_by_name() {
 fn a_level_takes_a_words_field_of_its_name_and_one_of_numbers_is_refused() {
     let mut s = session();
     let id = created(&s.run("table.new", json!({})).unwrap())[0];
-    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": "strip,block,coal (t)\n1,B1,10\n1,B2,20\n2,B3,30\n", "name": "export" } })).unwrap();
+    let csv = "strip,block,coal (t)\n1,B1,10\n1,B2,20\n2,B3,30\n";
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": csv, "name": "export", "mapping": as_fields(csv) } })).unwrap();
     // `block` is words: the level Block takes it, keeping its name; `strip` came as numbers, so it can't be a level yet.
     let e = s.run("table.levels", json!({ "table": id, "levels": levels(&["Strip", "Block"]) })).unwrap_err().to_string();
     assert!(e.contains("the level Strip is the field strip, which holds numbers"), "{e}");
@@ -198,7 +215,7 @@ fn a_level_taken_out_keeps_its_words_as_a_field_and_rows_typed_in_fill_levels_by
 fn export(s: &mut Session) -> ObjectId {
     let id = created(&s.run("table.new", json!({ "name": "Export" })).unwrap())[0];
     let csv = "strip,block,seam,ash,coal,note\n1,B1,U,10,100,wet\n1,B2,U,14,300,\n2,B3,L,12,200,\n";
-    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": csv, "name": "export" } })).unwrap();
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": csv, "name": "export", "mapping": as_fields(csv) } })).unwrap();
     s.run("table.fields", json!({ "table": id, "fields": [{ "name": "coal", "rule": { "by": "sum" } }, { "name": "ash", "rule": { "by": "weighted_by", "field": "coal" } }] })).unwrap();
     id
 }
