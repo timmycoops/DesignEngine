@@ -1475,7 +1475,13 @@ fn clean_coal_takes_its_section_s_average_by_tonnes() {
 /// The loss column's dataflow with moistures, every step to `final`: coal at Mad 3 %, Mis 8 %, Mrom 10 %, A-B giving A
 /// 0.1 m of floor dilution. Saved as `Reserves`.
 fn rom_moist_flow(s: &mut Session) -> ObjectId {
-    let csv = "when material,rd (t/m3),ash_default (%),mad (%),mis (%),mrom (%),min_parting (m),ws_strip_ratio,min_coal_thickness (m),roof_loss (m),floor_loss (m),edge_loss (m),other_loss (%),roof_dilution (m),floor_dilution (m),edge_dilution (m),other_dilution (%)\nwaste,2.3,80,,,,,,,,,,,,,,\ncoal,,,3,8,10,1,0.5,0.5,0,0,0,0,0,0.1,0,0\n";
+    rom_moist_flow_from(s, ROM_MOIST_CSV)
+}
+
+const ROM_MOIST_CSV: &str = "when material,rd (t/m3),ash_default (%),mad (%),mis (%),mrom (%),min_parting (m),ws_strip_ratio,min_coal_thickness (m),roof_loss (m),floor_loss (m),edge_loss (m),other_loss (%),roof_dilution (m),floor_dilution (m),edge_dilution (m),other_dilution (%)\nwaste,2.3,80,,,,,,,,,,,,,,\ncoal,,,3,8,10,1,0.5,0.5,0,0,0,0,0,0.1,0,0\n";
+
+/// The same dataflow reading these assumptions.
+fn rom_moist_flow_from(s: &mut Session, csv: &str) -> ObjectId {
     let table_id = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": csv })).unwrap())[0];
     let content = json!({
         "fields": [
@@ -1520,6 +1526,55 @@ fn rom_gives_dilution_its_coal_s_moisture_and_works_rom_tonnes() {
         assert!(said.iter().any(|n| n.ends_with(&format!("dilution and partings given their coal's {m}, 1000.0 m3")) || n.contains(&format!("given their coal's {m}"))), "{m}: {said:?}");
     }
     assert!(at_seam(&t, Some("A"), "ROM\\Coal\\ash_rom").is_finite() && at_seam(&t, Some("A"), "ROM\\Coal\\ash_rom") > 0.0);
+}
+
+/// Coal in seam A given an Mrom of 10 %, coal in B none: B's leaf holds 15,500 m³ of ROM coal and no ROM tonnes, so a
+/// total of ROM tonnes, and the strip ratio on it, would count A alone against both seams' waste. That's warned of with
+/// the leaves and their volume, and kept on the table; A's tonnes are as they are with every Mrom given.
+#[test]
+fn coal_with_a_volume_and_no_rom_tonnes_is_warned_of_and_kept_on_the_table() {
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let csv = ROM_MOIST_CSV.replace("when material,", "when material,when seam,").replace("\nwaste,", "\nwaste,,").replace("\ncoal,,,3,8,10,", "\ncoal,A,,,3,8,10,");
+    let flow = rom_moist_flow_from(&mut s, &format!("{csv}coal,,,,3,8,,1,0.5,0.5,0,0,0,0,0,0.1,0,0\n"));
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    let t = table(&s, created(&record)[0]);
+    let dis = 1.4 * 0.97 / (1.0 + 1.4 * 0.05 - 0.08);
+    let a = at_seam(&t, Some("A"), "ROM\\Coal\\tonnes");
+    assert!(close(a, 10_000.0 * dis * 0.92 / 0.90 + 500.0 * 2.3 * 0.92 / 0.90), "{a}");
+    let seams = texts(&t, "seam");
+    let b = (0..t.rows()).find(|&i| seams[i].as_deref() == Some("B")).unwrap();
+    assert!(close(value(&t, b, "ROM\\Coal\\volume").unwrap(), 15_500.0) && value(&t, b, "ROM\\Coal\\tonnes").is_none());
+    let said = notes_of(&record, Code::ReservesNoTonnes);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("ROM\\Coal 1 of 2 leaves (15500.0 m3)") && said[0].contains("Scheduled\\Coal 1 of 2 leaves (15500.0 m3)"), "{}", said[0]);
+    assert!(texts(&t, "Summary\\Audit\\tonnes").iter().all(|w| w.as_deref().is_some_and(|w| w.contains("ROM\\Coal 1 of 2 leaves"))));
+}
+
+/// No coal given an Mrom at all: no leaf has a ROM density, and ROM coal's tonnes are by the in situ density (A's
+/// 10,000 m³ of coal at its in situ density and 500 m³ of dilution at 2.3). That's said, and kept on the table; with every
+/// Mrom given nothing is.
+#[test]
+fn rom_tonnes_by_the_in_situ_density_for_want_of_an_mrom_are_said() {
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let flow = rom_moist_flow_from(&mut s, &ROM_MOIST_CSV.replace(",3,8,10,", ",3,8,,"));
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    let t = table(&s, created(&record)[0]);
+    let dis = 1.4 * 0.97 / (1.0 + 1.4 * 0.05 - 0.08);
+    let a = at_seam(&t, Some("A"), "ROM\\Coal\\tonnes");
+    assert!(close(a, 10_000.0 * dis + 500.0 * 2.3), "{a}");
+    let said = notes_of(&record, Code::ReservesNoTonnes);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("no leaf has a rd_rom, so tonnes are by the in situ density in ") && said[0].contains("ROM\\Coal"), "{}", said[0]);
+    assert!(texts(&t, "Summary\\Audit\\tonnes")[0].as_deref().is_some_and(|w| w.contains("in situ density")));
+
+    let mut s = session();
+    let ids = loss_column(&mut s);
+    let flow = rom_moist_flow(&mut s);
+    let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
+    assert!(notes_of(&record, Code::ReservesNoTonnes).is_empty());
+    assert!(table(&s, created(&record)[0]).column("Summary\\Audit\\tonnes").is_none());
 }
 
 /// A box in plan `u0..u1` along and `v0..v1` across, turned `deg` at mine coordinates, from RL 30 to 32.

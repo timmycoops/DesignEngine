@@ -3002,7 +3002,35 @@ fn prepared_table_word(run: &ColumnRun<'_>, table: usize) -> String {
     run.table_words.get(table).cloned().unwrap_or_else(|| format!("parameter table {}", table + 1))
 }
 
-fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> Table {
+/// Whether a folder holds coal: its last part says so (`ROM\Coal`, `ROM\Clean coal`).
+fn coal_folder(folder: &str) -> bool {
+    folder.rsplit('\\').next().is_some_and(|last| last.to_lowercase().contains("coal"))
+}
+
+/// Coal folders where some leaves hold a volume and no tonnes, though others of the folder have tonnes: each with how
+/// many of its leaves with coal, and their volume (m³). A total of tonnes leaves those leaves out, and so does every
+/// ratio on it, while their volume and their waste stay in.
+fn coal_without_tonnes(columns: &[TableColumn]) -> Vec<(String, usize, usize, f64)> {
+    let numbers = |name: &str| columns.iter().find(|c| c.name == name).and_then(|c| match &c.values {
+        zd_core::ColumnValues::Number(v) => Some(v),
+        _ => None,
+    });
+    let mut found = Vec::new();
+    for c in columns {
+        let Some(folder) = c.name.strip_suffix("\\volume").filter(|f| coal_folder(f) && !f.starts_with("Summary\\")) else { continue };
+        let (Some(volume), Some(tonnes)) = (numbers(&c.name), numbers(&format!("{folder}\\tonnes"))) else { continue };
+        let with_coal = volume.iter().filter(|v| v.is_some_and(|v| v > 0.0)).count();
+        let short: Vec<f64> = volume.iter().zip(tonnes).filter_map(|(v, t)| v.filter(|v| *v > 0.0 && t.is_none())).collect();
+        if !short.is_empty() {
+            found.push((folder.to_string(), short.len(), with_coal, short.iter().sum()));
+        }
+    }
+    found
+}
+
+/// A case's table, and what it must say of its tonnes: coal with a volume and none, and a ROM stage whose tonnes are by
+/// the in situ density.
+fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> (Table, Vec<String>) {
     let fields = prepared.fields.list();
     // The leaves in the order they were first written, and what each holds.
     // A leaf: its key (case and level values), each folder's pieces' values, and its words by column.
@@ -3068,6 +3096,8 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> Ta
     let setting = |key: &str| prepared.steps.iter().find(|(n, _, _)| n == "in_situ").map_or(key.to_string(), |(_, _, s)| s.setting(key).to_string());
     let field = |key: &str| fields.iter().position(|f| f.name == setting(key));
     let v = prepared.fields.volume();
+    // ROM stages written by the in situ density, having a ROM density field no leaf holds a value of.
+    let mut by_in_situ: Vec<&str> = Vec::new();
     for folder in &folders {
         // Each leaf's pieces in this folder, added up by the fields' rules.
         let added: Vec<Option<Vec<f64>>> = leaves
@@ -3120,6 +3150,9 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> Ta
             }
             continue;
         }
+        if rom_basis && coal_folder(folder) && field("rd_rom").is_some() && field("rd_is").is_some_and(|d| added.iter().flatten().any(|a| a[d].is_finite())) {
+            by_in_situ.push(folder);
+        }
         match (field("rd"), field("rd_is")) {
             (Some(rd), Some(rd_is)) if added.iter().flatten().any(|a| a[rd_is].is_finite()) => {
                 push(TableColumn::adding(&named("tonnes"), "t", AddUp::Sum, tonnes(rd_is)));
@@ -3157,13 +3190,25 @@ fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: &str) -> Ta
     if !left_out.is_empty() {
         audit.push(("left out", left_out.to_string()));
     }
+    let mut tonnes_said = Vec::new();
+    let none = coal_without_tonnes(&columns);
+    if !none.is_empty() {
+        let each: Vec<String> = none.iter().map(|(folder, n, of, volume)| format!("{folder} {n} of {of} lea{} ({volume:.1} m3)", if *of == 1 { "f" } else { "ves" })).collect();
+        tonnes_said.push(format!("coal with a volume and no tonnes, having no density there: {}; totals of tonnes and the ratios on them leave it out", each.join(", ")));
+    }
+    if !by_in_situ.is_empty() {
+        tonnes_said.push(format!("no leaf has a {}, so tonnes are by the in situ density in {}", setting("rd_rom"), by_in_situ.join(", ")));
+    }
+    if !tonnes_said.is_empty() {
+        audit.push(("tonnes", tonnes_said.join("; ")));
+    }
     for (name, words) in audit {
         columns.push(TableColumn::text(&format!("Summary\\Audit\\{name}"), leaves.iter().map(|_| Some(words.clone()).filter(|w| !w.is_empty())).collect()));
     }
     // The moves its steps made, and where its material ended (decision 0115), kept on the table.
     let moves = ran.iter().flat_map(|r| r.step_moves.iter().cloned()).collect();
     let ends = ran.iter().map(|r| (column_words(&r.key), r.ends.clone())).collect();
-    Table { columns, calculated: Vec::new(), objects: false, moves, ends, ..Default::default() }
+    (Table { columns, calculated: Vec::new(), objects: false, moves, ends, ..Default::default() }, tonnes_said)
 }
 
 /// A leaf's pieces by the folder they were written to.
@@ -3719,12 +3764,14 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
         short.push(format!("{n} solid{} not placed on the levels", plural(n)));
     }
     let left_out = short.join("; ");
+    let mut tonnes_said = Vec::new();
     for (case, of) in &cases {
-        let mut table = table_of(prepared, of, when, &left_out);
+        let (mut table, said) = table_of(prepared, of, when, &left_out);
         table.set_setup(setup.clone());
         zd_core::table_model::settle_written(&mut table);
         let rows = table.rows();
         let name = p.name.replace("{dataflow}", &prepared.name).replace("{case}", case);
+        tonnes_said.extend(said.into_iter().map(|words| if cases.len() > 1 { format!("{name}: {words}") } else { words }));
         let attributes: Attributes = [("levels".to_string(), AttrValue::Text(levels_words(&prepared.dataflow)))].into_iter().collect();
         changes.push(Change::Create { name: name.clone(), layer: p.layer.clone(), attributes, body: Body::Table(Arc::new(table)) });
         messages.push(format!("{name}: {} block{}, {rows} lea{}", of.len(), plural(of.len()), if rows == 1 { "f" } else { "ves" }));
@@ -3763,6 +3810,9 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
         for (check, blocks) in &r.said.named {
             named.entry(check.as_str()).or_default().extend(blocks.iter().map(String::as_str));
         }
+    }
+    for words in tonnes_said {
+        outcome.notes.push(Note::warning(Code::ReservesNoTonnes, words));
     }
     if !unbalanced.is_empty() {
         let n = unbalanced.len();
