@@ -734,6 +734,39 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
+/// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of
+/// date, its solids or what else it read changed since the table last ran, said in the check and never refused.
+pub fn schedule_setup_logged(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
+    let mut view = schedule_setup(project, id)?;
+    if let Some(said) = schedule_table_state(project, log, id) {
+        view.check.push(CheckLineView { part: "table".into(), title: "The table is up to date".into(), ok: false, refuses: false, said });
+    }
+    Ok(view)
+}
+
+/// What has changed of the table a schedule schedules since that table last ran, in words; none where nothing has, or
+/// the table isn't made by a reserves run this log holds (a table from a CSV, or made before the project's log began).
+/// An edit to its solids on Design (0123, decision 10) is said here, as the Tables side says it.
+pub fn schedule_table_state(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Option<String> {
+    let o = project.object(id)?;
+    let Body::Schedule(s) = &o.body else { return None };
+    let table = project.object(s.table?)?;
+    let changed = super::changed_since(project, log, table.id).ok()?;
+    if changed.is_empty() {
+        return None;
+    }
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let mut what = Vec::new();
+    if changed.blocks > 0 {
+        what.push(format!("{} block{} changed", changed.blocks, plural(changed.blocks)));
+    }
+    what.extend(changed.others.iter().map(|o| format!("{o} changed")));
+    if changed.gone > 0 {
+        what.push(format!("{} of what it read {} gone", changed.gone, if changed.gone == 1 { "is" } else { "are" }));
+    }
+    Some(format!("{} is out of date: {} since it ran. Run it on the Tables side, then Run again to schedule it as it is.", table.name, what.join(", ")))
+}
+
 /// The table a run scheduled (its id) and the revision it read, from one of its tables; none for a run before 0123's SS3.
 pub(crate) fn ran_on(attributes: &zd_core::Attributes) -> Option<(String, u32)> {
     let table = match attributes.get(super::schedule::SCHEDULED_TABLE_ATTRIBUTE) {

@@ -4,11 +4,11 @@
 // ← → step a period); and the schedule's setup and results under that, folded to the timeline while it plays. One set of
 // objects: the solids are the table's own, coloured where they're drawn, never written to, put back on leaving.
 import { Copy, Crosshair, MapPin, Pause, Play, Plus, SkipBack, StepBack, StepForward } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
-import type { ObjectSummary, ScheduleResultsView } from '@/bridge';
-import { ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { type ObjectSummary, type ScheduleResultsView, scheduleTableState } from '@/bridge';
+import { Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
@@ -16,9 +16,11 @@ import { useWorkspace } from '@/workspace/context';
 import { onPicked, pickedSchedule, pickSchedule } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
-import { ScheduleReports } from './ScheduleReports';
+import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { NewScheduleForm, ScheduleSetup } from './SchedulePanel';
+import { ViewBar, ViewToolsContext } from './ViewBar';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
 const SPEEDS: readonly { id: string; label: string; hours: (end: number) => number }[] = [
@@ -102,13 +104,15 @@ export function ScheduleSidePanel() {
     : '';
   const layersKey = (summary?.layers ?? []).map((l) => `${l.id}:${l.visible ? 1 : 0}`).join(',');
   const solidsKey = (summary?.solid_layers ?? []).map((l) => JSON.stringify(l)).join(',');
+  // Only once this side's list of what's on show is in front (SS5): before that, the view still shows Design's.
+  const inFront = shown && (summary?.display.front ?? 'design') === 'schedule';
   useEffect(() => {
-    if (!shown || !schedule) {
+    if (!inFront || !schedule) {
       playSchedule(null);
       return;
     }
     playSchedule(schedule.id);
-  }, [shown, schedule?.id, runKey, layersKey, solidsKey, playSchedule]);
+  }, [inFront, schedule?.id, runKey, layersKey, solidsKey, playSchedule]);
   useEffect(() => () => playSchedule(null), [playSchedule]);
   const results = played && played.schedule === schedule?.id ? played.results : null;
 
@@ -136,12 +140,15 @@ export function ScheduleSidePanel() {
   const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
 
   return (
-    <div className="flex h-full min-h-0 text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
-      <ScheduleList schedules={schedules} picked={schedule} objects={objects} results={results} making={making} onMaking={setMaking} say={setSaid} />
+    <div className="flex h-full min-h-0 text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
+      <SideLeft>
+        <ScheduleList schedules={schedules} picked={schedule} objects={objects} results={results} making={making} onMaking={setMaking} say={setSaid} />
+      </SideLeft>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
-          <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
+          <div className="view-panel relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
             <div ref={stage} className="absolute inset-0" />
+            {shown && <StageTools />}
             <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
             <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
@@ -149,7 +156,7 @@ export function ScheduleSidePanel() {
             </div>
           </div>
           {/* The reports follow the date, on show while it plays (0123, point 9). */}
-          {results && played && <ScheduleReports key={results.id} view={results} />}
+          {results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />}
         </div>
         {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
         {/* Folded to the timeline while it plays, back on pause, as it was left. */}
@@ -166,9 +173,46 @@ export function ScheduleSidePanel() {
   );
 }
 
+/**
+ * The view's own tools on the stage, but none that makes a string (0123, SS5): select, measure, snap, the camera,
+ * Section. A string being drawn on Design is left as the view comes over. Its own component, so the view's tools
+ * changing redraws the bar, not the side.
+ */
+function StageTools() {
+  const viewTools = useContext(ViewToolsContext);
+  const drawingNow = viewTools?.mode === 'draw';
+  useEffect(() => {
+    if (drawingNow) viewTools?.setMode('select');
+  }, [drawingNow]);
+  return <ViewBar drawing={false} />;
+}
+
+/** What the left shows: the schedules, or the project's layers as this side has them on show (0123, SS5). */
+type LeftTab = 'schedules' | 'layers';
+const LEFT_TABS: readonly LeftTab[] = ['schedules', 'layers'];
+const LEFT_WORDS: Record<LeftTab, string> = { schedules: 'Schedules', layers: 'Layers' };
+let leftAt: LeftTab = 'schedules';
+
+/** The left of the side: Schedules or Layers, as last left. */
+function SideLeft({ children }: { children: ReactNode }) {
+  const [tab, setTab] = useState<LeftTab>(leftAt);
+  const pick = (next: LeftTab) => {
+    leftAt = next;
+    setTab(next);
+  };
+  return (
+    <div className="flex w-60 shrink-0 flex-col border-r border-border bg-card" data-slot="schedule-left" data-tab={tab}>
+      <div className="shrink-0 border-b border-border px-2 py-1">
+        <Choice value={tab} options={LEFT_TABS} labels={LEFT_WORDS} onChange={pick} label="The schedules or the layers" />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col">{tab === 'schedules' ? children : <LayersPanel showOnly />}</div>
+    </div>
+  );
+}
+
 /** What the stage says over the view when there's nothing to play: no schedule, not run, or its solids not on show. */
 function StageNote({ schedule, ran, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
-  const box = 'absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
+  const box = 'absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
   if (!schedule) return <div className={box}>No schedules yet: New schedule on the left makes one.</div>;
   if (!ran) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up below and Run schedule, and it plays here.</div>;
   if (!results) return null;
@@ -231,10 +275,22 @@ function ScheduleList({
     say(ok(`${outcome.record?.messages?.[0] ?? 'Copied'}; one undo takes it away`));
     if (made) pickSchedule(made.id);
   };
+  // The picked schedule's table out of date since it ran (0123, SS5): its solids edited on Design, say. Asked again as
+  // the project changes.
+  const [tableSaid, setTableSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!picked) return setTableSaid(null);
+    scheduleTableState(picked.id)
+      .then((said) => live && setTableSaid(said))
+      .catch(() => live && setTableSaid(null));
+    return () => {
+      live = false;
+    };
+  }, [picked?.id, objects]);
   const end = results ? new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000) : null;
   return (
-    <nav className="flex w-60 shrink-0 flex-col gap-1 overflow-auto border-r border-border bg-card p-2" aria-label="The schedules" data-slot="schedule-list">
-      <div className="px-1 font-semibold">Schedules</div>
+    <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto p-2" aria-label="The schedules" data-slot="schedule-list">
       {schedules.length === 0 && <div className="px-1 text-muted-foreground">None yet.</div>}
       {schedules.map((s) => {
         const lit = s.id === picked?.id;
@@ -259,6 +315,11 @@ function ScheduleList({
                   ? 'run'
                   : 'not run yet'}
             </span>
+            {lit && tableSaid && (
+              <span className="truncate text-warning" data-slot="schedule-table-out-of-date" title={tableSaid}>
+                its table is out of date
+              </span>
+            )}
             {older && (
               <span className="truncate text-warning" data-slot="schedule-older" title="Its table has changed since it ran: Run again to schedule it as it is">
                 run on an older table

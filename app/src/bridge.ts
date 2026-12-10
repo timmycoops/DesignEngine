@@ -391,6 +391,8 @@ export interface Display {
   filters?: Record<string, Record<string, string>>;
   /** A reserves table's leaves filter carried to the view (decision 0090). */
   reserves?: ReservesFilter;
+  /** The side whose list of what's on show is live (0123, SS5); `design` when left out. */
+  front?: string;
 }
 
 /** A reserves table's filter in the view (decision 0090): the solids on its leaves `when` leaves out, and with `coal_only` its waste, aren't drawn. */
@@ -2000,6 +2002,10 @@ export const solidTable = (solid: string) => invoke<SolidTable | null>('solid_ta
 export const saveProject = (path?: string) => invoke<SaveReply>('save_project', { path: path ?? null });
 export const setLayerVisible = async (layer: string, visible: boolean) =>
   (idle(), summaryAfter(await invoke<ProjectChanges>('set_layer_visible', { layer, visible })));
+/** The schedule's table out of date since it ran (0123, SS5), in words; null when it isn't. */
+export const scheduleTableState = (schedule: string) => invoke<string | null>('schedule_table_state', { schedule });
+/** Puts `side`'s own list of what's on show in front (0123, SS5): the layers' ticks and hidden objects it last left. */
+export const showSide = async (side: 'design' | 'schedule') => (idle(), summaryAfter(await invoke<ProjectChanges>('show_side', { side })));
 export const setObjectsVisible = async (objects: string[], visible: boolean) =>
   (idle(), summaryAfter(await invoke<ProjectChanges>('set_objects_visible', { objects, visible })));
 /** A layer's filter (decision 0088): attribute or measure name to the list it may hold; {} takes it away. Display state. */

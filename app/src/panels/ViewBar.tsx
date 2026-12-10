@@ -69,7 +69,8 @@ export const ViewToolsContext = createContext<ViewTools | null>(null);
  * orthographic, the zooms, the field of
  * view and Section, with the section's step and fill beside it while one is open. Every one has a key, said in its tip.
  */
-export function ViewBar() {
+/** The bar over the view; `drawing` false leaves out Draw string, as on the Schedule side (decision 0123, SS5). */
+export function ViewBar({ drawing = true }: { drawing?: boolean } = {}) {
   const view = useContext(ViewToolsContext);
   const keys = useViewKeys();
   if (!view) return null;
@@ -85,6 +86,7 @@ export function ViewBar() {
       <ToolButton size="icon-sm" tip="Select and edit strings" aria-label="Select" active={mode === 'select'} onClick={() => view.setMode('select')}>
         <MousePointer2 />
       </ToolButton>
+      {drawing && (
       <ToolButton
         size="icon-sm"
         tip={sectionOpen ? 'Draw a string on the section (NS): snaps to crossings, vertices and lines of the cut; right-click finishes' : 'Draw a string (NS): snaps to string vertices and segments, then surfaces; right-click finishes'}
@@ -94,6 +96,7 @@ export function ViewBar() {
       >
         <PenLine />
       </ToolButton>
+      )}
       <ToolButton
         size="icon-sm"
         tip={mode === 'measure' ? 'Stop measuring (M)' : 'Measure (M): the distance, RL difference, grade and bearing between clicks; click on for a running total'}

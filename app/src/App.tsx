@@ -47,6 +47,7 @@ import { concealed,
   setLayerFilter,
   setReservesFilter,
   setLayerVisible,
+  showSide,
   setLooks,
   setObjectsVisible,
   snapRay,
@@ -258,16 +259,22 @@ export default function App() {
   /** The schedule playing in the view on the Schedule side (decision 0123): its run, and the solids it reached. */
   const [played, setPlayed] = useState<Played | null>(null);
   const viewportNow = useCallback(() => viewportRef.current, []);
+  // Each ask to play is numbered: one asked since supersedes it, so a slow read never starts an old play over a new one.
+  const playAsked = useRef(0);
   const playSchedule = useCallback((schedule: string | null) => {
     const viewport = viewportRef.current;
+    const ask = ++playAsked.current;
     if (!schedule || !viewport) {
       viewport?.stopPlay();
       setPlayed(null);
       return;
     }
     const asked = performance.now();
-    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule)])
+    // The run read, and the view drawn as the project is: a play readied while the solids' tiles were still loading
+    // (a project opened on the Schedule side, a side's own list just put in front) would find none of them.
+    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule), syncRef.current?.settled()])
       .then(([r, s]) => {
+        if (ask !== playAsked.current) return;
         // Not run yet: nothing to play, the side says so.
         if (!r) {
           viewport.stopPlay();
@@ -1526,6 +1533,17 @@ export default function App() {
     setStageState(stageOf(projectPath));
     setSideState(sideOf(projectPath));
   }, [projectPath]);
+
+  // Each side its own list of what's on show (decision 0123, SS5): Design's or the Schedule side's put in front as the
+  // view moves between them, and as a project opens. Tables shows no view, so the last of the two stays in front.
+  // Each side its own list of what's on show (0123, SS5): the engine's side in front follows the side on screen, asked
+  // only when they differ, so a project opened or a side switched swaps once, and nothing stale comes back after.
+  const viewSide = side === 'schedule' ? 'schedule' : side === 'design' ? 'design' : null;
+  const engineFront = summary ? (summary.display.front ?? 'design') : null;
+  useEffect(() => {
+    if (!viewSide || !engineFront || engineFront === viewSide) return;
+    void attempt(async () => show(await showSide(viewSide)));
+  }, [viewSide, engineFront]);
 
   const projectName = summary?.path ? splitPath(summary.path)[1] : 'Untitled project';
   /** A file name for what's selected: its name if it's one, else the project's. */

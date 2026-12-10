@@ -190,6 +190,45 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   engine); a block picked in 53 ms. The bars a period and the Gantt keep the period at the date as a band laid over
   them: drawing the bars again for each period cost the large mine 4 fps while it played.
 
+**SS5, the design layers on the Schedule side** (branch `schedule/design-layers`):
+
+- **Each side its own list of what's on show.** Design and the Schedule side each keep their layer ticks and hidden
+  objects (`Display.sides`, `Display.front`). The first visit to the Schedule side starts from what Design shows; from
+  then on a layer ticked off here stays on in Design, and back. Both lists are saved with the project, filtered to what
+  still exists. The live list is always the side in front's, so every hide and show works as before. The app asks the
+  engine to swap only when the side on screen and the engine's side in front differ, so opening a project on the
+  Schedule side swaps once.
+- **Layers** beside **Schedules** on the left: the project's one tree, the same objects as Design, shown only. Ticks,
+  hide, opacity and colour, filters, zoom to and pick work. New, rename, delete, recolour and the drawn-on layer stay on
+  Design.
+- **The view bar on the stage**: Select, Measure, Snap, Plan, Orthographic, zoom to what's picked and to everything,
+  and Section with its step and fill. No Draw string: a string being drawn on Design is left as the view comes over.
+  M, 2, [ and ] work here too.
+- **Properties on the right, shown only.** Anything picked that isn't one of the schedule's blocks shows its Properties
+  on top of the reports (beside the stage before the schedule has run). A picked block keeps its SS4 card, with its
+  Properties folded under it. **Edit in Design**, on both, goes to Design with the pick and the camera as they are;
+  back on the Schedule side, the date is where it was.
+- **The table out of date** since it ran (point 10): one of the table's solids edited on Design since the table's
+  reserves run is said in the schedule's check ("Reserves Base is out of date: 1 block changed since it ran. Run it on
+  the Tables side, then Run again to schedule it as it is.") and marked on the list. It is never refused. A table from
+  a CSV has no run in the log to compare with, so nothing is said of it.
+- The play waits for the view to draw what the project shows before it counts its solids, and a newer ask to play
+  supersedes an older one. Opened straight onto the Schedule side, the large mine readied its play before its solids'
+  tiles had loaded, found none, and never tried again.
+- Tests: `each_side_keeps_its_own_list_of_what_is_on_show` (a layer off on one side stays on on the other; hidden
+  objects the same; a first visit copies), `each_side_s_list_of_what_is_on_show_is_saved_with_the_side_in_front`
+  (both lists and the side in front through a save and open),
+  `a_solid_of_a_scheduled_table_moved_since_it_ran_is_said_in_the_schedule_s_check` (a block moved 1 m east on Design:
+  said in the check, not refusing, gone once the table runs again). Bench `--schedule` adds nine steps: the bar
+  without Draw string; Measure across the survey, 80.00 m in plan; a section through the pit; the Layers tab shown only,
+  Surveys off here and still on in Design, off again back here; the survey's Properties shown only; Edit in Design with
+  the pick and the camera kept (moved 0 m); back with the date where it was. 64 steps, all pass.
+- Bench `--play` on the large mine (140,220 solids, 52.1 M triangles) with the left on Layers, the reports on show and
+  the dock on the event log: 60 fps still, 59.4 playing the whole schedule in a minute, 59.6 a month a second, 59.7
+  orbiting while it plays, 58.4 following (p95 17.1 to 17.9 ms), as SS4. A period traced in 2.5 s the first time, 83 ms
+  after; a block picked in 71 ms. The side itself never reads the view's tools: the bar on the stage does, so a change
+  to them redraws the bar, not the side (reading them in the side cost 3 fps and a dozen long frames).
+
 ## Known limits
 
 - The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
@@ -198,6 +237,8 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
 - A unit counted twice (two machines) has one pin, on the block it started last.
 - The list says only run or not for a schedule not picked; its table and finish show once it's picked.
 - Follow the work averages the middles of the solids being dug, so two units far apart are followed between them.
+- A section from the Schedule side cuts the solids whole, as they stand, not as dug at the date.
+- Nothing is edited on the Schedule side: a rename, a delete or a drawn string is on Design, by Edit in Design.
 - The starting surface is picked and kept, not yet used: the mined-out topography (point 11) will start from it.
 - Showing a row or a unit checks the whole setup each time, 2 s on the large mine; it's asked again after each edit.
 - The list says "run on an older table" when the table a run read has changed; a schedule pointed at another table

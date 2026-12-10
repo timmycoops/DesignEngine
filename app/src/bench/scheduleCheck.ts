@@ -13,7 +13,9 @@
 // given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage. Prints counts,
 // names and timings only.
 import type { DockviewApi } from 'dockview-react';
-import { newProject, openProject, type ProjectSummary, runCommand, saveProject, scheduleSetup, scheduleTask, writePicture } from '../bridge';
+import * as THREE from 'three/webgpu';
+import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, saveProject, scheduleSetup, scheduleTask, type Vec3, writePicture } from '../bridge';
+import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
 import { itemNow } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
@@ -72,7 +74,14 @@ const RESERVES = (() => {
 })();
 const CALENDAR_CSV = 'calendar,from,hours,availability,utilisation,count,note\nSite,2027-03-01,20,85,80,,Wet season\nSite,2028-01-01,24,90,85,,\n';
 
-export async function checkSchedule(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null, pictures = false) {
+/** The view's own handles, for the steps that click in it (0123, SS5). */
+interface InView {
+  section: () => SectionView | null;
+  selection: () => string[];
+  pick: (ids: string[]) => void;
+}
+
+export async function checkSchedule(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null, pictures = false, inView: InView | null = null) {
   const picture = viewport && pictures
     ? async (name: string) => {
         await wait(700);
@@ -512,6 +521,102 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const pickChecks = [...(pickCard?.querySelectorAll<HTMLElement>('[data-slot="trace-check"]') ?? [])].map((c) => c.dataset.ok);
   expect('the picked block: its tasks, who may dig it (EX1 first for the waste), its checks', !!pickCard && firstDigger === 'EX1' && (pickCard?.querySelectorAll('[data-slot="schedule-pick-task"]').length ?? 0) >= 1 && pickChecks.length >= 2 && pickChecks.every((c) => c === 'yes'), { firstDigger, checks: pickChecks });
   await picture?.('schedule-6m-picked');
+
+  // Design layers on the Schedule side (0123, SS5): the view bar without Draw string; Measure across the survey, 80 m in
+  // plan; a section through the pit from the stage; the Layers tab, the project's tree shown only, Surveys ticked off
+  // here and still on in Design, off again back here; the survey picked shows its Properties, shown only; Edit in Design
+  // keeps it picked with its Properties there and the camera as it was; back here, the date where it was.
+  if (viewport && inView) {
+    const dated = timeNow();
+    const origin = (await projectSummary()).origin ?? [0, 0, 0];
+    const canvas = viewport.renderer.domElement;
+    const screen = (p: Vec3) => viewport.projectToClient(new THREE.Vector3(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]));
+    const pointer = (kind: string, x: number, y: number) =>
+      canvas.dispatchEvent(new PointerEvent(kind, { clientX: x, clientY: y, button: 0, buttons: kind === 'pointerup' || kind === 'pointermove' ? 0 : 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true }));
+    const settle = async () => {
+      await wait(400);
+      await viewport.nextFrame();
+    };
+    const click = async (at: Vec3) => {
+      const [x, y] = screen(at);
+      pointer('pointerdown', x, y);
+      pointer('pointerup', x, y);
+      await settle();
+    };
+    const footer = () => document.querySelector('footer')?.textContent ?? '';
+    const stageBar = () => q('[data-slot="schedule-stage"] [data-slot="view-bar"]');
+    const onBar = (label: string) => stageBar()?.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`) ?? null;
+    const sectionButton = () => [...(stageBar()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === 'Section') ?? null;
+    expect('the view bar on the stage, without Draw string', !!stageBar() && !onBar('Draw string') && !!onBar('Measure distance') && !!sectionButton());
+
+    viewport.setPlanView(true);
+    viewport.fitView();
+    await settle();
+    onBar('Measure distance')?.click();
+    await settle();
+    await click([610, 50, 12]);
+    await click([690, 50, 12]);
+    const plan = Number(footer().match(/plan (\d+\.\d\d) m/)?.[1] ?? Number.NaN);
+    expect('Measure across the survey from the stage: 80 m in plan', Math.abs(plan - 80) < 0.5, { plan, said: footer().slice(0, 90) });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    onBar('Measure distance')?.click();
+    await settle();
+
+    sectionButton()?.click();
+    await settle();
+    await click([-20, 25, 0]);
+    await click([620, 25, 0]);
+    const opened = await until(() => (inView.section()?.open ? true : null), 5000);
+    expect('a section through the pit from the stage', !!opened);
+    await picture?.('schedule-6n-section');
+    sectionButton()?.click();
+    await until(() => (!inView.section()?.open ? true : null), 5000);
+    viewport.setPlanView(false);
+    viewport.fitView();
+    await settle();
+
+    const leftTab = (words: string) => button(words, '[data-slot="schedule-left"]');
+    const here = '[data-slot="schedule-left"] [data-slot="layers"]';
+    const onDesign = '[data-slot="layers"][data-show-only="no"]';
+    const row = (within: string, name: string) => q(`${within} [data-slot="tree-row"][data-layer="${name}"]`);
+    const ticked = (within: string, name: string) => row(within, name)?.querySelector('button[role="checkbox"]')?.getAttribute('data-state') === 'checked';
+    const tick = (within: string, name: string) => row(within, name)?.querySelector<HTMLButtonElement>('button[role="checkbox"]')?.click();
+    leftTab('Layers')?.click();
+    const surveys = await until(() => row(here, 'Surveys'));
+    const showOnly = q(here)?.dataset.showOnly === 'yes';
+    tick(here, 'Surveys');
+    const offHere = await until(() => (!ticked(here, 'Surveys') ? true : null), 5000);
+    expect("the Layers tab: the project's tree, shown only; Surveys ticked off on this side", !!surveys && showOnly && !!offHere, { showOnly });
+    await picture?.('schedule-6o-layers');
+    showPanel(api, 'layers');
+    const onThere = await until(() => (sideNow() === 'design' && row(onDesign, 'Surveys') && ticked(onDesign, 'Surveys') ? true : null), 5000);
+    expect('on Design, Surveys still on: each side its own list', !!onThere, { side: sideNow() });
+    showPanel(api, 'schedule');
+    const offAgain = await until(() => (sideNow() === 'schedule' && row(here, 'Surveys') && !ticked(here, 'Surveys') ? true : null), 5000);
+    expect('back on Schedule, Surveys off again', !!offAgain);
+    tick(here, 'Surveys');
+    await until(() => (ticked(here, 'Surveys') ? true : null), 5000);
+    leftTab('Schedules')?.click();
+
+    const survey = (await projectSummary()).objects.find((o) => o.name === 'Survey Dec 2026')?.id ?? '';
+    inView.pick([survey]);
+    const props = await until(() => q('[data-slot="schedule-reports"] [data-slot="properties"][data-show-only="yes"]'));
+    const named = props?.querySelector<HTMLElement>('[data-slot="properties-head"]')?.dataset.name;
+    const shownOnly = !!props && !props.querySelector('input[aria-label="Name"]') && !props.querySelector('button[title^="Delete"]');
+    expect('the survey picked: its Properties on the right, shown only', named === 'Survey Dec 2026' && shownOnly, { named, shownOnly });
+    await picture?.('schedule-6p-properties');
+    const camera = viewport.camera.position.clone();
+    props?.querySelector<HTMLButtonElement>('[data-slot="edit-in-design"]')?.click();
+    const editable = () => [...document.querySelectorAll<HTMLElement>('[data-slot="properties-head"][data-name="Survey Dec 2026"]')].some((h) => !h.closest('[data-show-only="yes"]') && !!h.querySelector('input'));
+    const inDesign = await until(() => (sideNow() === 'design' && editable() ? true : null), 5000);
+    const still = inView.selection().includes(survey);
+    const moved = viewport.camera.position.distanceTo(camera);
+    expect('Edit in Design: Design in front, the survey still picked, its Properties there, the camera as it was', !!inDesign && still && moved < 1e-6, { side: sideNow(), still, moved });
+    showPanel(api, 'schedule');
+    const sameDate = await until(() => (sideNow() === 'schedule' && Math.abs(timeNow() - dated) < 1e-6 ? true : null), 10_000);
+    expect('back on Schedule, the date where it was', !!sameDate, { was: Math.round(dated), now: Math.round(timeNow()) });
+    inView.pick([]);
+  }
 
   // The event log, from the Results tab again (picking back puts the page on Setup).
   button('Results', '[data-slot="schedule-setup"]')?.click();

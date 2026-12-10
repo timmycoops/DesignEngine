@@ -533,6 +533,11 @@ impl Session {
         Arc::make_mut(&mut self.project).set_layer_visible(layer, visible)
     }
 
+    /// See [`Project::show_side`]. Display state only: not a command, not undone.
+    pub fn show_side(&mut self, side: &str) -> bool {
+        Arc::make_mut(&mut self.project).show_side(side)
+    }
+
     /// See [`Project::set_objects_visible`].
     pub fn set_objects_visible(&mut self, objects: &[ObjectId], visible: bool) -> usize {
         Arc::make_mut(&mut self.project).set_objects_visible(objects, visible)

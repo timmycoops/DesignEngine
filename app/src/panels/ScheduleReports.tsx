@@ -3,7 +3,7 @@
 // to, the units in it and what each digs now, and the whole schedule against its table. A block picked in the view goes
 // on top: its leaf, what the schedule digs of it and when, why then, and who may dig it. Each figure is the run's own
 // tables read back, each Trace step checked against the one above.
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, PenLine, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type PeriodTraceView, type ScheduleResultsView, type SchedulePickView, schedulePeriodTrace, schedulePick } from '@/bridge';
 import { Choice, PanelButton, TextButton, ToolSection } from '@/design-system/kit';
@@ -11,6 +11,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
 import { fmt } from './format';
+import { PickedProperties } from './PropertiesPanel';
 import { dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
 import { PeriodBars, useScheduleDate } from './ScheduleResults';
 import { agrees, busy, PERIOD_KEYS, PERIOD_WORDS, periodAt } from './schedulePeriods';
@@ -292,32 +293,58 @@ function Trace({ view, ask, onBack }: { view: ScheduleResultsView; ask: TraceAsk
   );
 }
 
+/** What's picked, before the schedule has run and there are no reports (0123, SS5): its Properties, shown only. */
+export function PickedAside() {
+  const { selection, openPanel } = useWorkspace();
+  if (selection.length === 0) return null;
+  return (
+    <aside className="flex w-80 shrink-0 flex-col overflow-auto border-l border-border bg-card text-xs" aria-label="What's picked" data-slot="schedule-picked-aside">
+      <PickedProperties showOnly onEdit={() => openPanel('properties')} />
+    </aside>
+  );
+}
+
 /** A block picked in the view, if it's one of the schedule's: its leaf, what the run digs of it and when, why then, and
  * who may dig it. */
 function Picked({ view, hour }: { view: ScheduleResultsView; hour: number }) {
-  const { selected, summary } = useWorkspace();
-  const solid = selected && summary?.objects.find((o) => o.id === selected)?.kind === 'solid' ? selected : null;
+  const { selected, selection, summary, openPanel } = useWorkspace();
+  const solid = selection.length === 1 && selected && summary?.objects.find((o) => o.id === selected)?.kind === 'solid' ? selected : null;
   const [picked, setPicked] = useState<SchedulePickView | null>(null);
+  const [asked, setAsked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [properties, setProperties] = useState(false);
   useEffect(() => {
     let live = true;
     setPicked(null);
+    setAsked(null);
     setError(null);
     if (!solid) return;
     schedulePick(view.id, solid)
-      .then((p) => live && setPicked(p))
+      .then((p) => live && (setPicked(p), setAsked(solid)))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
   }, [view, solid]);
-  if (!solid) return null;
+  const edit = () => openPanel('properties');
+  if (selection.length === 0) return null;
+  // Anything else picked, or a solid on no leaf of the schedule's table: its Properties, shown only (0123, SS5).
+  if (!solid || (asked === solid && !picked)) return <PickedProperties showOnly onEdit={edit} />;
   if (error) return <div className="px-3 py-2 text-destructive">{error}</div>;
   if (!picked) return null;
   const l = picked.leaf;
   const measured = l.solids.reduce((a, s) => a + s.volume, 0);
   return (
+    <>
     <ReportPart title={l.words.join(' › ')} note={`picked: its leaf in ${l.table_name}`} slot="schedule-pick">
+      <div className="flex flex-wrap gap-1">
+        <PanelButton onClick={edit} title="To Design with this picked, the camera as it is; back here, the date where it was" data-slot="edit-in-design">
+          <PenLine className="size-3" /> Edit in Design
+        </PanelButton>
+        <PanelButton variant={properties ? 'default' : 'outline'} onClick={() => setProperties(!properties)} data-slot="schedule-pick-properties" title="The block's name, layer, measures and attributes">
+          Properties
+        </PanelButton>
+      </div>
       <div className="text-muted-foreground">
         {l.rows} row{l.rows === 1 ? '' : 's'} in the table · {l.solids.length} solid{l.solids.length === 1 ? '' : 's'}, {fmt(measured)} m3
       </div>
@@ -356,5 +383,7 @@ function Picked({ view, hour }: { view: ScheduleResultsView; hour: number }) {
       </div>
       <Checks checks={l.checks} />
     </ReportPart>
+    {properties && <PickedProperties showOnly />}
+    </>
   );
 }

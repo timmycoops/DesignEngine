@@ -521,3 +521,27 @@ fn blocks_taken_out_of_the_setup_put_the_case_out_of_date() {
     s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
     assert!(why(&s).is_empty(), "run again on what's picked: {:?}", why(&s));
 }
+
+/// A schedule's table out of date (decision 0123, SS5): one of its solids moved a metre on Design since the table ran is
+/// said in the schedule's check, never refused, and gone once the table runs again.
+#[test]
+fn a_solid_of_a_scheduled_table_moved_since_it_ran_is_said_in_the_schedule_s_check() {
+    let mut s = session();
+    let (id, _) = case(&mut s);
+    let made = s.run("schedule.new", json!({ "name": "Base", "table": id, "start": "2027-01-01" })).unwrap();
+    let schedule = s.project().objects().find(|o| o.name == "Base" && made.outputs.iter().any(|out| out.id == o.id)).unwrap().id;
+    let table_name = s.project().object(id).unwrap().name.clone();
+    assert_eq!(zd_commands::builtin::schedule_table_state(s.project(), s.log(), schedule), None, "just run: up to date");
+
+    let block = s.project().objects().find(|o| o.name == "1_B1_L").unwrap().id;
+    s.run("object.transform", json!({ "objects": [block], "transform": { "kind": "move", "by": [1.0, 0.0, 0.0] } })).unwrap();
+    let said = zd_commands::builtin::schedule_table_state(s.project(), s.log(), schedule);
+    assert_eq!(said.as_deref(), Some(format!("{table_name} is out of date: 1 block changed since it ran. Run it on the Tables side, then Run again to schedule it as it is.").as_str()));
+    let view = zd_commands::builtin::schedule_setup_logged(s.project(), s.log(), schedule).unwrap();
+    let line = view.check.iter().find(|l| l.title == "The table is up to date").expect("said in the check");
+    assert!(!line.ok && !line.refuses, "said, never refused");
+    assert!(zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap().check.iter().all(|l| l.title != "The table is up to date"), "the page without the log says nothing of it");
+
+    run_table(&mut s, id).unwrap();
+    assert_eq!(zd_commands::builtin::schedule_table_state(s.project(), s.log(), schedule), None, "the table run again: up to date");
+}
