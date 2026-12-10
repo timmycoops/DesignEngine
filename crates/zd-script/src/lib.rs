@@ -256,6 +256,7 @@ impl FileLoader for ProjectLoader<'_> {
                     {
                         let said = Said::default();
                         let mut eval = Evaluator::new(&module);
+                        bounded(&mut eval, 0);
                         eval.set_print_handler(&said);
                         eval.set_loader(self);
                         eval.eval_module(ast, self.globals).map_err(|e| fail(format!("the script {path}: {}", first_line(&e))))?;
@@ -271,6 +272,20 @@ impl FileLoader for ProjectLoader<'_> {
 }
 
 /// A Starlark error's own line: its message, and where in its script.
+/// The most steps any script may take before it's stopped, with [`STEPS_A_UNIT`] or [`STEPS_A_ROW`] more for each unit
+/// or row it's run on. A step is one call of a function or one turn of a loop, as Starlark counts them, so a script stops
+/// at the same step every run. A formula takes tens a unit: these are a thousand times what an honest one needs, and a
+/// loop nested into billions of turns stops in about a tenth of a second (85 ms for 10,100,000 steps, release) where it
+/// would have held a core for hours.
+const STEPS: u64 = 10_000_000;
+const STEPS_A_UNIT: u64 = 100_000;
+const STEPS_A_ROW: u64 = 1_000;
+
+/// Gives an evaluator its step limit: [`STEPS`] and `more`.
+fn bounded(eval: &mut Evaluator<'_, '_, '_>, more: u64) {
+    eval.set_max_tick_count(STEPS + more).expect("a limit above zero, set once on a new evaluator");
+}
+
 fn first_line(e: &starlark::Error) -> String {
     let full = format!("{e}");
     let headline = full.lines().find(|l| l.starts_with("error:")).or_else(|| full.lines().find(|l| !l.trim().is_empty())).unwrap_or("").trim_start_matches("error:").trim().to_string();
@@ -311,6 +326,8 @@ fn problem(e: &starlark::Error, unit: Option<usize>) -> Problem {
         message = format!("no parameter row gives `{name}` for this unit; read it with getattr(p, \"{name}\", default) where it may be missing");
     } else if let Some(name) = message.strip_prefix("Object of type `unit` has no attribute `").and_then(|r| r.split('`').next()) {
         message = format!("`{name}` isn't a field of this dataflow");
+    } else if let Some(limit) = message.strip_prefix("Execution duration limit of ").and_then(|r| r.split(' ').next()) {
+        message = format!("stopped after {limit} steps (calls and turns of loops) without finishing: a loop far longer than it needs to be?");
     } else if let Some(name) = message.strip_prefix("Object of type `table` has no attribute `").and_then(|r| r.split('`').next()) {
         message = format!("a table has no `{name}`: it has rows, columns, name, t[\"column\"], where, group, total, join, select, drop, rename, with_column, sort, row and unit");
     }
@@ -382,6 +399,7 @@ impl Formula {
             {
                 let said = Said::default();
                 let mut eval = Evaluator::new(&module);
+                bounded(&mut eval, 0);
                 eval.set_print_handler(&said);
                 eval.set_loader(&loader);
                 eval.eval_module(ast, &globals).map_err(|e| problem(&e, None))?;
@@ -453,6 +471,11 @@ impl Formula {
 
     /// Runs the formula on some of a column's units, top down; the first problem stops the column.
     pub fn run(&self, column: &ColumnInput, units: &[usize]) -> Result<Vec<UnitSets>, Problem> {
+        self.run_within(column, units, STEPS + STEPS_A_UNIT * units.len() as u64)
+    }
+
+    /// As `run`, stopped after `steps` steps in all.
+    fn run_within(&self, column: &ColumnInput, units: &[usize], steps: u64) -> Result<Vec<UnitSets>, Problem> {
         let said = Said::default();
         Module::with_temp_heap(|module| {
             // SAFETY: the formula's function was frozen when it compiled; handing this module's frozen heap a reference
@@ -460,6 +483,7 @@ impl Formula {
             let f = unsafe { self.function.owned_frozen_value(module.frozen_heap()) }.to_value();
             let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None };
             let mut eval = Evaluator::new(&module);
+            eval.set_max_tick_count(steps).expect("a limit above zero, set once on a new evaluator");
             eval.set_print_handler(&said);
             eval.extra = Some(&context);
             let mut out = Vec::with_capacity(units.len());
@@ -499,6 +523,7 @@ impl Formula {
         let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None };
         let stopped = Module::with_temp_heap(|module| -> Option<Problem> {
             let mut eval = Evaluator::new(&module);
+            bounded(&mut eval, STEPS_A_UNIT);
             eval.set_print_handler(&said);
             eval.set_loader(&loader);
             eval.extra = Some(&context);
@@ -582,6 +607,7 @@ impl Allocation {
             {
                 let said = Said::default();
                 let mut eval = Evaluator::new(&module);
+                bounded(&mut eval, 0);
                 eval.set_print_handler(&said);
                 eval.set_loader(&loader);
                 eval.eval_module(ast, &globals).map_err(|e| problem(&e, None))?;
@@ -637,6 +663,7 @@ impl Allocation {
     /// Runs the script on a column. The first problem stops it, said with its line.
     pub fn run(&self, input: AllocationInput) -> Result<Allocated, Problem> {
         let said = Said::default();
+        let units = input.parameters.len().max(input.blocks.len()) as u64;
         let run = self.begin(input, None);
         Module::with_temp_heap(|module| {
             // SAFETY: as `Formula::run`: the function was frozen when it compiled, and this module's frozen heap keeps a
@@ -644,6 +671,7 @@ impl Allocation {
             let f = unsafe { self.function.owned_frozen_value(module.frozen_heap()) }.to_value();
             let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None };
             let mut eval = Evaluator::new(&module);
+            bounded(&mut eval, STEPS_A_UNIT * units);
             eval.set_print_handler(&said);
             eval.extra = Some(&context);
             self.call(&mut eval, f, &run)
@@ -657,11 +685,13 @@ impl Allocation {
         let snapshots: Arc<Mutex<Vec<Snapshot>>> = Arc::default();
         let log: handles::Log = Arc::default();
         let said = Said::default();
+        let units = input.parameters.len().max(input.blocks.len()) as u64;
         let run = self.begin(input, Some(log.clone()));
         let loader = ProjectLoader::new(&self.declared.libraries, &self.globals);
         let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None };
         let stopped = Module::with_temp_heap(|module| -> Option<Problem> {
             let mut eval = Evaluator::new(&module);
+            bounded(&mut eval, STEPS_A_UNIT * units);
             eval.set_print_handler(&said);
             eval.set_loader(&loader);
             eval.extra = Some(&context);
@@ -744,6 +774,7 @@ impl TableScript {
             {
                 let said = Said::default();
                 let mut eval = Evaluator::new(&module);
+                bounded(&mut eval, 0);
                 eval.set_print_handler(&said);
                 eval.set_loader(&loader);
                 eval.eval_module(ast, &globals).map_err(|e| problem(&e, None))?;
@@ -772,6 +803,7 @@ impl TableScript {
             // reference to the heap it lives on for as long as the module, which outlives the call made here.
             let f = unsafe { self.function.owned_frozen_value(module.frozen_heap()) }.to_value();
             let mut eval = Evaluator::new(&module);
+            bounded(&mut eval, STEPS_A_ROW * input.table.rows() as u64);
             eval.set_print_handler(&said);
             eval.extra = Some(&context);
             let heap = eval.heap();
