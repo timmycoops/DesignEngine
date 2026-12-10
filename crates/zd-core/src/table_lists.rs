@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::table::{BlockPick, RowDataflow, TableInput, TableSetup, TakenFrom};
-use crate::{FieldSource, LayerId, ObjectId, ParameterTable, Table};
+use crate::{FieldRule, FieldSource, LayerId, ObjectId, ParameterTable, Table};
 
 /// Where a table's nodes come from (decision 0117, decision 6). Each node keeps where it came from; only nodes from
 /// solids are volumes of record (engine rule 9).
@@ -101,9 +101,66 @@ pub struct CsvIn {
     pub read_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
-    /// Which of its columns fills each level whose name it doesn't share (decision 0118): level, column.
+    /// Which of its columns fills each level whose name it doesn't share (decision 0118): level, column. An input read
+    /// through a mapping (decision 0124) has none: its mapping says.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub levels: BTreeMap<String, String>,
+    /// How it was read (decision 0124): what each of its columns became, kept so Refresh reads it the same way. None for
+    /// an input read before 0124, which fills its levels by name and by its picks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<CsvMapping>,
+}
+
+/// How a CSV is read into a table (decision 0124): what each of its columns becomes, the levels top down, and a word for
+/// a level the file has no column for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CsvMapping {
+    /// A column of the file each, by its name (its header without the unit in brackets).
+    #[serde(default)]
+    pub columns: Vec<CsvColumnAs>,
+    /// The levels the file fills, top down. Into a table with levels, theirs keep their order and a new one goes after
+    /// the one above it here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<String>,
+    /// Level, the one word every row of the file gets for it (`Pit A`), where no column fills it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub words: BTreeMap<String, String>,
+}
+
+/// One of a CSV's columns, and what it becomes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CsvColumnAs {
+    pub column: String,
+    #[serde(flatten)]
+    pub becomes: ColumnAs,
+}
+
+/// What a CSV's column becomes (decision 0124, decision 2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "snake_case")]
+pub enum ColumnAs {
+    /// A level of the table: its words are the level's positions.
+    Level { level: String },
+    /// A field: its name (its folders in it, `Imported\Coal\volume`), unit and how it adds up; words where `words` or
+    /// where any filled cell isn't a number.
+    Field {
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        unit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<FieldRule>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        words: bool,
+    },
+    /// The row's name: read into `name`, each node's name and what entered values are kept by.
+    RowName,
+    /// Not read, not stored.
+    LeaveOut,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// What Run does to a table, a step at a time in order (decision 0117, decision 7). None are needed.
@@ -408,7 +465,7 @@ mod tests {
     fn a_setup_put_in_keeps_the_other_steps_where_they_were() {
         let interrogate = RunStep::Interrogate(InterrogateStep { model: ObjectId::from_u128(4), seam_attribute: None, variables: Vec::new(), weights: BTreeMap::new(), prefix: String::new() });
         let script = RunStep::Script(ScriptStep { script: ObjectId::from_u128(9), parameters: Vec::new() });
-        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), name: String::new(), read_unix_ms: 1, columns: vec!["a".into()], levels: BTreeMap::new() });
+        let csv = TableIn::Csv(CsvIn { file: "extra.csv".into(), name: String::new(), read_unix_ms: 1, columns: vec!["a".into()], levels: BTreeMap::new(), mapping: None });
         let mut table = Table { inputs: vec![csv.clone()], steps: vec![interrogate.clone(), script.clone()], ..Table::default() };
         // No reserves step yet: it goes after Interrogate, before the script.
         table.set_setup(setup(1));
