@@ -481,10 +481,11 @@ coal,,5,10,12,3.5
 
 // Decision 0073, workstream 3b: moisture, Preston-Sanders and the in situ basis.
 
-/// The plan's hand check: RD 1.45, Mad 3 %, Mis 8 % gives 1.45 × 0.97 ÷ (1 + 1.45 × 0.05 − 0.08) = 1.4065 ÷ 0.9925.
+/// The plan's hand check: RD 1.45, Mad 3 %, Mis 8 % gives 1.45 × 0.97 ÷ (1 + 1.45 × 0.05 − 0.08) = 1.4065 ÷ 0.9925. On
+/// the formula library's function, moistures in percent, which is the one a run's `densities` formula calls.
 #[test]
 fn preston_sanders_by_hand() {
-    let dis = zd_commands::builtin::preston_sanders(1.45, 0.03, 0.08);
+    let dis = zd_script::library::in_situ_rd(1.45, 3.0, 8.0);
     assert!(close(dis, 1.4065 / 0.9925) && (dis - 1.4171).abs() < 5e-5, "{dis}");
 }
 

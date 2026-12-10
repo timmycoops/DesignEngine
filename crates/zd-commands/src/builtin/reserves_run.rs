@@ -2843,12 +2843,6 @@ fn work_joins(run: &ColumnRun<'_>, before: &[UnitId], benches: &BTreeMap<u32, Un
     }
 }
 
-/// The in situ density from an air-dried RD and the air-dried and in situ moistures (fractions), by Preston and
-/// Sanders: RD × (1 − Mad) ÷ (1 + RD × (Mis − Mad) − Mis).
-pub fn preston_sanders(rd: f64, mad: f64, mis: f64) -> f64 {
-    rd * (1.0 - mad) / (1.0 + rd * (mis - mad) - mis)
-}
-
 /// `in_situ` (decision 0073, point 5): each horizon's units put back on their benches and written, a row a horizon and
 /// bench; units set aside and the underburden, outside the model, left out. The densities it writes with are the
 /// starter's `densities` formula's now (decision 0077): a coal unit that reaches it with none stops its block, said. A
