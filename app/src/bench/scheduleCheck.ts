@@ -303,11 +303,12 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('Run schedule: 96 tasks on 2 units, five tables on Results', !!resultButtons && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
   await picture?.('schedule-6-results');
 
-  // The Results tab (S2): a chart a process by month, every task a bar on its unit coloured by strip, each process equal
-  // to the table's total, each unit's hours; the slider to the last month has all 48 leaves dug; bars by process.
+  // The Results tab (S2; SS4): every task a bar on its unit coloured by strip; the reports on the right have a chart a
+  // process by month, each process equal to the table's total, and each unit; the date at the end has all 48 leaves dug;
+  // bars by process.
   const body = await until(() => q('[data-slot="schedule-results"]'));
   const gantt = await until(() => q('[data-slot="schedule-gantt"]'));
-  const bars = q('[data-slot="schedule-period-bars"]');
+  const bars = await until(() => q('[data-slot="schedule-reports"] [data-slot="schedule-period-bars"]'));
   expect('Results: 96 tasks on 2 units, a chart a process, the Gantt coloured by the six strips', body?.dataset.tasks === '96' && body?.dataset.units === '2' && bars?.dataset.processes === '2' && gantt?.dataset.tasks === '96' && gantt?.dataset.colours === '6', {
     tasks: body?.dataset.tasks,
     periods: bars?.dataset.periods,
@@ -317,13 +318,13 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('What it did: each process equal to the table', did.join(',') === 'Waste dig:yes,Coal dig:yes', did);
   const unitRows = document.querySelectorAll('[data-slot="schedule-unit-hours"]').length;
   expect("each unit's hours", unitRows === 2, unitRows);
-  const slider = q<HTMLInputElement>('[data-slot="schedule-slider"]');
+  const slider = await until(() => q<HTMLInputElement>('[data-slot="timeline-slider"]'));
   if (slider) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(slider, slider.max);
     slider.dispatchEvent(new Event('input', { bubbles: true }));
   }
   const allDug = await until(() => q('[data-slot="schedule-upto"]')?.dataset.dug === '48');
-  expect('the slider at the last month: all 48 leaves dug', !!allDug, q('[data-slot="schedule-upto"]')?.textContent);
+  expect('the date at the end: all 48 leaves dug', !!allDug, q('[data-slot="schedule-upto"]')?.textContent);
   await picture?.('schedule-6b-results-last-month');
   choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
@@ -346,6 +347,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     await wait(300);
   };
   q<HTMLButtonElement>('[data-slot="timeline-start"]')?.click();
+  await until(() => (timeNow() === 0 ? true : null), 3000);
   q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
   const firstEdge = await until(() => (timeNow() > 0 ? timeNow() : null), 3000);
   expect('On a period: to the start of February, 744 h in', firstEdge === 744, firstEdge);
@@ -462,6 +464,54 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const fresh = await until(() => (!q('[data-slot="schedule-item"][data-name="Base"] [data-slot="schedule-older"]') ? true : null));
   expect('Run again: the date kept, the finish said, the list no longer older', !!moved && /as before/.test(moved) && !!fresh && Math.abs(timeNow() - dated) < 1e-6, { moved, kept: Math.round(dated), now: Math.round(timeNow()) });
   await picture?.('schedule-6j-run-again');
+
+  // Results following the date and the reports on the right (0123, SS4): at the start of February the reports say
+  // February; By period marks it, the event log and By leaf mark what's under way and keep it in sight; a period's row
+  // takes the date there. Trace February's waste: every step checks; a leaf's click picks its solids, and the picked block
+  // says its leaf, its tasks, who may dig it (EX1 first) and its checks.
+  const ribbonOf = '[data-slot="schedule-setup"] [data-slot="table-ribbon"]';
+  q<HTMLButtonElement>('[data-slot="timeline-start"]')?.click();
+  await until(() => (timeNow() === 0 ? true : null), 3000);
+  q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
+  const feb = await until(() => (q('[data-slot="schedule-reports"]')?.dataset.period === '2027-02' ? true : null), 5000);
+  const febWaste = Number(q<HTMLElement>('[data-slot="schedule-period-figure"][data-process="Waste dig"]')?.dataset.done ?? -1);
+  expect('the reports follow the date: February, its waste', !!feb && febWaste > 0, { period: q('[data-slot="schedule-reports"]')?.dataset.period, waste: febWaste });
+  button('By period', ribbonOf)?.click();
+  const periodNow = await until(() => (q('[data-slot="schedule-period-rows"]')?.dataset.now === '2027-02' && q('[data-slot="schedule-period-row"][data-now="yes"]') ? true : null), 5000);
+  expect('By period: February marked now', !!periodNow, q('[data-slot="schedule-period-rows"]')?.dataset.now);
+  q<HTMLElement>('[data-slot="schedule-period-row"]')?.click();
+  const toJan = await until(() => (timeNow() === 0 ? true : null), 3000);
+  q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
+  await until(() => (timeNow() === 744 ? true : null), 3000);
+  expect("a period's row takes the date to its start", !!toJan);
+  button('Event log', ribbonOf)?.click();
+  // In sight: the row's box inside the list's, below its head row.
+  const inSight = (list: string, row: string) => {
+    const box = q(list)?.getBoundingClientRect();
+    const r = q(row)?.getBoundingClientRect();
+    return !!box && !!r && r.top >= box.top + 18 && r.bottom <= box.bottom + 1;
+  };
+  const logNow = await until(() => (Number(q('[data-slot="schedule-log"]')?.dataset.now ?? 0) >= 1 && inSight('[data-slot="schedule-log"]', '[data-slot="schedule-log-row"][data-now="yes"]') ? q('[data-slot="schedule-log"]') : null), 5000);
+  expect('Event log: 96 rows, those under way at the date marked and in sight', logNow?.dataset.rows === '96', { rows: logNow?.dataset.rows, now: logNow?.dataset.now });
+  await picture?.('schedule-6k-event-log');
+  button('By leaf', ribbonOf)?.click();
+  const leafNow = await until(() => (Number(q('[data-slot="schedule-leaf-rows"]')?.dataset.now ?? 0) >= 1 && inSight('[data-slot="schedule-leaf-rows"]', '[data-slot="schedule-leaf-row"][data-state="digging"]') ? q('[data-slot="schedule-leaf-rows"]') : null), 5000);
+  expect('By leaf: 48 leaves, those being dug at the date marked and in sight', leafNow?.dataset.rows === '48', { rows: leafNow?.dataset.rows, now: leafNow?.dataset.now });
+  button('Gantt', ribbonOf)?.click();
+  const nowLine = await until(() => (q<HTMLElement>('[data-slot="schedule-gantt-now"]')?.style.display === '' ? true : null), 5000);
+  expect('Gantt: the date a line over the bars', !!nowLine);
+  q<HTMLElement>('[data-slot="schedule-trace-open"][data-process="Waste dig"]')?.click();
+  const traced = await until(() => q('[data-slot="schedule-trace"]'), 10_000);
+  const traceChecks = [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-trace"] [data-slot="trace-check"]')].map((c) => c.dataset.ok);
+  expect("Trace February's waste: its tasks and leaves, every step checked", traced?.dataset.ok === 'yes' && Number(traced.dataset.tasks) > 0 && Number(traced.dataset.leaves) > 0 && traceChecks.length >= 2, { ok: traced?.dataset.ok, tasks: traced?.dataset.tasks, leaves: traced?.dataset.leaves, checks: traceChecks, said: traced?.querySelector('[data-slot="trace-check"][data-ok="no"]')?.textContent });
+  await picture?.('schedule-6l-trace');
+  q<HTMLElement>('[data-slot="trace-leaf"]')?.click();
+  q<HTMLElement>('[data-slot="schedule-trace-back"]')?.click();
+  const pickCard = await until(() => (q('[data-slot="schedule-pick-diggers"]') ? q('[data-slot="schedule-pick"]') : null), 10_000);
+  const firstDigger = q<HTMLElement>('[data-slot="schedule-pick-digger"][data-first="yes"]')?.dataset.unit;
+  const pickChecks = [...(pickCard?.querySelectorAll<HTMLElement>('[data-slot="trace-check"]') ?? [])].map((c) => c.dataset.ok);
+  expect('the picked block: its tasks, who may dig it (EX1 first for the waste), its checks', !!pickCard && firstDigger === 'EX1' && (pickCard?.querySelectorAll('[data-slot="schedule-pick-task"]').length ?? 0) >= 1 && pickChecks.length >= 2 && pickChecks.every((c) => c === 'yes'), { firstDigger, checks: pickChecks });
+  await picture?.('schedule-6m-picked');
 
   // The event log, from the Results tab again (picking back puts the page on Setup).
   button('Results', '[data-slot="schedule-setup"]')?.click();

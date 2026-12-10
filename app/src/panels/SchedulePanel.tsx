@@ -365,18 +365,18 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
         </div>
         </ReachContext.Provider>
       ) : (
-        <Results results={results} look={look} onLook={setLook} />
+        <Results results={results} look={look} />
       )}
     </div>
   );
 }
 
 /** The Results tab's body: its run read back, or why not. */
-function Results({ results, look, onLook }: { results: ReturnType<typeof useResultsView>; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
+function Results({ results, look }: { results: ReturnType<typeof useResultsView>; look: ResultsLook }) {
   if (results.error) return <div className="p-3 text-destructive">{results.error}</div>;
   if (results.view === undefined) return <div className="p-3 text-muted-foreground">Reading its run…</div>;
   if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run schedule on Setup.</div>;
-  return <ResultsBody view={results.view} look={look} onLook={onLook} />;
+  return <ResultsBody view={results.view} look={look} />;
 }
 
 // ---- Units -------------------------------------------------------------------------------------------------------------

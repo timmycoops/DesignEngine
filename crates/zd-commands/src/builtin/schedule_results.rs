@@ -102,6 +102,8 @@ pub struct TasksView {
     pub leaf: Vec<u32>,
     pub start: Vec<f64>,
     pub finish: Vec<f64>,
+    /// What each task dug, in its process's unit (SS4: the event log in the dock, what was dug at the date).
+    pub done: Vec<f64>,
 }
 
 /// One task of the event log in words, as the Gantt says it on hover.
@@ -216,6 +218,8 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         });
         tasks.leaf.push(k);
     }
+    let done_by: Vec<Vec<f64>> = done_cols.iter().map(|(_, col)| numbers(log, col)).collect();
+    tasks.done = (0..log.rows()).map(|r| done_by.get(tasks.process[r] as usize).map_or(0.0, |v| v[r])).collect();
     let end_hour = tasks.finish.iter().copied().fold(0.0, f64::max);
     let end = words(log, "Finish").into_iter().zip(&tasks.finish).filter(|(_, f)| **f >= end_hour).map(|(w, _)| w).next().unwrap_or_default();
 

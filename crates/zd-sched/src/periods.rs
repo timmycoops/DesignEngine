@@ -159,6 +159,20 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
     Table { columns, ..Table::default() }
 }
 
+/// The names of the event log's two columns giving each task's start and finish in its unit's operating hours from the
+/// schedule's start (decision 0123, SS4): with each period's operating hours, a task splits at a period's edges as the
+/// period tables split it, with no clock worked out again.
+pub const OPERATING_START: &str = "Operating start";
+pub const OPERATING_FINISH: &str = "Operating finish";
+
+/// Each event's start and finish in its unit's operating hours, as two columns for the event log.
+pub fn operating_columns(events: &[Event], clocks: &[UnitClock]) -> [TableColumn; 2] {
+    [
+        TableColumn::number(OPERATING_START, "h", events.iter().map(|e| Some(clocks[e.unit].op_at(e.start))).collect()),
+        TableColumn::number(OPERATING_FINISH, "h", events.iter().map(|e| Some(clocks[e.unit].op_at(e.finish))).collect()),
+    ]
+}
+
 /// A period table: a row a period from the schedule's start to the period its last task finishes in.
 pub fn period_table(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline, clocks: &[UnitClock], kind: PeriodKind) -> Table {
     let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);

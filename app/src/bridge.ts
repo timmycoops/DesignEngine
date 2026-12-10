@@ -923,7 +923,7 @@ export interface ScheduleResultsView {
   unit_hours: { unit: string; worked: number; operating: number; tasks: number }[];
   periods: PeriodsView[];
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
-  tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[] };
+  tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];
   by_leaf: string | null;
   results: { what: string; id: string; name: string }[];
@@ -945,6 +945,86 @@ export interface TaskWordsView {
 
 export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
 export const scheduleTask = (schedule: string, index: number) => invoke<TaskWordsView>('schedule_task', { schedule, index });
+
+/** A task on a leaf, as a trace shows it (decision 0123, SS4). */
+export interface TraceTaskView {
+  index: number;
+  process: string;
+  unit: string;
+  words: string[];
+  done: number;
+  /** What it dug in the period traced; all of it outside a period trace. */
+  in_period: number;
+  start: string;
+  finish: string;
+  start_hour: number;
+  finish_hour: number;
+  why: string;
+}
+
+export interface TraceSolidView {
+  id: string;
+  name: string;
+  volume: number;
+}
+
+/** A step of a trace: what it compares, and whether the two agree. */
+export interface TraceCheckView {
+  step: string;
+  ok: boolean;
+  said: string;
+}
+
+/** A period's figure for a process, traced to its tasks, their leaves, the table's rows and the solids. */
+export interface PeriodTraceView {
+  schedule: string;
+  table_name: string;
+  levels: string[];
+  what: string;
+  period: string;
+  from: string;
+  to: string;
+  process: string;
+  field: string;
+  unit: string;
+  in_period_table: number;
+  tasks: TraceTaskView[];
+  leaves: { words: string[]; in_period: number; scheduled: number; in_table: number; rows: number; solids: TraceSolidView[]; table_volume: number | null; ok: boolean }[];
+  checks: TraceCheckView[];
+  ms: number;
+}
+
+/** A unit a rates row lets dig a block, by priority. */
+export interface DiggerView {
+  process: string;
+  unit: string;
+  priority: number;
+  row: number;
+  rate: number;
+  first: boolean;
+}
+
+/** A picked block in a schedule: its leaf traced, and who may dig it. */
+export interface SchedulePickView {
+  leaf: {
+    schedule: string;
+    table: string;
+    table_name: string;
+    levels: string[];
+    words: string[];
+    rows: number;
+    table_volume: number | null;
+    solids: TraceSolidView[];
+    processes: { process: string; field: string; unit: string; in_table: number; scheduled: number; tasks: TraceTaskView[] }[];
+    checks: TraceCheckView[];
+  };
+  diggers: DiggerView[];
+  diggers_note: string | null;
+}
+
+export const schedulePeriodTrace = (schedule: string, what: string, period: number, process: string) => invoke<PeriodTraceView>('schedule_period_trace', { schedule, what, period, process });
+/** A picked solid in a schedule; null for one not in its table. */
+export const schedulePick = (schedule: string, solid: string) => invoke<SchedulePickView | null>('schedule_pick', { schedule, solid });
 /**
  * The scheduled table's solids each leaf of a schedule's last run is, for the Schedule side to play it in the view
  * (decision 0123): a solid's id and its leaf among the results' leaves, and the layers those solids are on.

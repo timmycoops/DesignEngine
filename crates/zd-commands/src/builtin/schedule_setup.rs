@@ -762,9 +762,9 @@ pub struct ReachView {
     pub said: String,
 }
 
-/// Where a rates row reaches (its row number in the rates table, from 1) or where a unit may dig (by name), as the
-/// schedule's check reads its setup now. Refused while the check doesn't pass, naming why.
-pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
+/// A schedule's setup checked as a run checks it, for what reads the setup without running (the reach, who may dig a
+/// block): its table object and table, and what a run would use. Refused while the check doesn't pass, naming why.
+pub(crate) fn checked_setup(project: &Project, id: ObjectId) -> Result<(&zd_core::Object, &zd_core::Object, Arc<Table>, zd_sched::Prepared), String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
@@ -782,6 +782,13 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
     let check = zd_sched::check(worked.tables(given));
     let refusal = check.refusal();
     let ready = check.prepared.ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
+    Ok((o, table_object, t, ready))
+}
+
+/// Where a rates row reaches (its row number in the rates table, from 1) or where a unit may dig (by name), as the
+/// schedule's check reads its setup now. Refused while the check doesn't pass, naming why.
+pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
+    let (o, table_object, t, ready) = checked_setup(project, id)?;
     let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
 
     // Each of the table's leaves (a row a leaf): 0, 1 or 2.
@@ -839,4 +846,50 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
         format!("{said_of}: {} leaves, {} solids shown", leaves[0], out.ids.len())
     };
     Ok(out)
+}
+
+/// Who may dig a block (decision 0123, SS4): for each process on the picked solid's leaf, every unit a rates row lets
+/// dig it, by priority, the first choice marked.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DiggerView {
+    pub process: String,
+    pub unit: String,
+    pub priority: f64,
+    /// The rates row that lets it, from 1.
+    pub row: usize,
+    pub rate: f64,
+    pub first: bool,
+}
+
+/// Who may dig the leaf a solid is, as the schedule's check reads its setup now; none for a solid not in its table.
+pub fn schedule_diggers(project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
+    let (_, table_object, t, ready) = checked_setup(project, id)?;
+    let so = project.object(solid).ok_or_else(|| format!("no object {solid}"))?;
+    Ok(diggers_of(&ready, table_object, &t, so))
+}
+
+/// Who may dig a solid's leaf, from a setup checked: for each task on the leaf, every unit a rates row lets do it, by
+/// priority then the fleet's order, a unit once a process.
+pub(crate) fn diggers_of(ready: &zd_sched::Prepared, table_object: &zd_core::Object, t: &Table, so: &zd_core::Object) -> Option<Vec<DiggerView>> {
+    let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
+    let levels = zd_core::leaves::levels(t);
+    let defaults = zd_core::leaves::level_defaults(&table_object.attributes);
+    let words = zd_core::leaves::leaf_of(&levels, &defaults, &so.attributes);
+    let low = |w: &str| w.trim().to_lowercase();
+    let key: Vec<String> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l)).map(|k| low(&words[k])).unwrap_or_default()).collect();
+    let leaf = plan.words.iter().position(|w| w.len() == key.len() && w.iter().zip(&key).all(|(x, k)| low(x) == *k))?;
+    let mut out: Vec<DiggerView> = Vec::new();
+    for task in plan.tasks.iter().filter(|t| t.row == leaf || t.parts.iter().any(|&(l, _)| l == leaf)) {
+        let mut fits: Vec<(usize, zd_sched::Fit)> = (0..fleet.units.len()).filter_map(|u| assign.fit(fleet, u, task).map(|f| (u, f))).collect();
+        fits.sort_by(|a, b| a.1.priority.total_cmp(&b.1.priority).then(a.0.cmp(&b.0)));
+        let best = fits.first().map(|f| f.1.priority);
+        let process = &plan.processes[task.process].name;
+        for (u, f) in fits {
+            if out.iter().any(|d| d.process == *process && d.unit == fleet.units[u].name) {
+                continue;
+            }
+            out.push(DiggerView { process: process.clone(), unit: fleet.units[u].name.clone(), priority: f.priority, row: f.row, rate: f.rate, first: Some(f.priority) == best });
+        }
+    }
+    Some(out)
 }

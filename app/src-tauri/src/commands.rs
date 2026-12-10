@@ -299,10 +299,52 @@ pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: S
 pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
-        zd_commands::builtin::schedule_results(app.session.project(), schedule)
+        let mut app = app.lock().unwrap();
+        let AppInner { session, traces, .. } = &mut *app;
+        Ok(traces.results(session.project(), schedule)?.map(|v| (*v).clone()))
     })
     .await?
+}
+
+/// A period's figure for a process traced to the tasks in it, their leaves, the table's rows and the solids, each step
+/// checked (decision 0123, SS4).
+#[tauri::command]
+pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usize, process: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PeriodTraceView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock().unwrap();
+        let AppInner { session, traces, .. } = &mut *app;
+        traces.period_trace(session.project(), schedule, &what, period, &process)
+    })
+    .await?
+}
+
+/// A picked block's leaf in a schedule: its rows, its solids, what the run dug of it and when, and who may dig it
+/// (decision 0123, SS4). None for a solid not in the schedule's table.
+#[tauri::command]
+pub async fn schedule_pick(schedule: ObjectId, solid: ObjectId, state: State<'_, AppState>) -> Result<Option<PickView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock().unwrap();
+        let AppInner { session, traces, .. } = &mut *app;
+        let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid)? else { return Ok(None) };
+        // Who may dig it reads the setup as it stands, which may not pass its check now: said, not refused.
+        let (diggers, diggers_note) = match traces.diggers(session.project(), schedule, solid) {
+            Ok(d) => (d.unwrap_or_default(), None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        Ok(Some(PickView { leaf, diggers, diggers_note }))
+    })
+    .await?
+}
+
+/// A picked block in a schedule: its leaf traced, and who may dig it.
+#[derive(serde::Serialize)]
+pub struct PickView {
+    pub leaf: zd_commands::builtin::LeafTraceView,
+    pub diggers: Vec<zd_commands::builtin::DiggerView>,
+    /// Why who may dig it can't be said, when the setup's check doesn't pass.
+    pub diggers_note: Option<String>,
 }
 
 /// The scheduled table's solids each leaf of a schedule's last run is, and their layers, for the Schedule side to play it
