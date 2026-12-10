@@ -2,7 +2,8 @@
 
 Date: 2026-11-22 · Status: accepted (Tim, 2026-11-22: the twelve decisions of the Build Plan's "Scheduler plan" tab with
 his changes, then "Agree all 12" on its "Dependencies plan" sub-tab); amended 2026-12-06 (our own schedule first, Spry
-only a later comparison, no phase gate: see the amendment below)
+only a later comparison, no phase gate: see the amendment below); amended 2026-12-11 by 0125 (one schedule from shifts and
+days in its first year or two to months and years after)
 
 ## Why
 
@@ -32,7 +33,8 @@ Until now CLAUDE.md said scheduling stays in Spry, and v1 had no scheduling. The
 
 1. **Scheduling comes into the product** as its own licence module, `schedule` (0098), for the medium to long term
    (months to years). Short-term operational scheduling, detailed haul networks and dumps stay in Spry. CLAUDE.md's
-   scope lines change with this record.
+   scope lines change with this record. (Widened by 0125: the first year or two read by shift and day in the same
+   schedule.)
 2. **Stage A first: see Spry's schedule.** Import a `.spry` project's schedule with the tables it uses (tasks, periods,
    fleet, dependencies, its data tables, which 0039 left out), and build every picture and period table against Spry's
    own answer before writing a sequencer.
