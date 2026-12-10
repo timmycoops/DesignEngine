@@ -11,27 +11,31 @@ import { useWorkspace } from '@/workspace/context';
  * the levels top down with their node counts and checks; the tree of nodes; and the first rows as they'll read in. A
  * change is shown again at once from the engine's preview, nothing written. Read it in runs `table.add_input` with the
  * mapping, or `table.csv_mapping` for an input already read (Its mapping…). The mapping is kept with the input.
+ *
+ * With no table it's Import a table (ws3): the file read into a new table, named in the step, by `table.import` with the
+ * mapping.
  */
-export function CsvMappingDialog({ table, source, onClose }: { table: { id: string; name: string }; source: { path: string; file: string } | { at: number; file: string }; onClose: (s: Said | null) => void }) {
+export function CsvMappingDialog({ table, source, onClose }: { table: { id: string; name: string } | null; source: { path: string; file: string } | { at: number; file: string }; onClose: (s: Said | null) => void }) {
   const { runRecord } = useWorkspace();
   const [mapping, setMapping] = useState<CsvMapping | null>(null);
   const [preview, setPreview] = useState<CsvPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(() => source.file.replace(/\.csv$/i, ''));
   const asked = useRef(0);
   const at = 'at' in source ? { at: source.at } : { path: source.path };
   const key = JSON.stringify(mapping);
   useEffect(() => {
     const n = ++asked.current;
     const ask = () =>
-      void tableCsvPreview(table.id, at, mapping)
+      void tableCsvPreview(table?.id ?? null, at, mapping)
         .then((p) => n === asked.current && (setPreview(p), setError(null), mapping === null && setMapping(p.mapping)))
         .catch((e) => n === asked.current && setError(String(e)));
     // The first look at once; a change after a pause, so typing a name doesn't read a large file a key at a time.
     if (mapping === null) return ask();
     const wait = setTimeout(ask, 250);
     return () => clearTimeout(wait);
-  }, [table.id, key]);
+  }, [table?.id, key]);
 
   const change = (f: (m: CsvMapping) => CsvMapping) => setMapping((m) => (m ? f(structuredClone(m)) : m));
   const setColumn = (column: string, becomes: ColumnAs) =>
@@ -45,7 +49,11 @@ export function CsvMappingDialog({ table, source, onClose }: { table: { id: stri
   const go = async () => {
     if (!mapping) return;
     setBusy(true);
-    const reply = 'at' in source ? await runRecord('table.csv_mapping', { table: table.id, at: source.at, mapping }) : await runRecord('table.add_input', { table: table.id, input: { kind: 'csv', path: source.path, mapping } });
+    const reply = !table
+      ? await runRecord('table.import', { path: 'path' in source ? source.path : '', name: name.trim(), mapping })
+      : 'at' in source
+        ? await runRecord('table.csv_mapping', { table: table.id, at: source.at, mapping })
+        : await runRecord('table.add_input', { table: table.id, input: { kind: 'csv', path: source.path, mapping } });
     setBusy(false);
     if (reply.error) return setError(reply.error);
     onClose(ok(reply.record?.messages.join(' ') || 'the CSV read in'));
@@ -56,13 +64,21 @@ export function CsvMappingDialog({ table, source, onClose }: { table: { id: stri
       open
       onClose={() => onClose(null)}
       width={1240}
-      title={`Read ${source.file} into ${table.name}`}
+      title={table ? `Read ${source.file} into ${table.name}` : `Import ${source.file} as a new table`}
+      tools={
+        !table && (
+          <>
+            <span className="text-muted-foreground">Its name</span>
+            <TextInput className="w-56" label="The new table's name" value={name} onChange={setName} data-slot="csv-map-table-name" />
+          </>
+        )
+      }
       line={preview ? `${preview.rows.toLocaleString('en-AU')} rows · ${preview.columns.length} columns. Each column, what it becomes: the levels group the rows, top down; the fields are what each row carries.` : 'Reading the file…'}
       aside={'at' in source ? 'Read again through this mapping, and kept for Read it again.' : 'Kept with the input: Read it again maps the same way. Its mapping…, on the input’s right-click, opens this again.'}
       foot={
         <>
           <PanelButton onClick={() => onClose(null)}>Cancel</PanelButton>
-          <PanelButton variant="default" disabled={!preview || stops || busy} onClick={() => void go()} title={stops ? 'Something marked ✕ stops it: change the mapping first' : undefined} data-slot="csv-map-go">
+          <PanelButton variant="default" disabled={!preview || stops || busy || (!table && !name.trim())} onClick={() => void go()} title={stops ? 'Something marked ✕ stops it: change the mapping first' : undefined} data-slot="csv-map-go">
             {'at' in source ? 'Read it again' : 'Read it in'}
           </PanelButton>
         </>

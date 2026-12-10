@@ -102,9 +102,29 @@ and an input that isn't there refused with why). Bench `--csv-mapping testdata/s
 › seam with 1, 6, 30 and 88 nodes, Block name the row's name, Ash by Coal vol × RD, a check on the 2 rows with no seam;
 Comment left out; Read it in, 90 rows; Its mapping… opens it with Comment still left out.
 
+**ws3, Import a table and Python** (2026-12-10). Import a table (the Import menu, Find a command) opens the same
+mapping step with no table: the file previewed into a new, empty one (`csv_preview_for` with no table), its name the
+file's, typed over in the step; Read it in runs `table.import` with the `mapping`, which makes the table with its levels
+and fields and keeps the CSV as its mapped input (`new_table_of_csv`, the read `table.add_input` does), so Its mapping…
+and Read it again work on it. `table.import` without a mapping reads as before 0124, every column by its header and no
+mapping kept, so scripts and reserves runs that read an imported table's columns by those names (`InputMap`, 0099) keep
+working; the plan's "scripts written today keep working" decides it over "without one they use the same guesses".
+Python's `Session.csv_preview(csv=, path=, table=, at=, mapping=)` returns the preview (no table: into a new one), its
+`mapping` changed and given to `run("table.import" | "table.add_input" | "table.csv_mapping", mapping=...)`.
+
+Tests: `import_a_table_reads_through_the_mapping_and_without_one_as_before` (preview into no table 1, 3, 12, 24 all
+new; `table.import` with the mapping named for the file, coal 54,360 m³ and ash 1,251,360 / 81,552 % under Imported to
+1e-9, the mapping kept; without one the headers as they were and no mapping kept);
+`a_csv_is_read_through_a_mapping_seen_first` in `crates/zd-py/tests/test_session.py` (the preview's chain 1, 2, 3 and
+coal adding up under Imported, a column left out set by you, `table.import` with the mapping, and without it as before).
+Bench `--csv-mapping` goes on to Import a table from Find a command: the same step and levels, named `strip_blocks` and
+typed over, Read it in making Imported blocks on the Tables list with pit › strip › block › seam and 90 rows.
+
 ## Known limits
 
 - The preview reads the whole file each time it's asked; the app's mapping step (ws2) asks again as the mapping
   changes, so it waits for a pause in the editing on a large file.
 - An input given as text, not a file, can't have its mapping changed: it's added again with its mapping.
+- `table.import` with no mapping keeps the pre-0124 read (no levels made, no mapping kept); only the app and a mapping
+  given read it through 0124. Its mapping… on such a table opens the guess, and changing it reads the file through it.
 - A level a changed mapping no longer fills stays a level of the table; Levels… takes it out.

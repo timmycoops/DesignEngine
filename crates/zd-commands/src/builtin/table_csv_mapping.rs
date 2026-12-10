@@ -812,7 +812,14 @@ pub(crate) fn mapped_words(mapped: &Mapped) -> String {
 /// The preview for a table of the project (decision 0124, decision 7): a file about to be added at `path`, or the table's
 /// CSV input `at` read again from its file, through `mapping`, else the input's kept mapping, else the guess (with an
 /// older input's level picks).
-pub fn csv_preview_for(project: &zd_core::Project, table: zd_core::ObjectId, path: Option<&str>, at: Option<usize>, mapping: Option<&CsvMapping>) -> Result<CsvPreview, String> {
+///
+/// With no table, the file is previewed into a new, empty one: Import a table (`table.import` with a mapping, ws3).
+pub fn csv_preview_for(project: &zd_core::Project, table: Option<zd_core::ObjectId>, path: Option<&str>, at: Option<usize>, mapping: Option<&CsvMapping>) -> Result<CsvPreview, String> {
+    let Some(table) = table else {
+        let path = path.map(str::trim).filter(|p| !p.is_empty()).ok_or("give the CSV's file")?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{path} can't be read: {e}"))?;
+        return csv_preview(&Table::default(), &text, mapping, None);
+    };
     let object = project.object(table).ok_or("the table isn't in the project")?;
     let zd_core::Body::Table(t) = &object.body else { return Err(format!("{} isn't a table", object.name)) };
     let (file, kept, picks) = match (path.map(str::trim).filter(|p| !p.is_empty()), at) {

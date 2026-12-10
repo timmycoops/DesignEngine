@@ -4,9 +4,10 @@
 // row's name, the volumes adding up, RD by volume and Ash by volume × RD; Comment is set to Leave out, and the step
 // shows it set by you. Read it in: the table gets its four levels and 90 rows; Its mapping…, on the input's
 // right-click, opens the kept mapping with Comment still left out. With `--pictures <folder>`, the window at each
-// stage. Prints counts and names only.
+// stage. Then Import a table from Find a command: the same step, the new table named in it, made by Read it in.
+// Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { type ProjectSummary, runCommand, writePicture } from '../bridge';
+import { type ProjectSummary, projectSummary, runCommand, writePicture } from '../bridge';
 import { benchCsv } from '../panels/TableSetup';
 import type { Viewport } from '../viewport/Viewport';
 import { openItem, setTableView } from '../workspace/tablesSide';
@@ -116,6 +117,32 @@ export async function checkCsvMapping(path: string, log: (line: string) => void,
   await picture?.('csv-mapping-4-its-mapping');
   [...(q('[data-slot="kit-dialog"]')?.querySelectorAll<HTMLElement>('button') ?? [])].find((b) => b.textContent?.trim() === 'Cancel')?.click();
   expect('Cancel closes it', !!(await until(() => !q('[data-slot="csv-map"]'), 5_000)));
+
+  // Import a table (ws3), from Find a command: the same step, into a new table named in it.
+  benchCsv.next = path;
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  const find = await until(() => q<HTMLInputElement>('[cmdk-input]'), 5_000);
+  if (find) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(find, 'Import a table');
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  (await until(() => q('[cmdk-item][data-tool="import.table"]'), 5_000))?.click();
+  const named = await until(() => (column('Comment') && level('seam') ? q<HTMLInputElement>('[data-slot="csv-map-table-name"]') : null), 20_000);
+  benchCsv.next = null;
+  expect('Import a table opens the same step, its name the file’s', named?.value === 'strip_blocks', { name: named?.value });
+  const chain2 = qa('[data-slot="csv-map-level"]').map((l) => `${l.dataset.level}:${l.dataset.nodes}`);
+  expect('it guesses the same levels into the new table', chain2.join(',') === 'pit:1,strip:6,block:30,seam:88', chain2);
+  if (named) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(named, 'Imported blocks');
+    named.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  await picture?.('csv-mapping-5-import');
+  (await until(() => (q<HTMLButtonElement>('[data-slot="csv-map-go"]')?.disabled === false ? q('[data-slot="csv-map-go"]') : null), 5_000))?.click();
+  const closed = await until(() => !q('[data-slot="csv-map"]'), 20_000);
+  const after = await projectSummary();
+  const imported = after.objects.find((o) => o.kind === 'table' && o.name === 'Imported blocks');
+  expect('Read it in makes the table Imported blocks', !!closed && !!imported);
+  await picture?.('csv-mapping-6-imported');
 
   return { ...results, failures };
 }

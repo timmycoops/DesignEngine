@@ -65,6 +65,9 @@ import { runChecks } from './bench/runChecks';
 import { type Bands, valueBands } from './viewport/bands';
 import { lookAt, RunGoing, ShowNote } from './design-system/kit';
 import { TooltipProvider } from './design-system/ui/tooltip';
+import { CsvMappingDialog } from './panels/CsvMappingDialog';
+import { benchCsv } from './panels/TableSetup';
+import type { Said } from '@/design-system/kit';
 import { type DeswikChoice, DeswikImportDialog, type ImportSource, type PickableLayer } from './panels/DeswikImportDialog';
 import { ExportSolidsDialog, type SolidExportOptions } from './panels/ExportSolidsDialog';
 import { type NotASolid, RepairDialog } from './panels/RepairDialog';
@@ -165,6 +168,7 @@ export default function App() {
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   // What opening converted (Fields and levels in the app plan, decision 6), shown once as the project opens.
   const [opening, setOpening] = useState<string[] | null>(null);
+  const [importing, setImporting] = useState<{ path: string; file: string } | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<FrameStats | null>(null);
   const [backend, setBackend] = useState('starting…');
@@ -1105,15 +1109,19 @@ export default function App() {
   /** A CSV read in as a table of the project (Tables and scripts plan, decision 12), shown in the Tables tab. */
   const onImportTable = () =>
     attempt(async () => {
-      const picked = await open({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] });
+      const picked = benchCsv.next ?? (await open({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] }));
       if (typeof picked !== 'string') return;
-      setStatus({ text: `Reading ${picked}…` });
-      // An imported table is a table like any other, listed on the Tables side's front screen (decision 0117, decision 3).
-      if (await run('table.import', { path: picked })) {
-        openItem('home');
-        openTool('tables');
-      }
+      // Its mapping seen first (decision 0124, ws3): each column a level, a field, the row's name or left out.
+      setImporting({ path: picked, file: picked.split(/[\\/]/).pop() ?? picked });
     });
+  /** The mapping step's close: an imported table is a table like any other, listed on the Tables side's front screen (decision 0117, decision 3). */
+  const importedTable = (s: Said | null) => {
+    setImporting(null);
+    if (!s) return;
+    setStatus({ text: s.text });
+    openItem('home');
+    openTool('tables');
+  };
 
   /** Writes objects to a file picked in the save dialog, which has already asked before replacing one. */
   const exportObjects = (objects: ObjectSummary[], format: 'dxf' | 'csv', suggested: string) =>
@@ -1671,6 +1679,11 @@ export default function App() {
           </span>
         </footer>
       </div>
+      {importing && (
+        <WorkspaceContext.Provider value={workspace}>
+          <CsvMappingDialog table={null} source={importing} onClose={importedTable} />
+        </WorkspaceContext.Provider>
+      )}
       <DeswikImportDialog file={deswikFile} onCancel={() => setDeswikFile(null)} onImport={importDeswik} />
       <DeswikImportDialog file={spryFile} source={SPRY} onCancel={() => setSpryFile(null)} onImport={importSpry} />
       <RepairDialog meshes={notSolids} onLeave={() => setNotSolids(null)} onFix={fixNotSolids} />

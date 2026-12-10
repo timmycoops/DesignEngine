@@ -1347,10 +1347,10 @@ pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, 
 }
 
 /// What reading a CSV into a table through a mapping would do (decision 0124, decision 7): a file about to be added at
-/// `path`, or the table's CSV input `at` read again, through `mapping` (else the kept one, else the guess). Nothing is
-/// written; `table.add_input` and `table.csv_mapping` read the same way.
+/// `path` (no table: into a new one, Import a table), or the table's CSV input `at` read again, through `mapping` (else
+/// the kept one, else the guess). Nothing is written; `table.add_input` and `table.csv_mapping` read the same way.
 #[tauri::command]
-pub async fn table_csv_preview(table: ObjectId, path: Option<String>, at: Option<usize>, mapping: Option<zd_core::CsvMapping>, state: State<'_, AppState>) -> Result<zd_commands::builtin::CsvPreview, String> {
+pub async fn table_csv_preview(table: Option<ObjectId>, path: Option<String>, at: Option<usize>, mapping: Option<zd_core::CsvMapping>, state: State<'_, AppState>) -> Result<zd_commands::builtin::CsvPreview, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock().unwrap();

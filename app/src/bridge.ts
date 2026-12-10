@@ -834,8 +834,8 @@ export interface CsvPreview {
   first_rows: (string | null)[][];
 }
 
-/** The preview of a file about to be added (`path`) or of the table's CSV input `at` read again, through `mapping` (else the kept one, else the guess). */
-export const tableCsvPreview = (table: string, source: { path: string } | { at: number }, mapping: CsvMapping | null) =>
+/** The preview of a file about to be added (`path`; with no table, into a new one) or of the table's CSV input `at` read again, through `mapping` (else the kept one, else the guess). */
+export const tableCsvPreview = (table: string | null, source: { path: string } | { at: number }, mapping: CsvMapping | null) =>
   invoke<CsvPreview>('table_csv_preview', { table, path: 'path' in source ? source.path : null, at: 'at' in source ? source.at : null, mapping });
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
