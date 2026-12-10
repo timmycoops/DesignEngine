@@ -37,6 +37,15 @@ impl Command for SolidFromMesh {
 
     fn run(&self, _inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let solid = Solid::new(p.mesh()?).map_err(CommandError::NotWatertight)?;
+        // Every other way in winds a solid to face out (an import's repair, a cut, a mirror); here the triangles are as
+        // written, and inside out they'd give a volume below zero to everything that reads it.
+        if solid.volume() <= 0.0 {
+            return Err(CommandError::Invalid(format!(
+                "'{}' is wound inside out or encloses nothing (volume {:.3} m³): give each triangle counter-clockwise seen from outside",
+                p.name,
+                solid.volume()
+            )));
+        }
         let (crossings, checked) = check_solid_crossings(solid.mesh(), p.tolerance);
         refuse_crossings("solid", &p.name, &crossings)?;
         let solid = solid.with_crossings(crossings);

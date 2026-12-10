@@ -725,3 +725,21 @@ fn an_open_mesh_is_refused_as_a_solid() {
     assert!(matches!(s.run("solid.from_mesh", open), Err(CommandError::NotWatertight(v)) if v.boundary_edges == 3));
     assert_eq!(s.project().objects().count(), 0);
 }
+
+/// A 2 × 3 × 4 m box at mine-grid coordinates with every triangle turned over: closed, manifold and wound one way, so
+/// watertight, but enclosing -24 m³. It's refused; wound out it is 24 m³, to a millionth of a cubic metre.
+#[test]
+fn a_mesh_wound_inside_out_is_refused_as_a_solid() {
+    let mut s = Session::with_builtins();
+    let (min, max) = ([650_000.0, 7_450_000.0, 100.0], [650_002.0, 7_450_003.0, 104.0]);
+    let mut inside_out = box_mesh("inside out", min, max);
+    for t in inside_out["triangles"].as_array_mut().unwrap() {
+        t.as_array_mut().unwrap().swap(1, 2);
+    }
+    let error = s.run("solid.from_mesh", inside_out).unwrap_err().to_string();
+    assert!(error.contains("wound inside out") && error.contains("-24.000 m³"), "{error}");
+    assert_eq!(s.project().objects().count(), 0);
+    let id = s.run("solid.from_mesh", box_mesh("right way out", min, max)).unwrap().outputs[0].id;
+    let Body::Solid(solid) = &s.project().object(id).unwrap().body else { panic!("not a solid") };
+    assert!((solid.volume() - 24.0).abs() < 1e-6, "{}", solid.volume());
+}
