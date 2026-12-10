@@ -27,6 +27,11 @@ pub struct ImportTableParams {
     pub path: Option<String>,
     #[serde(default = "tables_layer")]
     pub layer: String,
+    /// How each column is read (decision 0124): levels, fields with their folders and rules, the row's name, left out.
+    /// Without one the file is read as it was before 0124, every column a field by its header, so scripts that read
+    /// the table's columns by those names keep working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<zd_core::CsvMapping>,
 }
 
 fn tables_layer() -> String {
@@ -81,6 +86,7 @@ impl Command for ImportTable {
                 Field::new("csv", FieldType::Text, "The file's text: a header line naming the columns, then a row a line"),
                 Field::new("path", FieldType::Text, "Or the CSV file to read"),
                 Field::new("layer", FieldType::Text, "Its layer"),
+                Field::new("mapping", FieldType::Text, "How each column is read: a level, a field (name with folders, unit, rule), the row's name or left out (decision 0124); without one, every column a field by its header"),
             ],
             outputs: vec![Field::object("table", zd_core::ObjectKind::Table, "The table")],
         }
@@ -98,6 +104,11 @@ impl Command for ImportTable {
         let name = if p.name.trim().is_empty() { stem.trim() } else { p.name.trim() };
         if name.is_empty() {
             return Err(CommandError::Invalid("the table needs a name".into()));
+        }
+        if let Some(mapping) = &p.mapping {
+            let (table, said) = super::table_inputs::new_table_of_csv(name, p.path.as_deref().unwrap_or_default(), csv, mapping)?;
+            let change = Change::Create { name: name.to_string(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(table)) };
+            return Ok(Outcome::new(vec![change]).message(said));
         }
         let mut table = table_of_csv(csv).map_err(CommandError::Invalid)?;
         // Kept as the table's input (decision 0117, decision 6): the file, when it was read, the columns it gave.

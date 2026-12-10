@@ -497,6 +497,31 @@ def a_table_is_scheduled():
     assert len(run["outputs"]) == 5, run["outputs"]
 
 
+def a_csv_is_read_through_a_mapping_seen_first():
+    """CSV mapping plan, ws3 (0124): the preview guesses strip > block > seam with their nodes and coal adding up; a
+    column left out; table.import with the mapping makes the levels, the coal under Imported; without
+    a mapping it reads every column as before, by its header."""
+    s = zd.Session()
+    csv = "STRIP,BLOCK,SEAM,Coal vol (m3),Note\n1,B1,U,1000,x\n1,B1,L,500,\n1,B2,U,1500,\n"
+    p = s.csv_preview(csv=csv)
+    assert [(l["level"], l["nodes"]) for l in p["levels"]] == [("strip", 1), ("block", 2), ("seam", 3)], p["levels"]
+    coal = next(c for c in p["columns"] if c["column"] == "Coal vol")
+    assert coal["becomes"]["name"] == "Imported\\Coal vol" and coal["becomes"]["rule"] == {"by": "sum"}, coal
+    mapping = p["mapping"]
+    for c in mapping["columns"]:
+        if c["column"] == "Note":
+            c.clear()
+            c.update({"column": "Note", "as": "leave_out"})
+    again = s.csv_preview(csv=csv, mapping=mapping)
+    assert next(c for c in again["columns"] if c["column"] == "Note")["by_you"]
+    assert not any(c["stops"] for c in again["checks"]), again["checks"]
+    table = s.run("table.import", name="Blocks", csv=csv, mapping=mapping)["outputs"][0]["id"]
+    schema = s.schema_text(table)
+    assert "strip" in schema and "Imported" in schema and "Note" not in schema, schema
+    plain = s.run("table.import", name="As before", csv=csv)["outputs"][0]["id"]
+    assert "Note" in s.schema_text(plain), "without a mapping every column is read as before"
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         original = a_project_is_made_saved_and_opened(tmp)
@@ -515,6 +540,7 @@ def main():
     a_table_schema_is_text_both_ways()
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
+    a_csv_is_read_through_a_mapping_seen_first()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 
 

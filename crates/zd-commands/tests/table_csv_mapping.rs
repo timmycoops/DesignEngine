@@ -317,7 +317,7 @@ fn the_preview_for_a_table_reads_a_new_file_or_an_input_through_its_kept_mapping
     let path = path.to_string_lossy().to_string();
     let mut s = session();
     let id = new_table(&mut s);
-    let fresh = zd_commands::builtin::csv_preview_for(s.project(), id, Some(&path), None, None).unwrap();
+    let fresh = zd_commands::builtin::csv_preview_for(s.project(), Some(id), Some(&path), None, None).unwrap();
     let chain: Vec<(&str, usize)> = fresh.levels.iter().map(|l| (l.level.as_str(), l.nodes)).collect();
     assert_eq!(chain, [("pit", 1), ("strip", 3), ("block", 12), ("seam", 24)]);
     // Read in with Comment left out; the kept mapping is what the input opens with.
@@ -328,17 +328,49 @@ fn the_preview_for_a_table_reads_a_new_file_or_an_input_through_its_kept_mapping
         }
     }
     s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "path": path, "mapping": mapping } })).unwrap();
-    let kept = zd_commands::builtin::csv_preview_for(s.project(), id, None, Some(0), None).unwrap();
+    let kept = zd_commands::builtin::csv_preview_for(s.project(), Some(id), None, Some(0), None).unwrap();
     let comment = column(&kept.columns, "Comment");
     assert!(matches!(comment.becomes, ColumnAs::LeaveOut) && comment.by_you, "Comment stays left out, set by you");
     assert!(kept.levels.iter().all(|l| !l.new), "the levels are the table's now");
     // A mapping given in place of the kept one is the one previewed.
-    let given = zd_commands::builtin::csv_preview_for(s.project(), id, None, Some(0), Some(&fresh.mapping)).unwrap();
+    let given = zd_commands::builtin::csv_preview_for(s.project(), Some(id), None, Some(0), Some(&fresh.mapping)).unwrap();
     assert!(matches!(column(&given.columns, "Comment").becomes, ColumnAs::Field { .. }));
     // A CSV given as text, and rows by hand, can't be mapped from a file.
     s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": blocks_csv(), "name": "pasted" } })).unwrap();
-    let text = zd_commands::builtin::csv_preview_for(s.project(), id, None, Some(1), None).unwrap_err();
+    let text = zd_commands::builtin::csv_preview_for(s.project(), Some(id), None, Some(1), None).unwrap_err();
     assert!(text.contains("given as text"), "{text}");
-    assert!(zd_commands::builtin::csv_preview_for(s.project(), id, None, Some(9), None).unwrap_err().contains("has no input 10"));
+    assert!(zd_commands::builtin::csv_preview_for(s.project(), Some(id), None, Some(9), None).unwrap_err().contains("has no input 10"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Import a table (ws3): previewed into a new table with no table given, then `table.import` with the mapping makes the
+/// table with its levels, fields under Imported and the CSV kept as its mapped input; without a mapping it reads as it
+/// did before 0124, every column by its header, no mapping kept.
+#[test]
+fn import_a_table_reads_through_the_mapping_and_without_one_as_before() {
+    let dir = std::env::temp_dir().join(format!("zd-csv-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("blocks.csv");
+    std::fs::write(&path, blocks_csv()).unwrap();
+    let path = path.to_string_lossy().to_string();
+    let mut s = session();
+    let p = zd_commands::builtin::csv_preview_for(s.project(), None, Some(&path), None, None).unwrap();
+    let chain: Vec<(&str, usize, bool)> = p.levels.iter().map(|l| (l.level.as_str(), l.nodes, l.new)).collect();
+    assert_eq!(chain, [("pit", 1, true), ("strip", 3, true), ("block", 12, true), ("seam", 24, true)]);
+    let record = s.run("table.import", json!({ "path": path, "mapping": p.mapping })).unwrap();
+    assert!(record.messages[0].contains("new levels: pit › strip › block › seam"), "{:?}", record.messages);
+    let id = created(&record)[0];
+    assert_eq!(s.project().object(id).unwrap().name, "blocks", "named for the file");
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), ["pit", "strip", "block", "seam"]);
+    assert_eq!(t.rows(), 24);
+    near(total(&t, "Imported\\Coal vol"), COAL, "coal volume");
+    near(total(&t, "Imported\\Ash"), ASH, "ash by volume × RD");
+    assert_eq!(mapping_of(&t), p.mapping, "the mapping kept with its input");
+    // Without a mapping, as before: every column a field by its header, no levels.
+    let plain = created(&s.run("table.import", json!({ "name": "As before", "csv": blocks_csv() })).unwrap())[0];
+    let t = table(&s, plain);
+    assert!(t.column("Coal vol").is_some() && t.column("Block name").is_some() && t.column("Imported\\Coal vol").is_none(), "the headers as they were");
+    assert!(matches!(&t.inputs[..], [TableIn::Csv(c)] if c.mapping.is_none()), "read as before 0124, no mapping kept");
     std::fs::remove_dir_all(&dir).ok();
 }

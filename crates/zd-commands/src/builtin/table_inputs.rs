@@ -357,6 +357,19 @@ fn read_mapped(table_name: &str, table: &Table, label: &str, unlabelled: &str, f
     Ok((next, said))
 }
 
+/// A CSV read through `mapping` into a new, empty table named `table_name` (decision 0124, ws3: `table.import` with a
+/// mapping): the table with its levels, fields and the CSV kept as its one input, and what reading it did.
+pub(crate) fn new_table_of_csv(table_name: &str, file: &str, text: &str, mapping: &CsvMapping) -> Result<(Table, String), CommandError> {
+    let read = super::update_records::read_file(text).map_err(CommandError::Invalid)?;
+    if read.rows.is_empty() {
+        return Err(CommandError::Invalid("the file has a header and no rows".into()));
+    }
+    let label = stem(file);
+    let mut with = Table::default();
+    with.inputs.push(TableIn::Csv(CsvIn { file: file.to_string(), name: label.clone(), read_unix_ms: now_ms(), columns: read.names.clone(), levels: Default::default(), mapping: Some(mapping.clone()) }));
+    read_mapped(table_name, &with, &label, "by hand", &read, mapping, false)
+}
+
 /// `table.add_input`: solids or a CSV added to a table already made (decision 0117, decision 6).
 pub struct AddInput;
 
