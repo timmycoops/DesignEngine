@@ -59,6 +59,8 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   const settle = async () => {
     for (let i = 0; i < 4; i++) await viewport.nextFrame();
   };
+  // From Design, whatever side the app was left on, so the Schedule side readies its play as it's asked for.
+  showPanel(api, 'layers');
   const opened = performance.now();
   let project = await openProject(path);
   await show(project);
@@ -83,6 +85,10 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   results.ready_ms = Math.round(performance.now() - asked);
   results.solids_playing = Number(side()?.dataset.solids ?? 0);
   log(`play: ${results.solids_playing} solids ready in ${results.ready_ms} ms`);
+  // The left on Layers (0123, SS5): the tree drawn beside the play, as a planner would have it, costs nothing.
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-left"] button')].find((b) => b.textContent?.trim() === 'Layers')?.click();
+  for (let k = 0; k < 50 && !q('[data-slot="schedule-left"] [data-slot="layers"]'); k++) await wait(100);
+  results.layers_tab = !!q('[data-slot="schedule-left"] [data-slot="layers"]');
   // Every big layer at its drawn detail before anything is timed.
   const big = () => viewport.content.children.filter((g) => g.visible && (g.userData.triangles as number) >= THINNED_FROM);
   for (let k = 0; k < 1200 && big().some((g) => !g.userData.detail); k++) await wait(250);
@@ -107,8 +113,10 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   // The dock on the Results tab's event log, as a planner leaves it (SS4): folded while it plays, but following the date.
   const tabButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-setup"] button')].find((b) => b.textContent?.trim() === words);
   tabButton('Results')?.click();
-  for (let k = 0; k < 120 && !tabButton('Event log'); k++) await wait(250);
-  tabButton('Event log')?.click();
+  // The Show choice's Event log, not the run's own table of that name (which opens on the Tables side).
+  const showButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-setup"] [role="group"] button')].find((b) => b.textContent?.trim() === words);
+  for (let k = 0; k < 120 && !showButton('Event log'); k++) await wait(250);
+  showButton('Event log')?.click();
   for (let k = 0; k < 120 && !q('[data-slot="schedule-log"]'); k++) await wait(250);
   results.event_log_rows = Number(q('[data-slot="schedule-log"]')?.dataset.rows ?? 0);
 

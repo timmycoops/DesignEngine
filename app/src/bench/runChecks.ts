@@ -130,7 +130,7 @@ export async function runChecks(
     } else if (config.play) {
       results.play = await checkSidePlay(viewport, config.play, log, show, dock, !!config.pictures);
     } else if (config.schedule) {
-      results.schedule = await checkSchedule(config.schedule, log, show, dock, viewport, !!config.pictures);
+      results.schedule = await checkSchedule(config.schedule, log, show, dock, viewport, !!config.pictures, { section, selection, pick });
     } else if (config.ready) {
       results.ready = await checkReady(config.ready, log, show, dock, config.pictures ? viewport : null);
     } else if (config.take_in_again) {

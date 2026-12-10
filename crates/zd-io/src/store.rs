@@ -496,6 +496,16 @@ pub(crate) fn saved_display(project: &Project) -> Display {
         field_sets: display.field_sets.clone(),
         // The app's dock layout, kept as written: a tab for a table since deleted is closed when it's read back.
         table_tabs: display.table_tabs.clone(),
+        // Each side's list of what's on show (0123, SS5), of what's still in the project.
+        front: display.front.clone(),
+        sides: display
+            .sides
+            .iter()
+            .map(|(side, on)| {
+                let on = zd_core::OnShow { layers_off: on.layers_off.iter().filter(|id| project.layer(**id).is_some()).copied().collect(), hidden: on.hidden.iter().filter(|id| live.contains(id)).copied().collect() };
+                (side.clone(), on)
+            })
+            .collect(),
     }
 }
 

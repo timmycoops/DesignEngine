@@ -1,5 +1,5 @@
 import { Filter, Table2 } from 'lucide-react';
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type MouseEvent, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type Colouring, concealed, type Layer, layerAttributes, layerOpacityOf, lookOf } from '@/bridge';
 import { Button } from '@/design-system/ui/button';
 import { Check, FilterInput, PanelHead, TextInput } from '@/design-system/kit';
@@ -19,6 +19,13 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { canColour, fmt } from './format';
 import { kindsOf, type LayerEntry, layerEntries } from './layerTree';
+
+/**
+ * The tree as the Schedule side shows it (decision 0123, SS5): the same layers and objects, what's on show and how it
+ * looks, but nothing that changes a layer or what's on it (new, rename, delete, recolour, the layer drawn on), which
+ * stays on Design.
+ */
+const ShowOnly = createContext(false);
 
 /** A layer's line weight in the section, in pixels; blank takes the default for what is cut. */
 function LineWeight({ layer }: { layer: string }) {
@@ -44,6 +51,7 @@ function LineWeight({ layer }: { layer: string }) {
 /** A layer's colour; click to change it. The picker reports as it moves, so the change runs when it closes. */
 function Swatch({ layer }: { layer: Layer }) {
   const { run } = useWorkspace();
+  const showOnly = useContext(ShowOnly);
   const input = useRef<HTMLInputElement>(null);
   const hex = `#${layer.colour.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
   useEffect(() => {
@@ -53,6 +61,7 @@ function Swatch({ layer }: { layer: Layer }) {
     element.addEventListener('change', changed);
     return () => element.removeEventListener('change', changed);
   }, [layer.name, hex, run]);
+  if (showOnly) return <span className="size-2.5 shrink-0 rounded-sm" style={{ background: hex }} />;
   return (
     <label className="relative size-2.5 shrink-0 overflow-hidden rounded-sm" style={{ background: hex }} title="Change the layer's colour" onClick={(e) => e.stopPropagation()}>
       <input ref={input} key={hex} type="color" defaultValue={hex} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`Colour of ${layer.name}`} />
@@ -108,7 +117,8 @@ interface LayerRowProps {
 
 function LayerRow({ entry: { layer, objects, hidden, concealed: notShowing, picked, filter, owner }, renaming, onRenamed, onFilter }: LayerRowProps) {
   const { summary, activeLayer, setActiveLayer, setLayerVisible, setObjectsVisible, sectionOpen } = useWorkspace();
-  const active = layer.name === activeLayer;
+  const showOnly = useContext(ShowOnly);
+  const active = !showOnly && layer.name === activeLayer;
   const count = objects.length;
   const kinds = kindsOf(objects);
   // The tick says what is on screen: all of the layer, none of it, or some.
@@ -125,8 +135,8 @@ function LayerRow({ entry: { layer, objects, hidden, concealed: notShowing, pick
       data-state={picked > 0 ? 'selected' : undefined}
       className={cn('flex items-center gap-1.5 pr-2 pl-2 text-xs hover:bg-accent', active && 'bg-selection')}
       style={{ height: ROW_HEIGHT }}
-      onClick={() => setActiveLayer(layer.name)}
-      title={`${layer.name}${kinds ? `: ${kinds}` : ''}. Click to draw new strings on this layer; right-click for more`}
+      onClick={() => !showOnly && setActiveLayer(layer.name)}
+      title={showOnly ? `${layer.name}${kinds ? `: ${kinds}` : ''}. Right-click for more` : `${layer.name}${kinds ? `: ${kinds}` : ''}. Click to draw new strings on this layer; right-click for more`}
     >
       <Check checked={tick} onClick={(e) => e.stopPropagation()} onChange={(checked) => tickLayer(checked)} label={`Show ${layer.name}`} />
       <Swatch layer={layer} />
@@ -197,7 +207,7 @@ function OpacityNote({ opacity, title }: { opacity: number; title: string }) {
  * strings on it; right-click it to zoom to it, select or show all on it, colour it, rename or delete it. An object is
  * picked, hidden or shown in the view, with its right-click; a pick lights its layer's row here (L3).
  */
-export function LayersPanel() {
+export function LayersPanel({ showOnly = false }: { showOnly?: boolean } = {}) {
   const { summary, selection, setSelection, zoomTo, setObjectsVisible, setLayersVisible, setLayerFilter, setLooks, setLayerOpacity, run } = useWorkspace();
   const picked = useMemo(() => new Set(selection), [selection]);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -292,9 +302,14 @@ export function LayersPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col">
-      <PanelHead line="Tick to show; right-click for more" more="A row a layer, clicked to draw new strings on it, saying what's on it by kind. Right-click a layer to zoom to it, select or filter what's on it, isolate it, change its look, rename or delete it. An object is found by name in the Objects table." />
-      <DrawOn />
+    <ShowOnly.Provider value={showOnly}>
+    <div className="flex h-full flex-col" data-slot="layers" data-show-only={showOnly ? 'yes' : 'no'}>
+      {showOnly ? (
+        <PanelHead line="Tick to show on this side; right-click for more" more="The project's layers, the same objects as Design. What's ticked here is this side's own: Design keeps its own. Right-click a layer to zoom to it, select or filter what's on it, isolate it or change its look. New, rename, delete and recolour are on Design." />
+      ) : (
+        <PanelHead line="Tick to show; right-click for more" more="A row a layer, clicked to draw new strings on it, saying what's on it by kind. Right-click a layer to zoom to it, select or filter what's on it, isolate it, change its look, rename or delete it. An object is found by name in the Objects table." />
+      )}
+      {!showOnly && <DrawOn />}
       {filteringRow && <FilterBar entry={filteringRow} onChange={(when) => setLayerFilter(filteringRow.layer.id, when)} onDone={() => setFiltering(null)} />}
       <ContextMenu>
         <ContextMenuTrigger asChild>
@@ -341,17 +356,22 @@ export function LayersPanel() {
                 </ContextMenuItem>
               )}
               {lookMenu(target)}
-              <ContextMenuItem onSelect={() => setRenaming(target.layer.name)}>Rename</ContextMenuItem>
-              <ContextMenuItem variant="destructive" onSelect={() => void run('layer.delete', { layer: target.layer.name })}>
-                Delete{target.all > 0 ? ` with ${plural(target.all)}` : ''}
-              </ContextMenuItem>
-              <ContextMenuSeparator />
+              {!showOnly && (
+                <>
+                  <ContextMenuItem onSelect={() => setRenaming(target.layer.name)}>Rename</ContextMenuItem>
+                  <ContextMenuItem variant="destructive" onSelect={() => void run('layer.delete', { layer: target.layer.name })}>
+                    Delete{target.all > 0 ? ` with ${plural(target.all)}` : ''}
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                </>
+              )}
             </>
           )}
-          <ContextMenuItem onSelect={() => void newLayer()}>New layer</ContextMenuItem>
+          {!showOnly && <ContextMenuItem onSelect={() => void newLayer()}>New layer</ContextMenuItem>}
         </ContextMenuContent>
       </ContextMenu>
     </div>
+    </ShowOnly.Provider>
   );
 }
 

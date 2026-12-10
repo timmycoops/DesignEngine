@@ -63,6 +63,8 @@ fn main() {
             commands::save_project,
             commands::check_links,
             commands::set_layer_visible,
+            commands::show_side,
+            commands::schedule_table_state,
             commands::set_layer_filter,
             commands::set_reserves_filter,
             commands::field_sets,

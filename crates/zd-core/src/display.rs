@@ -2,7 +2,7 @@
 //! (decision 0043). Display state, as hiding is: saved with the project, never a revision, never undone,
 //! and nothing a command works out depends on it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +65,7 @@ impl Contours {
 }
 
 /// Every object's and layer's look, as saved. Only what differs from the default is kept.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Display {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub objects: BTreeMap<ObjectId, Look>,
@@ -91,6 +91,50 @@ pub struct Display {
     /// a stack, as the app's dock writes them. Saved with the project, never a revision; the engine only keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_tabs: Option<serde_json::Value>,
+    /// The side of the app whose list of what's on show is the live one, the layers' ticks and the objects hidden
+    /// (decision 0123, SS5): `design` unless the Schedule side was in front when it was saved.
+    #[serde(default = "design_side", skip_serializing_if = "is_design_side")]
+    pub front: String,
+    /// What each other side has on show, kept while it isn't in front, by the side's name (decision 0123, SS5).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sides: BTreeMap<String, OnShow>,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            objects: BTreeMap::new(),
+            layers: BTreeMap::new(),
+            contours: Contours::default(),
+            filters: BTreeMap::new(),
+            reserves: None,
+            field_sets: Vec::new(),
+            table_tabs: None,
+            front: design_side(),
+            sides: BTreeMap::new(),
+        }
+    }
+}
+
+/// The side whose list of what's on show is live in a project saved before each side kept its own.
+pub const DESIGN_SIDE: &str = "design";
+
+fn design_side() -> String {
+    DESIGN_SIDE.to_string()
+}
+
+fn is_design_side(side: &String) -> bool {
+    side == DESIGN_SIDE
+}
+
+/// A side's list of what's on show while another side is in front (decision 0123, SS5): the layers ticked off and the
+/// objects hidden one by one. A layer it doesn't name is on, so a layer made on another side shows here too.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnShow {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub layers_off: BTreeSet<LayerId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<ObjectId>,
 }
 
 /// A field set of the units table (Reserves case plan, decision 12): its name and the fields it shows, in order.

@@ -67,7 +67,12 @@ changes the map here first, in its own decision.
   work; Space tapped plays, ← → step); under that the schedule's setup and results (`ScheduleSetup`), folded while it
   plays. The schedule picked lives in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
   schedule asked for on Tables (`openItem('schedule', …)`) opens here. The side in front is `workspace/sideNow.ts`.
-  One set of design objects: what the side shows is the project's layers, never a copy.
+  One set of design objects: what the side shows is the project's layers, never a copy. SS5: the left is Schedules |
+  Layers, Layers the one tree shown only (`LayersPanel showOnly`: ticks, hide, opacity, colour, filters, zoom, pick; new,
+  rename, delete, recolour and the drawn-on layer stay on Design); the stage has the view bar without Draw string
+  (`ViewBar drawing={false}`); what's picked shows its Properties shown only (`PickedProperties showOnly`), a schedule's
+  block its card with Properties folded under it, and **Edit in Design** goes there with the pick and the camera kept.
+  Nothing is edited on this side.
 - **Both at once, by the pop-out** (0109): the switch reads Design · Tables, with no Both (taken out on Tim's word, 28
   Nov). To see the table work and the design together, the Tables side pops out into a window of its own, from the
   ribbon's button beside the switch or its list's head (dockview's pop-out into an app window the shell makes,
@@ -188,6 +193,10 @@ included; the Tables panel's head is its bar, the table picked first.
   bands on round RLs, in the shader, over each one's own range by default, or in the layer's colour; and an opacity per
   object and per layer, which multiply (`docs/decisions/0043-colour-by-rl-and-opacity.md`). So are the Reserves case
   tab's own field sets (`Display.field_sets`, `set_field_sets`, 0105): saved with the next Save, never a revision.
+- Each side that shows the view keeps its own list of what's on show (`Display.sides`, `Display.front`, 0123 SS5):
+  `show_side` stores the live layer ticks and hidden objects under the side leaving and puts back the arriving side's,
+  a first visit starting from what's on show. The live set is always the side in front's, so every hide and show
+  works as it did; both lists are saved with the project.
 - Surfaces and grids are drawn a hair farther than they are (a depth offset), so where a solid lies on a surface, as
   the overburden's top on the topography or a block's floor on its seam grid, the solid shows and not patches of both.
   Solids are drawn where they are: pulled nearer, one block's floor came through the next one's wall

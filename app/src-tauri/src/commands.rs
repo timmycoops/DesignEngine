@@ -266,7 +266,18 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock().unwrap();
-        zd_commands::builtin::schedule_setup(app.session.project(), schedule)
+        zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule)
+    })
+    .await?
+}
+
+/// The schedule's table out of date since it ran (0123, SS5), in words: its solids edited on Design, say; none if not.
+#[tauri::command]
+pub async fn schedule_table_state(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        Ok(zd_commands::builtin::schedule_table_state(app.session.project(), app.session.log(), schedule))
     })
     .await?
 }
@@ -914,6 +925,16 @@ pub async fn set_layer_visible(layer: LayerId, visible: bool, state: State<'_, A
     let mut app = state.app.lock().unwrap();
     app.idle()?;
     app.session.set_layer_visible(layer, visible);
+    Ok(changes_after_hiding(&mut app))
+}
+
+/// Puts a side's own list of what's on show in front (decision 0123, SS5): Design's or the Schedule side's layer ticks
+/// and hidden objects, each kept while the other side is in front. Display state: not a run, not undone.
+#[tauri::command]
+pub async fn show_side(side: String, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let mut app = state.app.lock().unwrap();
+    app.idle()?;
+    app.session.show_side(&side);
     Ok(changes_after_hiding(&mut app))
 }
 
