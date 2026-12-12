@@ -1,10 +1,42 @@
-//! The fields a column's units carry, each declared once with how it adds up (decision 0070, point 4).
+//! The fields a column's units carry, each declared once with how it adds up (decision 0070, point 4). They are part
+//! of what a dataflow is, so they are kept here; the column engine in `zd-reserves` works on them.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ColumnError;
+/// Why a set of fields doesn't hold together, or has no field of a name, said in full.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldsError {
+    DuplicateField(String),
+    UnknownField(String),
+    /// The fields need exactly one of this kind.
+    NeedsOne { kind: String, found: usize },
+    /// The volume or thickness must add up by sum.
+    NotSummed(String),
+    /// A mass average names a density that isn't a field, or is itself a mass average.
+    NoDensity { field: String, density: String },
+    /// A field adding up as a ratio, which only a results table's summary does.
+    RatioField(String),
+}
+
+impl fmt::Display for FieldsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateField(name) => write!(f, "the field {name} is declared twice"),
+            Self::UnknownField(name) => write!(f, "there's no field {name}"),
+            Self::NeedsOne { kind, found } => write!(f, "the fields need exactly one {kind} field; there are {found}"),
+            Self::NotSummed(name) => write!(f, "{name} must add up by sum"),
+            Self::NoDensity { field, density } => {
+                write!(f, "{field} is averaged by mass with {density}, which isn't a field or is itself averaged by mass")
+            }
+            Self::RatioField(name) => write!(f, "{name} adds up as a ratio, which only a reserves table's summary does: give it sum, volume, mass, max or min"),
+        }
+    }
+}
+
+impl std::error::Error for FieldsError {}
 
 /// What a field holds. The engine needs only the volume and the thickness; the rest say what a step may do with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +94,7 @@ impl Field {
 
 /// How a field adds up, its density resolved to a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Weight {
+pub enum Weight {
     Sum,
     Volume,
     Mass(usize),
@@ -82,19 +114,19 @@ pub struct Fields {
 }
 
 impl Fields {
-    pub fn new(list: Vec<Field>) -> Result<Self, ColumnError> {
+    pub fn new(list: Vec<Field>) -> Result<Self, FieldsError> {
         let mut index = HashMap::new();
         for (i, f) in list.iter().enumerate() {
             if index.insert(f.name.clone(), i).is_some() {
-                return Err(ColumnError::DuplicateField(f.name.clone()));
+                return Err(FieldsError::DuplicateField(f.name.clone()));
             }
         }
-        let only = |kind: FieldKind, word: &str| -> Result<usize, ColumnError> {
+        let only = |kind: FieldKind, word: &str| -> Result<usize, FieldsError> {
             let found: Vec<usize> = (0..list.len()).filter(|&i| list[i].kind == kind).collect();
             match found[..] {
                 [i] if list[i].add_up == AddUp::Sum => Ok(i),
-                [i] => Err(ColumnError::NotSummed(list[i].name.clone())),
-                _ => Err(ColumnError::NeedsOne { kind: word.to_string(), found: found.len() }),
+                [i] => Err(FieldsError::NotSummed(list[i].name.clone())),
+                _ => Err(FieldsError::NeedsOne { kind: word.to_string(), found: found.len() }),
             }
         };
         let volume = only(FieldKind::Volume, "volume")?;
@@ -108,9 +140,9 @@ impl Fields {
                 AddUp::Min => Ok(Weight::Min),
                 AddUp::Mass { density } => match index.get(density) {
                     Some(&d) if !matches!(list[d].add_up, AddUp::Mass { .. }) => Ok(Weight::Mass(d)),
-                    _ => Err(ColumnError::NoDensity { field: f.name.clone(), density: density.clone() }),
+                    _ => Err(FieldsError::NoDensity { field: f.name.clone(), density: density.clone() }),
                 },
-                AddUp::Ratio { .. } => Err(ColumnError::RatioField(f.name.clone())),
+                AddUp::Ratio { .. } => Err(FieldsError::RatioField(f.name.clone())),
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { list, index, weights, volume, thickness })
@@ -129,8 +161,8 @@ impl Fields {
     }
 
     /// A field's place, by name.
-    pub fn at(&self, name: &str) -> Result<usize, ColumnError> {
-        self.index.get(name).copied().ok_or_else(|| ColumnError::UnknownField(name.to_string()))
+    pub fn at(&self, name: &str) -> Result<usize, FieldsError> {
+        self.index.get(name).copied().ok_or_else(|| FieldsError::UnknownField(name.to_string()))
     }
 
     pub fn volume(&self) -> usize {
@@ -141,7 +173,8 @@ impl Fields {
         self.thickness
     }
 
-    pub(crate) fn weight(&self, i: usize) -> Weight {
+    /// How the field at `i` adds up over a group.
+    pub fn weight(&self, i: usize) -> Weight {
         self.weights[i]
     }
 

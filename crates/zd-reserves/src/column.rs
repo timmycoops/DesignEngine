@@ -15,7 +15,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::ColumnError;
-use crate::fields::{Fields, Weight};
+use zd_core::{Fields, Weight};
 
 /// A unit's id, unique in its column.
 pub type UnitId = u32;

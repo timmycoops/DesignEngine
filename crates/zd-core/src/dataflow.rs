@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use zd_reserves::{Field, Fields};
+use crate::fields::{Field, FieldKind, Fields};
 
 use crate::{ObjectId, ParamValue};
 
@@ -312,7 +312,7 @@ impl Dataflow {
             if parts[0].eq_ignore_ascii_case("Scheduled") {
                 return Err(format!("{name} is written under Scheduled already: name it from below, {}", parts[1..].join("\\")));
             }
-            if matches!(kind, Some(zd_reserves::FieldKind::Volume | zd_reserves::FieldKind::Thickness)) {
+            if matches!(kind, Some(FieldKind::Volume | FieldKind::Thickness)) {
                 return Err(format!("{name} is the unit's own volume or thickness, which every stage writes: a schedule field is another kind (other), worked or read from the volume"));
             }
         }
@@ -437,7 +437,7 @@ impl Dataflow {
             if self.fields[..i].iter().any(|g| g.field.name.eq_ignore_ascii_case(name)) {
                 return Err(format!("the field {name} is listed twice"));
             }
-            if matches!(f.field.kind, zd_reserves::FieldKind::Volume | zd_reserves::FieldKind::Thickness) {
+            if matches!(f.field.kind, FieldKind::Volume | FieldKind::Thickness) {
                 return Err(format!("{name} is a unit's own volume or thickness, which the reserves dataflow writes: a row dataflow's field is another kind"));
             }
             if !matches!(f.source, FieldSource::Worked) {
@@ -579,7 +579,7 @@ impl Dataflow {
 
 #[cfg(test)]
 mod tests {
-    use zd_reserves::{AddUp, FieldKind};
+    use crate::fields::{AddUp, FieldKind};
 
     use super::*;
 

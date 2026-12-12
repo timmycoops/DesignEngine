@@ -45,7 +45,7 @@ give metrics in the HTML report.
   (quoted cells, a column of any word holds words, units in brackets).
 - `zd_core::Dataflow` (`dataflow.rs`): fields as the column engine's `Field` plus a `FieldSource`, steps, parameter table
   ids; `check` runs the engine's field checks and refuses a step listed twice. zd-core now depends on zd-reserves, which
-  depends only on serde.
+  depends only on serde. (Turned round by 0127: the fields are kept in zd-core, and zd-reserves depends on it.)
 - `zd_core::Table` (`table.rs`): columns of `Option<f64>` or `Option<String>` with units; `check`, `headers`.
 - Filters moved from the bench rules into `zd_core::filters`, unchanged.
 - Object kinds `parameter_table`, `dataflow` and `table` in the `.zdp` (the manifest lists a `tables` table, version 1,
