@@ -8,6 +8,7 @@ import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
 import { openItem, setTableView } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
+import { CsvMappingDialog } from './CsvMappingDialog';
 import { fillsAll, fillWords } from './levelWords';
 import { blocksFitting } from './newCase';
 import { byHandRow } from './buildWords';
@@ -65,6 +66,9 @@ function Part({ title, line, add, empty, children, slot, bare = false }: { title
   );
 }
 
+/** The bench's file for + From a CSV in place of the file dialog, which it can't drive (`--csv-mapping`). */
+export const benchCsv: { next: string | null } = { next: null };
+
 /**
  * Inputs (decision 6): a row each with its rows; Refresh and Remove; + From solids, + From a CSV, + By hand. Under each,
  * how it fills the table's levels (decision 0118): by name, or a column picked where the names differ.
@@ -72,11 +76,14 @@ function Part({ title, line, add, empty, children, slot, bare = false }: { title
 export function Inputs({ table, build, model, onSaid, bare, opening = null }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; bare?: boolean; opening?: 'solids' | 'hand' | null }) {
   const { runRecord } = useWorkspace();
   const [form, setForm] = useState<'solids' | 'hand' | 'again' | null>(opening);
+  // The mapping step (decision 0124): a file about to be added, or an input's kept mapping opened again.
+  const [mapping, setMapping] = useState<{ path: string; file: string } | { at: number; file: string } | null>(null);
+  const fileOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
   const csv = async () => {
-    const path = await openFile({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] });
+    const path = benchCsv.next ?? (await openFile({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] }));
     if (typeof path !== 'string') return;
-    said(await runRecord('table.add_input', { table: table.id, input: { kind: 'csv', path } }), 'the CSV read in');
+    setMapping({ path, file: fileOf(path) });
   };
   const refresh = async (at: number, how: string) => {
     if (how === 'solids') return setForm('again');
@@ -96,12 +103,17 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
       title: `${input.kind}${input.label !== input.kind ? `: ${input.label}` : ''} · ${input.rows.toLocaleString('en-AU')} rows`,
       lines: [
         { label: input.refresh === 'solids' ? 'Take in again…' : 'Read it again', act: () => input.refresh && void refresh(at, input.refresh), off: !input.refresh && 'Rows typed in are read once', tip: input.refresh === 'solids' ? 'What changed on the design, ticked to take in' : 'The file read again' },
+        ...(input.kind === 'a CSV' || input.mappable
+          ? [{ label: 'Its mapping…', act: () => setMapping({ at, file: input.label }), off: !input.mappable && 'Given as text, not a file: add it again to map it', tip: 'Which column fills each level, each field and its rule, the row’s name: changed, and the file read again' } as MenuLine]
+          : []),
         'line',
         { label: 'Take it off, and its rows', act: () => void remove(at) },
       ],
     };
   };
   return (
+    <>
+    {mapping && <CsvMappingDialog table={table} source={mapping} onClose={(s) => (setMapping(null), s && onSaid(s))} />}
     <Part
       title="Inputs"
       line="Where its rows come from. Each is read when it's added, and again only on Refresh."
@@ -173,6 +185,7 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
       </ol>
       </RightClickMenu>
     </Part>
+    </>
   );
 }
 

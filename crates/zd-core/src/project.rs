@@ -410,6 +410,34 @@ impl Project {
         true
     }
 
+    /// Puts `side`'s list of what's on show in front (decision 0123, SS5): the layers' ticks and the objects hidden one by
+    /// one as that side last left them, the side in front now keeping its own until it's in front again. A side never in
+    /// front before starts with what's on show now. Display state only: not a change, not undone. Returns whether the
+    /// side in front changed.
+    pub fn show_side(&mut self, side: &str) -> bool {
+        let side = side.trim();
+        if side.is_empty() || self.display.front == side {
+            return false;
+        }
+        let leaving = display::OnShow { layers_off: self.layers.iter().filter(|l| !l.visible).map(|l| l.id).collect(), hidden: self.hidden.iter().copied().collect() };
+        let leaving_side = std::mem::replace(&mut self.display.front, side.to_string());
+        self.display.sides.insert(leaving_side, leaving);
+        if let Some(arriving) = self.display.sides.remove(side) {
+            for layer in &mut self.layers {
+                layer.visible = !arriving.layers_off.contains(&layer.id);
+            }
+            self.hidden = Arc::new(arriving.hidden.into_iter().collect());
+            self.conceal();
+        }
+        self.generation = next_generation();
+        true
+    }
+
+    /// The side whose list of what's on show is live (decision 0123, SS5).
+    pub fn side_in_front(&self) -> &str {
+        &self.display.front
+    }
+
     /// Sets the bands of colour by RL. Display state only. Returns whether it changed; an interval that
     /// isn't a positive number of metres changes nothing.
     pub fn set_contours(&mut self, contours: Contours) -> bool {
@@ -995,6 +1023,43 @@ mod tests {
         assert_eq!(p.generation(), before, "a run that changes nothing");
         p.objects().count();
         assert_eq!(p.generation(), before, "reading");
+    }
+
+    #[test]
+    fn each_side_keeps_its_own_list_of_what_is_on_show() {
+        let mut p = Project::new();
+        let made = p
+            .apply(RunId::new(), vec![create("toe", "Strings", line(&[[0.0; 3], [1.0; 3]])), create("crest", "Strings", line(&[[0.0; 3], [2.0; 3]])), create("topo", "Topography", line(&[[0.0; 3], [3.0; 3]]))])
+            .unwrap();
+        let [toe, crest, topo] = [0, 1, 2].map(|k| made.changes[k].id);
+        let strings = p.layer_named("Strings").unwrap().id;
+        let topography = p.layer_named("Topography").unwrap().id;
+        assert_eq!(p.side_in_front(), display::DESIGN_SIDE);
+        p.set_objects_visible(&[crest], false);
+
+        // The Schedule side first starts with what Design shows; ticks there leave Design's alone.
+        let g = p.generation();
+        assert!(p.show_side("schedule"));
+        assert_ne!(p.generation(), g, "what's on show changed, so what's worked out from it is worked out again");
+        assert!(p.is_hidden(crest) && p.layer(strings).unwrap().visible, "Schedule starts as Design was");
+        p.set_objects_visible(&[crest], true);
+        p.set_objects_visible(&[topo], false);
+        p.set_layer_visible(strings, false);
+        assert!(!p.show_side("schedule"), "already in front");
+
+        assert!(p.show_side("design"));
+        assert!(p.layer(strings).unwrap().visible && p.layer(topography).unwrap().visible, "Design's ticks as it left them");
+        assert!(p.is_hidden(crest) && !p.is_hidden(topo) && !p.is_hidden(toe), "Design's hidden objects as it left them");
+        assert!(p.is_concealed(crest) && !p.is_concealed(topo), "what isn't drawn or snapped to follows");
+
+        // A layer made on Design shows on Schedule too; Schedule's own ticks come back.
+        p.apply(RunId::new(), vec![create("ramp", "Ramps", line(&[[0.0; 3], [4.0; 3]]))]).unwrap();
+        let ramps = p.layer_named("Ramps").unwrap().id;
+        assert!(p.show_side("schedule"));
+        assert!(!p.layer(strings).unwrap().visible, "Schedule's tick off kept");
+        assert!(p.layer(ramps).unwrap().visible, "a layer made on Design shows on Schedule");
+        assert!(!p.is_hidden(crest) && p.is_hidden(topo));
+        assert_eq!(p.display().sides.get(display::DESIGN_SIDE).map(|d| d.hidden.iter().copied().collect::<Vec<_>>()), Some(vec![crest]));
     }
 
     #[test]

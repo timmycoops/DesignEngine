@@ -266,7 +266,18 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock().unwrap();
-        zd_commands::builtin::schedule_setup(app.session.project(), schedule)
+        zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule)
+    })
+    .await?
+}
+
+/// The schedule's table out of date since it ran (0123, SS5), in words: its solids edited on Design, say; none if not.
+#[tauri::command]
+pub async fn schedule_table_state(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        Ok(zd_commands::builtin::schedule_table_state(app.session.project(), app.session.log(), schedule))
     })
     .await?
 }
@@ -917,6 +928,16 @@ pub async fn set_layer_visible(layer: LayerId, visible: bool, state: State<'_, A
     Ok(changes_after_hiding(&mut app))
 }
 
+/// Puts a side's own list of what's on show in front (decision 0123, SS5): Design's or the Schedule side's layer ticks
+/// and hidden objects, each kept while the other side is in front. Display state: not a run, not undone.
+#[tauri::command]
+pub async fn show_side(side: String, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let mut app = state.app.lock().unwrap();
+    app.idle()?;
+    app.session.show_side(&side);
+    Ok(changes_after_hiding(&mut app))
+}
+
 /// Colours objects by RL or by their layer, sets how see-through they are, or both. Display state: not a
 /// run, not undone. Only the looks come back, not the whole summary: nothing else changes, and a slider
 /// shouldn't wait on a pit's worth of summary.
@@ -1342,6 +1363,19 @@ pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, 
     blocking(move || {
         let app = app.lock().unwrap();
         zd_commands::builtin::match_records(app.session.project(), &params).map(|(report, _)| report).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// What reading a CSV into a table through a mapping would do (decision 0124, decision 7): a file about to be added at
+/// `path` (no table: into a new one, Import a table), or the table's CSV input `at` read again, through `mapping` (else
+/// the kept one, else the guess). Nothing is written; `table.add_input` and `table.csv_mapping` read the same way.
+#[tauri::command]
+pub async fn table_csv_preview(table: Option<ObjectId>, path: Option<String>, at: Option<usize>, mapping: Option<zd_core::CsvMapping>, state: State<'_, AppState>) -> Result<zd_commands::builtin::CsvPreview, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock().unwrap();
+        zd_commands::builtin::csv_preview_for(app.session.project(), table, path.as_deref(), at, mapping.as_ref())
     })
     .await?
 }
@@ -2799,6 +2833,8 @@ pub struct BenchConfig {
     checks: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
+    /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
+    csv_mapping: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
@@ -2871,6 +2907,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
+        csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),

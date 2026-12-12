@@ -9,6 +9,7 @@ mod table_script;
 mod table_analyse;
 mod table_build;
 mod table_inputs;
+mod table_csv_mapping;
 mod table_schema;
 mod table_schema_text;
 mod update_records;
@@ -110,7 +111,7 @@ pub use table_analyse::{AgainstParams, RemoveChart, RemoveChartParams, RemoveChe
 pub use table_build::{AddField, AddFieldParams, AddStep, AddStepParams, MoveStep, MoveStepParams, NewTable, NewTableParams, BuildView, TableInputView, TableStepView, RemoveStep, RemoveStepParams, SetStep, SetStepParams, TableListed, check_steps, last_run, table_build_view, tables_list, interrogate_params, new_table_name, script_params};
 pub use table_schema_text::{SCHEMA_TEXT_RULES, schema_brief, schema_from_text, schema_text};
 pub use table_schema::{SchemaField, SchemaLevel, SchemaParams, SetTableSchema, apply_schema};
-pub use table_inputs::{AddInput, AddInputParams, AddRows, AddRowsParams, InputAtParams, InputLevels, InputLevelsParams, LevelFill, NAME_COLUMN, NewInput, ReadSolids, ReadSolidsParams, RefreshInput, RemoveInput, fill_levels, merge_input_rows, solid_rows};
+pub use table_inputs::{AddInput, AddInputParams, AddRows, AddRowsParams, InputAtParams, InputLevels, InputLevelsParams, LevelFill, NAME_COLUMN, NewInput, ReadSolids, ReadSolidsParams, RefreshInput, RemoveInput, SetCsvMapping, SetCsvMappingParams, fill_levels, merge_input_rows, solid_rows};
 pub use table_setup::{SaveTableSetup, SaveTableSetupParams};
 pub use table_take_in::{TakeHow, TakeIn, TakeInParams};
 pub use moves::{MoveGroup, MovesUnder, TableBalance, column_under, table_balance, table_balance_under, table_moves, table_moves_under};
@@ -123,10 +124,11 @@ pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, Libra
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
+pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview, csv_preview_for};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};
-pub use schedule_setup::{CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, rows_written, schedule_diggers, schedule_reach, schedule_setup};
+pub use schedule_setup::{CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, rows_written, schedule_diggers, schedule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
 pub use schedule_trace::{LeafProcessView, LeafTraceView, PeriodLeafView, PeriodTraceView, TraceCheckView, TraceSolidView, TraceCache, TraceTaskView, schedule_leaf_trace, schedule_period_trace};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
@@ -244,6 +246,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, RefreshInput);
     registry.register(Module::Reserves, RemoveInput);
     registry.register(Module::Reserves, InputLevels);
+    registry.register(Module::Reserves, SetCsvMapping);
     registry.register(Module::Reserves, SetTableSchema);
     registry.register(Module::Reserves, ReadSolids);
     registry.register(Module::Reserves, SetTableLevels);

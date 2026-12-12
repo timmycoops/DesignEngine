@@ -81,6 +81,30 @@ fn a_project_comes_back_exactly_through_the_tables() {
 }
 
 #[test]
+fn each_side_s_list_of_what_is_on_show_is_saved_with_the_side_in_front() {
+    // Decision 0123, SS5: saved on the Schedule side, a layer ticked off there and an object hidden on Design only.
+    let dir = TempDir::new("zdp-sides");
+    let mut project = fuller_project();
+    let seam = named(&project, "seam A");
+    let topo = named(&project, "topography");
+    assert!(project.is_hidden(seam.id));
+    let design_topo = project.layer(topo.layer).unwrap().visible;
+    assert!(project.show_side("schedule"));
+    project.set_objects_visible(&[seam.id], true);
+    project.set_layer_visible(topo.layer, !design_topo);
+    let back = round_trip(&project, &dir.0);
+    assert_eq!(back.side_in_front(), "schedule");
+    assert!(!back.is_hidden(seam.id) && back.layer(topo.layer).unwrap().visible != design_topo, "Schedule's list live, as saved");
+    let mut back = back;
+    assert!(back.show_side(zd_core::DESIGN_SIDE));
+    assert!(back.is_hidden(seam.id) && back.layer(topo.layer).unwrap().visible == design_topo, "Design's list kept, as it left it");
+    // A project saved on Design writes nothing new.
+    let plain = round_trip(&fuller_project(), &dir.0);
+    assert_eq!(plain.side_in_front(), zd_core::DESIGN_SIDE);
+    assert!(plain.display().sides.is_empty());
+}
+
+#[test]
 fn two_objects_sharing_a_mesh_write_it_once() {
     let shared = fuller_project();
     let mut copied = sample_project();

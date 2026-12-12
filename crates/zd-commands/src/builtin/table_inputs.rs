@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, Change, ColumnKind, ColumnValues, CsvIn, FieldRule, INPUT_COLUMN, ObjectId, ObjectKind, RunStep, Table, TableColumn, TableIn};
+use zd_core::{AttrValue, Body, Change, ColumnAs, ColumnKind, ColumnValues, CsvIn, CsvMapping, FieldRule, INPUT_COLUMN, ObjectId, ObjectKind, RunStep, Table, TableColumn, TableIn};
 
 use super::table_take_in::{TakeHow, take_solids};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -318,7 +318,8 @@ pub enum NewInput {
         #[serde(default)]
         solids_layer: Option<String>,
     },
-    /// A CSV: the file at `path`, or its text in `csv`, named `name` in the `input` column (the file's name unless given).
+    /// A CSV: the file at `path`, or its text in `csv`, named `name` in the `input` column (the file's name unless given),
+    /// read through `mapping`, else through the guess (decision 0124), which is kept with it either way.
     Csv {
         #[serde(default)]
         path: Option<String>,
@@ -326,7 +327,47 @@ pub enum NewInput {
         csv: String,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default)]
+        mapping: Option<CsvMapping>,
     },
+}
+
+/// A CSV's rows read into a table through a mapping (decision 0124): what stops it refused in one message, the levels set
+/// as the mapping makes them (new ones added), the rows merged as the input `label`'s, the levels' positions brought up
+/// to date. With `refresh`, columns gone from the file are said rather than refused. The table and the words said.
+fn read_mapped(table_name: &str, table: &Table, label: &str, unlabelled: &str, file: &super::update_records::File, mapping: &CsvMapping, refresh: bool) -> Result<(Table, String), CommandError> {
+    let mapped = super::table_csv_mapping::map_csv(file, mapping, table);
+    let mut stops = mapped.problems.clone();
+    if !refresh {
+        stops.extend(mapped.gone.iter().map(|g| format!("the mapping reads {g}, which the file hasn't got")));
+    }
+    if !stops.is_empty() {
+        return Err(CommandError::Invalid(format!("{label} isn't read: {}", stops.join("; "))));
+    }
+    let mut next = table.clone();
+    next.levels = mapped.levels.clone();
+    let merged = merge_input_rows(&next, label, unlabelled, &mapped.rows, false).map_err(CommandError::Invalid)?;
+    let mut said = merged_words(table_name, label, &merged);
+    let extra = super::table_csv_mapping::mapped_words(&mapped);
+    if !extra.is_empty() {
+        said.push_str(&format!("; {extra}"));
+    }
+    next = merged.table;
+    next.sync_levels();
+    Ok((next, said))
+}
+
+/// A CSV read through `mapping` into a new, empty table named `table_name` (decision 0124, ws3: `table.import` with a
+/// mapping): the table with its levels, fields and the CSV kept as its one input, and what reading it did.
+pub(crate) fn new_table_of_csv(table_name: &str, file: &str, text: &str, mapping: &CsvMapping) -> Result<(Table, String), CommandError> {
+    let read = super::update_records::read_file(text).map_err(CommandError::Invalid)?;
+    if read.rows.is_empty() {
+        return Err(CommandError::Invalid("the file has a header and no rows".into()));
+    }
+    let label = stem(file);
+    let mut with = Table::default();
+    with.inputs.push(TableIn::Csv(CsvIn { file: file.to_string(), name: label.clone(), read_unix_ms: now_ms(), columns: read.names.clone(), levels: Default::default(), mapping: Some(mapping.clone()) }));
+    read_mapped(table_name, &with, &label, "by hand", &read, mapping, false)
 }
 
 /// `table.add_input`: solids or a CSV added to a table already made (decision 0117, decision 6).
@@ -396,18 +437,21 @@ impl Command for AddInput {
                 changes.push(revised(object, next, Some(attributes)));
                 Ok(Outcome::new(changes).message(said))
             }
-            NewInput::Csv { path, csv, name } => {
+            NewInput::Csv { path, csv, name, mapping } => {
                 if reserves {
                     return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow from its solids: read the CSV into a table of its own, and that table through a mapping", object.name)));
                 }
                 let (text, file) = read_csv(path.as_deref(), csv)?;
                 let label = unique_label(table, name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| stem(&file)));
-                let rows = super::table_of_csv(&text).map_err(CommandError::Invalid)?;
-                let mut next = table.clone();
-                let merged = merge_input_rows(&next, &label, &first_label(table), &rows, false).map_err(CommandError::Invalid)?;
-                next = merged.table.clone();
-                next.inputs.push(TableIn::Csv(CsvIn { file, name: label.clone(), read_unix_ms: now_ms(), columns: rows.columns.iter().map(|c| c.name.clone()).collect(), levels: Default::default() }));
-                Ok(Outcome::new(vec![revised(object, next, None)]).message(merged_words(&object.name, &label, &merged)))
+                let read = super::update_records::read_file(&text).map_err(CommandError::Invalid)?;
+                if read.rows.is_empty() {
+                    return Err(CommandError::Invalid("the file has a header and no rows".into()));
+                }
+                let mapping = mapping.clone().unwrap_or_else(|| super::table_csv_mapping::guess_mapping(&read, Some(table), None).0);
+                let mut with = table.clone();
+                with.inputs.push(TableIn::Csv(CsvIn { file, name: label.clone(), read_unix_ms: now_ms(), columns: read.names.clone(), levels: Default::default(), mapping: Some(mapping.clone()) }));
+                let (next, said) = read_mapped(&object.name, &with, &label, &first_label(table), &read, &mapping, false)?;
+                Ok(Outcome::new(vec![revised(object, next, None)]).message(said))
             }
         }
     }
@@ -557,8 +601,18 @@ impl Command for RefreshInput {
             return Err(CommandError::Invalid(format!("{} was given as text, not a file: add it again to change it", csv.name)));
         }
         let (text, _) = read_csv(Some(&csv.file), "")?;
-        let rows = super::table_of_csv(&text).map_err(CommandError::Invalid)?;
         let label = input.label();
+        if let Some(mapping) = &csv.mapping {
+            let read = super::update_records::read_file(&text).map_err(CommandError::Invalid)?;
+            let (mut next, said) = read_mapped(&object.name, table, &label, &first_label(table), &read, mapping, true)?;
+            if let Some(TableIn::Csv(c)) = next.inputs.get_mut(p.at) {
+                c.read_unix_ms = now_ms();
+                c.columns = read.names.clone();
+            }
+            next.check().map_err(CommandError::Invalid)?;
+            return Ok(Outcome::new(vec![revised(object, next, None)]).message(format!("{} read again: {said}", csv.file)));
+        }
+        let rows = super::table_of_csv(&text).map_err(CommandError::Invalid)?;
         let merged = merge_input_rows(table, &label, &first_label(table), &rows, false).map_err(CommandError::Invalid)?;
         let mut next = merged.table.clone();
         // A table that is the CSV alone, as `table.import` makes it, needs no column saying so.
@@ -671,6 +725,9 @@ impl Command for InputLevels {
         if input.level_picks().is_none() {
             return Err(CommandError::Invalid(format!("{} fills levels by the names typed: there's no column to pick", input.kind_words())));
         }
+        if matches!(input, TableIn::Csv(c) if c.mapping.is_some()) {
+            return Err(CommandError::Invalid(format!("{}'s mapping says which column fills each level: change it in Its mapping… (table.csv_mapping)", input.label())));
+        }
         if p.levels.is_empty() {
             return Err(CommandError::Invalid("pick a column for a level at least".into()));
         }
@@ -757,5 +814,94 @@ impl Command for ReadSolids {
         let merged = merge_input_rows(table, "solids", &first_label(table), &solid_rows(&solids, "solids"), false).map_err(CommandError::Invalid)?;
         let said = merged_words(&object.name, "solids", &merged);
         Ok(Outcome::new(vec![revised(object, merged.table, None)]).message(said))
+    }
+}
+
+/// `table.csv_mapping`: a CSV input's mapping changed, and its file read again through it (decision 0124, decision 8).
+/// A field only the old mapping brought, now empty in every row, is taken off and said; the levels stay as they are.
+pub struct SetCsvMapping;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetCsvMappingParams {
+    pub table: ObjectId,
+    /// Which input, counting from 0.
+    pub at: usize,
+    pub mapping: CsvMapping,
+}
+
+/// The fields (and `name`) a mapping reads into.
+fn mapped_fields(mapping: &CsvMapping) -> Vec<String> {
+    mapping
+        .columns
+        .iter()
+        .filter_map(|c| match &c.becomes {
+            ColumnAs::Field { name, .. } => Some(name.trim().to_string()),
+            ColumnAs::RowName => Some(NAME_COLUMN.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Command for SetCsvMapping {
+    type Params = SetCsvMappingParams;
+    const NAME: &'static str = "table.csv_mapping";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Change how a table's CSV input is read (each column a level, a field, the row's name or left out) and read its file again through it",
+            inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
+            params: vec![Field::new("at", FieldType::Integer, "Which input, from 0"), Field::new("mapping", FieldType::Text, "{columns: [{column, as: level | field | row_name | leave_out, …}], levels, words}")],
+            outputs: vec![Field::object("table", ObjectKind::Table, "The table, the input read again through its new mapping")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let (object, table) = table_of(inputs, p.table)?;
+        if table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
+            return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow", object.name)));
+        }
+        let input = table.inputs.get(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no input {}", object.name, p.at + 1)))?;
+        let TableIn::Csv(csv) = input else {
+            return Err(CommandError::Invalid(format!("{} has no mapping: only a CSV is read through one", input.kind_words())));
+        };
+        if csv.file.is_empty() {
+            return Err(CommandError::Invalid(format!("{} was given as text, not a file: add it again with its mapping", csv.name)));
+        }
+        let (text, _) = read_csv(Some(&csv.file), "")?;
+        let read = super::update_records::read_file(&text).map_err(CommandError::Invalid)?;
+        let label = input.label();
+        let before: Vec<String> = match &csv.mapping {
+            Some(m) => mapped_fields(m),
+            None => csv.columns.clone(),
+        };
+        let now = mapped_fields(&p.mapping);
+        let mut with = table.clone();
+        if let Some(TableIn::Csv(c)) = with.inputs.get_mut(p.at) {
+            c.mapping = Some(p.mapping.clone());
+            c.levels.clear();
+        }
+        let (mut next, said) = read_mapped(&object.name, &with, &label, &first_label(table), &read, &p.mapping, false)?;
+        let empty = |c: &TableColumn| match &c.values {
+            ColumnValues::Text(v) => v.iter().all(Option::is_none),
+            ColumnValues::Number(v) => v.iter().all(Option::is_none),
+        };
+        let off: Vec<String> = before
+            .iter()
+            .filter(|n| !now.contains(n) && !next.is_level(n) && next.column(n).is_some_and(|c| c.kind == ColumnKind::Source && empty(c)))
+            .cloned()
+            .collect();
+        next.columns.retain(|c| !off.contains(&c.name));
+        if let Some(TableIn::Csv(c)) = next.inputs.get_mut(p.at) {
+            c.read_unix_ms = now_ms();
+            c.columns = read.names.clone();
+        }
+        next.check().map_err(CommandError::Invalid)?;
+        let mut said = format!("{label}'s mapping changed and read again: {said}");
+        if !off.is_empty() {
+            said.push_str(&format!("; taken off, as no input fills {} now: {}", if off.len() == 1 { "it" } else { "them" }, off.join(", ")));
+        }
+        Ok(Outcome::new(vec![revised(object, next, None)]).message(said))
     }
 }

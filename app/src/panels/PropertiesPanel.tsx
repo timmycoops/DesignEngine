@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Focus, Trash2 } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Focus, PenLine, Trash2 } from 'lucide-react';
 import {
   type AddUp,
   type Colouring,
@@ -775,8 +775,12 @@ export function PropertiesPanel() {
   );
 }
 
-/** The selected object: name (editable), layer, measurements, validity, attributes and history. Several selected show together. */
-function PickedProperties() {
+/**
+ * The selected object: name (editable), layer, measurements, validity, attributes and history. Several selected show
+ * together. Show only (the Schedule side, decision 0123, SS5): the name as it is and no Delete, which stay on Design,
+ * laid out in the page's own scroll, with `onEdit` offered as Edit in Design.
+ */
+export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: boolean; onEdit?: () => void } = {}) {
   const { summary, selected, selection, run, select } = useWorkspace();
   const several = useMemo(() => {
     if (selection.length < 2) return null;
@@ -818,10 +822,16 @@ function PickedProperties() {
   // A row carries only the attributes the app reads by name; the details have them all.
   const attributes = Object.entries(current?.attributes ?? object.attributes);
 
+  const Frame = showOnly ? ShowOnlyFrame : ScrollFrame;
   return (
-    <ScrollArea className="h-full">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
+    <Frame>
+      <div className="flex items-center gap-2 border-b px-3 py-2" data-slot="properties-head" data-name={object.name}>
         <Badge variant="secondary">{kindLabel[object.kind]}</Badge>
+        {showOnly ? (
+          <span className="min-w-0 flex-1 truncate text-sm font-medium" title={object.name}>
+            {object.name}
+          </span>
+        ) : (
         <TextInput
           className="flex-1 text-sm font-medium"
           value={name}
@@ -838,6 +848,13 @@ function PickedProperties() {
             }
           }}
         />
+        )}
+        {onEdit && (
+          <PanelButton onClick={onEdit} title="To Design with this picked, the camera as it is; back here, the date where it was" data-slot="edit-in-design">
+            <PenLine className="size-3" /> Edit in Design
+          </PanelButton>
+        )}
+        {!showOnly && (
         <Button
           variant="ghost"
           size="icon-sm"
@@ -846,6 +863,7 @@ function PickedProperties() {
         >
           <Trash2 />
         </Button>
+        )}
       </div>
       <ShownSection title="Object">
         <ShownRow label="Layer">{current?.layer ?? '…'}</ShownRow>
@@ -890,6 +908,18 @@ function PickedProperties() {
           ))}
         </ShownSection>
       )}
-    </ScrollArea>
+    </Frame>
+  );
+}
+
+function ScrollFrame({ children }: { children: ReactNode }) {
+  return <ScrollArea className="h-full">{children}</ScrollArea>;
+}
+
+function ShowOnlyFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-col" data-slot="properties" data-show-only="yes">
+      {children}
+    </div>
   );
 }

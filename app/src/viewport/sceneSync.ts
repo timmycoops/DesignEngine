@@ -96,6 +96,11 @@ export class SceneSync {
     return this.queue;
   }
 
+  /** Resolves once every summary given so far is drawn: each solid tile it names loaded and on its layer's tick. */
+  settled(): Promise<unknown> {
+    return this.queue;
+  }
+
   /** Shows another horizon of a seam model. */
   showHorizon(id: string, code: string, variable: string | null = null): Promise<number> {
     this.horizons.set(id, code);

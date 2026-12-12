@@ -267,10 +267,18 @@ fn reply(app: &mut AppInner, base: Option<u64>, objects: Vec<ObjectSummary>, rem
         removed,
         order,
         solid_layers: app.solid_keys.iter().map(|(&TileId { layer, col, row }, key)| SolidLayer { layer, tile: [col, row], key: key.clone() }).collect(),
-        display: project.display().clone(),
+        display: shown_display(project.display()),
         locked_by: app.locked_by.clone(),
         log: LogMark { session: app.log_session, len: app.session.log().len() },
     }
+}
+
+/// The display state the app draws with: each side's stored list of what's on show stays here (0123, SS5), as the app
+/// only draws the side in front, and a list of hidden objects can be a pit's worth.
+fn shown_display(display: &Display) -> Display {
+    let mut shown = display.clone();
+    shown.sides.clear();
+    shown
 }
 
 #[cfg(test)]

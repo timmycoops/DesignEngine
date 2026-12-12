@@ -37,7 +37,7 @@ pub use bounds::Aabb;
 pub use schedule::Schedule;
 pub use script::{Script, columns_looked_up_in, curves_in, loads_in, lookups_in, parameters_read_in};
 pub use dataflow::{AllocationStep, Dataflow, DataflowField, DataflowStep, FieldSource, FormulaStep, FormulaTest, Level, TableStep, UNIT_LABELS, WordField, default_levels, is_schedule_field, row_column};
-pub use display::{BUILT_IN_FIELD_SETS, Colouring, Contours, Display, FieldSet, Look, ReservesFilter};
+pub use display::{BUILT_IN_FIELD_SETS, Colouring, Contours, DESIGN_SIDE, Display, FieldSet, Look, OnShow, ReservesFilter};
 pub use face::{AzimuthSector, FaceDesign, FaceDirection, FaceLine, FaceProfile, HorizonValue, LineEdit, LineOn, MOST_TOLERANCE, ProfileStep, Ramp, RampBerm, RampFixed, RampHeading, RuleValue, StepTarget, StepValue, USUAL_TURN_JOIN, WallRule, WallSide};
 pub use filters::{MEASURES, OBJECT_FIELDS, attribute_ci, attribute_word, filter_fits, filter_from_words, filter_words, input_filter_fits, list_fits, measure, object_fits, object_list_fits, object_value};
 pub use grid::Grid;
@@ -49,7 +49,7 @@ pub use parameters::{Found, Given, Graded, GradedKey, OnGrid, ParamValue, Picked
 pub use project::{Applied, AppliedChange, Change, ChangeKind, Project, ProjectError};
 pub use seam::{Fingerprint, GridLink, Horizon, IssueKind, Lattice, SeamModel, StackIssue, blank_no_seam, blank_no_thickness, grid_holes, moved_path, relative_path, same_path};
 pub use table_model::{Basis, Converted, FieldRule, FractionSet, LevelsSet, Neighbours, NodeChanges, OffList, SameTotal, TableLevel, WeightBy, convert_table, positions_from_text, positions_words};
-pub use table_lists::{CsvIn, INPUT_COLUMN, InterrogateStep, ReservesStep, RunStep, ScriptStep, SolidsIn, TableIn, lists_of};
+pub use table_lists::{ColumnAs, CsvColumnAs, CsvIn, CsvMapping, INPUT_COLUMN, InterrogateStep, ReservesStep, RunStep, ScriptStep, SolidsIn, TableIn, lists_of};
 pub use table::{BlockPick, CalculatedColumn, ColumnHeader, ColumnKind, ColumnValues, InputMap, MOVE_COLUMNS, RowDataflow, Table, TableColumn, TableInput, TableMove, TableSetup, TakenFrom, moves_of, moves_table};
 pub use validity::{CrossingCheck, Crossings, MeshValidity, is_zero_area};
 pub use workflow::{BASE_CASE, Case, InputRule, LastRun, Source, StepAction, Workflow, WorkflowStep};

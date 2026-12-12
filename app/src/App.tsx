@@ -47,6 +47,7 @@ import { concealed,
   setLayerFilter,
   setReservesFilter,
   setLayerVisible,
+  showSide,
   setLooks,
   setObjectsVisible,
   snapRay,
@@ -65,6 +66,9 @@ import { runChecks } from './bench/runChecks';
 import { type Bands, valueBands } from './viewport/bands';
 import { lookAt, RunGoing, ShowNote } from './design-system/kit';
 import { TooltipProvider } from './design-system/ui/tooltip';
+import { CsvMappingDialog } from './panels/CsvMappingDialog';
+import { benchCsv } from './panels/TableSetup';
+import type { Said } from '@/design-system/kit';
 import { type DeswikChoice, DeswikImportDialog, type ImportSource, type PickableLayer } from './panels/DeswikImportDialog';
 import { ExportSolidsDialog, type SolidExportOptions } from './panels/ExportSolidsDialog';
 import { type NotASolid, RepairDialog } from './panels/RepairDialog';
@@ -165,6 +169,7 @@ export default function App() {
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   // What opening converted (Fields and levels in the app plan, decision 6), shown once as the project opens.
   const [opening, setOpening] = useState<string[] | null>(null);
+  const [importing, setImporting] = useState<{ path: string; file: string } | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<FrameStats | null>(null);
   const [backend, setBackend] = useState('starting…');
@@ -258,16 +263,22 @@ export default function App() {
   /** The schedule playing in the view on the Schedule side (decision 0123): its run, and the solids it reached. */
   const [played, setPlayed] = useState<Played | null>(null);
   const viewportNow = useCallback(() => viewportRef.current, []);
+  // Each ask to play is numbered: one asked since supersedes it, so a slow read never starts an old play over a new one.
+  const playAsked = useRef(0);
   const playSchedule = useCallback((schedule: string | null) => {
     const viewport = viewportRef.current;
+    const ask = ++playAsked.current;
     if (!schedule || !viewport) {
       viewport?.stopPlay();
       setPlayed(null);
       return;
     }
     const asked = performance.now();
-    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule)])
+    // The run read, and the view drawn as the project is: a play readied while the solids' tiles were still loading
+    // (a project opened on the Schedule side, a side's own list just put in front) would find none of them.
+    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule), syncRef.current?.settled()])
       .then(([r, s]) => {
+        if (ask !== playAsked.current) return;
         // Not run yet: nothing to play, the side says so.
         if (!r) {
           viewport.stopPlay();
@@ -1105,15 +1116,19 @@ export default function App() {
   /** A CSV read in as a table of the project (Tables and scripts plan, decision 12), shown in the Tables tab. */
   const onImportTable = () =>
     attempt(async () => {
-      const picked = await open({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] });
+      const picked = benchCsv.next ?? (await open({ multiple: false, filters: [{ name: 'Table', extensions: ['csv'] }] }));
       if (typeof picked !== 'string') return;
-      setStatus({ text: `Reading ${picked}…` });
-      // An imported table is a table like any other, listed on the Tables side's front screen (decision 0117, decision 3).
-      if (await run('table.import', { path: picked })) {
-        openItem('home');
-        openTool('tables');
-      }
+      // Its mapping seen first (decision 0124, ws3): each column a level, a field, the row's name or left out.
+      setImporting({ path: picked, file: picked.split(/[\\/]/).pop() ?? picked });
     });
+  /** The mapping step's close: an imported table is a table like any other, listed on the Tables side's front screen (decision 0117, decision 3). */
+  const importedTable = (s: Said | null) => {
+    setImporting(null);
+    if (!s) return;
+    setStatus({ text: s.text });
+    openItem('home');
+    openTool('tables');
+  };
 
   /** Writes objects to a file picked in the save dialog, which has already asked before replacing one. */
   const exportObjects = (objects: ObjectSummary[], format: 'dxf' | 'csv', suggested: string) =>
@@ -1527,6 +1542,17 @@ export default function App() {
     setSideState(sideOf(projectPath));
   }, [projectPath]);
 
+  // Each side its own list of what's on show (decision 0123, SS5): Design's or the Schedule side's put in front as the
+  // view moves between them, and as a project opens. Tables shows no view, so the last of the two stays in front.
+  // Each side its own list of what's on show (0123, SS5): the engine's side in front follows the side on screen, asked
+  // only when they differ, so a project opened or a side switched swaps once, and nothing stale comes back after.
+  const viewSide = side === 'schedule' ? 'schedule' : side === 'design' ? 'design' : null;
+  const engineFront = summary ? (summary.display.front ?? 'design') : null;
+  useEffect(() => {
+    if (!viewSide || !engineFront || engineFront === viewSide) return;
+    void attempt(async () => show(await showSide(viewSide)));
+  }, [viewSide, engineFront]);
+
   const projectName = summary?.path ? splitPath(summary.path)[1] : 'Untitled project';
   /** A file name for what's selected: its name if it's one, else the project's. */
   const selectionName = (objects: ObjectSummary[]) => (objects.length === 1 ? objects[0].name : `${projectName} selection`);
@@ -1671,6 +1697,11 @@ export default function App() {
           </span>
         </footer>
       </div>
+      {importing && (
+        <WorkspaceContext.Provider value={workspace}>
+          <CsvMappingDialog table={null} source={importing} onClose={importedTable} />
+        </WorkspaceContext.Provider>
+      )}
       <DeswikImportDialog file={deswikFile} onCancel={() => setDeswikFile(null)} onImport={importDeswik} />
       <DeswikImportDialog file={spryFile} source={SPRY} onCancel={() => setSpryFile(null)} onImport={importSpry} />
       <RepairDialog meshes={notSolids} onLeave={() => setNotSolids(null)} onFix={fixNotSolids} />

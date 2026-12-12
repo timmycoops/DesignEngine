@@ -356,6 +356,35 @@ impl PySession {
         to_py(py, &json!(record))
     }
 
+    /// What reading a CSV through a mapping would do, nothing written (decision 0124): each column's guess and reason
+    /// and what the mapping makes it, the levels with their nodes, the leaves, the checks (`stops` where the read would be
+    /// refused), the tree and the first rows. The file's text in `csv` or its `path`; into `table` (a new, empty one where
+    /// none is given), or that table's CSV input `at` read again; through `mapping`, else the input's kept one, else the
+    /// guess. Give the `mapping` it returns, changed, to `run("table.add_input", ...)`, `run("table.import", ...)` or
+    /// `run("table.csv_mapping", ...)`.
+    #[pyo3(signature = (csv=None, path=None, table=None, at=None, mapping=None))]
+    fn csv_preview(&self, py: Python<'_>, csv: Option<&str>, path: Option<&str>, table: Option<&str>, at: Option<usize>, mapping: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
+        let mapping: Option<zd_core::CsvMapping> = match mapping {
+            Some(m) => Some(serde_json::from_value(from_py(m)?).map_err(|e| PyValueError::new_err(format!("mapping: {e}")))?),
+            None => None,
+        };
+        let preview = match csv {
+            Some(text) => {
+                let t = match table {
+                    Some(t) => self.table_of(t)?,
+                    None => zd_core::Table::default(),
+                };
+                zd_commands::builtin::csv_preview(&t, text, mapping.as_ref(), None)
+            }
+            None => {
+                let id = table.map(object_id).transpose()?;
+                zd_commands::builtin::csv_preview_for(self.inner.project(), id, path, at, mapping.as_ref())
+            }
+        }
+        .map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(preview).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// Whether a schedule can map a table (decision 0117, workstream 5): `ready`, its four `lines` (levels, nodes, coal and
     /// waste, qualities), each `ok` with what it `said`, the fields and rows behind it; what's `missing`; its schedule
     /// fields; how many of its checks fail; and the whole in words.
