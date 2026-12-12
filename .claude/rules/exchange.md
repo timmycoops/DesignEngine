@@ -11,6 +11,14 @@ paths:
 
 Moved from CLAUDE.md. The `.zdp` store is in the stack table there (`docs/decisions/0058-one-file-a-project.md`).
 
+- **A change to what a project file holds moves its version** (`docs/decisions/0126-a-file-version-that-moves.md`): a
+  field added to, renamed in or taken out of an object's JSON body, the manifest or the run log, or a value that now
+  means something else. In the same PR: move `ZDP_VERSION` on by one and add a step to the end of `MIGRATIONS`
+  (`crates/zd-io/src/migrate.rs`), with a rewrite where an older file doesn't read as it is and a test of it on a file
+  that holds the old form; then write the new version's kept file
+  (`cargo test -p zd-io -- --ignored keep_a_file_of_this_version`) and commit it. Never change a step that has merged
+  or write a kept file again. If `main` moved the version first, take the next number.
+
 - Import first: Vulcan `.00t` triangulations and grids (the formats sites exchange day to day; see
   `docs/decisions/0006-vulcan-grids.md` and `0011-vulcan-triangulations.md`), DXF (3DFACE, polyface and
   strings), CSV strings and XYZ grids; then Surpac `.str`/`.dtm`, Datamine pt/tr ASCII, OBJ.

@@ -1,0 +1,251 @@
+//! A project file's version, and how a file saved by an older build is brought up to this one's (decision 0126).
+//!
+//! The rule: a change to what a project file holds moves [`ZDP_VERSION`] on by one and adds one entry to the end of
+//! [`MIGRATIONS`]. A change is anything an older build would refuse, misread or drop when it saved: a field added
+//! to, renamed in or taken out of an object's JSON body, the manifest or the run log, or a value that now means
+//! something else. The entry says what changed and, where an older file doesn't read as it is, rewrites it.
+//!
+//! Opening a file older than this build runs every entry from the file's version on, in order, on the file's JSON as
+//! it was saved, before any of it is read into this build's types. What that converted is said as the project opens,
+//! and the file keeps its old form until it's saved. A file newer than this build is refused in plain words before
+//! anything else in it is read.
+//!
+//! What was done before versions moved is not here: version 1 files differ among themselves, and are still read by
+//! defaults for what's missing and by the conversions `read_project` and the session run on every open.
+
+use serde_json::Value;
+
+/// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
+pub const ZDP_VERSION: u32 = 2;
+
+/// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
+/// can't.
+pub type Rewrite = fn(&mut Stored) -> Result<Vec<String>, String>;
+
+/// One step from a version to the next.
+pub struct Migration {
+    /// The version a file is at before this step: a file at this version or older is taken through it.
+    pub from: u32,
+    /// What changed in what a file holds, in a line.
+    pub what: &'static str,
+    /// Rewrites an older file's JSON. None where an older file reads as it is.
+    pub rewrite: Option<Rewrite>,
+}
+
+/// Every step, oldest first: one for each version before [`ZDP_VERSION`], in order. Add to the end, never change one
+/// that has shipped, since files converted by it are already out there.
+pub const MIGRATIONS: &[Migration] = &[Migration { from: 1, what: "Versions move from here (decision 0126): nothing a file holds changed shape.", rewrite: None }];
+
+/// One object's JSON body as the file holds it.
+struct StoredBody {
+    kind: String,
+    name: String,
+    json: String,
+}
+
+/// What a file holds that a step may rewrite: each object's JSON body, by kind, and the run log. A table's body in a
+/// `.zdp` is its settings and its columns' headers, with its values in a Parquet entry; in an older `.zdproj` folder
+/// it is the whole table, values and all, under the same names.
+#[derive(Default)]
+pub struct Stored {
+    bodies: Vec<StoredBody>,
+    run_log: Option<String>,
+    rewritten: bool,
+}
+
+impl Stored {
+    pub fn new() -> Stored {
+        Stored::default()
+    }
+
+    /// Adds an object's JSON body, and returns where it's kept for [`Stored::body`].
+    pub fn push(&mut self, kind: &str, name: &str, json: String) -> usize {
+        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json });
+        self.bodies.len() - 1
+    }
+
+    pub fn with_run_log(mut self, run_log: Option<String>) -> Stored {
+        self.run_log = run_log;
+        self
+    }
+
+    /// The body kept at `at`, as it now is.
+    pub fn body(&self, at: usize) -> &str {
+        &self.bodies[at].json
+    }
+
+    pub fn take_run_log(&mut self) -> Option<String> {
+        self.run_log.take()
+    }
+
+    /// Whether any step changed anything.
+    pub fn rewritten(&self) -> bool {
+        self.rewritten
+    }
+
+    /// Hands each body of `kind` to `change` with its object's name; `change` says whether it changed it. Returns how
+    /// many it changed. A body `change` leaves alone stays byte for byte as the file holds it.
+    pub fn each_body(&mut self, kind: &str, mut change: impl FnMut(&str, &mut Value) -> Result<bool, String>) -> Result<usize, String> {
+        let mut changed = 0;
+        for body in self.bodies.iter_mut().filter(|b| b.kind == kind) {
+            let mut value: Value = serde_json::from_str(&body.json).map_err(|e| format!("{kind} '{}' is not JSON: {e}", body.name))?;
+            if change(&body.name, &mut value).map_err(|e| format!("{kind} '{}': {e}", body.name))? {
+                body.json = serde_json::to_string(&value).map_err(|e| format!("{kind} '{}': {e}", body.name))?;
+                changed += 1;
+            }
+        }
+        self.rewritten |= changed > 0;
+        Ok(changed)
+    }
+
+    /// Hands the run log to `change`, which says whether it changed it. False where the file has no run log.
+    pub fn run_log(&mut self, change: impl FnOnce(&mut Value) -> Result<bool, String>) -> Result<bool, String> {
+        let Some(text) = &self.run_log else { return Ok(false) };
+        let mut value: Value = serde_json::from_str(text).map_err(|e| format!("the run log is not JSON: {e}"))?;
+        let changed = change(&mut value).map_err(|e| format!("the run log: {e}"))?;
+        if changed {
+            self.run_log = Some(serde_json::to_string(&value).map_err(|e| format!("the run log: {e}"))?);
+            self.rewritten = true;
+        }
+        Ok(changed)
+    }
+}
+
+/// Takes what a file at `version` holds through every step of `steps` from that version on, in order, and returns
+/// what they said they converted. A step that fails stops the open, saying which step and why: nothing is half
+/// converted and read.
+pub fn migrate(stored: &mut Stored, version: u32, steps: &[Migration]) -> Result<Vec<String>, String> {
+    let mut said = Vec::new();
+    for step in steps.iter().filter(|s| s.from >= version) {
+        if let Some(rewrite) = step.rewrite {
+            said.extend(rewrite(stored).map_err(|e| format!("a file of version {} could not be brought to version {}: {e}", step.from, step.from + 1))?);
+        }
+    }
+    Ok(said)
+}
+
+/// What's wrong with a list of steps for a build writing `version`, if anything: there must be one step from each
+/// earlier version, in order.
+pub fn steps_problem(steps: &[Migration], version: u32) -> Option<String> {
+    let have: Vec<u32> = steps.iter().map(|s| s.from).collect();
+    let want: Vec<u32> = (1..version).collect();
+    (have != want).then(|| format!("a build writing version {version} needs one step from each of versions {want:?}, in order, and has steps from {have:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn stored() -> Stored {
+        let mut s = Stored::new().with_run_log(Some(r#"[{"command":"face.project"}]"#.to_string()));
+        s.push("face_design", "North wall", r#"{"batter":65.0,"toe":[650000.125,7450000.875,212.5]}"#.to_string());
+        s.push("schedule", "LOM", r#"{"start":"2027-01-01"}"#.to_string());
+        s.push("face_design", "South wall", r#"{"angle":70.0}"#.to_string());
+        s
+    }
+
+    /// Version 1 to 2 in these tests: a face design's `batter` becomes `angle`.
+    fn batter_to_angle(s: &mut Stored) -> Result<Vec<String>, String> {
+        let n = s.each_body("face_design", |_, v| {
+            let Some(batter) = v.as_object_mut().and_then(|o| o.remove("batter")) else { return Ok(false) };
+            v["angle"] = batter;
+            Ok(true)
+        })?;
+        Ok(if n == 0 { vec![] } else { vec![format!("{n} face designs: batter read as angle")] })
+    }
+
+    /// Version 2 to 3 in these tests: an angle in degrees becomes a slope, one in so many.
+    fn angle_to_slope(s: &mut Stored) -> Result<Vec<String>, String> {
+        let n = s.each_body("face_design", |_, v| {
+            let angle = v["angle"].as_f64().ok_or("no angle")?;
+            v.as_object_mut().unwrap().remove("angle");
+            v["one_in"] = json!(1.0 / angle.to_radians().tan());
+            Ok(true)
+        })?;
+        Ok(vec![format!("{n} face designs: angle read as a slope")])
+    }
+
+    const STEPS: &[Migration] = &[
+        Migration { from: 1, what: "batter renamed angle", rewrite: Some(batter_to_angle) },
+        Migration { from: 2, what: "a note on schedules", rewrite: None },
+        Migration { from: 3, what: "angle as a slope", rewrite: Some(angle_to_slope) },
+    ];
+
+    #[test]
+    fn this_builds_steps_are_one_from_each_earlier_version() {
+        assert_eq!(steps_problem(MIGRATIONS, ZDP_VERSION), None);
+        assert!(MIGRATIONS.iter().all(|s| !s.what.is_empty()));
+        // What the check refuses: a version moved with no step, a step out of order, a step twice.
+        assert!(steps_problem(MIGRATIONS, ZDP_VERSION + 1).is_some());
+        assert!(steps_problem(&[Migration { from: 2, what: "", rewrite: None }, Migration { from: 1, what: "", rewrite: None }], 3).is_some());
+        assert!(steps_problem(&[Migration { from: 1, what: "", rewrite: None }, Migration { from: 1, what: "", rewrite: None }], 3).is_some());
+        assert_eq!(steps_problem(STEPS, 4), None);
+    }
+
+    #[test]
+    fn an_older_file_goes_through_every_step_from_its_version_in_order() {
+        // From version 1: the batter of 65 becomes an angle, then both angles become slopes. tan 65 = 2.1445069205,
+        // so one in 0.4663076582; tan 70 = 2.7474774195, so one in 0.3639702343. Stated to 1e-9.
+        let mut s = stored();
+        let said = migrate(&mut s, 1, STEPS).unwrap();
+        assert_eq!(said, vec!["1 face designs: batter read as angle", "2 face designs: angle read as a slope"]);
+        let north: Value = serde_json::from_str(s.body(0)).unwrap();
+        let south: Value = serde_json::from_str(s.body(2)).unwrap();
+        assert!((north["one_in"].as_f64().unwrap() - 0.4663076582).abs() < 1e-9);
+        assert!((south["one_in"].as_f64().unwrap() - 0.3639702343).abs() < 1e-9);
+        assert!(north.get("batter").is_none() && north.get("angle").is_none());
+        assert!(s.rewritten());
+    }
+
+    #[test]
+    fn a_step_before_the_files_version_is_not_run_again() {
+        // A file already at version 2 holds `angle`: the rename is skipped, the slope is made.
+        let mut s = Stored::new();
+        s.push("face_design", "South wall", r#"{"angle":45.0}"#.to_string());
+        assert_eq!(migrate(&mut s, 2, STEPS).unwrap(), vec!["1 face designs: angle read as a slope"]);
+        assert!((serde_json::from_str::<Value>(s.body(0)).unwrap()["one_in"].as_f64().unwrap() - 1.0).abs() < 1e-12);
+        // A file at this build's version goes through nothing.
+        let mut s = stored();
+        assert!(migrate(&mut s, 4, STEPS).unwrap().is_empty());
+        assert!(!s.rewritten());
+    }
+
+    #[test]
+    fn what_a_step_leaves_alone_stays_as_the_file_holds_it() {
+        let mut s = stored();
+        let (schedule, south, log) = (s.body(1).to_string(), s.body(2).to_string(), s.run_log.clone());
+        migrate(&mut s, 1, &STEPS[..1]).unwrap();
+        // Mine grid coordinates come through a rewrite exactly.
+        let north: Value = serde_json::from_str(s.body(0)).unwrap();
+        assert_eq!(north["toe"], json!([650000.125, 7450000.875, 212.5]));
+        assert_eq!(north["angle"], json!(65.0));
+        assert_eq!((s.body(1), s.body(2)), (schedule.as_str(), south.as_str()));
+        assert_eq!(s.take_run_log(), log);
+    }
+
+    #[test]
+    fn a_step_that_fails_says_which_and_on_what() {
+        let mut s = Stored::new();
+        s.push("face_design", "East wall", r#"{"angle":"steep"}"#.to_string());
+        let e = migrate(&mut s, 3, STEPS).unwrap_err();
+        assert_eq!(e, "a file of version 3 could not be brought to version 4: face_design 'East wall': no angle");
+        let mut s = Stored::new();
+        s.push("face_design", "East wall", "{not json".to_string());
+        assert!(migrate(&mut s, 3, STEPS).unwrap_err().contains("face_design 'East wall' is not JSON"));
+    }
+
+    #[test]
+    fn the_run_log_is_rewritten_only_when_a_step_changes_it() {
+        let mut s = stored();
+        assert!(!s.run_log(|_| Ok(false)).unwrap());
+        assert!(!s.rewritten());
+        let renamed = s.run_log(|log| {
+            log[0]["command"] = json!("face.design");
+            Ok(true)
+        });
+        assert!(renamed.unwrap() && s.rewritten());
+        assert_eq!(s.take_run_log().unwrap(), r#"[{"command":"face.design"}]"#);
+        assert!(!Stored::new().run_log(|_| Ok(true)).unwrap());
+    }
+}

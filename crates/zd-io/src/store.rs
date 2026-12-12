@@ -40,6 +40,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 use serde::{Deserialize, Serialize};
+use crate::migrate::{MIGRATIONS, Migration, Stored, migrate};
 use zd_core::{
     Attributes, Body, Crossings, Dataflow, Display, FaceDesign, ParameterTable, Table, Workflow, Grid, Layer, LayerId, Object, ObjectId, Polyline, Project, ProjectError, RunId, SeamModel, Solid,
     Surface, TriMesh,
@@ -69,9 +70,13 @@ impl fmt::Display for StoreError {
             StoreError::Io(e) => write!(f, "{e}"),
             StoreError::Parquet(message) => write!(f, "parquet: {message}"),
             StoreError::Format(message) => write!(f, "{message}"),
-            StoreError::Version { format, version } => {
-                write!(f, "not a project this build can open: format '{format}' version {version}")
-            }
+            StoreError::Version { format, version } => match reads_up_to(format) {
+                Some(ours) if *version > ours => write!(
+                    f,
+                    "this project was saved by a newer build of the app: its file is version {version}, and this build reads up to version {ours}. Open it with that build or a newer one"
+                ),
+                _ => write!(f, "not a project this build can open: format '{format}' version {version}"),
+            },
             StoreError::Project(e) => write!(f, "{e}"),
             StoreError::Locked(message) => write!(f, "{message}"),
         }
@@ -79,6 +84,65 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+/// The newest version of a format this build reads, if it reads the format at all.
+fn reads_up_to(format: &str) -> Option<u32> {
+    match format {
+        crate::zdp::ZDP_FORMAT => Some(crate::migrate::ZDP_VERSION),
+        FORMAT => Some(VERSION),
+        _ => None,
+    }
+}
+
+/// The key a kind's JSON body is kept under in a folder's manifest, for the kinds that have one.
+fn body_key(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "seam_model" => "model",
+        "face_design" => "design",
+        "workflow" => "workflow",
+        "parameter_table" | "table" => "table",
+        "dataflow" => "dataflow",
+        "script" => "script",
+        "schedule" => "schedule",
+        _ => return None,
+    })
+}
+
+/// A folder's manifest and run log brought up to this build (decision 0126). Folders were last written before file
+/// versions moved, so theirs goes through every step, as a version 1 file's does. Returns the manifest, the run log
+/// and what the steps said they converted.
+fn brought_up(bytes: &[u8], run_log: Option<String>, steps: &[Migration]) -> Result<(Manifest, Option<String>, Vec<String>), StoreError> {
+    let bad = |e: serde_json::Error| StoreError::Format(format!("{MANIFEST}: {e}"));
+    if steps.iter().all(|s| s.rewrite.is_none()) {
+        return Ok((serde_json::from_slice(bytes).map_err(bad)?, run_log, Vec::new()));
+    }
+    let mut manifest: serde_json::Value = serde_json::from_slice(bytes).map_err(bad)?;
+    let mut stored = Stored::new().with_run_log(run_log);
+    let mut kept = Vec::new();
+    for (index, object) in manifest["objects"].as_array().into_iter().flatten().enumerate() {
+        let kind = object["body"]["kind"].as_str().unwrap_or_default();
+        if let Some(key) = body_key(kind) {
+            let name = object["name"].as_str().unwrap_or_default();
+            kept.push((index, key, stored.push(kind, name, object["body"][key].to_string())));
+        }
+    }
+    let converted = migrate(&mut stored, 1, steps).map_err(StoreError::Format)?;
+    if stored.rewritten() {
+        for (index, key, at) in kept {
+            manifest["objects"][index]["body"][key] = serde_json::from_str(stored.body(at)).map_err(bad)?;
+        }
+    }
+    Ok((serde_json::from_value(manifest).map_err(bad)?, stored.take_run_log(), converted))
+}
+
+/// The first thing read from a folder's manifest: enough to refuse another format or version before the rest is read.
+#[derive(Deserialize)]
+struct ManifestHead {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    run_log: Option<String>,
+}
 
 impl From<std::io::Error> for StoreError {
     fn from(e: std::io::Error) -> Self {
@@ -194,6 +258,8 @@ pub struct Opened {
     /// The store, ready to save back incrementally.
     pub store: ProjectStore,
     pub ms: f64,
+    /// What bringing it up to this build's file version converted, a line each (decision 0126).
+    pub converted: Vec<String>,
 }
 
 impl ProjectStore {
@@ -210,13 +276,23 @@ impl ProjectStore {
 
     /// Reads a project folder.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Opened, StoreError> {
+        ProjectStore::open_through(dir, MIGRATIONS)
+    }
+
+    /// [`ProjectStore::open`] with `steps` to bring the folder's JSON up to this build.
+    pub(crate) fn open_through(dir: impl Into<PathBuf>, steps: &[Migration]) -> Result<Opened, StoreError> {
         let start = Instant::now();
         let dir = dir.into();
-        let manifest: Manifest = serde_json::from_slice(&std::fs::read(dir.join(MANIFEST))?)
-            .map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))?;
-        if manifest.format != FORMAT || manifest.version != VERSION {
-            return Err(StoreError::Version { format: manifest.format, version: manifest.version });
+        let bytes = std::fs::read(dir.join(MANIFEST))?;
+        let head: ManifestHead = serde_json::from_slice(&bytes).map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))?;
+        if head.format != FORMAT || head.version != VERSION {
+            return Err(StoreError::Version { format: head.format, version: head.version });
         }
+        let run_log = match &head.run_log {
+            Some(file) => Some(std::fs::read_to_string(dir.join(file))?),
+            None => None,
+        };
+        let (manifest, run_log, converted) = brought_up(&bytes, run_log, steps)?;
 
         let mut strings = match &manifest.strings {
             Some(file) => read_string_rows(&dir.join(file), manifest.objects.len())?,
@@ -285,11 +361,7 @@ impl ProjectStore {
             });
         }
         let project = Project::from_saved(manifest.layers, objects).map_err(StoreError::Project)?.with_hidden(manifest.hidden).with_display(manifest.display);
-        let run_log = match &manifest.run_log {
-            Some(file) => Some(std::fs::read_to_string(dir.join(file))?),
-            None => None,
-        };
-        Ok(Opened { project, run_log, store, ms: start.elapsed().as_secs_f64() * 1e3 })
+        Ok(Opened { project, run_log, store, ms: start.elapsed().as_secs_f64() * 1e3, converted })
     }
 
     /// Saves the project's live objects and the run log. New files go down first, the manifest is

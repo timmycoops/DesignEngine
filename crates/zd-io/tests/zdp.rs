@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use zd_core::{AttrValue, Attributes, Body, Change, Colouring, FaceDesign, Grid, Project, RunId, Solid, Surface};
 use zd_geom::triangulate_grid;
-use zd_io::{FolderContainer, ProjectStore, StoreError, encode_project, project_differences, read_project, write_project};
+use zd_io::{FolderContainer, ProjectStore, StoreError, ZDP_VERSION, encode_project, project_differences, read_project, write_project};
 
 mod common;
 use common::*;
@@ -204,8 +204,12 @@ fn a_newer_file_or_table_is_refused() {
     std::fs::write(dir.0.join("manifest.json"), manifest.replacen("\"objects\": 1", "\"objects\": 2", 1)).unwrap();
     let Err(e) = read_project(&FolderContainer::new(&dir.0)) else { panic!("a newer table must be refused") };
     assert!(e.to_string().contains("the objects table is version 2"), "{e}");
-    std::fs::write(dir.0.join("manifest.json"), manifest.replacen("\"version\": 1", "\"version\": 2", 1)).unwrap();
-    assert!(matches!(read_project(&FolderContainer::new(&dir.0)), Err(StoreError::Version { version: 2, .. })));
+    let (ours, newer) = (format!("\"version\": {ZDP_VERSION}"), format!("\"version\": {}", ZDP_VERSION + 1));
+    assert!(manifest.contains(&ours));
+    std::fs::write(dir.0.join("manifest.json"), manifest.replacen(&ours, &newer, 1)).unwrap();
+    let Err(e) = read_project(&FolderContainer::new(&dir.0)) else { panic!("a newer file must be refused") };
+    assert!(matches!(e, StoreError::Version { version, .. } if version == ZDP_VERSION + 1), "{e}");
+    assert!(e.to_string().starts_with("this project was saved by a newer build of the app"), "{e}");
 }
 
 /// Every project saved in today's folders under `ZD_STORE_PROJECTS`, opened, written as tables and read back,
