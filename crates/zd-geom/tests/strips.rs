@@ -256,6 +256,32 @@ fn a_gap_the_faces_close_all_round_is_filled() {
     assert_eq!(zd_geom::boundary_loops(&joined).unwrap().len(), 1);
 }
 
+/// `mesh` moved in plan, so its corners sit off whole metres as surveyed ones do.
+fn moved(mut mesh: TriMesh, east: f64, north: f64) -> TriMesh {
+    for v in &mut mesh.vertices {
+        *v = [v[0] + east, v[1] + north, v[2]];
+    }
+    mesh
+}
+
+#[test]
+fn a_sliver_of_a_gap_is_filled_to_its_area_at_mine_grid_size() {
+    // As the 10 m gap above, but 5 mm wide and off whole metres: 10 m by 0.005 m is 0.05 m² in plan. An easting times a
+    // northing is good to about 0.001 m² at this size, so the area is only right worked about a point nearby.
+    let off = |mesh| moved(mesh, 0.37, 0.123);
+    let down = off(face(&[[150.0, -50.0], [200.0, 0.0]], -100.0, 600.0, 70));
+    let before = off(face(&[[200.0, 0.0], [350.0, 150.0]], -100.0, 200.0, 30));
+    let after = off(face(&[[200.0, 0.0], [350.0, 150.0]], 210.0, 600.0, 39));
+    let bridge = off(face(&[[200.005, 0.005], [350.0, 150.0]], 200.0, 210.0, 1));
+    let (joined, log) = join_faces(&[&down, &before, &after, &bridge], 0.001).unwrap();
+    assert_eq!(log.filled.len(), 1, "{log:?}");
+    // Tolerance: 0.1 mm², the corners themselves being held to about a nanometre at these coordinates.
+    assert!((log.filled[0].area - 0.05).abs() < 1e-7, "10 m by 5 mm in plan: {}", log.filled[0].area);
+    let v = joined.validity();
+    assert!(v.consistent_winding && v.inconsistent_edges == 0 && v.non_manifold_edges == 0, "{v:?}");
+    assert_eq!(zd_geom::boundary_loops(&joined).unwrap().len(), 1);
+}
+
 #[test]
 fn faces_that_dont_meet_are_refused_with_how_far_apart() {
     let down = face(&[[150.0, -50.0], [200.0, 0.0]], -100.0, 600.0, 2);

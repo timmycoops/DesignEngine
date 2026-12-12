@@ -312,7 +312,10 @@ fn fill_gaps(mesh: &mut TriMesh) -> Result<Vec<FilledGap>, GeomError> {
     if loops.len() <= 1 {
         return Ok(Vec::new());
     }
-    let plan = |ring: &[u32]| ring.iter().map(|&v| [mesh.vertices[v as usize][0], mesh.vertices[v as usize][1]]).collect::<Vec<_>>();
+    // In plan about a corner of the mesh: at mine-grid size an easting times a northing is good to about 0.001 m²,
+    // which is a sliver's whole area, and the triangulation's own tolerance is smaller than a northing can hold.
+    let origin = mesh.vertices[loops[0][0] as usize];
+    let plan = |ring: &[u32]| ring.iter().map(|&v| [mesh.vertices[v as usize][0] - origin[0], mesh.vertices[v as usize][1] - origin[1]]).collect::<Vec<_>>();
     let areas: Vec<f64> = loops.iter().map(|ring| signed_area(&plan(ring))).collect();
     let outer = (0..loops.len()).max_by(|&i, &j| areas[i].abs().total_cmp(&areas[j].abs())).expect("there are loops");
     let mut filled = Vec::new();
@@ -343,11 +346,14 @@ fn centroid(mesh: &TriMesh, ring: &[u32]) -> [f64; 3] {
     sum.map(|s| s / n)
 }
 
+/// A ring's area in plan (m²), positive counter-clockwise, worked about its first corner so mine-grid coordinates lose
+/// nothing in the products.
 fn signed_area(ring: &[[f64; 2]]) -> f64 {
+    let Some(&o) = ring.first() else { return 0.0 };
     let mut twice = 0.0;
     for i in 0..ring.len() {
         let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += p[0] * q[1] - q[0] * p[1];
+        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
     }
     0.5 * twice
 }

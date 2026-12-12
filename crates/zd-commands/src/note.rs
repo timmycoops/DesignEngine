@@ -114,6 +114,7 @@ codes! {
     CutNothingOnSide = "cut.nothing_on_side", "A solid lying wholly on one side of what cuts it";
     CutNotCovered = "cut.not_covered", "Solids the cutting surface doesn't cover in plan";
     CutUncut = "cut.uncut", "Solids left uncut, nothing saved for them";
+    CutVolumeDiffers = "cut.volume_differs", "A solid whose parts below and above a cut don't add back to its volume";
     ExportLeftOut = "export.left_out", "Solids left out of an export, as their files don't read back the same";
     SeamLeftOut = "seam.left_out", "A seam left out of a suggested definition";
     SeamFloorAboveRoof = "seam.floor_above_roof", "A horizon whose floor lies above its roof";
@@ -162,6 +163,7 @@ codes! {
     ReservesUnderburden = "reserves.underburden", "Underburden a reserves run added below the last coal, outside the model";
     ReservesDefaulted = "reserves.defaulted", "Values a reserves run gave their defaults, by field and why";
     ReservesFormulaSaid = "reserves.formula_said", "What a reserves run's formula steps printed, by step, with the units and their volume";
+    ReservesNoTonnes = "reserves.no_tonnes", "Coal a reserves table holds a volume of with no tonnes beside it, or with tonnes by another basis's density, for want of a density";
     ReservesUnbalanced = "reserves.unbalanced", "Columns whose volume a reserves run didn't keep: what came out isn't what went in, by block";
     ReservesEnteredLost = "reserves.entered_lost", "Values a person entered in a reserves table on leaves a run again no longer makes, each with its value: not kept, never dropped silently";
     ReservesOutOfRange = "reserves.out_of_range", "Blocks thicker or wider than a reserves run's maximums";

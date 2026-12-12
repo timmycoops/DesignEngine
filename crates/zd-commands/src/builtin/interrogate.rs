@@ -13,6 +13,7 @@ use zd_geom::{EVERY_RL, Variable, cells_in_solid, column_volume_within, columns_
 use zd_io::{read_linked_grid, read_linked_surface};
 
 use super::in_parallel_watched;
+use super::solid::checked_input;
 use super::benches::{BENCH_FLOOR, BENCH_TOP, BENCHED_FROM};
 use super::blocks::word as words;
 use crate::{Code, Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome, Place};
@@ -174,6 +175,12 @@ impl Command for Interrogate {
                 Some(h) => blocks.push((object, solid, h.code.clone())),
                 None => unknown.entry(named).or_default().push(object.name.clone()),
             }
+        }
+        // As a cut's inputs are (engine rule 8): where a solid crosses itself its columns are counted twice, so it's refused
+        // before any are read. One with no saved check is checked now, and how many were is said once.
+        let mut checked_now = Vec::new();
+        for (object, solid, _) in &blocks {
+            checked_input("solid", &object.name, solid.crossings(), solid.mesh(), true, &mut checked_now)?;
         }
         let seams: BTreeSet<String> = blocks.iter().map(|(.., seam)| seam.clone()).collect();
 
@@ -481,6 +488,10 @@ impl Command for Interrogate {
                     .measured(changed.len() as f64, "files")
                     .on(model_object.id),
             );
+        }
+        if !checked_now.is_empty() {
+            let n = checked_now.len();
+            outcome.notes.push(Note::info(format!("{n} solid{} had no saved check for crossings, so {} checked now: none crosses itself", if n == 1 { "" } else { "s" }, if n == 1 { "was" } else { "were" })));
         }
         Ok(outcome)
     }

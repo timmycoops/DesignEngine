@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use zd_io::{MeshFile, MeshSelection, SurfaceImport, find_mesh_files, read_surface};
 
+use super::blocks::ADDS_UP;
 use super::exchange::describe_dxf_faces;
 use super::in_parallel_watched;
 use super::surface::{MeshParams, check_crossings, check_solid_crossings, default_tolerance, describe, describe_repair, describe_vulcan, mesh_params, mm, site};
@@ -37,6 +38,15 @@ impl Command for SolidFromMesh {
 
     fn run(&self, _inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let solid = Solid::new(p.mesh()?).map_err(CommandError::NotWatertight)?;
+        // Every other way in winds a solid to face out (an import's repair, a cut, a mirror); here the triangles are as
+        // written, and inside out they'd give a volume below zero to everything that reads it.
+        if solid.volume() <= 0.0 {
+            return Err(CommandError::Invalid(format!(
+                "'{}' is wound inside out or encloses nothing (volume {:.3} m³): give each triangle counter-clockwise seen from outside",
+                p.name,
+                solid.volume()
+            )));
+        }
         let (crossings, checked) = check_solid_crossings(solid.mesh(), p.tolerance);
         refuse_crossings("solid", &p.name, &crossings)?;
         let solid = solid.with_crossings(crossings);
@@ -904,6 +914,16 @@ fn resolve_crossings(mesh: &TriMesh, tolerance: f64) -> Result<(TriMesh, UnionLo
     Err(first_failure.unwrap_or_default())
 }
 
+/// A warning where a cut's parts don't add back to their solid: below + above more than a millionth of its volume
+/// ([`ADDS_UP`], as benches and blocks are held to) from it. Within that it's rounding, and nothing is said.
+fn cut_volume_differs(name: &str, input: f64, below: f64, above: f64) -> Option<Note> {
+    let difference = below + above - input;
+    (difference.abs() > ADDS_UP * input.abs()).then(|| {
+        let text = format!("'{name}': below and above come to {difference:+.3} m³ against its {input:.3} m³");
+        Note::warning(Code::CutVolumeDiffers, text).measured(difference, "m3")
+    })
+}
+
 /// Refuses a mesh that crosses itself: crossings are fixed at source, never here.
 fn refuse_crossings(what: &str, name: &str, crossings: &Crossings) -> Result<(), CommandError> {
     let (Some(first), CrossingCheck::Search { tolerance } | CrossingCheck::SolidSearch { tolerance }) = (crossings.at.first(), crossings.check) else {
@@ -1118,6 +1138,9 @@ impl Command for CutBySurface {
             if difference > worst.0 {
                 worst = (difference, object.name.as_str(), cut.input_volume);
             }
+            if let Some(note) = cut_volume_differs(&object.name, cut.input_volume, cut.below_volume, cut.above_volume) {
+                outcome.notes.push(note.on(object.id));
+            }
             if !cut.design_covers_solid {
                 uncovered.push(object.name.clone());
             }
@@ -1171,7 +1194,8 @@ impl Command for CutBySurface {
         outcome = outcome.message(match worst {
             (0.0, _, _) => "volume kept by every cut: below + above equal to the solid".to_string(),
             (difference, name, volume) => format!(
-                "volume kept by every cut: below + above within {difference:.6} m3 of the solid, the most for '{name}' ({:.1e} of its {volume:.3} m3)",
+                "volume {} by every cut: below + above within {difference:.6} m3 of the solid, the most for '{name}' ({:.1e} of its {volume:.3} m3)",
+                if difference > ADDS_UP * volume.abs() { "not kept" } else { "kept" },
                 difference / volume.abs().max(f64::MIN_POSITIVE)
             ),
         });
@@ -1284,6 +1308,17 @@ mod tests {
 
     const E: f64 = 650_000.0;
     const N: f64 = 7_450_000.0;
+
+    /// A 1,000 m³ solid cut 600 below: its parts may be a millionth of it, 0.001 m³, from adding back. 0.002 m³ short
+    /// is warned of with the difference; 0.0005 m³ over is rounding.
+    #[test]
+    fn a_cut_whose_parts_don_t_add_back_is_warned_of_past_a_millionth() {
+        let note = cut_volume_differs("B1", 1000.0, 600.0, 399.998).expect("0.002 m³ short");
+        assert_eq!(note.code, Some(Code::CutVolumeDiffers));
+        assert!(note.text.contains("'B1': below and above come to -0.002 m³ against its 1000.000 m³"), "{}", note.text);
+        assert!(cut_volume_differs("B1", 1000.0, 600.0, 400.0005).is_none());
+        assert!(cut_volume_differs("B1", 1000.0, 600.0, 400.0).is_none());
+    }
 
     /// A 10 m cube from `x` east of the origin, wound outward.
     fn cube(x: f64) -> TriMesh {
