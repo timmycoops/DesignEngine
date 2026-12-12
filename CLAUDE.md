@@ -123,11 +123,11 @@ Vulcan formats, Deswik `.dcf` drawings and Spry `.spry` projects are read, never
 ## Repo layout
 
 ```
-crates/zd-core       object types, ids, layers
+crates/zd-core       object types, ids, layers; a dataflow's fields and how each adds up
 crates/zd-geom       projection, offsets, triangulation, booleans, section lines
 crates/zd-commands   typed commands, registry, run log
 crates/zd-io         DXF/CSV/OMF import-export, zips and folders of solids, Parquet project store
-crates/zd-reserves   reserves dataflow: block columns, units, labels, splits, fields that add up (0070); benches joined by in situ share, put back at writes (0071)
+crates/zd-reserves   reserves dataflow's column engine, on zd-core's fields: block columns, units, labels, splits (0070); benches joined by in situ share, put back at writes (0071)
 crates/zd-script     formulas a planner edits, in Starlark: checked on save, run on units, traced line by line (0077)
 crates/zd-py         PyO3 bindings (Phase 1)
 crates/zd-licence    licence files: signed, checked on the machine, the modules they turn on; `zdlic` issues them (0098)
