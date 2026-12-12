@@ -20,10 +20,8 @@ use crate::worker_threads;
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
-/// How far the area filled may stray from the area enclosed, as a share of it.
-const AREA_TOLERANCE: f64 = 1e-6;
-/// How far a surface's line may run backwards along the section (m): rounding, not a real fold.
-const ALONG_TOLERANCE: f64 = 1e-6;
+use crate::tol::SECTION_FILL_AREA_TOLERANCE as AREA_TOLERANCE;
+use crate::tol::SECTION_FILL_ALONG_TOLERANCE as ALONG_TOLERANCE;
 
 /// What a section's closed loops fill.
 #[derive(Debug, Clone, Default, PartialEq)]

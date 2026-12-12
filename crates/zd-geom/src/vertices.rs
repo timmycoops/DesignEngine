@@ -7,8 +7,7 @@ use zd_core::Polyline;
 use crate::GeomError;
 use crate::string::plan_crossings;
 
-/// A vertex this close in plan to one already there is that vertex (m).
-const ON_A_VERTEX: f64 = 1e-6;
+use crate::tol::VERTICES_ON_A_VERTEX as ON_A_VERTEX;
 
 /// The vertices picked, each once, in order along the string; refused if one isn't on it or none is picked.
 pub fn picked_in_order(line: &Polyline, picked: &[usize]) -> Result<Vec<usize>, GeomError> {

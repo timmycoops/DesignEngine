@@ -17,8 +17,7 @@ use crate::cut::{from_manifold, to_manifold};
 use crate::layers::without_flaps;
 use crate::{GeomError, TinyEdges, join_tiny_edges};
 
-/// A piece with less volume than this (m³) is nothing: a level only touching the solid.
-const NOTHING: f64 = 1e-6;
+use crate::tol::BENCHES_NOTHING as NOTHING;
 
 /// The most levels one set of benches may have: 0 to 500 every 10 m is 51.
 pub const MAX_LEVELS: usize = 100_000;

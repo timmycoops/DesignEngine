@@ -10,8 +10,7 @@ use crate::slice::SectionPlane;
 /// Two ends of a cut line's segment, in mine grid coordinates.
 pub type CutSegment = [[f64; 3]; 2];
 
-/// How close to a point a dragged vertex's own segments are taken to touch it (m).
-const TOUCHING: f64 = 1e-6;
+use crate::tol::SECTION_SNAP_TOUCHING as TOUCHING;
 
 /// The segments nearest the cursor that are tried against each other for crossings.
 const CROSSING_SEGMENTS: usize = 64;

@@ -16,7 +16,7 @@ pub struct Rounded {
     pub tightened: bool,
 }
 
-const SAME: f64 = 1e-9;
+use crate::tol::FILLET_SAME as SAME;
 
 /// Every corner of `line` turning more than `angle` degrees in plan rounded to `radius` metres, a vertex every `spacing`
 /// metres along each arc. A leg between two corners being rounded lends each half its length; a leg to an open string's

@@ -14,9 +14,7 @@ use zd_core::Polyline;
 
 use crate::GeomError;
 
-/// Points closer than this in plan (m) are one point: well under any tolerance a planner sets, well over the
-/// rounding of mine grid coordinates.
-const SAME_POINT: f64 = 1e-6;
+use crate::tol::POLYGONS_SAME_POINT as SAME_POINT;
 
 /// A closed area of the lines.
 #[derive(Debug, Clone)]

@@ -39,12 +39,9 @@ use crate::{Corner, EdgeRule, OffsetSide, drape_string, filter_string, offset_st
 
 type P3 = [f64; 3];
 
-/// Plan distance within which a road passes through a wall's vertex (m).
-const AT_VERTEX: f64 = 1e-7;
-/// Plan distance under which a road's start is on a toe vertex (m).
-const SAME_POINT: f64 = 1e-6;
-/// A gap up to the target this small is rounding (m).
-const ON_TARGET: f64 = 1e-7;
+use crate::tol::ROAD_AT_VERTEX as AT_VERTEX;
+use crate::tol::ROAD_SAME_POINT as SAME_POINT;
+use crate::tol::ROAD_ON_TARGET as ON_TARGET;
 /// How far past the end of its pit-side edge a road's wall-side edge may run to come out on the surface (m).
 const MOST_RUN_OUT: f64 = 200.0;
 /// How often that run out reads the surface (m).
@@ -984,7 +981,7 @@ fn berm_opening_part(crest: &Polyline, line: &Polyline, top: P3, taper: f64, mos
 /// Straight across a berm from a road's top, square to the crest behind the road, by the berm's width there: the way
 /// across in plan, and the way the road was going along the crest when it came up.
 fn across_crest(crest: &Polyline, top: RoadTop, width: EdgeRule<'_>, side: OffsetSide) -> ([f64; 2], [f64; 2]) {
-    const ON: f64 = 1e-3;
+    use crate::tol::ROAD_ACROSS_CREST_ON as ON;
     let n = crest.vertices.len();
     let ends = |i: usize| (crest.vertices[i], crest.vertices[(i + 1) % n]);
     let gap = |i: usize| {
@@ -1602,9 +1599,7 @@ fn corners_across<'a>(start: P3, wall_start: P3, line: impl Iterator<Item = &'a 
     found.into_iter().map(|(_, p)| p).collect()
 }
 
-/// How close in plan a corner is to a road's bottom edge, or to an end of it, to be on it: the millimetre a face's
-/// pieces are welded at.
-const ACROSS_GAP: f64 = 1e-3;
+use crate::tol::ROAD_ACROSS_GAP as ACROSS_GAP;
 
 /// The pit-side edge reaches the target before the wall-side edge does where the target rises behind it:
 /// the edge is carried straight on at its grade until it comes out on the target too.

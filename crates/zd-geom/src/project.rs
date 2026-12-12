@@ -44,12 +44,9 @@ pub struct ProjectedString {
 
 /// A mitre however sharp the corner, as the hip between two walls runs.
 const TRUE_MITRE: f64 = 1e9;
-/// A vertex this close to the straight line through its neighbours is in line with them (m).
-const IN_LINE: f64 = 1e-6;
-/// How far a vertex's place square across may be from the new line and still go on it (m).
-const ON_THE_LINE: f64 = 1e-6;
-/// A string this straight at a vertex, as the sine of its turn, has no corner there for an offset to keep.
-const STRAIGHT: f64 = 1e-9;
+use crate::tol::PROJECT_IN_LINE as IN_LINE;
+use crate::tol::PROJECT_ON_THE_LINE as ON_THE_LINE;
+use crate::tol::PROJECT_STRAIGHT as STRAIGHT;
 
 /// `line` projected on `side`, looking along it, `direction` at `batter_degrees` from horizontal, measured square to
 /// the string in plan, to `to`.

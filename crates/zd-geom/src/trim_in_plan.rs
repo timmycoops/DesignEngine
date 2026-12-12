@@ -17,8 +17,7 @@ use crate::merge_surfaces::upper_skin;
 use crate::string_cut::{Trimmed, WHOLLY_INSIDE, WHOLLY_OUTSIDE};
 use crate::{GeomError, Side, clip_string, close_surface_to_halfspace, cut_solid_by_polygons};
 
-/// A grid node this close to the string in plan lies on it, and is kept whichever side is (m).
-pub const ON_THE_TRIM: f64 = 1e-6;
+pub use crate::tol::TRIM_IN_PLAN_ON_THE_TRIM as ON_THE_TRIM;
 
 /// What a trim leaves of a thing.
 #[derive(Debug, Clone, PartialEq)]

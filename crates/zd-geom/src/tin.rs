@@ -14,11 +14,9 @@ use spade::handles::FixedVertexHandle;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use zd_core::{Polyline, TriMesh};
 
-/// Strings this close in height where they cross or touch in plan are at one height there (m).
-pub const SAME_HEIGHT: f64 = 1e-3;
+pub use crate::tol::TIN_SAME_HEIGHT as SAME_HEIGHT;
 
-/// A vertex this close to a bounding string's edge in plan is on it, not outside it (m).
-const ON_THE_BOUND: f64 = 1e-3;
+use crate::tol::TIN_ON_THE_BOUND as ON_THE_BOUND;
 
 /// The longest edge the hull keeps, unless set (m).
 pub const LONGEST_HULL_EDGE: f64 = 200.0;

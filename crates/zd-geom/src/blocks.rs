@@ -13,8 +13,7 @@ use zd_core::TriMesh;
 use crate::cut::{from_manifold, to_manifold};
 use crate::{GeomError, TinyEdges, join_tiny_edges};
 
-/// A piece with less volume than this (m³) is nothing: a polygon only touching the solid.
-const NOTHING: f64 = 1e-6;
+use crate::tol::BLOCKS_NOTHING as NOTHING;
 
 /// A solid's piece inside one polygon.
 #[derive(Debug, Clone)]

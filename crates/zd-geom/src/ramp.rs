@@ -58,10 +58,8 @@ pub enum RampShort {
     NeverMet,
 }
 
-/// A height this near the target is on it (m).
-const ON_TARGET: f64 = 1e-6;
-/// Plan distance under which two points are one (m).
-const SAME_POINT: f64 = 1e-9;
+use crate::tol::RAMP_ON_TARGET as ON_TARGET;
+use crate::tol::RAMP_SAME_POINT as SAME_POINT;
 /// A mitre reaching further than this many widths is a bend back on itself.
 const MOST_MITRE: f64 = 4.0;
 

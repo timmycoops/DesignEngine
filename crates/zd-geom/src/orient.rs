@@ -243,9 +243,7 @@ struct Shell {
     volume: f64,
 }
 
-/// A corner this close to another patch's surface along the ray (m) is on it, and says nothing
-/// about which side of it the patch lies.
-const ON_SURFACE: f64 = 1e-6;
+use crate::tol::ORIENT_ON_SURFACE as ON_SURFACE;
 
 /// Whether each closed patch lies inside an odd number of the others, so bounds a cavity (or a
 /// cavity in a piece inside a cavity). A patch is inside another when its box is, it encloses less,

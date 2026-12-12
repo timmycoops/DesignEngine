@@ -100,8 +100,7 @@ pub fn join_faces(faces: &[&TriMesh], tolerance: f64) -> Result<(TriMesh, JoinLo
     Ok((mesh, JoinLog { faces: faces.len(), weld, stitched, filled }))
 }
 
-/// Corners closer than this (m) are one point, whichever faces they're on.
-const SAME_POINT: f64 = 1e-9;
+use crate::tol::STRIPS_SAME_POINT as SAME_POINT;
 
 /// `mesh` with each corner on a face's edge made one with the nearest corner on another face's edge within `tolerance`:
 /// the joined mesh, how many corners were made one with another, and the furthest any moved (m). Corners are taken in

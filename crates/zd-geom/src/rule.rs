@@ -15,8 +15,7 @@ use crate::string::segment_crossing;
 use crate::wall::{nearest_along, segment_count};
 use crate::{GeomError, OffsetSide};
 
-/// Crossings of a solid closer than this along an edge are one (m).
-const SAME_CROSSING: f64 = 1e-6;
+use crate::tol::RULE_SAME_CROSSING as SAME_CROSSING;
 
 /// A closed solid to ask whether a point is inside. Built once for a run, as it holds a BVH.
 pub struct SolidRegion {

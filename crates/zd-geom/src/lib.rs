@@ -43,6 +43,7 @@ mod from_surfaces;
 mod string;
 mod string_cut;
 mod strips;
+mod tol;
 mod transform;
 mod vertices;
 mod wall;

@@ -29,9 +29,7 @@ use crate::worker_threads;
 
 type P = [f64; 3];
 
-/// Faces and points closer than this (m) coincide: rounding, in mine grid coordinates worked about
-/// a whole-metre origin.
-pub const COINCIDENT: f64 = 1e-9;
+pub use crate::tol::CROSSINGS_COINCIDENT as COINCIDENT;
 
 /// Which rules a search applies to faces within the tolerance of one plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

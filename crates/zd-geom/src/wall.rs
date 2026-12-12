@@ -46,25 +46,18 @@ use crate::{Corner, EdgeRule, GeomError, OffsetSide, drape_string, filter_string
 
 type P3 = [f64; 3];
 
-/// Plan distance under which two string vertices are one (m).
-const SAME_POINT: f64 = 1e-6;
-/// Room for rounding on a position (m).
-const NEAR: f64 = 1e-9;
-/// A gap up to the target this small is rounding, not height: the string is on the target there. A
-/// string registered on a grid and stepped to that same grid is only ever this far off it.
-const ON_TARGET: f64 = 1e-7;
-/// Hips this close to parallel never meet: 1e-10 rad squared.
-const PARALLEL: f64 = 1e-20;
-/// How much of a wall polygon the triangles may miss.
-const AREA_TOLERANCE: f64 = 1e-6;
+use crate::tol::WALL_SAME_POINT as SAME_POINT;
+use crate::tol::WALL_NEAR as NEAR;
+use crate::tol::WALL_ON_TARGET as ON_TARGET;
+use crate::tol::WALL_PARALLEL as PARALLEL;
+use crate::tol::WALL_AREA_TOLERANCE as AREA_TOLERANCE;
 /// How many times the plan distance a hip that doesn't rise is run out, more than a sharp mitre needs.
 const MITRE_REACH: f64 = 8.0;
 /// The most a transition's hip leans, short of running along the string.
 const MOST_LEAN: f64 = 89.9999;
 /// Mitres on a berm's inside line reaching farther than this many widths are bevelled.
 const BERM_MITRE_LIMIT: f64 = 4.0;
-/// A berm of no width on one edge next to a wider one, which a plane can't quite be (m).
-const LEAST_WIDTH: f64 = 1e-3;
+use crate::tol::WALL_LEAST_WIDTH as LEAST_WIDTH;
 /// How often along a line a wall's height is read, to find where it passes a minimum bench (m).
 const BENCH_SAMPLE: f64 = 5.0;
 /// The turn past which a line has a corner, where walls meet in a hip (degrees).
@@ -72,17 +65,12 @@ const CORNER_TURN: f64 = 30.0;
 /// Slopes this close, as a share of the steeper, are one batter where a string turns at all. A wall above a
 /// road differs from the wall behind it by this little, on purpose, so the two are parallel.
 const SAME_SLOPE: f64 = 0.02;
-/// How far a string has to turn for two walls to have a hip of their own: the sine of the angle.
-const TURNS: f64 = 1e-3;
-/// Walls whose planes are this close to one, as the sine of the angle between them, need no fold between them: they
-/// part by less than a millimetre in a kilometre. A wall above a road is parallel to the wall behind it on purpose.
-const ONE_PLANE: f64 = 1e-9;
+use crate::tol::WALL_TURNS as TURNS;
+use crate::tol::WALL_ONE_PLANE as ONE_PLANE;
 /// How far a hip between walls of one batter has to lean out from both feet, as the sine of the angle, to stand
 /// clear of the walls beside them.
 const CLEAR_OF_FEET: f64 = 1e-2;
-/// Under this, as a share of the way out, a hip after a closing goes neither out nor in: its neighbours are back to
-/// back.
-const BACK_TO_BACK: f64 = 1e-3;
+use crate::tol::WALL_BACK_TO_BACK as BACK_TO_BACK;
 /// The most a target has to stand clear of a string for a crest to leave it, where it only just lifts off at a vertex
 /// and the crest comes straight back down (m).
 const MOST_LIFT: f64 = 1e-2;

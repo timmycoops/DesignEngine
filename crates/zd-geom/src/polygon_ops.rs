@@ -12,9 +12,7 @@ use zd_core::Polyline;
 
 use crate::GeomError;
 
-/// A point from the area work this close in plan to a vertex or an edge of the strings it came from is on it (m). The
-/// area work rounds its points far finer than this.
-pub const ON_A_POLYGON: f64 = 1e-6;
+pub use crate::tol::POLYGON_OPS_ON_A_POLYGON as ON_A_POLYGON;
 
 /// What is made of the two sets of closed strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
