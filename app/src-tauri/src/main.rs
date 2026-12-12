@@ -190,7 +190,7 @@ fn main() {
             // stays and the app is told to ask Save, Don't save or Cancel. Nothing to lose closes at once.
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
-                && window.state::<state::AppState>().app.lock().is_ok_and(|app| app.would_lose_work())
+                && window.state::<state::AppState>().app.lock().would_lose_work()
             {
                 api.prevent_close();
                 let _ = window.emit("close-asked", ());
@@ -200,10 +200,8 @@ fn main() {
         .expect("error while building Zovlyn Pit Design")
         .run(|handle, event| {
             // However the app closes, the project file is let go of, so its lock note doesn't outlive the window.
-            if let RunEvent::Exit = event
-                && let Ok(mut app) = handle.state::<state::AppState>().app.lock()
-            {
-                app.closing();
+            if let RunEvent::Exit = event {
+                handle.state::<state::AppState>().app.lock().closing();
             }
         });
 }
