@@ -286,7 +286,7 @@ impl Session {
         let store_error = |e: zd_io::StoreError| CommandError::Store(e.to_string());
         let (project, run_log, links, store, converted) = if path.is_dir() {
             let opened = ProjectStore::open(path).map_err(store_error)?;
-            (opened.project, opened.run_log, Vec::new(), None, Vec::new())
+            (opened.project, opened.run_log, Vec::new(), None, opened.converted)
         } else {
             let (store, read) = ZdpStore::open(path).map_err(store_error)?;
             (read.project, read.run_log, read.links, Some(Arc::new(Mutex::new(store))), read.converted)

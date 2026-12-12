@@ -41,11 +41,12 @@ use zd_core::{
     SeamModel, Solid, Surface, Table as ResultsTable, TableColumn, TriMesh, Workflow,
 };
 
+pub use crate::migrate::ZDP_VERSION;
+use crate::migrate::{MIGRATIONS, Migration, Stored, migrate};
 use crate::seam::fnv1a;
 use crate::store::{StoreError, saved_display};
 
 pub const ZDP_FORMAT: &str = "zdp";
-pub const ZDP_VERSION: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 const OBJECTS: &str = "objects.parquet";
 const STRINGS: &str = "strings.parquet";
@@ -54,8 +55,9 @@ const RUN_LOG: &str = "runlog.json";
 const GROUP: usize = 1000;
 /// A mesh with more triangles than this goes in entries of its own.
 const LARGE_MESH: usize = 1_000_000;
-/// Each table's version. A table changes only by columns that may be empty, or by a new version that this
-/// build's readers know; a file naming a newer one is refused.
+/// Each Parquet table's version. A table changes only by columns that may be empty, or by a new version that this
+/// build's readers know; a file naming a newer one is refused. The file's own version, [`ZDP_VERSION`], moves with
+/// any change to what a file holds (decision 0126).
 const TABLES: [(&str, u32); 7] = [("objects", 1), ("attributes", 1), ("meshes", 1), ("grids", 1), ("strings", 1), ("runlog", 1), ("tables", 1)];
 
 /// Where a project's entries are kept: a folder for tests, one zip file from stage 2.
@@ -139,6 +141,27 @@ pub struct ReadProject {
     /// What opening it converted (Table model, decision 10): a line a table saved before this build, counts and field
     /// names only. The file keeps its old form until it's saved.
     pub converted: Vec<String>,
+    /// The version the file was saved at: this build's, or an older one brought up to it as it was read.
+    pub version: u32,
+    /// Whether bringing an older file up to this build's version rewrote anything in it (decision 0126).
+    pub rewritten: bool,
+}
+
+/// The first thing read from a manifest: enough to refuse a file from a newer build before the rest, which that
+/// build may have changed, is read.
+#[derive(Deserialize)]
+struct ManifestHead {
+    format: String,
+    version: u32,
+}
+
+/// The manifest, once its format and version are known to be ones this build reads.
+fn checked_manifest(bytes: &[u8], this_version: u32) -> Result<Manifest, StoreError> {
+    let head: ManifestHead = serde_json::from_slice(bytes).map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))?;
+    if head.format != ZDP_FORMAT || head.version > this_version || head.version == 0 {
+        return Err(StoreError::Version { format: head.format, version: head.version });
+    }
+    serde_json::from_slice(bytes).map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))
 }
 
 /// A folder a seam model reads its grids from, where it was when the project was saved: as the model gives it, and
@@ -852,11 +875,13 @@ impl Table {
 /// Reads a project from its container: every entry is checked against the manifest's size and checksum before
 /// any is used, and nothing is half read.
 pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, StoreError> {
+    read_through(input, MIGRATIONS, ZDP_VERSION)
+}
+
+/// [`read_project`] by a build writing `this_version`, with `steps` to bring an older file up to it.
+pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration], this_version: u32) -> Result<ReadProject, StoreError> {
     let start = Instant::now();
-    let manifest: Manifest = serde_json::from_slice(&input.get(MANIFEST)?).map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))?;
-    if manifest.format != ZDP_FORMAT || manifest.version > ZDP_VERSION {
-        return Err(StoreError::Version { format: manifest.format, version: manifest.version });
-    }
+    let manifest = checked_manifest(&input.get(MANIFEST)?, this_version)?;
     for (table, version) in &manifest.tables {
         let known = TABLES.iter().find(|(t, _)| t == table).map(|(_, v)| *v);
         if known.is_none_or(|k| *version > k) {
@@ -884,7 +909,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
         return Err(StoreError::Format(format!("{OBJECTS} holds {rows} objects, the manifest {}", manifest.objects)));
     }
     let strings = Table::decode(STRINGS, take(STRINGS)?)?;
-    let run_log = entries.remove(RUN_LOG).map(|b| String::from_utf8(b).map_err(|_| StoreError::Format(format!("{RUN_LOG} is not text")))).transpose()?;
+    let mut run_log = entries.remove(RUN_LOG).map(|b| String::from_utf8(b).map_err(|_| StoreError::Format(format!("{RUN_LOG} is not text")))).transpose()?;
 
     // What's left is attribute groups, meshes and grids: decoded across cores.
     let mut rest: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
@@ -931,7 +956,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
     let (closed, counts, mesh) = (objects.bools_opt("closed")?, objects.u64s_opt("vertices")?, objects.strs_opt("mesh")?);
     let (vertex_start, vertex_count, triangle_start, triangle_count) =
         (objects.u64s_opt("vertex_start")?, objects.u64s_opt("vertex_count")?, objects.u64s_opt("triangle_start")?, objects.u64s_opt("triangle_count")?);
-    let (crossings, grid, body) = (objects.strs_opt("crossings")?, objects.strs_opt("grid")?, objects.strs_opt("body")?);
+    let (crossings, grid, mut body) = (objects.strs_opt("crossings")?, objects.strs_opt("grid")?, objects.strs_opt("body")?);
     let (origin_x, origin_y, cell_x, cell_y, cols, grid_rows) =
         (objects.f64s_opt("origin_x")?, objects.f64s_opt("origin_y")?, objects.f64s_opt("cell_x")?, objects.f64s_opt("cell_y")?, objects.u64s_opt("cols")?, objects.u64s_opt("rows")?);
 
@@ -987,7 +1012,20 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
         by_first.insert(row, body?);
     }
 
+    // A file older than this build: its JSON is brought up to this version before any of it is read (decision 0126).
     let mut converted = Vec::new();
+    let mut rewritten = false;
+    if manifest.version < this_version {
+        let mut stored = Stored::new().with_run_log(run_log.take());
+        let kept: Vec<(usize, usize)> = (0..rows).filter_map(|row| body[row].take().map(|json| (row, stored.push(&kinds[row], &names[row], json)))).collect();
+        converted.extend(migrate(&mut stored, manifest.version, steps).map_err(StoreError::Format)?);
+        for (row, at) in kept {
+            body[row] = Some(stored.body(at).to_string());
+        }
+        run_log = stored.take_run_log();
+        rewritten = stored.rewritten();
+    }
+
     for row in 0..rows {
         let body = match kinds[row].as_str() {
             "string" => {
@@ -1095,7 +1133,7 @@ pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, Stor
     // as the file is read, at the same revisions.
     converted.extend(zd_core::starter_steps::one_list_on_open(&mut built));
     let project = Project::from_saved(manifest.layers, built).map_err(StoreError::Project)?.with_hidden(manifest.hidden).with_display(manifest.display);
-    Ok(ReadProject { project, run_log, links: manifest.links, ms: start.elapsed().as_secs_f64() * 1e3, converted })
+    Ok(ReadProject { project, run_log, links: manifest.links, ms: start.elapsed().as_secs_f64() * 1e3, converted, version: manifest.version, rewritten })
 }
 
 /// One attribute group's objects and their attributes, read straight from the table's arrays: each name is looked
@@ -1385,14 +1423,20 @@ impl ZdpStore {
 
     /// Reads a project file, and takes its lock unless someone else holds it.
     pub fn open(path: impl Into<PathBuf>) -> Result<(ZdpStore, ReadProject), StoreError> {
+        ZdpStore::open_through(path, MIGRATIONS, ZDP_VERSION)
+    }
+
+    /// [`ZdpStore::open`] by a build writing `this_version`, with `steps` to bring an older file up to it.
+    pub(crate) fn open_through(path: impl Into<PathBuf>, steps: &[Migration], this_version: u32) -> Result<(ZdpStore, ReadProject), StoreError> {
         let path = path.into();
         let container = read_zip(&path)?;
-        let read = read_project(&container)?;
+        let read = read_through(&container, steps, this_version)?;
         let mut store = ZdpStore::create(path);
         // What was read is what's saved: the cache is filled from the file's own entries when its tables are this
-        // build's, else by encoding them, so the first save encodes only what changes.
-        let manifest: Manifest = serde_json::from_slice(&container.get(MANIFEST)?).map_err(|e| StoreError::Format(format!("{MANIFEST}: {e}")))?;
-        let current = manifest.version == ZDP_VERSION && manifest.tables == TABLES.iter().map(|(t, v)| (t.to_string(), *v)).collect::<BTreeMap<_, _>>();
+        // build's and nothing in it was rewritten as it was read, else by encoding them, so the first save encodes
+        // only what changes. An older file that reads as it is has the entries this build would write.
+        let manifest = checked_manifest(&container.get(MANIFEST)?, this_version)?;
+        let current = !read.rewritten && manifest.tables == TABLES.iter().map(|(t, v)| (t.to_string(), *v)).collect::<BTreeMap<_, _>>();
         let snapshot = Snapshot::of(&read.project);
         let content = if current {
             let checksums: HashMap<String, u64> = manifest.entries.iter().filter_map(|e| u64::from_str_radix(&e.fnv1a, 16).ok().map(|f| (e.name.clone(), f))).collect();
@@ -1400,8 +1444,9 @@ impl ZdpStore {
         } else {
             encode_tables(&snapshot, &mut store.cache)?.content
         };
-        // Keyed by the links the file holds: a file that has moved since saves its new ways to the grids.
-        store.saved = Some(with_links(content, &manifest.links));
+        // Keyed by the links the file holds: a file that has moved since saves its new ways to the grids. A file
+        // rewritten as it was read is not what's in memory, so the next save writes it, at this build's version.
+        store.saved = (!read.rewritten).then(|| with_links(content, &manifest.links));
         store.take_lock()?;
         Ok((store, read))
     }
@@ -1467,3 +1512,6 @@ impl Drop for ZdpStore {
         }
     }
 }
+
+#[cfg(test)]
+mod version_tests;

@@ -13,6 +13,7 @@ mod dxf;
 mod error;
 mod library;
 mod mesh_files;
+mod migrate;
 mod seam;
 mod spry;
 mod stamp;
@@ -33,6 +34,7 @@ pub use deswik::{DESWIK_LEVELS, DeswikDrawing, DeswikLayer, DeswikLog, DeswikMes
 pub use dxf::{ARC_SAGITTA, DxfDrawing, DxfEntity, DxfLog, DxfString, format_dxf, parse_dxf, read_dxf, write_dxf, write_dxf_3dfaces};
 pub use error::IoError;
 pub use mesh_files::{MeshFile, MeshSelection, find_mesh_files};
+pub use migrate::{MIGRATIONS, Migration, Rewrite, Stored, migrate, steps_problem};
 pub use seam::{
     DefinedHorizon, FolderCheck, LinkCheck, LinkedGrid, SeamDefinition, StackGrids, check_links, fingerprint_file, format_seam_definition, parse_seam_definition,
     read_linked_grid, read_linked_surface, read_seam_definition, read_stack_grids, write_seam_definition,
