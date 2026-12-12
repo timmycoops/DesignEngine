@@ -97,15 +97,7 @@ fn nearest_segment(string: &Polyline, p: [f64; 3]) -> Option<usize> {
 
 /// Whether a plan point is inside a closed line, by counting crossings.
 pub(crate) fn inside_polygon(polygon: &Polyline, p: [f64; 3]) -> bool {
-    let n = polygon.vertices.len();
-    let mut inside = false;
-    for i in 0..n {
-        let (a, b) = (polygon.vertices[i], polygon.vertices[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            inside = !inside;
-        }
-    }
-    inside
+    crate::plan::inside(&polygon.vertices, p)
 }
 
 /// The way a segment of `string` faces, in degrees clockwise from grid north.

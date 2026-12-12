@@ -23,6 +23,7 @@ mod compare_surfaces;
 mod merge_surfaces;
 mod trim_in_plan;
 mod tin;
+mod plan;
 mod project;
 mod ramp;
 mod display_levels;

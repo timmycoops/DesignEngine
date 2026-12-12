@@ -121,18 +121,7 @@ fn section(ring: &Polyline, origin: [f64; 2]) -> CrossSection {
     CrossSection::from_polygons(&[ring])
 }
 
-/// A ring's signed area (anticlockwise positive).
-fn ring_area(ring: &[[f64; 2]]) -> f64 {
-    let n = ring.len();
-    let o = ring.first().copied().unwrap_or([0.0, 0.0]);
-    (0..n)
-        .map(|k| {
-            let (p, q) = (ring[k], ring[(k + 1) % n]);
-            (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1])
-        })
-        .sum::<f64>()
-        / 2.0
-}
+use crate::plan::signed_area as ring_area;
 
 fn distance2(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)

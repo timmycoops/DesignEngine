@@ -370,27 +370,9 @@ fn peel_hull(cdt: &Cdt, kept: &mut [bool], longest: f64) -> usize {
     peeled
 }
 
-fn ring_area(ring: &[[f64; 3]]) -> f64 {
-    let o = ring[0];
-    let mut twice = 0.0;
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
-    }
-    twice / 2.0
-}
+use crate::plan::signed_area as ring_area;
 
-fn inside_ring(ring: &[[f64; 3]], p: [f64; 2]) -> bool {
-    let mut inside = false;
-    let n = ring.len();
-    for i in 0..n {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            inside = !inside;
-        }
-    }
-    inside
-}
+use crate::plan::inside as inside_ring;
 
 fn near_ring(ring: &[[f64; 3]], p: [f64; 2]) -> bool {
     let n = ring.len();

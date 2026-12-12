@@ -1,4 +1,4 @@
-# 0128 — Every tolerance the geometry works to is kept in one place, each with the value it had; bringing the ones that disagree to one value is a later step, each value agreed first
+# 0128 — Every tolerance the geometry works to is kept in one place, each with the value it had, and a ring's area and a point in a ring are written once; bringing the ones that disagree to one value is a later step, each value agreed first
 
 Date: 2026-12-12 · Status: accepted (Tim, 2026-12-12: "Yes agree - go for it", to the order of the review's structural
 items; this is the first step of the third, "plan geometry and tolerances in two steps")
@@ -11,6 +11,9 @@ walls, roads and polygons and 1e-9 m in the ramps and strips; "a height is on th
 and roads and 1e-6 m in the ramps. Nobody chose those differences: each file was written to its own case. A corner
 one tool calls the same point another can call two, and where two tools meet (a road on a wall, a face cut through
 a solid) that is where slivers and missed joins come from.
+
+The plan geometry under them was written over and over as well: a ring's signed area nine times, a point inside a
+ring seven times, two segments crossing six times.
 
 Making them agree changes results, so it can't be done in one go or on anyone's guess.
 
@@ -44,6 +47,11 @@ Making them agree changes results, so it can't be done in one go or on anyone's 
    merges.
 6. **A new tolerance goes in `tol.rs`, in its group.** A test in that file reads the crate's source and fails if a
    constant of a millimetre or finer is written anywhere else outside a file's tests.
+7. **A ring's signed area and a point in a ring are written once, in `zd-geom/src/plan.rs`**, the area worked about
+   the ring's first corner so mine grid coordinates lose nothing in the products. In step one only the files whose
+   arithmetic was already exactly that use it; a file that does the same sum in another order keeps its own until
+   step two, because the change moves its answer in the last digit, and a point lying on an edge can then fall the
+   other way.
 
 ## Built
 
@@ -57,6 +65,15 @@ Tests: `every_tolerance_is_kept_here` in `tol.rs`; one tool constant of a millim
 click must be) is named in it as kept on purpose. Every other engine test passes unchanged, which is the check that
 no result moved.
 
+**Plan geometry, step one** (2026-12-12). `plan.rs`: `signed_area`, `signed_area_by` (a ring of indices into a list
+of points) and `inside`, for points with or without a height. Five of the nine area routines (`polygon_ops`,
+`polygons`, `strips`, `tin`, `trim_in_plan`) and four of the seven point-in-ring routines (`blocks`, `polygons`,
+`tin`, `rule`) were the same arithmetic in the same order and now use it; 85 lines went. Tests in `plan.rs`, at mine
+grid coordinates, each answer exact: a 30 m by 20 m pad is 600 m² anticlockwise and −600 m² clockwise; a right
+triangle with legs of 12 m and 5 m is 30 m² at any RL; a ring of indices has its points' area; nothing and a line
+have none; points a millimetre inside and outside a pad; a point in a notch 10 m by 15 m is outside, the ring is
+450 m², and either way round holds the same points.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -65,5 +82,8 @@ no result moved.
 - The test stops reading a file at its first `#[cfg(test)]`, and sees only `f64` constants with a plain number.
 - The command layer's default welding tolerances (0.001 m for solids, seams and surfaces, 0.1 m for faces) are
   parameters a planner sets, not rounding, and stay where they are.
-- The plan geometry written several times over (segments crossing, a ring's area, a point in a ring) is the other half
-  of this item and follows as its own change.
+- Left for step two, each a small change to results: four area routines that multiply coordinates as they are
+  (`between` and `halfspace` work about a local origin already; `blocks` and `string` are used mostly for which way
+  round a ring runs); three point-in-ring routines that do the sum in another order (`compare_surfaces`,
+  `string_cut`, `halfspace`); and the six routines for two segments crossing (`string`, `string_cut`, `face`,
+  `polygons`, `section_snap`, `tin`), which differ in what they return and in how near an end counts as touching.

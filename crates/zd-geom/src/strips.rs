@@ -345,17 +345,7 @@ fn centroid(mesh: &TriMesh, ring: &[u32]) -> [f64; 3] {
     sum.map(|s| s / n)
 }
 
-/// A ring's area in plan (m²), positive counter-clockwise, worked about its first corner so mine-grid coordinates lose
-/// nothing in the products.
-fn signed_area(ring: &[[f64; 2]]) -> f64 {
-    let Some(&o) = ring.first() else { return 0.0 };
-    let mut twice = 0.0;
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
-    }
-    0.5 * twice
-}
+use crate::plan::signed_area;
 
 /// A place as a run reports it.
 pub fn place(p: [f64; 3]) -> String {
