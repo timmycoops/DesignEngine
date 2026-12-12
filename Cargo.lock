@@ -6095,7 +6095,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "zd-reserves",
 ]
 
 [[package]]
@@ -6157,6 +6156,7 @@ name = "zd-reserves"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "zd-core",
 ]
 
 [[package]]

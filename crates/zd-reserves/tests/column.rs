@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use zd_reserves::{AddUp, Amount, Became, BecameKind, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, Labels, Origin};
+use zd_reserves::{AddUp, Amount, Became, BecameKind, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, FieldsError, Labels, Origin};
 
 /// Summed fields share out by multiplication and subtraction, so a split's pieces add back to within this, relative.
 const BALANCE_TOLERANCE: f64 = 1e-12;
@@ -188,13 +188,13 @@ fn runs_group_neighbours_the_way_spry_groups_the_waste_above_a_seam_with_it() {
 fn fields_are_checked_once() {
     let v = || Field::new("volume", FieldKind::Volume, AddUp::Sum);
     let t = || Field::new("thickness", FieldKind::Thickness, AddUp::Sum);
-    assert_eq!(Fields::new(vec![v(), t(), v()]).unwrap_err(), ColumnError::DuplicateField("volume".into()));
-    assert_eq!(Fields::new(vec![t()]).unwrap_err(), ColumnError::NeedsOne { kind: "volume".into(), found: 0 });
+    assert_eq!(Fields::new(vec![v(), t(), v()]).unwrap_err(), FieldsError::DuplicateField("volume".into()));
+    assert_eq!(Fields::new(vec![t()]).unwrap_err(), FieldsError::NeedsOne { kind: "volume".into(), found: 0 });
     let averaged = Field::new("thickness", FieldKind::Thickness, AddUp::Volume);
-    assert_eq!(Fields::new(vec![v(), averaged]).unwrap_err(), ColumnError::NotSummed("thickness".into()));
+    assert_eq!(Fields::new(vec![v(), averaged]).unwrap_err(), FieldsError::NotSummed("thickness".into()));
     let ash = |d: &str| Field::new("ash", FieldKind::Quality, AddUp::Mass { density: d.into() });
-    assert!(matches!(Fields::new(vec![v(), t(), ash("rd")]), Err(ColumnError::NoDensity { .. })));
-    assert!(matches!(Fields::new(vec![v(), t(), ash("ash")]), Err(ColumnError::NoDensity { .. })));
+    assert!(matches!(Fields::new(vec![v(), t(), ash("rd")]), Err(FieldsError::NoDensity { .. })));
+    assert!(matches!(Fields::new(vec![v(), t(), ash("ash")]), Err(FieldsError::NoDensity { .. })));
     let mut c = Column::new(ColumnKey::default(), fields());
     let short = c.push_input(Origin::default(), 0, Labels::default(), vec![1.0]);
     assert!(matches!(short, Err(ColumnError::Values { expected: 7, got: 1, .. })));

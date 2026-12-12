@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
-use zd_reserves::AddUp;
+use crate::fields::AddUp;
 
 use crate::{ColumnKind, ColumnValues, Table, TableColumn};
 

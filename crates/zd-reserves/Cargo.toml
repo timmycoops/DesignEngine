@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+# A dataflow's fields are kept with the dataflow, in zd-core (the 10 Dec review, structure item 2).
+zd-core.workspace = true
