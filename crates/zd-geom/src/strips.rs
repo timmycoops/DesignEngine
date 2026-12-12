@@ -100,8 +100,7 @@ pub fn join_faces(faces: &[&TriMesh], tolerance: f64) -> Result<(TriMesh, JoinLo
     Ok((mesh, JoinLog { faces: faces.len(), weld, stitched, filled }))
 }
 
-/// Corners closer than this (m) are one point, whichever faces they're on.
-const SAME_POINT: f64 = 1e-9;
+use crate::tol::STRIPS_SAME_POINT as SAME_POINT;
 
 /// `mesh` with each corner on a face's edge made one with the nearest corner on another face's edge within `tolerance`:
 /// the joined mesh, how many corners were made one with another, and the furthest any moved (m). Corners are taken in
@@ -346,17 +345,7 @@ fn centroid(mesh: &TriMesh, ring: &[u32]) -> [f64; 3] {
     sum.map(|s| s / n)
 }
 
-/// A ring's area in plan (m²), positive counter-clockwise, worked about its first corner so mine-grid coordinates lose
-/// nothing in the products.
-fn signed_area(ring: &[[f64; 2]]) -> f64 {
-    let Some(&o) = ring.first() else { return 0.0 };
-    let mut twice = 0.0;
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
-    }
-    0.5 * twice
-}
+use crate::plan::signed_area;
 
 /// A place as a run reports it.
 pub fn place(p: [f64; 3]) -> String {

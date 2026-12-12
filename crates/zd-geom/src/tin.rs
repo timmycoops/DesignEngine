@@ -14,11 +14,9 @@ use spade::handles::FixedVertexHandle;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use zd_core::{Polyline, TriMesh};
 
-/// Strings this close in height where they cross or touch in plan are at one height there (m).
-pub const SAME_HEIGHT: f64 = 1e-3;
+pub use crate::tol::TIN_SAME_HEIGHT as SAME_HEIGHT;
 
-/// A vertex this close to a bounding string's edge in plan is on it, not outside it (m).
-const ON_THE_BOUND: f64 = 1e-3;
+use crate::tol::TIN_ON_THE_BOUND as ON_THE_BOUND;
 
 /// The longest edge the hull keeps, unless set (m).
 pub const LONGEST_HULL_EDGE: f64 = 200.0;
@@ -372,27 +370,9 @@ fn peel_hull(cdt: &Cdt, kept: &mut [bool], longest: f64) -> usize {
     peeled
 }
 
-fn ring_area(ring: &[[f64; 3]]) -> f64 {
-    let o = ring[0];
-    let mut twice = 0.0;
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
-    }
-    twice / 2.0
-}
+use crate::plan::signed_area as ring_area;
 
-fn inside_ring(ring: &[[f64; 3]], p: [f64; 2]) -> bool {
-    let mut inside = false;
-    let n = ring.len();
-    for i in 0..n {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            inside = !inside;
-        }
-    }
-    inside
-}
+use crate::plan::inside as inside_ring;
 
 fn near_ring(ring: &[[f64; 3]], p: [f64; 2]) -> bool {
     let n = ring.len();

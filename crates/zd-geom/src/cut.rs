@@ -27,9 +27,7 @@ pub struct CutResult {
     pub timings: CutTimings,
 }
 
-/// Edges shorter than this (m) are a boolean's leftovers, not detail: two of its corners a nanometre apart where two
-/// faces meet a third. The finest detail seen in real solids is hundredths of a millimetre (decision 0053).
-pub const TINY_EDGE: f64 = 1e-6;
+pub use crate::tol::CUT_TINY_EDGE as TINY_EDGE;
 
 /// What became of a mesh's edges under [`TINY_EDGE`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

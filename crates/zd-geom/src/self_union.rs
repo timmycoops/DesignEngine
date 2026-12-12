@@ -41,8 +41,7 @@ use crate::separate_touching_edges;
 
 type P = [f64; 3];
 
-/// Points closer than this (m) are the same point.
-const SNAP: f64 = 1e-6;
+use crate::tol::SELF_UNION_SNAP as SNAP;
 
 /// What [`self_union`] did.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -65,8 +64,7 @@ pub struct UnionLog {
 
 /// Rays on a side of the plan grid for the check.
 const CHECK_RAYS: usize = 160;
-/// The most the check may disagree, as a share of the volume.
-const CHECK_SHARE: f64 = 1e-4;
+use crate::tol::SELF_UNION_CHECK_SHARE as CHECK_SHARE;
 
 /// The surface of the solid a self-crossing closed mesh encloses, or why it could not be found.
 /// Crossings by less than `cut` (m) are not cut: [`COINCIDENT`](crate::COINCIDENT) cuts them all.

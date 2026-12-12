@@ -697,10 +697,7 @@ fn face_sheet(meshes: &[TriMesh], meets: &[[f64; 3]]) -> (TriMesh, (usize, f64))
     (crate::strips::stitch(split_at(welded, meets, SHEET_WELD), SHEET_WELD).0, (merged, furthest))
 }
 
-/// How close two corners of a face's pieces are to be made one (m), as `face.join` welds a strip's faces (0049). A
-/// corner worked out two ways, by a road climbing the wall and by the wall above it, or a wall that only just survives
-/// to the crest, lands a hair from itself, and the sliver between the two can fold.
-const SHEET_WELD: f64 = 1e-3;
+use crate::tol::FACE_SHEET_WELD as SHEET_WELD;
 
 /// A welded sheet with every triangle that has one of `points` part way along an edge split there, so the pieces that
 /// meet at the point share it. Nothing moves.
@@ -1685,7 +1682,7 @@ fn merge_stretches(stretches: &mut Vec<Stretch>, more: &[Stretch]) {
 /// there's no wall there, and that's where it was meant to finish, not a gap: rounding decides whether the
 /// walk sees it at all.
 fn across_a_road_end(stretch: &Stretch, roads: &[(usize, Polyline, Polyline)]) -> bool {
-    const SAME_POINT: f64 = 1e-6;
+    use crate::tol::FACE_ROAD_END_SAME_POINT as SAME_POINT;
     roads.iter().any(|(_, pit_edge, wall_edge)| {
         let ends = [pit_edge.vertices.last(), wall_edge.vertices.last()];
         [stretch.from, stretch.to].iter().all(|p| ends.iter().flatten().any(|end| (p[0] - end[0]).hypot(p[1] - end[1]) < SAME_POINT))
@@ -1776,8 +1773,7 @@ pub(crate) fn with_touches(toe: &Polyline, crest: &Polyline) -> Polyline {
 /// The batter a level sheet for a berm is sized for, flat enough to reach past any berm.
 const BERM_BATTER: f64 = 5.0;
 
-/// How close two points of a face are to be the same point (m).
-const WELD: f64 = 1e-6;
+use crate::tol::FACE_WELD as WELD;
 
 /// A cell of the weld's lattice and those touching it.
 fn cells_round([x, y, z]: [i64; 3]) -> impl Iterator<Item = [i64; 3]> {

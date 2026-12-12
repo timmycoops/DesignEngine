@@ -19,15 +19,13 @@ use std::collections::HashMap;
 
 use zd_core::TriMesh;
 
-/// A corner within this height of a grid (m) lies on it.
-const ON: f64 = 1e-6;
+use crate::tol::DRAPE_ON as ON;
 
 /// A triangle further off its grid than this (m) between its corners isn't laid on it: it doesn't follow the grid, as a
 /// berm built to a real seam grid does to within centimetres, and laid on it could fold over the walls beside it.
 const FURTHEST: f64 = 0.5;
 
-/// Plan points closer than this (m) are one corner.
-const SAME: f64 = 1e-7;
+use crate::tol::DRAPE_SAME as SAME;
 
 /// What draping did.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

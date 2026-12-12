@@ -12,9 +12,7 @@ use zd_core::Polyline;
 
 use crate::GeomError;
 
-/// A point from the area work this close in plan to a vertex or an edge of the strings it came from is on it (m). The
-/// area work rounds its points far finer than this.
-pub const ON_A_POLYGON: f64 = 1e-6;
+pub use crate::tol::POLYGON_OPS_ON_A_POLYGON as ON_A_POLYGON;
 
 /// What is made of the two sets of closed strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,18 +121,7 @@ fn section(ring: &Polyline, origin: [f64; 2]) -> CrossSection {
     CrossSection::from_polygons(&[ring])
 }
 
-/// A ring's signed area (anticlockwise positive).
-fn ring_area(ring: &[[f64; 2]]) -> f64 {
-    let n = ring.len();
-    let o = ring.first().copied().unwrap_or([0.0, 0.0]);
-    (0..n)
-        .map(|k| {
-            let (p, q) = (ring[k], ring[(k + 1) % n]);
-            (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1])
-        })
-        .sum::<f64>()
-        / 2.0
-}
+use crate::plan::signed_area as ring_area;
 
 fn distance2(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)

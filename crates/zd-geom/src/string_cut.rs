@@ -8,12 +8,9 @@ use zd_core::Polyline;
 use crate::GeomError;
 use crate::string::ON_THE_STRING;
 
-/// Cuts closer together along a string than this are the one cut, as where a cutting string passes through a vertex
-/// and so crosses both segments that meet there (m).
-const SAME_CUT: f64 = 1e-6;
+use crate::tol::STRING_CUT_SAME_CUT as SAME_CUT;
 
-/// A place along a string closer to a vertex than this is that vertex (m).
-const AT_A_VERTEX: f64 = 1e-9;
+use crate::tol::STRING_CUT_AT_A_VERTEX as AT_A_VERTEX;
 
 /// Why a clip leaves nothing of a string: it lies wholly on the side dropped.
 pub(crate) const WHOLLY_OUTSIDE: &str = "it lies wholly outside";

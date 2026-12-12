@@ -13,8 +13,7 @@ use zd_core::TriMesh;
 use crate::cut::{from_manifold, to_manifold};
 use crate::{GeomError, TinyEdges, join_tiny_edges};
 
-/// A piece with less volume than this (m³) is nothing: a polygon only touching the solid.
-const NOTHING: f64 = 1e-6;
+use crate::tol::BLOCKS_NOTHING as NOTHING;
 
 /// A solid's piece inside one polygon.
 #[derive(Debug, Clone)]
@@ -170,18 +169,7 @@ fn ring_area(ring: &[[f64; 2]]) -> f64 {
     (0..n).map(|k| ring[k][0] * ring[(k + 1) % n][1] - ring[(k + 1) % n][0] * ring[k][1]).sum::<f64>() / 2.0
 }
 
-/// Whether a point lies inside a ring (crossing count).
-fn inside(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let n = ring.len();
-    let mut within = false;
-    for k in 0..n {
-        let (a, b) = (ring[k], ring[(k + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            within = !within;
-        }
-    }
-    within
-}
+use crate::plan::inside;
 
 /// Whether two plan rings overlap by more than `least` (m²): each overlap as the two polygons, its area and its centre.
 pub fn polygons_overlapping(polygons: &[Vec<[f64; 2]>], least: f64) -> Vec<(usize, usize, f64, [f64; 2])> {

@@ -17,8 +17,7 @@ use crate::merge_surfaces::upper_skin;
 use crate::string_cut::{Trimmed, WHOLLY_INSIDE, WHOLLY_OUTSIDE};
 use crate::{GeomError, Side, clip_string, close_surface_to_halfspace, cut_solid_by_polygons};
 
-/// A grid node this close to the string in plan lies on it, and is kept whichever side is (m).
-pub const ON_THE_TRIM: f64 = 1e-6;
+pub use crate::tol::TRIM_IN_PLAN_ON_THE_TRIM as ON_THE_TRIM;
 
 /// What a trim leaves of a thing.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,15 +264,7 @@ fn ring_bounds(ring: &[[f64; 2]]) -> ([f64; 2], [f64; 2]) {
     ring.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
 }
 
-fn signed_area(ring: &[[f64; 2]]) -> f64 {
-    let o = ring[0];
-    let mut twice = 0.0;
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-        twice += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
-    }
-    0.5 * twice
-}
+use crate::plan::signed_area;
 
 /// A mesh's area in plan: each triangle's, however it faces (m²).
 pub fn mesh_plan_area(mesh: &TriMesh) -> f64 {

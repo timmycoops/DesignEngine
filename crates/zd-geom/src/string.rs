@@ -20,8 +20,7 @@ pub struct PlanCrossing {
     pub at: [f64; 2],
 }
 
-/// Crossings closer together along a line than this are the one crossing, as where a string's vertex lies on it (m).
-const SAME_CROSSING: f64 = 1e-6;
+use crate::tol::STRING_SAME_CROSSING as SAME_CROSSING;
 
 /// Each stretch of a string in plan, with the last back to the first if it's closed.
 fn plan_stretches(line: &Polyline) -> impl Iterator<Item = [[f64; 2]; 2]> + '_ {
@@ -477,7 +476,7 @@ pub fn redraw_stretch(line: &Polyline, through: &[[f64; 3]]) -> Result<Polyline,
     };
     let ends = path.len() - 1;
     (path[0], path[ends]) = (at(from), at(to));
-    const SAME: f64 = 1e-9;
+    use crate::tol::STRING_REDRAWN_SAME as SAME;
     let mut vertices: Vec<[f64; 3]> = line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) < from - SAME).map(|(_, p)| *p).collect();
     vertices.extend(path);
     vertices.extend(line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) > to + SAME).map(|(_, p)| *p));
@@ -793,12 +792,9 @@ fn nearest_on(plan: &[[f64; 2]], closed: bool, p: [f64; 2]) -> (f64, f64) {
         .expect("a string has a segment")
 }
 
-/// A piece of an offset's edge shorter than this, where it's cut at the distance, is the noise of the cut, as at
-/// the square end of a band (m).
-const LEAST_PIECE: f64 = 1e-3;
+use crate::tol::STRING_LEAST_PIECE as LEAST_PIECE;
 
-/// A cut this close to an end of an edge is at that end (m).
-const AT_THE_END: f64 = 1e-6;
+use crate::tol::STRING_AT_THE_END as AT_THE_END;
 
 /// The runs round a ring of the offset's boundary that lie at the distance, open, or the whole ring closed if it all
 /// does. An edge between two vertices at the distance is kept whole, as a chord round a corner's arc dips inside it;

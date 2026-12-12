@@ -21,8 +21,7 @@ use crate::blocks::{Uncovered, uncovered_parts};
 use crate::cut::{from_manifold, to_manifold};
 use crate::{GeomError, TinyEdges, join_tiny_edges};
 
-/// A piece with less volume than this (m³) is nothing: a slab only touching the solid.
-const NOTHING: f64 = 1e-6;
+use crate::tol::LAYERS_NOTHING as NOTHING;
 
 /// The surfaces between the layers of a seam stack on one lattice, top first: each working horizon's roof then its
 /// floor. Every node holds a height in every surface, in order down the stack.
@@ -214,8 +213,7 @@ pub fn cut_solid_by_layers(solid: &TriMesh, stack: &LayerStack, min_thickness: f
 /// flap lies along a seam, and seams dip under 30°.
 const FLAP_FACE: f64 = 0.5;
 
-/// Flaps with less area than this in plan (m²) are left: rounding, not a flap.
-const FLAP_AREA: f64 = 1e-6;
+use crate::tol::LAYERS_FLAP_AREA as FLAP_AREA;
 
 /// How far past where it's the flap thickness a flap is cut out, in plan (m). Where a berm lies on a seam's roof, the
 /// piece is the flap thickness thick just where the layer is the minimum thickness thick, so a cut there would stand on

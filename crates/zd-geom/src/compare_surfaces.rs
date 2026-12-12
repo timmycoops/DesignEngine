@@ -12,8 +12,7 @@ use zd_core::{Grid, TriMesh};
 
 use crate::{GeomError, sample_surface_on_grid, solid_between, surface_outline};
 
-/// The column check's difference from the exact volumes past which it's said (a fraction).
-pub const COLUMN_CHECK: f64 = 0.001;
+pub use crate::tol::COMPARE_SURFACES_COLUMN_CHECK as COLUMN_CHECK;
 
 /// The most column nodes a compare samples: a finer cell over a larger area is refused, with the cell that would do.
 pub const MOST_COLUMN_NODES: usize = 50_000_000;

@@ -14,9 +14,7 @@ use zd_core::Polyline;
 
 use crate::GeomError;
 
-/// Points closer than this in plan (m) are one point: well under any tolerance a planner sets, well over the
-/// rounding of mine grid coordinates.
-const SAME_POINT: f64 = 1e-6;
+use crate::tol::POLYGONS_SAME_POINT as SAME_POINT;
 
 /// A closed area of the lines.
 #[derive(Debug, Clone)]
@@ -401,12 +399,7 @@ fn walk_faces(points: &[[f64; 3]], edges: &[Edge], live: &[bool]) -> Vec<Vec<usi
 }
 
 fn signed_area(points: &[[f64; 3]], ring: &[usize]) -> f64 {
-    let n = ring.len();
-    let o = points[ring[0]];
-    (0..n).map(|k| {
-        let (a, b) = (points[ring[k]], points[ring[(k + 1) % n]]);
-        (a[0] - o[0]) * (b[1] - o[1]) - (b[0] - o[0]) * (a[1] - o[1])
-    }).sum::<f64>() / 2.0
+    crate::plan::signed_area_by(ring.len(), |k| [points[ring[k]][0], points[ring[k]][1]])
 }
 
 fn centroid(vertices: &[[f64; 3]], area: f64) -> [f64; 2] {
@@ -429,15 +422,4 @@ fn distance_to_ring(ring: &[[f64; 3]], p: [f64; 3]) -> f64 {
     (0..n).map(|k| Segment { a: ring[k], b: ring[(k + 1) % n], line: 0 }.nearest(p).1).fold(f64::INFINITY, f64::min)
 }
 
-/// Whether `p` lies inside the ring in plan (crossing count).
-fn inside(ring: &[[f64; 3]], p: [f64; 3]) -> bool {
-    let n = ring.len();
-    let mut within = false;
-    for k in 0..n {
-        let (a, b) = (ring[k], ring[(k + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            within = !within;
-        }
-    }
-    within
-}
+use crate::plan::inside;
