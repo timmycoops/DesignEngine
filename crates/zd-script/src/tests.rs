@@ -273,6 +273,36 @@ fn a_problem_on_a_unit_says_the_unit_and_the_line() {
     assert_eq!((out[0].get("ash_ad"), out[1].get("ash_ad")), (Some(&n(35.0)), Some(&n(99.0))));
 }
 
+/// Two loops of 100,000 nested: ten billion turns, hours on a core.
+const TEN_BILLION_TURNS: &str = "def formula(unit):\n    x = 0\n    for i in range(100000):\n        for j in range(100000):\n            x += 1\n    unit.rd_is = x * 1.0\n";
+
+/// A script is stopped at its step limit, at the same step every run, said with the limit and the unit: here a limit
+/// of 20,000 steps, so the test is quick. With the limit a run has (10,000,000 and 100,000 a unit), a loop of 10,000
+/// turns a unit, far more than a formula needs, runs: 10,000 counted on each of three units.
+#[test]
+fn a_loop_far_too_long_is_stopped_and_said() {
+    let f = Formula::compile(TEN_BILLION_TURNS, declared()).expect("it compiles");
+    let p = f.run_within(&column(), &[1], 20_000).expect_err("ten billion turns");
+    assert_eq!(p.message, "stopped after 20000 steps (calls and turns of loops) without finishing: a loop far longer than it needs to be?");
+    assert_eq!(p.unit, Some(1));
+    assert_eq!(f.run_within(&column(), &[1], 20_000).expect_err("the same again").message, p.message);
+    let fair = "def formula(unit):\n    x = 0\n    for i in range(10000):\n        x += 1\n    unit.rd_is = x * 1.0\n";
+    let out = Formula::compile(fair, declared()).expect("it compiles").run(&column(), &[0, 1, 2]).expect("30,000 turns in all");
+    assert!(out.iter().all(|u| u.get("rd_is") == Some(&n(10_000.0))));
+}
+
+/// How long a run's own limit takes to stop the ten billion turns: 10,100,000 steps for one unit.
+/// `cargo test -p zd-script --release timing_the_step_limit -- --ignored --nocapture`
+#[test]
+#[ignore = "timing; run in release"]
+fn timing_the_step_limit() {
+    let f = Formula::compile(TEN_BILLION_TURNS, declared()).expect("it compiles");
+    let t0 = std::time::Instant::now();
+    let p = f.run(&column(), &[1]).expect_err("ten billion turns");
+    println!("stopped after 10,100,000 steps in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    assert!(p.message.starts_with("stopped after 10100000 steps"), "{}", p.message);
+}
+
 #[test]
 fn a_traced_unit_shows_what_it_read_each_line_and_what_it_set() {
     let f = Formula::compile(IN_SITU, declared()).expect("it compiles");

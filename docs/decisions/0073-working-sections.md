@@ -112,7 +112,8 @@ The run took 9 ms for 90 columns.
   - Coal with no RD, Mad or Mis stops its block, said with what's missing.
   - A dataflow with no `rd_is` field is written on its RD's own basis, as before.
   - The step's settings name the fields where a site's differ: `rd`, `mad`, `mis`, `mrom`, `rd_is`, `rd_rom`.
-  - `preston_sanders(rd, mad, mis)` is public, with moistures as fractions.
+  - `preston_sanders(rd, mad, mis)` was public, with moistures as fractions; since 2026-12-10 the one function is the
+    formula library's `in_situ_rd`, moistures in percent, which the `densities` formula always called (0077).
 - **The results table.** Where the dataflow works an in situ density:
   - `tonnes` is on the in situ basis (JORC's), with `tonnes_ad` (volume × RD) beside it;
   - each quality also comes on the in situ basis, `<quality>_is` = air dried × (1 − Mis) ÷ (1 − Mad), added up by in

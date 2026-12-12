@@ -372,6 +372,25 @@ cu,,coal,yes,grncu.srg,grncu.sfg,grncu.rdg,grncu.asg
     assert_eq!(record.outputs.len(), 43_000);
 }
 
+/// Two boxes through each other in one mesh: closed, manifold and wound out, so a solid, but its columns are counted
+/// twice where the boxes overlap. A cut refuses it (engine rule 8), and so does this, before a value is written.
+#[test]
+fn a_block_that_crosses_itself_is_refused_before_any_value_is_written() {
+    let t = TempDir::new("crossing");
+    let (a, b) = (cuboid(40.0, 40.0, 60.0, 100.0, 100.0, 103.0), cuboid(70.0, 60.0, 60.0, 100.0, 101.0, 104.0));
+    let mut both = a.clone();
+    both.vertices.extend_from_slice(&b.vertices);
+    both.triangles.extend(b.triangles.iter().map(|t| t.map(|v| v + a.vertices.len() as u32)));
+    let (mut s, model, ids) = project(&t, vec![("sound", vec![seam("cu")], a), ("crossed", vec![seam("cu")], both)]);
+    let error = interrogate(&mut s, model, &ids, json!({})).unwrap_err().to_string();
+    assert!(error.contains("'crossed' crosses itself"), "{error}");
+    assert!(ids.iter().all(|&id| number(&s, id, "as").is_none()), "nothing written");
+    // The sound block alone runs, and says it was checked now, having no check saved.
+    let sound = ids.iter().copied().find(|&id| s.project().object(id).unwrap().name == "sound").unwrap();
+    let record = interrogate(&mut s, model, &[sound], json!({})).unwrap();
+    assert!(record.notes.iter().any(|n| n.text.contains("1 solid had no saved check for crossings")), "{:?}", record.notes);
+}
+
 #[test]
 fn the_seam_can_come_from_another_attribute() {
     let t = TempDir::new("named");
