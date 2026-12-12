@@ -23,14 +23,14 @@ use crate::render::{NodeValues, encode_grid, encode_grid_with, encode_levels, en
 use crate::selection;
 use crate::section::{SectionCut, add_selected, pick_on_section, section_groups, snap_on_section};
 use crate::shared::post_shared_buffer;
-use crate::state::{AppInner, AppState, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
+use crate::state::{AppInner, AppState, Locked, RunGoing, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
 use crate::synthetic::synthetic_topography;
 
 /// The whole project, in place of what the app holds: after a reload, or when a change didn't follow on from what the
 /// app holds.
 #[tauri::command]
 pub async fn project_summary(state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    Ok(changes(&mut state.app.lock().unwrap(), true))
+    Ok(changes(&mut state.app.lock(), true))
 }
 
 /// Each block of one seam with its value of an attribute, to colour it by against the seam's grid (decision 0061,
@@ -40,7 +40,7 @@ pub async fn project_summary(state: State<'_, AppState>) -> Result<ProjectChange
 pub async fn block_values(model: ObjectId, horizon: String, seam_attribute: String, attribute: String, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let object = project.object(model).ok_or("no such seam model")?;
         let Body::SeamModel(m) = &object.body else { return Err(format!("'{}' is not a seam model", object.name)) };
@@ -158,7 +158,7 @@ fn measure(body: &Body) -> Measures {
 pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<ObjectDetails, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let object = project.object(id).ok_or("no such object")?.clone();
         let layer = project.layer(object.layer).map(|l| l.name.clone()).unwrap_or_default();
@@ -209,15 +209,16 @@ pub struct RunReply {
 pub async fn run_command(name: String, params: Value, state: State<'_, AppState>) -> Result<RunReply, String> {
     let app = state.app.clone();
     blocking(move || {
+        let _going = RunGoing(&app);
         let job = {
-            let mut app = app.lock().unwrap();
+            let mut app = app.lock();
             app.idle()?;
             let job = app.session.begin_run(&name, params);
             app.running = Some(Running { command: name.clone(), started: Instant::now(), control: job.control() });
             job
         };
         let done = job.run();
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.running = None;
         let record = app.session.end_run(done).map_err(|e| e.to_string())?;
         Ok(RunReply { record, changes: changes(&mut app, false) })
@@ -230,7 +231,7 @@ pub async fn run_command(name: String, params: Value, state: State<'_, AppState>
 pub async fn table_build_view(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::BuildView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_build_view(app.session.project(), table).map_err(|e| e.to_string())
     })
     .await?
@@ -242,7 +243,7 @@ pub async fn table_build_view(table: ObjectId, state: State<'_, AppState>) -> Re
 pub async fn table_run_steps(table: ObjectId, only: Vec<String>, state: State<'_, AppState>) -> Result<Vec<zd_commands::PlannedRun>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::table_run_steps(app.session.project(), app.session.log(), table, &only).map_err(|e| e.to_string())
     })
     .await?
@@ -253,7 +254,7 @@ pub async fn table_run_steps(table: ObjectId, only: Vec<String>, state: State<'_
 pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::TableListed>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         Ok(zd_commands::builtin::tables_list(app.session.project(), app.session.log()))
     })
     .await?
@@ -265,7 +266,7 @@ pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::
 pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleSetupView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule)
     })
     .await?
@@ -276,7 +277,7 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
 pub async fn schedule_table_state(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<String>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         Ok(zd_commands::builtin::schedule_table_state(app.session.project(), app.session.log(), schedule))
     })
     .await?
@@ -288,7 +289,7 @@ pub async fn schedule_table_state(schedule: ObjectId, state: State<'_, AppState>
 pub async fn schedule_groups(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleGroupsView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::schedule_groups(app.session.project(), schedule)
     })
     .await?
@@ -299,7 +300,7 @@ pub async fn schedule_groups(schedule: ObjectId, state: State<'_, AppState>) -> 
 pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::leaf_values_by_solid(app.session.project(), schedule, &values)
     })
     .await?
@@ -310,7 +311,7 @@ pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: S
 pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
         Ok(traces.results(session.project(), schedule)?.map(|v| (*v).clone()))
     })
@@ -323,7 +324,7 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
 pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usize, process: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PeriodTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
         traces.period_trace(session.project(), schedule, &what, period, &process)
     })
@@ -336,7 +337,7 @@ pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usi
 pub async fn schedule_pick(schedule: ObjectId, solid: ObjectId, state: State<'_, AppState>) -> Result<Option<PickView>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
         let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid)? else { return Ok(None) };
         // Who may dig it reads the setup as it stands, which may not pass its check now: said, not refused.
@@ -364,7 +365,7 @@ pub struct PickView {
 pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SolidLeavesView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::schedule_solid_leaves(app.session.project(), schedule)
     })
     .await?
@@ -375,7 +376,7 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
 pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, unit: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, unit.as_deref())
     })
     .await?
@@ -386,7 +387,7 @@ pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, unit: 
 pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::schedule_task(app.session.project(), schedule, index)
     })
     .await?
@@ -398,7 +399,7 @@ pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, Ap
 pub async fn case_headlines(state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CaseHeadline>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         Ok(zd_commands::builtin::case_headlines(app.session.project()))
     })
     .await?
@@ -417,7 +418,7 @@ pub struct StarterReply {
 pub async fn dataflow_starter(model: ObjectId, name: String, state: State<'_, AppState>) -> Result<StarterReply, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.idle()?;
         let (parameters, dataflow) = app.session.dataflow_starter(model, &name).map_err(|e| e.to_string())?;
         Ok(StarterReply { dataflow, parameters, changes: changes(&mut app, false) })
@@ -432,7 +433,7 @@ pub async fn dataflow_starter(model: ObjectId, name: String, state: State<'_, Ap
 pub async fn add_waste_allocation(dataflow: ObjectId, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.idle()?;
         app.session.add_waste_allocation(dataflow).map_err(|e| e.to_string())?;
         Ok(changes(&mut app, false))
@@ -455,7 +456,7 @@ pub async fn run_workflow(workflow: ObjectId, from: usize, case: Option<String>,
     let app = state.app.clone();
     blocking(move || {
         let record = run_one_case(&app, workflow, from, case.as_deref().unwrap_or(zd_core::BASE_CASE))?;
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         Ok(WorkflowReply { record, changes: changes(&mut app, false) })
     })
     .await?
@@ -475,7 +476,7 @@ pub async fn run_all_cases(workflow: ObjectId, from: Option<CasesFrom>, state: S
     let app = state.app.clone();
     blocking(move || {
         let (names, since) = {
-            let app = app.lock().unwrap();
+            let app = app.lock();
             app.idle()?;
             (app.session.case_names(workflow).map_err(|e| e.to_string())?, app.session.undo_steps())
         };
@@ -489,7 +490,7 @@ pub async fn run_all_cases(workflow: ObjectId, from: Option<CasesFrom>, state: S
                 break;
             }
         }
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         if let Some(first) = records.first() {
             app.session.join_undo(since, first.run);
         }
@@ -515,24 +516,25 @@ fn cases_from(names: Vec<String>, from: Option<&CasesFrom>) -> Result<Vec<(Strin
 }
 
 /// One case of a workflow run step by step, each step's command off the lock.
-fn run_one_case(app: &std::sync::Arc<std::sync::Mutex<AppInner>>, workflow: ObjectId, from: usize, case: &str) -> Result<zd_commands::WorkflowRecord, String> {
+fn run_one_case(app: &Locked, workflow: ObjectId, from: usize, case: &str) -> Result<zd_commands::WorkflowRecord, String> {
     let mut run = {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         app.idle()?;
         app.session.begin_case(workflow, from, case).map_err(|e| e.to_string())?
     };
+    let _going = RunGoing(app);
     loop {
         let job = {
-            let mut app = app.lock().unwrap();
+            let mut app = app.lock();
             let Some(job) = app.session.next_step(&mut run) else { break };
             app.running = Some(Running { command: job.command().to_string(), started: Instant::now(), control: job.control() });
             job
         };
         let done = job.run();
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.session.end_step(&mut run, done);
     }
-    let mut app = app.lock().unwrap();
+    let mut app = app.lock();
     app.running = None;
     Ok(app.session.end_workflow(run))
 }
@@ -542,7 +544,7 @@ fn run_one_case(app: &std::sync::Arc<std::sync::Mutex<AppInner>>, workflow: Obje
 pub async fn capture_workflow(name: String, runs: Vec<RunId>, state: State<'_, AppState>) -> Result<RunReply, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.idle()?;
         let record = app.session.capture_workflow(&name, &runs).map_err(|e| e.to_string())?;
         Ok(RunReply { record, changes: changes(&mut app, false) })
@@ -556,7 +558,7 @@ pub async fn capture_workflow(name: String, runs: Vec<RunId>, state: State<'_, A
 pub async fn add_workflow_step(workflow: ObjectId, at: Option<usize>, command: String, params: Value, note: Option<String>, state: State<'_, AppState>) -> Result<RunReply, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.idle()?;
         let record = app.session.add_workflow_step(workflow, at, &command, &params, note.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
         Ok(RunReply { record, changes: changes(&mut app, false) })
@@ -587,7 +589,7 @@ fn report_file(path: &std::path::Path) -> Option<ReportFile> {
 pub async fn write_workflow_report(workflow: ObjectId, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<ReportFile, String> {
     let app = state.app.clone();
     let path = blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         app.session.write_workflow_report(workflow, utc_offset_minutes, None).map_err(|e| e.to_string())
     })
     .await??;
@@ -598,7 +600,7 @@ pub async fn write_workflow_report(workflow: ObjectId, utc_offset_minutes: i32, 
 /// The reports beside the project for a workflow, newest first.
 #[tauri::command]
 pub fn workflow_reports(workflow: ObjectId, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let Some(file) = app.session.file() else { return Ok(Vec::new()) };
     let name = app.session.project().object(workflow).map(|o| o.name.clone()).unwrap_or_default();
     Ok(zd_commands::report::workflow_reports(&file, &name).iter().filter_map(|p| report_file(p)).collect())
@@ -610,7 +612,7 @@ pub fn workflow_reports(workflow: ObjectId, state: State<'_, AppState>) -> Resul
 pub async fn write_table_report(table: ObjectId, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<ReportFile, String> {
     let app = state.app.clone();
     let path = blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         app.session.write_table_report(table, utc_offset_minutes, None).map_err(|e| e.to_string())
     })
     .await??;
@@ -621,7 +623,7 @@ pub async fn write_table_report(table: ObjectId, utc_offset_minutes: i32, state:
 /// A table's reports beside the project, newest first.
 #[tauri::command]
 pub fn table_reports(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let Some(file) = app.session.file() else { return Ok(Vec::new()) };
     let name = app.session.project().object(table).map(|o| o.name.clone()).unwrap_or_default();
     Ok(zd_commands::table_report::table_reports(&file, &name).iter().filter_map(|p| report_file(p)).collect())
@@ -630,7 +632,7 @@ pub fn table_reports(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<
 /// Opens a report, a workflow's or a table's, in the default browser: only a page in the project's reports folder.
 #[tauri::command]
 pub fn open_report(path: String, state: State<'_, AppState>) -> Result<(), String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let file = app.session.file().ok_or("the project isn't saved, so it has no reports")?;
     let path = std::path::PathBuf::from(path);
     let folder = std::fs::canonicalize(zd_commands::report::reports_folder(&file)).ok();
@@ -666,7 +668,7 @@ pub struct RunProgress {
 
 #[tauri::command]
 pub async fn run_progress(state: State<'_, AppState>) -> Result<Option<RunProgress>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     Ok(app.running.as_ref().map(|r| {
         let p = r.control.progress();
         RunProgress { command: r.command.clone(), seconds: r.started.elapsed().as_secs_f64(), done: p.done, total: p.total, of: p.of, cancelled: r.control.is_cancelled() }
@@ -676,13 +678,13 @@ pub async fn run_progress(state: State<'_, AppState>) -> Result<Option<RunProgre
 /// Asks the run going to stop: it does at the next solid, strip or file, and applies nothing. False if none is going.
 #[tauri::command]
 pub async fn cancel_run(state: State<'_, AppState>) -> Result<bool, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     Ok(app.running.as_ref().map(|r| r.control.cancel()).is_some())
 }
 
 #[tauri::command]
 pub async fn undo(state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.undo();
     Ok(changes(&mut app, false))
@@ -690,7 +692,7 @@ pub async fn undo(state: State<'_, AppState>) -> Result<ProjectChanges, String> 
 
 #[tauri::command]
 pub async fn redo(state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.redo();
     Ok(changes(&mut app, false))
@@ -699,19 +701,19 @@ pub async fn redo(state: State<'_, AppState>) -> Result<ProjectChanges, String> 
 /// How many runs undo can take off now: where a run of several commands the app makes as one starts (decision 0116).
 #[tauri::command]
 pub fn undo_mark(state: State<'_, AppState>) -> usize {
-    state.app.lock().unwrap().session.undo_steps()
+    state.app.lock().session.undo_steps()
 }
 
 /// The runs applied since `since` made one undo step under `run` (decision 0116): Make a table's take in, interrogate,
 /// setup, run and own recipe undone together. Returns how many were joined.
 #[tauri::command]
 pub fn join_runs(since: usize, run: RunId, state: State<'_, AppState>) -> usize {
-    state.app.lock().unwrap().session.join_undo(since, run)
+    state.app.lock().session.join_undo(since, run)
 }
 
 #[tauri::command]
 pub async fn new_project(state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     *app = AppInner::new(Session::with_builtins(), None);
     Ok(changes(&mut app, true))
@@ -721,9 +723,9 @@ pub async fn new_project(state: State<'_, AppState>) -> Result<ProjectChanges, S
 pub async fn open_project(path: String, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
     let app = state.app.clone();
     blocking(move || {
-        app.lock().unwrap().idle()?;
+        app.lock().idle()?;
         let session = Session::open(&path).map_err(|e| e.to_string())?;
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         app.idle()?;
         *app = AppInner::new(session, Some(PathBuf::from(path)));
         Ok(changes(&mut app, true))
@@ -748,7 +750,7 @@ pub async fn check_links(state: State<'_, AppState>) -> Result<LinksReply, Strin
     let app = state.app.clone();
     blocking(move || {
         let (notes, converted, models) = {
-            let app = app.lock().unwrap();
+            let app = app.lock();
             let models: Vec<(ObjectId, String, Arc<SeamModel>)> = app
                 .session
                 .project()
@@ -788,7 +790,7 @@ pub async fn save_project(path: Option<String>, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let job = {
-            let mut app = app.lock().unwrap();
+            let mut app = app.lock();
             let path = match path.map(PathBuf::from).or_else(|| app.path.clone()) {
                 Some(p) => p,
                 None => return Err("this project has not been saved yet; choose a file".to_string()),
@@ -796,7 +798,7 @@ pub async fn save_project(path: Option<String>, state: State<'_, AppState>) -> R
             app.session.begin_save(&path).map_err(|e| e.to_string())?
         };
         let result = job.run();
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         // A project opened while this one saved keeps its own log and path.
         let same = match &result {
             Ok(saved) => app.session.file().as_deref() == Some(saved.path.as_path()),
@@ -823,7 +825,7 @@ pub async fn save_project(path: Option<String>, state: State<'_, AppState>) -> R
 /// Shows or hides objects one by one, under their layer's tick. Display state: not a run, not undone.
 #[tauri::command]
 pub async fn set_objects_visible(objects: Vec<ObjectId>, visible: bool, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_objects_visible(&objects, visible);
     Ok(changes_after_hiding(&mut app))
@@ -834,7 +836,7 @@ pub async fn set_objects_visible(objects: Vec<ObjectId>, visible: bool, state: S
 /// whose flags changed come back.
 #[tauri::command]
 pub async fn set_layer_filter(layer: LayerId, when: std::collections::BTreeMap<String, String>, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_layer_filter(layer, when);
     Ok(changes_after_hiding(&mut app))
@@ -844,7 +846,7 @@ pub async fn set_layer_filter(layer: LayerId, when: std::collections::BTreeMap<S
 /// it leaves out, and with `coal_only` the waste on those it keeps, drawn, snapped to and cut as hidden. Display state.
 #[tauri::command]
 pub async fn set_reserves_filter(filter: Option<zd_core::ReservesFilter>, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_reserves_filter(filter);
     Ok(changes_after_hiding(&mut app))
@@ -853,14 +855,14 @@ pub async fn set_reserves_filter(filter: Option<zd_core::ReservesFilter>, state:
 /// The units table's field sets a planner named (Reserves case plan, decision 12), in the order made.
 #[tauri::command]
 pub async fn field_sets(state: State<'_, AppState>) -> Result<Vec<zd_core::FieldSet>, String> {
-    Ok(state.app.lock().unwrap().session.project().display().field_sets.clone())
+    Ok(state.app.lock().session.project().display().field_sets.clone())
 }
 
 /// The units table's field sets as a planner named them, in place of those there: display state, saved with the
 /// project, not undone. Each named once and none a built-in set's; what's kept is given back.
 #[tauri::command]
 pub async fn set_field_sets(sets: Vec<zd_core::FieldSet>, state: State<'_, AppState>) -> Result<Vec<zd_core::FieldSet>, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_field_sets(sets)?;
     Ok(app.session.project().display().field_sets.clone())
@@ -869,13 +871,13 @@ pub async fn set_field_sets(sets: Vec<zd_core::FieldSet>, state: State<'_, AppSt
 /// The Tables side's tabs and their layout as last kept with the project (decision 0117, decision 4); none at first.
 #[tauri::command]
 pub async fn table_tabs(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
-    Ok(state.app.lock().unwrap().session.project().display().table_tabs.clone())
+    Ok(state.app.lock().session.project().display().table_tabs.clone())
 }
 
 /// The Tables side's tabs and their layout, as the dock writes them: display state, saved with the project, not undone.
 #[tauri::command]
 pub async fn set_table_tabs(layout: Option<serde_json::Value>, state: State<'_, AppState>) -> Result<(), String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.session.set_table_tabs(layout);
     Ok(())
 }
@@ -884,7 +886,7 @@ pub async fn set_table_tabs(layout: Option<serde_json::Value>, state: State<'_, 
 /// to tick (decision 0088). Only what the layer tree speaks for: no face designs, workflows, tables or dataflows.
 #[tauri::command]
 pub async fn layer_attributes(layer: LayerId, state: State<'_, AppState>) -> Result<Vec<zd_core::Attributes>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let project = app.session.project();
     let Some(name) = project.layer(layer).map(|l| l.name.clone()) else { return Err("no such layer".into()) };
     let under: std::collections::HashSet<LayerId> = project.layers().iter().filter(|l| l.name == name || l.name.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('\\'))).map(|l| l.id).collect();
@@ -900,7 +902,7 @@ pub async fn layer_attributes(layer: LayerId, state: State<'_, AppState>) -> Res
 /// and count (decision 0088, workstream 5). Seen as the case picked sees the project.
 #[tauri::command]
 pub async fn workflow_input_rows(workflow: ObjectId, step: u32, input: String, case: Option<String>, state: State<'_, AppState>) -> Result<Vec<zd_core::Attributes>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let pool = app.session.input_pool(workflow, step, &input, case.as_deref().unwrap_or(zd_core::BASE_CASE)).map_err(|e| e.to_string())?;
     let project = app.session.project();
     Ok(pool
@@ -922,7 +924,7 @@ pub async fn workflow_input_rows(workflow: ObjectId, step: u32, input: String, c
 
 #[tauri::command]
 pub async fn set_layer_visible(layer: LayerId, visible: bool, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_layer_visible(layer, visible);
     Ok(changes_after_hiding(&mut app))
@@ -932,7 +934,7 @@ pub async fn set_layer_visible(layer: LayerId, visible: bool, state: State<'_, A
 /// and hidden objects, each kept while the other side is in front. Display state: not a run, not undone.
 #[tauri::command]
 pub async fn show_side(side: String, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.show_side(&side);
     Ok(changes_after_hiding(&mut app))
@@ -943,7 +945,7 @@ pub async fn show_side(side: String, state: State<'_, AppState>) -> Result<Proje
 /// shouldn't wait on a pit's worth of summary.
 #[tauri::command]
 pub async fn set_looks(objects: Vec<ObjectId>, colouring: Option<Colouring>, opacity: Option<f64>, state: State<'_, AppState>) -> Result<Display, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_looks(&objects, colouring, opacity);
     Ok(app.session.project().display().clone())
@@ -952,7 +954,7 @@ pub async fn set_looks(objects: Vec<ObjectId>, colouring: Option<Colouring>, opa
 /// How see-through a layer is. Display state, as above.
 #[tauri::command]
 pub async fn set_layer_opacity(layer: LayerId, opacity: f64, state: State<'_, AppState>) -> Result<Display, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_layer_opacity(layer, opacity);
     Ok(app.session.project().display().clone())
@@ -961,7 +963,7 @@ pub async fn set_layer_opacity(layer: LayerId, opacity: f64, state: State<'_, Ap
 /// The bands of colour by RL. Display state, as above.
 #[tauri::command]
 pub async fn set_contours(contours: Contours, state: State<'_, AppState>) -> Result<Display, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     app.idle()?;
     app.session.set_contours(contours);
     Ok(app.session.project().display().clone())
@@ -978,7 +980,7 @@ pub struct LogPart {
 
 #[tauri::command]
 pub async fn run_log(session: Option<u64>, from: Option<usize>, state: State<'_, AppState>) -> Result<LogPart, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let log = app.session.log();
     let from = if session == Some(app.log_session) { from.unwrap_or(0).min(log.len()) } else { 0 };
     Ok(LogPart { session: app.log_session, from, entries: log[from..].to_vec() })
@@ -990,7 +992,7 @@ pub async fn run_log(session: Option<u64>, from: Option<usize>, state: State<'_,
 pub async fn objects_attributes(objects: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<Attributes>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         Ok(objects.iter().map(|&id| project.object(id).map(|o| o.attributes.clone()).unwrap_or_default()).collect())
     })
@@ -1010,7 +1012,7 @@ pub struct SolidRow {
 pub async fn solids_table(objects: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<SolidRow>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         Ok(objects
             .iter()
@@ -1042,7 +1044,7 @@ pub async fn library_add_preview(table: ObjectId, library: String, item: String,
     let app = state.app.clone();
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::library_add_preview(app.session.project(), table, &lib, &item, None, &map)
     })
     .await?
@@ -1053,7 +1055,7 @@ pub async fn library_add_preview(table: ObjectId, library: String, item: String,
 pub async fn library_save(library: String, table: ObjectId, object: Option<ObjectId>, name: String, note: String, state: State<'_, AppState>) -> Result<u32, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::library_save(app.session.project(), &library, table, object, &name, &note)
     })
     .await?
@@ -1065,7 +1067,7 @@ pub async fn library_changes(object: ObjectId, library: String, state: State<'_,
     let app = state.app.clone();
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::library_changes(app.session.project(), object, &lib).map(|(c, _)| c)
     })
     .await?
@@ -1076,7 +1078,7 @@ pub async fn library_changes(object: ObjectId, library: String, state: State<'_,
 pub async fn table_compare(a: ObjectId, b: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TableComparison, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_compare(app.session.project(), a, b)
     })
     .await?
@@ -1088,7 +1090,7 @@ pub async fn table_compare(a: ObjectId, b: ObjectId, state: State<'_, AppState>)
 pub async fn table_ranges(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::RangeView>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_ranges(app.session.project(), table).map_err(|e| e.to_string())
     })
     .await?
@@ -1117,7 +1119,7 @@ pub struct TakeInLook {
 pub async fn take_in_changes(table: ObjectId, from: Option<TakeFromAsked>, state: State<'_, AppState>) -> Result<TakeInLook, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let (project, log) = (app.session.project(), app.session.log());
         let asked = match from {
             None => None,
@@ -1142,7 +1144,7 @@ pub async fn take_in_changes(table: ObjectId, from: Option<TakeFromAsked>, state
 pub async fn solid_table(solid: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::SolidTable>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         Ok(zd_commands::builtin::solid_table(app.session.project(), solid))
     })
     .await?
@@ -1153,7 +1155,7 @@ pub async fn solid_table(solid: ObjectId, state: State<'_, AppState>) -> Result<
 pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::OwnObject>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_recipe(app.session.project(), table)
     })
     .await?
@@ -1165,7 +1167,7 @@ pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result
 pub async fn table_schema_check(table: ObjectId, mut schema: serde_json::Value, state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let zd_core::Body::Table(t) = &project.object(table).ok_or("no such object")?.body else {
             return Err("not a table".to_string());
@@ -1183,7 +1185,7 @@ pub async fn table_schema_check(table: ObjectId, mut schema: serde_json::Value, 
 pub async fn table_schema_text(table: ObjectId, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let object = app.session.project().object(table).ok_or("no such object")?;
         let zd_core::Body::Table(t) = &object.body else {
             return Err("not a table".to_string());
@@ -1199,7 +1201,7 @@ pub async fn table_schema_text(table: ObjectId, state: State<'_, AppState>) -> R
 pub async fn table_schema_from_text(table: ObjectId, text: String, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let zd_core::Body::Table(t) = &app.session.project().object(table).ok_or("no such object")?.body else {
             return Err("not a table".to_string());
         };
@@ -1222,7 +1224,7 @@ pub fn level_positions(text: String) -> Result<Vec<String>, String> {
 pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TableModelView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         match &project.object(table).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::table_model(project, t)),
@@ -1246,7 +1248,7 @@ pub enum GridSource {
 pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAsk, state: State<'_, AppState>) -> Result<zd_commands::table_grid::Grid, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         match source {
             GridSource::Table { table } => match &project.object(table).ok_or("no such object")?.body {
@@ -1266,7 +1268,7 @@ pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAs
 pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: State<'_, AppState>) -> Result<zd_commands::table_chart::ChartView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         match &project.object(table).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => zd_commands::table_chart::table_chart(t, &chart, &|id| project.object(id).cloned()),
@@ -1282,7 +1284,7 @@ pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: Sta
 pub async fn table_pivot(table: ObjectId, ask: zd_commands::table_pivot::PivotAsk, state: State<'_, AppState>) -> Result<zd_commands::table_pivot::Pivot, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         match &project.object(table).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()),
@@ -1299,7 +1301,7 @@ pub async fn table_pivot(table: ObjectId, ask: zd_commands::table_pivot::PivotAs
 pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, series: usize, mark: usize, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::table_chart::MarkRows, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::table_chart::mark_rows(app.session.project(), table, &chart, series, mark, limit)
     })
     .await?
@@ -1311,7 +1313,7 @@ pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, serie
 pub async fn table_checks(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::table_checks::CheckResult>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::table_checks::table_checks(app.session.project(), table)
     })
     .await?
@@ -1323,7 +1325,7 @@ pub async fn table_checks(table: ObjectId, state: State<'_, AppState>) -> Result
 pub async fn table_schedule_ready(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::table_ready::ScheduleReady, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::table_ready::schedule_ready(app.session.project(), table)
     })
     .await?
@@ -1335,7 +1337,7 @@ pub async fn table_schedule_ready(table: ObjectId, state: State<'_, AppState>) -
 pub async fn table_check_rows(table: ObjectId, check: String, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::table_chart::MarkRows, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::table_checks::check_rows(app.session.project(), table, &check, limit)
     })
     .await?
@@ -1346,7 +1348,7 @@ pub async fn table_check_rows(table: ObjectId, check: String, limit: usize, stat
 pub async fn table_analyse(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::table_chart::AnalyseLists, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         match &app.session.project().object(table).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::table_chart::analyse_lists(t)),
             _ => Err("not a table".to_string()),
@@ -1361,7 +1363,7 @@ pub async fn table_analyse(table: ObjectId, state: State<'_, AppState>) -> Resul
 pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, state: State<'_, AppState>) -> Result<zd_commands::builtin::RecordsReport, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::match_records(app.session.project(), &params).map(|(report, _)| report).map_err(|e| e.to_string())
     })
     .await?
@@ -1374,7 +1376,7 @@ pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, 
 pub async fn table_csv_preview(table: Option<ObjectId>, path: Option<String>, at: Option<usize>, mapping: Option<zd_core::CsvMapping>, state: State<'_, AppState>) -> Result<zd_commands::builtin::CsvPreview, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::csv_preview_for(app.session.project(), table, path.as_deref(), at, mapping.as_ref())
     })
     .await?
@@ -1408,7 +1410,7 @@ fn bound(project: &zd_core::Project, mut d: zd_core::Dataflow) -> Result<(zd_cor
 pub async fn script_check(name: String, source: String, script: Option<ObjectId>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::FormulaProblem>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let others: Vec<(String, String)> = app
             .session
             .project()
@@ -1449,7 +1451,7 @@ pub struct ObjectsCalculated {
 pub async fn objects_calculated(objects: Vec<ObjectId>, state: State<'_, AppState>) -> Result<ObjectsCalculated, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let columns = match zd_commands::objects_own::objects_own(project).map(|o| &o.body) {
             Some(zd_core::Body::Table(own)) => own.calculated.clone(),
@@ -1470,7 +1472,7 @@ pub async fn objects_calculated(objects: Vec<ObjectId>, state: State<'_, AppStat
 pub async fn script_brief(brief: zd_commands::builtin::BriefFor, state: State<'_, AppState>) -> Result<String, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::brief(app.session.project(), &brief).map_err(|e| e.to_string())
     })
     .await?
@@ -1481,7 +1483,7 @@ pub async fn script_brief(brief: zd_commands::builtin::BriefFor, state: State<'_
 pub async fn brief_check(brief: zd_commands::builtin::BriefFor, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::FormulaProblem>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::check_script(app.session.project(), &brief).map_err(|e| e.to_string())
     })
     .await?
@@ -1508,7 +1510,7 @@ fn calc_table(project: &zd_core::Project, object: Option<ObjectId>, solid: Optio
 pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedColumn, state: State<'_, AppState>) -> Result<zd_commands::table_calc::CalcCheck, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = calc_table(project, object, None)?;
         let column = bound_column(project, column)?;
@@ -1522,7 +1524,7 @@ pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedCol
 pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedColumn, row: usize, label: String, solid: Option<ObjectId>, state: State<'_, AppState>) -> Result<zd_commands::builtin::FormulaTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = calc_table(project, object, solid)?;
         let row = if object.is_none() { 0 } else { row };
@@ -1542,7 +1544,7 @@ pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedCol
 pub async fn calc_parameters(object: Option<ObjectId>, state: State<'_, AppState>) -> Result<Vec<(ObjectId, String)>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         // The Objects table reads no dataflow's: a column's `p` is what it's given.
         let Some(object) = object else { return Ok(Vec::new()) };
@@ -1559,7 +1561,7 @@ pub async fn calc_parameters(object: Option<ObjectId>, state: State<'_, AppState
 pub async fn reserves_changed(object: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ChangedSince, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::changed_since(app.session.project(), app.session.log(), object).map_err(|e| e.to_string())
     })
     .await?
@@ -1570,7 +1572,7 @@ pub async fn reserves_changed(object: ObjectId, state: State<'_, AppState>) -> R
 pub async fn reserves_tree(object: ObjectId, when: Option<std::collections::BTreeMap<String, String>>, state: State<'_, AppState>) -> Result<zd_commands::reserves_view::TreeNode, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         match &app.session.project().object(object).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::tree_where(t, &when.unwrap_or_default())),
             _ => Err("not a table".to_string()),
@@ -1588,7 +1590,7 @@ pub async fn reserves_breakdown(object: ObjectId, node: Vec<String>, open: Vec<V
     let app = state.app.clone();
     let when = when.unwrap_or_default();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = match revision {
             Some(r) => project.revision(object, r).ok_or_else(|| format!("revision {r} of the table isn't kept any more"))?,
@@ -1609,7 +1611,7 @@ pub async fn reserves_breakdown(object: ObjectId, node: Vec<String>, open: Vec<V
 pub async fn reserves_filter_rows(object: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_core::Attributes>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         match &app.session.project().object(object).ok_or("no such object")?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::filter_rows(t)),
             _ => Err("not a table".to_string()),
@@ -1634,7 +1636,7 @@ pub async fn reserves_column(
 ) -> Result<zd_commands::builtin::ColumnSteps, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let dataflow = dataflow.map(|d| bound(app.session.project(), d).map(|(d, _)| d)).transpose()?;
         let unsaved = unsaved(dataflow, tables);
         zd_commands::builtin::table_column(app.session.project(), app.session.log(), object, &node, &unsaved).map_err(|e| e.to_string())
@@ -1658,7 +1660,7 @@ pub struct StepGrid {
 pub async fn reserves_step_grid(object: ObjectId, step: usize, ask: zd_commands::table_grid::GridAsk, state: State<'_, AppState>) -> Result<StepGrid, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let project = app.session.project();
         // The project as it stands: every object at its revision, and the log, which an edit to anything a run reads adds to.
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1705,7 +1707,7 @@ pub async fn reserves_case_step(
 ) -> Result<CaseStepView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let inner = &mut *app;
         let project = inner.session.project();
         let log = inner.session.log();
@@ -1754,7 +1756,7 @@ pub async fn reserves_case_step(
 pub async fn case_state(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::CaseState, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::case_state(app.session.project(), app.session.log(), table).map_err(|e| e.to_string())
     })
     .await?
@@ -1773,7 +1775,7 @@ pub async fn row_dataflow_step(
 ) -> Result<zd_commands::builtin::RowDataflowAtStep, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let edited = edited.map(|d| bound(project, d).map(|(d, _)| d)).transpose()?;
         zd_commands::builtin::row_dataflow_at_step(project, table, dataflow, step, &unsaved(edited, tables)).map_err(|e| e.to_string())
@@ -1795,7 +1797,7 @@ pub async fn reserves_column_trace(
 ) -> Result<zd_commands::builtin::FormulaTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let dataflow = dataflow.map(|d| bound(app.session.project(), d).map(|(d, _)| d)).transpose()?;
         let unsaved = unsaved(dataflow, tables);
         zd_commands::builtin::column_trace(app.session.project(), app.session.log(), object, &node, step, unit, &unsaved).map_err(|e| e.to_string())
@@ -1809,7 +1811,7 @@ pub async fn reserves_column_trace(
 pub async fn reserves_rerun_params(object: ObjectId, only: Vec<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::RunReservesParams, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::rerun_params(app.session.project(), app.session.log(), object, &only).map_err(|e| e.to_string())
     })
     .await?
@@ -1821,7 +1823,7 @@ pub async fn reserves_rerun_params(object: ObjectId, only: Vec<String>, state: S
 pub async fn table_setup_view(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SetupView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::setup_view(app.session.project(), app.session.log(), table).map_err(|e| e.to_string())
     })
     .await?
@@ -1851,7 +1853,7 @@ pub struct ParametersPicked {
 pub async fn parameters_read_by(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReadBy, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::read_by(app.session.project(), table).map_err(|e| e.to_string())
     })
     .await?
@@ -1863,7 +1865,7 @@ pub async fn parameters_read_by(table: ObjectId, state: State<'_, AppState>) -> 
 pub async fn parameters_picked(table: ObjectId, solid: Option<ObjectId>, state: State<'_, AppState>) -> Result<ParametersPicked, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let reader = project.objects().find_map(|o| match &o.body {
             zd_core::Body::Dataflow(d) if d.parameters.contains(&table) => Some((o.name.clone(), d.parameters.clone())),
@@ -1907,7 +1909,7 @@ pub async fn dataflow_check(content: zd_core::Dataflow, state: State<'_, AppStat
     }
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let tables: Vec<std::sync::Arc<zd_core::ParameterTable>> = content
             .parameters
@@ -1955,7 +1957,7 @@ fn case_columns(project: &zd_core::Project) -> (Vec<(String, String)>, Vec<Strin
 pub async fn formula_check(content: zd_core::Dataflow, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::FormulaReport, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let tables: Vec<std::sync::Arc<zd_core::ParameterTable>> = content
             .parameters
@@ -1991,7 +1993,7 @@ pub async fn formula_check(content: zd_core::Dataflow, index: usize, state: Stat
 pub async fn formula_trace(content: zd_core::Dataflow, step: String, solid: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::FormulaTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let picked = project.object(solid).ok_or("the picked solid isn't in the project")?;
         let blocks: Vec<ObjectId> = project.objects().filter(|o| o.layer == picked.layer && matches!(o.body, zd_core::Body::Solid(_))).map(|o| o.id).collect();
@@ -2033,7 +2035,7 @@ pub fn script_help() -> serde_json::Value {
 pub async fn reserves_solids(object: ObjectId, node: Vec<String>, when: Option<std::collections::BTreeMap<String, String>>, state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = project.object(object).ok_or("no such object")?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
@@ -2050,7 +2052,7 @@ pub async fn reserves_solids(object: ObjectId, node: Vec<String>, when: Option<s
 pub async fn table_moves(object: ObjectId, node: Vec<String>, limit: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::MovesUnder, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_moves_under(app.session.project(), object, &node, limit).map_err(|e| e.to_string())
     })
     .await?
@@ -2062,7 +2064,7 @@ pub async fn table_moves(object: ObjectId, node: Vec<String>, limit: usize, stat
 pub async fn table_balance(object: ObjectId, node: Vec<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::TableBalance, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         zd_commands::builtin::table_balance_under(app.session.project(), object, &node).map_err(|e| e.to_string())
     })
     .await?
@@ -2074,7 +2076,7 @@ pub async fn table_balance(object: ObjectId, node: Vec<String>, state: State<'_,
 pub async fn reserves_field_values(object: ObjectId, column: String, by_block: bool, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = project.object(object).ok_or("no such object")?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
@@ -2091,7 +2093,7 @@ pub async fn reserves_node_of(object: ObjectId, solid: ObjectId, state: State<'_
     use zd_commands::reserves_view::{case_of, leaf_of, level_defaults, levels};
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock().unwrap();
+        let app = app.lock();
         let project = app.session.project();
         let table = project.object(object).ok_or("no such object")?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
@@ -2180,7 +2182,7 @@ pub struct StagedMesh {
 pub async fn stage_object(id: ObjectId, state: State<'_, AppState>) -> Result<StagedMesh, String> {
     let app = state.app.clone();
     let (geometry, name, origin) = {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         let object = app.session.project().object(id).ok_or("no such object")?.clone();
         if !is_drawn_surface(&object) {
@@ -2213,7 +2215,7 @@ pub async fn stage_object(id: ObjectId, state: State<'_, AppState>) -> Result<St
 pub async fn stage_levels(id: ObjectId, state: State<'_, AppState>) -> Result<StagedMesh, String> {
     let app = state.app.clone();
     let (geometry, name, origin) = {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         let object = app.session.project().object(id).ok_or("no such object")?.clone();
         if !is_drawn_surface(&object) {
@@ -2243,7 +2245,7 @@ pub async fn stage_levels(id: ObjectId, state: State<'_, AppState>) -> Result<St
 pub async fn stage_layer_solids(layer: LayerId, tile: [i64; 2], state: State<'_, AppState>) -> Result<StagedMesh, String> {
     let app = state.app.clone();
     let (solids, name, origin) = {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         let AppInner { session, tiles, .. } = &mut *app;
         let project = session.project();
@@ -2268,7 +2270,7 @@ pub async fn stage_layer_solids(layer: LayerId, tile: [i64; 2], state: State<'_,
 pub async fn stage_layer_levels(layer: LayerId, tile: [i64; 2], state: State<'_, AppState>) -> Result<StagedMesh, String> {
     let app = state.app.clone();
     let (solids, name, origin) = {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         let AppInner { session, tiles, .. } = &mut *app;
         let project = session.project();
@@ -2289,7 +2291,7 @@ pub async fn stage_layer_levels(layer: LayerId, tile: [i64; 2], state: State<'_,
 /// The box round these objects together, world coordinates, for zoom to selection. `None` if none has a place.
 #[tauri::command]
 pub async fn objects_bounds(objects: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Option<[[f64; 3]; 2]>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     Ok(selection::bounds_of(app.session.project(), &objects).map(|b| [b.min, b.max]))
 }
 
@@ -2297,7 +2299,7 @@ pub async fn objects_bounds(objects: Vec<ObjectId>, state: State<'_, AppState>) 
 /// pieces to look at and delete by hand (decision 0062, its seventh: no automatic limit, as decided in Phase 1).
 #[tauri::command]
 pub async fn solids_under(objects: Vec<ObjectId>, volume: f64, state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
-    let app = state.app.lock().unwrap();
+    let app = state.app.lock();
     let project = app.session.project();
     Ok(objects
         .into_iter()
@@ -2310,7 +2312,7 @@ pub async fn solids_under(objects: Vec<ObjectId>, volume: f64, state: State<'_, 
 /// its floor. Read off the project as it stands while the app carries on.
 #[tauri::command]
 pub async fn check_slice(solids: Vec<ObjectId>, faces: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<zd_commands::Note>, String> {
-    let project = state.app.lock().unwrap().session.shared_project();
+    let project = state.app.lock().session.shared_project();
     blocking(move || {
         let params = serde_json::from_value(serde_json::json!({ "solids": solids, "faces": faces, "layer": "strips" })).map_err(|e| e.to_string())?;
         zd_commands::builtin::check_slice(&project, &params).map_err(|e| e.to_string())
@@ -2322,7 +2324,7 @@ pub async fn check_slice(solids: Vec<ObjectId>, faces: Vec<ObjectId>, state: Sta
 /// solid outside them all. Read off the project as it stands while the app carries on.
 #[tauri::command]
 pub async fn check_cut_by_polygons(solids: Vec<ObjectId>, polygons: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<zd_commands::Note>, String> {
-    let project = state.app.lock().unwrap().session.shared_project();
+    let project = state.app.lock().session.shared_project();
     blocking(move || {
         let params = serde_json::from_value(serde_json::json!({ "solids": solids, "polygons": polygons, "layer": "blocks" })).map_err(|e| e.to_string())?;
         zd_commands::builtin::check_cut_by_polygons(&project, &params).map_err(|e| e.to_string())
@@ -2334,7 +2336,7 @@ pub async fn check_cut_by_polygons(solids: Vec<ObjectId>, polygons: Vec<ObjectId
 /// solid past their edge or over a hole in them. Reads the model's grids in place, while the app carries on.
 #[tauri::command]
 pub async fn check_cut_by_seams(solids: Vec<ObjectId>, model: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::Note>, String> {
-    let project = state.app.lock().unwrap().session.shared_project();
+    let project = state.app.lock().session.shared_project();
     blocking(move || {
         let params = serde_json::from_value(serde_json::json!({ "solids": solids, "model": model, "layer": "layers" })).map_err(|e| e.to_string())?;
         zd_commands::builtin::check_cut_by_seams(&project, &params).map_err(|e| e.to_string())
@@ -2348,7 +2350,7 @@ pub async fn check_cut_by_seams(solids: Vec<ObjectId>, model: ObjectId, state: S
 pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
     let app = state.app.clone();
     blocking(move || {
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         selection::objects_in_box(app.session.project(), &selection::ScreenBox { matrix, origin, min, max })
     })
@@ -2364,7 +2366,7 @@ pub async fn section_lines(a: [f64; 2], b: [f64; 2], width: f64, fill: bool, sel
     blocking(move || {
         let start = Instant::now();
         let plane = SectionPlane::through(a, b).map_err(|e| e.to_string())?;
-        let mut app = app.lock().unwrap();
+        let mut app = app.lock();
         let mut groups = section_groups(&mut app, &plane, width, fill)?;
         if let Some(id) = selected {
             add_selected(&app, &plane, width, &mut groups, id);
@@ -2422,7 +2424,7 @@ pub struct IssueMarker {
 #[tauri::command]
 pub async fn stage_seam_horizon(id: ObjectId, horizon: Option<String>, variable: Option<String>, state: State<'_, AppState>) -> Result<StagedHorizon, String> {
     let (model, name, origin, key) = {
-        let mut app = state.app.lock().unwrap();
+        let mut app = state.app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
         let object = app.session.project().object(id).ok_or("no such object")?.clone();
         let Body::SeamModel(model) = &object.body else { return Err(format!("'{}' is not a seam model", object.name)) };
@@ -2503,7 +2505,7 @@ pub async fn stage_seam_horizon(id: ObjectId, horizon: Option<String>, variable:
     .await??;
     // Kept with the model's own key, so it goes when the model changes or is deleted, and is passed over while hidden.
     {
-        let mut app = state.app.lock().unwrap();
+        let mut app = state.app.lock();
         match caster {
             Some(caster) => app.casters.insert(id, (key, Arc::new(caster))),
             None => app.casters.remove(&id),
@@ -2519,7 +2521,7 @@ pub async fn stage_seam_horizon(id: ObjectId, horizon: Option<String>, variable:
 /// `triangulation` layout, so the transfer check can time the hand-over alone.
 #[tauri::command]
 pub async fn prepare_synthetic(cells: usize, kind: String, state: State<'_, AppState>) -> Result<StagedMesh, String> {
-    let origin = state.app.lock().unwrap().origin().unwrap_or([650_000.0, 7_450_000.0, 200.0]);
+    let origin = state.app.lock().origin().unwrap_or([650_000.0, 7_450_000.0, 200.0]);
     let as_grid = match kind.as_str() {
         "grid" => true,
         "triangulation" => false,
@@ -2581,7 +2583,7 @@ pub async fn build_snap_index(shown: Option<bool>, state: State<'_, AppState>) -
         Layer(TileId, String, SolidCaster),
     }
     let pending: Vec<(bool, Source)> = {
-        let mut app = state.app.lock().unwrap();
+        let mut app = state.app.lock();
         let live: std::collections::HashSet<ObjectId> = app.session.project().objects().map(|o| o.id).collect();
         app.casters.retain(|id, _| live.contains(id));
         let keys = app.solid_keys.clone();
@@ -2627,7 +2629,7 @@ pub async fn build_snap_index(shown: Option<bool>, state: State<'_, AppState>) -
             }
             .map_err(|e| e.to_string())?;
             // In at once, so a press over it turns about it while the rest are still being indexed.
-            let mut app = shared.lock().unwrap();
+            let mut app = shared.lock();
             match built {
                 Built::Object(id, key, caster) => {
                     app.casters.insert(id, (key, Arc::new(caster)));
@@ -2690,7 +2692,7 @@ struct Snappable {
 
 impl Snappable {
     fn of(state: &AppState) -> Option<Snappable> {
-        let mut app = state.app.lock().unwrap();
+        let mut app = state.app.lock();
         let scene_origin = app.origin()?;
         let project = app.session.project();
         let visible = |o: &zd_core::Object| !project.is_concealed(o.id) && project.layer(o.layer).is_some_and(|l| l.visible);
@@ -2739,7 +2741,7 @@ fn nearest_in_rings<H>(rings: &[Vec<[f64; 3]>], cast: impl Fn([f64; 3]) -> Optio
 /// Where a cursor at distance `along` and `rl` on the section snaps to the last cut, if anywhere near.
 #[tauri::command]
 pub async fn section_snap(along: f64, rl: f64, vertex_reach: f64, segment_reach: f64, ignoring: Option<[f64; 2]>, state: State<'_, AppState>) -> Result<Option<SnapHit>, String> {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     let Some(origin) = app.origin() else { return Ok(None) };
     let Some(hit) = snap_on_section(&app, [along, rl], vertex_reach, segment_reach, ignoring) else { return Ok(None) };
     let world = hit.point;
@@ -2749,7 +2751,7 @@ pub async fn section_snap(along: f64, rl: f64, vertex_reach: f64, segment_reach:
 /// What a click at distance `along` and `rl` on the last section cut picks, within `reach` metres.
 #[tauri::command]
 pub async fn section_pick(along: f64, rl: f64, reach: f64, state: State<'_, AppState>) -> Result<Option<ObjectId>, String> {
-    Ok(pick_on_section(&state.app.lock().unwrap(), [along, rl], reach))
+    Ok(pick_on_section(&state.app.lock(), [along, rl], reach))
 }
 
 #[derive(Serialize)]
@@ -2943,7 +2945,7 @@ pub fn write_results(text: String) -> Result<String, String> {
 /// last save or open, or a run still going (app review brief, 17 Nov, item 1).
 #[tauri::command]
 pub async fn project_unsaved(state: State<'_, AppState>) -> Result<bool, String> {
-    Ok(state.app.lock().unwrap().would_lose_work())
+    Ok(state.app.lock().would_lose_work())
 }
 
 #[tauri::command]
@@ -2960,7 +2962,7 @@ fn stage(
     log: String,
     timings: Value,
 ) -> StagedMesh {
-    let mut app = state.app.lock().unwrap();
+    let mut app = state.app.lock();
     let handle = app.handle();
     let bytes = buffer.len();
     app.staged.insert(handle, buffer);
@@ -2968,7 +2970,7 @@ fn stage(
 }
 
 fn take_staged(state: &State<'_, AppState>, handle: u32) -> Result<Vec<u8>, String> {
-    state.app.lock().unwrap().staged.remove(&handle).ok_or_else(|| "no staged mesh with that handle".into())
+    state.app.lock().staged.remove(&handle).ok_or_else(|| "no staged mesh with that handle".into())
 }
 
 /// Runs CPU-heavy or blocking work off the async runtime threads.
@@ -2986,7 +2988,6 @@ fn ms(start: Instant) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::time::Instant;
 
     use super::*;
@@ -3037,10 +3038,10 @@ mod tests {
     #[ignore]
     fn a_run_does_not_hold_the_view() {
         let Ok(path) = std::env::var("ZD_SCALE_PROJECT") else { return };
-        let state = AppState { app: Arc::new(Mutex::new(AppInner::new(Session::open(&path).unwrap(), None))) };
+        let state = AppState::holding(AppInner::new(Session::open(&path).unwrap(), None));
         // The snap index over the layer of blocks, as build_snap_index leaves it.
         let (ids, rl, down_at) = {
-            let mut app = state.app.lock().unwrap();
+            let mut app = state.app.lock();
             changes(&mut app, true);
             let t = Instant::now();
             for (tile, key) in app.solid_keys.clone() {
@@ -3064,7 +3065,7 @@ mod tests {
         println!("snap with no run going: {idle_ms:.2} ms, hit {hit}");
 
         let start = |state: &AppState| {
-            let mut app = state.app.lock().unwrap();
+            let mut app = state.app.lock();
             app.idle().unwrap();
             let job = app.session.begin_run("solid.cut_by_surface", serde_json::json!({ "solids": ids, "rl": rl, "keep": "below", "layer": "cut" }));
             app.running = Some(Running { command: "solid.cut_by_surface".into(), started: Instant::now(), control: job.control() });
@@ -3078,7 +3079,7 @@ mod tests {
         while !worker.is_finished() {
             let (ms, _) = snap(&state);
             waits.push(ms);
-            assert!(state.app.lock().unwrap().idle().is_err(), "a change waits while it runs");
+            assert!(state.app.lock().idle().is_err(), "a change waits while it runs");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let done = worker.join().unwrap();
@@ -3086,7 +3087,7 @@ mod tests {
         let progress = control.progress();
         let t = Instant::now();
         let record = {
-            let mut app = state.app.lock().unwrap();
+            let mut app = state.app.lock();
             app.running = None;
             let record = app.session.end_run(done).unwrap();
             changes(&mut app, false);
@@ -3105,7 +3106,7 @@ mod tests {
         println!("snaps during it: {}, p50 {:.2} ms, max {:.2} ms", waits.len(), waits[waits.len() / 2], waits[waits.len() - 1]);
 
         // Again, cancelled a second in.
-        state.app.lock().unwrap().session.undo();
+        state.app.lock().session.undo();
         let job = start(&state);
         let control = job.control();
         let worker = std::thread::spawn(move || job.run());
@@ -3115,7 +3116,7 @@ mod tests {
         control.cancel();
         let done = worker.join().unwrap();
         let stop_ms = t.elapsed().as_secs_f64() * 1e3;
-        let mut app = state.app.lock().unwrap();
+        let mut app = state.app.lock();
         app.running = None;
         let before = app.session.project().objects().count();
         let refused = app.session.end_run(done).unwrap_err();

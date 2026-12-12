@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use zd_commands::{RunControl, Session};
@@ -15,12 +15,53 @@ use crate::section::{SectionCut, SectionInputs, SectionMeshes};
 /// worker threads, hence the `Arc`.
 #[derive(Clone)]
 pub struct AppState {
-    pub app: Arc<Mutex<AppInner>>,
+    pub app: Arc<Locked>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        AppState { app: Arc::new(Mutex::new(AppInner::new(Session::with_builtins(), None))) }
+        AppState::holding(AppInner::new(Session::with_builtins(), None))
+    }
+}
+
+impl AppState {
+    pub fn holding(app: AppInner) -> Self {
+        AppState { app: Arc::new(Locked::new(app)) }
+    }
+}
+
+/// The shell's state behind its one lock, taken only through [`Locked::lock`].
+pub struct Locked(Mutex<AppInner>);
+
+impl Locked {
+    pub fn new(app: AppInner) -> Self {
+        Locked(Mutex::new(app))
+    }
+
+    /// Takes the lock. A panic under it poisons it, and with `lock().unwrap()` every call after panicked in turn: the
+    /// app answered nothing, a save included, and closed without asking. Here the lock is taken all the same and the
+    /// poison cleared, so one command's panic is that command's alone (the review of 10 December). The session is as
+    /// the panic left it; what the app was last sent is forgotten, see [`AppInner::after_a_panic`].
+    pub fn lock(&self) -> MutexGuard<'_, AppInner> {
+        self.0.lock().unwrap_or_else(|poisoned| {
+            self.0.clear_poison();
+            let mut app = poisoned.into_inner();
+            app.after_a_panic();
+            app
+        })
+    }
+}
+
+/// Ends the run going if its thread unwinds before the run is ended: a panic outside a command's own guard (the check
+/// before a cut, applying what a step made) would leave every later change waiting on a run that's gone. Made before
+/// the thread takes the lock, so the lock is let go of before this takes it.
+pub struct RunGoing<'a>(pub &'a Locked);
+
+impl Drop for RunGoing<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.lock().running = None;
+        }
     }
 }
 
@@ -94,6 +135,13 @@ impl AppInner {
     /// undone or redone since the last save or open, or a run still going (app review brief, 17 Nov, item 1).
     pub fn would_lose_work(&self) -> bool {
         self.running.is_some() || self.session.has_unsaved_work()
+    }
+
+    /// After a panic under the lock: what the app was last sent is forgotten, as the panic may have come part way
+    /// through sending it, so the next reply is the whole project and the app holds what the session does. Nothing else
+    /// is put back: the session, its undo and any edits not yet saved are left as they are, to be saved.
+    fn after_a_panic(&mut self) {
+        self.sent = Sent::default();
     }
 
     /// Lets go of the project file as the app closes, however it closes, so its lock note doesn't outlive the window.
@@ -403,6 +451,64 @@ mod tests {
         app.closing();
         assert!(!lock.exists(), "closing takes the lock away");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A panic under the lock is that command's alone (the review of 10 December): the lock is taken again, the
+    /// project is as it was (one 10 m cube, 1,000 m³ to 1e-6), closing still asks with work unsaved and still lets go
+    /// of the file, and it happens again the same way. With `lock().unwrap()` each of these panicked or was skipped.
+    #[test]
+    fn a_panic_under_the_lock_is_that_commands_alone() {
+        let dir = std::env::temp_dir().join(format!("zd-app-panic-{}-{}", std::process::id(), zd_core::RunId::new()));
+        let (path, lock) = (dir.join("pit.zdp"), dir.join("pit.zdp.lock"));
+        let state = AppState::default();
+        {
+            let mut app = state.app.lock();
+            let cube = app.session.run("solid.from_mesh", cube("saved", 0.0)).unwrap().outputs[0].id;
+            app.session.save(&path).unwrap();
+            app.session.run("object.rename", json!({ "object": cube, "name": "not saved" })).unwrap();
+        }
+        for round in 0..2 {
+            let held = state.clone();
+            let panicked = std::thread::spawn(move || {
+                let _app = held.app.lock();
+                panic!("a command panics with the lock held (expected in this test)");
+            })
+            .join();
+            assert!(panicked.is_err());
+            let app = state.app.lock();
+            let solids: Vec<f64> = app.session.project().objects().filter_map(|o| if let Body::Solid(s) = &o.body { Some(s.volume()) } else { None }).collect();
+            assert!(solids.len() == 1 && (solids[0] - 1000.0).abs() < 1e-6, "round {round}: {solids:?}");
+            assert!(app.would_lose_work(), "the rename isn't saved, so closing asks");
+            assert!(app.idle().is_ok(), "and the project can change");
+        }
+        assert!(lock.is_file());
+        state.app.lock().closing();
+        assert!(!lock.exists(), "closing lets go of the file");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A run whose thread panics outside the command's own guard is ended, whether or not the lock was held: the
+    /// project can change again. Left going, every change after waited on it for good.
+    #[test]
+    fn a_run_whose_thread_panics_is_ended() {
+        for with_the_lock in [false, true] {
+            let state = AppState::default();
+            state.app.lock().running = Some(Running { command: "solid.cut_by_seams".into(), started: std::time::Instant::now(), control: Arc::new(RunControl::default()) });
+            let held = state.clone();
+            let panicked = std::thread::spawn(move || {
+                let _going = RunGoing(&held.app);
+                let _app = with_the_lock.then(|| held.app.lock());
+                panic!("a step panics as it's applied (expected in this test)");
+            })
+            .join();
+            assert!(panicked.is_err());
+            assert!(state.app.lock().idle().is_ok(), "with the lock held: {with_the_lock}");
+        }
+        // A thread that ends without a panic leaves the run as it is: the run's own end clears it.
+        let state = AppState::default();
+        state.app.lock().running = Some(Running { command: "solid.cut_by_seams".into(), started: std::time::Instant::now(), control: Arc::new(RunControl::default()) });
+        drop(RunGoing(&state.app));
+        assert!(state.app.lock().idle().is_err());
     }
 
     /// A 10 m cube at `x` as `solid.from_mesh` parameters.

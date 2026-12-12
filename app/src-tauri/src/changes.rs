@@ -346,6 +346,37 @@ mod tests {
         whole
     }
 
+    /// After a panic under the lock the next reply is the whole project (no base), so the app holds what the session
+    /// does whatever the panic left half sent: here a string made under the lock by the command that panicked, never
+    /// sent, is among the three it then holds.
+    #[test]
+    fn after_a_panic_under_the_lock_the_next_reply_is_the_whole_project() {
+        let state = crate::state::AppState::default();
+        let mut held = Held::default();
+        {
+            let mut app = state.app.lock();
+            app.session.run("string.create", string("a", 0.0)).unwrap();
+            held.take(&changes(&mut app, false));
+            app.session.run("string.create", string("b", 200.0)).unwrap();
+            let one = changes(&mut app, false);
+            assert!(one.base.is_some(), "only what changed, while nothing has panicked");
+            held.take(&one);
+        }
+        let at_work = state.clone();
+        let panicked = std::thread::spawn(move || {
+            let mut app = at_work.app.lock();
+            app.session.run("string.create", string("c", 400.0)).unwrap();
+            panic!("a command panics before its reply (expected in this test)");
+        })
+        .join();
+        assert!(panicked.is_err());
+        let mut app = state.app.lock();
+        let next = changes(&mut app, false);
+        assert_eq!((next.base, next.objects.len()), (None, 3));
+        held.take(&next);
+        held.matches(&mut app);
+    }
+
     #[test]
     fn only_what_changed_is_sent_and_taken_in_turn_it_gives_the_whole_project() {
         let mut app = AppInner::new(Session::with_builtins(), None);
