@@ -1,9 +1,9 @@
 //! A table's own lists (decision 0117, the Build Plan's "Build a table plan", workstream 1): its inputs, where its nodes
 //! come from, and its steps, what Run does to them, in order. A table may have neither: an empty table is a table.
 //!
-//! Before 0117 a table held one `setup`, a reserves run's settings. It is read into the lists here, its blocks an input and
-//! its dataflow and row dataflows steps, and [`Table::setup`] still gives it back from them for whatever reads a reserves
-//! table's settings as one.
+//! Before 0117 a table held one `setup`, a reserves run's settings. A file that holds one is rewritten into the lists as
+//! it opens (decision 0129), its blocks an input and its dataflow and row dataflows steps; [`Table::setup`] still gives
+//! a setup back from the lists for whatever reads a reserves table's settings as one.
 
 use std::collections::BTreeMap;
 
@@ -233,8 +233,8 @@ pub struct ScriptStep {
     pub parameters: Vec<ObjectId>,
 }
 
-/// The inputs and steps a setup saved before 0117 makes (decision 12): its blocks or the table it reads an input, its
-/// dataflow a reserves step, its row dataflows steps after it, in their order.
+/// The inputs and steps a setup makes (decision 12): its blocks or the table it reads an input, its dataflow a reserves
+/// step, its row dataflows steps after it, in their order.
 pub fn lists_of(setup: &TableSetup) -> (Vec<TableIn>, Vec<RunStep>) {
     let mut inputs = Vec::new();
     let solids = SolidsIn { blocks: setup.blocks.clone(), own_layer: setup.own_layer, taken_from: setup.taken_from.clone(), levels: BTreeMap::new() };
@@ -356,65 +356,6 @@ impl Table {
     }
 }
 
-/// A table as saved: its lists, or before decision 0117 a setup, read into them.
-#[derive(Deserialize)]
-pub(crate) struct TableWire {
-    columns: Vec<crate::TableColumn>,
-    #[serde(default)]
-    calculated: Vec<crate::CalculatedColumn>,
-    #[serde(default)]
-    setup: Option<TableSetup>,
-    #[serde(default)]
-    inputs: Vec<TableIn>,
-    #[serde(default)]
-    steps: Vec<RunStep>,
-    #[serde(default)]
-    levels: Vec<crate::TableLevel>,
-    #[serde(default)]
-    fraction_sets: Vec<crate::FractionSet>,
-    #[serde(default)]
-    objects: bool,
-    #[serde(default)]
-    ranges: Vec<crate::Range>,
-    #[serde(default)]
-    views: Vec<crate::TableView>,
-    #[serde(default)]
-    charts: Vec<crate::TableChart>,
-    #[serde(default)]
-    checks: Vec<crate::TableCheck>,
-    #[serde(default)]
-    moves: Vec<crate::TableMove>,
-    #[serde(default)]
-    ends: BTreeMap<String, BTreeMap<String, f64>>,
-}
-
-impl From<TableWire> for Table {
-    fn from(w: TableWire) -> Table {
-        let mut table = Table {
-            columns: w.columns,
-            calculated: w.calculated,
-            inputs: w.inputs,
-            steps: w.steps,
-            levels: w.levels,
-            fraction_sets: w.fraction_sets,
-            objects: w.objects,
-            ranges: w.ranges,
-            views: w.views,
-            charts: w.charts,
-            checks: w.checks,
-            moves: w.moves,
-            ends: w.ends,
-        };
-        if let Some(setup) = w.setup
-            && table.inputs.is_empty()
-            && table.steps.is_empty()
-        {
-            table.set_setup(setup);
-        }
-        table
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,10 +379,10 @@ mod tests {
     }
 
     #[test]
-    fn a_setup_saved_before_reads_into_the_lists_and_back_the_same() {
+    fn a_setup_goes_into_the_lists_and_comes_back_the_same() {
         let old = setup(2);
-        let json = serde_json::json!({ "columns": [], "setup": old });
-        let table: Table = serde_json::from_value(json).unwrap();
+        let mut table = Table::default();
+        table.set_setup(old.clone());
         assert_eq!(table.inputs.len(), 1);
         assert!(matches!(&table.inputs[0], TableIn::Solids(s) if s.own_layer == Some(LayerId::from_u128(7))));
         let kinds: Vec<&str> = table.steps.iter().map(RunStep::kind_words).collect();

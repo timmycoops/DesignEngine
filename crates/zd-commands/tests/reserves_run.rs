@@ -2458,7 +2458,7 @@ fn a_calculated_column_is_put_on_a_table_and_kept_through_run_again() {
     let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
     let id = created(&record)[0];
     let script = "def formula(row):\n    row.strip_ratio = row[\"Insitu\\\\Waste\\\\volume\"] / row[\"Insitu\\\\Coal\\\\tonnes\"]\n";
-    let column = json!({ "name": "strip_ratio", "unit": "m3/t", "script": script, "adds": { "by": "from_inputs" } });
+    let column = json!({ "name": "strip_ratio", "unit": "m3/t", "script": script, "rule": { "by": "from_inputs" } });
     let put = s.run("table.calculate", json!({ "table": id, "column": column })).unwrap();
     assert_eq!(put.messages, ["Reserves Base: the calculated column strip_ratio put on"]);
     let ratio_of = |s: &Session, block: &str| {
@@ -2470,9 +2470,9 @@ fn a_calculated_column_is_put_on_a_table_and_kept_through_run_again() {
     };
     assert!(close(ratio_of(&s, "B1").unwrap(), 55_000.0 / 50_500.0), "{:?}", ratio_of(&s, "B1"));
 
-    let clash = s.run("table.calculate", json!({ "table": id, "column": { "name": "block", "script": script, "adds": { "by": "sum" } } })).unwrap_err();
+    let clash = s.run("table.calculate", json!({ "table": id, "column": { "name": "block", "script": script, "rule": { "by": "sum" } } })).unwrap_err();
     assert!(clash.to_string().contains("a column of the table's values already"), "{clash}");
-    let bad = s.run("table.calculate", json!({ "table": id, "column": { "name": "x", "script": "def formula(row):\n    row.x = row.no_such\n", "adds": { "by": "sum" } } })).unwrap_err();
+    let bad = s.run("table.calculate", json!({ "table": id, "column": { "name": "x", "script": "def formula(row):\n    row.x = row.no_such\n", "rule": { "by": "sum" } } })).unwrap_err();
     assert!(bad.to_string().contains("line 2"), "{bad}");
 
     let column_words = |block: &str| ["Pit", "3", block].map(String::from).to_vec();
@@ -2501,7 +2501,7 @@ fn a_calculated_column_loads_a_project_script() {
     let made = s.run("script.save", json!({ "name": "waste", "source": "def ratio(waste, coal):\n    return waste / coal\n" })).unwrap();
     let script = created(&made)[0];
     let formula = "load(\"waste\", \"ratio\")\ndef formula(row):\n    row.strip_ratio = ratio(row[\"Insitu\\\\Waste\\\\volume\"], row[\"Insitu\\\\Coal\\\\tonnes\"])\n";
-    s.run("table.calculate", json!({ "table": id, "column": { "name": "strip_ratio", "script": formula, "adds": { "by": "from_inputs" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": id, "column": { "name": "strip_ratio", "script": formula, "rule": { "by": "from_inputs" } } })).unwrap();
     let t = table(&s, id);
     assert_eq!(t.calculated[0].scripts, [script], "bound by name, kept by id");
     let project = s.project();
@@ -3703,7 +3703,7 @@ fn a_calculated_column_on_the_objects_table_is_worked_when_shown_and_taken_as_a_
     let ids = two_blocks(&mut s, [40.0, 60.0], None);
     let main = starter_main(&mut s);
     let id = created(&s.run("reserves.run", json!({ "dataflow": main, "blocks": ids, "stack": ALLOCATION_STACK, "layer": "reserves" })).unwrap())[0];
-    let column = |name: &str, script: &str| json!({ "name": name, "unit": "", "script": script, "adds": { "by": "sum" } });
+    let column = |name: &str, script: &str| json!({ "name": name, "unit": "", "script": script, "rule": { "by": "sum" } });
     let made = s.run("table.calculate", json!({ "objects": true, "column": column("coal_tonnes", "def formula(row):\n    row.coal_tonnes = row.volume * row.rd\n") })).unwrap();
     assert_eq!(created(&made).len(), 1, "the Objects table's own made with the first");
     let own = zd_commands::objects_own::objects_own(s.project()).unwrap().id;

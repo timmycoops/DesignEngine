@@ -10,17 +10,20 @@
 //! and the file keeps its old form until it's saved. A file newer than this build is refused in plain words before
 //! anything else in it is read.
 //!
-//! What was done before versions moved is not here: version 1 files differ among themselves, and are still read by
-//! defaults for what's missing and by the conversions `read_project` and the session run on every open.
+//! What was done before versions moved is being brought in here, a kind at a time: a table's older forms are step 2's
+//! (decision 0129). The rest is still read by defaults for what's missing and by the conversions the session runs on
+//! every open.
 
 use serde_json::Value;
 
+mod older_tables;
+
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 2;
+pub const ZDP_VERSION: u32 = 3;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
-pub type Rewrite = fn(&mut Stored) -> Result<Vec<String>, String>;
+pub type Rewrite = fn(&mut Stored<'_>) -> Result<Vec<String>, String>;
 
 /// One step from a version to the next.
 pub struct Migration {
@@ -34,7 +37,23 @@ pub struct Migration {
 
 /// Every step, oldest first: one for each version before [`ZDP_VERSION`], in order. Add to the end, never change one
 /// that has shipped, since files converted by it are already out there.
-pub const MIGRATIONS: &[Migration] = &[Migration { from: 1, what: "Versions move from here (decision 0126): nothing a file holds changed shape.", rewrite: None }];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { from: 1, what: "Versions move from here (decision 0126): nothing a file holds changed shape.", rewrite: None },
+    Migration {
+        from: 2,
+        what: "A table has one stored form (decision 0129): a setup is its inputs and steps, a rule is in today's names, and a table with rows keeps its own levels.",
+        rewrite: Some(older_tables::older_tables),
+    },
+];
+
+/// A table's values, for a step that must read them, where the file keeps them apart from the table's body: a `.zdp`
+/// keeps a table's settings and its columns' headers in its body, and its values in the entry the body names.
+pub trait TableValues {
+    /// How many rows the entry holds; none where the file has no such entry.
+    fn rows(&self, entry: &str) -> Option<usize>;
+    /// A words column of the entry, a row each, an empty cell none.
+    fn words(&self, entry: &str, column: &str) -> Result<Vec<Option<String>>, String>;
+}
 
 /// One object's JSON body as the file holds it.
 struct StoredBody {
@@ -47,15 +66,28 @@ struct StoredBody {
 /// `.zdp` is its settings and its columns' headers, with its values in a Parquet entry; in an older `.zdproj` folder
 /// it is the whole table, values and all, under the same names.
 #[derive(Default)]
-pub struct Stored {
+pub struct Stored<'a> {
     bodies: Vec<StoredBody>,
     run_log: Option<String>,
     rewritten: bool,
+    values: Option<&'a dyn TableValues>,
 }
 
-impl Stored {
-    pub fn new() -> Stored {
+impl<'a> Stored<'a> {
+    pub fn new() -> Stored<'a> {
         Stored::default()
+    }
+
+    /// With the file's table values to read, where it keeps them apart from the tables' bodies.
+    pub fn with_values(mut self, values: &'a dyn TableValues) -> Stored<'a> {
+        self.values = Some(values);
+        self
+    }
+
+    /// The file's table values, where it keeps them apart from the tables' bodies. A step reads them; none are
+    /// rewritten.
+    pub fn values(&self) -> Option<&'a dyn TableValues> {
+        self.values
     }
 
     /// Adds an object's JSON body, and returns where it's kept for [`Stored::body`].
@@ -64,7 +96,7 @@ impl Stored {
         self.bodies.len() - 1
     }
 
-    pub fn with_run_log(mut self, run_log: Option<String>) -> Stored {
+    pub fn with_run_log(mut self, run_log: Option<String>) -> Stored<'a> {
         self.run_log = run_log;
         self
     }
@@ -114,7 +146,7 @@ impl Stored {
 /// Takes what a file at `version` holds through every step of `steps` from that version on, in order, and returns
 /// what they said they converted. A step that fails stops the open, saying which step and why: nothing is half
 /// converted and read.
-pub fn migrate(stored: &mut Stored, version: u32, steps: &[Migration]) -> Result<Vec<String>, String> {
+pub fn migrate(stored: &mut Stored<'_>, version: u32, steps: &[Migration]) -> Result<Vec<String>, String> {
     let mut said = Vec::new();
     for step in steps.iter().filter(|s| s.from >= version) {
         if let Some(rewrite) = step.rewrite {
@@ -137,7 +169,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn stored() -> Stored {
+    fn stored() -> Stored<'static> {
         let mut s = Stored::new().with_run_log(Some(r#"[{"command":"face.project"}]"#.to_string()));
         s.push("face_design", "North wall", r#"{"batter":65.0,"toe":[650000.125,7450000.875,212.5]}"#.to_string());
         s.push("schedule", "LOM", r#"{"start":"2027-01-01"}"#.to_string());

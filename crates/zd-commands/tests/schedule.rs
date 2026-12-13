@@ -250,8 +250,8 @@ fn lookup_case_by(s: &mut Session, dig_rates: &str, dig: &str) -> Ids {
     let rom = r#"def formula(row):
     row.rom_t = row["Scheduled\\Coal\\tonnes"] * 1.25
 "#;
-    s.run("table.calculate", json!({ "table": table, "column": { "name": "ex1_dig", "unit": "BCM/h", "script": dig, "adds": { "by": "max" } } })).unwrap();
-    s.run("table.calculate", json!({ "table": table, "column": { "name": "rom_t", "unit": "t", "script": rom, "adds": { "by": "sum" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": table, "column": { "name": "ex1_dig", "unit": "BCM/h", "script": dig, "rule": { "by": "same", "total": "largest" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": table, "column": { "name": "rom_t", "unit": "t", "script": rom, "rule": { "by": "sum" } } })).unwrap();
     let processes = import(s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\nCoal dig,rom_t,2,yes\n");
     let rates = import(s, "Rates", "unit,process,where,rate\nEX1,Waste dig,,ex1_dig\nLD1,Coal dig,rom_t: >6000,625\n");
     let calendars = import(s, "Calendars", "from,hours\n2027-01-01,24\n");
@@ -413,7 +413,7 @@ fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula()
     let count = r#"def formula(row):
     row.count = lookup("Fleet plan", "machines", unit=row.unit)
 "#;
-    s.run("table.calculate", json!({ "table": equipment, "column": { "name": "count", "unit": "", "script": count, "adds": { "by": "sum" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": equipment, "column": { "name": "count", "unit": "", "script": count, "rule": { "by": "sum" } } })).unwrap();
     let said = run(&mut s, "Counted");
     assert!(said.contains("Counted: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-01 20:00"), "{said}");
     let Body::Table(t) = &s.project().object(equipment).unwrap().body else { panic!("not a table") };

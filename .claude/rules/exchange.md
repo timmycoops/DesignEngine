@@ -17,7 +17,10 @@ Moved from CLAUDE.md. The `.zdp` store is in the stack table there (`docs/decisi
   (`crates/zd-io/src/migrate.rs`), with a rewrite where an older file doesn't read as it is and a test of it on a file
   that holds the old form; then write the new version's kept file
   (`cargo test -p zd-io -- --ignored keep_a_file_of_this_version`) and commit it. Never change a step that has merged
-  or write a kept file again. If `main` moved the version first, take the next number.
+  or write a kept file again. If `main` moved the version first, take the next number. A step works on JSON alone,
+  with its own copy of any order or name it sorts or reads by, and reads a table's values through `Stored::values`
+  where it must (`docs/decisions/0129-one-table-model.md`): an older form is never read by an alias on a type or by a
+  conversion on every open. `crates/zd-io/tests/data/README.md` says what each kept file is and how it was made.
 
 - Import first: Vulcan `.00t` triangulations and grids (the formats sites exchange day to day; see
   `docs/decisions/0006-vulcan-grids.md` and `0011-vulcan-triangulations.md`), DXF (3DFACE, polyface and
