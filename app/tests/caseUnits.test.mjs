@@ -6,11 +6,11 @@ import test from 'node:test';
 import { addUp, changedFields, fieldMap, fieldPath, fieldsOfSet, groupName, journeyOf, lastWriter, pieceSheet, piecesOf, rowChanged, unitGroups } from '../src/panels/caseUnits.ts';
 
 const fields = [
-  { name: 'volume', unit: 'm3', kind: 'volume', add_up: { by: 'sum' } },
-  { name: 'thickness', unit: 'm', kind: 'thickness', add_up: { by: 'sum' } },
-  { name: 'rd', unit: 't/m3', kind: 'density', add_up: { by: 'volume' } },
-  { name: 'ash', unit: '%', kind: 'quality', add_up: { by: 'mass', density: 'rd' } },
-  { name: 'ash_cutoff', unit: '%', kind: 'setting', add_up: { by: 'min' } },
+  { name: 'volume', unit: 'm3', kind: 'volume', rule: { by: 'sum' } },
+  { name: 'thickness', unit: 'm', kind: 'thickness', rule: { by: 'block', total: 'stacked' } },
+  { name: 'rd', unit: 't/m3', kind: 'density', rule: { by: 'weighted_by', field: 'volume' } },
+  { name: 'ash', unit: '%', kind: 'quality', rule: { by: 'weighted_by', field: 'volume', times: 'rd' } },
+  { name: 'ash_cutoff', unit: '%', kind: 'setting', rule: { by: 'same', total: 'smallest' } },
 ];
 const unit = (id, horizon, material, volume, more = {}) => ({
   id,
@@ -183,4 +183,33 @@ test("the picked unit's sheet: made or kept, changed first, as read or this step
   assert.deepEqual(made.changed, []);
   assert.deepEqual(names(made.rest), [[null, ['volume', 'thickness', 'rd', 'ash', 'ash_cutoff']]]);
   assert.ok(made.rest[0].fields.every((f) => f.writer === 'this step' && f.before === null));
+});
+
+// One rule vocabulary (decision 0129): units add up by the rule their column shows. Two units of 1,000 and 3,000 m3:
+// thickness stacked 2 + 3 = 5; an area, a length and a dip a block's own, the largest of the units; rd by volume
+// (1,000 x 1.4 + 3,000 x 1.6) / 4,000 = 1.55; ash by tonnes (1,400 x 10 + 4,800 x 20) / 6,200.
+test('units add up by the rule their column shows in a table', () => {
+  const rules = [
+    { name: 'bcm', unit: 'm3', kind: 'volume', rule: { by: 'sum' } },
+    { name: 'thickness', unit: 'm', kind: 'thickness', rule: { by: 'block', total: 'stacked' } },
+    { name: 'area', unit: 'm2', kind: 'area', rule: { by: 'block', total: 'footprint' } },
+    { name: 'length', unit: 'm', kind: 'length', rule: { by: 'block', total: 'own' } },
+    { name: 'dip', unit: 'deg', kind: 'other', rule: { by: 'block', total: 'by_area' } },
+    { name: 'rd', unit: 't/m3', kind: 'density', rule: { by: 'weighted_by', field: 'bcm' } },
+    { name: 'ash', unit: '%', kind: 'quality', rule: { by: 'weighted_by', field: 'bcm', times: 'rd' } },
+    { name: 'cutoff', unit: '%', kind: 'setting', rule: { by: 'same', total: 'smallest' } },
+    { name: 'parting', unit: 'm', kind: 'setting', rule: { by: 'same', total: 'largest' } },
+    { name: 'plain', unit: '', kind: 'other' },
+  ];
+  const unit = (values) => ({ values });
+  const got = addUp(rules, [
+    unit({ bcm: 1000, thickness: 2, area: 500, length: 100, dip: 4, rd: 1.4, ash: 10, cutoff: 35, parting: 0.3, plain: 1 }),
+    unit({ bcm: 3000, thickness: 3, area: 1000, length: 100, dip: 4, rd: 1.6, ash: 20, cutoff: 30, parting: 0.5, plain: 2 }),
+  ]);
+  assert.equal(got.bcm, 4000);
+  assert.equal(got.thickness, 5);
+  assert.deepEqual([got.area, got.length, got.dip], [1000, 100, 4]);
+  assert.ok(Math.abs(got.rd - 1.55) < 1e-12);
+  assert.ok(Math.abs(got.ash - (1400 * 10 + 4800 * 20) / 6200) < 1e-12);
+  assert.deepEqual([got.cutoff, got.parting, got.plain], [30, 0.5, 3]);
 });

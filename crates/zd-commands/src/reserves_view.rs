@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
-use zd_core::{AttrValue, Attributes, ColumnValues, Table};
+use zd_core::{AttrValue, Attributes, BlockTotal, ColumnValues, FieldRule, Table};
 
 pub use zd_core::leaves::{case_of, leaf_of, level_defaults, levels};
 
@@ -467,17 +467,10 @@ fn seam_order(table: &Table) -> HashMap<String, usize> {
     order
 }
 
-/// A number column added up over some leaves by its own rule, over the leaves with a value in it: summed; by volume, the
-/// `volume` beside it under the same folders; by mass, that volume × the density the rule names (beside it, or a full
-/// path); the largest or smallest. None where no leaf has a value, or no weight.
+/// A number column added up over some leaves by its own rule (`zd_core::table_model::total`), over the leaves with a
+/// value in it. None where it has no rule, no leaf has a value, or it has no weight.
 pub fn add_up_column(table: &Table, name: &str, leaves: &[usize]) -> Option<f64> {
     let column = table.column(name)?;
-    if column.rule.is_none()
-        && let ColumnValues::Number(v) = &column.values
-        && let Some(kind) = Geometry::of(name)
-    {
-        return add_up_geometry(table, name, v, kind, leaves);
-    }
     let (Some(rule), ColumnValues::Number(v)) = (&column.rule, &column.values) else { return None };
     zd_core::table_model::total(table, name, rule, v, leaves)
 }
@@ -529,104 +522,19 @@ pub fn values_by_solid<'a>(table: &Table, attributes: &Attributes, column: &str,
     out
 }
 
-/// A block's geometry, which doesn't add up across leaves as a field does (decision 0086).
-#[derive(Clone, Copy, PartialEq)]
-enum Geometry {
-    Thickness,
-    Area,
-    Length,
-    /// A block's width and dip: its own, area-weighted above it.
-    Width,
-    Dip,
-}
-
-impl Geometry {
-    fn of(name: &str) -> Option<Self> {
-        match name.rsplit_once('\\').map_or(name, |(_, f)| f) {
-            "thickness" => Some(Self::Thickness),
-            "area" => Some(Self::Area),
-            "length" => Some(Self::Length),
-            "width" => Some(Self::Width),
-            "dip" => Some(Self::Dip),
-            _ => None,
-        }
-    }
-}
-
-/// The column a block's geometry with no rule of its own is weighed by, row by row (decision 0086): thickness, width and
-/// dip by the `area` beside them; none for area and length, which a chart counts.
+/// The column a block's own measure is weighed by, row by row (decision 0086): a thickness stacked down a block, and a
+/// width or a dip averaged by area, by the `area` beside them; none for an area or a length, which a chart counts.
 pub(crate) fn geometry_weight<'a>(table: &'a Table, name: &str) -> Option<&'a str> {
-    let column = table.column(name)?;
-    if column.rule.is_some() || !matches!(Geometry::of(name)?, Geometry::Thickness | Geometry::Width | Geometry::Dip) {
-        return None;
-    }
-    table.beside(name, "area")
-}
-
-/// Each leaf's block: its words for the levels above the seam (the column a reserves run makes), as `Dataflow::
-/// column_levels` splits them; every level but the last where there's no seam level.
-fn blocks_of(table: &Table, leaves: &[usize]) -> Vec<String> {
-    let levels = levels(table);
-    let upper = levels.iter().position(|l| l.eq_ignore_ascii_case("seam")).unwrap_or(levels.len().saturating_sub(1));
-    let words: Vec<&Vec<Option<String>>> = levels[..upper]
-        .iter()
-        .chain(std::iter::once(&"case".to_string()))
-        .filter_map(|l| match table.column(l).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => Some(v),
-            _ => None,
-        })
-        .collect();
-    leaves.iter().map(|&i| words.iter().map(|v| v[i].as_deref().unwrap_or("")).collect::<Vec<_>>().join("\u{1}")).collect()
-}
-
-/// Thickness, area, length, width and dip over some leaves (decision 0086): a leaf its own; above it, by block, thickness
-/// added down a block (its benches and seams stacked) and averaged over blocks by their areas, area each block's largest
-/// added over blocks, length a block's own and none above it, width and dip a block's own averaged over blocks by their
-/// areas.
-fn add_up_geometry(table: &Table, name: &str, v: &[Option<f64>], kind: Geometry, leaves: &[usize]) -> Option<f64> {
-    let folder = name.rsplit_once('\\').map_or("", |(f, _)| f);
-    let area = match table.column(&format!("{folder}\\area")).map(|c| &c.values) {
-        Some(ColumnValues::Number(a)) => Some(a),
+    match table.column(name)?.rule {
+        Some(FieldRule::ByBlock(BlockTotal::Stacked | BlockTotal::ByArea)) => table.beside(name, "area"),
         _ => None,
-    };
-    let held: Vec<usize> = leaves.iter().copied().filter(|&i| v[i].is_some()).collect();
-    if held.is_empty() {
-        return None;
-    }
-    // Each block's added thickness or largest value, and its largest area.
-    let mut blocks: Vec<(String, f64, Option<f64>)> = Vec::new();
-    for (i, block) in held.iter().zip(blocks_of(table, &held)) {
-        let x = v[*i].unwrap_or(0.0);
-        let a = area.and_then(|a| a[*i]);
-        match blocks.iter_mut().find(|b| b.0 == block) {
-            Some(b) => {
-                b.1 = if kind == Geometry::Thickness { b.1 + x } else { b.1.max(x) };
-                b.2 = match (b.2, a) {
-                    (Some(p), Some(q)) => Some(p.max(q)),
-                    (p, q) => p.or(q),
-                };
-            }
-            None => blocks.push((block, x, a)),
-        }
-    }
-    match kind {
-        Geometry::Length => (blocks.len() == 1).then(|| blocks[0].1),
-        Geometry::Area => Some(blocks.iter().map(|b| b.1).sum()),
-        Geometry::Thickness | Geometry::Width | Geometry::Dip => {
-            let weighed: f64 = blocks.iter().map(|b| b.2.unwrap_or(0.0)).sum();
-            if weighed > 0.0 {
-                Some(blocks.iter().map(|b| b.1 * b.2.unwrap_or(0.0)).sum::<f64>() / weighed)
-            } else {
-                Some(blocks.iter().map(|b| b.1).sum::<f64>() / blocks.len() as f64)
-            }
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use zd_core::TableColumn;
-    use zd_reserves::AddUp;
+    use zd_core::FieldRule;
 
     use super::*;
 
@@ -647,11 +555,11 @@ mod tests {
                 TableColumn::text("block", t(&["B10", "B10", "B10", "B2"])),
                 TableColumn::text("seam", t(&["U", "U", "L", "U"])),
                 TableColumn::text("bench", t(&["100", "110", "", ""])),
-                TableColumn::adding("ROM\\Coal\\volume", "m3", AddUp::Sum, n(&[1_000.0, 3_000.0, 2_000.0, 4_000.0])),
-                TableColumn::adding("ROM\\Coal\\rd", "t/m3", AddUp::Volume, n(&[1.4, 1.6, 1.5, 1.5])),
-                TableColumn::adding("ROM\\Coal\\ash", "%", AddUp::Mass { density: "rd".into() }, n(&[10.0, 20.0, 12.0, f64::NAN])),
+                TableColumn::adding("ROM\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[1_000.0, 3_000.0, 2_000.0, 4_000.0])),
+                TableColumn::adding("ROM\\Coal\\rd", "t/m3", FieldRule::by_volume(), n(&[1.4, 1.6, 1.5, 1.5])),
+                TableColumn::adding("ROM\\Coal\\ash", "%", FieldRule::by_tonnes("rd"), n(&[10.0, 20.0, 12.0, f64::NAN])),
                 TableColumn::text("ROM\\section", t(&["U", "U", "L", "U"])),
-                TableColumn::adding("Loss\\Roof\\volume", "m3", AddUp::Sum, n(&[f64::NAN, f64::NAN, f64::NAN, f64::NAN])),
+                TableColumn::adding("Loss\\Roof\\volume", "m3", FieldRule::AddsUp, n(&[f64::NAN, f64::NAN, f64::NAN, f64::NAN])),
             ],
             calculated: Vec::new(),
             objects: false,
@@ -670,7 +578,7 @@ mod tests {
                 TableColumn::text("strip", t(&["1", "1", "1", "1", "1"])),
                 TableColumn::text("block", t(&["B1", "B1", "B2", "B2", "B2"])),
                 TableColumn::text("seam", t(&["M", "L", "U", "M", "L"])),
-                TableColumn::adding("ROM\\Coal\\volume", "m3", AddUp::Sum, n(&[1.0, 1.0, 1.0, 1.0, 1.0])),
+                TableColumn::adding("ROM\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[1.0, 1.0, 1.0, 1.0, 1.0])),
                 TableColumn::text("ROM\\section", t(&["M", "L", "U", "M", "L"])),
                 TableColumn::text("Working section\\id", t(&["4", "6", "2", "4", "6"])),
             ],
@@ -694,7 +602,7 @@ mod tests {
     #[test]
     fn each_node_carries_its_coal_tonnes_added_up_from_its_leaves() {
         let mut table = table();
-        table.columns.push(TableColumn::adding(r"ROM\Coal\tonnes", "t", AddUp::Sum, n(&[1_400.0, 4_800.0, 3_000.0, f64::NAN])));
+        table.columns.push(TableColumn::adding(r"ROM\Coal\tonnes", "t", FieldRule::AddsUp, n(&[1_400.0, 4_800.0, 3_000.0, f64::NAN])));
         let tree = tree(&table);
         assert_eq!(tree.coal_of.as_deref(), Some(r"ROM\Coal\tonnes"));
         assert_eq!(tree.coal, Some(9_200.0), "1,400 + 4,800 + 3,000, B2's none left out");
@@ -703,7 +611,7 @@ mod tests {
         assert_eq!(b10.children.iter().map(|c| c.coal).collect::<Vec<_>>(), [Some(6_200.0), Some(3_000.0)], "U then L");
         assert_eq!(tree.children[0].children[0].coal, Some(0.0), "B2 has a leaf but no tonnes on it");
         assert!(b10.children[0].coal_of.is_none(), "named once, at the root");
-        table.columns.push(TableColumn::adding(r"Scheduled\Coal\tonnes", "t", AddUp::Sum, n(&[1.0, 2.0, 3.0, 4.0])));
+        table.columns.push(TableColumn::adding(r"Scheduled\Coal\tonnes", "t", FieldRule::AddsUp, n(&[1.0, 2.0, 3.0, 4.0])));
         let scheduled = tree_where(&table, &BTreeMap::new());
         assert_eq!((scheduled.coal_of.as_deref(), scheduled.coal), (Some(r"Scheduled\Coal\tonnes"), Some(10.0)), "the scheduled coal first");
         let none = super::tree(&super::tests::table());
@@ -753,7 +661,7 @@ mod tests {
             columns: vec![
                 TableColumn::text("strip", vec![Some("1".to_string()); n_leaves]),
                 TableColumn::text("block", blocks.into_iter().map(Some).collect()),
-                TableColumn::adding("ROM\\Coal\\volume", "m3", AddUp::Sum, vec![Some(1.0); n_leaves]),
+                TableColumn::adding("ROM\\Coal\\volume", "m3", FieldRule::AddsUp, vec![Some(1.0); n_leaves]),
             ],
             calculated: Vec::new(),
             objects: false,
@@ -837,9 +745,9 @@ mod tests {
     #[test]
     fn thickness_area_and_length_add_up_by_block() {
         let mut t = table();
-        t.columns.push(TableColumn { name: "ROM\\Coal\\thickness".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[3.0, 2.0, 1.5, 4.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\length".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[100.0, 100.0, 100.0, 120.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\thickness".into(), unit: "m".into(), rule: Some(FieldRule::stacked()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[3.0, 2.0, 1.5, 4.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: Some(FieldRule::footprint()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\length".into(), unit: "m".into(), rule: Some(FieldRule::block_own()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[100.0, 100.0, 100.0, 120.0])) });
         let at = |name: &str, leaves: &[usize]| add_up_column(&t, &format!("ROM\\Coal\\{name}"), leaves);
         assert_eq!(at("thickness", &[1]), Some(2.0), "a bench its own");
         assert_eq!((at("thickness", &[0, 1]), at("area", &[0, 1])), (Some(5.0), Some(1_000.0)), "U in B10, its benches stacked");
@@ -855,9 +763,9 @@ mod tests {
     #[test]
     fn width_and_dip_are_a_block_s_own_area_weighted_above() {
         let mut t = table();
-        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\width".into(), unit: "m".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[50.0, 50.0, 50.0, 30.0])) });
-        t.columns.push(TableColumn { name: "ROM\\Coal\\dip".into(), unit: "deg".into(), rule: None, basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[4.0, 4.0, 4.0, 8.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\area".into(), unit: "m2".into(), rule: Some(FieldRule::footprint()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[1_000.0, 1_000.0, 1_200.0, 3_000.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\width".into(), unit: "m".into(), rule: Some(FieldRule::block_by_area()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[50.0, 50.0, 50.0, 30.0])) });
+        t.columns.push(TableColumn { name: "ROM\\Coal\\dip".into(), unit: "deg".into(), rule: Some(FieldRule::block_by_area()), basis: None, kind: zd_core::ColumnKind::Written, values: ColumnValues::Number(n(&[4.0, 4.0, 4.0, 8.0])) });
         let at = |name: &str, leaves: &[usize]| add_up_column(&t, &format!("ROM\\Coal\\{name}"), leaves).unwrap();
         assert_eq!((at("width", &[0, 1, 2]), at("dip", &[0, 1, 2])), (50.0, 4.0), "B10 its own");
         assert!((at("width", &[0, 1, 2, 3]) - (50.0 * 1_200.0 + 30.0 * 3_000.0) / 4_200.0).abs() < 1e-12);

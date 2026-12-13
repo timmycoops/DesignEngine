@@ -29,7 +29,7 @@ mod zdp;
 use std::path::Path;
 
 pub use bundle::{is_zip, write_bundle};
-pub use library::{read_library, write_library};
+pub use library::{ZDLIB_VERSION, read_library, write_library};
 pub use deswik::{DESWIK_LEVELS, DeswikDrawing, DeswikLayer, DeswikLog, DeswikMesh, DeswikString, list_deswik_layers, parse_deswik_layer, read_deswik_layers};
 pub use dxf::{ARC_SAGITTA, DxfDrawing, DxfEntity, DxfLog, DxfString, format_dxf, parse_dxf, read_dxf, write_dxf, write_dxf_3dfaces};
 pub use error::IoError;

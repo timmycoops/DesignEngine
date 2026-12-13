@@ -20,7 +20,7 @@ pub const TABLE_CALLS: &[Call] = &[
     call("group", "t.group([\"strip\", \"seam\"])", "a row a group, in the grid's order; each number added up by its own rule (tonnes summed, RD by volume, ash by tonnes, a ratio of sums)"),
     call("total", "t.total(\"ROM\\\\Coal\\\\tonnes\")", "one number: the column added up over every row by its rule; None where no row has one"),
     call("join", "t.join(other, on=[\"strip\", \"block\"], prefix=\"vulcan \", how=\"left\")", "each row with the other table's columns beside it, matched on the `on` words; how=\"outer\" adds the other's unmatched rows"),
-    call("with_column", "t.with_column(\"name\", values, unit=\"t\", adds=\"sum\")", "the table with a column added or one of its own replaced, a value a row; adds: sum, max, min, volume, \"mass of rd\", \"ratio of <column> per <column>\""),
+    call("with_column", "t.with_column(\"name\", values, unit=\"t\", adds=\"adds\")", "the table with a column added or one of its own replaced, a value a row; adds is its rule in the schema sheet's words: adds, \"weighted by volume\", \"weighted by volume × rd\", \"approximate by volume\", same, same largest, same smallest, same words, \"ratio of <column> per <column>\", block stacked, block footprint, block own, block by area"),
     call("select", "t.select([\"strip\", \"ROM\\\\Coal\\\\tonnes\"])", "only these columns, in this order"),
     call("drop", "t.drop([\"Summary\\\\Audit\\\\run\"])", "every column but these"),
     call("rename", "t.rename({\"old\": \"new\"})", "columns renamed"),
@@ -35,7 +35,7 @@ pub const TABLE_CALLS: &[Call] = &[
 /// The functions only a table script has.
 pub const TABLE_GLOBALS: &[Call] = &[
     call("table", "table(\"Vulcan check\")", "another table of the project, by its name"),
-    call("new_table", "new_table({\"block\": blocks, \"tonnes\": tonnes}, units={\"tonnes\": \"t\"}, adds={\"tonnes\": \"sum\"}, name=\"check\")", "a table made from lists, a column each, all as long"),
+    call("new_table", "new_table({\"block\": blocks, \"tonnes\": tonnes}, units={\"tonnes\": \"t\"}, adds={\"tonnes\": \"adds\"}, name=\"check\")", "a table made from lists, a column each, all as long; adds as with_column's"),
     call("check", "check(\"waste processes\", t[\"ROM\\\\Waste\\\\dragline_bcm\"], t[\"ROM\\\\Waste\\\\truck_bcm\"], equals=t[\"ROM\\\\Waste\\\\volume\"], tolerance=0.01)", "a mine's own check: the parts added up on every leaf against equals, the difference written to Summary\\Checks\\<name>, each leaf out by more than the tolerance named"),
     call("required", "required(\"ROM\\\\Waste\\\\dragline_bcm\", material=\"waste\", seam=\"U, M\")", "every leaf (of that material, and the filter's) has a value in the column; each with none named and counted in Summary\\Checks"),
 ];

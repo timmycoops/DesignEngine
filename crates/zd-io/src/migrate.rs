@@ -17,9 +17,10 @@
 use serde_json::Value;
 
 mod older_tables;
+pub(crate) mod one_rule;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 3;
+pub const ZDP_VERSION: u32 = 4;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -43,6 +44,11 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 2,
         what: "A table has one stored form (decision 0129): a setup is its inputs and steps, a rule is in today's names, and a table with rows keeps its own levels.",
         rewrite: Some(older_tables::older_tables),
+    },
+    Migration {
+        from: 3,
+        what: "One rule vocabulary (decision 0129): a dataflow's field holds the rule its column shows in a table, and a thickness, an area, a length, a width and a dip say they are totalled by block.",
+        rewrite: Some(one_rule::one_rule),
     },
 ];
 

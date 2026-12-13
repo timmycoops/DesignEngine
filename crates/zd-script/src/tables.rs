@@ -22,7 +22,6 @@ use starlark::values::none::NoneOr;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, UnpackValue, Value, ValueLike};
 use starlark_derive::{starlark_module, starlark_value};
 use zd_core::{ColumnValues, FieldRule, Table, TableColumn};
-use zd_reserves::AddUp;
 
 /// What the engine does for a table script, in Rust: a number column added up over some rows by its own rule (as the grid
 /// adds up a subtotal), and rows put in groups in the grid's order (a seam in the stack's order, B2 before B10).
@@ -162,31 +161,39 @@ pub(crate) fn filter_words<'v>(pairs: impl IntoIterator<Item = (String, Value<'v
     Ok(out)
 }
 
-/// How a column adds up, from words: `sum`, `max`, `min`, `volume` (averaged by the volume beside it), `mass of rd`
-/// (averaged by volume × that density), `ratio of waste per coal` (a ratio of the two added up).
-pub fn add_up_from_words(words: &str) -> Result<AddUp, String> {
+/// A column's rule from words (decision 0129, workstream 2): the words the Edit schema sheet writes (`adds`,
+/// `weighted by volume × rd`, `approximate by tonnes`, `same`, `same largest`, `same smallest`, `same words`,
+/// `ratio of waste per coal`, `block stacked`, `block footprint`, `block own`, `block by area`), and the six a script
+/// took before them, which still read: `sum`, `max`, `min`, `volume` (weighted by the volume beside it), `mass of rd`
+/// (by that volume × the density) and `ratio of waste per coal`.
+pub fn add_up_from_words(words: &str) -> Result<FieldRule, String> {
     let w = words.trim();
     let lower = w.to_lowercase();
     let rest = |prefix: &str| lower.starts_with(prefix).then(|| w[prefix.len()..].trim().to_string());
     match lower.as_str() {
-        "sum" | "add" | "added" => return Ok(AddUp::Sum),
-        "max" | "largest" => return Ok(AddUp::Max),
-        "min" | "smallest" => return Ok(AddUp::Min),
-        "volume" | "by volume" => return Ok(AddUp::Volume),
+        "sum" | "add" | "added" => return Ok(FieldRule::AddsUp),
+        "max" | "largest" => return Ok(FieldRule::largest()),
+        "min" | "smallest" => return Ok(FieldRule::smallest()),
+        "volume" | "by volume" => return Ok(FieldRule::by_volume()),
+        "worked out again" => return Err("worked out again is a formula field's rule: a column a script writes holds values, so give it the rule its values add up by".to_string()),
         _ => {}
     }
     if let Some(density) = rest("by mass of ").or_else(|| rest("mass of ")).filter(|d| !d.is_empty()) {
-        return Ok(AddUp::Mass { density });
+        return Ok(FieldRule::by_tonnes(&density));
     }
     if let Some(of_per) = rest("ratio of ") {
         let at = of_per.to_lowercase().find(" per ").ok_or_else(|| format!("{w}: a ratio is \"ratio of <column> per <column>\""))?;
-        return Ok(AddUp::Ratio { of: of_per[..at].trim().to_string(), per: of_per[at + 5..].trim().to_string() });
+        return Ok(FieldRule::Ratio { of: of_per[..at].trim().to_string(), per: of_per[at + 5..].trim().to_string() });
     }
-    Err(format!("{w} isn't a way to add up: sum, max, min, volume, \"mass of <density>\" or \"ratio of <column> per <column>\""))
+    FieldRule::from_token(w).ok_or_else(|| {
+        format!(
+            "{w} isn't a rule: adds, \"weighted by <field>\" or \"weighted by <field> × <field>\", \"approximate by <field>\", same, same largest, same smallest, same words, \"ratio of <column> per <column>\", block stacked, block footprint, block own or block by area"
+        )
+    })
 }
 
 /// Values from Starlark as a column: numbers (whole or not), or words; None is an empty cell.
-fn column_from<'v>(name: &str, unit: &str, add_up: Option<AddUp>, items: &[Value<'v>]) -> anyhow::Result<TableColumn> {
+fn column_from<'v>(name: &str, unit: &str, rule: Option<FieldRule>, items: &[Value<'v>]) -> anyhow::Result<TableColumn> {
     let words = items.iter().any(|v| v.unpack_str().is_some());
     if words {
         let mut out = Vec::with_capacity(items.len());
@@ -217,7 +224,8 @@ fn column_from<'v>(name: &str, unit: &str, add_up: Option<AddUp>, items: &[Value
         }
     }
     let mut c = TableColumn::number(name, unit, out);
-    c.rule = add_up.map(Into::into);
+    // With no `adds`, a block's own measure starts with the by-block rule of its name (decision 0129).
+    c.rule = rule.or_else(|| FieldRule::of_measure(name));
     Ok(c)
 }
 
@@ -297,7 +305,7 @@ fn table_methods(builder: &mut MethodsBuilder) {
                 ColumnValues::Number(_) => {
                     let v: Vec<Option<f64>> = groups.iter().map(|(_, rows)| this.work.add_up(&this.table, &c.name, rows)).collect();
                     if c.rule.is_none() && v.iter().all(Option::is_none) && !groups.is_empty() {
-                        note(&this.notes, format!("{} has no rule to add up by, so it's empty in the groups: give it one, t.with_column(name, values, adds=\"sum\")", c.name));
+                        note(&this.notes, format!("{} has no rule to add up by, so it's empty in the groups: give it one, t.with_column(name, values, adds=\"adds\")", c.name));
                     }
                     ColumnValues::Number(v)
                 }
@@ -446,8 +454,9 @@ fn table_methods(builder: &mut MethodsBuilder) {
     }
 
     /// The table with a column added, or one of its own put in its place: a value a row, None where it has none. Numbers
-    /// take a unit and a rule to add up by (`adds="sum"`, `"max"`, `"min"`, `"volume"`, `"mass of rd"`,
-    /// `"ratio of waste per coal"`); with none, a group leaves it empty.
+    /// take a unit and a rule to add up by, in the schema sheet's words (`adds="adds"`, `"weighted by volume × rd"`,
+    /// `"same largest"`, `"ratio of waste per coal"`, `"block stacked"`: [`add_up_from_words`]); with none, a group
+    /// leaves it empty.
     fn with_column<'v>(
         this: &TableHandle,
         name: &str,
@@ -458,11 +467,11 @@ fn table_methods(builder: &mut MethodsBuilder) {
         if values.items.len() != this.table.rows() {
             anyhow::bail!("the column {name} has {} values for the table's {} rows", values.items.len(), this.table.rows());
         }
-        let add_up = match adds {
+        let rule = match adds {
             NoneOr::Other(w) => Some(add_up_from_words(w).map_err(|e| anyhow::anyhow!(e))?),
             NoneOr::None => None,
         };
-        let column = column_from(name, unit, add_up, &values.items)?;
+        let column = column_from(name, unit, rule, &values.items)?;
         let mut table = (*this.table).clone();
         table.calculated.clear();
         match table.columns.iter_mut().find(|c| c.name == name) {
@@ -530,7 +539,7 @@ pub(crate) fn table_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// A table made from lists, a column each, all as long: `new_table({"strip": strips, "tonnes": tonnes},
-    /// units={"tonnes": "t"}, adds={"tonnes": "sum"})`.
+    /// units={"tonnes": "t"}, adds={"tonnes": "adds"})`.
     fn new_table<'v>(
         columns: UnpackDictEntries<String, UnpackList<Value<'v>>>,
         #[starlark(require = named, default = NoneOr::None)] units: NoneOr<UnpackDictEntries<String, String>>,
@@ -554,8 +563,8 @@ pub(crate) fn table_globals(builder: &mut GlobalsBuilder) {
                 anyhow::bail!("the column {n} has {} values, but the first had {}", values.items.len(), rows.unwrap_or(0));
             }
             rows = Some(values.items.len());
-            let add_up = adds.get(&n).map(|w| add_up_from_words(w)).transpose().map_err(|e| anyhow::anyhow!(e))?;
-            out.push(column_from(&n, units.get(&n).map_or("", String::as_str), add_up, &values.items)?);
+            let rule = adds.get(&n).map(|w| add_up_from_words(w)).transpose().map_err(|e| anyhow::anyhow!(e))?;
+            out.push(column_from(&n, units.get(&n).map_or("", String::as_str), rule, &values.items)?);
         }
         for n in units.keys().chain(adds.keys()) {
             if !out.iter().any(|c| c.name == *n) {

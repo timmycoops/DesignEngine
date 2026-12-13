@@ -102,13 +102,13 @@ fn flow(s: &mut Session, steps: serde_json::Value, csv: &str) -> ObjectId {
     let table = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": csv })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "length", "kind": "length", "add_up": { "by": "max" }, "from": "attribute", "attribute": "length" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "ash_cutoff", "kind": "setting", "add_up": { "by": "min" }, "from": "parameter", "column": "ash_cutoff" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "length", "kind": "length", "rule": { "by": "block", "total": "own" }, "from": "attribute", "attribute": "length" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "ash_cutoff", "kind": "setting", "rule": { "by": "same", "total": "smallest" }, "from": "parameter", "column": "ash_cutoff" },
         ],
         "steps": steps,
         "parameters": [table],
@@ -229,8 +229,8 @@ fn each_block_s_horizons_and_benches_are_written_in_situ_with_their_own_values()
     assert_eq!(missing, ["9 in situ pieces with no length: no block attribute or parameter row gave it", "4 in situ pieces with no ash: no block attribute or parameter row gave it"], "these blocks were never measured");
     assert!(record.notes.iter().all(|n| n.severity < Severity::Warning), "{:?}", record.notes);
     // How each column adds up goes with it, for any summary.
-    assert_eq!(t.column(&at(COAL, "ash")).unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Mass { density: "rd".into() })));
-    assert_eq!(t.column(&at(COAL, "thickness")).unwrap().rule, None, "a thickness doesn't add up across leaves");
+    assert_eq!(t.column(&at(COAL, "ash")).unwrap().rule, Some(zd_core::FieldRule::by_tonnes("rd")));
+    assert_eq!(t.column(&at(COAL, "thickness")).unwrap().rule, Some(zd_core::FieldRule::stacked()), "a thickness is stacked down a block, not added across leaves");
 }
 
 /// The levels are the dataflow's: here pit, strip, block and seam, no bench, each block in pit West, so B2's U benches
@@ -244,9 +244,9 @@ fn the_levels_set_the_columns_and_the_leaves() {
     let content = json!({
         "levels": [{ "attribute": "pit", "default": "West" }, { "attribute": "strip" }, { "attribute": "block" }, { "attribute": "seam" }],
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": [table_id],
@@ -497,16 +497,16 @@ fn moist_flow(s: &mut Session, csv: &str) -> ObjectId {
     let table = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": csv })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "mad", "kind": "moisture", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "mad" },
-            { "name": "rd_is", "kind": "density", "add_up": { "by": "volume" }, "from": "worked" },
-            { "name": "rd_rom", "kind": "density", "add_up": { "by": "volume" }, "from": "worked" },
-            { "name": "mis", "kind": "moisture", "add_up": { "by": "mass", "density": "rd_is" }, "from": "attribute", "attribute": "mis" },
-            { "name": "mrom", "kind": "moisture", "add_up": { "by": "mass", "density": "rd_rom" }, "from": "parameter", "column": "mrom" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "mad", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "mad" },
+            { "name": "rd_is", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "worked" },
+            { "name": "rd_rom", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "worked" },
+            { "name": "mis", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd_is" }, "from": "attribute", "attribute": "mis" },
+            { "name": "mrom", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd_rom" }, "from": "parameter", "column": "mrom" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": [table],
@@ -536,7 +536,7 @@ fn coal_is_written_on_the_in_situ_basis_by_preston_sanders() {
         assert!(close(value(&t, b, &at(COAL, "tonnes")).unwrap(), 10_000.0 * dis(rd)), "bench {bench}");
     }
     assert!(close(value(&t, u, &at(WASTE, "tonnes")).unwrap(), 115_000.0) && close(value(&t, u, &at(WASTE, "rd_rom")).unwrap(), 2.3));
-    assert_eq!(t.column(&at(COAL, "ash_is")).unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Mass { density: at(COAL, "rd_is") })));
+    assert_eq!(t.column(&at(COAL, "ash_is")).unwrap().rule, Some(zd_core::FieldRule::by_tonnes(&at(COAL, "rd_is"))));
 }
 
 /// The notebook's formula cells (decision 0081): `densities` traced on B1's U (RD 1.4, Mad 3 %, Mis 8 %) sets rd_is to
@@ -1257,9 +1257,9 @@ fn a_block_whose_measured_volume_isn_t_its_solid_s_is_named() {
     let table_id = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": "when material,rd (t/m3),underburden_thickness (m)\nwaste,2.3,\n,,0\n" })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "attribute", "attribute": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "attribute", "attribute": "thickness" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "attribute", "attribute": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "attribute", "attribute": "thickness" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": [table_id],
@@ -1485,16 +1485,16 @@ fn rom_moist_flow_from(s: &mut Session, csv: &str) -> ObjectId {
     let table_id = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": csv })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "mad", "kind": "moisture", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "mad" },
-            { "name": "rd_is", "kind": "density", "add_up": { "by": "volume" }, "from": "worked" },
-            { "name": "rd_rom", "kind": "density", "add_up": { "by": "volume" }, "from": "worked" },
-            { "name": "mis", "kind": "moisture", "add_up": { "by": "mass", "density": "rd_is" }, "from": "attribute", "attribute": "mis" },
-            { "name": "mrom", "kind": "moisture", "add_up": { "by": "mass", "density": "rd_rom" }, "from": "parameter", "column": "mrom" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "mad", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "mad" },
+            { "name": "rd_is", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "worked" },
+            { "name": "rd_rom", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "worked" },
+            { "name": "mis", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd_is" }, "from": "attribute", "attribute": "mis" },
+            { "name": "mrom", "kind": "moisture", "rule": { "by": "weighted_by", "field": "volume", "times": "rd_rom" }, "from": "parameter", "column": "mrom" },
         ],
         "steps": [
             { "step": "initialise" }, { "step": "in_situ" }, { "step": "join_benches" }, { "step": "working_sections" }, { "step": "rom_loss" },
@@ -1993,9 +1993,9 @@ fn the_starter_reads_each_block_s_width_dip_and_centroid() {
     };
     let (_, flow) = zd_commands::builtin::dataflow_starter(&model);
     let field = |name: &str| flow.fields.iter().find(|f| f.field.name == name).unwrap_or_else(|| panic!("no {name}"));
-    for (name, add_up) in [("width", "max"), ("dip", "max"), ("centroid_x", "volume"), ("centroid_y", "volume"), ("centroid_z", "volume")] {
+    for (name, add_up) in [("width", "block"), ("dip", "block"), ("centroid_x", "weighted_by"), ("centroid_y", "weighted_by"), ("centroid_z", "weighted_by")] {
         let f = field(name);
-        assert_eq!(serde_json::to_value(&f.field.add_up).unwrap()["by"], add_up, "{name}");
+        assert_eq!(serde_json::to_value(&f.field.rule).unwrap()["by"], add_up, "{name}");
         assert_eq!(serde_json::to_value(&f.source).unwrap()["attribute"], name, "{name} read from the block");
     }
 }
@@ -2010,14 +2010,14 @@ fn a_run_writes_each_block_s_width_dip_and_centroid() {
     let table_id = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "length", "kind": "length", "add_up": { "by": "max" }, "from": "attribute", "attribute": "length" },
-            { "name": "width", "kind": "length", "add_up": { "by": "max" }, "from": "attribute", "attribute": "width" },
-            { "name": "dip", "kind": "other", "add_up": { "by": "max" }, "from": "attribute", "attribute": "dip" },
-            { "name": "centroid_z", "kind": "other", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "centroid_z" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "length", "kind": "length", "rule": { "by": "block", "total": "own" }, "from": "attribute", "attribute": "length" },
+            { "name": "width", "kind": "length", "rule": { "by": "block", "total": "by_area" }, "from": "attribute", "attribute": "width" },
+            { "name": "dip", "kind": "other", "rule": { "by": "block", "total": "by_area" }, "from": "attribute", "attribute": "dip" },
+            { "name": "centroid_z", "kind": "other", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "centroid_z" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": [table_id],
@@ -2032,7 +2032,8 @@ fn a_run_writes_each_block_s_width_dip_and_centroid() {
     let a = (0..t.rows()).find(|&i| value(&t, i, &at(COAL, "volume")).is_some_and(|v| close(v, 10_000.0))).expect("A's leaf");
     assert!(close(value(&t, a, &at(COAL, "centroid_z")).unwrap(), 39.0));
     let col = |name: &str| t.column(&at(WASTE, name)).unwrap();
-    assert!(col("dip").rule.is_none() && col("width").rule.is_none() && col("centroid_z").rule.is_some());
+    let by_area = Some(zd_core::FieldRule::block_by_area());
+    assert!(col("dip").rule == by_area && col("width").rule == by_area && col("centroid_z").rule == Some(zd_core::FieldRule::by_volume()), "a width and a dip a block's own, averaged by area");
     assert_eq!((col("dip").unit.as_str(), col("centroid_z").unit.as_str()), ("deg", "m"));
 }
 
@@ -2752,10 +2753,10 @@ fn word_fields_are_set_by_formulas_and_written_by_leaf() {
         json!({
             "levels": [{ "attribute": "pit", "default": "Pit" }, { "attribute": "strip" }, { "attribute": "block" }, { "attribute": "seam" }],
             "fields": [
-                { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-                { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-                { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-                { "name": "dragline_volume", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" },
+                { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+                { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+                { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+                { "name": "dragline_volume", "kind": "other", "rule": { "by": "sum" }, "from": "worked" },
             ],
             "words": [
                 { "name": "process", "from": "worked" },
@@ -2805,21 +2806,21 @@ fn word_fields_are_set_by_formulas_and_written_by_leaf() {
 fn schedule_flow(s: &mut Session, name: &str, script: &str, allocation: &str) -> ObjectId {
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let allocation = created(&s.run("parameters.save", json!({ "name": format!("{name} allocation"), "csv": allocation })).unwrap())[0];
-    let schedule = |n: &str| json!({ "name": format!("Waste\\Dragline\\{n}"), "kind": "other", "add_up": { "by": "sum" }, "from": "worked" });
+    let schedule = |n: &str| json!({ "name": format!("Waste\\Dragline\\{n}"), "kind": "other", "rule": { "by": "sum" }, "from": "worked" });
     let mut steps = final_steps();
     let at = steps.as_array().unwrap().iter().position(|s| s["step"] == "final").unwrap();
     steps.as_array_mut().unwrap().insert(at, json!({ "step": "dragline", "formula": { "when": { "horizon": "OB" }, "script": script } }));
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "length", "kind": "length", "add_up": { "by": "max" }, "from": "attribute", "attribute": "length" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "ash_cutoff", "kind": "setting", "add_up": { "by": "min" }, "from": "parameter", "column": "ash_cutoff" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "length", "kind": "length", "rule": { "by": "block", "total": "own" }, "from": "attribute", "attribute": "length" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "ash_cutoff", "kind": "setting", "rule": { "by": "same", "total": "smallest" }, "from": "parameter", "column": "ash_cutoff" },
             schedule("Prime Volume"), schedule("Rehandle Volume"), schedule("Total Volume"), schedule("Swelled Volume"),
-            { "name": "Waste\\Drill and Blast\\Volume", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" },
+            { "name": "Waste\\Drill and Blast\\Volume", "kind": "other", "rule": { "by": "sum" }, "from": "worked" },
         ],
         "words": [{ "name": "Waste\\Dragline\\Method", "from": "worked" }],
         "steps": steps,
@@ -2924,17 +2925,17 @@ const ALLOCATION_STACK: [&str; 3] = ["OB", "A", "below A"];
 fn allocation_flow(s: &mut Session, name: &str, script: &str, settings: &str) -> (ObjectId, ObjectId) {
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let settings = created(&s.run("parameters.save", json!({ "name": format!("{name} settings"), "csv": settings })).unwrap())[0];
-    let schedule = |n: &str| json!({ "name": format!("Waste\\{n}"), "kind": "other", "add_up": { "by": "sum" }, "from": "worked" });
+    let schedule = |n: &str| json!({ "name": format!("Waste\\{n}"), "kind": "other", "rule": { "by": "sum" }, "from": "worked" });
     let mut steps = final_steps();
     let at = steps.as_array().unwrap().iter().position(|s| s["step"] == "final").unwrap();
     steps.as_array_mut().unwrap().insert(at, json!({ "step": "allocate", "allocation": { "script": script } }));
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
             schedule("Topsoil\\Prime Volume"), schedule("Freedig\\Prime Volume"), schedule("Wedge\\Prime Volume"), schedule("Excavator\\Prime Volume"),
             schedule("Cast\\Prime Volume"), schedule("Dozer Push\\Prime Volume"), schedule("Dragline\\Prime Volume"), schedule("Dragline\\Rehandle Volume"),
         ],
@@ -3086,9 +3087,9 @@ fn an_allocation_step_sits_before_final_and_a_bad_split_stops_the_block() {
     let flow_with = |steps: serde_json::Value| {
         json!({
             "fields": [
-                { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-                { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-                { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
+                { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+                { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+                { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
             ],
             "steps": steps,
             "parameters": [assumptions],
@@ -3202,11 +3203,11 @@ fn add_waste_allocation_fills_each_process_on_a_waste_interval_of_two_horizons()
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
         ],
         "steps": final_steps(),
         "parameters": [assumptions],
@@ -3337,13 +3338,13 @@ fn two_tables_share_one_add_on_and_an_edit_to_it_reaches_both() {
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "dip", "kind": "other", "add_up": { "by": "max" }, "from": "attribute", "attribute": "dip" },
-            { "name": "width", "kind": "length", "add_up": { "by": "max" }, "from": "attribute", "attribute": "width" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "dip", "kind": "other", "rule": { "by": "block", "total": "by_area" }, "from": "attribute", "attribute": "dip" },
+            { "name": "width", "kind": "length", "rule": { "by": "block", "total": "by_area" }, "from": "attribute", "attribute": "width" },
         ],
         "steps": final_steps(),
         "parameters": [assumptions],
@@ -3406,8 +3407,8 @@ fn an_add_on_runs_only_with_a_main_dataflow() {
         }
         json!({
             "fields": [
-                { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-                { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
+                { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+                { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
             ],
             "steps": steps,
             "parameters": [assumptions],
@@ -3450,11 +3451,11 @@ fn starter_main(s: &mut Session) -> ObjectId {
     let assumptions = created(&s.run("parameters.save", json!({ "name": free_name(s.project(), "assumptions"), "csv": dilution_csv([0.0; 4], [0.0; 4], "") })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
         ],
         "steps": final_steps(),
         "parameters": [assumptions],
@@ -3944,7 +3945,7 @@ fn a_brief_names_every_column_with_its_meaning_and_the_words_only_when_asked() {
 
     let Body::Dataflow(d) = &s.project().object(main).unwrap().body else { panic!("a dataflow") };
     let mut edited = (**d).clone();
-    edited.fields.push(serde_json::from_value(json!({ "name": "strip_ratio", "kind": "other", "add_up": { "by": "max" }, "from": "worked" })).unwrap());
+    edited.fields.push(serde_json::from_value(json!({ "name": "strip_ratio", "kind": "other", "rule": { "by": "same", "total": "largest" }, "from": "worked" })).unwrap());
     let f = brief(s.project(), &BriefFor { kind: Some(ScriptKind::Formula), dataflow: Some(main), content: Some(edited), ..Default::default() }).unwrap();
     assert!(f.contains("| `strip_ratio` |") && f.contains("worked by a step"), "the dataflow as edited");
     assert!(f.contains("| `rd` |") && f.contains("block attribute `rd`"));

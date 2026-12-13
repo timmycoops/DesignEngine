@@ -650,7 +650,13 @@ export type FieldRule =
   | { by: 'same'; total?: 'largest' | 'smallest' | 'words' | 'nothing' }
   | { by: 'ratio'; of: string; per: string }
   | { by: 'from_inputs' }
-  | ({ by: 'approximate' } & WeightBy);
+  | ({ by: 'approximate' } & WeightBy)
+  | { by: 'block'; total: BlockTotal };
+
+/** How a block's own measure totals over blocks (decision 0129): a thickness stacked down a block and averaged over
+ * blocks by area, an area a block's footprint added over blocks, a length a block's own, a width or a dip a block's
+ * own averaged by area. */
+export type BlockTotal = 'stacked' | 'footprint' | 'own' | 'by_area';
 
 /** The basis a tonnage or quality is on (decision 5). */
 export type Basis = 'in_situ' | 'air_dried' | 'as_received' | 'dry';
@@ -1520,8 +1526,8 @@ export interface ColumnField {
   name: string;
   unit: string;
   kind: string;
-  /** How it adds up over a group of units (decision 12's subtotals); left out by an older build. */
-  add_up?: { by: 'sum' | 'volume' | 'max' | 'min' } | { by: 'mass'; density: string } | { by: 'ratio'; of: string; per: string };
+  /** Its rule, the one its column in a table shows (decision 0129): how it adds up over a group of units. */
+  rule?: FieldRule;
 }
 
 /** A reserves table's block column run again step by step, with what has changed since the table was made. */
@@ -2391,16 +2397,14 @@ export type Measures =
   | { kind: 'parameter_table'; parameters: ParameterTable; csv: string }
   | { kind: 'dataflow'; dataflow: Dataflow }
   | { kind: 'script'; script: { source: string; note?: string } }
-  | { kind: 'table'; rows: number; columns: { name: string; unit?: string; text?: boolean; add_up?: AddUp }[]; figures: { writes: WriteFigures[] } };
-
-/** How a field adds up over units or rows (decision 0070, point 4). */
-export type AddUp = { by: 'sum' | 'volume' | 'max' | 'min' } | { by: 'mass'; density: string } | { by: 'ratio'; of: string; per: string };
+  | { kind: 'table'; rows: number; columns: { name: string; unit?: string; text?: boolean; rule?: FieldRule }[]; figures: { writes: WriteFigures[] } };
 
 /** A reserves dataflow (decisions 0070, 0072): its fields, where each value comes from, its steps and its tables. */
 export interface Dataflow {
   /** The reserves table's levels top down (decision 0074): those above `seam` make a column. */
   levels?: { attribute: string; default?: string }[];
-  fields: { name: string; kind: string; add_up: AddUp; from: string; attribute?: string; column?: string }[];
+  /** Each field's rule is the one its column in a table shows (decision 0129). */
+  fields: { name: string; kind: string; rule: FieldRule; from: string; attribute?: string; column?: string }[];
   /** Fields of words (Waste allocation plan, decision 2): a process, a method, a zone, set by a step's script. */
   words?: WordField[];
   steps: DataflowStep[];

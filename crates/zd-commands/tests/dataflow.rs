@@ -73,13 +73,13 @@ fn a_table_given_two_ways_or_that_doesn_t_hold_together_is_refused() {
 fn dataflow(parameters: &[ObjectId]) -> serde_json::Value {
     json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "as" },
-            { "name": "ash_cutoff", "kind": "setting", "add_up": { "by": "min" }, "from": "parameter", "column": "ash_cutoff" },
-            { "name": "min_parting", "kind": "setting", "add_up": { "by": "max" }, "from": "parameter", "column": "min_parting" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "as" },
+            { "name": "ash_cutoff", "kind": "setting", "rule": { "by": "same", "total": "smallest" }, "from": "parameter", "column": "ash_cutoff" },
+            { "name": "min_parting", "kind": "setting", "rule": { "by": "same", "total": "largest" }, "from": "parameter", "column": "min_parting" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": parameters,

@@ -437,7 +437,7 @@ pub(super) fn unit_of(prepared: &Prepared, object: &Object) -> Result<(u32, Labe
     }
     let mut values = Vec::with_capacity(prepared.dataflow.fields.len());
     for f in &prepared.dataflow.fields {
-        let summed = f.field.add_up == AddUp::Sum;
+        let summed = f.field.rule == FieldRule::AddsUp;
         let value = match &f.source {
             FieldSource::Volume => volume,
             FieldSource::PlanArea => area,

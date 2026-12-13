@@ -18,7 +18,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use zd_reserves::{AddUp, Amount, Became, BecameKind, Bench, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, Labels, Origin};
+use zd_reserves::{FieldRule, Amount, Became, BecameKind, Bench, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, Labels, Origin};
 
 /// Shares multiply and sums add in another order, so a joined or shared-out sum matches its parts to within this.
 const TOLERANCE: f64 = 1e-12;
@@ -31,11 +31,11 @@ const ASH: usize = 4;
 fn fields() -> Arc<Fields> {
     Arc::new(
         Fields::new(vec![
-            Field::new("volume", FieldKind::Volume, AddUp::Sum),
-            Field::new("thickness", FieldKind::Thickness, AddUp::Sum),
-            Field::new("area", FieldKind::Area, AddUp::Max),
-            Field::new("rd", FieldKind::Density, AddUp::Volume),
-            Field::new("ash", FieldKind::Quality, AddUp::Mass { density: "rd".into() }),
+            Field::new("volume", FieldKind::Volume, FieldRule::AddsUp),
+            Field::new("thickness", FieldKind::Thickness, FieldRule::stacked()),
+            Field::new("area", FieldKind::Area, FieldRule::footprint()),
+            Field::new("rd", FieldKind::Density, FieldRule::by_volume()),
+            Field::new("ash", FieldKind::Quality, FieldRule::by_tonnes("rd")),
         ])
         .unwrap(),
     )

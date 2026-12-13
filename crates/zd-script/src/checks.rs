@@ -16,7 +16,7 @@ use starlark::values::dict::UnpackDictEntries;
 use starlark::values::{UnpackValue, Value, ValueLike};
 use starlark_derive::starlark_module;
 use zd_core::{ColumnValues, Table, TableColumn};
-use zd_reserves::AddUp;
+use zd_core::FieldRule;
 
 /// The folder every check's columns go under.
 pub const CHECKS: &str = "Summary\\Checks";
@@ -217,8 +217,8 @@ pub(crate) fn work_out(table: &mut Table, asked: &[Asked]) -> Result<Vec<String>
                     let named: Vec<String> = out_rows.iter().map(|&r| format!("{} by {}", leaf(&levels, r), shown(sums[r].unwrap_or(0.0)))).collect();
                     out.push(format!("check {name}: {} {} out by more than {}: {}", out_rows.len(), leaves(out_rows.len()), shown(*tolerance), leaves_named(&named)));
                 }
-                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\difference"), &unit, AddUp::Sum, sums));
-                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\leaves out"), "", AddUp::Sum, flags));
+                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\difference"), &unit, FieldRule::AddsUp, sums));
+                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\leaves out"), "", FieldRule::AddsUp, flags));
             }
             Asked::Required { name, column, material, filter } => {
                 let values = match table.column(column).map(|c| &c.values) {
@@ -249,7 +249,7 @@ pub(crate) fn work_out(table: &mut Table, asked: &[Asked]) -> Result<Vec<String>
                 for &r in &missing {
                     flags[r] = Some(1.0);
                 }
-                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\leaves missing"), "", AddUp::Sum, flags));
+                columns.push(TableColumn::adding(&format!("{CHECKS}\\{name}\\leaves missing"), "", FieldRule::AddsUp, flags));
             }
         }
     }

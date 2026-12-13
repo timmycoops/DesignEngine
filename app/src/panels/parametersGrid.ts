@@ -1,4 +1,4 @@
-import type { ParameterTable } from '../bridge';
+import type { BlockTotal, FieldRule, ParameterTable } from '../bridge';
 
 /**
  * A parameter table as the Parameters tab edits it (decision 0075, 5d): filter columns then value columns, each row's cells
@@ -299,10 +299,40 @@ export function copyTextTurned(g: Grid, rows: Set<string> | null): string {
   return g.columns.map((c) => [heading(c), ...picked.map((r) => r.cells[c.key] ?? '')].map(quoteCell).join('\t')).join('\n');
 }
 
-/** How a dataflow field adds up, as a choice, and back. */
-export type AddUpChoice = 'sum' | 'volume' | 'mass' | 'max' | 'min';
-export const ADD_UPS: readonly AddUpChoice[] = ['sum', 'volume', 'mass', 'max', 'min'];
-export const ADD_UP_LABELS: Record<AddUpChoice, string> = { sum: 'summed', volume: 'by volume', mass: 'by tonnes', max: 'largest', min: 'smallest' };
+/** A dataflow field's rule as a choice, and back (decision 0129): the rules a column of units can work, each the rule
+ * the field's column shows in a table. */
+export type AddUpChoice = 'sum' | 'volume' | 'mass' | 'max' | 'min' | BlockTotal;
+export const ADD_UPS: readonly AddUpChoice[] = ['sum', 'volume', 'mass', 'max', 'min', 'stacked', 'footprint', 'own', 'by_area'];
+export const ADD_UP_LABELS: Record<AddUpChoice, string> = {
+  sum: 'adds up',
+  volume: 'weighted by volume',
+  mass: 'weighted by tonnes',
+  max: 'same, largest',
+  min: 'same, smallest',
+  stacked: 'stacked down a block',
+  footprint: "a block's footprint",
+  own: "a block's own",
+  by_area: "a block's own, by area",
+};
+
+/** The choice a field's rule is; none for a rule a dataflow can't hold (the engine refuses it on save). */
+export function addUpChoice(rule: FieldRule): AddUpChoice | undefined {
+  switch (rule.by) {
+    case 'sum':
+      return 'sum';
+    case 'weighted_by':
+      return rule.times ? 'mass' : 'volume';
+    case 'same':
+      return rule.total === 'largest' ? 'max' : rule.total === 'smallest' ? 'min' : undefined;
+    case 'block':
+      return rule.total;
+    default:
+      return undefined;
+  }
+}
+
+/** The density a field weighted by tonnes is worked with. */
+export const densityOf = (rule: FieldRule): string | undefined => (rule.by === 'weighted_by' ? rule.times : undefined);
 
 /** Where a dataflow field's value comes from, as a choice. */
 export type FromChoice = 'volume' | 'plan_area' | 'thickness' | 'attribute' | 'parameter' | 'worked';
@@ -318,7 +348,7 @@ export const FROM_LABELS: Record<FromChoice, string> = {
 
 export const KINDS = ['volume', 'thickness', 'area', 'length', 'density', 'quality', 'moisture', 'moisture_factor', 'setting', 'other'] as const;
 
-type FlowField = { name: string; kind: string; add_up: { by: string; density?: string }; from: string; attribute?: string; column?: string };
+type FlowField = { name: string; kind: string; rule: FieldRule; from: string; attribute?: string; column?: string };
 
 /** A field with where it comes from changed: an attribute or parameter column named after the field until set. */
 export function withFrom<F extends FlowField>(f: F, from: FromChoice): F {
@@ -351,10 +381,26 @@ export function newWordName(words: { name: string }[]): string {
   return `process_${n}`;
 }
 
-/** A field with how it adds up changed: by tonnes names a density field, the first of the dataflow's if it had none. */
-export function withAddUp<F extends FlowField>(f: F, by: AddUpChoice, densities: string[]): F {
-  if (by === 'mass') return { ...f, add_up: { by, density: f.add_up.density ?? densities[0] ?? 'rd' } };
-  return { ...f, add_up: { by } };
+/** A field with its rule changed: a weight is the dataflow's volume field, and by tonnes names a density field, the
+ * first of the dataflow's if it had none. */
+export function withAddUp<F extends FlowField>(f: F, by: AddUpChoice, densities: string[], volume = 'volume'): F {
+  const rule = (): FieldRule => {
+    switch (by) {
+      case 'sum':
+        return { by: 'sum' };
+      case 'volume':
+        return { by: 'weighted_by', field: volume };
+      case 'mass':
+        return { by: 'weighted_by', field: volume, times: densityOf(f.rule) ?? densities[0] ?? 'rd' };
+      case 'max':
+        return { by: 'same', total: 'largest' };
+      case 'min':
+        return { by: 'same', total: 'smallest' };
+      default:
+        return { by: 'block', total: by };
+    }
+  };
+  return { ...f, rule: rule() };
 }
 
 /** An item of a list moved up (-1) or down (+1) one place. */

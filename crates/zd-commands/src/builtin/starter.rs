@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use zd_core::{Dataflow, DataflowField, DataflowStep, FieldSource, FormulaStep, FormulaTest, ParamValue};
-use zd_reserves::{AddUp, Field, FieldKind};
+use zd_reserves::{FieldRule, Field, FieldKind};
 
 /// The field a starter formula works the air-dried tonnes a cubic metre into: what qualities and Mad are weighed by
 /// (decision 0077, point 5, Spry's way).
@@ -451,12 +451,12 @@ fn replace_word(text: &str, old: &str, new: &str) -> String {
 pub fn with_starter_formulas(d: &mut Dataflow) {
     let new: Vec<(&str, DataflowStep)> = starter_formulas(d).into_iter().filter(|(_, s)| !d.steps.iter().any(|t| t.step == s.step)).collect();
     if new.iter().any(|(_, s)| s.step == "discard") && !d.fields.iter().any(|f| f.field.name == DISCARDED) {
-        d.fields.push(DataflowField { field: Field::new(DISCARDED, FieldKind::Other, AddUp::Max), source: FieldSource::Worked });
+        d.fields.push(DataflowField { field: Field::new(DISCARDED, FieldKind::Other, FieldRule::largest()), source: FieldSource::Worked });
     }
     if new.iter().any(|(_, s)| s.step == "densities") && !d.fields.iter().any(|f| f.field.name == TONNES_AD_PER_M3) {
         let rd = setting_field(d, "rd");
         for f in d.fields.iter_mut() {
-            if let (AddUp::Mass { density }, Some(rd)) = (&mut f.field.add_up, &rd)
+            if let (FieldRule::WeightedBy(zd_core::WeightBy { times: Some(density), .. }), Some(rd)) = (&mut f.field.rule, &rd)
                 && density == rd
             {
                 *density = TONNES_AD_PER_M3.to_string();
@@ -466,7 +466,7 @@ pub fn with_starter_formulas(d: &mut Dataflow) {
         // It starts as the block's RD, so Imported, written before any step, weighs qualities as before, "as read"; the
         // densities formula then works it.
         let source = rd.as_ref().and_then(|rd| d.fields.iter().find(|f| &f.field.name == rd)).map(|f| f.source.clone()).unwrap_or(FieldSource::Worked);
-        d.fields.insert(after, DataflowField { field: Field::new(TONNES_AD_PER_M3, FieldKind::Density, AddUp::Volume), source });
+        d.fields.insert(after, DataflowField { field: Field::new(TONNES_AD_PER_M3, FieldKind::Density, FieldRule::by_volume()), source });
     }
     // Each after its stage, in order, after any formula already there.
     for (anchor, s) in new {
@@ -482,8 +482,8 @@ pub fn with_starter_formulas(d: &mut Dataflow) {
 mod tests {
     use super::*;
 
-    fn field(name: &str, kind: FieldKind, add_up: AddUp, source: FieldSource) -> DataflowField {
-        DataflowField { field: Field::new(name, kind, add_up), source }
+    fn field(name: &str, kind: FieldKind, rule: FieldRule, source: FieldSource) -> DataflowField {
+        DataflowField { field: Field::new(name, kind, rule), source }
     }
 
     fn attr(name: &str) -> FieldSource {
@@ -492,18 +492,18 @@ mod tests {
 
     /// The usual fields; with `moist`, the moistures and worked densities too.
     fn flow(moist: bool) -> Dataflow {
-        let mass = |d: &str| AddUp::Mass { density: d.to_string() };
+        let mass = |d: &str| FieldRule::by_tonnes(d);
         let mut fields = vec![
-            field("volume", FieldKind::Volume, AddUp::Sum, FieldSource::Volume),
-            field("thickness", FieldKind::Thickness, AddUp::Sum, FieldSource::Thickness),
-            field("area", FieldKind::Area, AddUp::Max, FieldSource::PlanArea),
-            field("rd", FieldKind::Density, AddUp::Volume, attr("rd")),
+            field("volume", FieldKind::Volume, FieldRule::AddsUp, FieldSource::Volume),
+            field("thickness", FieldKind::Thickness, FieldRule::stacked(), FieldSource::Thickness),
+            field("area", FieldKind::Area, FieldRule::footprint(), FieldSource::PlanArea),
+            field("rd", FieldKind::Density, FieldRule::by_volume(), attr("rd")),
             field("ash", FieldKind::Quality, mass("rd"), attr("ash")),
         ];
         if moist {
             fields.push(field("mad", FieldKind::Moisture, mass("rd"), attr("mad")));
-            fields.push(field("rd_is", FieldKind::Density, AddUp::Volume, FieldSource::Worked));
-            fields.push(field("rd_rom", FieldKind::Density, AddUp::Volume, FieldSource::Worked));
+            fields.push(field("rd_is", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked));
+            fields.push(field("rd_rom", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked));
             fields.push(field("mis", FieldKind::Moisture, mass("rd_is"), attr("mis")));
             fields.push(field("mrom", FieldKind::Moisture, mass("rd_rom"), FieldSource::Parameter { column: "mrom".into() }));
         }
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(ad_per_m3.source, attr("rd"));
         for name in ["ash", "mad"] {
             let f = d.fields.iter().find(|f| f.field.name == name).unwrap();
-            assert_eq!(f.field.add_up, AddUp::Mass { density: TONNES_AD_PER_M3.into() }, "{name}");
+            assert_eq!(f.field.rule, FieldRule::by_tonnes(TONNES_AD_PER_M3), "{name}");
         }
         // Given twice, nothing is added twice.
         let before = d.clone();

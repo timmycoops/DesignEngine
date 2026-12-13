@@ -87,10 +87,10 @@ fn reserves(s: &mut Session) -> ObjectId {
     let table = created(&s.run("parameters.save", json!({ "name": "assumptions", "csv": "when material,rd (t/m3)\nwaste,2.3\n" })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "final" }],
         "parameters": [table],
@@ -110,8 +110,8 @@ fn haulage(s: &mut Session, when: serde_json::Value) -> ObjectId {
     let content = json!({
         "rows": true,
         "fields": [
-            { "name": "distance", "kind": "other", "add_up": { "by": "max" }, "from": "worked" },
-            { "name": "tkm", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" },
+            { "name": "distance", "kind": "other", "rule": { "by": "same", "total": "largest" }, "from": "worked" },
+            { "name": "tkm", "kind": "other", "rule": { "by": "sum" }, "from": "worked" },
         ],
         "units": { "distance": "km", "tkm": "t.km" },
         "steps": [{ "step": "haul", "formula": { "script": HAUL, "when": when } }],

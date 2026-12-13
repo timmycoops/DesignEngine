@@ -36,12 +36,14 @@ export const BASIS_TEXT: Record<Basis, string> = { in_situ: 'in situ', air_dried
 export const KIND_TEXT: Record<Kind, string> = { source: 'the input', entered: 'typed in', written: 'a step', calculated: 'a formula' };
 /** How a field adds up, in the words a cell shows; ratio and worked out again are shown, not typed. */
 export const ADDS_TEXT = { none: '–', sum: 'adds', weighted_by: 'weighted by', same: 'same', approximate: 'approximate', from_inputs: 'worked out again', ratio: 'ratio' } as const;
+/** A by-block rule in a cell's words, the engine's own (decision 0129): each can be typed or picked. */
+export const BLOCK_TEXT = { stacked: 'block stacked', footprint: 'block footprint', own: 'block own', by_area: 'block by area' } as const;
 /** The choices a cell offers, in order. */
 export const CHOICES: Partial<Record<Column, string[]>> = {
   is: ['level', 'field'],
   holds: ['numbers', 'words'],
   basis: ['–', ...Object.values(BASIS_TEXT)],
-  adds: ['–', 'adds', 'weighted by', 'same', 'approximate'],
+  adds: ['–', 'adds', 'weighted by', 'same', 'approximate', ...Object.values(BLOCK_TEXT)],
   filled: ['the input', 'typed in', 'a step'],
 };
 
@@ -74,7 +76,7 @@ export function cellText(row: SheetRow, column: Column): string {
     case 'basis':
       return row.level || !row.basis ? '–' : BASIS_TEXT[row.basis];
     case 'adds':
-      return row.level || !row.rule ? '–' : ADDS_TEXT[row.rule.by];
+      return row.level || !row.rule ? '–' : row.rule.by === 'block' ? BLOCK_TEXT[row.rule.total] : ADDS_TEXT[row.rule.by];
     case 'weight':
       return row.rule && (row.rule.by === 'weighted_by' || row.rule.by === 'approximate') ? row.rule.field : row.rule?.by === 'ratio' ? `${row.rule.of} per ${row.rule.per}` : '';
     case 'filled':
@@ -122,8 +124,10 @@ export function setCell(row: SheetRow, column: Column, typed: string): SheetRow 
     case 'adds': {
       if (blank(t)) return calc ? `${row.name} is a calculated field: it keeps a rule` : { ...row, rule: null };
       if (row.level || row.words) return `${row.name} holds words: words don't add up`;
+      const total = pick(BLOCK_TEXT, t);
+      if (total) return row.rule?.by === 'block' && row.rule.total === total ? row : { ...row, rule: { by: 'block', total } };
       const by = pick(ADDS_TEXT, t);
-      if (!by || by === 'none') return `${t} isn't how a field adds up: adds, weighted by, same or approximate`;
+      if (!by || by === 'none') return `${t} isn't how a field adds up: adds, weighted by, same, approximate, or block stacked, block footprint, block own or block by area`;
       if (row.rule?.by === by) return row;
       if (by === 'ratio' || by === 'from_inputs') return `${t} is set in the field's own settings`;
       if (by === 'sum') return { ...row, rule: { by } };

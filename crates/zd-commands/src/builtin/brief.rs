@@ -213,7 +213,7 @@ fn dataflow_lines(project: &Project, d: &Dataflow, out: &mut Vec<String>) {
             FieldSource::Parameter { column } => format!("parameter column `{column}`"),
             FieldSource::Worked => "worked by a step".to_string(),
         };
-        out.push(format!("| `{}` | {:?} | {from} | {:?} | {} |", f.field.name, f.field.kind, f.field.add_up, meaning(&f.field.name)).replace("AddUp", ""));
+        out.push(format!("| `{}` | {:?} | {from} | {} | {} |", f.field.name, f.field.kind, f.field.rule.token(), meaning(&f.field.name)));
     }
     if !merged.words.is_empty() {
         out.push(String::new());

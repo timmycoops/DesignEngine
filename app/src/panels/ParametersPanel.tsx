@@ -9,6 +9,8 @@ import { openObject } from '@/workspace/tablesSide';
 import {
   ADD_UP_LABELS,
   ADD_UPS,
+  addUpChoice,
+  densityOf,
   type AddUpChoice,
   addColumn,
   cellEdited,
@@ -38,6 +40,7 @@ import {
   WORD_FROMS,
   wordFrom,
 } from './parametersGrid';
+import { ruleWords } from './tableGrid';
 import { FormulaEditor } from './FormulaEditor';
 import { TABLE_STEP_TEMPLATE, TableStepEditor } from './TableStepEditor';
 import { ALLOCATION_STEP_TEMPLATE, AllocationStepEditor } from './AllocationStepEditor';
@@ -677,6 +680,8 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
   const edited = !same(flow, saved);
   const names = new Map(tables.map((t) => [t.id, t.name]));
   const densities = flow.fields.filter((f) => f.kind === 'density').map((f) => f.name);
+  // A weight names the dataflow's own volume field (decision 0129).
+  const volumeField = flow.fields.find((f) => f.kind === 'volume')?.name ?? 'volume';
   const levels = flow.levels ?? [];
   const set = (change: Partial<Dataflow>) => {
     setFlow({ ...flow, ...change });
@@ -1041,16 +1046,23 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
                     </Select>
                   </td>
                   <td className="border-b border-border px-0.5 whitespace-nowrap">
-                    <Select value={f.add_up.by} aria-label={`${f.name}: adds up`} onChange={(e) => setField(i, withAddUp(f, e.target.value as AddUpChoice, densities))}>
+                    <Select value={addUpChoice(f.rule) ?? ''} aria-label={`${f.name}: adds up`} onChange={(e) => setField(i, withAddUp(f, e.target.value as AddUpChoice, densities, volumeField))}>
+                      {/* A rule a column of units can't work (set outside this picker) shows in its own words until changed. */}
+                      {addUpChoice(f.rule) === undefined && <option value="">{ruleWords(f.rule)}</option>}
                       {ADD_UPS.map((a) => (
                         <option key={a} value={a}>
                           {ADD_UP_LABELS[a]}
                         </option>
                       ))}
                     </Select>
-                    {f.add_up.by === 'mass' && (
-                      <Select className="ml-1" value={f.add_up.density} aria-label={`${f.name}: the density its tonnes are worked with`} onChange={(e) => setField(i, { ...f, add_up: { by: 'mass', density: e.target.value } })}>
-                        {[...new Set([...densities, f.add_up.density])].map((d) => (
+                    {addUpChoice(f.rule) === 'mass' && (
+                      <Select
+                        className="ml-1"
+                        value={densityOf(f.rule) ?? ''}
+                        aria-label={`${f.name}: the density its tonnes are worked with`}
+                        onChange={(e) => setField(i, { ...f, rule: { by: 'weighted_by', field: volumeField, times: e.target.value } })}
+                      >
+                        {[...new Set([...densities, densityOf(f.rule) ?? ''])].filter(Boolean).map((d) => (
                           <option key={d} value={d}>
                             {d}
                           </option>
@@ -1086,7 +1098,7 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
               ))}
             </tbody>
           </table>
-          <PanelButton row className="mt-1" onClick={() => set({ fields: [...flow.fields, { name: 'new_field', kind: 'quality', add_up: { by: 'volume' }, from: 'attribute', attribute: 'new_field' }] })}>
+          <PanelButton row className="mt-1" onClick={() => set({ fields: [...flow.fields, { name: 'new_field', kind: 'quality', rule: { by: 'weighted_by', field: volumeField }, from: 'attribute', attribute: 'new_field' }] })}>
             <Plus className="size-3.5" /> Field
           </PanelButton>
           <div className="mt-3 mb-0.5 font-semibold">Word fields</div>

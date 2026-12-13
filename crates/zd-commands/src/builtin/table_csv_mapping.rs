@@ -325,7 +325,11 @@ fn rule_guess(s: &Seen, w: &Weights) -> (Option<FieldRule>, String) {
                 (None, _) => (None, format!("{what}, and no tonnes or volume in the file to weigh it by: no rule yet")),
             }
         }
-        NumberIs::Unknown => (None, format!("numbers{unit}, no unit or name the app knows: no rule yet")),
+        NumberIs::Unknown => match FieldRule::of_measure(s.name) {
+            // A block's own measure by its name (decision 0129): the rule it was totalled by before rules said so.
+            Some(rule) => (Some(rule.clone()), format!("a block's {}, by name: {}", short(s.name), rule.words())),
+            None => (None, format!("numbers{unit}, no unit or name the app knows: no rule yet")),
+        },
     }
 }
 

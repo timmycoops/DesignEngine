@@ -268,6 +268,19 @@ fn a_file_kept_from_every_version_still_opens() {
         assert_eq!(read.version, version);
         holds_the_older_tables(&read.project);
     }
+    // And from version 4 on, a file of rules: the dataflow, workflow and reserves table below, once brought up.
+    for version in 4..=ZDP_VERSION {
+        let path = kept_rules(version);
+        assert!(path.is_file(), "no file of rules kept from version {version}: see this test's note");
+        let read = read_project(&read_zip(&path).unwrap()).unwrap_or_else(|e| panic!("the rules kept from version {version} no longer open: {e}"));
+        assert_eq!(read.version, version);
+        holds_the_rules(&read.project);
+    }
+}
+
+/// Where a file of rules from each version is kept, from version 4 on (decision 0129, workstream 2).
+fn kept_rules(version: u32) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(format!("rules-version-{version}.zdp"))
 }
 
 /// Where a file of tables from each version is kept, from version 3 on (decision 0129).
@@ -293,6 +306,15 @@ fn keep_a_file_of_this_version() {
         store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
         drop(store);
         std::fs::copy(&tables, kept_tables(ZDP_VERSION)).unwrap();
+    }
+    // This version's file of rules: the version 3 file, brought up and saved by this build.
+    if ZDP_VERSION > 3 && !kept_rules(ZDP_VERSION).exists() {
+        let rules = dir.0.join("rules.zdp");
+        std::fs::copy(kept_rules(3), &rules).unwrap();
+        let (mut store, read) = ZdpStore::open(&rules).unwrap();
+        store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
+        drop(store);
+        std::fs::copy(&rules, kept_rules(ZDP_VERSION)).unwrap();
     }
     // Version 1 was the version until decision 0126 and held exactly what version 2 holds, so its kept file is
     // version 2's under the earlier number.
@@ -458,4 +480,102 @@ fn a_folder_from_before_the_table_model_opens_to_the_same_tables() {
     for name in ["Base", "From a table", "Twins", "Empty", "Objects"] {
         assert_eq!(table(&opened.project, name), table(&file.project, name), "{name}");
     }
+}
+
+// One rule vocabulary (decision 0129, workstream 2): a file the build of version 3 wrote (PR #394, commit 28e33aa), by
+// that build's own writer and never written again (`tests/data/rules-version-3-writer.rs`). A dataflow whose fields
+// say how they add up under `add_up`, a workflow with a step that saves that dataflow, and a reserves table whose
+// thickness, area, length, width and dip have no rule and were totalled by block because of their names.
+
+const RULES_SAID: [&str; 2] = [
+    "The fields of 1 dataflow and 1 workflow hold the rule their columns show in a table (decision 0129); save to keep it",
+    "6 fields in 1 table totalled by block by their names (thickness, area, length, width, dip) now say so in their rule (decision 0129); save to keep it",
+];
+
+/// What the file of rules holds once brought up. The table is one strip: block B10 with seam U on benches 110 and 100
+/// (3 m and 2 m over 1,000 m²) and seam L (1.5 m over 1,200 m²), 100 m long, 50 m wide, dipping 4°; block B2 with seam U
+/// (4 m over 3,000 m²), 120 m long, 30 m wide, dipping 8°. The totals are the ones the build of version 3 gave by the
+/// columns' names, each from the numbers above: a thickness stacked down a block and averaged over blocks by area, an
+/// area a block's largest added over blocks, a length a block's own, a width and a dip a block's own averaged by area.
+fn holds_the_rules(p: &Project) {
+    use zd_core::{FieldRule, StepAction};
+    let body = |name: &str| &p.objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).body;
+    // The dataflow's fields hold the rule their columns show.
+    let Body::Dataflow(flow) = body("Flow") else { panic!("Flow is not a dataflow") };
+    flow.check().unwrap();
+    let rule = |name: &str| flow.fields.iter().find(|f| f.field.name == name).unwrap_or_else(|| panic!("no field {name}")).field.rule.clone();
+    assert_eq!(rule("volume"), FieldRule::AddsUp);
+    assert_eq!(rule("thickness"), FieldRule::stacked());
+    assert_eq!(rule("area"), FieldRule::footprint());
+    assert_eq!(rule("length"), FieldRule::block_own());
+    assert_eq!((rule("width"), rule("dip")), (FieldRule::block_by_area(), FieldRule::block_by_area()));
+    assert_eq!(rule("rd"), FieldRule::by_volume());
+    assert_eq!(rule("ash"), FieldRule::by_tonnes("rd"));
+    assert_eq!((rule("ash_cutoff"), rule("min_parting")), (FieldRule::smallest(), FieldRule::largest()));
+    // The workflow's step saves the same dataflow.
+    let Body::Workflow(workflow) = body("Pit") else { panic!("Pit is not a workflow") };
+    let StepAction::Command { command, settings, .. } = &workflow.steps[0].action else { panic!("the first step is not a command") };
+    assert_eq!(command, "dataflow.save");
+    assert_eq!(serde_json::from_value::<Dataflow>(settings["content"].clone()).unwrap(), **flow);
+    // The table's measures say they are by block, and total as they did.
+    let t = table(p, "Reserves");
+    let column = |name: &str| t.column(name).unwrap_or_else(|| panic!("no column {name}"));
+    let at = |name: &str, rows: &[usize]| {
+        let c = column(name);
+        let ColumnValues::Number(v) = &c.values else { panic!("{name} holds words") };
+        zd_core::table_model::total(&t, name, c.rule.as_ref().unwrap_or_else(|| panic!("{name} has no rule")), v, rows)
+    };
+    let coal = |name: &str| format!("ROM\\Coal\\{name}");
+    assert_eq!(column(&coal("thickness")).rule, Some(FieldRule::stacked()));
+    assert_eq!(column(&coal("area")).rule, Some(FieldRule::footprint()));
+    assert_eq!(column(&coal("length")).rule, Some(FieldRule::block_own()));
+    assert_eq!((column(&coal("width")).rule.clone(), column(&coal("dip")).rule.clone(), column("dip").rule.clone()), (Some(FieldRule::block_by_area()), Some(FieldRule::block_by_area()), Some(FieldRule::block_by_area())));
+    assert_eq!(column(&coal("reach")).rule, None, "a name the table never totalled by block has no rule, as before");
+    assert_eq!(at(&coal("volume"), &[0, 1, 2, 3]), Some(18_800.0));
+    assert_eq!(at(&coal("thickness"), &[1]), Some(2.0), "a bench its own");
+    assert_eq!((at(&coal("thickness"), &[0, 1]), at(&coal("area"), &[0, 1])), (Some(5.0), Some(1_000.0)), "U in B10, its benches stacked");
+    assert_eq!((at(&coal("thickness"), &[0, 1, 2]), at(&coal("area"), &[0, 1, 2]), at(&coal("length"), &[0, 1, 2])), (Some(6.5), Some(1_200.0), Some(100.0)), "B10");
+    let close = |got: Option<f64>, want: f64| (got.unwrap() - want).abs() < 1e-12;
+    assert!(close(at(&coal("thickness"), &[0, 1, 2, 3]), (6.5 * 1_200.0 + 4.0 * 3_000.0) / 4_200.0), "the strip's thickness");
+    assert_eq!((at(&coal("area"), &[0, 1, 2, 3]), at(&coal("length"), &[0, 1, 2, 3])), (Some(4_200.0), None), "the strip");
+    assert_eq!((at(&coal("width"), &[0, 1, 2]), at(&coal("dip"), &[0, 1, 2])), (Some(50.0), Some(4.0)), "B10 its own");
+    assert!(close(at(&coal("width"), &[0, 1, 2, 3]), (50.0 * 1_200.0 + 30.0 * 3_000.0) / 4_200.0));
+    assert!(close(at(&coal("dip"), &[0, 1, 2, 3]), (4.0 * 1_200.0 + 8.0 * 3_000.0) / 4_200.0));
+    // A measure in no folder has no areas beside it: a plain average over the blocks, (4 + 8) / 2, as before.
+    assert_eq!(at("dip", &[0, 1, 2, 3]), Some(6.0));
+    // Tonnes-weighted density: (5,000 x 1.4 + 1,800 x 1.5 + 12,000 x 1.6) / 18,800.
+    assert!(close(at(&coal("rd"), &[0, 1, 2, 3]), (5_000.0 * 1.4 + 1_800.0 * 1.5 + 12_000.0 * 1.6) / 18_800.0));
+}
+
+#[test]
+fn a_file_from_before_the_one_rule_is_brought_up_as_it_opens() {
+    let dir = TempDir::new("rules");
+    let path = dir.0.join("rules.zdp");
+    std::fs::copy(kept_rules(3), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let (mut store, read) = ZdpStore::open(&path).unwrap();
+    assert_eq!((read.version, read.rewritten), (3, true));
+    assert_eq!(read.converted, RULES_SAID);
+    holds_the_rules(&read.project);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file keeps its old form until it's saved");
+
+    // Saved, it is this version's: nothing is converted again, and it holds the same.
+    assert!(!store.save(&Snapshot::of(&read.project), "[]", false).unwrap().unchanged);
+    drop(store);
+    let (_store, again) = ZdpStore::open(&path).unwrap();
+    assert_eq!((again.version, again.rewritten), (ZDP_VERSION, false));
+    assert!(again.converted.is_empty());
+    holds_the_rules(&again.project);
+    assert_eq!(project_differences(&read.project, &again.project), Vec::<String>::new());
+    assert_eq!(table(&read.project, "Reserves"), table(&again.project, "Reserves"));
+}
+
+#[test]
+fn a_folder_from_before_the_one_rule_opens_to_the_same() {
+    let opened = ProjectStore::open(older_tables("rules-version-3-folder")).unwrap();
+    assert_eq!(opened.converted, RULES_SAID);
+    holds_the_rules(&opened.project);
+    let file = read_project(&read_zip(&kept_rules(3)).unwrap()).unwrap();
+    assert_eq!(table(&opened.project, "Reserves"), table(&file.project, "Reserves"));
 }

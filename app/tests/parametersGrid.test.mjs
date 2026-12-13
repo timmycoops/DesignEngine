@@ -21,6 +21,10 @@ import {
   toGrid,
   newWordName,
   withAddUp,
+  ADD_UPS,
+  ADD_UP_LABELS,
+  addUpChoice,
+  densityOf,
   withFrom,
   wordFrom,
   withTable,
@@ -122,11 +126,44 @@ test('turned, as the tab shows it: a pasted line runs across the rows for one pa
 });
 
 test('a dataflow field changes where it comes from and how it adds up', () => {
-  const ash = { name: 'ash', kind: 'quality', add_up: { by: 'volume' }, from: 'attribute', attribute: 'as' };
-  assert.deepEqual(withFrom(ash, 'parameter'), { name: 'ash', kind: 'quality', add_up: { by: 'volume' }, from: 'parameter', column: 'as' });
-  assert.deepEqual(withFrom(ash, 'worked'), { name: 'ash', kind: 'quality', add_up: { by: 'volume' }, from: 'worked' });
-  assert.deepEqual(withAddUp(ash, 'mass', ['rd', 'rd_is']).add_up, { by: 'mass', density: 'rd' });
-  assert.deepEqual(withAddUp({ ...ash, add_up: { by: 'mass', density: 'rd_is' } }, 'sum', ['rd']).add_up, { by: 'sum' });
+  const byVolume = { by: 'weighted_by', field: 'volume' };
+  const ash = { name: 'ash', kind: 'quality', rule: byVolume, from: 'attribute', attribute: 'as' };
+  assert.deepEqual(withFrom(ash, 'parameter'), { name: 'ash', kind: 'quality', rule: byVolume, from: 'parameter', column: 'as' });
+  assert.deepEqual(withFrom(ash, 'worked'), { name: 'ash', kind: 'quality', rule: byVolume, from: 'worked' });
+  assert.deepEqual(withAddUp(ash, 'mass', ['rd', 'rd_is']).rule, { by: 'weighted_by', field: 'volume', times: 'rd' });
+  const byTonnes = { ...ash, rule: { by: 'weighted_by', field: 'volume', times: 'rd_is' } };
+  assert.deepEqual(withAddUp(byTonnes, 'sum', ['rd']).rule, { by: 'sum' });
+  // By tonnes again keeps the density it had; a weight is the dataflow's own volume field, whatever its name.
+  assert.deepEqual(withAddUp(byTonnes, 'mass', ['rd']).rule, { by: 'weighted_by', field: 'volume', times: 'rd_is' });
+  assert.deepEqual(withAddUp(ash, 'volume', ['rd'], 'bcm').rule, { by: 'weighted_by', field: 'bcm' });
+});
+
+// One rule vocabulary (decision 0129): the dataflow's picker holds the rules a column of units can work, each the rule
+// the field's column shows in a table; a rule it can't hold has no choice, and shows in its own words.
+test("a dataflow field's choice is its rule, and back, the four by-block rules among them", () => {
+  const f = { name: 'x', kind: 'other', rule: { by: 'sum' }, from: 'worked' };
+  const rules = {
+    sum: { by: 'sum' },
+    volume: { by: 'weighted_by', field: 'volume' },
+    mass: { by: 'weighted_by', field: 'volume', times: 'rd' },
+    max: { by: 'same', total: 'largest' },
+    min: { by: 'same', total: 'smallest' },
+    stacked: { by: 'block', total: 'stacked' },
+    footprint: { by: 'block', total: 'footprint' },
+    own: { by: 'block', total: 'own' },
+    by_area: { by: 'block', total: 'by_area' },
+  };
+  assert.deepEqual(Object.keys(rules), [...ADD_UPS]);
+  for (const choice of ADD_UPS) {
+    assert.deepEqual(withAddUp(f, choice, ['rd']).rule, rules[choice], choice);
+    assert.equal(addUpChoice(rules[choice]), choice);
+    assert.ok(ADD_UP_LABELS[choice]);
+  }
+  assert.equal(densityOf(rules.mass), 'rd');
+  assert.equal(densityOf(rules.volume), undefined);
+  for (const rule of [{ by: 'same' }, { by: 'same', total: 'words' }, { by: 'ratio', of: 'a', per: 'b' }, { by: 'from_inputs' }, { by: 'approximate', field: 'volume' }]) {
+    assert.equal(addUpChoice(rule), undefined, JSON.stringify(rule));
+  }
 });
 
 // Word fields (Waste allocation plan, decision 2): where the words come from, and a new one's name.

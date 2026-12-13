@@ -10,7 +10,7 @@
 //! Coal (t): was coal, t, adds, the input
 //! ```
 
-use zd_core::{Basis, ColumnKind, ColumnValues, FieldRule, ObjectId, SameTotal, Table, WeightBy};
+use zd_core::{Basis, ColumnKind, ColumnValues, FieldRule, ObjectId, Table};
 
 use super::table_schema::{SchemaField, SchemaLevel, SchemaParams};
 
@@ -50,25 +50,8 @@ fn basis_words(b: Basis) -> &'static str {
     }
 }
 
-fn weight_words(w: &WeightBy) -> String {
-    match &w.times {
-        Some(t) => format!("{} × {t}", w.field),
-        None => w.field.clone(),
-    }
-}
-
 fn rule_words(r: &FieldRule) -> String {
-    match r {
-        FieldRule::AddsUp => "adds".into(),
-        FieldRule::WeightedBy(w) => format!("weighted by {}", weight_words(w)),
-        FieldRule::Approximate(w) => format!("approximate by {}", weight_words(w)),
-        FieldRule::Same(SameTotal::Nothing) => "same".into(),
-        FieldRule::Same(SameTotal::Largest) => "same largest".into(),
-        FieldRule::Same(SameTotal::Smallest) => "same smallest".into(),
-        FieldRule::Same(SameTotal::Words) => "same words".into(),
-        FieldRule::Ratio { of, per } => format!("ratio of {of} per {per}"),
-        FieldRule::FromInputs => "worked out again".into(),
-    }
+    r.token()
 }
 
 /// The table's schema as text: its levels, then each field in order (columns, then calculated fields).
@@ -112,34 +95,8 @@ Change the schema below and give it back whole, the same way, to paste into the 
     )
 }
 
-fn weight_of(text: &str) -> WeightBy {
-    match text.split_once(" × ").or_else(|| text.split_once(" x ")) {
-        Some((f, t)) => WeightBy::times(f.trim(), t.trim()),
-        None => WeightBy::field(text.trim()),
-    }
-}
-
 fn rule_of(token: &str) -> Option<FieldRule> {
-    let lower = token.to_lowercase();
-    let after = |prefix: &str| lower.starts_with(prefix).then(|| token[prefix.len()..].trim());
-    Some(match lower.as_str() {
-        "adds" | "adds up" | "sum" => FieldRule::AddsUp,
-        "same" => FieldRule::Same(SameTotal::Nothing),
-        "same largest" => FieldRule::Same(SameTotal::Largest),
-        "same smallest" => FieldRule::Same(SameTotal::Smallest),
-        "same words" => FieldRule::Same(SameTotal::Words),
-        "worked out again" => FieldRule::FromInputs,
-        _ => {
-            if let Some(w) = after("weighted by ") {
-                FieldRule::WeightedBy(weight_of(w))
-            } else if let Some(w) = after("approximate by ") {
-                FieldRule::Approximate(weight_of(w))
-            } else {
-                let (of, per) = after("ratio of ")?.split_once(" per ")?;
-                FieldRule::Ratio { of: of.trim().into(), per: per.trim().into() }
-            }
-        }
-    })
+    FieldRule::from_token(token)
 }
 
 fn basis_of(token: &str) -> Option<Basis> {

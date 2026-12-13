@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Project, Table, TableColumn};
-use zd_reserves::AddUp;
+use zd_core::FieldRule;
 
 use crate::reserves_view::{add_up_column, children_of, levels, natural, rows_fitting};
 use crate::table_calc::{self, Calc, ParameterLookup};
@@ -399,7 +399,7 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
         text("name", &|o| o.name.clone()),
         text("layer", &|o| layer_name(o)),
         text("kind", &|o| format!("{:?}", o.kind()).to_ascii_lowercase()),
-        TableColumn::adding("volume", "m3", AddUp::Sum, volumes.clone()),
+        TableColumn::adding("volume", "m3", FieldRule::AddsUp, volumes.clone()),
     ];
     let density = density.filter(|d| numeric.get(*d) == Some(&true));
     if let Some(d) = density {
@@ -407,7 +407,7 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
             (Some(v), Some(AttrValue::Number(rd))) => Some(v * rd),
             _ => None,
         });
-        columns.push(TableColumn::adding("tonnes", "t", AddUp::Sum, tonnes.collect()));
+        columns.push(TableColumn::adding("tonnes", "t", FieldRule::AddsUp, tonnes.collect()));
     }
     for k in keys {
         let column = if numeric[&k] {
@@ -418,7 +418,7 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
             let mut c = TableColumn::number(&k, "", values.collect());
             if Some(k.as_str()) == density {
                 c.unit = "t/m3".into();
-                c.rule = Some(AddUp::Volume.into());
+                c.rule = Some(FieldRule::by_volume());
             }
             c
         } else {
@@ -448,9 +448,9 @@ mod tests {
                 TableColumn::text("strip", w(&["1", "1", "1", "2"])),
                 TableColumn::text("block", w(&["B1", "B1", "B10", "B2"])),
                 TableColumn::text("seam", w(&["U", "L", "U", "U"])),
-                TableColumn::adding("Insitu\\Coal\\volume", "m3", AddUp::Sum, n(&[100.0, 300.0, 200.0, 400.0])),
-                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", AddUp::Volume, n(&[1.4, 1.6, 1.5, 1.3])),
-                TableColumn::adding("Insitu\\Coal\\ash", "%", AddUp::Mass { density: "rd".into() }, n(&[10.0, 20.0, 15.0, 12.0])),
+                TableColumn::adding("Insitu\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[100.0, 300.0, 200.0, 400.0])),
+                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", FieldRule::by_volume(), n(&[1.4, 1.6, 1.5, 1.3])),
+                TableColumn::adding("Insitu\\Coal\\ash", "%", FieldRule::by_tonnes("rd"), n(&[10.0, 20.0, 15.0, 12.0])),
             ],
             calculated: Vec::new(),
             objects: false,

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Table, TableColumn};
+use zd_core::{AttrValue, Body, Change, ColumnValues, FieldRule, ObjectId, ObjectKind, Table, TableColumn};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
 
@@ -180,7 +180,7 @@ impl Command for EnterInTable {
             Some(at) => at,
             None => {
                 let numbers = !p.words && p.cells.iter().all(|c| !matches!(c.value, Some(Entry::Text(_)) | Some(Entry::Bool(_))));
-                let column = if numbers { TableColumn::number(name, p.unit.trim(), vec![None; rows]) } else { TableColumn::text(name, vec![None; rows]) };
+                let column = if numbers { TableColumn { rule: FieldRule::of_measure(name), ..TableColumn::number(name, p.unit.trim(), vec![None; rows]) } } else { TableColumn::text(name, vec![None; rows]) };
                 t.columns.push(column.entered());
                 t.columns.len() - 1
             }

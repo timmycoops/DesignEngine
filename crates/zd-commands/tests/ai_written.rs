@@ -6,24 +6,24 @@
 
 use zd_commands::builtin::{STEPS, check_formula, with_starter_formulas};
 use zd_core::{Dataflow, DataflowField, DataflowStep, FieldSource, FormulaTest, ParameterTable, ValueColumn};
-use zd_reserves::{AddUp, Field, FieldKind};
+use zd_reserves::{FieldRule, Field, FieldKind};
 
 /// The dataflow the AI was told about: its fields, all the built-in steps and the starter's formulas.
 fn dataflow() -> Dataflow {
-    let field = |name: &str, kind, add_up, source| DataflowField { field: Field::new(name, kind, add_up), source };
+    let field = |name: &str, kind, rule, source| DataflowField { field: Field::new(name, kind, rule), source };
     let attr = |name: &str| FieldSource::Attribute { attribute: name.to_string() };
-    let mass = |d: &str| AddUp::Mass { density: d.to_string() };
+    let mass = |d: &str| FieldRule::by_tonnes(d);
     let mut d = Dataflow {
         fields: vec![
-            field("volume", FieldKind::Volume, AddUp::Sum, FieldSource::Volume),
-            field("thickness", FieldKind::Thickness, AddUp::Sum, FieldSource::Thickness),
-            field("area", FieldKind::Area, AddUp::Max, FieldSource::PlanArea),
-            field("length", FieldKind::Length, AddUp::Max, attr("length")),
-            field("rd", FieldKind::Density, AddUp::Volume, attr("rd")),
+            field("volume", FieldKind::Volume, FieldRule::AddsUp, FieldSource::Volume),
+            field("thickness", FieldKind::Thickness, FieldRule::stacked(), FieldSource::Thickness),
+            field("area", FieldKind::Area, FieldRule::footprint(), FieldSource::PlanArea),
+            field("length", FieldKind::Length, FieldRule::block_own(), attr("length")),
+            field("rd", FieldKind::Density, FieldRule::by_volume(), attr("rd")),
             field("ash", FieldKind::Quality, mass("rd"), attr("ash")),
             field("mad", FieldKind::Moisture, mass("rd"), attr("mad")),
-            field("rd_is", FieldKind::Density, AddUp::Volume, FieldSource::Worked),
-            field("rd_rom", FieldKind::Density, AddUp::Volume, FieldSource::Worked),
+            field("rd_is", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked),
+            field("rd_rom", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked),
             field("mis", FieldKind::Moisture, mass("rd_is"), attr("mis")),
             field("mrom", FieldKind::Moisture, mass("rd_rom"), FieldSource::Parameter { column: "mrom".into() }),
         ],

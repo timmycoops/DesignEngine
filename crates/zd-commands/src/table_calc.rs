@@ -330,7 +330,7 @@ mod tests {
     use super::*;
     use crate::table_grid::{Cell, GridAsk, grid_with};
     use zd_core::TableColumn;
-    use zd_reserves::AddUp;
+    use zd_core::FieldRule;
 
     /// Two blocks of strip 1 at 100 m³ of waste over 10 t of coal and 300 over 50, ash 10 and 20; B3 of strip 2 with no
     /// coal at all.
@@ -342,8 +342,8 @@ mod tests {
                 TableColumn::text("strip", w(&["1", "1", "2"])),
                 TableColumn::text("block", w(&["B1", "B2", "B3"])),
                 TableColumn::text("seam", w(&["U", "U", "L"])),
-                TableColumn::adding("Insitu\\Waste\\volume", "m3", AddUp::Sum, n(&[100.0, 300.0, 50.0])),
-                TableColumn::adding("Insitu\\Coal\\tonnes", "t", AddUp::Sum, n(&[10.0, 50.0, 0.0])),
+                TableColumn::adding("Insitu\\Waste\\volume", "m3", FieldRule::AddsUp, n(&[100.0, 300.0, 50.0])),
+                TableColumn::adding("Insitu\\Coal\\tonnes", "t", FieldRule::AddsUp, n(&[10.0, 50.0, 0.0])),
                 TableColumn::number("Insitu\\Coal\\ash", "%", n(&[10.0, 20.0, 15.0])),
             ],
             calculated: Vec::new(),

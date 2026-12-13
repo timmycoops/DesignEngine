@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
-use zd_core::{Attributes, Body, Change, ChangeKind, ColumnKind, ColumnValues, ObjectId, Table, TableIn};
+use zd_core::{Attributes, Body, Change, ChangeKind, ColumnKind, ColumnValues, FieldRule, ObjectId, Table, TableIn};
 
 const E: f64 = 650_000.0;
 const N: f64 = 7_450_000.0;
@@ -274,7 +274,7 @@ fn what_a_reserves_table_can_t_take_is_refused_in_plain_words() {
     blocks(&mut s);
     let table_id = created(&s.run("parameters.save", json!({ "name": "assumptions", "csv": "when material,rd (t/m3)\nwaste,2.3\n" })).unwrap())[0];
     let content = json!({
-        "fields": [{ "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" }, { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" }],
+        "fields": [{ "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" }, { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" }],
         "steps": [{ "step": "initialise" }, { "step": "in_situ" }],
         "parameters": [table_id],
     });
@@ -315,4 +315,32 @@ fn the_build_tab_reads_each_input_with_its_rows_and_each_step_in_words() {
     assert_eq!(view.inputs[1].detail, "pasted in");
     assert_eq!(view.rows, 10);
     assert!(view.steps.is_empty());
+}
+
+/// One rule vocabulary (decision 0129): a total by block is a rule on the column, never read from its name. So a
+/// column made from a solid's measured attribute, or typed in, starts with the by-block rule of its name, and the
+/// table totals as it did when names were matched: two solids of one block 10 m and 4 m thick stack to 14 m.
+#[test]
+fn a_blocks_own_measure_from_a_solid_or_typed_in_starts_with_its_by_block_rule() {
+    let mut s = session();
+    box_solid(&mut s, "U", 0.0, (20.0, 30.0), json!({ "block": "B1", "thickness": 10.0, "length": 100.0, "dip": 4.0, "rd": 1.4 }));
+    box_solid(&mut s, "L", 0.0, (16.0, 20.0), json!({ "block": "B1", "thickness": 4.0, "length": 100.0, "dip": 4.0, "rd": 1.5 }));
+    let id = created(&s.run("table.new", json!({ "name": "Measures" })).unwrap())[0];
+    s.run("table.add_input", json!({ "table": id, "input": { "kind": "solids", "layers": ["blocks"] } })).unwrap();
+    let t = table(&s, id);
+    let rule = |t: &Table, name: &str| t.column(name).unwrap_or_else(|| panic!("no {name}")).rule.clone();
+    assert_eq!(rule(&t, "thickness"), Some(FieldRule::stacked()));
+    assert_eq!(rule(&t, "length"), Some(FieldRule::block_own()));
+    assert_eq!(rule(&t, "dip"), Some(FieldRule::block_by_area()));
+    assert_eq!(rule(&t, "rd"), None, "any other attribute has no rule yet");
+    let by_rule = |name: &str| {
+        let c = t.column(name).unwrap();
+        let ColumnValues::Number(v) = &c.values else { panic!("{name} holds words") };
+        zd_core::table_model::total(&t, name, c.rule.as_ref().unwrap(), v, &[0, 1])
+    };
+    assert_eq!((by_rule("thickness"), by_rule("length"), by_rule("dip")), (Some(14.0), Some(100.0), Some(4.0)));
+    // A field typed in under a measure's name starts the same way.
+    s.run("table.enter", json!({ "table": id, "column": "Waste\\width", "unit": "m", "cells": [{ "row": 0, "value": 50.0 }] })).unwrap();
+    let t = table(&s, id);
+    assert_eq!(rule(&t, "Waste\\width"), Some(FieldRule::block_by_area()));
 }

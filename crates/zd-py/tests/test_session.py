@@ -197,9 +197,9 @@ def a_case_runs_its_dataflows_in_order():
     s.run("object.set_attributes", cells=cells)
     blocks = [o["id"] for o in s.objects(layer="blocks")]
     assumptions = s.run("parameters.save", name="assumptions", csv="when material,rd (t/m3)\nwaste,2.3\n")["outputs"][0]["id"]
-    fields = [{"name": "volume", "kind": "volume", "add_up": {"by": "sum"}, "from": "volume"},
-              {"name": "thickness", "kind": "thickness", "add_up": {"by": "sum"}, "from": "thickness"},
-              {"name": "rd", "kind": "density", "add_up": {"by": "volume"}, "from": "attribute", "attribute": "rd"}]
+    fields = [{"name": "volume", "kind": "volume", "rule": {"by": "sum"}, "from": "volume"},
+              {"name": "thickness", "kind": "thickness", "rule": {"by": "block", "total": "stacked"}, "from": "thickness"},
+              {"name": "rd", "kind": "density", "rule": {"by": "weighted_by", "field": "volume"}, "from": "attribute", "attribute": "rd"}]
     reserves = s.run("dataflow.save", name="Reserves", content={"fields": fields, "steps": [{"step": "initialise"}, {"step": "final"}], "parameters": [assumptions]})["outputs"][0]["id"]
     table = s.run("reserves.run", dataflow=reserves, blocks=blocks, stack=["OB", "L"], layer="reserves")["outputs"][0]["id"]
     # Decision 0115: no step moved anything, so no moves, and all 130,000 m3 (two blocks of 13 m over 5,000 m2) where it lay.
@@ -216,7 +216,7 @@ def a_case_runs_its_dataflows_in_order():
     haul = "def formula(row, p):\n    row.distance = p.distance\n    row.tkm = row[\"Imported\\\\Coal\\\\tonnes\"] * p.distance\n"
     haulage = s.run("dataflow.save", name="Haulage", content={
         "rows": True, "units": {"distance": "km", "tkm": "t.km"}, "parameters": [distances],
-        "fields": [{"name": "distance", "kind": "other", "add_up": {"by": "max"}, "from": "worked"}, {"name": "tkm", "kind": "other", "add_up": {"by": "sum"}, "from": "worked"}],
+        "fields": [{"name": "distance", "kind": "other", "rule": {"by": "same", "total": "largest"}, "from": "worked"}, {"name": "tkm", "kind": "other", "rule": {"by": "sum"}, "from": "worked"}],
         "steps": [{"step": "haul", "formula": {"script": haul}}]})["outputs"][0]["id"]
     setup = s.table_setup(table)
     setup["row_dataflows"] = [{"dataflow": haulage, "range": {"strip": "1"}}]

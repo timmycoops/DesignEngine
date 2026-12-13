@@ -6,7 +6,7 @@
 //! across units, splits, lookups on a grid), and every number it uses comes from a parameter row (decision 8).
 
 use zd_core::{Dataflow, DataflowField, DataflowStep, FieldSource, ObjectId, WordField};
-use zd_reserves::{AddUp, Field, FieldKind};
+use zd_reserves::{FieldRule, Field, FieldKind};
 
 use crate::{CommandError, RunRecord};
 use zd_core::{Body, ObjectKind};
@@ -275,7 +275,7 @@ pub const ADD_ON: &str = "Waste allocation";
 /// `rom` and `final`, its allocation steps before `final` and its check after.
 pub fn waste_allocation_add_on(settings: ObjectId) -> Dataflow {
     Dataflow {
-        fields: schedule_fields().iter().map(|name| DataflowField { field: Field::new(name, FieldKind::Other, AddUp::Sum), source: FieldSource::Worked }).collect(),
+        fields: schedule_fields().iter().map(|name| DataflowField { field: Field::new(name, FieldKind::Other, FieldRule::AddsUp), source: FieldSource::Worked }).collect(),
         words: WORDS.iter().map(|name| WordField::new(name, FieldSource::Worked)).collect(),
         steps: STEPS.iter().map(|(name, script)| DataflowStep::allocation(name, script)).chain(std::iter::once(DataflowStep::table_script(CHECK_STEP, CHECKS))).collect(),
         parameters: vec![settings],
@@ -318,7 +318,7 @@ impl crate::Session {
         // The measures its scripts read, where the dataflow hasn't them: the blocks' own, a table free to take another.
         for (name, kind) in MEASURED {
             if !d.fields.iter().any(|f| f.field.name == name) {
-                d.fields.push(DataflowField { field: Field::new(name, kind, AddUp::Max), source: FieldSource::Attribute { attribute: name.to_string() } });
+                d.fields.push(DataflowField { field: Field::new(name, kind, FieldRule::block_by_area()), source: FieldSource::Attribute { attribute: name.to_string() } });
             }
         }
         self.run("dataflow.save", serde_json::json!({ "dataflow": dataflow.to_string(), "name": object.name, "content": d }))?;
@@ -367,8 +367,8 @@ mod tests {
         assert_eq!((a.fields.len(), a.words.len(), a.steps.len()), (39, 6, 7));
         let mut d = Dataflow {
             fields: vec![
-                DataflowField { field: Field::new("volume", FieldKind::Volume, AddUp::Sum), source: FieldSource::Volume },
-                DataflowField { field: Field::new("thickness", FieldKind::Thickness, AddUp::Sum), source: FieldSource::Thickness },
+                DataflowField { field: Field::new("volume", FieldKind::Volume, FieldRule::AddsUp), source: FieldSource::Volume },
+                DataflowField { field: Field::new("thickness", FieldKind::Thickness, FieldRule::stacked()), source: FieldSource::Thickness },
             ],
             steps: ["initialise", "rom", "final"].iter().map(|s| DataflowStep::on(s)).collect(),
             ..Dataflow::default()

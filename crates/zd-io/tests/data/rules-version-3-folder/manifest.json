@@ -1,0 +1,480 @@
+{
+  "format": "zdproj",
+  "version": 1,
+  "saved_unix_ms": 1797202597772,
+  "run_log": "run-log-01a2719f578c3c0c0000000000000005.json",
+  "strings": null,
+  "layers": [
+    {
+      "id": "01a2719f577d3c0c0000000000000001",
+      "name": "results",
+      "colour": [
+        168,
+        145,
+        107
+      ],
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "01a2719f577d3c0c0000000000000002",
+      "revision": 1,
+      "name": "Flow",
+      "layer": "01a2719f577d3c0c0000000000000001",
+      "provenance": "01a2719f577d3c0c0000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "dataflow",
+        "dataflow": {
+          "levels": [
+            {
+              "attribute": "pit",
+              "default": "Pit"
+            },
+            {
+              "attribute": "strip"
+            },
+            {
+              "attribute": "block"
+            },
+            {
+              "attribute": "seam"
+            },
+            {
+              "attribute": "bench"
+            }
+          ],
+          "fields": [
+            {
+              "name": "volume",
+              "kind": "volume",
+              "add_up": {
+                "by": "sum"
+              },
+              "from": "volume"
+            },
+            {
+              "name": "thickness",
+              "kind": "thickness",
+              "add_up": {
+                "by": "sum"
+              },
+              "from": "thickness"
+            },
+            {
+              "name": "area",
+              "kind": "area",
+              "add_up": {
+                "by": "max"
+              },
+              "from": "plan_area"
+            },
+            {
+              "name": "length",
+              "kind": "length",
+              "add_up": {
+                "by": "max"
+              },
+              "from": "attribute",
+              "attribute": "length"
+            },
+            {
+              "name": "width",
+              "kind": "length",
+              "add_up": {
+                "by": "max"
+              },
+              "from": "attribute",
+              "attribute": "width"
+            },
+            {
+              "name": "dip",
+              "kind": "other",
+              "add_up": {
+                "by": "max"
+              },
+              "from": "attribute",
+              "attribute": "dip"
+            },
+            {
+              "name": "rd",
+              "kind": "density",
+              "add_up": {
+                "by": "volume"
+              },
+              "from": "attribute",
+              "attribute": "rd"
+            },
+            {
+              "name": "ash",
+              "kind": "quality",
+              "add_up": {
+                "by": "mass",
+                "density": "rd"
+              },
+              "from": "attribute",
+              "attribute": "ash"
+            },
+            {
+              "name": "ash_cutoff",
+              "kind": "setting",
+              "add_up": {
+                "by": "min"
+              },
+              "from": "parameter",
+              "column": "ash_cutoff"
+            },
+            {
+              "name": "min_parting",
+              "kind": "setting",
+              "add_up": {
+                "by": "max"
+              },
+              "from": "parameter",
+              "column": "min_parting"
+            }
+          ],
+          "steps": [
+            {
+              "step": "initialise"
+            }
+          ],
+          "parameters": []
+        }
+      }
+    },
+    {
+      "id": "01a2719f577d3c0c0000000000000003",
+      "revision": 1,
+      "name": "Pit",
+      "layer": "01a2719f577d3c0c0000000000000001",
+      "provenance": "01a2719f577d3c0c0000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "workflow",
+        "workflow": {
+          "steps": [
+            {
+              "id": 1,
+              "note": "The site's fields",
+              "action": {
+                "kind": "command",
+                "command": "dataflow.save",
+                "settings": {
+                  "content": {
+                    "fields": [
+                      {
+                        "add_up": {
+                          "by": "sum"
+                        },
+                        "from": "volume",
+                        "kind": "volume",
+                        "name": "volume"
+                      },
+                      {
+                        "add_up": {
+                          "by": "sum"
+                        },
+                        "from": "thickness",
+                        "kind": "thickness",
+                        "name": "thickness"
+                      },
+                      {
+                        "add_up": {
+                          "by": "max"
+                        },
+                        "from": "plan_area",
+                        "kind": "area",
+                        "name": "area"
+                      },
+                      {
+                        "add_up": {
+                          "by": "max"
+                        },
+                        "attribute": "length",
+                        "from": "attribute",
+                        "kind": "length",
+                        "name": "length"
+                      },
+                      {
+                        "add_up": {
+                          "by": "max"
+                        },
+                        "attribute": "width",
+                        "from": "attribute",
+                        "kind": "length",
+                        "name": "width"
+                      },
+                      {
+                        "add_up": {
+                          "by": "max"
+                        },
+                        "attribute": "dip",
+                        "from": "attribute",
+                        "kind": "other",
+                        "name": "dip"
+                      },
+                      {
+                        "add_up": {
+                          "by": "volume"
+                        },
+                        "attribute": "rd",
+                        "from": "attribute",
+                        "kind": "density",
+                        "name": "rd"
+                      },
+                      {
+                        "add_up": {
+                          "by": "mass",
+                          "density": "rd"
+                        },
+                        "attribute": "ash",
+                        "from": "attribute",
+                        "kind": "quality",
+                        "name": "ash"
+                      },
+                      {
+                        "add_up": {
+                          "by": "min"
+                        },
+                        "column": "ash_cutoff",
+                        "from": "parameter",
+                        "kind": "setting",
+                        "name": "ash_cutoff"
+                      },
+                      {
+                        "add_up": {
+                          "by": "max"
+                        },
+                        "column": "min_parting",
+                        "from": "parameter",
+                        "kind": "setting",
+                        "name": "min_parting"
+                      }
+                    ],
+                    "steps": [
+                      {
+                        "step": "initialise"
+                      }
+                    ]
+                  },
+                  "name": "Flow"
+                },
+                "inputs": {}
+              }
+            },
+            {
+              "id": 2,
+              "action": {
+                "kind": "pause"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2719f577d3c0c0000000000000004",
+      "revision": 1,
+      "name": "Reserves",
+      "layer": "01a2719f577d3c0c0000000000000001",
+      "provenance": "01a2719f577d3c0c0000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base",
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "1",
+                "1",
+                "1",
+                "1"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B10",
+                "B10",
+                "B10",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "U",
+                "L",
+                "U"
+              ]
+            },
+            {
+              "name": "bench",
+              "kind": "text",
+              "values": [
+                "110",
+                "100",
+                "",
+                ""
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                3000.0,
+                2000.0,
+                1800.0,
+                12000.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\thickness",
+              "unit": "m",
+              "kind": "number",
+              "values": [
+                3.0,
+                2.0,
+                1.5,
+                4.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\area",
+              "unit": "m2",
+              "kind": "number",
+              "values": [
+                1000.0,
+                1000.0,
+                1200.0,
+                3000.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\length",
+              "unit": "m",
+              "kind": "number",
+              "values": [
+                100.0,
+                100.0,
+                100.0,
+                120.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\width",
+              "unit": "m",
+              "kind": "number",
+              "values": [
+                50.0,
+                50.0,
+                50.0,
+                30.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\dip",
+              "unit": "deg",
+              "kind": "number",
+              "values": [
+                4.0,
+                4.0,
+                4.0,
+                8.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "kind": "number",
+              "values": [
+                1.4,
+                1.4,
+                1.5,
+                1.6
+              ]
+            },
+            {
+              "name": "dip",
+              "unit": "deg",
+              "made": "entered",
+              "kind": "number",
+              "values": [
+                4.0,
+                4.0,
+                4.0,
+                8.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\reach",
+              "unit": "m",
+              "made": "entered",
+              "kind": "number",
+              "values": [
+                10.0,
+                10.0,
+                10.0,
+                20.0
+              ]
+            }
+          ],
+          "levels": [
+            {
+              "name": "strip",
+              "positions": [
+                "1"
+              ]
+            },
+            {
+              "name": "block",
+              "positions": [
+                "B2",
+                "B10"
+              ]
+            },
+            {
+              "name": "seam",
+              "positions": [
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "positions": [
+                "110",
+                "100"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -11,17 +11,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use zd_reserves::{AddUp, Column, ColumnKey, Field, FieldKind, Fields, Labels, Origin};
+use zd_reserves::{FieldRule, Column, ColumnKey, Field, FieldKind, Fields, Labels, Origin};
 
 use crate::{Allocation, AllocationInput, Declared, Ends, FieldDecl, ScriptValue, values};
 
 fn fields() -> Arc<Fields> {
     Arc::new(
         Fields::new(vec![
-            Field::new("volume", FieldKind::Volume, AddUp::Sum),
-            Field::new("thickness", FieldKind::Thickness, AddUp::Sum),
-            Field::new("area", FieldKind::Area, AddUp::Max),
-            Field::new("Waste\\Excavator\\Prime Volume", FieldKind::Other, AddUp::Sum),
+            Field::new("volume", FieldKind::Volume, FieldRule::AddsUp),
+            Field::new("thickness", FieldKind::Thickness, FieldRule::stacked()),
+            Field::new("area", FieldKind::Area, FieldRule::footprint()),
+            Field::new("Waste\\Excavator\\Prime Volume", FieldKind::Other, FieldRule::AddsUp),
         ])
         .unwrap(),
     )

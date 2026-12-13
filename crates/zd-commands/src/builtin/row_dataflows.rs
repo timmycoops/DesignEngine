@@ -276,7 +276,7 @@ fn run_row_flow_keeping(
     let put = |t: &mut Table, values: &BTreeMap<String, Vec<Option<f64>>>, words: &BTreeMap<String, Vec<Option<String>>>| {
         t.columns.retain(|c| !own.contains(&c.name.as_str()));
         for d in &f.flow.fields {
-            t.columns.push(TableColumn { name: column_of(&d.field.name), unit: unit_of(d), rule: Some((&d.field.add_up).into()), basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values[&d.field.name].clone()) });
+            t.columns.push(TableColumn { name: column_of(&d.field.name), unit: unit_of(d), rule: Some(d.field.rule.clone()), basis: None, kind: ColumnKind::Written, values: ColumnValues::Number(values[&d.field.name].clone()) });
         }
         for w in &f.flow.words {
             t.columns.push(TableColumn { name: column_of(&w.name), unit: String::new(), rule: None, basis: None, kind: ColumnKind::Written, values: ColumnValues::Text(words[&w.name].clone()) });

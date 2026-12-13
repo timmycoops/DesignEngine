@@ -16,7 +16,7 @@ const byOf = (rule: FieldRule | undefined): By => {
   if (!rule) return 'from_inputs';
   if (rule.by === 'same') return rule.total === 'smallest' ? 'min' : 'max';
   if (rule.by === 'approximate') return 'weighted_by';
-  if (rule.by === 'ratio') return 'from_inputs';
+  if (rule.by === 'ratio' || rule.by === 'block') return 'from_inputs';
   return rule.by;
 };
 const BYS: readonly By[] = ['from_inputs', 'sum', 'max', 'min', 'weighted_by'];
