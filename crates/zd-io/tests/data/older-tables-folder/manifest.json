@@ -1,0 +1,546 @@
+{
+  "format": "zdproj",
+  "version": 1,
+  "saved_unix_ms": 1797198361193,
+  "run_log": "run-log-01a2715eb26748c30000000000000008.json",
+  "strings": "strings-01a2715eb26748c30000000000000008.parquet",
+  "layers": [
+    {
+      "id": "01a2715eb25948c30000000000000001",
+      "name": "results",
+      "colour": [
+        168,
+        145,
+        107
+      ],
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "01a2715eb25948c30000000000000002",
+      "revision": 1,
+      "name": "toe",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "string",
+        "closed": false,
+        "vertices": 2
+      }
+    },
+    {
+      "id": "01a2715eb25948c30000000000000003",
+      "revision": 1,
+      "name": "Base",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "pit",
+              "kind": "text",
+              "values": [
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "10",
+                "10",
+                "2",
+                "2",
+                "1",
+                "1"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B10",
+                "B10",
+                "B2",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "L",
+                "U",
+                "L",
+                "M",
+                "U"
+              ]
+            },
+            {
+              "name": "bench",
+              "kind": "text",
+              "values": [
+                "100",
+                "above 100",
+                "90",
+                "below 90",
+                "100",
+                "90"
+              ]
+            },
+            {
+              "name": "comment",
+              "made": "entered",
+              "kind": "text",
+              "values": [
+                "a",
+                "b",
+                "c",
+                "d",
+                "e",
+                "f"
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\volume",
+              "unit": "m3",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                100.0,
+                200.0,
+                300.0,
+                400.0,
+                500.0,
+                600.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\tonnes",
+              "unit": "t",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                140.0,
+                280.0,
+                420.0,
+                560.0,
+                700.0,
+                840.0
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\tonnes",
+              "unit": "t",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                130.0,
+                260.0,
+                390.0,
+                520.0,
+                650.0,
+                780.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\rd",
+              "unit": "t/m3",
+              "add_up": {
+                "by": "volume"
+              },
+              "kind": "number",
+              "values": [
+                1.4,
+                1.4,
+                1.4,
+                1.4,
+                1.4,
+                1.4
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\ash",
+              "unit": "%",
+              "add_up": {
+                "by": "mass",
+                "density": "rd"
+              },
+              "kind": "number",
+              "values": [
+                10.0,
+                12.0,
+                14.0,
+                16.0,
+                18.0,
+                20.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\ash_x",
+              "unit": "%",
+              "add_up": {
+                "by": "mass",
+                "density": "rd_is"
+              },
+              "kind": "number",
+              "values": [
+                11.0,
+                11.0,
+                11.0,
+                11.0,
+                11.0,
+                11.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\cv",
+              "unit": "MJ/kg",
+              "add_up": {
+                "by": "mass",
+                "density": "density"
+              },
+              "kind": "number",
+              "values": [
+                25.0,
+                25.0,
+                25.0,
+                25.0,
+                25.0,
+                25.0
+              ]
+            },
+            {
+              "name": "Product\\tonnes",
+              "unit": "t",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                90.0,
+                90.0,
+                90.0,
+                90.0,
+                90.0,
+                90.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\thickness",
+              "unit": "m",
+              "add_up": {
+                "by": "max"
+              },
+              "kind": "number",
+              "values": [
+                2.0,
+                3.0,
+                2.5,
+                3.5,
+                1.0,
+                2.0
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\cutoff",
+              "unit": "%",
+              "add_up": {
+                "by": "min"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Insitu\\strip_ratio",
+              "unit": "m3/t",
+              "add_up": {
+                "by": "ratio",
+                "of": "Waste\\volume",
+                "per": "Coal\\tonnes"
+              },
+              "kind": "number",
+              "values": [
+                5.0,
+                5.0,
+                5.0,
+                5.0,
+                5.0,
+                5.0
+              ]
+            },
+            {
+              "name": "Imported\\grade",
+              "kind": "number",
+              "values": [
+                1.0,
+                2.0,
+                3.0,
+                4.0,
+                5.0,
+                6.0
+              ]
+            }
+          ],
+          "calculated": [
+            {
+              "name": "worked_again",
+              "script": "def formula(row):\n    row.worked_again = 1\n",
+              "adds": {
+                "by": "from_inputs"
+              }
+            },
+            {
+              "name": "summed",
+              "script": "def formula(row):\n    row.summed = 1\n",
+              "adds": {
+                "by": "sum"
+              }
+            },
+            {
+              "name": "largest",
+              "script": "def formula(row):\n    row.largest = 1\n",
+              "adds": {
+                "by": "max"
+              }
+            },
+            {
+              "name": "smallest",
+              "script": "def formula(row):\n    row.smallest = 1\n",
+              "adds": {
+                "by": "min"
+              }
+            },
+            {
+              "name": "weighted",
+              "script": "def formula(row):\n    row.weighted = 1\n",
+              "adds": {
+                "by": "weighted_by",
+                "column": "Insitu\\Coal\\volume"
+              }
+            }
+          ],
+          "setup": {
+            "dataflow": "00000000000000000000000000000001",
+            "add_ons": [
+              "00000000000000000000000000000002"
+            ],
+            "tables": [
+              "00000000000000000000000000000003"
+            ],
+            "blocks": {
+              "layers": [
+                "00000000000000000000000000000007"
+              ],
+              "filter": {
+                "strip": "1-10"
+              }
+            },
+            "model": "00000000000000000000000000000004",
+            "stack": [
+              "U",
+              "L",
+              "M"
+            ],
+            "parameters": {
+              "filters": [],
+              "columns": [],
+              "rows": []
+            },
+            "sources": {
+              "dip": {
+                "from": "parameter",
+                "column": "design_dip"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "01a2715eb25948c30000000000000004",
+      "revision": 1,
+      "name": "From a table",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "A",
+                "B"
+              ]
+            },
+            {
+              "name": "Insitu\\Coal\\volume",
+              "unit": "m3",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                10.0,
+                20.0
+              ]
+            }
+          ],
+          "setup": {
+            "dataflow": "00000000000000000000000000000001",
+            "blocks": {},
+            "input": {
+              "table": "00000000000000000000000000000009",
+              "map": {
+                "volume": "vol",
+                "columns": {
+                  "seam": "Seam_Name"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "01a2715eb25948c30000000000000005",
+      "revision": 1,
+      "name": "Twins",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "1",
+                "1",
+                "2"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B2"
+              ]
+            },
+            {
+              "name": "volume",
+              "unit": "m3",
+              "add_up": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                1.0,
+                2.0,
+                3.0
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2715eb25948c30000000000000006",
+      "revision": 1,
+      "name": "Empty",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": []
+            },
+            {
+              "name": "rd",
+              "unit": "t/m3",
+              "add_up": {
+                "by": "volume"
+              },
+              "kind": "number",
+              "values": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2715eb25948c30000000000000007",
+      "revision": 1,
+      "name": "Objects",
+      "layer": "01a2715eb25948c30000000000000001",
+      "provenance": "01a2715eb25948c30000000000000000",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [],
+          "calculated": [
+            {
+              "name": "length_km",
+              "script": "def formula(row):\n    row.length_km = 1\n",
+              "adds": {
+                "by": "sum"
+              }
+            }
+          ],
+          "objects": true
+        }
+      }
+    }
+  ]
+}

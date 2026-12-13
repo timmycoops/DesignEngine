@@ -1,7 +1,7 @@
 //! A table's nodes and fields (decision 0111, workstream 1, the Build Plan's "Nodes and fields plan"): the table's own
 //! levels with their positions in order, a node's name and key, one rule a field for how it splits and adds, the basis
-//! of a tonnage or quality, fraction sets for washability, the nodes above, below and along the strip, and the
-//! conversion of a table saved before any of this.
+//! of a tonnage or quality, fraction sets for washability, and the nodes above, below and along the strip. A table
+//! saved before any of this is rewritten as its file opens (decision 0129).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -114,15 +114,13 @@ impl From<&AddUp> for FieldRule {
     }
 }
 
-/// A rule as the project file and the bridge hold it, `by` naming it. Today's names are read too, so a table saved
-/// before reads as the same rule (decision 10): `volume` and `mass` are weighted by the volume, `max` and `min` the same
-/// for all of it, a calculated column's `weighted_by` names its `column`.
+/// A rule as the project file and the bridge hold it, `by` naming it. The names of before decision 0111 (`volume`,
+/// `mass`, `max`, `min`, a weight's `column`) are rewritten as an older file opens (decision 0129), and are not read.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 enum RuleFile {
     Sum,
     WeightedBy {
-        #[serde(alias = "column")]
         field: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         times: Option<String>,
@@ -141,12 +139,6 @@ enum RuleFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         times: Option<String>,
     },
-    Volume,
-    Mass {
-        density: String,
-    },
-    Max,
-    Min,
 }
 
 impl From<RuleFile> for FieldRule {
@@ -158,10 +150,6 @@ impl From<RuleFile> for FieldRule {
             RuleFile::Ratio { of, per } => FieldRule::Ratio { of, per },
             RuleFile::FromInputs => FieldRule::FromInputs,
             RuleFile::Approximate { field, times } => FieldRule::Approximate(WeightBy { field, times }),
-            RuleFile::Volume => AddUp::Volume.into(),
-            RuleFile::Mass { density } => AddUp::Mass { density }.into(),
-            RuleFile::Max => FieldRule::Same(SameTotal::Largest),
-            RuleFile::Min => FieldRule::Same(SameTotal::Smallest),
         }
     }
 }
@@ -874,50 +862,6 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
     }
 }
 
-/// What converting a table saved before did (decision 10).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Converted {
-    /// Its levels, set from its words columns as the guess makes them; none where it had its own.
-    pub levels: Vec<String>,
-    /// Fields marked Source: what came from the input.
-    pub source: usize,
-    /// Fields given a basis from what their name or weight says plainly.
-    pub basis: usize,
-    /// Tonnages and qualities whose basis it couldn't tell, for the planner to set.
-    pub unplaced: Vec<String>,
-    /// Two nodes of one name, where it found them.
-    pub duplicate: Option<String>,
-}
-
-impl Converted {
-    pub fn is_empty(&self) -> bool {
-        self.levels.is_empty() && self.source == 0 && self.basis == 0 && self.unplaced.is_empty() && self.duplicate.is_none()
-    }
-
-    /// One line for the note on open: counts and the fields to set, no values.
-    pub fn words(&self, table: &str) -> String {
-        let mut parts = Vec::new();
-        if !self.levels.is_empty() {
-            parts.push(format!("levels {} kept on the table", self.levels.join(" › ")));
-        }
-        if self.source > 0 {
-            parts.push(format!("{} fields marked Source", self.source));
-        }
-        if self.basis > 0 {
-            parts.push(format!("a basis set on {} fields", self.basis));
-        }
-        if !self.unplaced.is_empty() {
-            let shown: Vec<&str> = self.unplaced.iter().take(8).map(String::as_str).collect();
-            let more = if self.unplaced.len() > shown.len() { format!(" and {} more", self.unplaced.len() - shown.len()) } else { String::new() };
-            parts.push(format!("{} fields need a basis set ({}{more})", self.unplaced.len(), shown.join(", ")));
-        }
-        if let Some(d) = &self.duplicate {
-            parts.push(d.clone());
-        }
-        format!("{table}: converted as the project opened ({}); save to keep it", parts.join("; "))
-    }
-}
-
 /// The basis a field's name or weight says plainly (decision 5), if it does: a density or tonnage by its name, a
 /// quality by the density its weight is worked with.
 fn plain_basis(c: &TableColumn) -> Option<Basis> {
@@ -969,37 +913,6 @@ pub fn settle_written(table: &mut Table) -> Vec<(String, String)> {
 /// Whether a field is a tonnage or a weighted quality with no basis, so a planner should set one (decision 5).
 pub fn needs_basis(c: &TableColumn) -> bool {
     c.basis.is_none() && matches!(c.values, ColumnValues::Number(_)) && (c.unit == "t" || c.rule.as_ref().is_some_and(|r| r.weight().is_some_and(|w| w.times.is_some())))
-}
-
-/// Converts a table saved before this workstream (decision 10): its levels kept from the guess with their positions,
-/// what came from the input marked Source, a basis where the name or weight says it plainly. Rules were read already
-/// (`RuleFile`). Does nothing to a table that keeps its own levels.
-pub fn convert_table(table: &mut Table) -> Converted {
-    let mut done = Converted::default();
-    if !table.levels.is_empty() || table.rows() == 0 {
-        return done;
-    }
-    table.sync_levels();
-    done.levels = table.levels.iter().map(|l| l.name.clone()).collect();
-    for c in &mut table.columns {
-        if c.kind == ColumnKind::Written && c.name.starts_with("Imported\\") {
-            c.kind = ColumnKind::Source;
-            done.source += 1;
-        }
-        if c.basis.is_none() && matches!(c.values, ColumnValues::Number(_)) {
-            let weighted = c.rule.as_ref().is_some_and(|r| r.weight().is_some_and(|w| w.times.is_some()));
-            match plain_basis(c) {
-                Some(b) => {
-                    c.basis = Some(b);
-                    done.basis += 1;
-                }
-                None if weighted || c.unit == "t" => done.unplaced.push(c.name.clone()),
-                None => {}
-            }
-        }
-    }
-    done.duplicate = table.check_nodes().err();
-    done
 }
 
 #[cfg(test)]
@@ -1088,20 +1001,22 @@ mod tests {
     }
 
     #[test]
-    fn rules_read_from_a_table_saved_before_as_the_same_rule() {
-        let old = r#"{"name":"ash","unit":"%","add_up":{"by":"mass","density":"rd"},"kind":"number","values":[10.0]}"#;
-        let c: TableColumn = serde_json::from_str(old).unwrap();
+    fn a_rule_is_read_in_todays_names_and_no_others() {
+        let column = r#"{"name":"ash","unit":"%","rule":{"by":"weighted_by","field":"volume","times":"rd"},"kind":"number","values":[10.0]}"#;
+        let c: TableColumn = serde_json::from_str(column).unwrap();
         assert_eq!(c.rule, Some(FieldRule::WeightedBy(WeightBy::times("volume", "rd"))));
-        let again: TableColumn = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
-        assert_eq!(again, c, "written in the new form, read back the same");
-        let read = |j: &str| serde_json::from_str::<FieldRule>(j).unwrap();
-        assert_eq!(read(r#"{"by":"sum"}"#), FieldRule::AddsUp);
-        assert_eq!(read(r#"{"by":"volume"}"#), FieldRule::WeightedBy(WeightBy::field("volume")));
-        assert_eq!(read(r#"{"by":"max"}"#), FieldRule::Same(SameTotal::Largest));
-        assert_eq!(read(r#"{"by":"min"}"#), FieldRule::Same(SameTotal::Smallest));
-        assert_eq!(read(r#"{"by":"from_inputs"}"#), FieldRule::FromInputs);
-        assert_eq!(read(r#"{"by":"weighted_by","column":"Insitu\\Coal\\tonnes"}"#), FieldRule::WeightedBy(WeightBy::field("Insitu\\Coal\\tonnes")));
-        assert_eq!(read(r#"{"by":"ratio","of":"waste","per":"coal"}"#), FieldRule::Ratio { of: "waste".into(), per: "coal".into() });
+        assert_eq!(serde_json::to_string(&c).unwrap(), column, "written as it was read");
+        let read = |j: &str| serde_json::from_str::<FieldRule>(j);
+        assert_eq!(read(r#"{"by":"sum"}"#).unwrap(), FieldRule::AddsUp);
+        assert_eq!(read(r#"{"by":"same","total":"largest"}"#).unwrap(), FieldRule::Same(SameTotal::Largest));
+        assert_eq!(read(r#"{"by":"same"}"#).unwrap(), FieldRule::Same(SameTotal::Nothing));
+        assert_eq!(read(r#"{"by":"from_inputs"}"#).unwrap(), FieldRule::FromInputs);
+        assert_eq!(read(r#"{"by":"weighted_by","field":"Insitu\\Coal\\tonnes"}"#).unwrap(), FieldRule::WeightedBy(WeightBy::field("Insitu\\Coal\\tonnes")));
+        assert_eq!(read(r#"{"by":"ratio","of":"waste","per":"coal"}"#).unwrap(), FieldRule::Ratio { of: "waste".into(), per: "coal".into() });
+        // The names of before decision 0111 are rewritten as an older file opens (decision 0129), and refused here.
+        for older in [r#"{"by":"volume"}"#, r#"{"by":"mass","density":"rd"}"#, r#"{"by":"max"}"#, r#"{"by":"min"}"#, r#"{"by":"weighted_by","column":"volume"}"#] {
+            assert!(read(older).is_err(), "{older}");
+        }
     }
 
     #[test]
@@ -1230,51 +1145,5 @@ mod tests {
         assert_eq!(changes.removed.len(), 3);
         assert_eq!(changes.added.len(), 3);
         assert!(changes.removed[0].starts_with("4_B3_") && changes.added[0].starts_with("4_B4_"), "{changes:?}");
-    }
-
-    #[test]
-    fn a_table_saved_before_converts_and_says_what_it_did() {
-        let mut t = two_blocks();
-        t.columns.push(TableColumn::adding("Imported\\Coal\\volume", "m3", AddUp::Sum, n(&[1_000.0, 3_000.0])));
-        t.columns.push(TableColumn::adding("Insitu\\Coal\\tonnes", "t", AddUp::Sum, n(&[1_400.0, 4_500.0])));
-        t.columns.push(TableColumn::adding("Insitu\\Coal\\ash_is", "%", AddUp::Mass { density: "Insitu\\Coal\\rd_is".into() }, n(&[9.0, 18.0])));
-        t.columns.push(TableColumn::adding("Insitu\\Coal\\rd_is", "t/m3", AddUp::Volume, n(&[1.35, 1.45])));
-        t.columns.push(TableColumn::adding("Insitu\\Coal\\odd", "%", AddUp::Mass { density: "grade".into() }, n(&[1.0, 2.0])));
-        let before: Vec<Option<f64>> = t.columns.iter().filter(|c| c.rule.is_some()).map(|c| total_of(&t, &c.name, &[0, 1])).collect();
-        let done = convert_table(&mut t);
-        assert_eq!(done.levels, vec!["strip", "block"]);
-        assert_eq!((done.source, done.basis), (1, 5), "{done:?}");
-        assert_eq!(done.unplaced, vec!["Insitu\\Coal\\odd"]);
-        assert_eq!(t.column("Imported\\Coal\\volume").unwrap().kind, ColumnKind::Source);
-        assert_eq!(t.column("Insitu\\Coal\\ash").unwrap().basis, Some(Basis::AirDried));
-        assert_eq!(t.column("Insitu\\Coal\\ash_is").unwrap().basis, Some(Basis::InSitu));
-        assert_eq!(t.column("Insitu\\Coal\\tonnes").unwrap().basis, Some(Basis::InSitu));
-        let after: Vec<Option<f64>> = t.columns.iter().filter(|c| c.rule.is_some()).map(|c| total_of(&t, &c.name, &[0, 1])).collect();
-        assert_eq!(before.iter().map(|x| x.map(f64::to_bits)).collect::<Vec<_>>(), after.iter().map(|x| x.map(f64::to_bits)).collect::<Vec<_>>(), "every total the same, bit for bit");
-        let said = done.words("Reserves");
-        assert!(said.starts_with("Reserves: converted as the project opened (levels strip › block kept on the table; 1 fields marked Source; a basis set on 5 fields; 1 fields need a basis set (Insitu\\Coal\\odd)); save to keep it"), "{said}");
-        assert!(convert_table(&mut t).is_empty(), "a table with its own levels isn't converted again");
-    }
-
-    #[test]
-    fn converting_a_large_table_is_quick() {
-        // 140,000 leaves (the large mine's blocks) and 60 fields.
-        let rows = 140_000;
-        let mut columns = vec![
-            TableColumn::text("strip", (0..rows).map(|i| Some(format!("{}", i / 7_000))).collect()),
-            TableColumn::text("block", (0..rows).map(|i| Some(format!("B{}", (i / 20) % 350))).collect()),
-            TableColumn::text("seam", (0..rows).map(|i| Some(format!("S{}", i % 20))).collect()),
-        ];
-        for f in 0..60 {
-            columns.push(TableColumn::adding(&format!("Insitu\\Coal\\f{f}"), "t", AddUp::Sum, (0..rows).map(|i| Some(i as f64)).collect()));
-        }
-        let mut t = Table { columns, ..Default::default() };
-        let start = std::time::Instant::now();
-        let done = convert_table(&mut t);
-        let ms = start.elapsed().as_secs_f64() * 1e3;
-        println!("converted {rows} leaves × 60 fields in {ms:.0} ms");
-        assert_eq!(done.levels.len(), 3);
-        assert_eq!(t.positions("strip").unwrap().len(), 20);
-        assert!(ms < 10_000.0, "{ms} ms");
     }
 }

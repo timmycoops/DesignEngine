@@ -260,6 +260,19 @@ fn a_file_kept_from_every_version_still_opens() {
         holds_the_project(&read.project);
     }
     assert!(!kept(ZDP_VERSION + 1).exists(), "a file kept from a version this build doesn't write");
+    // And from version 3 on, a file of tables: the older tables below, as that version held them once brought up.
+    for version in 3..=ZDP_VERSION {
+        let path = kept_tables(version);
+        assert!(path.is_file(), "no file of tables kept from version {version}: see this test's note");
+        let read = read_project(&read_zip(&path).unwrap()).unwrap_or_else(|e| panic!("the tables kept from version {version} no longer open: {e}"));
+        assert_eq!(read.version, version);
+        holds_the_older_tables(&read.project);
+    }
+}
+
+/// Where a file of tables from each version is kept, from version 3 on (decision 0129).
+fn kept_tables(version: u32) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(format!("tables-version-{version}.zdp"))
 }
 
 /// Writes this version's kept file, if there is none. Never over one that's there: a kept file is what that version
@@ -272,10 +285,177 @@ fn keep_a_file_of_this_version() {
     if !kept(ZDP_VERSION).exists() {
         std::fs::copy(&path, kept(ZDP_VERSION)).unwrap();
     }
+    // This version's file of tables: the older tables, brought up and saved by this build.
+    if !kept_tables(ZDP_VERSION).exists() {
+        let tables = dir.0.join("tables.zdp");
+        std::fs::copy(older_tables("older-tables.zdp"), &tables).unwrap();
+        let (mut store, read) = ZdpStore::open(&tables).unwrap();
+        store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
+        drop(store);
+        std::fs::copy(&tables, kept_tables(ZDP_VERSION)).unwrap();
+    }
     // Version 1 was the version until decision 0126 and held exactly what version 2 holds, so its kept file is
     // version 2's under the earlier number.
     if ZDP_VERSION == 2 && !kept(1).exists() {
         as_version(&path, 1);
         std::fs::copy(&path, kept(1)).unwrap();
+    }
+}
+
+/// The files the build before the table model wrote (PR #288, commit 2ac2c63), by that build's own writer and never
+/// written again: one small synthetic project as a `.zdp` and as a folder (a `.zdproj`, kept under a name git doesn't
+/// ignore). Its five tables are in the older forms: a
+/// `setup`, `add_up` on columns and `adds` on calculated columns in the names of then, and no levels.
+fn older_tables(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(name)
+}
+
+fn table(p: &Project, name: &str) -> Arc<ResultsTable> {
+    let Body::Table(table) = &named(p, name).body else { panic!("{name} is a table") };
+    table.clone()
+}
+
+/// What opening either says it converted.
+const OLDER_TABLES_SAID: [&str; 7] = [
+    "Base: its setup is now 1 input and 1 step (Build a table, decision 0117); save to keep it",
+    "Base: converted as the project opened (levels pit › strip › block › seam › bench kept on the table; 1 fields marked Source; a basis set on 5 fields; 2 fields need a basis set (Insitu\\Coal\\cv, Product\\tonnes); the rules of 16 fields kept as today's); save to keep it",
+    "From a table: its setup is now 1 input and 1 step (Build a table, decision 0117); save to keep it",
+    "From a table: converted as the project opened (levels seam kept on the table; the rules of 1 fields kept as today's); save to keep it",
+    "Twins: converted as the project opened (levels strip › block kept on the table; two nodes are named 1_B1: rows 1 and 2; the rules of 1 fields kept as today's); save to keep it",
+    "Empty: converted as the project opened (the rules of 1 fields kept as today's); save to keep it",
+    "Objects: converted as the project opened (the rules of 1 fields kept as today's); save to keep it",
+];
+
+/// What the older tables hold once brought up, the same from the file and from the folder: exactly what this build's
+/// readers of the older forms made of them before decision 0129 took those readers out.
+fn holds_the_older_tables(p: &Project) {
+    use zd_core::{Basis, ColumnKind, FieldRule, SameTotal, WeightBy};
+    let json = |v: &dyn erased::Json| v.json();
+    let Body::String(toe) = &named(p, "toe").body else { panic!("toe is a string") };
+    assert_eq!(toe.vertices, vec![[650_000.125, 7_450_000.875, 212.5], [650_033.5, 7_450_001.0, 213.0]], "mine grid coordinates exactly");
+
+    // Base: the levels its words columns make, each in its order; the case and the entered comment are no levels.
+    let base = table(p, "Base");
+    let levels: Vec<(&str, Vec<&str>)> = base.levels.iter().map(|l| (l.name.as_str(), l.positions.iter().map(String::as_str).collect())).collect();
+    assert_eq!(
+        levels,
+        vec![("pit", vec!["Pit"]), ("strip", vec!["1", "2", "10"]), ("block", vec!["B1", "B2", "B10"]), ("seam", vec!["U", "L", "M"]), ("bench", vec!["above 100", "100", "90", "below 90"])]
+    );
+    assert!(base.levels.iter().all(|l| !l.fixed));
+    // Its setup as its inputs and steps.
+    assert_eq!(json(&base.inputs), serde_json::json!([{ "kind": "solids", "blocks": { "layers": ["00000000000000000000000000000007"], "filter": { "strip": "1-10" } } }]));
+    assert_eq!(
+        json(&base.steps),
+        serde_json::json!([{
+            "kind": "reserves", "dataflow": "00000000000000000000000000000001", "add_ons": ["00000000000000000000000000000002"], "tables": ["00000000000000000000000000000003"],
+            "model": "00000000000000000000000000000004", "stack": ["U", "L", "M"], "parameters": { "filters": [], "columns": [], "rows": [] }, "sources": { "dip": { "from": "parameter", "column": "design_dip" } }
+        }])
+    );
+    // Each rule in today's words, each basis the name or weight says plainly, and what came from the input.
+    let field = |name: &str| base.column(name).unwrap_or_else(|| panic!("no column {name}")).clone();
+    let weighted = |times: Option<&str>| Some(FieldRule::WeightedBy(WeightBy { field: "volume".into(), times: times.map(str::to_string) }));
+    let expected: [(&str, Option<FieldRule>, Option<Basis>); 12] = [
+        ("Insitu\\Coal\\volume", Some(FieldRule::AddsUp), None),
+        ("Insitu\\Coal\\tonnes", Some(FieldRule::AddsUp), Some(Basis::InSitu)),
+        ("ROM\\Coal\\tonnes", Some(FieldRule::AddsUp), Some(Basis::AsReceived)),
+        ("Insitu\\Coal\\rd", weighted(None), Some(Basis::AirDried)),
+        ("Insitu\\Coal\\ash", weighted(Some("rd")), Some(Basis::AirDried)),
+        ("Insitu\\Coal\\ash_x", weighted(Some("rd_is")), Some(Basis::InSitu)),
+        ("Insitu\\Coal\\cv", weighted(Some("density")), None),
+        ("Product\\tonnes", Some(FieldRule::AddsUp), None),
+        ("Insitu\\Coal\\thickness", Some(FieldRule::Same(SameTotal::Largest)), None),
+        ("Insitu\\Coal\\cutoff", Some(FieldRule::Same(SameTotal::Smallest)), None),
+        ("Insitu\\strip_ratio", Some(FieldRule::Ratio { of: "Waste\\volume".into(), per: "Coal\\tonnes".into() }), None),
+        ("Imported\\grade", None, None),
+    ];
+    for (name, rule, basis) in expected {
+        let c = field(name);
+        assert_eq!((c.rule, c.basis), (rule, basis), "{name}");
+    }
+    assert_eq!(field("Imported\\grade").kind, ColumnKind::Source);
+    assert_eq!(field("comment").kind, ColumnKind::Entered);
+    assert_eq!(base.columns.iter().filter(|c| c.kind == ColumnKind::Written).count(), 17);
+    let rules: Vec<FieldRule> = base.calculated.iter().map(|c| c.rule.clone()).collect();
+    let by_volume = FieldRule::WeightedBy(WeightBy { field: "Insitu\\Coal\\volume".into(), times: None });
+    assert_eq!(rules, vec![FieldRule::FromInputs, FieldRule::AddsUp, FieldRule::Same(SameTotal::Largest), FieldRule::Same(SameTotal::Smallest), by_volume]);
+    // Its values as written: 2,100 m3 of coal, exactly.
+    assert_eq!(field("Insitu\\Coal\\volume").values, ColumnValues::Number([100.0, 200.0, 300.0, 400.0, 500.0, 600.0].map(Some).to_vec()));
+    assert_eq!(field("seam").values, ColumnValues::Text(["U", "L", "U", "L", "M", "U"].map(|w| Some(w.to_string())).to_vec()));
+    // And the old `mass` rule still totals by tonnes: with RD 1.40 throughout, the ash of all six is
+    // (100 x 10 + 200 x 12 + 300 x 14 + 400 x 16 + 500 x 18 + 600 x 20) / 2,100 = 35,000 / 2,100 %, to 1e-12.
+    let ash = field("Insitu\\Coal\\ash");
+    let ColumnValues::Number(values) = &ash.values else { panic!("ash holds numbers") };
+    let all = zd_core::table_model::total(&base, "Insitu\\Coal\\ash", ash.rule.as_ref().unwrap(), values, &[0, 1, 2, 3, 4, 5]).unwrap();
+    assert!((all - 35_000.0 / 2_100.0).abs() < 1e-12, "{all}");
+
+    // From a table: the table it read is its one input, and it picked no blocks.
+    let from = table(p, "From a table");
+    assert_eq!(json(&from.inputs), serde_json::json!([{ "kind": "table", "table": "00000000000000000000000000000009", "map": { "volume": "vol", "columns": { "seam": "Seam_Name" } } }]));
+    assert_eq!(json(&from.steps), serde_json::json!([{ "kind": "reserves", "dataflow": "00000000000000000000000000000001" }]));
+    assert_eq!(json(&from.levels), serde_json::json!([{ "name": "seam", "positions": ["A", "B"] }]));
+
+    // Twins had no setup: levels only. Empty has no rows, so no levels, and its rule in today's name. The Objects
+    // table's own calculated column adds up.
+    let twins = table(p, "Twins");
+    assert_eq!(json(&twins.levels), serde_json::json!([{ "name": "strip", "positions": ["1", "2"] }, { "name": "block", "positions": ["B1", "B2"] }]));
+    assert!(twins.inputs.is_empty() && twins.steps.is_empty());
+    let empty = table(p, "Empty");
+    assert!(empty.levels.is_empty() && empty.rows() == 0);
+    assert_eq!(empty.column("rd").unwrap().rule, weighted(None));
+    assert_eq!(empty.column("rd").unwrap().basis, None, "a table with no rows is not converted");
+    let objects = table(p, "Objects");
+    assert!(objects.objects && objects.calculated[0].rule == FieldRule::AddsUp);
+    assert_eq!(p.objects().count(), 6);
+}
+
+/// Anything that serialises, as JSON, to compare a table's settings with what's written here.
+mod erased {
+    pub trait Json {
+        fn json(&self) -> serde_json::Value;
+    }
+
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> serde_json::Value {
+            serde_json::to_value(self).unwrap()
+        }
+    }
+}
+
+#[test]
+fn a_file_from_before_the_table_model_is_brought_up_as_it_opens() {
+    let dir = TempDir::new("older-tables");
+    let path = dir.0.join("older-tables.zdp");
+    std::fs::copy(older_tables("older-tables.zdp"), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let (mut store, read) = ZdpStore::open(&path).unwrap();
+    println!("an older file of 5 tables brought up and read in {:.1} ms", read.ms);
+    assert_eq!((read.version, read.rewritten), (1, true));
+    assert_eq!(read.converted, OLDER_TABLES_SAID);
+    holds_the_older_tables(&read.project);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file keeps its old form until it's saved");
+
+    // Saved, it is this version's: nothing is converted again, and it holds the same.
+    assert!(!store.save(&Snapshot::of(&read.project), "[]", false).unwrap().unchanged);
+    drop(store);
+    let (_store, again) = ZdpStore::open(&path).unwrap();
+    assert_eq!((again.version, again.rewritten), (ZDP_VERSION, false));
+    assert!(again.converted.is_empty());
+    holds_the_older_tables(&again.project);
+    assert_eq!(project_differences(&read.project, &again.project), Vec::<String>::new());
+    for name in ["Base", "From a table", "Twins", "Empty", "Objects"] {
+        assert_eq!(table(&read.project, name), table(&again.project, name), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_from_before_the_table_model_opens_to_the_same_tables() {
+    let opened = ProjectStore::open(older_tables("older-tables-folder")).unwrap();
+    assert_eq!(opened.converted, OLDER_TABLES_SAID);
+    holds_the_older_tables(&opened.project);
+    // The same project as the file's, table for table.
+    let file = read_project(&read_zip(&older_tables("older-tables.zdp")).unwrap()).unwrap();
+    for name in ["Base", "From a table", "Twins", "Empty", "Objects"] {
+        assert_eq!(table(&opened.project, name), table(&file.project, name), "{name}");
     }
 }

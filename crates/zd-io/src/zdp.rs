@@ -42,7 +42,7 @@ use zd_core::{
 };
 
 pub use crate::migrate::ZDP_VERSION;
-use crate::migrate::{MIGRATIONS, Migration, Stored, migrate};
+use crate::migrate::{MIGRATIONS, Migration, Stored, TableValues, migrate};
 use crate::seam::fnv1a;
 use crate::store::{StoreError, saved_display};
 
@@ -311,12 +311,6 @@ enum Placed {
     Json(String),
 }
 
-/// What opening a table saved with a setup before decision 0117 says: what its setup became.
-fn lists_words(name: &str, table: &ResultsTable) -> String {
-    let plural = |n: usize, one: &str| if n == 1 { format!("{n} {one}") } else { format!("{n} {one}s") };
-    format!("{name}: its setup is now {} and {} (Build a table, decision 0117); save to keep it", plural(table.inputs.len(), "input"), plural(table.steps.len(), "step"))
-}
-
 /// Where a results table's values are, and its columns' names, units and kinds: its object's body.
 #[derive(Serialize, Deserialize)]
 struct TableAt {
@@ -325,9 +319,6 @@ struct TableAt {
     /// Its calculated columns (decision 0099): scripts, not values, so they're kept here, not in its Parquet entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     calculated: Vec<zd_core::CalculatedColumn>,
-    /// What filled it before decision 0117, a reserves table's setup: read into its inputs and steps, never written.
-    #[serde(default, skip_serializing)]
-    setup: Option<zd_core::TableSetup>,
     /// Where its nodes come from and what Run does (decision 0117): settings, not values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inputs: Vec<zd_core::TableIn>,
@@ -620,7 +611,6 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     entry,
                     columns: table.headers(),
                     calculated: table.calculated.clone(),
-                    setup: None,
                     inputs: table.inputs.clone(),
                     steps: table.steps.clone(),
                     objects: table.objects,
@@ -872,6 +862,19 @@ impl Table {
     }
 }
 
+/// The file's table values, for a step that brings an older file up (decision 0126): read, never rewritten.
+struct ValuesIn<'a>(&'a HashMap<String, Table>);
+
+impl TableValues for ValuesIn<'_> {
+    fn rows(&self, entry: &str) -> Option<usize> {
+        self.0.get(entry).map(Table::rows)
+    }
+
+    fn words(&self, entry: &str, column: &str) -> Result<Vec<Option<String>>, String> {
+        self.0.get(entry).ok_or_else(|| format!("{entry} is not in the manifest"))?.strs_opt(column).map_err(|e| e.to_string())
+    }
+}
+
 /// Reads a project from its container: every entry is checked against the manifest's size and checksum before
 /// any is used, and nothing is half read.
 pub fn read_project(input: &(impl Container + Sync)) -> Result<ReadProject, StoreError> {
@@ -1016,7 +1019,8 @@ pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration],
     let mut converted = Vec::new();
     let mut rewritten = false;
     if manifest.version < this_version {
-        let mut stored = Stored::new().with_run_log(run_log.take());
+        let values = ValuesIn(&tables);
+        let mut stored = Stored::new().with_values(&values).with_run_log(run_log.take());
         let kept: Vec<(usize, usize)> = (0..rows).filter_map(|row| body[row].take().map(|json| (row, stored.push(&kinds[row], &names[row], json)))).collect();
         converted.extend(migrate(&mut stored, manifest.version, steps).map_err(StoreError::Format)?);
         for (row, at) in kept {
@@ -1097,19 +1101,7 @@ pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration],
                                 .collect::<Result<Vec<_>, StoreError>>()?;
                             zd_core::moves_of(&ResultsTable { columns, ..ResultsTable::default() })
                         };
-                        let mut table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, views: at.views, charts: at.charts, checks: at.checks, moves, ends: at.ends };
-                        // A setup saved before decision 0117, read into its inputs and steps (decision 12).
-                        if let Some(setup) = at.setup
-                            && table.inputs.is_empty()
-                            && table.steps.is_empty()
-                        {
-                            table.set_setup(setup);
-                            converted.push(lists_words(&names[row], &table));
-                        }
-                        let done = zd_core::convert_table(&mut table);
-                        if !done.is_empty() {
-                            converted.push(done.words(&names[row]));
-                        }
+                        let table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, views: at.views, charts: at.charts, checks: at.checks, moves, ends: at.ends };
                         Body::Table(Arc::new(table))
                     }
                     _ => Body::Workflow(Arc::new(serde_json::from_str::<Workflow>(json).map_err(bad)?)),

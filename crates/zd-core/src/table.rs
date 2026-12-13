@@ -61,8 +61,8 @@ pub struct TableColumn {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
     /// How the field splits and adds (Table model, decision 3), so a report totals a new metric right without knowing
-    /// it; none for a label. Read from `add_up` in a table saved before.
-    #[serde(default, alias = "add_up", skip_serializing_if = "Option::is_none")]
+    /// it; none for a label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<FieldRule>,
     /// The basis a tonnage or quality is on (decision 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,7 +116,7 @@ pub struct ColumnHeader {
     /// Words rather than numbers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text: bool,
-    #[serde(default, alias = "add_up", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<FieldRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis: Option<Basis>,
@@ -134,8 +134,7 @@ pub struct CalculatedColumn {
     pub unit: String,
     pub script: String,
     /// How it adds up over a group of rows (Table model, decision 3): worked out again from the group's inputs (a
-    /// ratio), added up, the largest or smallest, or weighted. Read from `adds` in a table saved before.
-    #[serde(alias = "adds")]
+    /// ratio), added up, the largest or smallest, or weighted.
     pub rule: FieldRule,
     /// The parameter tables `p` reads, in order: a row's value is the first row of them that fits its words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -303,9 +302,8 @@ pub struct RowDataflow {
 }
 
 /// A table: columns of one length, names unique, and the columns worked out from them; its inputs and steps, what fills
-/// it (decision 0117). One saved before 0117 with a `setup` is read into the two lists.
+/// it (decision 0117). It has one stored form: a file holding an older one is rewritten as it opens (decision 0129).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(from = "crate::table_lists::TableWire")]
 pub struct Table {
     pub columns: Vec<TableColumn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -316,8 +314,8 @@ pub struct Table {
     /// What Run does, in order (decision 7): none needed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<crate::RunStep>,
-    /// Its levels, top down, each with its positions in order (Table model, decision 1). None in a table saved before
-    /// until it's converted on open; [`Table::level_names`] guesses them then.
+    /// Its levels, top down, each with its positions in order (Table model, decision 1). None on a table no run or
+    /// import has settled yet; [`Table::level_names`] guesses them then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<TableLevel>,
     /// Its fraction sets (decision 6): washability by density fraction, each fraction's columns in the table.

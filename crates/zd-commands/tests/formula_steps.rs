@@ -435,7 +435,7 @@ L,4
     // A calculated column looks it up by its row's words; a table script by a group's.
     let tid = created(&record)[0];
     let calc = "def formula(row):\n    row.km = lookup(\"Haulage\", \"km\", seam=row.seam, default=0)\n";
-    s.run("table.calculate", json!({ "table": tid, "column": { "name": "km", "script": calc, "adds": { "by": "max" } } })).unwrap();
+    s.run("table.calculate", json!({ "table": tid, "column": { "name": "km", "script": calc, "rule": { "by": "same", "total": "largest" } } })).unwrap();
     let t = table(&s, tid);
     assert_eq!(t.calculated[0].lookups.len(), 1, "the column keeps the table's id");
     let script = "def run(t):\n    s = t.group(\"seam\")\n    return s.with_column(\"km\", [lookup(\"Haulage\", \"km\", seam=w, default=0) for w in s[\"seam\"]]).select([\"seam\", \"km\"])\n";

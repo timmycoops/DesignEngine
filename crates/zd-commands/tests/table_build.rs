@@ -288,15 +288,15 @@ fn a_step_refused_takes_back_the_steps_before_it() {
 }
 
 #[test]
-fn a_table_saved_with_a_setup_opens_with_the_same_lists_and_runs_the_same() {
+fn a_tables_lists_seen_as_one_setup_and_put_back_are_the_same_lists() {
     let (mut s, id, _) = reserves_case();
     s.run_table(id, &[]).unwrap();
     let ran = table(&s, id);
-    // As a setup was saved before 0117: the lists read back from it are the lists.
-    let setup = ran.setup().unwrap();
-    let old = json!({ "columns": [], "setup": setup });
-    let read: Table = serde_json::from_value(old).unwrap();
-    assert_eq!((read.inputs.clone(), read.steps.clone()), (ran.inputs.clone(), ran.steps.clone()));
+    // What a reserves run and `table.save_setup` see, the lists as one setup: put on an empty table, the same lists.
+    // (A setup in an older file is rewritten into the lists as the file opens, decision 0129: zd-io tests that.)
+    let mut again = Table::default();
+    again.set_setup(ran.setup().unwrap());
+    assert_eq!((again.inputs, again.steps), (ran.inputs.clone(), ran.steps.clone()));
 }
 
 // Interrogate as a step: a seam model of one seam, flat and 2 m thick, on a 25 m grid.
