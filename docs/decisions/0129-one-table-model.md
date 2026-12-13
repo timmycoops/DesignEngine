@@ -199,6 +199,15 @@ Tests, all synthetic:
   and a script's column start the same way, and any other name has no rule.
 - **The app** (367 tests): the picker's nine choices to and from rules, units added up by rule, the by-block words,
   the Fields dialog's starting total by a field's name, and the schema sheet's four cells.
+- **Every table here, `main` against this branch** (counts only): 23 project files and 17 project folders, four of
+  the files and nine of the folders client data. Their 28 tables had every number column totalled over all its rows,
+  each group of its first three levels and its first 300 rows, 807,699 totals: the same from each build to the last
+  digit. Their 11 dataflows and 2 saved by workflow steps hold 288 fields, each adding up over units as it did. No
+  client project holds a table or a dataflow.
+- **In the running app** (this branch's release build, the app's own checks on the demo pit): case 77 of 77, dataflow
+  64 of 64, library 29 of 29, fields 34 of 34 on a demo saved in November and brought up as it opened, CSV mapping 18
+  of 18, checks 11 of 11, take in again 11 of 11, ranges 12 of 12, analyse 21 of 23 (its two copies to the clipboard
+  got no answer with the window run unattended).
 - **Kept files:** `version-4.zdp`, `tables-version-4.zdp` and `rules-version-4.zdp`.
 
 ## Known limits
