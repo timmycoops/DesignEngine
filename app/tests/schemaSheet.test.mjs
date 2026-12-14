@@ -183,3 +183,17 @@ test('the Text view: Sheet or Text, the text read and checked by the engine, Cop
   const shell = read('src-tauri/src/main.rs');
   for (const command of ['table_schema_text', 'table_schema_from_text']) assert.ok(shell.includes(`commands::${command}`), command);
 });
+
+// One rule vocabulary (decision 0129): the four by-block rules are typed or picked in Adds up, in the engine's words.
+test('a by-block rule is typed in Adds up and read back in the same words', () => {
+  const before = sheetOf(model());
+  const row = before[5];
+  for (const [words, total] of [['block stacked', 'stacked'], ['Block Footprint', 'footprint'], ['block own', 'own'], ['block by area', 'by_area']]) {
+    const set = setCell(row, 'adds', words);
+    assert.deepEqual(set.rule, { by: 'block', total }, words);
+    assert.equal(cellText(set, 'adds'), words.toLowerCase());
+    assert.equal(cellText(set, 'weight'), '');
+    assert.equal(setCell(set, 'adds', words), set, 'the same again changes nothing');
+  }
+  assert.match(setCell(row, 'adds', 'block'), /isn't how a field adds up: adds, weighted by, same, approximate, or block stacked/);
+});

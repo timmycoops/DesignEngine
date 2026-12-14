@@ -4,12 +4,12 @@ import { type Basis, type FieldRule, type FieldView, type FractionSet, tableMode
 import { Check, IconButton, KitDialog, KitSheet, type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOf, saidOfError, Select, TextButton, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
-import { BASIS_WORDS, KIND_WORDS } from './tableGrid';
+import { BASIS_WORDS, BLOCK_WORDS, KIND_WORDS } from './tableGrid';
 import { besideName, folderOf, fullName, lastOf, ruleFor } from './tableFields';
 import { lookOf, onLook, setLook } from './tableLook';
 
 type By = FieldRule['by'];
-const BYS: readonly By[] = ['sum', 'weighted_by', 'same', 'from_inputs', 'ratio', 'approximate'];
+const BYS: readonly By[] = ['sum', 'weighted_by', 'same', 'block', 'from_inputs', 'ratio', 'approximate'];
 const BY_WORDS: Record<By, string> = {
   sum: 'adds up',
   weighted_by: 'weighted by',
@@ -17,7 +17,10 @@ const BY_WORDS: Record<By, string> = {
   from_inputs: 'worked out again (its formula)',
   ratio: 'worked out again (a ratio)',
   approximate: 'approximate',
+  block: 'by block',
 };
+/** How a by-block field totals over blocks (decision 0129), in the engine's order. */
+const BLOCK_TOTALS = ['stacked', 'footprint', 'own', 'by_area'] as const;
 const BASES: readonly Basis[] = ['in_situ', 'air_dried', 'as_received', 'dry'];
 const TOTALS = ['largest', 'smallest', 'words', 'nothing'] as const;
 const TOTAL_WORDS: Record<(typeof TOTALS)[number], string> = { largest: 'the largest', smallest: 'the smallest', words: 'the words', nothing: 'nothing' };
@@ -155,6 +158,18 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
               {TOTALS.map((t) => (
                 <option key={t} value={t}>
                   {TOTAL_WORDS[t]}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
+        {rule?.by === 'block' && (
+          <>
+            <span className={L}>Over blocks</span>
+            <Select className="h-6 w-full min-w-0" aria-label={`${f.name}: how it totals over blocks`} value={rule.total} onChange={(e) => change(f.name, { rule: { by: 'block', total: e.target.value as (typeof BLOCK_TOTALS)[number] } })}>
+              {BLOCK_TOTALS.map((t) => (
+                <option key={t} value={t}>
+                  {BLOCK_WORDS[t]}
                 </option>
               ))}
             </Select>

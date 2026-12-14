@@ -122,11 +122,9 @@ pub(super) fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: 
             if zd_core::is_schedule_field(&f.name) {
                 continue;
             }
-            // A thickness adds down a column and an area is a column's largest; across leaves neither adds up, so a
-            // summary shows neither.
-            // So is a block's dip (decision 0086): the Reserves table tab adds these up by block.
-            let across = if matches!(f.kind, FieldKind::Thickness | FieldKind::Area | FieldKind::Length) || f.name == "dip" { None } else { Some(f.add_up.clone()) };
-            push(TableColumn { name: format!("{folder}\\{}", f.name), unit: unit_of_field(f).to_string(), rule: across.map(Into::into), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(value(i)) });
+            // The field's own rule, as the dataflow holds it (decision 0129, workstream 2): a thickness stacked down a
+            // block, an area a block's footprint, a length, a width or a dip a block's own (decision 0086).
+            push(TableColumn { name: format!("{folder}\\{}", f.name), unit: unit_of_field(f).to_string(), rule: Some(f.rule.clone()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(value(i)) });
         }
         let tonnes = |d: usize| added.iter().map(|a| a.as_ref().map(|a| a[v] * a[d]).filter(|x| x.is_finite())).collect::<Vec<_>>();
         let named = |n: &str| format!("{folder}\\{n}");
@@ -135,12 +133,12 @@ pub(super) fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: 
         if let (true, Some(rd), Some(rd_rom)) = (rom_basis, field("rd"), field("rd_rom"))
             && added.iter().flatten().any(|a| a[rd_rom].is_finite())
         {
-            push(TableColumn::adding(&named("tonnes"), "t", AddUp::Sum, tonnes(rd_rom)));
-            push(TableColumn::adding(&named("tonnes_ad"), "t", AddUp::Sum, tonnes(field(super::super::TONNES_AD_PER_M3).unwrap_or(rd))));
+            push(TableColumn::adding(&named("tonnes"), "t", FieldRule::AddsUp, tonnes(rd_rom)));
+            push(TableColumn::adding(&named("tonnes_ad"), "t", FieldRule::AddsUp, tonnes(field(super::super::TONNES_AD_PER_M3).unwrap_or(rd))));
             if let (false, Some(mad), Some(mrom)) = (waste_out, field("mad"), field("mrom")) {
                 for (q, f) in fields.iter().enumerate().filter(|(_, f)| f.kind == FieldKind::Quality) {
                     let values = added.iter().map(|a| a.as_ref().map(|a| a[q] * (1.0 - a[mrom] / 100.0) / (1.0 - a[mad] / 100.0)).filter(|x| x.is_finite())).collect();
-                    push(TableColumn::adding(&named(&format!("{}_rom", f.name)), "", AddUp::Mass { density: named(&setting("rd_rom")) }, values));
+                    push(TableColumn::adding(&named(&format!("{}_rom", f.name)), "", FieldRule::by_tonnes(&named(&setting("rd_rom"))), values));
                 }
             }
             continue;
@@ -150,18 +148,18 @@ pub(super) fn table_of(prepared: &Prepared, ran: &[&Ran], when: &str, left_out: 
         }
         match (field("rd"), field("rd_is")) {
             (Some(rd), Some(rd_is)) if added.iter().flatten().any(|a| a[rd_is].is_finite()) => {
-                push(TableColumn::adding(&named("tonnes"), "t", AddUp::Sum, tonnes(rd_is)));
-                push(TableColumn::adding(&named("tonnes_ad"), "t", AddUp::Sum, tonnes(field(super::super::TONNES_AD_PER_M3).unwrap_or(rd))));
+                push(TableColumn::adding(&named("tonnes"), "t", FieldRule::AddsUp, tonnes(rd_is)));
+                push(TableColumn::adding(&named("tonnes_ad"), "t", FieldRule::AddsUp, tonnes(field(super::super::TONNES_AD_PER_M3).unwrap_or(rd))));
                 if let (Some(mad), Some(mis)) = (field("mad"), field("mis")) {
                     for (q, f) in fields.iter().enumerate().filter(|(_, f)| f.kind == FieldKind::Quality) {
                         let values = added.iter().map(|a| a.as_ref().map(|a| a[q] * (1.0 - a[mis] / 100.0) / (1.0 - a[mad] / 100.0)).filter(|x| x.is_finite())).collect();
-                        push(TableColumn::adding(&named(&format!("{}_is", f.name)), "", AddUp::Mass { density: named(&setting("rd_is")) }, values));
+                        push(TableColumn::adding(&named(&format!("{}_is", f.name)), "", FieldRule::by_tonnes(&named(&setting("rd_is"))), values));
                     }
                 }
             }
             _ => {
                 if let Some(d) = fields.iter().position(|f| f.kind == FieldKind::Density) {
-                    push(TableColumn::adding(&named("tonnes"), "t", AddUp::Sum, tonnes(d)));
+                    push(TableColumn::adding(&named("tonnes"), "t", FieldRule::AddsUp, tonnes(d)));
                 }
             }
         }
@@ -227,7 +225,7 @@ pub(super) fn schedule_columns(prepared: &Prepared, leaves: &[(&Folders, &BTreeM
             })
             .collect();
         if values.iter().any(Option::is_some) {
-            columns.push(TableColumn { name: format!("Scheduled\\{}", f.name), unit: unit_of_schedule_field(f).to_string(), rule: Some((&f.add_up).into()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(values) });
+            columns.push(TableColumn { name: format!("Scheduled\\{}", f.name), unit: unit_of_schedule_field(f).to_string(), rule: Some(f.rule.clone()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(values) });
         }
     }
     columns
@@ -293,7 +291,7 @@ pub(super) fn balance_columns(written: &[&BTreeMap<String, Vec<Vec<f64>>>], move
         let always = |x: &[f64]| x.iter().map(|&x| Some(x)).collect::<Vec<_>>();
         let mut add = |name: &str, values: Vec<Option<f64>>| {
             if values.iter().any(Option::is_some) {
-                columns.push(TableColumn::adding(&format!("Summary\\Balance\\{part}\\{name}"), "m3", AddUp::Sum, values));
+                columns.push(TableColumn::adding(&format!("Summary\\Balance\\{part}\\{name}"), "m3", FieldRule::AddsUp, values));
             }
         };
         add("imported", shown(&imported));
@@ -332,14 +330,14 @@ pub(super) fn ratio_columns(columns: &[TableColumn]) -> Vec<TableColumn> {
         let at = |n: &str| format!("Summary\\Ratios\\{n}");
         for (n, u, values) in [(of_name, of_unit, &top), (per_name, per_unit, &bottom)] {
             if !out.iter().any(|c: &TableColumn| c.name == at(n)) {
-                out.push(TableColumn::adding(&at(n), u, AddUp::Sum, values.clone()));
+                out.push(TableColumn::adding(&at(n), u, FieldRule::AddsUp, values.clone()));
             }
         }
         let values = top.iter().zip(&bottom).map(|(a, b)| match (a, b) {
             (Some(a), Some(b)) if *b != 0.0 => Some(a / b),
             _ => None,
         });
-        out.push(TableColumn::adding(&at(name), unit, AddUp::Ratio { of: of_name.into(), per: per_name.into() }, values.collect()));
+        out.push(TableColumn::adding(&at(name), unit, FieldRule::Ratio { of: of_name.into(), per: per_name.into() }, values.collect()));
     };
     ratio(&mut out, "strip_ratio", "bcm/t", ("ROM\\Waste\\volume", "rom_waste", "m3"), ("ROM\\Coal\\tonnes", "rom_coal", "t"));
     ratio(&mut out, "insitu_strip_ratio", "bcm/t", ("Insitu\\Waste\\volume", "insitu_waste", "m3"), ("Insitu\\Coal\\tonnes", "insitu_coal", "t"));

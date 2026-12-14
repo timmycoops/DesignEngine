@@ -57,6 +57,6 @@ export const headlineWords = (v: number | null, dp: number) => (v === null ? 'â€
  */
 export const EMPTY_ROW_DATAFLOW = {
   rows: true,
-  fields: [{ name: 'value', kind: 'other', add_up: { by: 'sum' }, from: 'worked' }],
+  fields: [{ name: 'value', kind: 'other', rule: { by: 'sum' }, from: 'worked' }],
   steps: [{ step: 'first_step', formula: { script: 'def formula(row, p):\n    row.value = None\n' } }],
 };

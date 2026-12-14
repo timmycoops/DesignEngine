@@ -579,24 +579,25 @@ impl Dataflow {
 
 #[cfg(test)]
 mod tests {
-    use crate::fields::{AddUp, FieldKind};
+    use crate::fields::FieldKind;
+    use crate::table_model::FieldRule;
 
     use super::*;
 
-    fn field(name: &str, kind: FieldKind, add_up: AddUp, source: FieldSource) -> DataflowField {
-        DataflowField { field: Field::new(name, kind, add_up), source }
+    fn field(name: &str, kind: FieldKind, rule: FieldRule, source: FieldSource) -> DataflowField {
+        DataflowField { field: Field::new(name, kind, rule), source }
     }
 
     fn dataflow() -> Dataflow {
         Dataflow {
             levels: default_levels(),
             fields: vec![
-                field("volume", FieldKind::Volume, AddUp::Sum, FieldSource::Volume),
-                field("thickness", FieldKind::Thickness, AddUp::Sum, FieldSource::Thickness),
-                field("area", FieldKind::Area, AddUp::Max, FieldSource::PlanArea),
-                field("rd", FieldKind::Density, AddUp::Volume, FieldSource::Attribute { attribute: "rd".into() }),
-                field("ash", FieldKind::Quality, AddUp::Mass { density: "rd".into() }, FieldSource::Attribute { attribute: "as".into() }),
-                field("ash_cutoff", FieldKind::Setting, AddUp::Min, FieldSource::Parameter { column: "ash_cutoff".into() }),
+                field("volume", FieldKind::Volume, FieldRule::AddsUp, FieldSource::Volume),
+                field("thickness", FieldKind::Thickness, FieldRule::stacked(), FieldSource::Thickness),
+                field("area", FieldKind::Area, FieldRule::footprint(), FieldSource::PlanArea),
+                field("rd", FieldKind::Density, FieldRule::by_volume(), FieldSource::Attribute { attribute: "rd".into() }),
+                field("ash", FieldKind::Quality, FieldRule::by_tonnes("rd"), FieldSource::Attribute { attribute: "as".into() }),
+                field("ash_cutoff", FieldKind::Setting, FieldRule::smallest(), FieldSource::Parameter { column: "ash_cutoff".into() }),
             ],
             steps: vec![DataflowStep::on("initialise"), DataflowStep { on: false, ..DataflowStep::on("in_situ") }],
             parameters: vec![ObjectId::new()],
@@ -639,7 +640,7 @@ mod tests {
     /// so are each refused.
     #[test]
     fn schedule_fields_hold_together() {
-        let schedule = |name: &str, kind: FieldKind| field(name, kind, AddUp::Sum, FieldSource::Worked);
+        let schedule = |name: &str, kind: FieldKind| field(name, kind, FieldRule::AddsUp, FieldSource::Worked);
         let mut d = dataflow();
         d.fields.push(schedule("Waste\\Dragline\\Prime Volume", FieldKind::Other));
         d.words.push(WordField::new("Waste\\Dragline\\Method", FieldSource::Worked));
@@ -654,8 +655,8 @@ mod tests {
         assert!(said("Waste\\ Dragline\\Prime Volume", FieldKind::Other).contains("spaces at the ends"));
         assert!(said("Scheduled\\Waste\\Dragline\\Prime Volume", FieldKind::Other).contains("name it from below, Waste\\Dragline\\Prime Volume"));
         let mut e = dataflow();
-        e.fields.retain(|f| f.field.kind != FieldKind::Volume);
-        e.fields.insert(0, schedule("Waste\\Dragline\\volume", FieldKind::Volume));
+        e.fields.retain(|f| f.field.kind != FieldKind::Thickness);
+        e.fields.insert(0, schedule("Waste\\Dragline\\thickness", FieldKind::Thickness));
         assert!(e.check().unwrap_err().contains("own volume or thickness"));
         let mut e = dataflow();
         e.words.push(WordField::new("\\Method", FieldSource::Worked));
@@ -667,7 +668,7 @@ mod tests {
         let d = dataflow();
         d.check().unwrap();
         let json = serde_json::to_string(&d).unwrap();
-        assert!(json.contains(r#"{"name":"ash","kind":"quality","add_up":{"by":"mass","density":"rd"},"from":"attribute","attribute":"as"}"#), "{json}");
+        assert!(json.contains(r#"{"name":"ash","kind":"quality","rule":{"by":"weighted_by","field":"volume","times":"rd"},"from":"attribute","attribute":"as"}"#), "{json}");
         assert!(json.contains(r#"{"step":"initialise"}"#), "a step that's on says only its name: {json}");
         let back: Dataflow = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
@@ -688,7 +689,7 @@ mod tests {
     /// a block, no steps, a table script before a formula, and an add-on that's also a row dataflow are each refused.
     #[test]
     fn a_row_dataflow_holds_together() {
-        let worked = |name: &str| field(name, FieldKind::Other, AddUp::Sum, FieldSource::Worked);
+        let worked = |name: &str| field(name, FieldKind::Other, FieldRule::AddsUp, FieldSource::Worked);
         let d = Dataflow {
             fields: vec![worked("distance"), worked("Costs\\haul")],
             words: vec![WordField::new("route", FieldSource::Worked)],
@@ -710,8 +711,8 @@ mod tests {
         };
         assert!(refused(|e| e.steps.push(DataflowStep::on("final"))).contains("built-in step"));
         assert!(refused(|e| e.steps.insert(0, DataflowStep::allocation("a", "def allocate(column, p):\n    pass\n"))).contains("allocation step"));
-        assert!(refused(|e| e.fields.push(field("v", FieldKind::Volume, AddUp::Sum, FieldSource::Worked))).contains("own volume or thickness"));
-        assert!(refused(|e| e.fields.push(field("dip", FieldKind::Other, AddUp::Max, FieldSource::Attribute { attribute: "dip".into() }))).contains("comes from its steps"));
+        assert!(refused(|e| e.fields.push(field("v", FieldKind::Volume, FieldRule::AddsUp, FieldSource::Worked))).contains("own volume or thickness"));
+        assert!(refused(|e| e.fields.push(field("dip", FieldKind::Other, FieldRule::block_by_area(), FieldSource::Attribute { attribute: "dip".into() }))).contains("comes from its steps"));
         assert!(refused(|e| e.steps.clear()).contains("no steps"));
         assert!(refused(|e| e.steps.reverse()).contains("after a table script step"));
         assert!(refused(|e| e.add_on = true).contains("not both"));

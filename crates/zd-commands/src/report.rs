@@ -889,7 +889,7 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use zd_reserves::AddUp;
+    use zd_core::FieldRule;
 
     use super::*;
 
@@ -943,14 +943,14 @@ mod tests {
                 TableColumn::text("case", s(&["Base", "Base", "Base"])),
                 TableColumn::text("seam", s(&["U", "U", "L"])),
                 TableColumn::text("bench", s(&["18", "16", ""])),
-                TableColumn::adding("Insitu\\Coal\\volume", "m3", AddUp::Sum, n(&[10_000.0, 10_000.0, 6_000.0])),
-                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", AddUp::Volume, n(&[1.4, 1.6, 1.5])),
-                TableColumn::adding("Insitu\\Coal\\ash", "%", AddUp::Mass { density: "rd".into() }, n(&[10.0, 12.0, 20.0])),
-                TableColumn::adding("Insitu\\Coal\\ash_cutoff", "%", AddUp::Min, n(&[35.0, 30.0, 35.0])),
-                TableColumn::adding("Insitu\\Coal\\worked", "", AddUp::Sum, n(&[f64::NAN, f64::NAN, f64::NAN])),
-                TableColumn::adding("Insitu\\Waste\\volume", "m3", AddUp::Sum, n(&[50_000.0, f64::NAN, f64::NAN])),
-                TableColumn::adding("Insitu\\Waste\\rd", "t/m3", AddUp::Volume, n(&[2.3, f64::NAN, f64::NAN])),
-                TableColumn::adding("Loss\\Thin\\volume", "m3", AddUp::Sum, n(&[f64::NAN, f64::NAN, 500.0])),
+                TableColumn::adding("Insitu\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[10_000.0, 10_000.0, 6_000.0])),
+                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", FieldRule::by_volume(), n(&[1.4, 1.6, 1.5])),
+                TableColumn::adding("Insitu\\Coal\\ash", "%", FieldRule::by_tonnes("rd"), n(&[10.0, 12.0, 20.0])),
+                TableColumn::adding("Insitu\\Coal\\ash_cutoff", "%", FieldRule::smallest(), n(&[35.0, 30.0, 35.0])),
+                TableColumn::adding("Insitu\\Coal\\worked", "", FieldRule::AddsUp, n(&[f64::NAN, f64::NAN, f64::NAN])),
+                TableColumn::adding("Insitu\\Waste\\volume", "m3", FieldRule::AddsUp, n(&[50_000.0, f64::NAN, f64::NAN])),
+                TableColumn::adding("Insitu\\Waste\\rd", "t/m3", FieldRule::by_volume(), n(&[2.3, f64::NAN, f64::NAN])),
+                TableColumn::adding("Loss\\Thin\\volume", "m3", FieldRule::AddsUp, n(&[f64::NAN, f64::NAN, 500.0])),
             ],
             calculated: Vec::new(),
             objects: false,

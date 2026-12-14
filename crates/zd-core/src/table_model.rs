@@ -7,7 +7,6 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
-use crate::fields::AddUp;
 
 use crate::{ColumnKind, ColumnValues, Table, TableColumn};
 
@@ -46,8 +45,23 @@ impl WeightBy {
     }
 }
 
+/// How a block's own measure totals over blocks (decision 0129, workstream 2): a block is a row's words on the levels
+/// above the seam, with its case. Down a block, a thickness is added and the rest are its largest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockTotal {
+    /// A thickness: added down a block (its benches and seams stacked), averaged over blocks by their areas.
+    Stacked,
+    /// An area: each block's largest, added over blocks.
+    Footprint,
+    /// A length: a block's own, and no total above a block.
+    Own,
+    /// A width or a dip: a block's own, averaged over blocks by their areas.
+    ByArea,
+}
+
 /// How a field splits and adds (decision 3): one rule a field, written or calculated, used by totals, reports and later
-/// by moves and the scheduler.
+/// by moves and the scheduler. A dataflow's field holds the same rule (decision 0129, workstream 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "RuleFile", into = "RuleFile")]
 pub enum FieldRule {
@@ -63,9 +77,125 @@ pub enum FieldRule {
     FromInputs,
     /// Weighted as [`FieldRule::WeightedBy`], but not linear (CSN, fluidity, HGI): marked approximate wherever shown.
     Approximate(WeightBy),
+    /// A block's own measure (a thickness, an area, a length, a width, a dip), totalled by block as [`BlockTotal`] says,
+    /// the areas those of the `area` beside it.
+    ByBlock(BlockTotal),
 }
 
 impl FieldRule {
+    /// Weighted by the `volume` beside it: a density on its basis.
+    pub fn by_volume() -> Self {
+        FieldRule::WeightedBy(WeightBy::field("volume"))
+    }
+
+    /// Weighted by the `volume` beside it times a density: a quality, by its tonnes.
+    pub fn by_tonnes(density: &str) -> Self {
+        FieldRule::WeightedBy(WeightBy::times("volume", density))
+    }
+
+    /// The same for all of it, the largest shown (a threshold: the strictest of a group's plies).
+    pub fn largest() -> Self {
+        FieldRule::Same(SameTotal::Largest)
+    }
+
+    /// The same for all of it, the smallest shown (the ash cut-off).
+    pub fn smallest() -> Self {
+        FieldRule::Same(SameTotal::Smallest)
+    }
+
+    /// A thickness: stacked down a block.
+    pub fn stacked() -> Self {
+        FieldRule::ByBlock(BlockTotal::Stacked)
+    }
+
+    /// An area: a block's footprint.
+    pub fn footprint() -> Self {
+        FieldRule::ByBlock(BlockTotal::Footprint)
+    }
+
+    /// A length: a block's own.
+    pub fn block_own() -> Self {
+        FieldRule::ByBlock(BlockTotal::Own)
+    }
+
+    /// A width or a dip: a block's own, averaged by area.
+    pub fn block_by_area() -> Self {
+        FieldRule::ByBlock(BlockTotal::ByArea)
+    }
+
+    /// The rule as the Edit schema sheet and a script write it: `adds`, `weighted by volume × rd`, `same largest`,
+    /// `ratio of waste per coal`, `block stacked`.
+    pub fn token(&self) -> String {
+        let weight = |w: &WeightBy| match &w.times {
+            Some(t) => format!("{} × {t}", w.field),
+            None => w.field.clone(),
+        };
+        match self {
+            FieldRule::AddsUp => "adds".into(),
+            FieldRule::WeightedBy(w) => format!("weighted by {}", weight(w)),
+            FieldRule::Approximate(w) => format!("approximate by {}", weight(w)),
+            FieldRule::Same(SameTotal::Nothing) => "same".into(),
+            FieldRule::Same(SameTotal::Largest) => "same largest".into(),
+            FieldRule::Same(SameTotal::Smallest) => "same smallest".into(),
+            FieldRule::Same(SameTotal::Words) => "same words".into(),
+            FieldRule::Ratio { of, per } => format!("ratio of {of} per {per}"),
+            FieldRule::FromInputs => "worked out again".into(),
+            FieldRule::ByBlock(BlockTotal::Stacked) => "block stacked".into(),
+            FieldRule::ByBlock(BlockTotal::Footprint) => "block footprint".into(),
+            FieldRule::ByBlock(BlockTotal::Own) => "block own".into(),
+            FieldRule::ByBlock(BlockTotal::ByArea) => "block by area".into(),
+        }
+    }
+
+    /// The by-block rule a column starts with when it is made with none and named for a block's own measure (decision
+    /// 0129): `thickness` stacked, `area` a footprint, `length` a block's own, `width` and `dip` a block's own by area,
+    /// by the last part of its name as it is written. Only for where a column is made (rows from solids' attributes, a
+    /// CSV, a typed cell, a script): the rule is then on the column to see and change, and no total reads a name.
+    pub fn of_measure(name: &str) -> Option<FieldRule> {
+        match name.rsplit_once('\\').map_or(name, |(_, last)| last) {
+            "thickness" => Some(FieldRule::stacked()),
+            "area" => Some(FieldRule::footprint()),
+            "length" => Some(FieldRule::block_own()),
+            "width" | "dip" => Some(FieldRule::block_by_area()),
+            _ => None,
+        }
+    }
+
+    /// The rule a token names, as [`FieldRule::token`] writes it; none where it names no rule.
+    pub fn from_token(token: &str) -> Option<FieldRule> {
+        let token = token.trim();
+        let lower = token.to_lowercase();
+        let after = |prefix: &str| lower.starts_with(prefix).then(|| token[prefix.len()..].trim());
+        let weight = |text: &str| match text.split_once(" × ").or_else(|| text.split_once(" x ")) {
+            Some((f, t)) => WeightBy::times(f.trim(), t.trim()),
+            None => WeightBy::field(text.trim()),
+        };
+        Some(match lower.as_str() {
+            "adds" | "adds up" | "sum" => FieldRule::AddsUp,
+            "same" => FieldRule::Same(SameTotal::Nothing),
+            "same largest" => FieldRule::Same(SameTotal::Largest),
+            "same smallest" => FieldRule::Same(SameTotal::Smallest),
+            "same words" => FieldRule::Same(SameTotal::Words),
+            "worked out again" => FieldRule::FromInputs,
+            "block stacked" => FieldRule::ByBlock(BlockTotal::Stacked),
+            "block footprint" => FieldRule::ByBlock(BlockTotal::Footprint),
+            "block own" => FieldRule::ByBlock(BlockTotal::Own),
+            "block by area" => FieldRule::ByBlock(BlockTotal::ByArea),
+            _ => {
+                if let Some(w) = after("weighted by ") {
+                    FieldRule::WeightedBy(weight(w))
+                } else if let Some(w) = after("approximate by ") {
+                    FieldRule::Approximate(weight(w))
+                } else {
+                    // ASCII lower case keeps every byte where it was, so the place found is the place in the words.
+                    let ratio = after("ratio of ")?;
+                    let at = ratio.to_ascii_lowercase().find(" per ")?;
+                    FieldRule::Ratio { of: ratio[..at].trim().into(), per: ratio[at + 5..].trim().into() }
+                }
+            }
+        })
+    }
+
     /// The weight of a weighted or approximate field.
     pub fn weight(&self) -> Option<&WeightBy> {
         match self {
@@ -90,27 +220,11 @@ impl FieldRule {
             FieldRule::Ratio { of, per } => format!("worked out again, {of} over {per}"),
             FieldRule::FromInputs => "worked out again from its inputs".into(),
             FieldRule::Approximate(w) => format!("approximate, weighted by {}", weight(w)),
+            FieldRule::ByBlock(BlockTotal::Stacked) => "stacked down a block".into(),
+            FieldRule::ByBlock(BlockTotal::Footprint) => "a block's footprint".into(),
+            FieldRule::ByBlock(BlockTotal::Own) => "a block's own".into(),
+            FieldRule::ByBlock(BlockTotal::ByArea) => "a block's own, averaged by area".into(),
         }
-    }
-}
-
-/// Today's column engine's rule as a table field's (decision 9): the engine keeps its own until workstream 5.
-impl From<AddUp> for FieldRule {
-    fn from(a: AddUp) -> Self {
-        match a {
-            AddUp::Sum => FieldRule::AddsUp,
-            AddUp::Volume => FieldRule::WeightedBy(WeightBy::field("volume")),
-            AddUp::Mass { density } => FieldRule::WeightedBy(WeightBy::times("volume", &density)),
-            AddUp::Max => FieldRule::Same(SameTotal::Largest),
-            AddUp::Min => FieldRule::Same(SameTotal::Smallest),
-            AddUp::Ratio { of, per } => FieldRule::Ratio { of, per },
-        }
-    }
-}
-
-impl From<&AddUp> for FieldRule {
-    fn from(a: &AddUp) -> Self {
-        a.clone().into()
     }
 }
 
@@ -139,6 +253,9 @@ enum RuleFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         times: Option<String>,
     },
+    Block {
+        total: BlockTotal,
+    },
 }
 
 impl From<RuleFile> for FieldRule {
@@ -150,6 +267,7 @@ impl From<RuleFile> for FieldRule {
             RuleFile::Ratio { of, per } => FieldRule::Ratio { of, per },
             RuleFile::FromInputs => FieldRule::FromInputs,
             RuleFile::Approximate { field, times } => FieldRule::Approximate(WeightBy { field, times }),
+            RuleFile::Block { total } => FieldRule::ByBlock(total),
         }
     }
 }
@@ -163,6 +281,7 @@ impl From<FieldRule> for RuleFile {
             FieldRule::Ratio { of, per } => RuleFile::Ratio { of, per },
             FieldRule::FromInputs => RuleFile::FromInputs,
             FieldRule::Approximate(WeightBy { field, times }) => RuleFile::Approximate { field, times },
+            FieldRule::ByBlock(total) => RuleFile::Block { total },
         }
     }
 }
@@ -821,7 +940,8 @@ impl Table {
 /// A field's values added up over some rows by a rule (decision 3), over the rows with a value: summed; weighted by its
 /// weight (each row's weight field, times its factor where named, found beside the field); the largest or smallest of
 /// a field the same for all of it; a ratio's sums divided. None where no row has a value or weight, for a field the same
-/// for all of it that shows nothing, and for one worked out again by its formula, which its caller works.
+/// for all of it that shows nothing, and for one worked out again by its formula, which its caller works. A block's own
+/// measure is totalled by block ([`BlockTotal`]).
 pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>], rows: &[usize]) -> Option<f64> {
     let numbers = |name: &str| -> Option<&Vec<Option<f64>>> {
         match &table.column(table.beside(field, name)?)?.values {
@@ -858,6 +978,63 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
             let (Some(of), Some(per)) = (numbers(of), numbers(per)) else { return None };
             let (top, bottom) = rows.iter().fold((0.0, 0.0), |(a, b), &i| (a + of[i].unwrap_or(0.0), b + per[i].unwrap_or(0.0)));
             (bottom != 0.0).then(|| top / bottom)
+        }
+        // The areas are those of the `area` in the field's own folder; a field in no folder has none, as before.
+        FieldRule::ByBlock(how) => total_by_block(table, *how, values, field.contains('\\').then(|| numbers("area")).flatten(), rows),
+    }
+}
+
+/// Each row's block: its words on the levels above the seam (the column a reserves run makes) and its case; every
+/// level but the last where the table has no seam level.
+fn blocks_of(table: &Table, rows: &[usize]) -> Vec<String> {
+    let levels = table.level_names();
+    let upper = levels.iter().position(|l| l.eq_ignore_ascii_case("seam")).unwrap_or(levels.len().saturating_sub(1));
+    let words: Vec<&Vec<Option<String>>> = levels[..upper]
+        .iter()
+        .chain(std::iter::once(&"case".to_string()))
+        .filter_map(|l| match table.column(l).map(|c| &c.values) {
+            Some(ColumnValues::Text(v)) => Some(v),
+            _ => None,
+        })
+        .collect();
+    rows.iter().map(|&i| words.iter().map(|v| v[i].as_deref().unwrap_or("")).collect::<Vec<_>>().join("\u{1}")).collect()
+}
+
+/// A block's own measure over some rows (decision 0086): a row its own; above it, by block. A thickness is added down a
+/// block (its benches and seams stacked) and averaged over blocks by their areas; an area is each block's largest,
+/// added over blocks; a length is a block's own, with none above it; a width or a dip is a block's own, averaged over
+/// blocks by their areas. A block's area is the largest of its rows'; with no areas the average is a plain one.
+fn total_by_block(table: &Table, how: BlockTotal, v: &[Option<f64>], area: Option<&Vec<Option<f64>>>, rows: &[usize]) -> Option<f64> {
+    let held: Vec<usize> = rows.iter().copied().filter(|&i| v[i].is_some()).collect();
+    if held.is_empty() {
+        return None;
+    }
+    // Each block's added thickness or largest value, and its largest area.
+    let mut blocks: Vec<(String, f64, Option<f64>)> = Vec::new();
+    for (i, block) in held.iter().zip(blocks_of(table, &held)) {
+        let x = v[*i].unwrap_or(0.0);
+        let a = area.and_then(|a| a[*i]);
+        match blocks.iter_mut().find(|b| b.0 == block) {
+            Some(b) => {
+                b.1 = if how == BlockTotal::Stacked { b.1 + x } else { b.1.max(x) };
+                b.2 = match (b.2, a) {
+                    (Some(p), Some(q)) => Some(p.max(q)),
+                    (p, q) => p.or(q),
+                };
+            }
+            None => blocks.push((block, x, a)),
+        }
+    }
+    match how {
+        BlockTotal::Own => (blocks.len() == 1).then(|| blocks[0].1),
+        BlockTotal::Footprint => Some(blocks.iter().map(|b| b.1).sum()),
+        BlockTotal::Stacked | BlockTotal::ByArea => {
+            let weighed: f64 = blocks.iter().map(|b| b.2.unwrap_or(0.0)).sum();
+            if weighed > 0.0 {
+                Some(blocks.iter().map(|b| b.1 * b.2.unwrap_or(0.0)).sum::<f64>() / weighed)
+            } else {
+                Some(blocks.iter().map(|b| b.1).sum::<f64>() / blocks.len() as f64)
+            }
         }
     }
 }
@@ -940,9 +1117,9 @@ mod tests {
             columns: vec![
                 TableColumn::text("strip", w(&["3", "3"])),
                 TableColumn::text("block", w(&["B1", "B2"])),
-                TableColumn::adding("Insitu\\Coal\\volume", "m3", AddUp::Sum, n(&[1_000.0, 3_000.0])),
-                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", AddUp::Volume, n(&[1.4, 1.5])),
-                TableColumn::adding("Insitu\\Coal\\ash", "%", AddUp::Mass { density: "rd".into() }, n(&[10.0, 20.0])),
+                TableColumn::adding("Insitu\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[1_000.0, 3_000.0])),
+                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", FieldRule::by_volume(), n(&[1.4, 1.5])),
+                TableColumn::adding("Insitu\\Coal\\ash", "%", FieldRule::by_tonnes("rd"), n(&[10.0, 20.0])),
             ],
             ..Default::default()
         }
@@ -967,9 +1144,9 @@ mod tests {
     fn a_ratio_is_worked_out_again_from_the_totals_never_averaged() {
         let t = Table {
             columns: vec![
-                TableColumn::adding("Insitu\\waste", "bcm", AddUp::Sum, n(&[100_000.0, 50_000.0])),
-                TableColumn::adding("Insitu\\coal", "t", AddUp::Sum, n(&[20_000.0, 5_000.0])),
-                TableColumn::adding("Insitu\\strip_ratio", "bcm/t", AddUp::Ratio { of: "waste".into(), per: "coal".into() }, n(&[5.0, 10.0])),
+                TableColumn::adding("Insitu\\waste", "bcm", FieldRule::AddsUp, n(&[100_000.0, 50_000.0])),
+                TableColumn::adding("Insitu\\coal", "t", FieldRule::AddsUp, n(&[20_000.0, 5_000.0])),
+                TableColumn::adding("Insitu\\strip_ratio", "bcm/t", FieldRule::Ratio { of: "waste".into(), per: "coal".into() }, n(&[5.0, 10.0])),
             ],
             ..Default::default()
         };
@@ -998,6 +1175,113 @@ mod tests {
         assert!(t.check_rules().unwrap_err().contains("which the table hasn't"));
         t.columns[5].rule = Some(FieldRule::Approximate(WeightBy::times("volume", "rd")));
         assert!(t.check_rules().is_ok(), "volume adds up and rd is numbers");
+    }
+
+    /// One strip, as a reserves run writes it: block B10 with seam U on benches 110 and 100 (3 m and 2 m over 1,000 m²)
+    /// and seam L (1.5 m over 1,200 m²), 100 m long, 50 m wide, dipping 4°; block B2 with seam U (4 m over 3,000 m²),
+    /// 120 m long, 30 m wide, dipping 8°. Every measure says in its rule how it totals over blocks.
+    fn by_block() -> Table {
+        let coal = |name: &str, unit: &str, rule: FieldRule, v: &[f64]| TableColumn::adding(&format!("ROM\\Coal\\{name}"), unit, rule, n(v));
+        Table {
+            columns: vec![
+                TableColumn::text("case", w(&["Base"; 4])),
+                TableColumn::text("strip", w(&["1"; 4])),
+                TableColumn::text("block", w(&["B10", "B10", "B10", "B2"])),
+                TableColumn::text("seam", w(&["U", "U", "L", "U"])),
+                TableColumn::text("bench", w(&["110", "100", "", ""])),
+                coal("thickness", "m", FieldRule::stacked(), &[3.0, 2.0, 1.5, 4.0]),
+                coal("area", "m2", FieldRule::footprint(), &[1_000.0, 1_000.0, 1_200.0, 3_000.0]),
+                coal("length", "m", FieldRule::block_own(), &[100.0, 100.0, 100.0, 120.0]),
+                coal("width", "m", FieldRule::block_by_area(), &[50.0, 50.0, 50.0, 30.0]),
+                coal("dip", "deg", FieldRule::block_by_area(), &[4.0, 4.0, 4.0, 8.0]),
+                // A name the table never knew, by the same rules: its rule says how, not its name.
+                coal("cover", "m", FieldRule::stacked(), &[3.0, 2.0, 1.5, 4.0]),
+                // In no folder there are no areas beside it.
+                TableColumn::adding("dip", "deg", FieldRule::block_by_area(), n(&[4.0, 4.0, 4.0, 8.0])),
+            ],
+            levels: ["strip", "block", "seam", "bench"].iter().map(|l| TableLevel { name: l.to_string(), positions: Vec::new(), fixed: false }).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Each answer by hand from the numbers in [`by_block`]; exact but for the two area-weighted averages, to 1e-12.
+    #[test]
+    fn a_block_s_own_measure_totals_by_block_from_its_rule() {
+        let t = by_block();
+        let at = |name: &str, rows: &[usize]| total_of(&t, &format!("ROM\\Coal\\{name}"), rows);
+        let close = |got: Option<f64>, want: f64| (got.unwrap() - want).abs() < 1e-12;
+        // A row is its own.
+        assert_eq!((at("thickness", &[1]), at("area", &[2]), at("length", &[3]), at("dip", &[3])), (Some(2.0), Some(1_200.0), Some(120.0), Some(8.0)));
+        // Within a block: a thickness stacked down it (3 + 2, then + 1.5); its area the largest of its rows, not 3,200.
+        assert_eq!((at("thickness", &[0, 1]), at("thickness", &[0, 1, 2])), (Some(5.0), Some(6.5)));
+        assert_eq!((at("area", &[0, 1]), at("area", &[0, 1, 2])), (Some(1_000.0), Some(1_200.0)));
+        assert_eq!((at("length", &[0, 1, 2]), at("width", &[0, 1, 2]), at("dip", &[0, 1, 2])), (Some(100.0), Some(50.0), Some(4.0)));
+        // Over blocks: thickness (6.5 x 1,200 + 4 x 3,000) / 4,200; areas added, 1,200 + 3,000; a length has none; a
+        // width (50 x 1,200 + 30 x 3,000) / 4,200 and a dip (4 x 1,200 + 8 x 3,000) / 4,200.
+        let all = [0, 1, 2, 3];
+        assert!(close(at("thickness", &all), 19_800.0 / 4_200.0));
+        assert_eq!((at("area", &all), at("length", &all)), (Some(4_200.0), None));
+        assert!(close(at("width", &all), 150_000.0 / 4_200.0));
+        assert!(close(at("dip", &all), 28_800.0 / 4_200.0));
+        // The rule decides, not the name: `cover` totals as the thickness does.
+        assert_eq!((at("cover", &[0, 1, 2]), at("cover", &all)), (at("thickness", &[0, 1, 2]), at("thickness", &all)));
+        // No areas beside it: a plain average over the blocks, (4 + 8) / 2.
+        assert_eq!(total_of(&t, "dip", &all), Some(6.0));
+        // Rows with no value are left out; none at all is none.
+        assert_eq!((at("thickness", &[]), at("area", &[])), (None, None));
+        // Two cases of one block are two blocks: B10's thickness in Base and in another case is not stacked.
+        let mut two = by_block();
+        if let ColumnValues::Text(v) = &mut two.columns[0].values {
+            v[1] = Some("50m".into());
+        }
+        let c = two.column("ROM\\Coal\\thickness").unwrap();
+        let ColumnValues::Number(v) = &c.values else { panic!() };
+        assert_eq!(total(&two, "ROM\\Coal\\thickness", c.rule.as_ref().unwrap(), v, &[0, 1]), Some(2.5), "(3 x 1,000 + 2 x 1,000) / 2,000");
+    }
+
+    /// A rule's words, as the schema sheet and a script write them, read back as the same rule; and its JSON.
+    #[test]
+    fn a_rule_s_words_and_its_json_read_back_as_the_same_rule() {
+        let rules = [
+            (FieldRule::AddsUp, "adds", r#"{"by":"sum"}"#),
+            (FieldRule::by_volume(), "weighted by volume", r#"{"by":"weighted_by","field":"volume"}"#),
+            (FieldRule::by_tonnes("rd"), "weighted by volume × rd", r#"{"by":"weighted_by","field":"volume","times":"rd"}"#),
+            (FieldRule::Approximate(WeightBy::field("tonnes")), "approximate by tonnes", r#"{"by":"approximate","field":"tonnes"}"#),
+            (FieldRule::Same(SameTotal::Nothing), "same", r#"{"by":"same","total":"nothing"}"#),
+            (FieldRule::largest(), "same largest", r#"{"by":"same","total":"largest"}"#),
+            (FieldRule::smallest(), "same smallest", r#"{"by":"same","total":"smallest"}"#),
+            (FieldRule::Same(SameTotal::Words), "same words", r#"{"by":"same","total":"words"}"#),
+            (FieldRule::Ratio { of: "waste".into(), per: "coal".into() }, "ratio of waste per coal", r#"{"by":"ratio","of":"waste","per":"coal"}"#),
+            (FieldRule::FromInputs, "worked out again", r#"{"by":"from_inputs"}"#),
+            (FieldRule::stacked(), "block stacked", r#"{"by":"block","total":"stacked"}"#),
+            (FieldRule::footprint(), "block footprint", r#"{"by":"block","total":"footprint"}"#),
+            (FieldRule::block_own(), "block own", r#"{"by":"block","total":"own"}"#),
+            (FieldRule::block_by_area(), "block by area", r#"{"by":"block","total":"by_area"}"#),
+        ];
+        for (rule, words, json) in &rules {
+            assert_eq!(rule.token(), *words);
+            assert_eq!(FieldRule::from_token(words).as_ref(), Some(rule), "{words}");
+            assert_eq!(FieldRule::from_token(&format!("  {}  ", words.to_uppercase().replace('×', "x"))).map(|r| r.token().to_lowercase()), Some(words.to_lowercase()), "any case, x for ×");
+            assert_eq!(serde_json::to_string(rule).unwrap(), *json);
+            assert_eq!(serde_json::from_str::<FieldRule>(json).unwrap(), *rule);
+            assert!(!rule.words().is_empty());
+        }
+        for none in ["", "block", "block stack", "average", "weighted", "ratio of waste"] {
+            assert_eq!(FieldRule::from_token(none), None, "{none}");
+        }
+        assert!(serde_json::from_str::<FieldRule>(r#"{"by":"block"}"#).is_err(), "a by-block rule says how");
+        assert!(serde_json::from_str::<FieldRule>(r#"{"by":"block","total":"largest"}"#).is_err());
+        assert_eq!(FieldRule::stacked().words(), "stacked down a block");
+        // A column made with no rule starts with its measure's, by the last part of its name as written.
+        assert_eq!(FieldRule::of_measure("ROM\\Coal\\thickness"), Some(FieldRule::stacked()));
+        assert_eq!((FieldRule::of_measure("area"), FieldRule::of_measure("length")), (Some(FieldRule::footprint()), Some(FieldRule::block_own())));
+        assert_eq!((FieldRule::of_measure("Waste\\width"), FieldRule::of_measure("dip")), (Some(FieldRule::block_by_area()), Some(FieldRule::block_by_area())));
+        for other in ["Thickness", "true_thickness", "plan_area", "thickness\\min", "volume", ""] {
+            assert_eq!(FieldRule::of_measure(other), None, "{other}");
+        }
+        assert_eq!(FieldRule::footprint().words(), "a block's footprint");
+        assert_eq!(FieldRule::block_own().words(), "a block's own");
+        assert_eq!(FieldRule::block_by_area().words(), "a block's own, averaged by area");
     }
 
     #[test]

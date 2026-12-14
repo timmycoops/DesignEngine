@@ -88,10 +88,10 @@ fn reserves(s: &mut Session) -> ObjectId {
     let table = created(&s.run("parameters.save", json!({ "name": name, "csv": "when material,rd (t/m3)\nwaste,2.3\n" })).unwrap())[0];
     let content = json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
         ],
         "steps": [{ "step": "initialise" }, { "step": "final" }],
         "parameters": [table],
@@ -108,8 +108,8 @@ fn haulage(s: &mut Session, script: &str) -> (ObjectId, ObjectId) {
     let content = json!({
         "rows": true,
         "fields": [
-            { "name": "distance", "kind": "other", "add_up": { "by": "max" }, "from": "worked" },
-            { "name": "tkm", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" },
+            { "name": "distance", "kind": "other", "rule": { "by": "same", "total": "largest" }, "from": "worked" },
+            { "name": "tkm", "kind": "other", "rule": { "by": "sum" }, "from": "worked" },
         ],
         "units": { "distance": "km", "tkm": "t.km" },
         "steps": [{ "step": "haul", "formula": { "script": script } }],
@@ -227,7 +227,7 @@ fn a_row_dataflow_runs_on_the_rows_in_its_range_from_its_own_settings() {
     let total: f64 = tkm.iter().flatten().sum();
     assert!(close(total, 337_500.0), "{total}");
     // Its columns add up by their fields' rules.
-    assert_eq!(t.column("Haulage\\tkm").unwrap().rule, Some(zd_core::FieldRule::from(zd_reserves::AddUp::Sum)));
+    assert_eq!(t.column("Haulage\\tkm").unwrap().rule, Some(zd_core::FieldRule::AddsUp));
 }
 
 /// Two dataflows writing one column, a dataflow reading a column of one below it, a column the reserves run writes, and
@@ -238,19 +238,19 @@ fn one_writer_a_column_and_reads_only_from_above() {
     let (id, flow) = case(&mut s);
     let (haul, _) = haulage(&mut s, HAUL);
     // Costs, writing Haulage's own column by its full name.
-    let clash = json!({ "rows": true, "fields": [{ "name": "Haulage\\tkm", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "c", "formula": { "script": "def formula(row):\n    row[\"Haulage\\\\tkm\"] = 1\n" } }] });
+    let clash = json!({ "rows": true, "fields": [{ "name": "Haulage\\tkm", "kind": "other", "rule": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "c", "formula": { "script": "def formula(row):\n    row[\"Haulage\\\\tkm\"] = 1\n" } }] });
     let costs = created(&s.run("dataflow.save", json!({ "name": "Costs", "content": clash })).unwrap())[0];
     let said = with_rows(&mut s, id, json!([{ "dataflow": haul }, { "dataflow": costs }])).unwrap_err();
     assert!(said.contains("Haulage and Costs both write Haulage\\tkm"), "{said}");
     // Rates, reading Haulage's column while listed above it.
-    let reads = json!({ "rows": true, "fields": [{ "name": "rate", "kind": "other", "add_up": { "by": "max" }, "from": "worked" }], "steps": [{ "step": "r", "formula": { "script": "def formula(row):\n    row.rate = row[\"Haulage\\\\tkm\"] * 2\n" } }] });
+    let reads = json!({ "rows": true, "fields": [{ "name": "rate", "kind": "other", "rule": { "by": "same", "total": "largest" }, "from": "worked" }], "steps": [{ "step": "r", "formula": { "script": "def formula(row):\n    row.rate = row[\"Haulage\\\\tkm\"] * 2\n" } }] });
     let rates = created(&s.run("dataflow.save", json!({ "name": "Rates", "content": reads })).unwrap())[0];
     let said = with_rows(&mut s, id, json!([{ "dataflow": rates }, { "dataflow": haul }])).unwrap_err();
     assert!(said.contains("Rates reads Haulage\\tkm, which Haulage writes after it"), "{said}");
     // Below it, it may.
     with_rows(&mut s, id, json!([{ "dataflow": haul }, { "dataflow": rates }])).unwrap();
     // A field named as a column the reserves run writes.
-    let over = json!({ "rows": true, "fields": [{ "name": COAL_TONNES, "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "o", "formula": { "script": "def formula(row):\n    pass\n" } }] });
+    let over = json!({ "rows": true, "fields": [{ "name": COAL_TONNES, "kind": "other", "rule": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "o", "formula": { "script": "def formula(row):\n    pass\n" } }] });
     let over = created(&s.run("dataflow.save", json!({ "name": "Over", "content": over })).unwrap())[0];
     let said = with_rows(&mut s, id, json!([{ "dataflow": over }])).unwrap_err();
     assert!(said.contains("Over writes Imported\\Coal\\tonnes, which the reserves run writes"), "{said}");
@@ -335,7 +335,7 @@ fn a_row_dataflow_s_table_script_writes_its_own_column_on_its_range() {
     whole = t.total("Imported\\Coal\\tonnes")
     return t.with_column("Shares\\share", [x / whole if x != None else None for x in v], adds="sum")
 "#;
-    let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": share } }] });
+    let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "rule": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": share } }] });
     let shares = created(&s.run("dataflow.save", json!({ "name": "Shares", "content": content })).unwrap())[0];
     with_rows(&mut s, id, json!([{ "dataflow": shares, "range": { "strip": "1-4" } }])).unwrap();
     run_table(&mut s, id).unwrap();
@@ -347,7 +347,7 @@ fn a_row_dataflow_s_table_script_writes_its_own_column_on_its_range() {
     let stray = r#"def run(t):
     return t.with_column("stray", [1] * len(t))
 "#;
-    let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "add_up": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": stray } }] });
+    let content = json!({ "rows": true, "fields": [{ "name": "share", "kind": "other", "rule": { "by": "sum" }, "from": "worked" }], "steps": [{ "step": "share", "table": { "script": stray } }] });
     s.run("dataflow.save", json!({ "dataflow": shares, "name": "Shares", "content": content })).unwrap();
     let said = run_table(&mut s, id).unwrap_err().to_string();
     assert!(said.contains("gave back stray, which Shares doesn't list as a field"), "{said}");

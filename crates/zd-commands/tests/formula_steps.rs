@@ -101,13 +101,13 @@ fn table_id(s: &mut Session) -> ObjectId {
 fn content(table: ObjectId, steps: serde_json::Value) -> serde_json::Value {
     json!({
         "fields": [
-            { "name": "volume", "kind": "volume", "add_up": { "by": "sum" }, "from": "volume" },
-            { "name": "thickness", "kind": "thickness", "add_up": { "by": "sum" }, "from": "thickness" },
-            { "name": "area", "kind": "area", "add_up": { "by": "max" }, "from": "plan_area" },
-            { "name": "rd", "kind": "density", "add_up": { "by": "volume" }, "from": "attribute", "attribute": "rd" },
-            { "name": "ash", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "attribute", "attribute": "ash" },
-            { "name": "ash_cutoff", "kind": "setting", "add_up": { "by": "min" }, "from": "parameter", "column": "ash_cutoff" },
-            { "name": "ash2", "kind": "quality", "add_up": { "by": "mass", "density": "rd" }, "from": "worked" },
+            { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+            { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+            { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" },
+            { "name": "rd", "kind": "density", "rule": { "by": "weighted_by", "field": "volume" }, "from": "attribute", "attribute": "rd" },
+            { "name": "ash", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "attribute", "attribute": "ash" },
+            { "name": "ash_cutoff", "kind": "setting", "rule": { "by": "same", "total": "smallest" }, "from": "parameter", "column": "ash_cutoff" },
+            { "name": "ash2", "kind": "quality", "rule": { "by": "weighted_by", "field": "volume", "times": "rd" }, "from": "worked" },
         ],
         "steps": steps,
         "parameters": [table],

@@ -15,7 +15,7 @@ use std::fmt;
 pub use column::{
     Amount, Became, BecameKind, Bench, BenchRow, Column, ColumnKey, Destination, End, Join, JoinedBench, Labels, Origin, SectionAt, Split, Unit, UnitId, add_up_values, joined_words,
 };
-pub use zd_core::{AddUp, Field, FieldKind, Fields, FieldsError};
+pub use zd_core::{BlockTotal, Field, FieldKind, FieldRule, Fields, FieldsError};
 
 /// Why a column refused a change, said in full.
 #[derive(Clone, Debug, PartialEq)]

@@ -175,7 +175,7 @@ fn level_words(table: &Table, levels: &[String]) -> Vec<Vec<String>> {
 mod tests {
     use super::*;
     use zd_core::TableColumn;
-    use zd_reserves::AddUp;
+    use zd_core::FieldRule;
 
     /// Two strips, three blocks, two seams: volumes and RDs chosen so every cell and total is known by hand (the Grid's
     /// own made-up table).
@@ -187,9 +187,9 @@ mod tests {
                 TableColumn::text("strip", w(&["1", "1", "1", "2"])),
                 TableColumn::text("block", w(&["B1", "B1", "B10", "B2"])),
                 TableColumn::text("seam", w(&["U", "L", "U", "U"])),
-                TableColumn::adding("Insitu\\Coal\\volume", "m3", AddUp::Sum, n(&[100.0, 300.0, 200.0, 400.0])),
-                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", AddUp::Volume, n(&[1.4, 1.6, 1.5, 1.3])),
-                TableColumn::adding("Insitu\\Coal\\ash", "%", AddUp::Mass { density: "rd".into() }, n(&[10.0, 20.0, 15.0, 12.0])),
+                TableColumn::adding("Insitu\\Coal\\volume", "m3", FieldRule::AddsUp, n(&[100.0, 300.0, 200.0, 400.0])),
+                TableColumn::adding("Insitu\\Coal\\rd", "t/m3", FieldRule::by_volume(), n(&[1.4, 1.6, 1.5, 1.3])),
+                TableColumn::adding("Insitu\\Coal\\ash", "%", FieldRule::by_tonnes("rd"), n(&[10.0, 20.0, 15.0, 12.0])),
             ],
             calculated: Vec::new(),
             objects: false,

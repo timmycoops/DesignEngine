@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use zd_core::{Table, TableColumn};
-use zd_reserves::AddUp;
+use zd_core::FieldRule;
 
 use super::*;
 
@@ -48,8 +48,8 @@ fn blocks() -> Table {
         columns: vec![
             TableColumn::text("strip", w(&["1", "1", "2"])),
             TableColumn::text("block", w(&["B1", "B2", "B3"])),
-            TableColumn::adding("waste", "m3", AddUp::Sum, n(&[100.0, 300.0, 50.0])),
-            TableColumn::adding("coal", "t", AddUp::Sum, n(&[10.0, 50.0, 0.0])),
+            TableColumn::adding("waste", "m3", FieldRule::AddsUp, n(&[100.0, 300.0, 50.0])),
+            TableColumn::adding("coal", "t", FieldRule::AddsUp, n(&[10.0, 50.0, 0.0])),
         ],
         calculated: Vec::new(),
         objects: false,
@@ -154,6 +154,10 @@ def run(t):
     assert_eq!(numbers(&ran.table, "plain"), [None], "no rule: empty in the group");
     assert_eq!(words(&ran.table, "note"), [None], "the group's notes disagree");
     assert!(ran.notes.iter().any(|n| n.starts_with("plain has no rule to add up by")), "{:?}", ran.notes);
+    // With no `adds`, a block's own measure starts with the by-block rule of its name (decision 0129); `adds` wins.
+    let ran = run("def run(t):\n    return t.with_column(\"Waste\\\\thickness\", [1, 2, 3]).with_column(\"dip\", [1, 2, 3], adds=\"same largest\").with_column(\"plain\", [1, 2, 3])\n").unwrap();
+    let rule = |name: &str| ran.table.column(name).unwrap().rule.clone();
+    assert_eq!((rule("Waste\\thickness"), rule("dip"), rule("plain")), (Some(FieldRule::stacked()), Some(FieldRule::largest()), None));
 }
 
 /// What a run refuses, each in words with its line where it has one.
@@ -169,7 +173,7 @@ fn a_table_script_s_mistakes_are_said() {
     assert!(line("def run(t):\n    return t.where(seam=\"U\")\n").message.contains("no column seam to filter on"));
     assert!(line("def run(t):\n    return t.with_column(\"x\", [1])\n").message.contains("1 values for the table's 3 rows"));
     assert!(line("def run(t):\n    return t.with_column(\"x\", [1, \"a\", 2])\n").message.contains("mixes words and 1"));
-    assert!(line("def run(t):\n    return t.with_column(\"x\", [1, 2, 3], adds=\"average\")\n").message.contains("isn't a way to add up"));
+    assert!(line("def run(t):\n    return t.with_column(\"x\", [1, 2, 3], adds=\"average\")\n").message.contains("average isn't a rule: adds,"));
     assert!(line("def run(t):\n    return t.frobnicate()\n").message.contains("a table has no `frobnicate`"));
     assert!(line("def run(t):\n    return table(\"Minex\")\n").message.contains("no table named Minex"));
     // A formula has no tables to read.
@@ -180,11 +184,35 @@ fn a_table_script_s_mistakes_are_said() {
 
 #[test]
 fn add_up_words_read_as_planners_write_them() {
-    assert_eq!(add_up_from_words("sum"), Ok(AddUp::Sum));
-    assert_eq!(add_up_from_words(" By Volume "), Ok(AddUp::Volume));
-    assert_eq!(add_up_from_words("mass of rd_is"), Ok(AddUp::Mass { density: "rd_is".into() }));
-    assert_eq!(add_up_from_words("ratio of ROM\\Waste\\volume per ROM\\Coal\\tonnes"), Ok(AddUp::Ratio { of: "ROM\\Waste\\volume".into(), per: "ROM\\Coal\\tonnes".into() }));
+    assert_eq!(add_up_from_words("sum"), Ok(FieldRule::AddsUp));
+    assert_eq!(add_up_from_words(" By Volume "), Ok(FieldRule::by_volume()));
+    assert_eq!(add_up_from_words("mass of rd_is"), Ok(FieldRule::by_tonnes("rd_is")));
+    assert_eq!(add_up_from_words("ratio of ROM\\Waste\\volume per ROM\\Coal\\tonnes"), Ok(FieldRule::Ratio { of: "ROM\\Waste\\volume".into(), per: "ROM\\Coal\\tonnes".into() }));
     assert!(add_up_from_words("ratio of waste").is_err());
+    // One rule vocabulary (decision 0129): the schema sheet's words, each the rule a table's column shows.
+    for (words, rule) in [
+        ("adds", FieldRule::AddsUp),
+        ("weighted by volume", FieldRule::by_volume()),
+        ("weighted by volume × rd", FieldRule::by_tonnes("rd")),
+        ("Weighted by ROM\\Coal\\tonnes", FieldRule::WeightedBy(zd_core::WeightBy::field("ROM\\Coal\\tonnes"))),
+        ("approximate by tonnes", FieldRule::Approximate(zd_core::WeightBy::field("tonnes"))),
+        ("same", FieldRule::Same(zd_core::SameTotal::Nothing)),
+        ("same largest", FieldRule::largest()),
+        ("same smallest", FieldRule::smallest()),
+        ("same words", FieldRule::Same(zd_core::SameTotal::Words)),
+        ("block stacked", FieldRule::stacked()),
+        ("block footprint", FieldRule::footprint()),
+        ("block own", FieldRule::block_own()),
+        ("Block By Area", FieldRule::block_by_area()),
+    ] {
+        assert_eq!(add_up_from_words(words), Ok(rule), "{words}");
+    }
+    // The six older words still read, as the rule each was.
+    for (words, rule) in [("sum", FieldRule::AddsUp), ("max", FieldRule::largest()), ("min", FieldRule::smallest()), ("volume", FieldRule::by_volume()), ("by mass of rd", FieldRule::by_tonnes("rd"))] {
+        assert_eq!(add_up_from_words(words), Ok(rule), "{words}");
+    }
+    assert!(add_up_from_words("worked out again").unwrap_err().contains("a formula field's rule"));
+    assert!(add_up_from_words("average").unwrap_err().starts_with("average isn't a rule: adds,"));
     assert!(is_table_script("def run(t, p):\n    return t\n") && !is_table_script("def formula(unit):\n    pass\n"));
 }
 
@@ -202,7 +230,7 @@ fn every_table_script_in_the_reference_compiles_and_the_shares_add_to_one() {
     let share = examples.iter().find(|e| e.contains("strip_coal_share")).expect("the share example");
     let w = |v: &[&str]| v.iter().map(|s| Some(s.to_string())).collect::<Vec<_>>();
     let t = Table {
-        columns: vec![TableColumn::text("strip", w(&["1", "1", "2"])), TableColumn::adding("ROM\\Coal\\tonnes", "t", AddUp::Sum, vec![Some(10.0), Some(30.0), Some(5.0)])],
+        columns: vec![TableColumn::text("strip", w(&["1", "1", "2"])), TableColumn::adding("ROM\\Coal\\tonnes", "t", FieldRule::AddsUp, vec![Some(10.0), Some(30.0), Some(5.0)])],
         calculated: Vec::new(),
         objects: false,
         ..Default::default()
@@ -222,11 +250,11 @@ fn processes() -> Table {
             TableColumn::text("strip", w(&["1", "1", "1", "1"])),
             TableColumn::text("block", w(&["B1", "B1", "B2", "B2"])),
             TableColumn::text("seam", w(&["U", "L", "U", "L"])),
-            TableColumn::adding("ROM\\Waste\\volume", "m3", AddUp::Sum, n(&[Some(1000.0), Some(2000.0), Some(1500.0), None])),
-            TableColumn::adding("ROM\\Waste\\dragline_bcm", "m3", AddUp::Sum, n(&[Some(600.0), Some(1200.0), Some(900.0), None])),
-            TableColumn::adding("ROM\\Waste\\truck_bcm", "m3", AddUp::Sum, n(&[Some(400.0), Some(800.0), Some(500.0), None])),
-            TableColumn::adding("ROM\\Waste\\prestrip_bcm", "m3", AddUp::Sum, n(&[Some(50.0), None, None, None])),
-            TableColumn::adding("ROM\\Coal\\tonnes", "t", AddUp::Sum, n(&[Some(80.0), Some(90.0), Some(70.0), Some(60.0)])),
+            TableColumn::adding("ROM\\Waste\\volume", "m3", FieldRule::AddsUp, n(&[Some(1000.0), Some(2000.0), Some(1500.0), None])),
+            TableColumn::adding("ROM\\Waste\\dragline_bcm", "m3", FieldRule::AddsUp, n(&[Some(600.0), Some(1200.0), Some(900.0), None])),
+            TableColumn::adding("ROM\\Waste\\truck_bcm", "m3", FieldRule::AddsUp, n(&[Some(400.0), Some(800.0), Some(500.0), None])),
+            TableColumn::adding("ROM\\Waste\\prestrip_bcm", "m3", FieldRule::AddsUp, n(&[Some(50.0), None, None, None])),
+            TableColumn::adding("ROM\\Coal\\tonnes", "t", FieldRule::AddsUp, n(&[Some(80.0), Some(90.0), Some(70.0), Some(60.0)])),
         ],
         calculated: Vec::new(),
         objects: false,

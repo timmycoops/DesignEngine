@@ -64,10 +64,11 @@ pub fn solid_rows(solids: &[&zd_core::Object], label: &str) -> Table {
         let values: Vec<Option<&AttrValue>> = solids.iter().map(|o| o.attributes.get(&name)).collect();
         let numbers = values.iter().flatten().all(|v| matches!(v, AttrValue::Number(_)));
         columns.push(if numbers {
-            TableColumn::number(&name, "", values.iter().map(|v| match v {
+            // A block's own measure says how it totals over blocks (decision 0129); any other number has no rule yet.
+            TableColumn { rule: FieldRule::of_measure(&name), ..TableColumn::number(&name, "", values.iter().map(|v| match v {
                 Some(AttrValue::Number(x)) => Some(*x),
                 _ => None,
-            }).collect())
+            }).collect()) }
         } else {
             TableColumn::text(&name, values.iter().map(|v| v.map(zd_core::attribute_word)).collect())
         });
@@ -533,7 +534,7 @@ impl Command for AddRows {
             let given: Vec<Option<&serde_json::Value>> = p.rows.iter().map(|r| r.get(name).filter(|v| !v.is_null())).collect();
             let numbers = !words_field && given.iter().flatten().all(|v| v.is_number());
             let column = if numbers {
-                TableColumn::number(name, "", given.iter().map(|v| v.and_then(serde_json::Value::as_f64)).collect())
+                TableColumn { rule: FieldRule::of_measure(name), ..TableColumn::number(name, "", given.iter().map(|v| v.and_then(serde_json::Value::as_f64)).collect()) }
             } else {
                 if table.column(name).is_some_and(|c| matches!(c.values, ColumnValues::Number(_))) {
                     return Err(CommandError::Invalid(format!("the field {name} holds numbers: type a number")));

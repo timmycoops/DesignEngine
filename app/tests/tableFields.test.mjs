@@ -27,6 +27,13 @@ test("a rule's kind changed keeps its weight, and starts a weight from the first
   assert.deepEqual(ruleFor('weighted_by', { by: 'sum' }, 'Insitu\\Coal\\ash', ['Insitu\\Coal\\tonnes']), { by: 'weighted_by', field: 'tonnes' });
   assert.deepEqual(ruleFor('same', was, 'dip', []), { by: 'same', total: 'largest' });
   assert.deepEqual(ruleFor('sum', was, 'x', []), { by: 'sum' });
+  // By block (decision 0129): a thickness starts stacked, an area a footprint, a length a block's own, any other a
+  // block's own by area; one already by block keeps what it had.
+  assert.deepEqual(ruleFor('block', was, 'ROM\\Coal\\thickness', []), { by: 'block', total: 'stacked' });
+  assert.deepEqual(ruleFor('block', null, 'ROM\\Coal\\Area', []), { by: 'block', total: 'footprint' });
+  assert.deepEqual(ruleFor('block', null, 'length', []), { by: 'block', total: 'own' });
+  assert.deepEqual(ruleFor('block', null, 'ROM\\Coal\\dip', []), { by: 'block', total: 'by_area' });
+  assert.deepEqual(ruleFor('block', { by: 'block', total: 'own' }, 'ROM\\Coal\\dip', []), { by: 'block', total: 'own' });
 });
 
 test('what opening says of a table: its name and how many fields need a basis', () => {

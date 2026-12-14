@@ -2,7 +2,7 @@
 // with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellText, changedWords, csvColumns, gridCsv, groupsKept, likelyKey, nextSort, pastedLines, readEntry, starterScript, toggleOpen } from '../src/panels/tableGrid.ts';
+import { cellText, changedWords, csvColumns, gridCsv, groupsKept, likelyKey, nextSort, pastedLines, readEntry, ruleWords, starterScript, toggleOpen } from '../src/panels/tableGrid.ts';
 
 test('a group closed closes every group under it', () => {
   let open = toggleOpen([], ['3']);
@@ -34,7 +34,7 @@ test('cells show to their unit, words as they are, nothing as blank', () => {
 
 test('the grid as CSV keeps exact values and says each row', () => {
   const grid = {
-    columns: [{ name: 'Insitu\\Coal\\volume', label: 'volume', folders: ['Insitu', 'Coal'], unit: 'm3', text: false, add_up: { by: 'sum' } }],
+    columns: [{ name: 'Insitu\\Coal\\volume', label: 'volume', folders: ['Insitu', 'Coal'], unit: 'm3', text: false, rule: { by: 'sum' } }],
     every: [],
     groups: ['strip'],
     levels: ['strip', 'seam'],
@@ -86,3 +86,12 @@ test('a new calculated column starts with a formula that sets it on the row', ()
   assert.match(starterScript('x'), /^def formula\(row, p\):/);
 });
 
+
+// One rule vocabulary (decision 0129): a by-block rule in the engine's words, beside the others.
+test("a by-block rule reads in a planner's words", () => {
+  assert.equal(ruleWords({ by: 'block', total: 'stacked' }), 'stacked down a block');
+  assert.equal(ruleWords({ by: 'block', total: 'footprint' }), "a block's footprint");
+  assert.equal(ruleWords({ by: 'block', total: 'own' }), "a block's own");
+  assert.equal(ruleWords({ by: 'block', total: 'by_area' }), "a block's own, averaged by area");
+  assert.equal(ruleWords({ by: 'weighted_by', field: 'volume', times: 'rd' }), 'weighted by volume × rd');
+});

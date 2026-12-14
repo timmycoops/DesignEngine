@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use zd_reserves::{AddUp, Amount, Became, BecameKind, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, FieldsError, Labels, Origin};
+use zd_reserves::{FieldRule, Amount, Became, BecameKind, Column, ColumnError, ColumnKey, End, Field, FieldKind, Fields, FieldsError, Labels, Origin};
 
 /// Summed fields share out by multiplication and subtraction, so a split's pieces add back to within this, relative.
 const BALANCE_TOLERANCE: f64 = 1e-12;
@@ -21,13 +21,13 @@ const BALANCE_TOLERANCE: f64 = 1e-12;
 fn fields() -> Arc<Fields> {
     Arc::new(
         Fields::new(vec![
-            Field::new("volume", FieldKind::Volume, AddUp::Sum),
-            Field::new("thickness", FieldKind::Thickness, AddUp::Sum),
-            Field::new("area", FieldKind::Area, AddUp::Max),
-            Field::new("rd", FieldKind::Density, AddUp::Volume),
-            Field::new("ash", FieldKind::Quality, AddUp::Mass { density: "rd".into() }),
-            Field::new("min_parting", FieldKind::Setting, AddUp::Max),
-            Field::new("ash_cutoff", FieldKind::Setting, AddUp::Min),
+            Field::new("volume", FieldKind::Volume, FieldRule::AddsUp),
+            Field::new("thickness", FieldKind::Thickness, FieldRule::stacked()),
+            Field::new("area", FieldKind::Area, FieldRule::footprint()),
+            Field::new("rd", FieldKind::Density, FieldRule::by_volume()),
+            Field::new("ash", FieldKind::Quality, FieldRule::by_tonnes("rd")),
+            Field::new("min_parting", FieldKind::Setting, FieldRule::largest()),
+            Field::new("ash_cutoff", FieldKind::Setting, FieldRule::smallest()),
         ])
         .unwrap(),
     )
@@ -186,15 +186,50 @@ fn runs_group_neighbours_the_way_spry_groups_the_waste_above_a_seam_with_it() {
 
 #[test]
 fn fields_are_checked_once() {
-    let v = || Field::new("volume", FieldKind::Volume, AddUp::Sum);
-    let t = || Field::new("thickness", FieldKind::Thickness, AddUp::Sum);
+    let v = || Field::new("volume", FieldKind::Volume, FieldRule::AddsUp);
+    let t = || Field::new("thickness", FieldKind::Thickness, FieldRule::stacked());
     assert_eq!(Fields::new(vec![v(), t(), v()]).unwrap_err(), FieldsError::DuplicateField("volume".into()));
     assert_eq!(Fields::new(vec![t()]).unwrap_err(), FieldsError::NeedsOne { kind: "volume".into(), found: 0 });
-    let averaged = Field::new("thickness", FieldKind::Thickness, AddUp::Volume);
+    let averaged = Field::new("thickness", FieldKind::Thickness, FieldRule::by_volume());
     assert_eq!(Fields::new(vec![v(), averaged]).unwrap_err(), FieldsError::NotSummed("thickness".into()));
-    let ash = |d: &str| Field::new("ash", FieldKind::Quality, AddUp::Mass { density: d.into() });
+    let ash = |d: &str| Field::new("ash", FieldKind::Quality, FieldRule::by_tonnes(d));
     assert!(matches!(Fields::new(vec![v(), t(), ash("rd")]), Err(FieldsError::NoDensity { .. })));
     assert!(matches!(Fields::new(vec![v(), t(), ash("ash")]), Err(FieldsError::NoDensity { .. })));
+    // One rule vocabulary (decision 0129): a field holds the rule its column shows in a table, limited to what a column
+    // of units can work. A weight is the dataflow's own volume; a rule worked from totals or inputs is refused, in words.
+    let rd = || Field::new("rd", FieldKind::Density, FieldRule::by_volume());
+    let by = |weight: &str| Field::new("ash", FieldKind::Quality, FieldRule::WeightedBy(zd_core::WeightBy::field(weight)));
+    let e = Fields::new(vec![v(), t(), rd(), by("tonnes")]).unwrap_err();
+    assert_eq!(e, FieldsError::NotByVolume { field: "ash".into(), weight: "tonnes".into(), volume: "volume".into() });
+    assert!(e.to_string().starts_with("ash is weighted by tonnes; a dataflow's field is weighted by its volume, volume"), "{e}");
+    for (rule, words) in [
+        (FieldRule::Same(zd_core::SameTotal::Nothing), "same for all of it"),
+        (FieldRule::Same(zd_core::SameTotal::Words), "same for all of it"),
+        (FieldRule::Ratio { of: "volume".into(), per: "thickness".into() }, "worked out again"),
+        (FieldRule::FromInputs, "worked out again"),
+        (FieldRule::Approximate(zd_core::WeightBy::field("volume")), "approximate"),
+    ] {
+        let e = Fields::new(vec![v(), t(), Field::new("x", FieldKind::Other, rule.clone())]).unwrap_err();
+        assert!(matches!(&e, FieldsError::NotForUnits { field, .. } if field == "x"), "{e:?}");
+        assert!(e.to_string().contains(words), "{e}");
+    }
+    // The volume adds up and nothing else; a thickness adds up or is stacked down a block, the same thing over units.
+    assert_eq!(Fields::new(vec![Field::new("volume", FieldKind::Volume, FieldRule::stacked()), t()]).unwrap_err(), FieldsError::NotSummed("volume".into()));
+    assert!(Fields::new(vec![v(), Field::new("thickness", FieldKind::Thickness, FieldRule::AddsUp)]).is_ok());
+    // Over units a by-block rule is the rule it was before the names met: stacked adds, the others take the largest.
+    let measures = Fields::new(vec![
+        v(),
+        t(),
+        Field::new("area", FieldKind::Area, FieldRule::footprint()),
+        Field::new("length", FieldKind::Length, FieldRule::block_own()),
+        Field::new("dip", FieldKind::Other, FieldRule::block_by_area()),
+        Field::new("cutoff", FieldKind::Setting, FieldRule::smallest()),
+    ])
+    .unwrap();
+    let mut units = Column::new(ColumnKey::default(), Arc::new(measures));
+    units.push_input(Origin::default(), 0, Labels::default(), vec![1_000.0, 2.0, 500.0, 100.0, 4.0, 35.0]).unwrap();
+    units.push_input(Origin::default(), 0, Labels::default(), vec![3_000.0, 3.0, 1_000.0, 100.0, 6.0, 30.0]).unwrap();
+    assert_eq!(units.add_up(0..2), vec![4_000.0, 5.0, 1_000.0, 100.0, 6.0, 30.0]);
     let mut c = Column::new(ColumnKey::default(), fields());
     let short = c.push_input(Origin::default(), 0, Labels::default(), vec![1.0]);
     assert!(matches!(short, Err(ColumnError::Values { expected: 7, got: 1, .. })));

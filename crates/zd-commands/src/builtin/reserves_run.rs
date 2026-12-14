@@ -25,7 +25,7 @@ use zd_core::{
     AttrValue, Attributes, Body, Change, Dataflow, DataflowStep, FieldSource, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Table, TableColumn, attribute_ci,
     attribute_word,
 };
-use zd_reserves::{AddUp, Became, BecameKind, Bench, Column, ColumnKey, FieldKind, Fields, Labels, Origin, Unit, UnitId};
+use zd_reserves::{FieldRule, Became, BecameKind, Bench, Column, ColumnKey, FieldKind, Fields, Labels, Origin, Unit, UnitId};
 
 use super::blocks::horizon_order;
 use super::formulas;
@@ -776,7 +776,7 @@ pub struct ColumnField {
     pub unit: &'static str,
     pub kind: FieldKind,
     /// How it adds up over a group of units (the Reserves case tab's units table adds its groups so, decision 12).
-    pub add_up: AddUp,
+    pub rule: FieldRule,
 }
 
 /// What a column is run on that isn't saved (decision 0082, points 4 and 5): the dataflow as edited, and parameter tables
@@ -1012,33 +1012,33 @@ pub fn dataflow_starter(model: &zd_core::SeamModel) -> (ParameterTable, Dataflow
     // Geometry as solid.measure wrote it onto the blocks (decision 0074): the dataflow reads the data table.
     let measured = |name: &str| FieldSource::Attribute { attribute: name.to_string() };
     let mut fields = vec![
-        field("volume", FieldKind::Volume, AddUp::Sum, measured("volume")),
+        field("volume", FieldKind::Volume, FieldRule::AddsUp, measured("volume")),
         // True thickness: what the seam rules and loss and dilution thicknesses are about (Tim, 15 November 2026).
-        field("thickness", FieldKind::Thickness, AddUp::Sum, measured("true_thickness")),
-        field("area", FieldKind::Area, AddUp::Max, measured("plan_area")),
-        field("length", FieldKind::Length, AddUp::Max, measured("length")),
+        field("thickness", FieldKind::Thickness, FieldRule::stacked(), measured("true_thickness")),
+        field("area", FieldKind::Area, FieldRule::footprint(), measured("plan_area")),
+        field("length", FieldKind::Length, FieldRule::block_own(), measured("length")),
         // The rest of a block's geometry as solid.measure wrote it (decision 0086): its width and dip, a column's largest
         // (a seam's benches share one dip), and its centroid, by volume.
-        field("width", FieldKind::Length, AddUp::Max, measured("width")),
-        field("dip", FieldKind::Other, AddUp::Max, measured("dip")),
-        field("centroid_x", FieldKind::Other, AddUp::Volume, measured("centroid_x")),
-        field("centroid_y", FieldKind::Other, AddUp::Volume, measured("centroid_y")),
-        field("centroid_z", FieldKind::Other, AddUp::Volume, measured("centroid_z")),
-        field(&density, FieldKind::Density, AddUp::Volume, FieldSource::Attribute { attribute: density.clone() }),
+        field("width", FieldKind::Length, FieldRule::block_by_area(), measured("width")),
+        field("dip", FieldKind::Other, FieldRule::block_by_area(), measured("dip")),
+        field("centroid_x", FieldKind::Other, FieldRule::by_volume(), measured("centroid_x")),
+        field("centroid_y", FieldKind::Other, FieldRule::by_volume(), measured("centroid_y")),
+        field("centroid_z", FieldKind::Other, FieldRule::by_volume(), measured("centroid_z")),
+        field(&density, FieldKind::Density, FieldRule::by_volume(), FieldSource::Attribute { attribute: density.clone() }),
     ];
     for q in &qualities {
         if ["mad", "mis", "mrom"].contains(&q.as_str()) {
             continue;
         }
-        fields.push(field(q, FieldKind::Quality, AddUp::Mass { density: density.clone() }, FieldSource::Attribute { attribute: q.clone() }));
+        fields.push(field(q, FieldKind::Quality, FieldRule::by_tonnes(&density), FieldSource::Attribute { attribute: q.clone() }));
     }
     // Moistures (%): air dried and in situ from a grid where the model has one, else a parameter row; ROM from a row. The
     // densities on the in situ and ROM bases the in situ step works, each moisture averaged by the tonnes on its basis.
-    fields.push(field("mad", FieldKind::Moisture, AddUp::Mass { density: density.clone() }, FieldSource::Attribute { attribute: "mad".into() }));
-    fields.push(field("rd_is", FieldKind::Density, AddUp::Volume, FieldSource::Worked));
-    fields.push(field("rd_rom", FieldKind::Density, AddUp::Volume, FieldSource::Worked));
-    fields.push(field("mis", FieldKind::Moisture, AddUp::Mass { density: "rd_is".into() }, FieldSource::Attribute { attribute: "mis".into() }));
-    fields.push(field("mrom", FieldKind::Moisture, AddUp::Mass { density: "rd_rom".into() }, FieldSource::Parameter { column: "mrom".into() }));
+    fields.push(field("mad", FieldKind::Moisture, FieldRule::by_tonnes(&density), FieldSource::Attribute { attribute: "mad".into() }));
+    fields.push(field("rd_is", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked));
+    fields.push(field("rd_rom", FieldKind::Density, FieldRule::by_volume(), FieldSource::Worked));
+    fields.push(field("mis", FieldKind::Moisture, FieldRule::by_tonnes("rd_is"), FieldSource::Attribute { attribute: "mis".into() }));
+    fields.push(field("mrom", FieldKind::Moisture, FieldRule::by_tonnes("rd_rom"), FieldSource::Parameter { column: "mrom".into() }));
     // Working sections read the ash under the model's own code.
     let ash = ["ash", "as", "ash_ad", "asad"].into_iter().find(|a| qualities.iter().any(|q| q == a));
     let steps = STARTER_ORDER

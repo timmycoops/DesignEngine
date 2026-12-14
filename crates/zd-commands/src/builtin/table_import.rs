@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, Table, TableColumn};
-use zd_reserves::AddUp;
+use zd_core::FieldRule;
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -58,7 +58,7 @@ pub fn table_of_csv(csv: &str) -> Result<Table, String> {
         let column = match numbers {
             Some(values) if values.iter().any(Option::is_some) => {
                 let sums = matches!(unit.to_ascii_lowercase().as_str(), "m3" | "m³" | "bcm" | "t" | "tonnes" | "lcm");
-                if sums { TableColumn::adding(name, &unit, AddUp::Sum, values) } else { TableColumn::number(name, &unit, values) }
+                if sums { TableColumn::adding(name, &unit, FieldRule::AddsUp, values) } else { TableColumn { rule: FieldRule::of_measure(name), ..TableColumn::number(name, &unit, values) } }
             }
             _ => TableColumn::text(name, cells.iter().map(|c| Some(c.trim().to_string()).filter(|w| !w.is_empty())).collect()),
         };

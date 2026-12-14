@@ -374,3 +374,18 @@ fn import_a_table_reads_through_the_mapping_and_without_one_as_before() {
     assert!(matches!(&t.inputs[..], [TableIn::Csv(c)] if c.mapping.is_none()), "read as before 0124, no mapping kept");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// One rule vocabulary (decision 0129): a CSV's column named for a block's own measure, with no unit to go by, is
+/// guessed as its by-block rule and says so; the planner sees it in the mapping and can change it. The table then
+/// totals from the rule what it totalled from the name: B1's two seams 3 m and 2 m stack to 5 m.
+#[test]
+fn a_csv_s_measure_with_no_unit_is_guessed_by_block_and_says_so() {
+    let csv = "strip,block,seam,volume (m3),thickness,dip,cover\n1,B1,U,3000,3,4,7\n1,B1,L,2000,2,4,8\n1,B2,U,8000,4,8,9\n";
+    let p = csv_preview(&Table::default(), csv, None, None).unwrap();
+    let guess = |name: &str| column(&p.columns, name);
+    assert!(matches!(&guess("thickness").guess, ColumnAs::Field { rule: Some(r), .. } if *r == FieldRule::stacked()));
+    assert_eq!(guess("thickness").reason, "a block's thickness, by name: stacked down a block");
+    assert!(matches!(&guess("dip").guess, ColumnAs::Field { rule: Some(r), .. } if *r == FieldRule::block_by_area()));
+    assert!(matches!(&guess("cover").guess, ColumnAs::Field { rule: None, .. }));
+    assert!(guess("cover").reason.contains("no rule yet"), "{}", guess("cover").reason);
+}

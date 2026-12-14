@@ -108,7 +108,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
   // Its own steps waited for: "Adds up" heads other pages a table's tab keeps open too.
   const flow = await shown('Reserves', 'set_aside_small_volumes, initialise');
   // The starter's formulas after initialise, qualities weighed by air-dried tonnes Spry's way (decision 0077, 7c).
-  const flowParts = ['set_aside_small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections, loss, dilution, ash_cutoff', 'rom, rom_qualities, final', 'Reserves assumptions', 'by tonnes (tonnes_ad_per_m3)', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
+  const flowParts = ['set_aside_small_volumes, initialise, fill_size, limits, densities, in_situ, join_benches, discard, working_sections, loss, dilution, ash_cutoff', 'rom, rom_qualities, final', 'Reserves assumptions', 'weighted by volume × tonnes_ad_per_m3', 'attribute mis'].map((w) => [w.slice(0, 24), !!flow?.includes(w)] as const);
   expect('a dataflow shows its steps, its parameter table by name and its fields', !!flow && flowParts.every(([, ok]) => ok), { found: !!flow, why: notShown, parts: flowParts });
   const base = await shown('Reserves Base', 'Insitu by seam');
   for (let k = 0; k < 50 && !(document.body.textContent ?? '').includes('Working section by seam'); k++) await wait(100);

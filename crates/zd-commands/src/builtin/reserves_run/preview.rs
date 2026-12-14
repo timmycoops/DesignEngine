@@ -94,7 +94,7 @@ pub fn table_column(project: &zd_core::Project, log: &[crate::LogEntry], table: 
     let blocks = &opened.prepared.columns[&opened.key];
     let mut steps = Vec::new();
     run_column(&opened.prepared, &opened.key, blocks, Some(&mut steps)).map_err(|s| CommandError::Invalid(s.why))?;
-    let fields = opened.prepared.fields.list().iter().map(|f| ColumnField { name: f.name.clone(), unit: unit_of_kind(f.kind), kind: f.kind, add_up: f.add_up.clone() }).collect();
+    let fields = opened.prepared.fields.list().iter().map(|f| ColumnField { name: f.name.clone(), unit: unit_of_kind(f.kind), kind: f.kind, rule: f.rule.clone() }).collect();
     Ok(ColumnSteps {
         column: opened.key.path.clone(),
         case: opened.key.case.clone(),
@@ -231,7 +231,7 @@ pub(super) fn step_units(prepared: &Prepared, step: usize, keys: &[&ColumnKey], 
         if names.contains(&f.name.as_str()) {
             continue;
         }
-        table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), rule: Some((&f.add_up).into()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
+        table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), rule: Some(f.rule.clone()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
     }
     let step_name = if step == 0 { "as input".to_string() } else { prepared.steps[step - 1].0.clone() };
     StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), objects: false, ..Default::default() } }

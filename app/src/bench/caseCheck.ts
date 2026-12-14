@@ -368,8 +368,8 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const content = {
       rows: true,
       fields: [
-        { name: 'distance', kind: 'other', add_up: { by: 'max' }, from: 'worked' },
-        { name: 'tkm', kind: 'other', add_up: { by: 'sum' }, from: 'worked' },
+        { name: 'distance', kind: 'other', rule: { by: 'same', total: 'largest' }, from: 'worked' },
+        { name: 'tkm', kind: 'other', rule: { by: 'sum' }, from: 'worked' },
       ],
       units: { distance: 'km', tkm: 't.km' },
       steps: [

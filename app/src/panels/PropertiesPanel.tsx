@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Focus, PenLine, Trash2 } from 'lucide-react';
 import {
-  type AddUp,
+  type FieldRule,
   type Colouring,
   type Crossings,
   type Dataflow,
@@ -28,6 +28,7 @@ import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelH
 import { openItem, setTableView } from '@/workspace/tablesSide';
 import { useWorkspace } from '@/workspace/context';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
+import { ruleWords } from './tableGrid';
 
 /**
  * The object's own 128-bit id, as 32 hex digits, with a button that copies it: what tells two objects of one name apart,
@@ -312,23 +313,8 @@ function CellTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
   return <DataTable data={data} columns={columns} rowId={(r) => r.key} />;
 }
 
-const addUpWords = (a: AddUp | undefined) => {
-  if (!a) return '';
-  switch (a.by) {
-    case 'sum':
-      return 'summed';
-    case 'volume':
-      return 'by volume';
-    case 'mass':
-      return `by tonnes (${a.density})`;
-    case 'max':
-      return 'largest';
-    case 'min':
-      return 'smallest';
-    case 'ratio':
-      return `${a.of} over ${a.per}`;
-  }
-};
+/** A dataflow field's rule in the words its column shows in a table (decision 0129). */
+const addUpWords = (rule: FieldRule | undefined) => (rule ? ruleWords(rule) : '');
 
 const fromWords = (f: Dataflow['fields'][number]) => {
   switch (f.from) {
@@ -365,7 +351,7 @@ function DataflowView({ flow }: { flow: Dataflow }) {
         <ShownRow label="Fields">{fmt(flow.fields.length)}</ShownRow>
       </ShownSection>
       <ShownSection title="Fields">
-        <CellTable headers={['Field', 'Kind', 'Adds up', 'From']} rows={flow.fields.map((f) => [f.name, f.kind, addUpWords(f.add_up), fromWords(f)])} />
+        <CellTable headers={['Field', 'Kind', 'Adds up', 'From']} rows={flow.fields.map((f) => [f.name, f.kind, addUpWords(f.rule), fromWords(f)])} />
       </ShownSection>
       {(flow.words ?? []).length > 0 && (
         <ShownSection title="Word fields">
@@ -512,7 +498,7 @@ function Measurements({ d }: { d: ObjectDetails }) {
             <ShownRow label="Leaves">{fmt(m.rows)}</ShownRow>
             <ShownRow label="Columns">{fmt(m.columns.length)}</ShownRow>
             <ShownRow label="Top folders">{m.figures.writes.map((w) => w.write).join(', ') || 'none'}</ShownRow>
-            <p className="px-3 py-1 text-xs text-muted-foreground">Each column added up by its own rule: summed, by volume, by tonnes, the largest or the smallest.</p>
+            <p className="px-3 py-1 text-xs text-muted-foreground">Each column added up by its own rule: adds up, weighted by volume or tonnes, the same for all of it, or by block.</p>
           </ShownSection>
           {m.figures.writes.map((w) => (
             <WriteView key={w.write} w={w} />

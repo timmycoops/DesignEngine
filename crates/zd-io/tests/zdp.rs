@@ -271,7 +271,7 @@ fn find_projects(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     use zd_core::{Dataflow, DataflowField, DataflowStep, FieldSource, ParameterTable, Table, TableColumn};
-    use zd_reserves::{AddUp, Field, FieldKind};
+    use zd_reserves::{FieldRule, Field, FieldKind};
 
     let mut p = sample_project();
     let parameters = ParameterTable::from_csv("when seam,when strip,ash_cutoff (%),waste_rd (t/m3),loader\nU,1-5,30,,\n,,35,2.3,EX3600\n").unwrap();
@@ -279,7 +279,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     let mut results = Table {
         columns: vec![
             TableColumn::text("seam", vec![Some("U".into()), None, Some(String::new())]),
-            TableColumn::adding("volume", "m3", AddUp::Sum, vec![Some(1234.5), None, Some(-0.0)]),
+            TableColumn::adding("volume", "m3", FieldRule::AddsUp, vec![Some(1234.5), None, Some(-0.0)]),
             TableColumn::number("ash", "%", vec![Some(f64::NAN), Some(12.25), None]),
             // A column a planner entered (decision 0099): its kind comes back with it.
             TableColumn::text("comment", vec![Some("dragline first".into()), None, None]).entered(),
@@ -326,10 +326,10 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     let dataflow = Dataflow {
         levels: zd_core::default_levels(),
         fields: vec![
-            field("volume", FieldKind::Volume, AddUp::Sum, FieldSource::Volume),
-            field("thickness", FieldKind::Thickness, AddUp::Sum, FieldSource::Thickness),
-            field("rd", FieldKind::Density, AddUp::Volume, FieldSource::Attribute { attribute: "rd".into() }),
-            field("ash_cutoff", FieldKind::Setting, AddUp::Min, FieldSource::Parameter { column: "ash_cutoff".into() }),
+            field("volume", FieldKind::Volume, FieldRule::AddsUp, FieldSource::Volume),
+            field("thickness", FieldKind::Thickness, FieldRule::stacked(), FieldSource::Thickness),
+            field("rd", FieldKind::Density, FieldRule::by_volume(), FieldSource::Attribute { attribute: "rd".into() }),
+            field("ash_cutoff", FieldKind::Setting, FieldRule::smallest(), FieldSource::Parameter { column: "ash_cutoff".into() }),
         ],
         steps: vec![DataflowStep::on("initialise"), DataflowStep { on: false, ..DataflowStep::on("in_situ") }],
         parameters: vec![table_id],

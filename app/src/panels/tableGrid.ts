@@ -4,7 +4,7 @@
  * so the tests can run it.
  */
 
-import type { Basis, FieldRule, Grid, GridColumn, GridRow } from '../bridge';
+import type { Basis, BlockTotal, FieldRule, Grid, GridColumn, GridRow } from '../bridge';
 import { decimals } from './reservesTable.ts';
 import { fmt } from './format.ts';
 
@@ -54,6 +54,14 @@ export const KIND_WORDS: Record<GridColumn['kind'], string> = { written: 'writte
 export const BASIS_WORDS: Record<Basis, string> = { in_situ: 'in situ', air_dried: 'air dried', as_received: 'as received', dry: 'dry' };
 export const BASIS_TAGS: Record<Basis, string> = { in_situ: 'is', air_dried: 'ad', as_received: 'ar', dry: 'db' };
 
+/** A by-block rule in a planner's words, as the engine says it (decision 0129). */
+export const BLOCK_WORDS: Record<BlockTotal, string> = {
+  stacked: 'stacked down a block',
+  footprint: "a block's footprint",
+  own: "a block's own",
+  by_area: "a block's own, averaged by area",
+};
+
 /** A rule in a planner's words, as the engine says it. */
 export function ruleWords(r: FieldRule): string {
   const weight = (w: { field: string; times?: string }) => (w.times ? `${w.field} × ${w.times}` : w.field);
@@ -70,6 +78,8 @@ export function ruleWords(r: FieldRule): string {
       return `worked out again, ${r.of} over ${r.per}`;
     case 'from_inputs':
       return 'worked out again from its inputs';
+    case 'block':
+      return BLOCK_WORDS[r.total];
   }
 }
 

@@ -67,6 +67,11 @@ export function ruleFor(by: FieldRule['by'], was: FieldRule | null, field: strin
       return { by, total: 'largest' };
     case 'ratio':
       return was?.by === 'ratio' ? was : { by, of: weights[0] ?? '', per: weights[1] ?? weights[0] ?? '' };
+    case 'block': {
+      // A thickness is stacked, an area a footprint, a length a block's own; any other starts as a block's own by area.
+      const last = lastOf(field).toLowerCase();
+      return was?.by === 'block' ? was : { by, total: last === 'thickness' ? 'stacked' : last === 'area' ? 'footprint' : last === 'length' ? 'own' : 'by_area' };
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { ColumnField, ColumnStep, ColumnUnit, FieldSet } from '@/bridge';
+import type { ColumnField, ColumnStep, ColumnUnit, FieldRule, FieldSet } from '@/bridge';
 import { unitWords } from './columnSteps.ts';
 
 /**
@@ -83,31 +83,35 @@ export function groupName(u: ColumnUnit, by: GroupBy): string {
 }
 
 /**
- * Units added up by each field's own rule, as the engine adds them (`add_up_values`): a sum adds, a volume or mass
- * average weighs by volume or volume × density leaving out what has no weight, the largest and smallest are of all. A
- * value missing among those that weigh gives none. A field with no rule given adds.
+ * Units added up by each field's own rule, as the engine adds them (`add_up_values`): adds up and stacked down a block
+ * add; weighted by the volume, or the volume × a density, averages leaving out what has no weight; the same for all of
+ * it and a block's own are the largest, or the smallest where the rule shows that. A value missing among those that
+ * weigh gives none. A field with no rule given adds.
  */
 export function addUp(fields: ColumnField[], units: ColumnUnit[]): Record<string, number | null> {
   const volume = fields.find((f) => f.kind === 'volume')?.name ?? 'volume';
   const get = (u: ColumnUnit, name: string) => u.values[name] ?? Number.NaN;
   const out: Record<string, number | null> = {};
   for (const f of fields) {
-    const rule = f.add_up ?? { by: 'sum' as const };
+    const rule: FieldRule = f.rule ?? { by: 'sum' };
+    const smallest = rule.by === 'same' && rule.total === 'smallest';
+    const largest = (rule.by === 'same' && rule.total === 'largest') || (rule.by === 'block' && rule.total !== 'stacked');
     let v: number;
-    if (rule.by === 'sum') v = units.reduce((s, u) => s + get(u, f.name), 0);
-    else if (rule.by === 'volume' || rule.by === 'mass') {
+    if (rule.by === 'sum' || (rule.by === 'block' && rule.total === 'stacked')) v = units.reduce((s, u) => s + get(u, f.name), 0);
+    else if (rule.by === 'weighted_by') {
+      const times = rule.times;
       let sum = 0;
       let total = 0;
       for (const u of units) {
-        const w = rule.by === 'mass' ? get(u, volume) * get(u, rule.density) : get(u, volume);
+        const w = times ? get(u, volume) * get(u, times) : get(u, volume);
         if (w !== 0) {
           sum += w * get(u, f.name);
           total += w;
         }
       }
       v = total === 0 ? Number.NaN : sum / total;
-    } else if (rule.by === 'max' || rule.by === 'min') {
-      v = units.length ? units.map((u) => get(u, f.name)).reduce((a, b) => (Number.isNaN(a) || Number.isNaN(b) ? Number.NaN : rule.by === 'max' ? Math.max(a, b) : Math.min(a, b))) : Number.NaN;
+    } else if (largest || smallest) {
+      v = units.length ? units.map((u) => get(u, f.name)).reduce((a, b) => (Number.isNaN(a) || Number.isNaN(b) ? Number.NaN : largest ? Math.max(a, b) : Math.min(a, b))) : Number.NaN;
     } else v = Number.NaN;
     out[f.name] = Number.isFinite(v) ? v : null;
   }

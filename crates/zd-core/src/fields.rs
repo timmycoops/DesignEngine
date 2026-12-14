@@ -6,6 +6,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::table_model::{BlockTotal, FieldRule, SameTotal};
+
 /// Why a set of fields doesn't hold together, or has no field of a name, said in full.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldsError {
@@ -13,12 +15,14 @@ pub enum FieldsError {
     UnknownField(String),
     /// The fields need exactly one of this kind.
     NeedsOne { kind: String, found: usize },
-    /// The volume or thickness must add up by sum.
+    /// The volume must add up, and the thickness add up or be stacked down a block.
     NotSummed(String),
-    /// A mass average names a density that isn't a field, or is itself a mass average.
+    /// A field weighted by tonnes names a density that isn't a field, or is itself weighted by tonnes.
     NoDensity { field: String, density: String },
-    /// A field adding up as a ratio, which only a results table's summary does.
-    RatioField(String),
+    /// A field weighted by something other than the volume field.
+    NotByVolume { field: String, weight: String, volume: String },
+    /// A rule a column of units can't work (a ratio, worked out again, approximate, same with no largest or smallest).
+    NotForUnits { field: String, rule: String },
 }
 
 impl fmt::Display for FieldsError {
@@ -27,11 +31,15 @@ impl fmt::Display for FieldsError {
             Self::DuplicateField(name) => write!(f, "the field {name} is declared twice"),
             Self::UnknownField(name) => write!(f, "there's no field {name}"),
             Self::NeedsOne { kind, found } => write!(f, "the fields need exactly one {kind} field; there are {found}"),
-            Self::NotSummed(name) => write!(f, "{name} must add up by sum"),
+            Self::NotSummed(name) => write!(f, "{name} must add up (a thickness may be stacked down a block)"),
             Self::NoDensity { field, density } => {
-                write!(f, "{field} is averaged by mass with {density}, which isn't a field or is itself averaged by mass")
+                write!(f, "{field} is weighted by tonnes with {density}, which isn't a field or is itself weighted by tonnes")
             }
-            Self::RatioField(name) => write!(f, "{name} adds up as a ratio, which only a reserves table's summary does: give it sum, volume, mass, max or min"),
+            Self::NotByVolume { field, weight, volume } => write!(f, "{field} is weighted by {weight}; a dataflow's field is weighted by its volume, {volume}, or by {volume} × a density"),
+            Self::NotForUnits { field, rule } => write!(
+                f,
+                "{field} is {rule}, which a column of units can't work: give it adds up, weighted by the volume or by the volume × a density, same with the largest or the smallest shown, or a by-block rule"
+            ),
         }
     }
 }
@@ -59,40 +67,24 @@ pub enum FieldKind {
     Other,
 }
 
-/// How a field adds up over a group of units, and so whether a split shares it out.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "by")]
-pub enum AddUp {
-    /// Added; a split shares it out by the piece's fraction (volume, thickness, tonnes).
-    Sum,
-    /// Averaged by volume (density on its basis).
-    Volume,
-    /// Averaged by mass, volume × the named density field (raw qualities by tonnes).
-    Mass { density: String },
-    /// The largest (a threshold: the strictest of a group's plies).
-    Max,
-    /// The smallest (the ash cut-off).
-    Min,
-    /// A ratio of sums (decision 0086): the column `of` added up over the column `per`, both beside it in its folder, so
-    /// a strip ratio or a yield adds up right over any group. For a results table's summary only; never a field's.
-    Ratio { of: String, per: String },
-}
-
-/// One field: its name, what it is and how it adds up.
+/// One field: its name, what it is and its rule, the one its column in a table shows (decision 0129, workstream 2).
+/// A column of units works a rule so: adds up, added, and a split shares it out by the piece's fraction; weighted by
+/// the volume field, averaged by volume; by the volume × a density field, averaged by tonnes; the same for all of it,
+/// the largest or the smallest; a block's own measure, added where it's stacked down a block and the largest otherwise.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
     pub kind: FieldKind,
-    pub add_up: AddUp,
+    pub rule: FieldRule,
 }
 
 impl Field {
-    pub fn new(name: &str, kind: FieldKind, add_up: AddUp) -> Self {
-        Self { name: name.to_string(), kind, add_up }
+    pub fn new(name: &str, kind: FieldKind, rule: FieldRule) -> Self {
+        Self { name: name.to_string(), kind, rule }
     }
 }
 
-/// How a field adds up, its density resolved to a place.
+/// How a field adds up over a group of units, its rule worked out once and its density resolved to a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     Sum,
@@ -124,25 +116,33 @@ impl Fields {
         let only = |kind: FieldKind, word: &str| -> Result<usize, FieldsError> {
             let found: Vec<usize> = (0..list.len()).filter(|&i| list[i].kind == kind).collect();
             match found[..] {
-                [i] if list[i].add_up == AddUp::Sum => Ok(i),
+                [i] if list[i].rule == FieldRule::AddsUp || (kind == FieldKind::Thickness && list[i].rule == FieldRule::ByBlock(BlockTotal::Stacked)) => Ok(i),
                 [i] => Err(FieldsError::NotSummed(list[i].name.clone())),
                 _ => Err(FieldsError::NeedsOne { kind: word.to_string(), found: found.len() }),
             }
         };
         let volume = only(FieldKind::Volume, "volume")?;
         let thickness = only(FieldKind::Thickness, "thickness")?;
+        let by_tonnes = |f: &Field| matches!(&f.rule, FieldRule::WeightedBy(w) if w.times.is_some());
         let weights = list
             .iter()
-            .map(|f| match &f.add_up {
-                AddUp::Sum => Ok(Weight::Sum),
-                AddUp::Volume => Ok(Weight::Volume),
-                AddUp::Max => Ok(Weight::Max),
-                AddUp::Min => Ok(Weight::Min),
-                AddUp::Mass { density } => match index.get(density) {
-                    Some(&d) if !matches!(list[d].add_up, AddUp::Mass { .. }) => Ok(Weight::Mass(d)),
-                    _ => Err(FieldsError::NoDensity { field: f.name.clone(), density: density.clone() }),
+            .map(|f| match &f.rule {
+                FieldRule::AddsUp | FieldRule::ByBlock(BlockTotal::Stacked) => Ok(Weight::Sum),
+                FieldRule::Same(SameTotal::Largest) | FieldRule::ByBlock(_) => Ok(Weight::Max),
+                FieldRule::Same(SameTotal::Smallest) => Ok(Weight::Min),
+                FieldRule::WeightedBy(w) if w.field != list[volume].name => {
+                    Err(FieldsError::NotByVolume { field: f.name.clone(), weight: w.field.clone(), volume: list[volume].name.clone() })
+                }
+                FieldRule::WeightedBy(w) => match &w.times {
+                    None => Ok(Weight::Volume),
+                    Some(density) => match index.get(density) {
+                        Some(&d) if !by_tonnes(&list[d]) => Ok(Weight::Mass(d)),
+                        _ => Err(FieldsError::NoDensity { field: f.name.clone(), density: density.clone() }),
+                    },
                 },
-                AddUp::Ratio { .. } => Err(FieldsError::RatioField(f.name.clone())),
+                rule @ (FieldRule::Same(_) | FieldRule::Ratio { .. } | FieldRule::FromInputs | FieldRule::Approximate(_)) => {
+                    Err(FieldsError::NotForUnits { field: f.name.clone(), rule: rule.words() })
+                }
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { list, index, weights, volume, thickness })
