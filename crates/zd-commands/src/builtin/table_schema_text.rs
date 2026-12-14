@@ -170,19 +170,40 @@ fn read_line(name: &str, settings: &str) -> Result<Line, String> {
 /// A level as the levels line writes it (0119): a Fixed level with its list in brackets, ranges kept short
 /// (`Block [B01-B12]`); an Open level by its name alone, its positions the words its rows bring.
 fn level_words(l: &zd_core::TableLevel) -> String {
-    if l.fixed { format!("{} [{}]", l.name, zd_core::positions_words(&l.positions)) } else { l.name.clone() }
+    let mut words = if l.fixed { format!("{} [{}]", l.name, zd_core::positions_words(&l.positions)) } else { l.name.clone() };
+    if let Some(d) = &l.default {
+        words.push_str(&format!(" (else {d})"));
+    }
+    words
 }
 
 /// A level in the levels line: `Panel`, `Panel (was Block)`, or either with its list, `Panel [B1-B12] (was Block)`.
-/// A list in brackets makes it Fixed with those positions; none makes it Open, its positions kept as they were.
+/// A list in brackets makes it Fixed with those positions; none makes it Open, its positions kept as they were. Its
+/// default word follows in brackets, `pit (else Pit)`: the text is the whole schema, so a level without one has none.
 fn level_of(part: &str) -> Result<SchemaLevel, String> {
     let mut part = part.trim();
     let mut was = None;
-    if let Some(open) = part.rfind(" (was ")
-        && part.ends_with(')')
-    {
-        was = Some(part[open + 6..part.len() - 1].trim().to_string());
-        part = part[..open].trim();
+    let mut default = Some(String::new());
+    // `(was …)` and `(else …)` at the end, in either order.
+    for _ in 0..2 {
+        if !part.ends_with(')') {
+            break;
+        }
+        if let Some(open) = part.rfind(" (was ")
+            && !part[open + 6..part.len() - 1].contains('(')
+        {
+            was = Some(part[open + 6..part.len() - 1].trim().to_string());
+            part = part[..open].trim();
+            continue;
+        }
+        if let Some(open) = part.rfind(" (else ")
+            && !part[open + 7..part.len() - 1].contains('(')
+        {
+            default = Some(part[open + 7..part.len() - 1].trim().to_string());
+            part = part[..open].trim();
+            continue;
+        }
+        break;
     }
     if let Some(open) = part.find('[') {
         if !part.ends_with(']') {
@@ -190,9 +211,9 @@ fn level_of(part: &str) -> Result<SchemaLevel, String> {
         }
         let name = part[..open].trim();
         let positions = zd_core::positions_from_text(&part[open + 1..part.len() - 1]).map_err(|e| format!("{name}'s list: {e}"))?;
-        return Ok(SchemaLevel { name: name.into(), was, positions: Some(positions), fixed: Some(true) });
+        return Ok(SchemaLevel { name: name.into(), was, positions: Some(positions), fixed: Some(true), default });
     }
-    Ok(SchemaLevel { name: part.into(), was, positions: None, fixed: Some(false) })
+    Ok(SchemaLevel { name: part.into(), was, positions: None, fixed: Some(false), default })
 }
 
 /// The levels line split into its levels at `›` (or `>`), never inside a level's list.

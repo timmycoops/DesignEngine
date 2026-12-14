@@ -359,7 +359,7 @@ pub fn schedule_solid_leaves(project: &Project, id: ObjectId) -> Result<SolidLea
     let t = s.table.and_then(|t| project.object(t)).ok_or_else(|| format!("{} has no table picked", o.name))?;
     let Body::Table(table) = &t.body else { return Err(format!("{} isn't a table", t.name)) };
     let levels = zd_core::leaves::levels(table);
-    let defaults = zd_core::leaves::level_defaults(&t.attributes);
+    let defaults = zd_core::leaves::level_defaults(table);
     let case = zd_core::leaves::case_of(&t.attributes);
     // The results' levels in the table's order: a solid's words put in the order the run wrote them.
     let order: Vec<Option<usize>> = view.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();

@@ -13,6 +13,9 @@ test('it opens on seams down and strips across, under any pick that leaves both 
   assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3']), { down: 'seam', across: 'block' }, 'a strip picked: its blocks across');
   assert.deepEqual(pivotLevels(['pit', 'stage', 'bench'], []), { down: 'bench', across: 'pit' });
   assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3', 'B7', 'M']), { down: 'seam', across: 'strip' }, 'one level left open: from all the levels');
+  // One seam test everywhere (decision 0129, workstream 3): a seam level is seam or horizon, in any case.
+  assert.deepEqual(pivotLevels(['strip', 'Seam', 'bench'], []), { down: 'Seam', across: 'strip' });
+  assert.deepEqual(pivotLevels(['strip', 'block', 'Horizon', 'bench'], []), { down: 'Horizon', across: 'strip' });
 });
 
 test('only fields of numbers, ROM coal tonnes first where the table has it', () => {

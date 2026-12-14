@@ -164,7 +164,7 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         let owner = p.table.or_else(|| get(p.dataflow).ok().and_then(|o| zd_core::recipe::owner_of(&o.attributes)));
         match owner.and_then(|id| get(id).ok()) {
             Some(o) => match &o.body {
-                Body::Table(t) => RunRanges { ranges: t.ranges.clone(), levels: zd_core::leaves::levels(t), defaults: zd_core::leaves::level_defaults(&o.attributes) },
+                Body::Table(t) => RunRanges { ranges: t.ranges.clone(), levels: zd_core::leaves::levels(t), defaults: zd_core::leaves::level_defaults(t) },
                 _ => RunRanges::default(),
             },
             None => return Err(CommandError::Invalid(format!("a step of {name} names a range, and it runs into no table that has ranges"))),

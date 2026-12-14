@@ -132,12 +132,3 @@ pub(crate) fn utc_words(unix_ms: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", rest / 3_600, rest % 3_600 / 60)
 }
 
-/// A table's levels and their defaults, as its `levels` attribute holds them, so a leaf can be matched to its solids as the
-/// run placed them (decision 0075).
-pub(crate) fn levels_words(dataflow: &Dataflow) -> String {
-    let levels = dataflow.levels.iter().map(|l| match &l.default {
-        Some(d) => format!("{}={d}", l.attribute),
-        None => l.attribute.clone(),
-    });
-    levels.collect::<Vec<_>>().join(";")
-}

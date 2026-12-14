@@ -809,7 +809,7 @@ impl Command for ReadSolids {
             return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow", object.name)));
         }
         let input = table.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no solids", object.name)))?;
-        let ranges = zd_core::Ranges::of(table, &object.attributes);
+        let ranges = zd_core::Ranges::of(table);
         let ids = input.blocks.resolve_in(inputs.objects(), &ranges);
         let solids = ids.iter().map(|id| inputs.object(*id).map(|o| o.as_ref())).collect::<Result<Vec<_>, _>>()?;
         let merged = merge_input_rows(table, "solids", &first_label(table), &solid_rows(&solids, "solids"), false).map_err(CommandError::Invalid)?;

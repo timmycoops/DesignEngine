@@ -497,9 +497,17 @@ impl Dataflow {
         self.fields.iter().map(|f| f.field.name.as_str()).chain(self.words.iter().map(|w| w.name.as_str())).map(|f| (f.to_string(), row_column(name, f))).collect()
     }
 
-    /// How many of the levels make a column: those above `seam`, else all but the last.
+    /// The dataflow's levels as a table's: each named by its attribute, with its default word. What a run gives a
+    /// table it makes, and a table taken in with the dataflow before its first run (decision 0129, workstream 3).
+    pub fn table_levels(&self) -> Vec<crate::TableLevel> {
+        self.levels.iter().map(|l| crate::TableLevel::new(&l.attribute).with_default(l.default.as_deref())).collect()
+    }
+
+    /// How many of the levels make a column: those above the seam level ([`crate::table_model::is_seam_level`], the
+    /// one test of it), else all but the last.
     pub fn column_levels(&self) -> usize {
-        self.levels.iter().position(|l| l.attribute.eq_ignore_ascii_case("seam")).unwrap_or(self.levels.len().saturating_sub(1))
+        let names: Vec<&str> = self.levels.iter().map(|l| l.attribute.as_str()).collect();
+        crate::table_model::levels_above_seam(&names)
     }
 
     /// The fields as the column engine checks them: names unique, one volume and one thickness, each summed, every mass
@@ -614,6 +622,21 @@ mod tests {
 
     /// Word fields (Waste allocation plan, decision 2): saved and read back; each named once, not as a number field or a
     /// unit's own label, and from an attribute, a parameter or a step.
+    /// A dataflow's levels as a table's (decision 0129, workstream 3): each with its default word; and a column is the
+    /// levels above the seam level, by the one test of it (seam or horizon, any case), else all but the last.
+    #[test]
+    fn a_dataflow_s_levels_are_a_table_s_with_their_default_words_and_split_at_the_seam() {
+        let mut flow = dataflow();
+        assert_eq!(flow.table_levels(), [crate::TableLevel::new("pit").with_default(Some("Pit")), crate::TableLevel::new("strip"), crate::TableLevel::new("block"), crate::TableLevel::new("seam"), crate::TableLevel::new("bench")]);
+        assert_eq!(flow.column_levels(), 3);
+        for seam in ["Seam", "horizon", "Horizon"] {
+            flow.levels[3].attribute = seam.into();
+            assert_eq!(flow.column_levels(), 3, "{seam}");
+        }
+        flow.levels[3].attribute = "ply".into();
+        assert_eq!(flow.column_levels(), 4, "no seam level: all but the last");
+    }
+
     #[test]
     fn word_fields_hold_together() {
         let mut d = dataflow();

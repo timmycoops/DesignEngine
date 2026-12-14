@@ -609,7 +609,7 @@ pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<B
             let (detail, refresh) = match input {
                 TableIn::Solids(s) => {
                     let on = s.own_layer.map(layer);
-                    let n = s.blocks.resolve_in(project.objects(), &zd_core::Ranges::of(t, &object.attributes)).len();
+                    let n = s.blocks.resolve_in(project.objects(), &zd_core::Ranges::of(t)).len();
                     let from = s.taken_from.as_ref().map(|f| f.layers.iter().map(|l| layer(*l)).collect::<Vec<_>>().join(", ")).filter(|f| !f.is_empty());
                     let mut words = format!("{n} solid{}", if n == 1 { "" } else { "s" });
                     if let Some(on) = on {

@@ -117,7 +117,7 @@ impl Command for SaveTableSetup {
             let change = Change::Revise { id: p.table, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(next))) };
             return Ok(Outcome::new(vec![change]).message(format!("saved {}'s setup: {said}, run by {}", object.name, flow.name)));
         }
-        let picked = s.blocks.resolve_in(inputs.objects(), &zd_core::Ranges::of(table, &object.attributes));
+        let picked = s.blocks.resolve_in(inputs.objects(), &zd_core::Ranges::of(table));
         if picked.is_empty() {
             return Err(CommandError::Invalid("the setup picks no blocks: name their layers (and a filter), or the blocks themselves".into()));
         }

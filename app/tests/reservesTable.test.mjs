@@ -164,6 +164,9 @@ test('CSV keeps exact values, a column a node', () => {
 test('a picked leaf shows on its block, its seam opened', () => {
   assert.deepEqual(nodeForLeaf(b.levels, ['Pit', '3', 'B1', 'U', '110']), { node: ['Pit', '3', 'B1'], open: [['Pit', '3', 'B1', 'U']] });
   assert.deepEqual(nodeForLeaf(['strip', 'block'], ['3', 'B1']), { node: ['3'], open: [['3', 'B1']] });
+  // One seam test everywhere (decision 0129, workstream 3): a level named Seam or horizon is the seam.
+  assert.deepEqual(nodeForLeaf(['Strip', 'Block', 'Seam', 'Bench'], ['3', 'B1', 'U', '110']), { node: ['3', 'B1'], open: [['3', 'B1', 'U']] });
+  assert.deepEqual(nodeForLeaf(['strip', 'block', 'horizon'], ['3', 'B1', 'U']), { node: ['3', 'B1'], open: [['3', 'B1', 'U']] });
 });
 
 test("a block's dip reads in degrees, its geometry with the detail fields (decision 0086)", async () => {

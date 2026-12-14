@@ -276,6 +276,20 @@ fn a_file_kept_from_every_version_still_opens() {
         assert_eq!(read.version, version);
         holds_the_rules(&read.project);
     }
+    // And from version 5 on, a file of levels: the tables below, once brought up.
+    for version in 5..=ZDP_VERSION {
+        let path = kept_levels(version);
+        assert!(path.is_file(), "no file of levels kept from version {version}: see this test's note");
+        let read = read_project(&read_zip(&path).unwrap()).unwrap_or_else(|e| panic!("the levels kept from version {version} no longer open: {e}"));
+        assert_eq!(read.version, version);
+        holds_the_levels(&read.project);
+    }
+}
+
+/// Where a file of levels from each version is kept, from version 5 on (decision 0129, workstream 3); version 4's is
+/// the file the step from version 4 is tested on.
+fn kept_levels(version: u32) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(format!("levels-version-{version}.zdp"))
 }
 
 /// Where a file of rules from each version is kept, from version 4 on (decision 0129, workstream 2).
@@ -315,6 +329,15 @@ fn keep_a_file_of_this_version() {
         store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
         drop(store);
         std::fs::copy(&rules, kept_rules(ZDP_VERSION)).unwrap();
+    }
+    // This version's file of levels: the version 4 file, brought up and saved by this build.
+    if ZDP_VERSION > 4 && !kept_levels(ZDP_VERSION).exists() {
+        let levels = dir.0.join("levels.zdp");
+        std::fs::copy(kept_levels(4), &levels).unwrap();
+        let (mut store, read) = ZdpStore::open(&levels).unwrap();
+        store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
+        drop(store);
+        std::fs::copy(&levels, kept_levels(ZDP_VERSION)).unwrap();
     }
     // Version 1 was the version until decision 0126 and held exactly what version 2 holds, so its kept file is
     // version 2's under the earlier number.
@@ -578,4 +601,90 @@ fn a_folder_from_before_the_one_rule_opens_to_the_same() {
     holds_the_rules(&opened.project);
     let file = read_project(&read_zip(&kept_rules(3)).unwrap()).unwrap();
     assert_eq!(table(&opened.project, "Reserves"), table(&file.project, "Reserves"));
+}
+
+// Levels from one place (decision 0129, workstream 3): a file the build of version 4 wrote (PR #395, commit 32beeea), by
+// that build's own writer and never written again (`tests/data/levels-version-4-writer.rs`). A reserves table and a
+// table taken in and never run, each with its levels' default words in a `levels` attribute; a script's table and a
+// schedule's event log, each with rows and told no levels.
+
+const LEVELS_SAID: [&str; 3] = [
+    "1 table taken in with a dataflow and not yet run has the dataflow's levels (decision 0129); save to keep it",
+    "2 tables keep each level's default word on the level itself, in place of a `levels` attribute (decision 0129); save to keep it",
+    "2 tables with rows and no levels of their own keep those their words columns name (decision 0129); save to keep it",
+];
+
+/// What the file of levels holds once brought up: every table's levels on the table, a default word on its level, and
+/// no `levels` attribute.
+fn holds_the_levels(p: &Project) {
+    use zd_core::{AttrValue, TableLevel};
+    let level = |name: &str, positions: &[&str]| TableLevel { positions: positions.iter().map(|w| w.to_string()).collect(), ..TableLevel::new(name) };
+    let text = |name: &str, key: &str| match named(p, name).attributes.get(key) {
+        Some(AttrValue::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    // The reserves table: the pit's default word is on its level, where a solid with no pit is placed.
+    let reserves = table(p, "Reserves");
+    assert_eq!(reserves.levels, [level("pit", &["West"]).with_default(Some("West")), level("strip", &["1", "2"]), level("block", &["B1"]), level("seam", &["U", "L"])]);
+    assert_eq!(reserves.level_defaults(), [("pit".to_string(), "West".to_string())]);
+    assert_eq!((text("Reserves", "levels"), text("Reserves", "case")), (None, Some("Base".to_string())), "the attribute goes, the case stays");
+    let ColumnValues::Number(volume) = &reserves.column("ROM\\Coal\\volume").unwrap().values else { panic!("volume holds words") };
+    assert_eq!(volume.iter().flatten().sum::<f64>(), 3_500.0);
+    // Taken in with the dataflow and never run: the dataflow's levels, no positions yet, no columns made.
+    let taken = table(p, "Taken in");
+    assert_eq!(taken.levels, [level("pit", &[]).with_default(Some("West")), level("strip", &[]), level("block", &[]), level("seam", &[])]);
+    assert_eq!((taken.columns.len(), text("Taken in", "levels")), (0, None));
+    assert!(taken.reserves_step().is_some());
+    // A script's table: its written words columns, a strip in natural order, a seam as its rows hold it; not the comment.
+    assert_eq!(table(p, "Summary").levels, [level("strip", &["2", "10"]), level("seam", &["U", "L"])]);
+    // A schedule's event log: who, what and where, not when or why.
+    assert_eq!(table(p, "LOM events").levels, [level("Unit", &["EX1", "EX2"]), level("Process", &["Coal dig", "Waste dig"]), level("strip", &["1", "2"]), level("block", &["B1"])]);
+    assert_eq!((text("LOM events", "schedule"), text("LOM events", "schedule table")), (Some("LOM".to_string()), Some("events".to_string())));
+    for name in ["Reserves", "Taken in", "Summary", "LOM events"] {
+        table(p, name).check().unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+#[test]
+fn a_file_from_before_levels_came_from_one_place_is_brought_up_as_it_opens() {
+    let dir = TempDir::new("levels");
+    let path = dir.0.join("levels.zdp");
+    std::fs::copy(kept_levels(4), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let (mut store, read) = ZdpStore::open(&path).unwrap();
+    assert_eq!((read.version, read.rewritten), (4, true));
+    assert_eq!(read.converted, LEVELS_SAID);
+    holds_the_levels(&read.project);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file keeps its old form until it's saved");
+
+    // Saved, it is this version's: nothing is converted again, and it holds the same.
+    assert!(!store.save(&Snapshot::of(&read.project), "[]", false).unwrap().unchanged);
+    drop(store);
+    let (_store, again) = ZdpStore::open(&path).unwrap();
+    assert_eq!((again.version, again.rewritten), (ZDP_VERSION, false));
+    assert!(again.converted.is_empty());
+    holds_the_levels(&again.project);
+    assert_eq!(project_differences(&read.project, &again.project), Vec::<String>::new());
+    for name in ["Reserves", "Taken in", "Summary", "LOM events"] {
+        assert_eq!(table(&read.project, name), table(&again.project, name));
+    }
+}
+
+#[test]
+fn a_folder_from_before_levels_came_from_one_place_has_its_default_words_moved() {
+    // A folder says no version, so it goes through every step from the first (decision 0126). The step from version 2
+    // gives a table with rows and no levels those of its words columns before this one runs, as it always has for a
+    // folder: so the script's table and the event log are that step's (the log's every words column a level, as the
+    // build before showed it), and this step moves the default words and names the taken-in table's levels.
+    let opened = ProjectStore::open(older_tables("levels-version-4-folder")).unwrap();
+    assert_eq!(opened.converted[opened.converted.len() - 2..], LEVELS_SAID[..2]);
+    assert_eq!(opened.converted.len(), 4, "and the step from version 2 on the two tables with rows and no levels");
+    let file = read_project(&read_zip(&kept_levels(4)).unwrap()).unwrap();
+    for name in ["Reserves", "Taken in"] {
+        assert_eq!(table(&opened.project, name), table(&file.project, name));
+        assert!(!named(&opened.project, name).attributes.contains_key("levels"));
+    }
+    assert_eq!(table(&opened.project, "Summary").levels, table(&file.project, "Summary").levels);
+    assert_eq!(table(&opened.project, "LOM events").level_names(), ["Unit", "Process", "strip", "block", "Start", "Finish", "Why"]);
 }

@@ -106,7 +106,7 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
                 if setup.input.is_none() {
                     let ran: HashSet<ObjectId> = p.blocks.iter().copied().collect();
                     let ranges = match &object.body {
-                        Body::Table(t) => zd_core::Ranges::of(t, &object.attributes),
+                        Body::Table(t) => zd_core::Ranges::of(t),
                         _ => zd_core::Ranges::none(),
                     };
                     let picked: HashSet<ObjectId> = setup.blocks.resolve_in(project.objects(), &ranges).into_iter().collect();

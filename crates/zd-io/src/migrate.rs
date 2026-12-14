@@ -16,11 +16,12 @@
 
 use serde_json::Value;
 
+mod levels_one_place;
 mod older_tables;
 pub(crate) mod one_rule;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 4;
+pub const ZDP_VERSION: u32 = 5;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -50,6 +51,11 @@ pub const MIGRATIONS: &[Migration] = &[
         what: "One rule vocabulary (decision 0129): a dataflow's field holds the rule its column shows in a table, and a thickness, an area, a length, a width and a dip say they are totalled by block.",
         rewrite: Some(one_rule::one_rule),
     },
+    Migration {
+        from: 4,
+        what: "Levels from one place (decision 0129): a level's default word is on the level, not in the table's `levels` attribute, and a table with rows that was told no levels keeps those its words columns name.",
+        rewrite: Some(levels_one_place::levels_one_place),
+    },
 ];
 
 /// A table's values, for a step that must read them, where the file keeps them apart from the table's body: a `.zdp`
@@ -61,11 +67,13 @@ pub trait TableValues {
     fn words(&self, entry: &str, column: &str) -> Result<Vec<Option<String>>, String>;
 }
 
-/// One object's JSON body as the file holds it.
+/// One object's JSON body as the file holds it, and its attributes where a step may need them.
 struct StoredBody {
     kind: String,
     name: String,
     json: String,
+    /// The object's attributes as a JSON object (name: a word, a number or a flag); none where the reader gave none.
+    attributes: Option<String>,
 }
 
 /// What a file holds that a step may rewrite: each object's JSON body, by kind, and the run log. A table's body in a
@@ -98,8 +106,20 @@ impl<'a> Stored<'a> {
 
     /// Adds an object's JSON body, and returns where it's kept for [`Stored::body`].
     pub fn push(&mut self, kind: &str, name: &str, json: String) -> usize {
-        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json });
+        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: None });
         self.bodies.len() - 1
+    }
+
+    /// Adds an object's JSON body with its attributes as a JSON object, for [`Stored::each_object`]; a reader gives
+    /// them for the kinds a step reads them of (a table's, decision 0129).
+    pub fn push_with_attributes(&mut self, kind: &str, name: &str, json: String, attributes: String) -> usize {
+        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: Some(attributes) });
+        self.bodies.len() - 1
+    }
+
+    /// The attributes kept at `at`, as they now are; none where none were given.
+    pub fn attributes(&self, at: usize) -> Option<&str> {
+        self.bodies[at].attributes.as_deref()
     }
 
     pub fn with_run_log(mut self, run_log: Option<String>) -> Stored<'a> {
@@ -129,6 +149,30 @@ impl<'a> Stored<'a> {
             let mut value: Value = serde_json::from_str(&body.json).map_err(|e| format!("{kind} '{}' is not JSON: {e}", body.name))?;
             if change(&body.name, &mut value).map_err(|e| format!("{kind} '{}': {e}", body.name))? {
                 body.json = serde_json::to_string(&value).map_err(|e| format!("{kind} '{}': {e}", body.name))?;
+                changed += 1;
+            }
+        }
+        self.rewritten |= changed > 0;
+        Ok(changed)
+    }
+
+    /// Hands each object of `kind` to `change`: its name, its body and its attributes (an empty object where the
+    /// reader gave none, and then what `change` does to them is not kept); `change` says whether it changed either.
+    /// Returns how many it changed. What `change` leaves alone stays byte for byte as the file holds it.
+    pub fn each_object(&mut self, kind: &str, mut change: impl FnMut(&str, &mut Value, &mut Value) -> Result<bool, String>) -> Result<usize, String> {
+        let mut changed = 0;
+        for body in self.bodies.iter_mut().filter(|b| b.kind == kind) {
+            let bad = |e: serde_json::Error| format!("{kind} '{}' is not JSON: {e}", body.name);
+            let mut value: Value = serde_json::from_str(&body.json).map_err(bad)?;
+            let mut attributes: Value = match &body.attributes {
+                Some(a) => serde_json::from_str(a).map_err(bad)?,
+                None => Value::Object(Default::default()),
+            };
+            if change(&body.name, &mut value, &mut attributes).map_err(|e| format!("{kind} '{}': {e}", body.name))? {
+                body.json = serde_json::to_string(&value).map_err(bad)?;
+                if body.attributes.is_some() {
+                    body.attributes = Some(serde_json::to_string(&attributes).map_err(bad)?);
+                }
                 changed += 1;
             }
         }

@@ -57,10 +57,13 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
   const [textFrom, setTextFrom] = useState('');
   const [brief, setBrief] = useState('');
   const [textCheck, setTextCheck] = useState<{ ok: boolean; text: string; schema?: Record<string, unknown> } | null>(null);
+  // The reserves dataflow that gives its levels their default words, and those levels (decision 0129): shown, not typed.
+  const [defaultsFrom, setDefaultsFrom] = useState<[string, string[]] | null>(null);
 
   const load = () =>
     tableModel(table)
       .then((m) => {
+        setDefaultsFrom(m.defaults_from);
         const r = sheetOf(m);
         setBefore(r);
         setRows(r);
@@ -387,7 +390,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
                     </td>
                     {COLUMNS.map((c) => (
                       <td key={c} className="border-b border-border/40 px-1 py-px" onFocus={() => setFocus({ row: at, column: c })}>
-                        <SheetCell row={r} column={c} onSet={(text) => edit(at, c, text)} autoFocus={c === 'name' && r.key === fresh} />
+                        <SheetCell row={r} column={c} onSet={(text) => edit(at, c, text)} autoFocus={c === 'name' && r.key === fresh} dataflow={c === 'default' && r.was !== null && defaultsFrom?.[1].includes(r.was) ? defaultsFrom[0] : undefined} />
                       </td>
                     ))}
                     <td className={cn('border-b border-border/40 px-1 text-[11px]', state === 'new' ? 'text-edited' : 'text-warning')}>{state}</td>
@@ -429,9 +432,21 @@ function applyWords(c: { changed: number; added: number; renamed: number; takenO
 }
 
 /** One cell: typed for a name, unit or weight; picked from its choices for the rest; shown only where it can't be set. */
-function SheetCell({ row, column, onSet, autoFocus }: { row: SheetRow; column: Column; onSet: (text: string) => void; autoFocus?: boolean }) {
+function SheetCell({ row, column, onSet, autoFocus, dataflow }: { row: SheetRow; column: Column; onSet: (text: string) => void; autoFocus?: boolean; dataflow?: string }) {
   const text = cellText(row, column);
   const label = `${HEADS[column]} of ${row.name || 'the new row'}`;
+  if (column === 'default') {
+    if (!row.level) return <span className="block px-1 text-muted-foreground">–</span>;
+    // A reserves table's level: its default word is the dataflow's, which places the blocks (decision 0129).
+    if (dataflow) {
+      return (
+        <span className="block truncate px-1 text-muted-foreground" title={`From ${dataflow}, which places the blocks: change it in the dataflow's levels, and the next Run brings it here`} data-slot="schema-default-from">
+          {text || '–'} · {dataflow}
+        </span>
+      );
+    }
+    return <TextInput size="sm" className="w-full min-w-16 border-transparent bg-transparent hover:border-input" value={text} label={label} placeholder="none" onChange={onSet} />;
+  }
   const fixed = (row.level && ['unit', 'basis', 'adds', 'weight', 'filled', 'holds'].includes(column)) || (row.kind === 'calculated' && ['holds', 'basis', 'filled', 'is'].includes(column));
   if (column === 'positions') {
     if (!row.level) return <span className="block px-1 text-muted-foreground">–</span>;

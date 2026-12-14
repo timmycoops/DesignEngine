@@ -1646,9 +1646,11 @@ fn a_table_s_leaves_are_matched_to_their_solids() {
     let record = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": LOSS_STACK, "layer": "reserves" })).unwrap();
     let id = created(&record)[0];
     let object = s.project().object(id).unwrap().clone();
-    assert_eq!(object.attributes.get("levels"), Some(&zd_core::AttrValue::Text("pit=Pit;strip;block;seam;bench".into())));
+    assert!(!object.attributes.contains_key("levels"), "a level's default word is on the level, not in an attribute (0129)");
     let t = table(&s, id);
-    let (levels, defaults) = (levels(&t), level_defaults(&object.attributes));
+    assert_eq!(t.levels[0].default.as_deref(), Some("Pit"), "the dataflow's default, written by the run");
+    assert!(t.levels[1..].iter().all(|l| l.default.is_none()));
+    let (levels, defaults) = (levels(&t), level_defaults(&t));
     assert_eq!(levels, ["pit", "strip", "block", "seam", "bench"]);
     for &b in &ids {
         let solid = s.project().object(b).unwrap();
@@ -2173,6 +2175,12 @@ fn the_blocks_as_a_table_add_up_their_volumes_and_tonnes() {
     let ids = blocks(&mut s, None);
     let t = objects_table(s.project(), &ids, Some("rd"));
     assert_eq!(t.rows(), 9, "B1 four horizons; B2 five, its U as two benches");
+    // Worked out to be shown, never stored: its levels are named as its words columns but its name (decision 0129,
+    // workstream 3), with no list of positions kept.
+    let words: Vec<String> = t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Text(_)) && c.name != "name").map(|c| c.name.clone()).collect();
+    assert!(words.len() >= 4 && words[..2] == ["layer", "kind"], "{words:?}");
+    assert_eq!(t.level_names(), words);
+    assert!(t.levels.iter().all(|l| l.positions.is_empty() && !l.fixed));
     let names: Vec<&str> = t.columns.iter().take(6).map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["name", "layer", "kind", "volume", "tonnes", "strip"]);
     let g = grid(&t, &GridAsk { group: vec!["material".into()], columns: vec!["volume".into(), "tonnes".into(), "rd".into()], ..Default::default() }).unwrap();
@@ -2211,7 +2219,12 @@ fn every_block_at_a_step_is_each_column_s_units_at_it() {
     assert_eq!(input.step, "as input");
     assert_eq!(input.upper, ["pit", "strip", "block"]);
     assert_eq!((input.columns, input.stopped.len(), input.table.rows()), (2, 0, 9));
+    // Shown as a grid, never stored: its levels are named as its words columns, the block's levels first, and so the
+    // grid's (decision 0129, workstream 3).
+    assert_eq!(input.table.level_names()[..3], ["pit", "strip", "block"]);
+    assert!(input.table.level_names().contains(&"seam".to_string()) && !input.table.is_level("name"));
     let by_block = grid(&input.table, &GridAsk { group: vec!["block".into()], columns: vec!["volume".into()], ..Default::default() }).unwrap();
+    assert_eq!(by_block.levels, input.table.level_names());
     let volumes: Vec<(&str, Option<Cell>)> = by_block.rows.iter().map(|r| (r.label.as_str(), r.cells[0].clone())).collect();
     assert_eq!(volumes, [("All", Some(Cell::Number(180_000.0))), ("B1", Some(Cell::Number(90_000.0))), ("B2", Some(Cell::Number(90_000.0)))]);
 
@@ -3825,6 +3838,10 @@ fn a_dataflow_runs_on_a_table_through_a_mapping_and_says_its_volumes_are_importe
     let main = starter_main(&mut s);
     let solids = created(&s.run("reserves.run", json!({ "dataflow": main, "blocks": ids, "stack": ALLOCATION_STACK, "layer": "reserves", "name": "From solids" })).unwrap())[0];
     let imported = created(&s.run("table.import", json!({ "name": "Deswik export", "csv": blocks_as_csv(&s, &ids) })).unwrap())[0];
+    // A CSV read as it is is told no levels: it takes those its words columns name, written on it (decision 0129,
+    // workstream 3). Its strip and its numbers are fields.
+    assert_eq!(table(&s, imported).level_names(), ["Piece", "Blk", "Horizon", "Seam_Name", "Mat"]);
+    assert!(!s.project().object(imported).unwrap().attributes.contains_key("levels"));
     let map = json!({ "volume": "Vol", "thickness": "Thk_m", "columns": { "strip": "Strip", "block": "Blk", "horizon": "Horizon", "seam": "Seam_Name", "material": "Mat", "rd": "RD_ad", "ash": "Ash", "name": "Piece" } });
     let ran = s.run("reserves.run", json!({ "dataflow": main, "input": { "table": imported, "map": map }, "stack": ALLOCATION_STACK, "layer": "reserves", "name": "From the table" })).unwrap();
     assert!(ran.notes.iter().any(|n| n.code == Some(Code::ImportedVolumes) && n.text.contains("Deswik export r1")), "{:?}", ran.notes);

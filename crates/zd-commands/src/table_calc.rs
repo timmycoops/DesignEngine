@@ -350,6 +350,7 @@ mod tests {
             objects: false,
             ..Default::default()
         }
+        .with_levels_from_words()
     }
 
     fn calc(name: &str, script: &str, adds: zd_core::FieldRule) -> CalculatedColumn {

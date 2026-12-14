@@ -266,6 +266,13 @@ fn levels_kept(table: &mut Map<String, Value>, values: Option<&dyn TableValues>)
     Ok(kept)
 }
 
+/// The levels [`levels_kept`] gives a table with rows and none of its own, as JSON, for the step from version 4
+/// (decision 0129, workstream 3), which writes them onto tables made since this step ran. It reads this step's work
+/// and changes none of it.
+pub(super) fn levels_of_words(table: &Map<String, Value>, values: Option<&dyn TableValues>) -> Result<Vec<Value>, String> {
+    worked_out(table, values).map(|(_, levels, _)| levels)
+}
+
 /// What [`levels_kept`] gives a table, worked out from it as it is: what to say, its levels, and the marks to put on
 /// its columns.
 fn worked_out(table: &Map<String, Value>, values: Option<&dyn TableValues>) -> Result<(Kept, Vec<Value>, Vec<Mark>), String> {

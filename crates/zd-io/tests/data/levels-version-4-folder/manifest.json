@@ -1,0 +1,392 @@
+{
+  "format": "zdproj",
+  "version": 1,
+  "saved_unix_ms": 1797246377222,
+  "run_log": "run-log-01a2743b5d069e910000000000000007.json",
+  "strings": null,
+  "layers": [
+    {
+      "id": "01a2743b5cf09e910000000000000002",
+      "name": "results",
+      "colour": [
+        168,
+        145,
+        107
+      ],
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "01a2743b5cf09e910000000000000000",
+      "revision": 1,
+      "name": "Flow",
+      "layer": "01a2743b5cf09e910000000000000002",
+      "provenance": "01a2743b5cf09e910000000000000001",
+      "attributes": {},
+      "body": {
+        "kind": "dataflow",
+        "dataflow": {
+          "levels": [
+            {
+              "attribute": "pit",
+              "default": "West"
+            },
+            {
+              "attribute": "strip"
+            },
+            {
+              "attribute": "block"
+            },
+            {
+              "attribute": "seam"
+            }
+          ],
+          "fields": [
+            {
+              "name": "volume",
+              "kind": "volume",
+              "rule": {
+                "by": "sum"
+              },
+              "from": "volume"
+            },
+            {
+              "name": "thickness",
+              "kind": "thickness",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "from": "thickness"
+            },
+            {
+              "name": "area",
+              "kind": "area",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "from": "plan_area"
+            },
+            {
+              "name": "rd",
+              "kind": "density",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "from": "attribute",
+              "attribute": "rd"
+            }
+          ],
+          "steps": [
+            {
+              "step": "initialise"
+            }
+          ],
+          "parameters": []
+        }
+      }
+    },
+    {
+      "id": "01a2743b5cf09e910000000000000003",
+      "revision": 1,
+      "name": "Reserves",
+      "layer": "01a2743b5cf09e910000000000000002",
+      "provenance": "01a2743b5cf09e910000000000000001",
+      "attributes": {
+        "case": "Base",
+        "levels": "pit=West;strip;block;seam"
+      },
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "pit",
+              "kind": "text",
+              "values": [
+                "West",
+                "West",
+                "West"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "1",
+                "1",
+                "2"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B1"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "L",
+                "U"
+              ]
+            },
+            {
+              "name": "ROM\\Coal\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                1000.0,
+                500.0,
+                2000.0
+              ]
+            }
+          ],
+          "levels": [
+            {
+              "name": "pit",
+              "positions": [
+                "West"
+              ]
+            },
+            {
+              "name": "strip",
+              "positions": [
+                "1",
+                "2"
+              ]
+            },
+            {
+              "name": "block",
+              "positions": [
+                "B1"
+              ]
+            },
+            {
+              "name": "seam",
+              "positions": [
+                "U",
+                "L"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2743b5cf09e910000000000000004",
+      "revision": 1,
+      "name": "Taken in",
+      "layer": "01a2743b5cf09e910000000000000002",
+      "provenance": "01a2743b5cf09e910000000000000001",
+      "attributes": {
+        "levels": "pit=West;strip;block;seam"
+      },
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [],
+          "inputs": [
+            {
+              "kind": "solids",
+              "blocks": {}
+            }
+          ],
+          "steps": [
+            {
+              "kind": "reserves",
+              "dataflow": "01a2743b5cf09e910000000000000000",
+              "stack": [
+                "U",
+                "L"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2743b5cf09e910000000000000005",
+      "revision": 1,
+      "name": "Summary",
+      "layer": "01a2743b5cf09e910000000000000002",
+      "provenance": "01a2743b5cf09e910000000000000001",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "2",
+                "10",
+                "2"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "comment",
+              "made": "entered",
+              "kind": "text",
+              "values": [
+                null,
+                "check",
+                null
+              ]
+            },
+            {
+              "name": "Insitu\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                1.0,
+                2.0,
+                3.0
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a2743b5cf09e910000000000000006",
+      "revision": 1,
+      "name": "LOM events",
+      "layer": "01a2743b5cf09e910000000000000002",
+      "provenance": "01a2743b5cf09e910000000000000001",
+      "attributes": {
+        "schedule": "LOM",
+        "schedule table": "events"
+      },
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "Unit",
+              "kind": "text",
+              "values": [
+                "EX1",
+                "EX1",
+                "EX2"
+              ]
+            },
+            {
+              "name": "Process",
+              "kind": "text",
+              "values": [
+                "Coal dig",
+                "Waste dig",
+                "Coal dig"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "1",
+                "1",
+                "2"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B1"
+              ]
+            },
+            {
+              "name": "Done\\Coal dig",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                1400.0,
+                null,
+                2800.0
+              ]
+            },
+            {
+              "name": "Done\\Waste dig",
+              "unit": "bcm",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                null,
+                9000.0,
+                null
+              ]
+            },
+            {
+              "name": "Start",
+              "kind": "text",
+              "values": [
+                "2027-01-01 06:00",
+                "2027-01-02 06:00",
+                "2027-01-01 06:00"
+              ]
+            },
+            {
+              "name": "Finish",
+              "kind": "text",
+              "values": [
+                "2027-01-02 06:00",
+                "2027-01-05 18:00",
+                "2027-01-03 06:00"
+              ]
+            },
+            {
+              "name": "Why",
+              "kind": "text",
+              "values": [
+                "first",
+                "after Coal dig on 1 › B1 (process order)",
+                "first"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

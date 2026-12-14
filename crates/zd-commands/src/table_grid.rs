@@ -432,7 +432,11 @@ pub fn objects_table(project: &Project, ids: &[ObjectId], density: Option<&str>)
         };
         columns.push(column);
     }
-    Table { columns, calculated: Vec::new(), objects: false, ..Default::default() }
+    let mut table = Table { columns, calculated: Vec::new(), objects: false, ..Default::default() };
+    // Worked out each time it is shown and never stored, so nothing made it with levels: they are named here, its
+    // words columns as for any table told none (decision 0129, workstream 3), with no positions kept.
+    table.name_levels_from_words();
+    table
 }
 
 #[cfg(test)]
@@ -456,6 +460,7 @@ mod tests {
             objects: false,
             ..Default::default()
         }
+        .with_levels_from_words()
     }
 
     fn number(c: &Option<Cell>) -> f64 {

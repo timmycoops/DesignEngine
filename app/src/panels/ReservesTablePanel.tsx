@@ -10,6 +10,7 @@ import { useWorkspace } from '@/workspace/context';
 import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { fmt } from './format';
+import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
@@ -459,7 +460,7 @@ export function ReservesTable({
   const followKey = table ? `${table.id}|${keyOf(node)}|${leaf ? keyOf(leaf) : ''}|${levels?.join('|') ?? ''}` : '';
   useEffect(() => {
     if (!table || !levels) return;
-    const seam = levels.findIndex((l) => l.toLowerCase() === 'seam');
+    const seam = levels.findIndex(isSeamLevel);
     if (seam > 0 && node.length >= seam) followInNotebook(table.id, leaf && startsWith(leaf, node) ? leaf : node);
   }, [followKey]);
 
@@ -667,7 +668,7 @@ export function ReservesTable({
   if (!table) return null;
 
   // A column is a block: the levels above the seam. A node at a block or below it opens its block's column.
-  const seamAt = breakdown ? breakdown.levels.findIndex((l) => l.toLowerCase() === 'seam') : -1;
+  const seamAt = breakdown ? breakdown.levels.findIndex(isSeamLevel) : -1;
   const canOpenColumn = seamAt > 0 && node.length >= seamAt;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const nodeHere = nodeAt(tree, node);

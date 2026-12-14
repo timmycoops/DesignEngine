@@ -856,7 +856,7 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
 
     // The table's solids, matched to its leaves by their words, as the play matches them.
     let levels = zd_core::leaves::levels(&t);
-    let defaults = zd_core::leaves::level_defaults(&table_object.attributes);
+    let defaults = zd_core::leaves::level_defaults(&t);
     let case = zd_core::leaves::case_of(&table_object.attributes);
     let order: Vec<Option<usize>> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
     let low = |w: &str| w.trim().to_lowercase();
@@ -896,17 +896,17 @@ pub struct DiggerView {
 
 /// Who may dig the leaf a solid is, as the schedule's check reads its setup now; none for a solid not in its table.
 pub fn schedule_diggers(project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
-    let (_, table_object, t, ready) = checked_setup(project, id)?;
+    let (_, _, t, ready) = checked_setup(project, id)?;
     let so = project.object(solid).ok_or_else(|| format!("no object {solid}"))?;
-    Ok(diggers_of(&ready, table_object, &t, so))
+    Ok(diggers_of(&ready, &t, so))
 }
 
 /// Who may dig a solid's leaf, from a setup checked: for each task on the leaf, every unit a rates row lets do it, by
 /// priority then the fleet's order, a unit once a process.
-pub(crate) fn diggers_of(ready: &zd_sched::Prepared, table_object: &zd_core::Object, t: &Table, so: &zd_core::Object) -> Option<Vec<DiggerView>> {
+pub(crate) fn diggers_of(ready: &zd_sched::Prepared, t: &Table, so: &zd_core::Object) -> Option<Vec<DiggerView>> {
     let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
     let levels = zd_core::leaves::levels(t);
-    let defaults = zd_core::leaves::level_defaults(&table_object.attributes);
+    let defaults = zd_core::leaves::level_defaults(t);
     let words = zd_core::leaves::leaf_of(&levels, &defaults, &so.attributes);
     let low = |w: &str| w.trim().to_lowercase();
     let key: Vec<String> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l)).map(|k| low(&words[k])).unwrap_or_default()).collect();

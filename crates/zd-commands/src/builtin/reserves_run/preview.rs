@@ -234,7 +234,10 @@ pub(super) fn step_units(prepared: &Prepared, step: usize, keys: &[&ColumnKey], 
         table_columns.push(TableColumn { name: f.name.clone(), unit: unit_of_kind(f.kind).to_string(), rule: Some(f.rule.clone()), basis: None, kind: zd_core::ColumnKind::Written, values: zd_core::ColumnValues::Number(v) });
     }
     let step_name = if step == 0 { "as input".to_string() } else { prepared.steps[step - 1].0.clone() };
-    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table: Table { columns: table_columns, calculated: Vec::new(), objects: false, ..Default::default() } }
+    // Shown as a grid and never stored: its levels are named as its words columns (decision 0129, workstream 3).
+    let mut table = Table { columns: table_columns, calculated: Vec::new(), objects: false, ..Default::default() };
+    table.name_levels_from_words();
+    StepUnits { step: step_name, upper, columns: columns.len(), stopped, table }
 }
 
 /// A table's column made ready to run: the dataflow prepared with the table's own run's parameters, the column's key,

@@ -1,4 +1,5 @@
 import type { Breakdown, BreakdownField } from '../bridge';
+import { isSeamLevel } from './tableFields.ts';
 
 // As `fmt` in format.ts, kept here so the tests run this file on its own.
 const formats = new Map<number, Intl.NumberFormat>();
@@ -183,7 +184,7 @@ export function breakdownCsv(b: Breakdown): string {
 
 /** Where a picked solid's leaf is shown: its block (the level above the seam) with that seam opened. */
 export function nodeForLeaf(levels: string[], leaf: string[]): { node: string[]; open: string[][] } {
-  const seam = levels.findIndex((l) => l.toLowerCase() === 'seam');
+  const seam = levels.findIndex(isSeamLevel);
   const at = seam > 0 ? seam : Math.max(leaf.length - 1, 0);
   return { node: leaf.slice(0, at), open: [leaf.slice(0, at + 1)] };
 }

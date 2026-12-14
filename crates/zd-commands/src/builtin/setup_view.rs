@@ -229,7 +229,7 @@ pub fn setup_view(project: &Project, log: &[crate::LogEntry], table: ObjectId) -
         // Ranges said by name (0113).
         filter: zd_core::ranges::to_names(&t.ranges, &setup.blocks.filter),
         named: setup.blocks.ids.len(),
-        picked: setup.blocks.resolve_in(all.iter().copied(), &zd_core::Ranges::of(t, &object.attributes)).len(),
+        picked: setup.blocks.resolve_in(all.iter().copied(), &zd_core::Ranges::of(t)).len(),
     };
 
     let mut fields: Vec<FieldView> = Vec::new();

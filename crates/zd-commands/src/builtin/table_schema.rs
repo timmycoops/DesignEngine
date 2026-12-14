@@ -29,6 +29,23 @@ pub struct SchemaLevel {
     /// Whether its positions are the record (decision 0119); as it was unless given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed: Option<bool>,
+    /// Its default word, where a solid with no word for the level is placed (decision 0129, workstream 3); as it was
+    /// unless given, and none where given blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// A level's default word as a change gives it: as it was where none is given, none where given blank. Refused where
+/// it would change on a level a reserves dataflow writes each run: that level's default is the dataflow's, which
+/// places the blocks, and the next Run brings it to the table.
+pub(crate) fn level_default(table: &Table, level: &str, given: Option<&str>) -> Result<Option<String>, String> {
+    let was = table.levels.iter().find(|k| k.name == level).and_then(|k| k.default.clone());
+    let Some(given) = given else { return Ok(was) };
+    let wanted = Some(given.trim()).filter(|d| !d.is_empty()).map(str::to_string);
+    if wanted != was && table.reserves_step().is_some() && table.column(level).is_none_or(|c| c.kind.is_plain_written()) {
+        return Err(format!("{level}'s default word is its reserves dataflow's, which places the blocks: change it in the dataflow's levels, and the next Run brings it here"));
+    }
+    Ok(wanted)
 }
 
 /// One field of the schema; what's left out stays as it is.
@@ -152,9 +169,16 @@ pub fn apply_schema(table: &Table, p: &SchemaParams) -> Result<(Table, Vec<Strin
                 let was = t.levels.iter().find(|k| k.name == name);
                 let positions = l.positions.clone().unwrap_or_else(|| was.map(|k| k.positions.clone()).unwrap_or_default());
                 let fixed = l.fixed.unwrap_or_else(|| was.is_some_and(|k| k.fixed));
-                TableLevel { name, positions, fixed }
+                let default = level_default(&t, &name, l.default.as_deref())?;
+                if default != was.and_then(|k| k.default.clone()) {
+                    done.notes.push(match &default {
+                        Some(d) => format!("{name}'s default word {d}"),
+                        None => format!("{name} has no default word"),
+                    });
+                }
+                Ok(TableLevel { name, default, positions, fixed })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         if wanted.is_empty() && !t.levels.is_empty() {
             done.notes.push(format!("{} no longer levels: their words are fields", t.levels.iter().map(|l| l.name.clone()).collect::<Vec<_>>().join(", ")));
             t.levels.clear();
@@ -341,7 +365,7 @@ impl Command for SetTableSchema {
             summary: "Change a table's whole schema in one go: levels and fields renamed, added, ordered, set or taken out, checked first, one undo",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
             params: vec![
-                Field::new("levels", FieldType::Text, "The levels top down, each {name, was, positions}; as they are unless given"),
+                Field::new("levels", FieldType::Text, "The levels top down, each {name, was, positions, fixed, default}; as they are unless given"),
                 Field::new("fields", FieldType::Text, "The fields in order, each {name, was, words, unit, kind, basis, no_basis, rule, no_rule}; what's left out stays"),
                 Field::new("take_out", FieldType::Text, "The fields to take out, their values with them"),
             ],

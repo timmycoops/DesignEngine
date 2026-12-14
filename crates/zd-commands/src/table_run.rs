@@ -95,7 +95,7 @@ fn table_solids(project: &zd_core::Project, table: ObjectId) -> Vec<ObjectId> {
     let Some(object) = project.object(table) else { return Vec::new() };
     let Body::Table(t) = &object.body else { return Vec::new() };
     let Some(input) = t.solids_in() else { return Vec::new() };
-    let ranges = zd_core::Ranges::of(t, &object.attributes);
+    let ranges = zd_core::Ranges::of(t);
     input.blocks.resolve_in(project.objects(), &ranges)
 }
 
