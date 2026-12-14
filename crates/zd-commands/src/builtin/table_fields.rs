@@ -41,7 +41,7 @@ impl Command for SetTableLevels {
             name: Self::NAME,
             summary: "Set a table's levels, top down, and each level's positions in order (strips 1 to 10, benches top down, a site's own order)",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
-            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions}; a word not listed is added at the end in order")],
+            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions, fixed, default}; a word not listed is added at the end in order, a default word kept unless given")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, its levels kept")],
         }
     }
@@ -52,7 +52,13 @@ impl Command for SetTableLevels {
             return Err(CommandError::Invalid("a table needs a level at least".into()));
         }
         let mut next = table.clone();
-        let set = next.set_levels(p.levels.clone()).map_err(CommandError::Invalid)?;
+        // A level's default word (decision 0129, workstream 3): as it was unless given, none where given blank.
+        let mut levels = p.levels.clone();
+        for level in &mut levels {
+            let name = table.levels.iter().find(|k| k.name.eq_ignore_ascii_case(level.name.trim())).map_or_else(|| level.name.trim().to_string(), |k| k.name.clone());
+            level.default = super::table_schema::level_default(table, &name, level.default.as_deref()).map_err(CommandError::Invalid)?;
+        }
+        let set = next.set_levels(levels).map_err(CommandError::Invalid)?;
         let added = set.added;
         let names: Vec<String> = next.levels.iter().map(|l| l.name.clone()).collect();
         let mut said = format!("{}'s levels: {}", object.name, names.join(" › "));

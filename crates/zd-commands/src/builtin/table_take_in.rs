@@ -139,10 +139,12 @@ impl Command for TakeIn {
             let solids: Vec<&zd_core::Object> = picked.iter().map(|o| o.as_ref()).collect();
             table = super::merge_input_rows(&table, "solids", "solids", &super::solid_rows(&solids, "solids"), false).map_err(CommandError::Invalid)?.table;
         }
-        let mut attributes = Attributes::new();
+        // With one, its levels are the dataflow's, each with its default word: its solids are placed on them from now,
+        // and its first run writes their words (decision 0129, workstream 3).
         if let Some(dataflow) = dataflow {
-            attributes.insert("levels".to_string(), AttrValue::Text(super::reserves_run::levels_words(dataflow)));
+            table.levels = dataflow.table_levels();
         }
+        let mut attributes = Attributes::new();
         if let Some(case) = case {
             attributes.insert("case".into(), AttrValue::Text(case));
         }

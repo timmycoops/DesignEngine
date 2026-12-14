@@ -827,6 +827,9 @@ impl TableScript {
         let read = context.tables.as_ref().map(|t| std::mem::take(&mut *t.read.lock().expect("read"))).unwrap_or_default();
         let notes = std::mem::take(&mut *notes.lock().expect("notes"));
         let asked = context.tables.as_ref().map(|t| std::mem::take(&mut *t.checks.lock().expect("checks"))).unwrap_or_default();
+        // The table a script gives back is told no levels: it takes those its words columns name, written here and
+        // read by its checks and by the table made of it (decision 0129, workstream 3).
+        table.levels_from_words();
         let checks = checks::work_out(&mut table, &asked).map_err(|message| Problem { message, line: None, unit: None })?;
         Ok(TableRan { table, said: said.take(), notes, read, checks })
     }

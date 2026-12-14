@@ -1,4 +1,5 @@
 import type { BreakdownField, Pivot } from '../bridge';
+import { isSeamLevel } from './tableFields.ts';
 
 /**
  * The pivot table under Analyse (decision 0121, decision 10): which levels and field it opens on, and its copy for Excel.
@@ -19,7 +20,7 @@ export interface PivotPick {
 export function pivotLevels(levels: string[], node: string[]): { down: string; across: string } {
   const open = levels.slice(Math.min(node.length, levels.length));
   const from = open.length >= 2 ? open : levels;
-  const down = from.includes('seam') ? 'seam' : (from[from.length - 1] ?? '');
+  const down = from.find(isSeamLevel) ?? from[from.length - 1] ?? '';
   const across = from.includes('strip') && down !== 'strip' ? 'strip' : (from.find((l) => l !== down) ?? '');
   return { down, across };
 }

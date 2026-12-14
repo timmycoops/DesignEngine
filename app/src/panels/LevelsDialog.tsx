@@ -296,6 +296,11 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                         <span className="w-4 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}</span>
                         <span className="font-semibold">{l.name}</span>
                         <span className={cn('shrink-0 rounded border px-1 text-[10px]', l.fixed ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground')}>{l.fixed ? 'Fixed' : 'Open'}</span>
+                        {l.default ? (
+                          <span className="shrink-0 text-muted-foreground" title={`A solid with no word for ${l.name} is placed in ${l.default}`}>
+                            else {l.default}
+                          </span>
+                        ) : null}
                         {offs.length > 0 && (
                           <span className="min-w-0 truncate text-warning" title={offs.map((o) => `${o.word || '(none)'} · ${o.rows}`).join(', ')}>
                             {offs.length} off its list
@@ -356,6 +361,25 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                     ))}
                     {isBench(level.name) && <TextButton onClick={() => order('bench')}>Top down</TextButton>}
                     {isSeam(level.name) && (view?.horizons.length ?? 0) > 0 && <TextButton onClick={() => order('model')}>From the seam model</TextButton>}
+                  </span>
+                  {/* Its default word (decision 0129): where a solid with no word for the level is placed. On a reserves
+                      table the dataflow places the blocks, so it's the dataflow's, shown here and changed there. */}
+                  <span className="flex w-full flex-wrap items-center gap-1" data-slot="levels-default">
+                    <span className="text-muted-foreground">Default word:</span>
+                    {view?.defaults_from?.[1].includes(level.name) ? (
+                      <span title={`${view.defaults_from[0]} places the blocks: change ${level.name}'s default word in the dataflow's levels, and the next Run brings it here`}>
+                        <span className="font-semibold">{level.default || 'none'}</span>
+                        <span className="text-muted-foreground"> · from {view.defaults_from[0]}: change it in the dataflow’s levels</span>
+                      </span>
+                    ) : (
+                      <TextInput
+                        className="w-40"
+                        value={level.default ?? ''}
+                        onChange={(v) => update(levels.map((l, i) => (i === at ? { ...l, default: v } : l)))}
+                        label={`Where a solid with no word for ${level.name} is placed; blank for none`}
+                        placeholder="none"
+                      />
+                    )}
                   </span>
                 </div>
 

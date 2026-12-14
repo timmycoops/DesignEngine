@@ -156,7 +156,12 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
     columns.push(TableColumn::number("Finish hour", "h", events.iter().map(|e| Some(e.finish)).collect()));
     columns.push(TableColumn::text("Why", events.iter().map(|e| Some(why_words(plan, line, e))).collect()));
     debug_assert!(columns.iter().all(|c| c.values.len() == n));
-    Table { columns, ..Table::default() }
+    // Its levels, written as every table's are (decision 0129, workstream 3): who did it, what it did and where, the
+    // words columns before the first quantity. When it happened and why are fields: an event has one of each.
+    let levels = columns.iter().take_while(|c| !c.name.contains('\\')).map(|c| TableLevel::new(&c.name)).collect();
+    let mut log = Table { columns, ..Table::default() };
+    log.start_levels(levels);
+    log
 }
 
 /// The names of the event log's two columns giving each task's start and finish in its unit's operating hours from the
@@ -396,6 +401,12 @@ mod tests {
         // 20 operating hours waiting at 17.5 a day is 27.4 clock hours.
         assert!(words(&log, "Why")[7].contains("waited 27.4 h for a unit"), "{}", words(&log, "Why")[7]);
         assert_eq!(numbers(&log, "Hours").iter().sum::<f64>(), 200.0, "operating hours, not clock hours");
+        // Its levels are written on it (decision 0129, workstream 3): who, what and where, the plan's own levels; when
+        // and why are fields, or every event's start would be a position.
+        assert_eq!(log.level_names(), vec!["Unit", "Process", "Strip", "Block", "Seam"]);
+        assert_eq!(log.levels[0].positions, vec!["EX1", "LD1"]);
+        assert!(["Start", "Finish", "Why"].iter().all(|c| log.column(c).is_some() && !log.is_level(c)));
+        log.check().unwrap();
     }
 
     /// The same strip by leaf, January being the first 35 h: B1 U is done at 20 h and B2 U at 30 h (January, month 1);

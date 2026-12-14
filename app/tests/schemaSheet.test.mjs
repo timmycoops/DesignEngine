@@ -89,9 +89,9 @@ test('Copy to Excel and Paste from Excel carry the same columns, a header skippe
   const before = sheetOf(model());
   const tsv = toTsv(before);
   const lines = tsv.split('\r\n');
-  assert.equal(lines[0], 'Name\tIs\tHolds\tUnit\tBasis\tAdds up\tWeighted by\tFilled by\tPositions');
-  assert.equal(lines[2], 'Block\tlevel\twords\t\t–\t–\t\tthe input\t', 'an Open level: its positions its rows’, none written');
-  assert.equal(lines[6], 'Insitu\\Coal\\ash\tfield\tnumbers\t%\t–\tweighted by\tInsitu\\Coal\\tonnes\ta step\t');
+  assert.equal(lines[0], 'Name\tIs\tHolds\tUnit\tBasis\tAdds up\tWeighted by\tFilled by\tPositions\tDefault word');
+  assert.equal(lines[2], 'Block\tlevel\twords\t\t–\t–\t\tthe input\t\t', 'an Open level: its positions its rows’, none written, and no default word');
+  assert.equal(lines[6], 'Insitu\\Coal\\ash\tfield\tnumbers\t%\t–\tweighted by\tInsitu\\Coal\\tonnes\ta step\t\t');
   // Pasted over a sheet with nothing in it, from Excel's CRLF lines: the same sheet back, cell for cell.
   const { rows, problems } = pasteCells([], { row: 0, column: 'name' }, tsv + '\r\n');
   assert.deepEqual(problems, []);
@@ -196,4 +196,29 @@ test('a by-block rule is typed in Adds up and read back in the same words', () =
     assert.equal(setCell(set, 'adds', words), set, 'the same again changes nothing');
   }
   assert.match(setCell(row, 'adds', 'block'), /isn't how a field adds up: adds, weighted by, same, approximate, or block stacked/);
+});
+
+test("a level's default word: shown, typed, sent with the levels, copied from a table; a field has none (0129)", () => {
+  const m = model();
+  m.levels[0].default = 'None yet';
+  const before = sheetOf(m);
+  assert.deepEqual(before.map((r) => cellText(r, 'default')), ['None yet', '', '', '', '', '', '', '', '', '']);
+  // Nothing changed: no levels sent, so every default word stays as the table holds it.
+  assert.equal(schemaChange(before, before).levels, undefined);
+  // Typed on Block, blanked on Strip: the levels go with each default word, '' for none.
+  let rows = setCell(before[1], 'default', 'Unblocked');
+  assert.equal(rows.default, 'Unblocked');
+  rows = [setCell(before[0], 'default', '–'), rows, ...before.slice(2)];
+  assert.deepEqual(schemaChange(rows, before).levels, [
+    { name: 'Strip', fixed: false, default: '' },
+    { name: 'Block', fixed: false, default: 'Unblocked' },
+    { name: 'Seam', fixed: false },
+  ]);
+  assert.equal(changeCounts(rows, before).changed, 2);
+  // A field has no default word: blank is fine, a word is refused in plain words.
+  assert.equal(setCell(before[3], 'default', ''), before[3]);
+  assert.equal(setCell(before[3], 'default', 'Pit'), 'volume is a field: only a level has a default word');
+  // Copy from a table brings the other table's default words with its lists.
+  const other = sheetOf({ levels: [{ name: 'strip', positions: [], default: 'Unstripped' }], fields: [] });
+  assert.equal(copyFrom(sheetOf(model()), other).rows[0].default, 'Unstripped');
 });

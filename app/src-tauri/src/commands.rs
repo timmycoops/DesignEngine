@@ -2102,7 +2102,7 @@ pub async fn reserves_node_of(object: ObjectId, solid: ObjectId, state: State<'_
             return Ok(None);
         }
         let levels = levels(t);
-        let leaf = leaf_of(&levels, &level_defaults(&table.attributes), &s.attributes);
+        let leaf = leaf_of(&levels, &level_defaults(t), &s.attributes);
         let held = (0..t.rows()).any(|i| {
             levels.iter().zip(&leaf).all(|(l, w)| match t.column(l).map(|c| &c.values) {
                 Some(zd_core::ColumnValues::Text(v)) => v[i].as_deref().unwrap_or("") == w,

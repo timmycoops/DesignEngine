@@ -123,13 +123,21 @@ fn brought_up(bytes: &[u8], run_log: Option<String>, steps: &[Migration]) -> Res
         let kind = object["body"]["kind"].as_str().unwrap_or_default();
         if let Some(key) = body_key(kind) {
             let name = object["name"].as_str().unwrap_or_default();
-            kept.push((index, key, stored.push(kind, name, object["body"][key].to_string())));
+            // A table goes with its attributes, which a step may read and rewrite (decision 0129).
+            let at = match object.get("attributes").filter(|a| kind == "table" && a.is_object()) {
+                Some(attributes) => stored.push_with_attributes(kind, name, object["body"][key].to_string(), attributes.to_string()),
+                None => stored.push(kind, name, object["body"][key].to_string()),
+            };
+            kept.push((index, key, at));
         }
     }
     let converted = migrate(&mut stored, 1, steps).map_err(StoreError::Format)?;
     if stored.rewritten() {
         for (index, key, at) in kept {
             manifest["objects"][index]["body"][key] = serde_json::from_str(stored.body(at)).map_err(bad)?;
+            if let Some(attributes) = stored.attributes(at) {
+                manifest["objects"][index]["attributes"] = serde_json::from_str(attributes).map_err(bad)?;
+            }
         }
     }
     Ok((serde_json::from_value(manifest).map_err(bad)?, stored.take_run_log(), converted))

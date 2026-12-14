@@ -24,7 +24,25 @@ pub(super) fn into_table(out: &mut Outcome, project: &zd_core::Project, object: 
     {
         merged.set_setup(setup);
     }
-    let added = zd_core::table_model::settle_written(&mut merged);
+    // Its levels (decision 0129, workstream 3). A table with none takes the dataflow's, as a table a run makes does.
+    // One with its own keeps them: each takes its default word from the dataflow, which places the blocks, a change
+    // said; and where the two lists differ the run says so, naming both, and goes on.
+    if merged.levels.is_empty() {
+        merged.start_levels(prepared.dataflow.table_levels());
+    } else {
+        let changed = follow_defaults(&mut merged, &prepared.dataflow);
+        if !changed.is_empty() {
+            out.notes.push(Note::info(format!("{}: {} from {}, which places its blocks: {}", object.name, if changed.len() == 1 { "a level's default word is" } else { "its levels' default words are" }, prepared.name, changed.join("; "))));
+        }
+        if let Some(differ) = levels_differ(&merged, &prepared.dataflow) {
+            out.notes.push(Note::warning(Code::LevelsDiffer, format!("{}: its levels and {}'s differ: {differ}", object.name, prepared.name)));
+        }
+    }
+    // A level taking its first positions (a table taken in with its dataflow, run for the first time) has nothing new
+    // to say: only a word added to a list the table already kept is said.
+    let listed: Vec<String> = merged.levels.iter().filter(|l| !l.positions.is_empty()).map(|l| l.name.clone()).collect();
+    let mut added = zd_core::table_model::settle_written(&mut merged);
+    added.retain(|(level, _)| listed.contains(level));
     // The reserves checked against the table's own lists (0119): rows off a Fixed level's list said, kept as they are.
     if let Some(off) = merged.off_lists_said() {
         out.notes.push(Note::warning(Code::PositionsOffList, format!("{}: rows off a fixed level's list, kept as they are; a schedule can't map it until they're on it: {off}", object.name)));
@@ -45,6 +63,46 @@ pub(super) fn into_table(out: &mut Outcome, project: &zd_core::Project, object: 
         out.notes.push(Note::warning(Code::ReservesEnteredLost, format!("{} entered value{} on leaves this run no longer makes, not kept: {}", lost.len(), plural(lost.len()), lost.join("; "))));
     }
     Ok(())
+}
+
+/// Each of the table's levels the dataflow has (by name, case ignored) given the dataflow's default word; what changed,
+/// a line a level (`pit: West (was Pit)`).
+pub(crate) fn follow_defaults(table: &mut Table, dataflow: &Dataflow) -> Vec<String> {
+    let mut changed = Vec::new();
+    for level in &mut table.levels {
+        let Some(theirs) = dataflow.levels.iter().find(|l| l.attribute.eq_ignore_ascii_case(&level.name)) else { continue };
+        let default = theirs.default.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(str::to_string);
+        if level.default != default {
+            let said = |d: &Option<String>| d.clone().unwrap_or_else(|| "none".to_string());
+            changed.push(format!("{}: {} (was {})", level.name, said(&default), said(&level.default)));
+            level.default = default;
+        }
+    }
+    changed
+}
+
+/// Where a table's levels and its dataflow's differ, by name as written (a run writes each level's words to the
+/// column of exactly its name): both lists, then what the run does with each one only one side has. None where they
+/// are the same list.
+pub(crate) fn levels_differ(table: &Table, dataflow: &Dataflow) -> Option<String> {
+    let ours = table.level_names();
+    let theirs: Vec<String> = dataflow.levels.iter().map(|l| l.attribute.clone()).collect();
+    if ours == theirs {
+        return None;
+    }
+    let only_theirs: Vec<&str> = theirs.iter().filter(|a| !ours.contains(a)).map(String::as_str).collect();
+    let only_ours: Vec<&str> = ours.iter().filter(|a| !theirs.contains(a)).map(String::as_str).collect();
+    let mut said = vec![format!("the table's are {}, the dataflow's {}", ours.join(" › "), theirs.join(" › "))];
+    if !only_theirs.is_empty() {
+        said.push(format!("{} {} written as {}, not {}", only_theirs.join(", "), if only_theirs.len() == 1 { "is" } else { "are" }, if only_theirs.len() == 1 { "a words field" } else { "words fields" }, if only_theirs.len() == 1 { "a level" } else { "levels" }));
+    }
+    if !only_ours.is_empty() {
+        said.push(format!("{} {} no words from the run", only_ours.join(", "), if only_ours.len() == 1 { "gets" } else { "get" }));
+    }
+    if only_theirs.is_empty() && only_ours.is_empty() {
+        said.push("the same levels in another order: the table keeps its own".to_string());
+    }
+    Some(said.join("; "))
 }
 
 /// A table without the rows its solids input gave (its `input` column says `solids`), and how many there were; a column
@@ -261,7 +319,7 @@ pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: 
     let setup = setup_of(project, log, table)?;
     // Its Input by a range of its own (0113).
     let ranges = match &object.body {
-        Body::Table(t) => zd_core::Ranges::of(t, &object.attributes),
+        Body::Table(t) => zd_core::Ranges::of(t),
         _ => zd_core::Ranges::none(),
     };
     let blocks = if setup.input.is_some() { Vec::new() } else { setup.blocks.resolve_in(project.objects(), &ranges) };

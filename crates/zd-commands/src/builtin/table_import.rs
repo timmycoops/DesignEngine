@@ -68,6 +68,9 @@ pub fn table_of_csv(csv: &str) -> Result<Table, String> {
     }
     let mut table = Table { columns, ..Table::default() };
     table.check()?;
+    // A file read whole, with no mapping, is told no levels: it takes those its words columns name (decision 0129,
+    // workstream 3).
+    table.levels_from_words();
     zd_core::table_model::settle_written(&mut table);
     Ok(table)
 }

@@ -69,6 +69,34 @@ His four calls on it, each as recommended:
 - **A library file gets a version** and is brought up as it is read.
 - **Approximate qualities (CSN, fluidity, HGI) in a dataflow are not in this workstream.**
 
+Workstream 3 in detail (Tim, 2026-12-14: "I agree", to the six points and the four recommended answers):
+
+1. **The default word goes on the level.** Where a solid with no word for a level is placed (pit `Pit`) was a `levels`
+   attribute on the table's object, written by the first run and read back in six places. It is `default` on the
+   level, and everything that read the attribute reads the level.
+2. **Every way of making a table writes its levels:** a reserves run, a take-in, a CSV import, a table script and a
+   schedule's result tables. Each writes the levels the guess gave, so nothing moves on screen. The two tables worked
+   out only to be shown, the Objects table and the units at a step, name theirs the same way with no positions kept.
+   The guess then goes: a table told no levels has none.
+3. **A level renamed is renamed everywhere the table names it:** its inputs' picks, a CSV's mapping (the level or
+   field a column of the file becomes, its levels top down, a level's one word) and the rows a row dataflow runs on.
+4. **One seam test,** `is_seam_level`: a level named seam or horizon, in any case. The engine and the app use it
+   wherever they ask which level is the seam.
+5. **Every Run says where the dataflow's levels and the table's differ,** naming both lists and what the run does with
+   each level only one side has, as a warning, and goes on. It was said only when a step was added or set.
+6. **File version 5.** One step moves each default word onto its level, gives a table taken in and never run the
+   levels its attribute named, and writes levels onto a stored table that has rows and none.
+
+His four calls on it, each as recommended:
+
+- **Run again brings the dataflow's default words to the table's levels,** and says so when one changes. The dataflow
+  places the blocks, so the table follows it.
+- **The default word is shown in Levels…, the schema sheet and the schema text** (`pit (else Pit)`). On a level a
+  reserves dataflow writes it points to the dataflow and is refused on the table; on any other level it is typed.
+- **A solids or CSV input does not start giving the default word** to a row with no word for a level. It stays as it
+  is.
+- **Seam or horizon, any case, everywhere,** knowing it can move a number where a level is named `horizon`.
+
 Workstreams 1 to 3 each change what a file holds, so each moves the file's version by one with its own step (0126).
 Each is checked on the engine's tests, the workflow demo's recorded totals to 1e-9, and PIT B (counts only).
 
@@ -210,6 +238,95 @@ Tests, all synthetic:
   got no answer with the window run unattended).
 - **Kept files:** `version-4.zdp`, `tables-version-4.zdp` and `rules-version-4.zdp`.
 
+**Workstream 3: levels from one place** (2026-12-14). The file's version is 5.
+
+- **The default word is on the level.** `TableLevel` holds `default` beside its positions and Fixed or Open. The
+  `levels` text attribute on the table object is gone, and so is everything that read it: the views that match a
+  solid to its leaf, take-in again, the schedule's reader, the report and the app's bridge read
+  `Table::level_defaults`.
+- **Every maker writes its levels** (`Table::start_levels`): a reserves run and a take-in the dataflow's
+  (`Dataflow::table_levels`, default words with them); a CSV with a mapping the mapping's; a CSV read whole and a
+  table script their words columns (`levels_from_words`); a schedule's event log its unit, process and the plan's
+  levels; rows read from solids the levels the table already keeps. The Objects table and the units at a step, worked
+  out only to be shown, name theirs with no positions (`name_levels_from_words`). `guessed_levels` is gone:
+  `level_names` is the table's own list and nothing else.
+- **A rename follows** (`table_schema.rs`): beside what it already reached, into the table's CSV inputs' mappings
+  (a column that becomes the level, the mapping's level list, a level's one word) and the rows its row dataflows run
+  on, and the command says which.
+- **One seam test** (`table_model::is_seam_level`: seam or horizon, any case; `levels_above_seam`). The by-block
+  totals, the dataflow's split into a block's levels and a column's, the reserves views, the report's seam
+  grouping, the schedule's tasks and groups and Ready for a schedule call it; the app's `isSeamLevel` is the same
+  test for the pivot's default, the breakdown and Levels….
+- **A Run says where the levels differ** (`Code::LevelsDiffer`, a warning, and the Run goes on): "Strip 3: its
+  levels and Reserves's differ: the table's are pit › strip › block › seam › bench, the dataflow's pit › strip ›
+  block › seam › stage; stage is written as a words field, not a level; bench gets no words from the run". A Run
+  again writes the dataflow's default words onto the table's levels and says each that changed ("pit: West (was
+  Pit)").
+- **The default word is shown and, off a reserves table, edited.** Levels…, the schema sheet (a tenth column,
+  Default word) and the schema text (`pit (else West)`) show it. On a reserves table the level a dataflow writes
+  points to the dataflow and is refused in a sentence if changed (`level_default`); on any other table it is typed.
+- **The file's step from version 4** (`zd-io/src/migrate/levels_one_place.rs`) moves each table's `levels`
+  attribute onto its levels by name, case ignored, and removes the attribute. A table with no levels takes those of
+  its words columns (an event log only its words columns before its first folder), or, with no rows, the levels the
+  attribute named. It says how many tables of each. `Stored` carries a table's attributes to the steps, and both
+  readers write them back.
+
+Tests, all synthetic:
+
+- **A file the build of version 4 wrote** (`zd-io/tests/data/levels-version-4.zdp`, and the same project as a
+  folder), by that build's own writer (PR #395, commit 32beeea): a reserves table whose `levels` attribute gives the
+  pit the default word West; a table taken in with the dataflow and never run; a script's table and a schedule's
+  event log with rows and no levels. Brought up, the reserves table's pit level holds West and positions West, strips
+  1 and 2, block B1, seams U and L, its ROM coal volume still 3,500 m³ (exact) and no attribute; the table taken in
+  has the dataflow's four levels and no columns; the script's table has strip (2, 10) and seam (U, L); the event log
+  has Unit, Process, strip and block. The three lines said are checked word for word. The file keeps its bytes until
+  saved, is version 5 once saved, then opens with nothing to convert. The folder goes through every step, so the step
+  from version 2 gives its event log all seven words columns first (Known limits).
+- **The step on its own** (`levels_one_place.rs`, 4): an attribute onto levels of its names, a table never run taking
+  the levels its attribute named, rows and no levels, and a table with nothing to bring up left byte for byte.
+- **A table's levels are its own** (`zd-commands/tests/table_take_in.rs`): two blocks of 70,000 m³ of coal and
+  110,000 m³ of waste (to 1e-9 throughout) taken in with the dataflow's levels; the first Run says nothing new; a
+  default word changed on the table is refused by Levels… and by the schema; changed in the dataflow, the next Run
+  brings it and says so; a dataflow with bench gone and a stage added is warned of in the words above, the table
+  keeps its levels and the volumes hold.
+- **The seam, however it is spelt** (`zd-core`, `zd-commands`): a block is the levels above `seam`, `Seam` or
+  `Horizon`; a by-block value and the report's grouping give the same figures under a `Horizon` level as under
+  `seam`; a solid with no pit is placed by the level's default word West and on no leaf without it.
+- **Default words** (`zd-commands/tests/table_levels.rs`): set on a table, kept when not given, cleared by a blank,
+  and written and read back in the schema text with `(was …)` beside it in either order.
+- **A rename** (`zd-core`): strip renamed to Strip follows into two CSVs' mappings (one with a strip column, one
+  whose every row is strip 9) and the rows a row dataflow runs on; a field renamed reaches only the mapping that
+  fills it.
+- **Each maker** (`zd-commands`, `zd-sched`, `zd-script`): a CSV read whole has its five words columns as levels and
+  no attribute; an event log has Unit, Process, Strip, Block and Seam with Start, Finish and Why as fields; a
+  script's table has strip with positions 1 and 2; the Objects table and the units at a step name their words
+  columns and keep no positions.
+- **The app** (368 tests): the default word in the sheet's rows, cells, copy and paste, sent only where it changed;
+  the seam test in the pivot's default and the reserves table.
+- **Every table here, `main` against this branch** (counts only): 23 project files and 17 project folders, four of
+  the files and nine of the folders client data; every one opens on both. Their 28 tables had every number column
+  totalled as for workstream 2, 807,699 totals. Levels: the same names in the same order on 27 tables; the one that
+  differs has no rows, had no levels, and now has the five its attribute named. Default words: the five
+  tables with a `levels` attribute hold the same words on their levels, and no table keeps the attribute. Totals:
+  805,063 the same to the last digit; 2,636 differ, all in four tables of two copies of the demo saved in
+  mid-November, whose levels run strip › block › write › horizon › seam › …: the thickness and the area, the two
+  by-block fields. There a block was the levels above seam, so each horizon was a block of its own; it is now the
+  levels above horizon. Over all rows of one of the four the thickness goes from 13.3 m (a horizon's own, averaged
+  by area) to 58.8 m (horizons stacked down a block) and the area from 5,971,144 m² (a block's footprint once a
+  horizon) to 1,794,396 m² (once); the other three move the same way (in the other copy, 17.9 to 106.2 m and
+  4,279,171 to 1,121,436 m²).
+  Seven tables have a level named horizon, five of them with a level below it; the fifth is an event log with no
+  by-block field. One table spells its seam level `Seam`; it has no rows. No client project holds a table.
+- **In the running app** (this branch's release build, the app's own checks on the demo pit as the build before
+  saved it, version 4, brought up as it opened): case 76 of 76, and 76 of 76 on a demo this build saved, dataflow 63
+  of 63, library 29 of 29, fields 34 of 34, CSV mapping 19 of 19, checks 11 of 11, take in again 11 of 11, ranges 12
+  of 12, analyse 21 of 23 (its two copies to the clipboard got no answer with the window run unattended, as
+  before).
+- **CI's set on Windows:** engine tests 1,457 passed and 57 ignored, the three lint runs clean, the bindings built
+  and `test_session.py`, the app's typecheck, 368 tests and build, the shell's tests 37 passed. The workflow demo
+  runs and its recorded totals hold.
+- **Kept files:** `version-5.zdp`, `tables-version-5.zdp`, `rules-version-5.zdp` and `levels-version-5.zdp`.
+
 ## Known limits
 
 - **A column made some other way and named for a measure has no rule.** A table a schedule writes, or a field added
@@ -234,11 +351,31 @@ Tests, all synthetic:
 - **A calculated column sent to `table.calculate` must say `rule`.** The old key `adds` and the old rule names were
   also taken by commands, through the same aliases. The app has sent `rule` since 0111; a script or a saved workflow
   step that still sends `adds` is refused, naming the missing field.
-- **A table a build makes with rows and no levels is no longer given them when its project is next opened.** The
-  conversion on open did that for any table, as a side effect: a schedule's result table or a table script's output
-  gained levels, a basis and a line in the opening note each time. Such a table now stays as it was made, and
-  `Table::level_names` still guesses its levels when asked. Workstream 3 makes every way of making a table write
-  its levels.
+- **A schedule's event log keeps who, what and where as its levels, not when and why.** The guess made every words
+  column a level, so Start, Finish and Why were levels and each event's times would have been kept as positions.
+  They are fields. This is the one place the levels written are not the levels the guess gave. A project folder (the
+  older `.zdproj`) says no version, so it goes through the step from version 2 first, which still gives its event log
+  every words column.
+- **A rename doesn't reach a table that reads this one.** A table input's map names the other table's columns, and it
+  is kept on the table that reads, not the one renamed. That table says the column is missing at its next Run.
+  A solids input's filter names the solids' attributes, not the table's levels, and is left alone.
+- **A reserves table's level keeps the dataflow's name.** It is renamed in the dataflow, as a run-written field is.
+  A level only the table has gets no words from the run; a level only the dataflow has is written as a words field.
+  The Run says both.
+- **The dataflow's default word places a block only above the seam.** A run gives a block with no pit the pit's
+  default word; a seam or a bench comes from the stack and the bench rules, never a default. The views that match a
+  solid to its leaf use every level's default word.
+- **A level named `horizon` is now the seam.** Before, only `seam` was, in any case. A table with a level named
+  horizon above another level (a bench, or a seam level as well) now takes a block to be the levels above horizon:
+  its by-block totals, a solid's value by block and the report's seam grouping follow. Four tables here move, all in
+  two older copies of the demo (Built); a table a run writes today has a seam level and no horizon level.
+- **The default word in the schema sheet's Copy to Excel is a tenth column.** A sheet copied by an older build and
+  pasted here has nine, and pastes as before.
+- **A library recipe keeps its levels by name.** Its dataflow carries the dataflow's default words, which the next
+  Run writes onto the table. A default word typed on a table with no reserves dataflow is not in a recipe saved
+  from it.
+- **The Objects table and the units at a step keep no positions.** They are worked out each time they are shown;
+  their levels are named so the grid labels a row as before, and nothing lists the words each holds.
 - **Two conversions still run on every open:** the dataflows' one list of steps (`one_list_on_open`, 0115) and the
   commands the session runs as a project opens (filters as ranges, a table's own recipe). They work on this build's
   types and across objects, and are not table forms; they move into the file's steps when their own work is done.

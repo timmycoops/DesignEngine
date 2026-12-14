@@ -309,10 +309,13 @@ impl Basis {
 
 /// One of a table's levels (decision 1): its name, the column holding each node's word for it, and its positions in
 /// order, edited in one place. A Fixed level's positions are the record (decision 0119): a word a row brings that isn't
-/// on them is never added, only said ([`Table::off_lists`]); an Open one takes it at the end.
+/// on them is never added, only said ([`Table::off_lists`]); an Open one takes it at the end. Its default is the word
+/// a solid with none for the level is placed at (pit `Pit`), kept here and nowhere else (decision 0129, workstream 3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableLevel {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -325,12 +328,18 @@ fn is_false(b: &bool) -> bool {
 
 impl TableLevel {
     pub fn new(name: &str) -> Self {
-        TableLevel { name: name.to_string(), positions: Vec::new(), fixed: false }
+        TableLevel { name: name.to_string(), default: None, positions: Vec::new(), fixed: false }
+    }
+
+    /// The level with this default word; none or a blank one is no default.
+    pub fn with_default(mut self, default: Option<&str>) -> Self {
+        self.default = default.map(str::trim).filter(|d| !d.is_empty()).map(str::to_string);
+        self
     }
 
     /// A Fixed level with these positions, in order.
     pub fn fixed(name: &str, positions: &[&str]) -> Self {
-        TableLevel { name: name.to_string(), positions: positions.iter().map(|p| p.to_string()).collect(), fixed: true }
+        TableLevel { name: name.to_string(), default: None, positions: positions.iter().map(|p| p.to_string()).collect(), fixed: true }
     }
 }
 
@@ -560,9 +569,16 @@ pub fn in_level_order(level: &str, mut values: Vec<String>) -> Vec<String> {
     values
 }
 
-/// Whether a level is the seam one: what columns stack under.
+/// Whether a level is the seam one: what columns stack under. The one test of it, for a table's levels and a
+/// dataflow's (decision 0129, workstream 3): a level named seam or horizon, in any case.
 pub fn is_seam_level(level: &str) -> bool {
     level.eq_ignore_ascii_case("seam") || level.eq_ignore_ascii_case("horizon")
+}
+
+/// How many of these levels, top down, are above the seam: those that name a column of units, a block. Every level
+/// but the last where none is the seam.
+pub fn levels_above_seam<S: AsRef<str>>(levels: &[S]) -> usize {
+    levels.iter().position(|l| is_seam_level(l.as_ref())).unwrap_or(levels.len().saturating_sub(1))
 }
 
 /// The nodes next to one (decision 7), as rows of the table: above and below in its column, the next and the one before
@@ -591,11 +607,13 @@ pub struct LevelsSet {
     pub made: Vec<String>,
 }
 
-/// The guess a table saved before made of its levels: its words columns outside any folder, but the case it's of and any
-/// a person entered (a comment is no level).
-pub fn guessed_levels(table: &Table) -> Vec<String> {
-    // A table built from its inputs with no reserves dataflow (decision 0117) has the levels it's given, never a guess:
-    // every words field it reads would be one.
+/// The levels a table's own columns name, for a way of making a table that is told none (a CSV imported whole, a
+/// table a script or a schedule writes): its words columns outside any folder, but the case it's of and any a person
+/// entered (a comment is no level). The maker writes them with [`Table::levels_from_words`]; nothing reads a table's
+/// levels this way afterwards (decision 0129, workstream 3).
+pub fn words_as_levels(table: &Table) -> Vec<String> {
+    // A table built from its inputs with no reserves dataflow (decision 0117) has the levels it's given: every words
+    // field it reads would be one.
     if !table.inputs.is_empty() && !table.has_setup() {
         return Vec::new();
     }
@@ -608,9 +626,44 @@ pub fn guessed_levels(table: &Table) -> Vec<String> {
 }
 
 impl Table {
-    /// The table's levels, top down: its own (decision 1), else the guess a table saved before makes.
+    /// The table's levels, top down: its own list and nothing else (decision 1; decision 0129, workstream 3).
     pub fn level_names(&self) -> Vec<String> {
-        if self.levels.is_empty() { guessed_levels(self) } else { self.levels.iter().map(|l| l.name.clone()).collect() }
+        self.levels.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// Each level's default word, for the levels that have one (level, word).
+    pub fn level_defaults(&self) -> Vec<(String, String)> {
+        self.levels.iter().filter_map(|l| l.default.as_ref().map(|d| (l.name.clone(), d.clone()))).collect()
+    }
+
+    /// Gives a table just made its levels, each one's positions taken from its rows in the level's order: how every
+    /// way of making a table writes them (decision 0129, workstream 3). The levels it had are replaced.
+    pub fn start_levels(&mut self, levels: Vec<TableLevel>) {
+        self.levels = levels;
+        self.sync_levels();
+    }
+
+    /// Names a table's levels as its words columns, with no positions kept, where it has none: for a table worked out
+    /// each time it is shown and never stored (the Objects table, the units at a step), where a list of every word a
+    /// row holds is of no use and costly on a large pit.
+    pub fn name_levels_from_words(&mut self) {
+        if self.levels.is_empty() {
+            self.levels = words_as_levels(self).iter().map(|l| TableLevel::new(l)).collect();
+        }
+    }
+
+    /// The table with [`Table::levels_from_words`] done: for a maker that builds its table in one expression.
+    pub fn with_levels_from_words(mut self) -> Self {
+        self.levels_from_words();
+        self
+    }
+
+    /// Gives a table just made, and told no levels, those its own words columns name ([`words_as_levels`]); a table
+    /// with levels keeps them.
+    pub fn levels_from_words(&mut self) {
+        if self.levels.is_empty() {
+            self.start_levels(words_as_levels(self).iter().map(|l| TableLevel::new(l)).collect());
+        }
     }
 
     /// Each level's word on each row, "" where it has none.
@@ -644,15 +697,11 @@ impl Table {
         }
     }
 
-    /// Keeps the table's levels and positions up to date with its rows (decision 1). A table with none takes them as the
-    /// guess makes them, each level's positions in its order. A word a row holds that an Open level's positions haven't
-    /// is added at the end, in that level's order, and returned (level, word), so a run or an import can say so; none is
-    /// dropped. A Fixed level's list is never added to (decision 0119): its words off the list are [`Table::off_lists`].
+    /// Keeps the positions of the table's levels up to date with its rows (decision 1); a table with no levels stays
+    /// with none. A word a row holds that an Open level's positions haven't is added at the end, in that level's order,
+    /// and returned (level, word), so a run or an import can say so; none is dropped. A Fixed level's list is never
+    /// added to (decision 0119): its words off the list are [`Table::off_lists`].
     pub fn sync_levels(&mut self) -> Vec<(String, String)> {
-        let first = self.levels.is_empty();
-        if first {
-            self.levels = guessed_levels(self).iter().map(|l| TableLevel::new(l)).collect();
-        }
         let mut added = Vec::new();
         let words = self.level_words();
         for (level, words) in self.levels.iter_mut().zip(words) {
@@ -666,9 +715,7 @@ impl Table {
                 }
             }
             let new = in_level_order(&level.name, seen);
-            if !first {
-                added.extend(new.iter().map(|w| (level.name.clone(), w.clone())));
-            }
+            added.extend(new.iter().map(|w| (level.name.clone(), w.clone())));
             level.positions.extend(new);
         }
         added
@@ -988,7 +1035,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
 /// level but the last where the table has no seam level.
 fn blocks_of(table: &Table, rows: &[usize]) -> Vec<String> {
     let levels = table.level_names();
-    let upper = levels.iter().position(|l| l.eq_ignore_ascii_case("seam")).unwrap_or(levels.len().saturating_sub(1));
+    let upper = levels_above_seam(&levels);
     let words: Vec<&Vec<Option<String>>> = levels[..upper]
         .iter()
         .chain(std::iter::once(&"case".to_string()))
@@ -1199,7 +1246,7 @@ mod tests {
                 // In no folder there are no areas beside it.
                 TableColumn::adding("dip", "deg", FieldRule::block_by_area(), n(&[4.0, 4.0, 4.0, 8.0])),
             ],
-            levels: ["strip", "block", "seam", "bench"].iter().map(|l| TableLevel { name: l.to_string(), positions: Vec::new(), fixed: false }).collect(),
+            levels: ["strip", "block", "seam", "bench"].iter().map(|l| TableLevel { name: l.to_string(), default: None, positions: Vec::new(), fixed: false }).collect(),
             ..Default::default()
         }
     }
@@ -1237,6 +1284,40 @@ mod tests {
         let c = two.column("ROM\\Coal\\thickness").unwrap();
         let ColumnValues::Number(v) = &c.values else { panic!() };
         assert_eq!(total(&two, "ROM\\Coal\\thickness", c.rule.as_ref().unwrap(), v, &[0, 1]), Some(2.5), "(3 x 1,000 + 2 x 1,000) / 2,000");
+    }
+
+    /// One seam test (decision 0129, workstream 3): a level named seam or horizon, in any case, is the seam, so a
+    /// block is the levels above it. The answers are those of [`by_block`], by hand: B10's thickness 3 + 2 + 1.5, the
+    /// strip's (6.5 x 1,200 + 4 x 3,000) / 4,200 to 1e-12, its area 1,200 + 3,000. Read as all levels but the last,
+    /// B10's seams would be two blocks and its thickness (5 x 1,000 + 1.5 x 1,200) / 2,200.
+    #[test]
+    fn a_block_is_the_levels_above_the_seam_level_however_it_is_spelt() {
+        for seam in ["seam", "Seam", "horizon", "HORIZON"] {
+            let mut t = by_block();
+            t.columns[3].name = seam.into();
+            t.levels[2].name = seam.into();
+            let at = |name: &str, rows: &[usize]| total_of(&t, &format!("ROM\\Coal\\{name}"), rows);
+            assert_eq!(at("thickness", &[0, 1, 2]), Some(6.5), "{seam}");
+            assert!((at("thickness", &[0, 1, 2, 3]).unwrap() - 19_800.0 / 4_200.0).abs() < 1e-12, "{seam}");
+            assert_eq!(at("area", &[0, 1, 2, 3]), Some(4_200.0), "{seam}");
+        }
+        assert!(is_seam_level("Horizon") && is_seam_level("SEAM") && !is_seam_level("seams") && !is_seam_level("bench"));
+        assert_eq!(levels_above_seam(&["pit", "strip", "block", "Horizon", "bench"]), 3);
+        assert_eq!(levels_above_seam(&["pit", "stage", "bench"]), 2, "no seam level: all but the last");
+        assert_eq!((levels_above_seam(&["seam"]), levels_above_seam::<&str>(&[])), (0, 0));
+    }
+
+    /// A level's default word (decision 0129, workstream 3) is on the level: written only where it has one, read back
+    /// the same, and a blank one is none.
+    #[test]
+    fn a_level_keeps_its_default_word_and_a_table_says_them() {
+        let pit = TableLevel::new("pit").with_default(Some("Pit"));
+        assert_eq!(serde_json::to_value(&pit).unwrap(), serde_json::json!({ "name": "pit", "default": "Pit" }));
+        assert_eq!(serde_json::to_value(TableLevel::new("strip")).unwrap(), serde_json::json!({ "name": "strip" }));
+        assert_eq!(serde_json::from_value::<TableLevel>(serde_json::json!({ "name": "pit", "default": "Pit" })).unwrap(), pit);
+        assert_eq!(TableLevel::new("pit").with_default(Some("  ")).default, None);
+        let t = Table { levels: vec![pit, TableLevel::new("strip"), TableLevel::new("block").with_default(Some("None yet"))], ..Default::default() };
+        assert_eq!(t.level_defaults(), [("pit".to_string(), "Pit".to_string()), ("block".to_string(), "None yet".to_string())]);
     }
 
     /// A rule's words, as the schema sheet and a script write them, read back as the same rule; and its JSON.
@@ -1352,7 +1433,8 @@ mod tests {
 
     #[test]
     fn the_nodes_above_below_and_along_the_strip() {
-        let t = grid();
+        let mut t = grid();
+        t.levels = ["pit", "strip", "block", "seam"].iter().map(|l| TableLevel::new(l)).collect();
         let names = t.node_names();
         let at = |name: &str| names.iter().position(|n| n == name).unwrap_or_else(|| panic!("no {name} in {names:?}"));
         let name = |i: Option<usize>| i.map(|i| names[i].as_str());
@@ -1376,9 +1458,11 @@ mod tests {
     #[test]
     fn levels_keep_their_positions_and_say_what_s_new() {
         let mut t = grid();
-        assert!(t.levels.is_empty());
+        assert!(t.levels.is_empty() && t.level_names().is_empty(), "a table told no levels has none: nothing guesses them when asked");
+        assert!(t.sync_levels().is_empty() && t.levels.is_empty(), "and keeping positions up to date gives it none");
+        t.levels_from_words();
+        assert_eq!(t.level_names(), vec!["pit", "strip", "block", "seam"], "its maker writes those its words columns name");
         assert!(t.sync_levels().is_empty(), "a table taking its levels first says nothing new");
-        assert_eq!(t.level_names(), vec!["pit", "strip", "block", "seam"]);
         assert_eq!(t.positions("strip").unwrap(), ["3", "4"]);
         assert_eq!(t.positions("block").unwrap(), ["B1", "B2", "B3"]);
         assert_eq!(t.positions("seam").unwrap(), ["U", "L", "OB"], "a seam keeps the order the run wrote");
@@ -1403,13 +1487,14 @@ mod tests {
         assert_eq!(made.level_names(), ["pit", "strip", "block", "seam", "Bench"], "Strip takes the column strip, keeping its name");
         assert!(matches!(&made.column("Bench").unwrap().values, ColumnValues::Text(v) if v.len() == t.rows() && v.iter().all(Option::is_none)));
         assert!(t.set_levels(vec![TableLevel::new("strip"), TableLevel::new("strip")]).unwrap_err().contains("twice"));
-        let twice = TableLevel { name: "strip".into(), positions: vec!["3".into(), "3".into()], fixed: false };
+        let twice = TableLevel { name: "strip".into(), default: None, positions: vec!["3".into(), "3".into()], fixed: false };
         assert!(t.set_levels(vec![twice]).unwrap_err().contains("listed twice"));
     }
 
     #[test]
     fn two_nodes_of_one_name_are_refused_and_a_renamed_block_is_removed_and_added() {
-        let t = grid();
+        let mut t = grid();
+        t.levels_from_words();
         assert!(t.check_nodes().is_ok());
         assert_eq!(t.node_names()[0], "4_B3_U", "the pit every node shares is left out of the name");
         let mut twin = t.clone();

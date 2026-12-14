@@ -195,6 +195,7 @@ mod tests {
             objects: false,
             ..Default::default()
         }
+        .with_levels_from_words()
     }
 
     fn ask(down: &str, across: &str, field: &str) -> PivotAsk {

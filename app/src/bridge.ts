@@ -1893,6 +1893,8 @@ export interface TableLevel {
   positions?: string[];
   /** Its positions are the record (decision 0119): a word a row brings off the list is said, never added. */
   fixed?: boolean;
+  /** Its default word (decision 0129): where a solid with no word for the level is placed. Kept unless given; '' for none. */
+  default?: string;
 }
 
 /** A word rows hold for a Fixed level that isn't on its list ("" for none), and the rows, counted from 0 (0119). */
@@ -1940,6 +1942,9 @@ export interface TableModelView {
   fraction_sets: FractionSet[];
   /** The horizons top down the table's setup stacks them in. */
   horizons: string[];
+  /** The reserves dataflow that places the table's blocks, by name, and the levels it writes: their default words are
+   * its own, shown here and changed there (decision 0129). Null on any other table, where they're set on the table. */
+  defaults_from: [string, string[]] | null;
 }
 
 export const tableModel = (table: string) => invoke<TableModelView>('table_model', { table });

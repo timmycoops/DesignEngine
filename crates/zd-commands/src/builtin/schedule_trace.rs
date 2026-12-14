@@ -267,7 +267,7 @@ impl Scheduled {
     /// The table's own solids by their leaf, as the view matches them.
     fn solids_by_leaf(&self, project: &Project) -> HashMap<Vec<String>, Vec<ObjectId>> {
         let table_levels = zd_core::leaves::levels(self.table());
-        let defaults = zd_core::leaves::level_defaults(&self.object.attributes);
+        let defaults = zd_core::leaves::level_defaults(self.table());
         let case = zd_core::leaves::case_of(&self.object.attributes);
         let own = self.table().own_layer();
         let mut out: HashMap<Vec<String>, Vec<ObjectId>> = HashMap::new();
@@ -357,7 +357,6 @@ impl Log {
 
 /// The schedule's setup checked as a run checks it.
 struct Setup {
-    table_object: Object,
     table: Arc<Table>,
     ready: zd_sched::Prepared,
 }
@@ -421,7 +420,7 @@ impl TraceCache {
     fn setup(&mut self, project: &Project, id: ObjectId) -> Result<Arc<Setup>, String> {
         let h = self.held(project, id);
         if h.setup.is_none() {
-            h.setup = Some(checked_setup(project, id).map(|(_, table_object, table, ready)| Arc::new(Setup { table_object: table_object.clone(), table, ready })));
+            h.setup = Some(checked_setup(project, id).map(|(_, _, table, ready)| Arc::new(Setup { table, ready })));
         }
         h.setup.clone().expect("set")
     }
@@ -430,7 +429,7 @@ impl TraceCache {
     pub fn diggers(&mut self, project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
         let setup = self.setup(project, id)?;
         let so = project.object(solid).ok_or_else(|| format!("no object {solid}"))?;
-        Ok(diggers_of(&setup.ready, &setup.table_object, &setup.table, so))
+        Ok(diggers_of(&setup.ready, &setup.table, so))
     }
 
     /// A picked solid's leaf in the schedule's table, and what the run did on it; none before a run or for a solid not
@@ -442,7 +441,7 @@ impl TraceCache {
             return Ok(None);
         }
         let table_levels = zd_core::leaves::levels(sch.table());
-        let (key, shown) = sch.leaf_of(&table_levels, &zd_core::leaves::level_defaults(&sch.object.attributes), so);
+        let (key, shown) = sch.leaf_of(&table_levels, &zd_core::leaves::level_defaults(sch.table()), so);
         let rows = sch.rows.get(&key).map_or(0, Vec::len);
         let mine: Vec<usize> = (0..log.rows()).filter(|&r| log.key[r] == key).collect();
         if rows == 0 && mine.is_empty() {

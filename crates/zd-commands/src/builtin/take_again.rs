@@ -135,7 +135,7 @@ pub fn take_in_changes(project: &Project, log: &[LogEntry], table: ObjectId, fro
     let setup = t.solids_in().ok_or_else(|| CommandError::Invalid(format!("{} has no solids taken in", object.name)))?;
     let own_layer = setup.own_layer.ok_or_else(|| CommandError::Invalid(format!("{} follows a design layer: take its blocks in first", object.name)))?;
     let from = from.or_else(|| taken_from(project, log, table)).ok_or_else(|| CommandError::Invalid(format!("{} doesn't say where it took its solids in from: name the layers", object.name)))?;
-    let ranges = zd_core::Ranges::of(t, &object.attributes);
+    let ranges = zd_core::Ranges::of(t);
     let design_ids = BlockPick { layers: from.layers.clone(), filter: from.filter.clone(), ids: Vec::new() }.resolve_in(project.objects(), &ranges);
     let mut design: BTreeMap<String, &Arc<Object>> = BTreeMap::new();
     let mut twice = Vec::new();
@@ -357,7 +357,7 @@ impl Command for TakeBlocksIn {
         if inputs.layer(&own).is_ok() {
             return Err(CommandError::Invalid(format!("the layer {own} is taken: name another")));
         }
-        let ranges = zd_core::Ranges::of(t, &object.attributes);
+        let ranges = zd_core::Ranges::of(t);
         let picked = setup.blocks.resolve_in(inputs.objects(), &ranges);
         if picked.is_empty() {
             return Err(CommandError::Invalid(format!("{}'s setup picks no blocks to take in", object.name)));
@@ -399,14 +399,10 @@ pub fn solid_table(project: &Project, solid: ObjectId) -> Option<SolidTable> {
     }
     project.objects().find_map(|x| match &x.body {
         Body::Table(t) if t.own_layer() == Some(o.layer) => {
-            // Its levels, or before its first run, those its `levels` attribute names (`pit=Pit;strip;block;seam;bench`).
-            let mut levels = zd_core::leaves::levels(t);
-            if levels.is_empty()
-                && let Some(zd_core::AttrValue::Text(words)) = x.attributes.get("levels")
-            {
-                levels = words.split(';').map(|l| l.split('=').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
-            }
-            let node = zd_core::leaves::leaf_of(&levels, &zd_core::leaves::level_defaults(&x.attributes), &o.attributes).into_iter().filter(|w| !w.is_empty()).collect();
+            // Its levels, each with its default word: a table taken in with a dataflow has them before its first run
+            // (decision 0129, workstream 3).
+            let levels = zd_core::leaves::levels(t);
+            let node = zd_core::leaves::leaf_of(&levels, &zd_core::leaves::level_defaults(t), &o.attributes).into_iter().filter(|w| !w.is_empty()).collect();
             Some(SolidTable { table: x.id, name: x.name.clone(), node })
         }
         _ => None,

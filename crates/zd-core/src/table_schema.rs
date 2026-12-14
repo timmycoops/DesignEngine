@@ -2,11 +2,14 @@
 //! table that names it following, a field changed between numbers and words, a field taken out. `table.schema` in
 //! `zd-commands` puts these together as one change; each here changes nothing when it refuses.
 //!
-//! What follows a rename, all on the table itself: its levels and the inputs' picks, every rule that weighs by it or works
-//! a ratio from it (spelled so it still finds it), its views (filter, grouping, fields shown, sort), charts (filter,
-//! fields, along, by), checks (filter, field) and ranges (their words). A calculated column whose formula reads it is
-//! refused: a formula is the planner's text, changed in its editor, never rewritten here.
+//! What follows a rename, all on the table itself: its levels and the inputs' picks, a CSV input's mapping (the level
+//! or field a column of the file becomes, its levels top down, a level's one word) and the rows a row dataflow runs
+//! on (decision 0129, workstream 3), every rule that weighs by it or works a ratio from it (spelled so it still finds
+//! it), its views (filter, grouping, fields shown, sort), charts (filter, fields, along, by), checks (filter, field)
+//! and ranges (their words). A calculated column whose formula reads it is refused: a formula is the planner's text,
+//! changed in its editor, never rewritten here.
 
+use crate::table_lists::{ColumnAs, RunStep, TableIn};
 use crate::table_model::FieldRule;
 use crate::{ColumnValues, Table};
 
@@ -145,6 +148,41 @@ impl Table {
                 false
             }
         };
+        // A CSV read through a mapping (decision 0124) is read the same way at its next Refresh: what a column of the
+        // file becomes, the levels top down and a level's one word follow the new name, or the old one would come back
+        // as a level or a field beside it.
+        for input in &mut next.inputs {
+            let label = input.label();
+            let TableIn::Csv(csv) = input else { continue };
+            let Some(mapping) = &mut csv.mapping else { continue };
+            let mut hit = false;
+            for column in &mut mapping.columns {
+                hit |= match &mut column.becomes {
+                    ColumnAs::Level { level } => swap(level),
+                    ColumnAs::Field { name, .. } => swap(name),
+                    ColumnAs::RowName | ColumnAs::LeaveOut => false,
+                };
+            }
+            for level in &mut mapping.levels {
+                hit |= swap(level);
+            }
+            hit |= rekey(&mut mapping.words);
+            if hit {
+                said.push(format!("the mapping of its CSV {label}"));
+            }
+        }
+        // The rows a row dataflow runs on name the table's columns, a level most often (`strip: 1-6`).
+        let mut ranges = 0;
+        for step in &mut next.steps {
+            if let RunStep::Rows(rows) = step
+                && rekey(&mut rows.range)
+            {
+                ranges += 1;
+            }
+        }
+        if ranges > 0 {
+            said.push(if ranges == 1 { "the rows a row dataflow runs on".to_string() } else { format!("the rows {ranges} row dataflows run on") });
+        }
         for v in &mut next.views {
             let mut hit = rekey(&mut v.when);
             for g in v.group.iter_mut().chain(v.columns.iter_mut()) {
@@ -352,6 +390,57 @@ mod tests {
         assert!(t.rename_column("ratio", "note").unwrap_err().contains("already"));
         assert!(t.rename_column("ratio", " ").unwrap_err().contains("needs a name"));
         assert_eq!(t, before);
+    }
+
+    /// Decision 0129, workstream 3: a level renamed is renamed everywhere the table names it, so a Refresh or a Run
+    /// doesn't bring the old name back beside the new one.
+    #[test]
+    fn a_rename_follows_into_a_csv_s_mapping_and_the_rows_a_row_dataflow_runs_on() {
+        use crate::table_lists::{ColumnAs, CsvColumnAs, CsvIn, CsvMapping, RunStep, TableIn};
+        use crate::{ObjectId, RowDataflow};
+        let mut t = table();
+        let column = |column: &str, becomes| CsvColumnAs { column: column.into(), becomes };
+        // One file with a column for the strip and a note; another with no strip column, every row of it strip 9.
+        let blocks = CsvMapping {
+            columns: vec![
+                column("STRIP", ColumnAs::Level { level: "strip".into() }),
+                column("Comment", ColumnAs::Field { name: "note".into(), unit: String::new(), rule: None, words: true }),
+                column("id", ColumnAs::RowName),
+                column("spare", ColumnAs::LeaveOut),
+            ],
+            levels: vec!["strip".into()],
+            words: Default::default(),
+        };
+        let extra = CsvMapping { columns: vec![column("t", ColumnAs::Field { name: "ratio".into(), unit: String::new(), rule: None, words: false })], levels: vec!["strip".into()], words: [("strip".to_string(), "9".to_string())].into() };
+        t.inputs.push(TableIn::Csv(CsvIn { name: "blocks".into(), mapping: Some(blocks), ..CsvIn::default() }));
+        t.inputs.push(TableIn::Csv(CsvIn { name: "extra".into(), mapping: Some(extra), ..CsvIn::default() }));
+        let rows = |on: &str| RunStep::Rows(RowDataflow { dataflow: ObjectId::from_u128(9), tables: None, range: [(on.to_string(), "3-4".to_string())].into() });
+        t.steps.push(rows("strip"));
+        t.steps.push(rows("note"));
+
+        let said = t.rename_column("strip", "Strip").unwrap();
+        for part in ["the mapping of its CSV blocks", "the mapping of its CSV extra", "the rows a row dataflow runs on"] {
+            assert!(said.iter().any(|s| s == part), "{part} not in {said:?}");
+        }
+        let mapping = |t: &Table, at: usize| match &t.inputs[at] {
+            TableIn::Csv(c) => c.mapping.clone().unwrap(),
+            other => panic!("{other:?} is not a CSV"),
+        };
+        assert_eq!(mapping(&t, 0).columns[0].becomes, ColumnAs::Level { level: "Strip".into() });
+        assert_eq!((mapping(&t, 0).levels, mapping(&t, 1).levels), (vec!["Strip".to_string()], vec!["Strip".to_string()]));
+        assert_eq!(mapping(&t, 1).words, [("Strip".to_string(), "9".to_string())].into(), "the level's one word goes by its new name");
+        let range = |t: &Table, at: usize| match &t.steps[at] {
+            RunStep::Rows(r) => r.range.clone(),
+            other => panic!("{other:?} is not a row dataflow"),
+        };
+        assert_eq!((range(&t, 0), range(&t, 1)), ([("Strip".to_string(), "3-4".to_string())].into(), [("note".to_string(), "3-4".to_string())].into()));
+
+        // A field renamed: the column of the file that fills it fills it under its new name; the rest is untouched.
+        let said = t.rename_column("note", "comment").unwrap();
+        assert!(said.iter().any(|s| s == "the mapping of its CSV blocks") && !said.iter().any(|s| s == "the mapping of its CSV extra"), "{said:?}");
+        assert_eq!(mapping(&t, 0).columns[1].becomes, ColumnAs::Field { name: "comment".into(), unit: String::new(), rule: None, words: true });
+        assert_eq!((mapping(&t, 0).columns[2].becomes.clone(), mapping(&t, 0).columns[3].becomes.clone()), (ColumnAs::RowName, ColumnAs::LeaveOut));
+        assert_eq!(range(&t, 1), [("comment".to_string(), "3-4".to_string())].into());
     }
 
     #[test]

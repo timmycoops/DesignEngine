@@ -655,7 +655,9 @@ pub fn reserves_figures(name: &str, table: &Table) -> ReservesFigures {
             _ => None,
         })
     };
-    let seam = level("seam").unwrap_or_else(|| vec![String::new(); rows]);
+    // The table's seam level, by the one test of it (decision 0129, workstream 3): `seam` where it keeps no levels.
+    let seam_level = table.level_names().into_iter().find(|l| zd_core::table_model::is_seam_level(l)).unwrap_or_else(|| "seam".to_string());
+    let seam = level(&seam_level).unwrap_or_else(|| vec![String::new(); rows]);
     let bench = level("bench");
     let numbers: BTreeMap<&str, &Vec<Option<f64>>> = table
         .columns
@@ -970,6 +972,16 @@ mod tests {
         assert!(close(w.totals[0].values[0], 26_000.0));
         assert_eq!(w.benches.iter().map(|r| (r.label.as_str(), r.material.as_str())).collect::<Vec<_>>(), [("18", "Coal"), ("18", "Waste"), ("16", "Coal"), ("not benched", "Coal")]);
         assert!(close(f.writes[1].seams[0].values[0], 500.0) && f.writes[1].seams[0].material == "Thin");
+
+        // One seam test (decision 0129, workstream 3): a table whose seam level is named Horizon is grouped by it, to
+        // the same figures; before, with no column named seam, every row fell under one seam with no name.
+        let mut by_horizon = table.clone();
+        by_horizon.columns[1].name = "Horizon".into();
+        by_horizon.levels = vec![zd_core::TableLevel::new("Horizon"), zd_core::TableLevel::new("bench")];
+        let h = reserves_figures("Reserves Base", &by_horizon);
+        let w = &h.writes[0];
+        assert_eq!(w.seams.iter().map(|r| (r.label.as_str(), r.material.as_str())).collect::<Vec<_>>(), [("U", "Coal"), ("U", "Waste"), ("L", "Coal")]);
+        assert!(close(w.seams[0].values[0], 20_000.0) && close(w.seams[0].values[1], 1.5) && close(w.seams[0].values[2], 332_000.0 / 30_000.0));
     }
 
     #[test]

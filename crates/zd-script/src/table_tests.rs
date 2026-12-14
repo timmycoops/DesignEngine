@@ -115,6 +115,10 @@ def run(t):
     assert_eq!(ran.table.column("strip_ratio").map(|c| c.unit.as_str()), Some("m3/t"));
     // The words it didn't group by agree only within a block: none at the strip.
     assert!(ran.notes.is_empty(), "{:?}", ran.notes);
+    // The table a script gives back is told no levels: it takes those its words columns name, written on it
+    // (decision 0129, workstream 3), each with its positions.
+    assert_eq!(ran.table.level_names(), ["strip"]);
+    assert_eq!(ran.table.levels[0].positions, ["1", "2"]);
 }
 
 /// Joined to the Vulcan export on block, the differences beyond the tolerance listed: B2 by 2 t, B3 not in Vulcan, and

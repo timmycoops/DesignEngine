@@ -25,12 +25,14 @@ export interface SheetRow {
   positions: string[];
   /** A Fixed level: its list the record, rows off it said (0119). */
   fixed: boolean;
+  /** A level's default word, where a solid with no word for it is placed (0129); '' for none and for a field. */
+  default: string;
 }
 
 /** The sheet's columns, as Copy to Excel writes them and Paste from Excel reads them. */
-export const COLUMNS = ['name', 'is', 'holds', 'unit', 'basis', 'adds', 'weight', 'filled', 'positions'] as const;
+export const COLUMNS = ['name', 'is', 'holds', 'unit', 'basis', 'adds', 'weight', 'filled', 'positions', 'default'] as const;
 export type Column = (typeof COLUMNS)[number];
-export const HEADS: Record<Column, string> = { name: 'Name', is: 'Is', holds: 'Holds', unit: 'Unit', basis: 'Basis', adds: 'Adds up', weight: 'Weighted by', filled: 'Filled by', positions: 'Positions' };
+export const HEADS: Record<Column, string> = { name: 'Name', is: 'Is', holds: 'Holds', unit: 'Unit', basis: 'Basis', adds: 'Adds up', weight: 'Weighted by', filled: 'Filled by', positions: 'Positions', default: 'Default word' };
 
 export const BASIS_TEXT: Record<Basis, string> = { in_situ: 'in situ', air_dried: 'air dried', as_received: 'as received', dry: 'dry' };
 export const KIND_TEXT: Record<Kind, string> = { source: 'the input', entered: 'typed in', written: 'a step', calculated: 'a formula' };
@@ -52,14 +54,14 @@ const nextKey = () => `r${++made}`;
 
 /** The sheet as the table stands: its levels top down, then its fields in order. */
 export function sheetOf(model: Pick<TableModelView, 'levels' | 'fields'>): SheetRow[] {
-  const levels: SheetRow[] = model.levels.map((l) => ({ key: nextKey(), was: l.name, name: l.name, level: true, words: true, unit: '', basis: null, rule: null, kind: 'source', positions: [...(l.positions ?? [])], fixed: l.fixed === true }));
-  const fields: SheetRow[] = model.fields.map((f) => ({ key: nextKey(), was: f.name, name: f.name, level: false, words: f.text, unit: f.unit, basis: f.basis, rule: f.rule, kind: f.kind, positions: [], fixed: false }));
+  const levels: SheetRow[] = model.levels.map((l) => ({ key: nextKey(), was: l.name, name: l.name, level: true, words: true, unit: '', basis: null, rule: null, kind: 'source', positions: [...(l.positions ?? [])], fixed: l.fixed === true, default: l.default ?? '' }));
+  const fields: SheetRow[] = model.fields.map((f) => ({ key: nextKey(), was: f.name, name: f.name, level: false, words: f.text, unit: f.unit, basis: f.basis, rule: f.rule, kind: f.kind, positions: [], fixed: false, default: '' }));
   return [...levels, ...fields];
 }
 
 /** A row added at the end: a field of numbers its input fills, until typed otherwise. */
 export function blankRow(): SheetRow {
-  return { key: nextKey(), was: null, name: '', level: false, words: false, unit: '', basis: null, rule: null, kind: 'source', positions: [], fixed: false };
+  return { key: nextKey(), was: null, name: '', level: false, words: false, unit: '', basis: null, rule: null, kind: 'source', positions: [], fixed: false, default: '' };
 }
 
 /** A cell's words as the sheet shows them and Copy to Excel writes them. */
@@ -83,6 +85,8 @@ export function cellText(row: SheetRow, column: Column): string {
       return row.level ? `the input, ${row.positions.length} position${row.positions.length === 1 ? '' : 's'}` : KIND_TEXT[row.kind];
     case 'positions':
       return row.level && row.fixed ? positionsWords(row.positions) : '';
+    case 'default':
+      return row.level ? row.default : '';
   }
 }
 
@@ -152,6 +156,10 @@ export function setCell(row: SheetRow, column: Column, typed: string): SheetRow 
       if (blank(t)) return { ...row, fixed: false };
       const positions = positionsFromText(t);
       return typeof positions === 'string' ? `${row.name}: ${positions}` : { ...row, positions, fixed: true };
+    }
+    case 'default': {
+      if (!row.level) return blank(t) ? row : `${row.name || 'a field'} is a field: only a level has a default word`;
+      return { ...row, default: blank(t) ? '' : t };
     }
   }
 }
@@ -240,7 +248,7 @@ export function copyFrom(rows: SheetRow[], other: SheetRow[]): { rows: SheetRow[
       if (mine.kind === 'calculated') continue;
       Object.assign(mine, { level: o.level, words: o.words, unit: o.unit, basis: o.basis, rule: o.rule, kind: o.kind === 'calculated' ? mine.kind : o.kind });
       // A level takes the other's list and whether it's Fixed (0119): one table's structure copied to the next.
-      if (o.level) Object.assign(mine, { positions: [...o.positions], fixed: o.fixed });
+      if (o.level) Object.assign(mine, { positions: [...o.positions], fixed: o.fixed, default: o.default });
       set += 1;
     } else if (o.kind !== 'calculated') {
       next.push({ ...o, key: nextKey(), was: null, positions: o.level ? [...o.positions] : [] });
@@ -269,7 +277,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const settingsDiffer = (a: SheetRow, b: SheetRow) =>
   a.level !== b.level || a.words !== b.words || a.unit !== b.unit || a.basis !== b.basis || a.kind !== b.kind || !same(a.rule, b.rule) || listDiffers(a, b);
 /** A level's list changed: made Fixed or Open, or a Fixed list edited. An Open level's list is its rows', never edited. */
-const listDiffers = (a: SheetRow, b: SheetRow) => a.level && b.level && (a.fixed !== b.fixed || (b.fixed && !same(a.positions, b.positions)));
+const listDiffers = (a: SheetRow, b: SheetRow) => a.level && b.level && (a.fixed !== b.fixed || a.default !== b.default || (b.fixed && !same(a.positions, b.positions)));
 
 /** Problems the sheet sees before the engine is asked: a row with no name, a name twice. */
 export function sheetProblems(rows: SheetRow[]): string[] {
@@ -286,7 +294,7 @@ export function sheetProblems(rows: SheetRow[]): string[] {
 
 /** `table.schema`'s levels, fields and fields taken out, from the sheet as it stands against the sheet as it opened. */
 export interface SchemaChange {
-  levels?: { name: string; was?: string; fixed: boolean; positions?: string[] }[];
+  levels?: { name: string; was?: string; fixed: boolean; positions?: string[]; default?: string }[];
   fields: Record<string, unknown>[];
   take_out: string[];
 }
@@ -300,7 +308,7 @@ export function schemaChange(rows: SheetRow[], before: SheetRow[]): SchemaChange
     rows.some((r) => r.level && r.was !== null && r.was !== r.name.trim()) ||
     rows.some((r) => {
       const b = before.find((o) => o.key === r.key);
-      return r.level && (b ? listDiffers(r, b) : r.fixed);
+      return r.level && (b ? listDiffers(r, b) : r.fixed || r.default !== '');
     });
   const fields = rows
     .filter((r) => !r.level)
@@ -324,7 +332,12 @@ export function schemaChange(rows: SheetRow[], before: SheetRow[]): SchemaChange
     });
   const kept = new Set(rows.map((r) => r.key));
   const take_out = before.filter((b) => !kept.has(b.key)).map((b) => b.name);
-  const level = (r: SheetRow) => ({ name: r.name.trim(), ...renamed(r), fixed: r.fixed, ...(r.fixed ? { positions: r.positions } : {}) });
+  // A default word goes only where it changed ('' for none): the engine keeps one it isn't given (0129).
+  const defaultSet = (r: SheetRow) => {
+    const b = before.find((o) => o.key === r.key);
+    return (b?.level ? b.default : '') !== r.default ? { default: r.default.trim() } : {};
+  };
+  const level = (r: SheetRow) => ({ name: r.name.trim(), ...renamed(r), fixed: r.fixed, ...(r.fixed ? { positions: r.positions } : {}), ...defaultSet(r) });
   return { ...(levelsChanged ? { levels: rows.filter((r) => r.level).map(level) } : {}), fields, take_out };
 }
 

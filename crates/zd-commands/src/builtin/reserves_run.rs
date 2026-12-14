@@ -888,12 +888,13 @@ fn outcome(prepared: &Prepared, p: &RunReservesParams, ran: Vec<Ran>, stopped: V
     for (case, of) in &cases {
         let (mut table, said) = table_of(prepared, of, when, &left_out);
         table.set_setup(setup.clone());
+        // Its levels are the dataflow's, each with its default word (decision 0129, workstream 3): written, not guessed.
+        table.start_levels(prepared.dataflow.table_levels());
         zd_core::table_model::settle_written(&mut table);
         let rows = table.rows();
         let name = p.name.replace("{dataflow}", &prepared.name).replace("{case}", case);
         tonnes_said.extend(said.into_iter().map(|words| if cases.len() > 1 { format!("{name}: {words}") } else { words }));
-        let attributes: Attributes = [("levels".to_string(), AttrValue::Text(levels_words(&prepared.dataflow)))].into_iter().collect();
-        changes.push(Change::Create { name: name.clone(), layer: p.layer.clone(), attributes, body: Body::Table(Arc::new(table)) });
+        changes.push(Change::Create { name: name.clone(), layer: p.layer.clone(), attributes: Attributes::new(), body: Body::Table(Arc::new(table)) });
         messages.push(format!("{name}: {} block{}, {rows} lea{}", of.len(), plural(of.len()), if rows == 1 { "f" } else { "ves" }));
     }
     let steps: Vec<&str> = prepared.steps.iter().map(|(n, _, _)| n.as_str()).collect();

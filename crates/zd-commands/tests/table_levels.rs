@@ -372,3 +372,52 @@ fn the_schema_as_text_reads_back_as_no_change_and_an_edit_is_one_change() {
         assert!(e.starts_with(said), "{e:?} for {text:?}");
     }
 }
+
+/// A level's default word on a table no reserves dataflow fills (decision 0129, workstream 3): set and cleared on the
+/// table, kept by a change that doesn't give it, written in the schema text after the level (`Block (else None yet)`)
+/// and read back from it, a level without one in the text having none.
+#[test]
+fn a_level_s_default_word_is_set_on_the_table_kept_unless_given_and_written_in_the_schema_text() {
+    let mut s = session();
+    let id = export(&mut s);
+    s.run("table.levels", json!({ "table": id, "levels": [{ "name": "block", "default": "None yet" }] })).unwrap();
+    let defaults = |s: &Session| table(s, id).level_defaults();
+    assert_eq!(defaults(&s), [("block".to_string(), "None yet".to_string())]);
+    assert_eq!(zd_commands::reserves_view::table_model(s.project(), &table(&s, id)).defaults_from, None, "no reserves dataflow: set on the table");
+    // A change that doesn't give it keeps it: positions set, a level added below, the schema's fields changed.
+    s.run("table.levels", json!({ "table": id, "levels": [{ "name": "block" }, { "name": "seam", "positions": ["L", "U"], "fixed": true }] })).unwrap();
+    s.run("table.schema", json!({ "table": id, "levels": [{ "name": "Block", "was": "block" }, { "name": "seam" }], "fields": [{ "name": "ash", "unit": "%" }] })).unwrap();
+    assert_eq!(defaults(&s), [("Block".to_string(), "None yet".to_string())], "kept through a rename too");
+
+    // The schema text writes it after the level's list, and reads back as no change.
+    let t = table(&s, id);
+    let text = zd_commands::builtin::schema_text(&t);
+    assert_eq!(text.lines().next(), Some("levels: Block (else None yet) › seam [L, U]"));
+    let same = zd_commands::builtin::schema_from_text(&t, id, &text).unwrap();
+    let (next, said) = zd_commands::builtin::apply_schema(&t, &same).unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(next, t);
+
+    // Edited in the text: seam given one after its list, Block renamed with its own kept. The change says each default
+    // word it set.
+    let edited = text.replacen("levels: Block (else None yet) › seam [L, U]", "levels: Panel (else None yet) (was Block) › seam [L, U] (else Unseamed)", 1);
+    let params = zd_commands::builtin::schema_from_text(&t, id, &edited).unwrap();
+    let record = s.run("table.schema", serde_json::to_value(&params).unwrap()).unwrap();
+    assert!(record.messages[0].contains("seam's default word Unseamed"), "{:?}", record.messages);
+    assert_eq!(defaults(&s), [("Panel".to_string(), "None yet".to_string()), ("seam".to_string(), "Unseamed".to_string())]);
+    let swapped = zd_commands::builtin::schema_from_text(&table(&s, id), id, "levels: Cut (was Panel) (else West) › seam").unwrap();
+    // Either order of the two brackets reads the same.
+    let levels = swapped.levels.unwrap();
+    assert_eq!((levels[0].name.as_str(), levels[0].was.as_deref(), levels[0].default.as_deref()), ("Cut", Some("Panel"), Some("West")));
+    assert_eq!(levels[1].default.as_deref(), Some(""), "the text is the whole schema: a level without one has none");
+
+    // Blank clears it, in the text (left out) or given blank; one undo each.
+    let t = table(&s, id);
+    let cleared = zd_commands::builtin::schema_text(&t).replacen(" (else Unseamed)", "", 1);
+    let record = s.run("table.schema", serde_json::to_value(zd_commands::builtin::schema_from_text(&t, id, &cleared).unwrap()).unwrap()).unwrap();
+    assert!(record.messages[0].contains("seam has no default word"), "{:?}", record.messages);
+    s.run("table.levels", json!({ "table": id, "levels": [{ "name": "Panel", "default": " " }, { "name": "seam" }] })).unwrap();
+    assert!(defaults(&s).is_empty());
+    s.undo().unwrap();
+    assert_eq!(defaults(&s), [("Panel".to_string(), "None yet".to_string())]);
+}

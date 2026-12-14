@@ -373,3 +373,88 @@ fn a_project_with_more_copies_than_one_mesh_group_opens_and_saves_again() {
     drop(opened);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Levels from one place (decision 0129, workstream 3): a table taken in with a dataflow has the dataflow's levels on
+/// it at once, each with its default word, and no `levels` attribute; its first run says nothing of new positions;
+/// each run brings the dataflow's default words to the table and says a change; and where the two lists of levels
+/// differ the run says so, naming both, and goes on. The volumes are the boxes' throughout, to 1e-9 relative.
+#[test]
+fn a_table_s_levels_are_its_own_from_the_take_in_and_follow_its_dataflow_at_each_run() {
+    use zd_core::TableLevel;
+    let mut s = session();
+    blocks(&mut s, None);
+    let flow = dataflow(&mut s);
+    let id = take_in(&mut s, flow, "Strip 3", "copy");
+    let names = ["pit", "strip", "block", "seam", "bench"];
+    let t = table(&s, id);
+    assert_eq!(t.levels, [TableLevel::new("pit").with_default(Some("Pit")), TableLevel::new("strip"), TableLevel::new("block"), TableLevel::new("seam"), TableLevel::new("bench")]);
+    assert_eq!((t.columns.len(), s.project().object(id).unwrap().attributes.contains_key("levels")), (0, false), "levels only: no columns before a run, no attribute");
+
+    // The first run fills them: no solid names a pit, so each is placed in the pit's default word.
+    let record = run(&mut s, id);
+    assert!(!record.messages.iter().any(|m| m.contains("new position") || m.contains("differ") || m.contains("default word")), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_in_situ(&t, COAL, WASTE);
+    assert_eq!(t.level_names(), names);
+    assert_eq!((t.levels[0].default.as_deref(), t.levels[0].positions.clone()), (Some("Pit"), vec!["Pit".to_string()]));
+    let pits = |t: &Table| match &t.column("pit").unwrap().values {
+        ColumnValues::Text(v) => v.iter().flatten().cloned().collect::<std::collections::BTreeSet<String>>().into_iter().collect::<Vec<_>>(),
+        ColumnValues::Number(_) => panic!("pit holds numbers"),
+    };
+    assert_eq!(pits(&t), ["Pit"]);
+
+    // The dataflow places the blocks, so the pit's default word is the dataflow's: changed on the table it is
+    // refused, pointing there; left out or given as it is, it stays.
+    let as_levels = |default: Option<&str>| {
+        let mut levels: Vec<serde_json::Value> = names.iter().map(|n| json!({ "name": n })).collect();
+        if let Some(d) = default {
+            levels[0]["default"] = json!(d);
+        }
+        json!({ "table": id, "levels": levels })
+    };
+    let e = s.run("table.levels", as_levels(Some("East"))).unwrap_err().to_string();
+    assert!(e.contains("pit's default word is its reserves dataflow's, which places the blocks: change it in the dataflow's levels"), "{e}");
+    let e = s.run("table.schema", json!({ "table": id, "levels": names.iter().map(|n| json!({ "name": n, "default": "" })).collect::<Vec<_>>() })).unwrap_err().to_string();
+    assert!(e.contains("pit's default word is its reserves dataflow's"), "{e}");
+    s.run("table.levels", as_levels(None)).unwrap();
+    s.run("table.levels", as_levels(Some("Pit"))).unwrap();
+    assert_eq!(table(&s, id).levels[0].default.as_deref(), Some("Pit"));
+    let model = zd_commands::reserves_view::table_model(s.project(), &table(&s, id));
+    assert_eq!(model.defaults_from, Some(("Reserves".to_string(), names.iter().map(|n| n.to_string()).collect())));
+
+    // The dataflow's default word changed: the next run places the blocks in it, brings it to the table and says so.
+    let step_flow = table(&s, id).reserves_step().unwrap().dataflow;
+    let saved = |s: &Session| match &s.project().object(step_flow).unwrap().body {
+        Body::Dataflow(d) => ((**d).clone(), s.project().object(step_flow).unwrap().name.clone()),
+        other => panic!("not a dataflow: {other:?}"),
+    };
+    let (mut d, flow_name) = saved(&s);
+    d.levels[0].default = Some("West".into());
+    s.run("dataflow.save", json!({ "dataflow": step_flow, "name": flow_name, "content": d })).unwrap();
+    let record = run(&mut s, id);
+    let said = format!("Strip 3: a level's default word is from {flow_name}, which places its blocks: pit: West (was Pit)");
+    assert!(record.messages.contains(&said), "{:?}", record.messages);
+    let t = table(&s, id);
+    assert_eq!((t.levels[0].default.as_deref(), pits(&t)), (Some("West"), vec!["West".to_string()]));
+    assert_in_situ(&t, COAL, WASTE);
+    // Run again with nothing changed: nothing more to say of it.
+    let record = run(&mut s, id);
+    assert!(!record.messages.iter().any(|m| m.contains("default word") || m.contains("differ")), "{:?}", record.messages);
+
+    // The dataflow's levels no longer the table's: bench gone from it, a stage added. The run says both lists and what
+    // it does with each, as a warning, and goes on: the table keeps its levels, and the volumes are the same.
+    let (mut d, _) = saved(&s);
+    d.levels.retain(|l| l.attribute != "bench");
+    d.levels.push(zd_core::Level::new("stage"));
+    s.run("dataflow.save", json!({ "dataflow": step_flow, "name": flow_name, "content": d })).unwrap();
+    let record = run(&mut s, id);
+    let differ = record.notes.iter().find(|n| n.code == Some(zd_commands::Code::LevelsDiffer)).unwrap_or_else(|| panic!("no levels note in {:?}", record.messages));
+    assert_eq!(
+        differ.text,
+        format!("Strip 3: its levels and {flow_name}'s differ: the table's are pit › strip › block › seam › bench, the dataflow's pit › strip › block › seam › stage; stage is written as a words field, not a level; bench gets no words from the run")
+    );
+    let t = table(&s, id);
+    assert_eq!(t.level_names(), names);
+    assert!(t.column("stage").is_some() && !t.is_level("stage"));
+    assert_in_situ(&t, COAL, WASTE);
+}

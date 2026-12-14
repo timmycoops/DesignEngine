@@ -6,17 +6,15 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::{AttrValue, Attributes, BASE_CASE, ColumnValues, ObjectId, Table, attribute_ci, attribute_word, list_fits};
 
-/// The table's level columns, top down: its own levels (Table model, decision 1), else the guess a table saved before
-/// makes from its words columns.
+/// The table's level columns, top down: its own levels (Table model, decision 1).
 pub fn levels(table: &Table) -> Vec<String> {
     table.level_names()
 }
 
-/// The defaults a run gave levels a block has no value for (pit `Pit`), from the table's `levels` attribute
-/// (`pit=Pit;strip;block;seam;bench`). A table written before it has none.
-pub fn level_defaults(attributes: &Attributes) -> Vec<(String, String)> {
-    let Some(AttrValue::Text(levels)) = attributes.get("levels") else { return Vec::new() };
-    levels.split(';').filter_map(|l| l.split_once('=')).map(|(a, d)| (a.to_string(), d.to_string())).collect()
+/// The default word of each of the table's levels that has one (pit `Pit`): where a solid with no word for the level
+/// is placed, kept on the level itself (decision 0129, workstream 3).
+pub fn level_defaults(table: &Table) -> Vec<(String, String)> {
+    table.level_defaults()
 }
 
 /// The words a solid's attributes give a table's levels, top down, as the run placed it: its own word, else the level's
@@ -110,7 +108,7 @@ impl TableLeaves {
         let row = |i: usize| -> Vec<String> { words.iter().map(|v| v.and_then(|v| v[i].clone()).unwrap_or_default()).collect() };
         let held = (0..table.rows()).map(row).collect();
         let kept = when.values().any(|l| !l.trim().is_empty()).then(|| rows_fitting(table, when).into_iter().map(row).collect());
-        TableLeaves { defaults: level_defaults(attributes), case: case_of(attributes), levels, held, kept }
+        TableLeaves { defaults: level_defaults(table), case: case_of(attributes), levels, held, kept }
     }
 
     /// The solid's leaf in the table, if it's of the table's case and the table holds that leaf.

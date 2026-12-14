@@ -153,9 +153,9 @@ pub struct Ranges<'a> {
 }
 
 impl<'a> Ranges<'a> {
-    /// A table's ranges, its levels, and the defaults its `levels` attribute gives (pit `Pit`).
-    pub fn of(table: &'a Table, attributes: &Attributes) -> Ranges<'a> {
-        Ranges { ranges: &table.ranges, levels: crate::leaves::levels(table), defaults: crate::leaves::level_defaults(attributes) }
+    /// A table's ranges, its levels, and each level's default word (pit `Pit`).
+    pub fn of(table: &'a Table) -> Ranges<'a> {
+        Ranges { ranges: &table.ranges, levels: crate::leaves::levels(table), defaults: crate::leaves::level_defaults(table) }
     }
 
     /// No table's: words that name a range fit nothing.
@@ -325,12 +325,11 @@ mod tests {
         attributes.insert("strip".into(), AttrValue::Number(3.0));
         attributes.insert("block".into(), AttrValue::Text("B1".into()));
         attributes.insert("seam".into(), AttrValue::Text("U".into()));
-        let mut on = Attributes::new();
-        on.insert("levels".into(), AttrValue::Text("pit=Pit;strip;block;seam".into()));
         let ranges = vec![picked.clone()];
         let mut owner = t.clone();
         owner.ranges = ranges;
-        let set = Ranges::of(&owner, &on);
+        owner.levels[0].default = Some("Pit".into());
+        let set = Ranges::of(&owner);
         assert!(set.fits(&words(&[("range", "Picked")]), &attributes));
         attributes.insert("strip".into(), AttrValue::Number(2.0));
         assert!(!set.fits(&words(&[("range", "Picked")]), &attributes));

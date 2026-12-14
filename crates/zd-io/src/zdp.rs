@@ -1021,10 +1021,25 @@ pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration],
     if manifest.version < this_version {
         let values = ValuesIn(&tables);
         let mut stored = Stored::new().with_values(&values).with_run_log(run_log.take());
-        let kept: Vec<(usize, usize)> = (0..rows).filter_map(|row| body[row].take().map(|json| (row, stored.push(&kinds[row], &names[row], json)))).collect();
+        // A table goes with its attributes, which a step may read and rewrite (decision 0129: a level's default word
+        // was kept in one).
+        let mut kept: Vec<(usize, usize)> = Vec::new();
+        for row in 0..rows {
+            let Some(json) = body[row].take() else { continue };
+            let at = if kinds[row] == "table" {
+                let held = serde_json::to_string(&attributes[row]).map_err(|e| StoreError::Format(format!("{OBJECTS}: attributes of '{}': {e}", names[row])))?;
+                stored.push_with_attributes(&kinds[row], &names[row], json, held)
+            } else {
+                stored.push(&kinds[row], &names[row], json)
+            };
+            kept.push((row, at));
+        }
         converted.extend(migrate(&mut stored, manifest.version, steps).map_err(StoreError::Format)?);
         for (row, at) in kept {
             body[row] = Some(stored.body(at).to_string());
+            if let Some(held) = stored.attributes(at).filter(|_| stored.rewritten()) {
+                attributes[row] = serde_json::from_str(held).map_err(|e| StoreError::Format(format!("{OBJECTS}: attributes of '{}': {e}", names[row])))?;
+            }
         }
         run_log = stored.take_run_log();
         rewritten = stored.rewritten();

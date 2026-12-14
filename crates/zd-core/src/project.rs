@@ -1121,6 +1121,7 @@ mod tests {
                 ],
                 calculated: Vec::new(),
                 objects: false,
+                levels: ["strip", "block", "seam", "bench"].iter().map(|l| crate::TableLevel::new(l)).collect(),
                 ..Default::default()
             }))
         };

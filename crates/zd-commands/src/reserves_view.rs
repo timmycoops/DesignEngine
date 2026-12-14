@@ -126,7 +126,7 @@ pub(crate) fn children_of(table: Option<&Table>, level: &str, words: &[String], 
             let (x, y) = (zd_core::table_model::bench_place(&a.0), zd_core::table_model::bench_place(&b.0));
             x.0.cmp(&y.0).then(x.1.total_cmp(&y.1))
         });
-    } else if !level.eq_ignore_ascii_case("seam") {
+    } else if !zd_core::table_model::is_seam_level(level) {
         groups.sort_by(|a, b| natural(&a.0, &b.0));
     }
     // Leaves with no value last, whatever the level.
@@ -194,6 +194,10 @@ pub struct TableModelView {
     pub fields: Vec<FieldView>,
     pub fraction_sets: Vec<zd_core::FractionSet>,
     pub horizons: Vec<String>,
+    /// The reserves dataflow that places the table's blocks, by name, and the levels it writes each run: their default
+    /// words are the dataflow's, shown here and changed there (decision 0129, workstream 3). None on any other table,
+    /// where a level's default word is set on the table.
+    pub defaults_from: Option<(String, Vec<String>)>,
 }
 
 pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView {
@@ -225,7 +229,12 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
     let level_words = kept.level_words();
     let rows_at = kept.levels.iter().zip(&level_words).map(|(l, w)| l.positions.iter().map(|p| w.iter().filter(|x| *x == p).count()).collect()).collect();
     let first_at = kept.levels.iter().zip(&level_words).map(|(l, w)| l.positions.iter().map(|p| w.iter().position(|x| x == p)).collect()).collect();
-    TableModelView { off_lists: kept.off_lists(), rows_at, first_at, levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table) }
+    let defaults_from = table.reserves_step().map(|step| {
+        let dataflow = project.object(step.dataflow).map_or_else(|| "its reserves dataflow".to_string(), |o| o.name.clone());
+        let written = kept.levels.iter().filter(|l| table.column(&l.name).is_none_or(|c| c.kind.is_plain_written())).map(|l| l.name.clone()).collect();
+        (dataflow, written)
+    });
+    TableModelView { off_lists: kept.off_lists(), rows_at, first_at, levels: kept.levels, new_positions, words, fields, fraction_sets: table.fraction_sets.clone(), horizons: horizon_order(project, table), defaults_from }
 }
 
 /// Each node of a table with the nodes next to it, by name.
@@ -423,7 +432,7 @@ fn words_of(values: &[Option<String>], leaves: &[usize], stack: &HashMap<String,
 /// in some blocks). Where two seams are never in one column, the one met first comes first.
 fn seam_order(table: &Table) -> HashMap<String, usize> {
     let levels = levels(table);
-    let Some(at) = levels.iter().position(|l| l.eq_ignore_ascii_case("seam")) else { return HashMap::new() };
+    let Some(at) = levels.iter().position(|l| zd_core::table_model::is_seam_level(l)) else { return HashMap::new() };
     let words = level_words(table, &levels);
     let case = match table.column("case").map(|c| &c.values) {
         Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
@@ -490,9 +499,9 @@ pub fn children_sum(b: &Breakdown, field: &str) -> Option<(f64, f64)> {
 /// leaf of the table, or whose leaf or block has no value, is left out.
 pub fn values_by_solid<'a>(table: &Table, attributes: &Attributes, column: &str, by_block: bool, solids: impl IntoIterator<Item = (zd_core::ObjectId, &'a Attributes)>) -> Vec<(zd_core::ObjectId, f64)> {
     let levels = levels(table);
-    let defaults = level_defaults(attributes);
+    let defaults = level_defaults(table);
     let case = case_of(attributes);
-    let depth = if by_block { levels.iter().position(|l| l.eq_ignore_ascii_case("seam")).unwrap_or(levels.len().saturating_sub(1)) } else { levels.len() };
+    let depth = if by_block { zd_core::table_model::levels_above_seam(&levels) } else { levels.len() };
     // Each row's words for the levels, cut to the depth: the leaves under each key.
     let words: Vec<&Vec<Option<String>>> = levels
         .iter()
@@ -565,6 +574,7 @@ mod tests {
             objects: false,
             ..Default::default()
         }
+        .with_levels_from_words()
     }
 
     /// Three sections in the stack U, M and L (app review brief, 17 Nov, item 5): block B1, met first, has only M and L
@@ -585,7 +595,8 @@ mod tests {
             calculated: Vec::new(),
             objects: false,
             ..Default::default()
-        };
+        }
+        .with_levels_from_words();
         let words = |node: &[&str], column: &str| {
             let node: Vec<String> = node.iter().map(|w| w.to_string()).collect();
             let b = breakdown(&table, &node, &[]).unwrap();
@@ -666,7 +677,8 @@ mod tests {
             calculated: Vec::new(),
             objects: false,
             ..Default::default()
-        };
+        }
+        .with_levels_from_words();
         assert_eq!(LEAVES_SHOWN, 5_000);
         let b = breakdown_leaves(&table, &["1".into()]).unwrap();
         assert_eq!((b.columns.len(), b.hidden), (5_001, 1), "the total and 5,000 leaves, one not shown");
@@ -803,5 +815,25 @@ mod tests {
         assert_eq!(by_leaf, [(ids[0], 1_000.0), (ids[1], 3_000.0), (ids[2], 2_000.0), (ids[3], 4_000.0)]);
         let by_block = values_by_solid(&t, &table_attrs, "ROM\\Coal\\volume", true, given());
         assert_eq!(by_block, [(ids[0], 6_000.0), (ids[1], 6_000.0), (ids[2], 6_000.0), (ids[3], 4_000.0)]);
+
+        // One seam test (decision 0129, workstream 3): the level named Horizon is the seam, so a block is still the
+        // levels above it, B10's 6,000 m³ for each of its solids. Read as all levels but the last, B10's U would be a
+        // block of its own, 4,000 m³.
+        let mut h = table();
+        h.columns[3].name = "Horizon".into();
+        h.levels[2].name = "Horizon".into();
+        let tagged: Vec<Attributes> = solids
+            .iter()
+            .map(|a| a.iter().map(|(k, v)| (if k == "seam" { "Horizon".to_string() } else { k.to_string() }, v.clone())).collect())
+            .collect();
+        let by_block = values_by_solid(&h, &table_attrs, "ROM\\Coal\\volume", true, ids.iter().copied().zip(tagged.iter()));
+        assert_eq!(by_block, [(ids[0], 6_000.0), (ids[1], 6_000.0), (ids[2], 6_000.0), (ids[3], 4_000.0)]);
+        // And a solid with no word for a level is placed in the level's default word, kept on the level.
+        let mut west = table();
+        west.columns.insert(1, TableColumn::text("pit", vec![Some("West".to_string()); 4]));
+        west.levels.insert(0, zd_core::TableLevel::new("pit").with_default(Some("West")));
+        assert_eq!(values_by_solid(&west, &table_attrs, "ROM\\Coal\\volume", false, given()), by_leaf, "no solid names a pit: each is in West");
+        west.levels[0].default = None;
+        assert!(values_by_solid(&west, &table_attrs, "ROM\\Coal\\volume", false, given()).is_empty(), "with no default word a solid with no pit is on no leaf");
     }
 }
