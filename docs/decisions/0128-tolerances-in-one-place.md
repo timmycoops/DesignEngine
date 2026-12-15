@@ -64,7 +64,7 @@ Agreed by Tim on 2026-12-15, before any value moved.
    ways to be exactly equal. The finest detail seen in real solids is hundredths of a millimetre (0053), ten times
    coarser than a micron. Eleven tolerances were to move: seven for points (five from a nanometre, two from a tenth
    of a micron), two for places along a line (from a nanometre) and two for heights (from a tenth of a micron).
-   Eight did, two did as distances only, and the drape did not: see Built.
+   Eight did, two did as distances only, and the drape did once the reason it folded a face was fixed: see Built.
    `tol.rs` names the value once, `ROUNDING`, and a group brought to it takes it from there.
 2. **The seven at a millimetre stay**, because each covers something other than the arithmetic: the weld of a
    face's pieces and the two road tolerances tied to it (0049); a vertex on a bounding string and strings at one
@@ -199,6 +199,39 @@ with a corner moved by 1.34 microns at most, none with other counts or flags). N
 solid between surfaces is the same to the last bit, bar the 205 that list their triangles in another order as two
 runs of one build do. The most a volume differs is 3.1e-14 as a share, as on `main`.
 
+**Step two, the drape** (2026-12-15, Tim: "Find why the face folds at a micron", then "Yes, go ahead"). `DRAPE_SAME`
+takes `ONE_POINT`, so every rounding tolerance for points is a micron.
+
+Why a face folded there at a micron. The drape cuts a face triangle that lies on a grid into the pieces of the
+grid's triangles under it, makes corners of a piece within `DRAPE_SAME` of each other one, and then asks whether the
+pieces add up to the triangle: if not, the grid does not cover it and it is left as it was. On the Grid template
+project a face has a sliver 30 m long and 2.5 mm wide at one end. Where its two long edges cross a grid line 9 mm
+from its tip they are 0.9 microns apart, so at a micron a piece 13 m long lost that end, and the pieces came 9.5e-6 m2
+short (twice the area) against 1e-6 allowed; at a tenth of a micron they are 1e-9 short. The sliver was taken as not
+covered and left as a chord between two draped neighbours, fanned from its middle to the corners its edges gained;
+the two of those nearest the tip are within the weld's micron, and welded they made the two fan triangles there one
+triangle, written twice and facing opposite ways.
+
+The fix is in the cover, not the tolerance: `clip` now gives the plan area a face triangle and a grid triangle share,
+measured before corners are made one and about the piece's own corner (mine grid coordinates multiplied together
+lose an area this small), and the cover is the sum of those. Which triangles are draped no longer depends on
+`DRAPE_SAME`.
+
+Test, at mine grid coordinates on a grid bent at every line (RL 100 + 0.0005 x2): a sliver 30 m by 2.5 mm, its tip
+8 mm past a grid line so its edges are 0.67 microns apart there, between a triangle to its north and one to its
+south. All three are draped and none left or fanned; every corner is on the grid to 1e-9 m; no triangle is written
+twice; the plan area is the three triangles' own to 1e-6 m2; it is one sheet. With the cover measured as before, the
+sliver is left and fanned, and a corner of the fan is off the grid. The engine's 1,484 tests pass.
+
+On the projects, `main` against the fix with the drape at a micron: every recorded face run (396 run again, 22
+refused by both builds) of 29 project files and 17 folders, 26,026 objects, counts only. The drape is called nowhere
+else, so no other run can move. 25,750 objects are the same to the last bit. 276 faces have fewer corners and
+triangles, none more: 4,710,902 corners become 4,710,145 and 8,982,911 triangles 8,981,397. In those faces 805
+corners are gone and 48 are placed anew, 0.52 m from an old corner at most. No face's area differs by more than
+2.1e-16 as a share, no validity flag differs on any object, and no face gains or loses a triangle written twice. The 276 are in
+fifteen projects: the four Grid template ones, three large mines (two faces each) and eight client projects. The
+face runs took 763 s on `main` and 741 s on the fix.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -209,9 +242,14 @@ runs of one build do. The most a volume differs is 3.1e-14 as a share, as on `ma
   parameters a planner sets, not rounding, and stay where they are.
 - A redraw no longer drops two vertices at one place outside the stretch redrawn. Nothing here did so in the five
   redraws recorded.
-- The drape of a sheet on its grid is the one rounding tolerance for points not at a micron. Why a face folds there
-  at a micron is not found: the drape drops a clipped corner and a crossing near a segment's end by the one
-  tolerance, and what joins the pieces afterwards writes a sliver twice.
+- Twenty faces of the four Grid template projects, five in each, have two triangles written twice, on `main` and
+  after the drape's fix alike. One was traced: a sliver's two long edges gain corners 1.13 microns apart where they
+  cross a grid line, just over the weld, so they stay two, and the stitch then splits the triangle beside it at one
+  of them and writes a triangle that is already there. Not fixed, and the other faces not traced.
+- A face triangle left off its grid between two draped ones is fanned from its middle to the corners its edges
+  gained, and two of those within the weld's micron of each other still make one triangle written twice. The drape's
+  fix stops a covered sliver being left; one left for another reason (the grid does not cover it, or it is more than
+  half a metre off) could still fold so.
 - A face that crosses itself by less than a micron is no longer said to. Nothing here that reached a cut did.
 - Two runs of one build list some solids' triangles in another order (177 of 113,959 objects here), with every
   corner the same. A project saved twice from the same runs is then not the same file to the byte. Found by step

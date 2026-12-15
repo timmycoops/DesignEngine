@@ -20,6 +20,6 @@ paths:
   two places along a line being one, a height being on a target. A group brought to it names it once and its
   tolerances take it from there; a new tolerance of that kind takes its group's value, not a number of its own. A
   tolerance of a millimetre covers something else (the face weld of 0049, data written to three decimals, a least
-  piece or width) and its note says what. Heights, places along a line and points are done; `DRAPE_SAME` alone
-  stays finer, with its reason. A tolerance used as a distance in one place and as something else in another (a
-  share of a segment, an angle) is two tolerances.
+  piece or width) and its note says what. Heights, places along a line and points are done, the drape included. A
+  tolerance used as a distance in one place and as something else in another (a share of a segment, an angle) is
+  two tolerances.
