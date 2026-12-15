@@ -62,8 +62,9 @@ Agreed by Tim on 2026-12-15, before any value moved.
    and a height being on a target. It is the value most of each group already held. A northing of 7,500,000 m is
    held to about a nanometre, so a nanometre's tolerance on mine grid coordinates asks two corners worked out two
    ways to be exactly equal. The finest detail seen in real solids is hundredths of a millimetre (0053), ten times
-   coarser than a micron. Eleven tolerances move: seven for points (five from a nanometre, two from a tenth of a
-   micron), two for places along a line (from a nanometre) and two for heights (from a tenth of a micron).
+   coarser than a micron. Eleven tolerances were to move: seven for points (five from a nanometre, two from a tenth
+   of a micron), two for places along a line (from a nanometre) and two for heights (from a tenth of a micron).
+   Eight did, two did as distances only, and the drape did not: see Built.
    `tol.rs` names the value once, `ROUNDING`, and a group brought to it takes it from there.
 2. **The seven at a millimetre stay**, because each covers something other than the arithmetic: the weld of a
    face's pieces and the two road tolerances tied to it (0049); a vertex on a bounding string and strings at one
@@ -157,6 +158,47 @@ On the projects, against the heights change: nothing moved. Every corner of ever
 same to the last bit, the five redraws included; 164 objects list their triangles in another order, as between two
 runs of one build.
 
+**Step two, points** (2026-12-15). The group takes `ROUNDING` through `ONE_POINT`, all but the drape. Six move:
+`ROAD_AT_VERTEX` from a tenth of a micron, and `RAMP_SAME_POINT`, `STRIPS_SAME_POINT`, `CROSSINGS_COINCIDENT`,
+`WALL_NEAR` and `FILLET_SAME` from a nanometre. The seven at a micron held it already; `FACE_SHEET_WELD` and its two
+road tolerances stay at a millimetre.
+
+`FILLET_SAME` was doing two jobs, as the redraw's tolerance was. As a distance (a corner written twice is one corner)
+it moves to a micron. As an angle, how far a corner must turn past the limit, it keeps 1e-9 rad under its own name,
+`FILLET_TURNS_PAST`, with the sines and shares.
+
+`DRAPE_SAME` does not move. Each of the seven was run alone at a micron on every project's recorded face runs (384
+runs, 23,878 objects). At a micron the drape of a sheet on its grid left 270 faces with fewer corners (760 of 4.57
+million), every corner that stayed where it was, and nine faces of the Grid template projects each with a sliver
+20 m long written twice, folded back on itself: two edges shared by four triangles where at a tenth of a micron there
+are none. So it stays at a tenth of a micron, its note says why, and it moves once a face no longer folds there.
+
+What each of the other six does alone, on the same 384 runs:
+
+- `ROAD_AT_VERTEX`, `RAMP_SAME_POINT`, `STRIPS_SAME_POINT`, `FILLET_SAME`: nothing, to the last bit.
+- `WALL_NEAR`: 467 faces and lines with a corner moved, the most 1.34 microns (143 by under a micron, 324 by 1 to
+  1.34); 144 with another number of corners or triangles (88 with fewer, 56 with more; 465,406 corners become
+  465,363 and 553,136 triangles 553,224); the most an area moves is 2.3e-11 as a share. On one face of 69,142
+  triangles and 744,532 m2, written out at both values: 484 corners move by under a micron, about twenty are placed
+  otherwise where the wall's edges close on each other, and the area differs by 0.00002 m2. Eight faces have one more
+  edge on their outline. No face gains an empty triangle, an edge shared by three or a crossing.
+- `CROSSINGS_COINCIDENT`: no corner or triangle moves. Eight faces of the Grid template projects that are said to
+  cross themselves at a nanometre are not said to at a micron: the crossing is shallower than a micron. Each already
+  has three empty triangles and five edges shared by three or more, and is still said to have them.
+
+Tests: a triangle pierced half a micron deep is no crossing at the finest tolerance, one 2 microns deep and one a
+centimetre deep each are, the last at its known place; a corner written twice half a micron apart is filleted as one
+corner, every vertex of the arc 20 m from its centre to 1e-6 m, and a centimetre apart as two. Both fail at the old
+value. `WALL_NEAR`, `RAMP_SAME_POINT`, `STRIPS_SAME_POINT` and `ROAD_AT_VERTEX` have no test of their own at a micron:
+they are checked by the tests there already and by the projects. The engine's 1,483 tests pass.
+
+On the projects, the six together against the places along a line change, 1,496 runs and 113,959 objects: what
+`WALL_NEAR` and `CROSSINGS_COINCIDENT` do alone, and nothing else. It is all in face runs (`face.project`,
+`face.step`), in six projects: the four Grid template ones, the large pit (one face) and one client project (35 faces
+with a corner moved by 1.34 microns at most, none with other counts or flags). No solid moved: every cut, slice and
+solid between surfaces is the same to the last bit, bar the 205 that list their triangles in another order as two
+runs of one build do. The most a volume differs is 3.1e-14 as a share, as on `main`.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -167,6 +209,10 @@ runs of one build.
   parameters a planner sets, not rounding, and stay where they are.
 - A redraw no longer drops two vertices at one place outside the stretch redrawn. Nothing here did so in the five
   redraws recorded.
+- The drape of a sheet on its grid is the one rounding tolerance for points not at a micron. Why a face folds there
+  at a micron is not found: the drape drops a clipped corner and a crossing near a segment's end by the one
+  tolerance, and what joins the pieces afterwards writes a sliver twice.
+- A face that crosses itself by less than a micron is no longer said to. Nothing here that reached a cut did.
 - Two runs of one build list some solids' triangles in another order (177 of 113,959 objects here), with every
   corner the same. A project saved twice from the same runs is then not the same file to the byte. Found by step
   two's check and not looked into.

@@ -20,39 +20,47 @@ const ROUNDING: f64 = 1e-6;
 
 // Two points are one point (m)
 
+/// The one value for this group where it only covers rounding in the arithmetic: a micron (0128, step two).
+const ONE_POINT: f64 = ROUNDING;
+
 /// Points closer than this in plan (m) are one point: well under any tolerance a planner sets, well over the
 /// rounding of mine grid coordinates.
-pub(crate) const POLYGONS_SAME_POINT: f64 = 1e-6;
+pub(crate) const POLYGONS_SAME_POINT: f64 = ONE_POINT;
 /// Plan distance under which a road's start is on a toe vertex (m).
-pub(crate) const ROAD_SAME_POINT: f64 = 1e-6;
+pub(crate) const ROAD_SAME_POINT: f64 = ONE_POINT;
 /// Plan distance under which two string vertices are one (m).
-pub(crate) const WALL_SAME_POINT: f64 = 1e-6;
+pub(crate) const WALL_SAME_POINT: f64 = ONE_POINT;
 /// How close two points of a face are to be the same point (m).
-pub(crate) const FACE_WELD: f64 = 1e-6;
+pub(crate) const FACE_WELD: f64 = ONE_POINT;
 /// Points closer than this (m) are the same point.
-pub(crate) const SELF_UNION_SNAP: f64 = 1e-6;
+pub(crate) const SELF_UNION_SNAP: f64 = ONE_POINT;
 /// A vertex this close in plan to one already there is that vertex (m).
-pub(crate) const VERTICES_ON_A_VERTEX: f64 = 1e-6;
+pub(crate) const VERTICES_ON_A_VERTEX: f64 = ONE_POINT;
 /// Used in `across_a_road_end` in `face.rs`, where it was written with no note.
-pub(crate) const FACE_ROAD_END_SAME_POINT: f64 = 1e-6;
-/// Plan points closer than this (m) are one corner.
+pub(crate) const FACE_ROAD_END_SAME_POINT: f64 = ONE_POINT;
+/// Plan points closer than this (m) are one corner. Kept at a tenth of a micron on purpose (0128, step two): at a
+/// micron, nine faces of the Grid template projects each came out with a sliver 20 m long written twice, folded back
+/// on itself, where at this value they have none. It takes `ONE_POINT` once a face no longer folds there.
 pub(crate) const DRAPE_SAME: f64 = 1e-7;
 /// Plan distance within which a road passes through a wall's vertex (m).
-pub(crate) const ROAD_AT_VERTEX: f64 = 1e-7;
+pub(crate) const ROAD_AT_VERTEX: f64 = ONE_POINT;
 /// Plan distance under which two points are one (m).
-pub(crate) const RAMP_SAME_POINT: f64 = 1e-9;
+pub(crate) const RAMP_SAME_POINT: f64 = ONE_POINT;
 /// Corners closer than this (m) are one point, whichever faces they're on.
-pub(crate) const STRIPS_SAME_POINT: f64 = 1e-9;
+pub(crate) const STRIPS_SAME_POINT: f64 = ONE_POINT;
 /// Faces and points closer than this (m) coincide: rounding, in mine grid coordinates worked about
-/// a whole-metre origin.
-pub const CROSSINGS_COINCIDENT: f64 = 1e-9;
+/// a whole-metre origin. A crossing shallower than this is not a crossing: the finest tolerance a search for
+/// crossings is run at.
+pub const CROSSINGS_COINCIDENT: f64 = ONE_POINT;
 /// Room for rounding on a position (m).
-pub(crate) const WALL_NEAR: f64 = 1e-9;
-/// Used through `fillet.rs`, where it was written with no note.
-pub(crate) const FILLET_SAME: f64 = 1e-9;
+pub(crate) const WALL_NEAR: f64 = ONE_POINT;
+/// Vertices of a string to be rounded closer than this in plan are one vertex, and a radius within this of the one
+/// asked for is the one asked for (m).
+pub(crate) const FILLET_SAME: f64 = ONE_POINT;
 /// How close two corners of a face's pieces are to be made one (m), as `face.join` welds a strip's faces (0049). A
 /// corner worked out two ways, by a road climbing the wall and by the wall above it, or a wall that only just survives
-/// to the crest, lands a hair from itself, and the sliver between the two can fold.
+/// to the crest, lands a hair from itself, and the sliver between the two can fold. A weld, not rounding: kept at a
+/// millimetre on purpose, with the two road tolerances below that are tied to it (0128, step two).
 pub(crate) const FACE_SHEET_WELD: f64 = 1e-3;
 /// How close in plan a corner is to a road's bottom edge, or to an end of it, to be on it: the millimetre a face's
 /// pieces are welded at.
@@ -152,6 +160,9 @@ pub(crate) const WALL_TURNS: f64 = 1e-3;
 /// Under this, as a share of the way out, a hip after a closing goes neither out nor in: its neighbours are back to
 /// back.
 pub(crate) const WALL_BACK_TO_BACK: f64 = 1e-3;
+/// A corner is rounded where it turns more than the angle asked for by more than this (radians): an angle, not a
+/// distance. It was one constant with `FILLET_SAME` until step two of 0128.
+pub(crate) const FILLET_TURNS_PAST: f64 = 1e-9;
 /// Where a stretch of a string is redrawn, a place along the string this close to a vertex, counted in vertices, is
 /// that vertex: a share of a segment, not a distance, so not the micron of a place along a line (0128, step two).
 /// It was one constant with `STRING_REDRAWN_SAME` until then.
