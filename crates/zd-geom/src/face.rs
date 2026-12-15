@@ -153,6 +153,8 @@ pub struct Face {
     pub too_close: Vec<TooClose>,
     /// Corners of the face's pieces made one with another within a millimetre, and the furthest any was apart (m).
     pub welded: (usize, f64),
+    /// Triangles two of the face's parts both had, a fold with nothing between them, taken out.
+    pub folded: usize,
     /// What was laid on the grids it was built to (decision 0064): berms registered on a grid lie on it, not on chords
     /// across its cells.
     pub draped: crate::GridDrape,
@@ -465,9 +467,9 @@ fn face_with_roads(toe: &Polyline, register: &TriMesh, side: OffsetSide, directi
             Ok(()) => {
                 face.no_roads.extend(held_back.into_values());
                 face.no_roads.sort_by_key(|n| n.ramp);
-                let (surface, welded) = face_sheet(&face.meshes, &face.meets);
+                let (surface, welded, folded) = face_sheet(&face.meshes, &face.meets);
                 let (surface, draped) = crate::drape_on_grids(&surface, &grids_of(register, steps));
-                return Ok(Face { surface, welded, draped, benches: face.benches, steps: face.steps, roads: face.roads, no_roads: face.no_roads, berm_line: face.berm_line, edits: face.edits, join_notes: face.join_notes, met: face.met, too_close: face.too_close });
+                return Ok(Face { surface, welded, folded, draped, benches: face.benches, steps: face.steps, roads: face.roads, no_roads: face.no_roads, berm_line: face.berm_line, edits: face.edits, join_notes: face.join_notes, met: face.met, too_close: face.too_close });
             }
             Err(e @ GeomError::Refused(_)) => return Err(e),
             Err(e) => {
@@ -652,7 +654,8 @@ pub(crate) fn weld<'a>(meshes: impl IntoIterator<Item = &'a TriMesh>) -> TriMesh
 fn weld_within<'a>(meshes: impl IntoIterator<Item = &'a TriMesh>, tolerance: f64) -> (TriMesh, usize, f64) {
     let (mut merged, mut furthest) = (0, 0.0_f64);
     let mut out = TriMesh::default();
-    let mut numbered: HashMap<[i64; 3], u32> = HashMap::new();
+    // Every corner in a cell: two can share one and be further apart than `tolerance`, corner to corner of it.
+    let mut numbered: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
     for mesh in meshes {
         let renumbered: Vec<u32> = mesh
             .vertices
@@ -661,7 +664,7 @@ fn weld_within<'a>(meshes: impl IntoIterator<Item = &'a TriMesh>, tolerance: f64
                 let cell = p.map(|c| (c / tolerance).round() as i64);
                 let apart = |q: [f64; 3]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
                 let same = |v: &u32| apart(out.vertices[*v as usize]) <= tolerance;
-                match cells_round(cell).find_map(|c| numbered.get(&c).filter(|v| same(v)).copied()) {
+                match cells_round(cell).find_map(|c| numbered.get(&c)?.iter().find(|v| same(v)).copied()) {
                     Some(v) => {
                         let gap = apart(out.vertices[v as usize]);
                         if gap > WELD {
@@ -672,7 +675,7 @@ fn weld_within<'a>(meshes: impl IntoIterator<Item = &'a TriMesh>, tolerance: f64
                     }
                     None => {
                         out.vertices.push(*p);
-                        numbered.insert(cell, out.vertices.len() as u32 - 1);
+                        numbered.entry(cell).or_default().push(out.vertices.len() as u32 - 1);
                         out.vertices.len() as u32 - 1
                     }
                 }
@@ -692,9 +695,53 @@ fn weld_within<'a>(meshes: impl IntoIterator<Item = &'a TriMesh>, tolerance: f64
 /// them, and stitched where a corner of one lies part way along an edge of another, as it does where a wall has no
 /// height and its crest runs along the berm's line with its own vertices (fault 5 of decision 0034: a sliver of a
 /// crack, with no area, that left the face in more than one loop). Nothing moves.
-fn face_sheet(meshes: &[TriMesh], meets: &[[f64; 3]]) -> (TriMesh, (usize, f64)) {
+fn face_sheet(meshes: &[TriMesh], meets: &[[f64; 3]]) -> (TriMesh, (usize, f64), usize) {
     let (welded, merged, furthest) = weld_within(meshes, SHEET_WELD);
-    (crate::strips::stitch(split_at(welded, meets, SHEET_WELD), SHEET_WELD).0, (merged, furthest))
+    let (mut sheet, mut folded) = without_folds(split_at(welded, meets, SHEET_WELD));
+    // A fold can show only once an edge is split where a corner of another part lies on it, and with it gone another
+    // edge can be left to split.
+    for _ in 0..4 {
+        let (stitched, gone) = without_folds(crate::strips::stitch(sheet, SHEET_WELD).0);
+        (sheet, folded) = (stitched, folded + gone);
+        if gone == 0 {
+            break;
+        }
+    }
+    (sheet, (merged, furthest), folded)
+}
+
+/// A sheet without the triangles it holds twice, and how many went. Two of a face's parts built over the same ground
+/// give the same triangle twice once they're welded: where a road's entrance moves a wall's toe back onto the foot of
+/// the wall below, that wall goes up to its crest and the berm on it comes back down the same triangles to the toe
+/// above. The two are a fold with nothing between them, not part of the face, so both go and the sheet either side
+/// meets along the foot. A third copy would stay.
+fn without_folds(mut mesh: TriMesh) -> (TriMesh, usize) {
+    let corners = |t: &[u32; 3]| {
+        let mut c = *t;
+        c.sort_unstable();
+        c
+    };
+    let mut copies: HashMap<[u32; 3], usize> = HashMap::new();
+    for t in &mesh.triangles {
+        *copies.entry(corners(t)).or_default() += 1;
+    }
+    if copies.values().all(|n| *n == 1) {
+        return (mesh, 0);
+    }
+    // An even number all go; of an odd number, the first stays.
+    let mut left: HashMap<[u32; 3], usize> = copies.into_iter().filter(|(_, n)| *n > 1).map(|(c, n)| (c, n - n % 2)).collect();
+    let before = mesh.triangles.len();
+    let mut kept = Vec::with_capacity(before);
+    for t in mesh.triangles.iter().rev() {
+        match left.get_mut(&corners(t)) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => kept.push(*t),
+        }
+    }
+    kept.reverse();
+    let gone = before - kept.len();
+    mesh.triangles = kept;
+    (mesh, gone)
 }
 
 use crate::tol::FACE_SHEET_WELD as SHEET_WELD;
@@ -2394,7 +2441,7 @@ mod tests {
         let welded = weld(&[wall.clone(), berm.clone()]);
         // The crack touches the outer edge at the wall's corner, so it isn't even a set of separate loops.
         assert!(crate::boundary_loops(&welded).map_or(true, |loops| loops.len() > 1), "welded alone, the corner leaves a crack");
-        let (sheet, (merged, _)) = face_sheet(&[wall, berm], &[]);
+        let (sheet, (merged, _), _) = face_sheet(&[wall, berm], &[]);
         assert_eq!(merged, 0, "nothing a hair apart to weld");
         assert_eq!(crate::boundary_loops(&sheet).unwrap().len(), 1, "one sheet");
         assert_eq!(sheet.vertices, welded.vertices, "nothing moved or added");
@@ -2416,23 +2463,80 @@ mod tests {
     fn a_corner_a_hair_from_itself_is_made_one_within_a_millimetre() {
         let wall = TriMesh::new(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 10.0], [0.0, 10.0, 10.0]], vec![[0, 1, 2], [0, 2, 3]]);
         let berm = |off: f64| TriMesh::new(vec![[0.0, 10.0, 10.0], [10.0 + off, 10.0, 10.0], [10.0, 15.0, 10.0], [0.0, 15.0, 10.0]], vec![[0, 1, 2], [0, 2, 3]]);
-        let (sheet, (merged, furthest)) = face_sheet(&[wall.clone(), berm(4e-4)], &[]);
+        let (sheet, (merged, furthest), _) = face_sheet(&[wall.clone(), berm(4e-4)], &[]);
         assert_eq!(crate::boundary_loops(&sheet).unwrap().len(), 1);
         assert_eq!((sheet.vertices.len(), merged), (6, 1));
         assert!((furthest - 4e-4).abs() < 1e-12, "{furthest}");
         assert!(sheet.vertices.iter().all(|p| p[0] <= 10.0), "the first worked out stays: nothing goes past the wall's corner");
 
         // The wall's corner lies on the berm's longer edge, so the two still meet there, with a 2 mm jog past it.
-        let (apart, (merged, _)) = face_sheet(&[wall, berm(2e-3)], &[]);
+        let (apart, (merged, _), _) = face_sheet(&[wall, berm(2e-3)], &[]);
         assert_eq!((apart.vertices.len(), merged), (7, 0), "2 mm apart is two corners");
         assert_eq!(crate::boundary_loops(&apart).unwrap().len(), 1);
     }
 
+    /// Two corners 1.27 µm apart, further than the weld's micron, can still fall in one cell of its lattice. The weld
+    /// kept one corner a cell, so each put the other out of it, and the next part to bring the same two corners got two
+    /// more: four corners where there are two, and two parts that should share an edge sharing nothing. On the Grid
+    /// template project the stitch then split a triangle at the copy and wrote one already there (0128, step two).
     #[test]
-    fn points_further_apart_than_the_weld_stay_apart() {
-        let left = TriMesh::new(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[0, 1, 2]]);
-        let right = TriMesh::new(vec![[3e-6, 0.0, 0.0], [1.0, 3e-6, 0.0], [1.0, 1.0, 0.0]], vec![[0, 1, 2]]);
-        assert_eq!(weld(&[left, right]).vertices.len(), 6);
+    fn two_corners_in_one_cell_of_the_weld_are_each_one_corner() {
+        let (p, q) = ([-0.45e-6, -0.45e-6, 0.0], [0.45e-6, 0.45e-6, 0.0]);
+        let one = TriMesh::new(vec![p, q, [1.0, 0.0, 0.0]], vec![[0, 1, 2]]);
+        // The same two worked out again, a rounding step off in height.
+        let other = TriMesh::new(vec![[p[0], p[1], 7e-13], [q[0], q[1], -3e-13], [-1.0, 0.0, 0.0]], vec![[1, 0, 2]]);
+        let welded = weld(&[one, other]);
+        assert_eq!(welded.vertices.len(), 4, "the two corners once each, and the two far ones");
+        assert_eq!(welded.triangles, vec![[0, 1, 2], [1, 0, 3]], "the parts share the edge between them");
+        assert_eq!(welded.vertices[..2], [p, q], "the first worked out stay, where they were");
+    }
+
+    /// A berm 5 m wide at RL 0, a wall 1 m high on it, and a wall above whose toe has been moved back onto the foot of
+    /// the wall below, as a road's entrance moves it. The berm on the lower wall then runs from its crest back down to
+    /// that foot: the lower wall's two triangles again. The two are a fold with nothing in it, so all four go, the face
+    /// says so, and what's left is the berm and the upper wall meeting along the foot: 50 m² and 10 m by 5 m, to 1e-9 m².
+    #[test]
+    fn a_wall_and_the_berm_on_it_built_over_the_same_ground_go_as_a_fold() {
+        let (f0, f1, a, b) = ([0.0, 5.0, 0.0], [10.0, 5.0, 0.0], [0.0, 6.0, 1.0], [10.0, 6.0, 1.0]);
+        let berm_below = TriMesh::new(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], f1, f0], vec![[0, 1, 2], [0, 2, 3]]);
+        let wall = TriMesh::new(vec![f0, f1, b, a], vec![[0, 1, 2], [0, 2, 3]]);
+        let berm_on_it = TriMesh::new(vec![a, b, f1, f0], vec![[3, 2, 1], [3, 1, 0]]);
+        let wall_above = TriMesh::new(vec![f0, f1, [10.0, 9.0, 3.0], [0.0, 9.0, 3.0]], vec![[0, 1, 2], [0, 2, 3]]);
+        let (sheet, _, folded) = face_sheet(&[berm_below, wall, berm_on_it, wall_above], &[]);
+        assert_eq!((folded, sheet.triangles.len()), (4, 4));
+        assert_eq!(crate::boundary_loops(&sheet).unwrap().len(), 1, "one sheet");
+        assert!((sheet.area() - 100.0).abs() < 1e-9, "{}", sheet.area());
+    }
+
+    /// The same where the toe above leaves the crest a metre short of its end and drops to the foot: the berm on the
+    /// lower wall is one triangle, a corner of it part way along the wall's crest. The fold shows only once the stitch has
+    /// split the wall's triangle at that corner. Both halves of it go, 1 m by √2 m each way: √2 m² less than the parts
+    /// add up to, to 1e-9 m², and the face is one sheet with no triangle in it twice.
+    ///
+    /// With the wall above at the lower wall's batter, its own end edge runs through the lower crest's end, so the stitch
+    /// gives it that triangle too: three of them, of which the fold's two go and the wall's own stays.
+    #[test]
+    fn a_fold_that_shows_once_an_edge_is_split_goes_too() {
+        let (f0, f1, a, b, m) = ([0.0, 5.0, 0.0], [10.0, 5.0, 0.0], [0.0, 6.0, 1.0], [10.0, 6.0, 1.0], [9.0, 6.0, 1.0]);
+        for (top, triangles) in [(9.0, 7), (8.0, 8)] {
+            let (t0, t1) = ([0.0, top, 3.0], [10.0, top, 3.0]);
+            let berm_below = TriMesh::new(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], f1, f0], vec![[0, 1, 2], [0, 2, 3]]);
+            let wall = TriMesh::new(vec![f0, f1, b, a], vec![[0, 1, 3], [3, 1, 2]]);
+            let berm_on_it = TriMesh::new(vec![m, f1, b], vec![[0, 1, 2]]);
+            let wall_above = TriMesh::new(vec![a, m, f1, t1, t0], vec![[0, 1, 4], [1, 3, 4], [1, 2, 3]]);
+            let parts = [berm_below, wall, berm_on_it, wall_above];
+            let added_up: f64 = parts.iter().map(TriMesh::area).sum();
+            let (sheet, _, folded) = face_sheet(&parts, &[]);
+            assert_eq!((folded, sheet.triangles.len()), (2, triangles), "top at {top}");
+            assert_eq!(crate::boundary_loops(&sheet).unwrap().len(), 1, "one sheet, top at {top}");
+            assert!((sheet.area() - (added_up - 2.0_f64.sqrt())).abs() < 1e-9, "{} of {added_up}", sheet.area());
+            let mut seen = std::collections::HashSet::new();
+            assert!(sheet.triangles.iter().all(|t| {
+                let mut corners = *t;
+                corners.sort_unstable();
+                seen.insert(corners)
+            }));
+        }
     }
 
     #[test]

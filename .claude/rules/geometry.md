@@ -22,4 +22,5 @@ paths:
   tolerance of a millimetre covers something else (the face weld of 0049, data written to three decimals, a least
   piece or width) and its note says what. Heights, places along a line and points are done, the drape included. A
   tolerance used as a distance in one place and as something else in another (a share of a segment, an angle) is
-  two tolerances.
+  two tolerances. A weld that sorts corners into cells keeps every corner in a cell: two can share one and be
+  further apart than the tolerance.

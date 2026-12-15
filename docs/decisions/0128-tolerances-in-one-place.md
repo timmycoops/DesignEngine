@@ -232,6 +232,52 @@ corners are gone and 48 are placed anew, 0.52 m from an old corner at most. No f
 fifteen projects: the four Grid template ones, three large mines (two faces each) and eight client projects. The
 face runs took 763 s on `main` and 741 s on the fix.
 
+**Step two, the faces with a triangle written twice** (2026-12-16, Tim: "Fix the twenty faces the stitch writes
+twice"). Traced on the Grid template project, the twenty had two causes, and neither was the stitch.
+
+Eight of them, the weld. A face's weld sorts corners into cells a tolerance wide and looks in the cells round a
+corner for one within the tolerance. It kept one corner a cell. Two corners in one cell can be further apart than
+the tolerance, corner to corner of it: here 1.13 microns, where a sliver's long edges cross a grid line. Each put the
+other out of the cell, so the next triangle to bring the same two corners found neither and got two more: four
+corners where there are two, and triangles that share an edge sharing nothing. The stitch then found the copies
+lying on an open edge, split a triangle at them and wrote one already there. The weld now keeps every corner in a
+cell (`weld_within` in `face.rs`). The engine's other welds (imports, joined faces, surfaces from strings, polygons,
+the self-union) already did.
+
+Twelve of them, a fold. Where a road's entrance moves a wall's toe back, the toe can land on the foot of the wall
+below, where that wall is low (0.4 m here, running out to nothing in 25 m). The lower wall is built from that foot up
+to its crest, and the berm on it from the crest back down to the toe above, which is the same foot: the same
+triangles, one to three of them, from two parts of the face. One more showed only after the stitch had split the
+lower wall's triangle at a corner of the berm. The two are a fold with nothing in it, not part of the face. A face's
+sheet now loses every triangle it holds twice, both of them, after the weld and again after the stitch, and stitches
+again if any went (`without_folds`); of three the same, one stays, as where the wall above has the lower wall's
+batter and covers the same ground itself. The face counts them (`Face::folded`) and its line of the run's report
+says so: "4 triangles two of its parts both had, a fold with nothing in it, taken out".
+
+Tests: two corners 1.27 microns apart in one cell of the weld, brought by two triangles, come out as two corners
+and a shared edge; a berm, a wall 1 m high, the berm on it built back down to the foot and a wall above standing on
+that foot make one sheet of 100 m2 to 1e-9 with the four folded triangles gone; and the same with the toe above
+leaving the crest a metre short of its end, where the fold shows only after the stitch, comes out √2 m2 less than
+its parts add up to, to 1e-9, one sheet with no triangle in it twice, with the wall above at either batter. The
+engine's 1,486 tests pass.
+
+On the projects, `main` against the fix: every recorded face run (396 run again, 22 refused by both builds) of 29
+project files and 17 folders, 26,026 objects, counts only. A face's sheet is made nowhere else, so no other run can
+move. 25,991 objects are the same to the last bit. 35 faces have fewer corners or triangles and none more (868,237
+corners become 868,186 and 1,684,957 triangles 1,684,830), and no corner of any object moves:
+
+- the eight of the weld: 3 corners, 9 triangles and 6 open edges fewer each, the area the same to 3.4e-12 as a
+  share; the edges two triangles too many shared go from 5 to 0 and the triangles of no area from 3 to 0;
+- the twelve of the fold: 1 corner and 4 triangles fewer each, the area 9.9e-7 less as a share (the fold's own); the
+  edges two triangles too many shared go from 3 to 0. Three edges wound against each other and one triangle of no
+  area stay in each, not traced;
+- fifteen faces of six client projects, the weld again: one corner fewer (two copies made one), one triangle fewer
+  or none, and 3 or 4 fewer open edges each, where a pinhole in the sheet has closed; the area the same to 1.2e-15.
+  None had a triangle written twice.
+
+Triangles written twice go from 40 in 20 faces to none in any. The face runs took 737 s on `main` and 626 s on the
+fix.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -242,10 +288,11 @@ face runs took 763 s on `main` and 741 s on the fix.
   parameters a planner sets, not rounding, and stay where they are.
 - A redraw no longer drops two vertices at one place outside the stretch redrawn. Nothing here did so in the five
   redraws recorded.
-- Twenty faces of the four Grid template projects, five in each, have two triangles written twice, on `main` and
-  after the drape's fix alike. One was traced: a sliver's two long edges gain corners 1.13 microns apart where they
-  cross a grid line, just over the weld, so they stay two, and the stitch then splits the triangle beside it at one
-  of them and writes a triangle that is already there. Not fixed, and the other faces not traced.
+- A fold is taken out where two parts of a face give the same triangles; the walls are still built that way. Two
+  parts over the same ground with different triangles (a wall above at the lower wall's batter, before the stitch
+  gives it the lower wall's corners) are not found, and a fold the drape's own weld makes is not looked for.
+- The twelve Grid template faces that had a fold still have three edges wound against each other and one triangle
+  of no area each. Not traced.
 - A face triangle left off its grid between two draped ones is fanned from its middle to the corners its edges
   gained, and two of those within the weld's micron of each other still make one triangle written twice. The drape's
   fix stops a covered sliver being left; one left for another reason (the grid does not cover it, or it is more than
