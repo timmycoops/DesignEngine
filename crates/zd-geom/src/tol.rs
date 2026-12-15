@@ -78,23 +78,27 @@ pub(crate) const TIN_ON_THE_BOUND: f64 = 1e-3;
 
 // Two places along a line are one place
 
+/// The one value for this group where it only covers rounding in the arithmetic: a micron (0128, step two).
+const ONE_PLACE: f64 = ROUNDING;
+
 /// Crossings of a solid closer than this along an edge are one (m).
-pub(crate) const RULE_SAME_CROSSING: f64 = 1e-6;
+pub(crate) const RULE_SAME_CROSSING: f64 = ONE_PLACE;
 /// Crossings closer together along a line than this are the one crossing, as where a string's vertex lies on it (m).
-pub(crate) const STRING_SAME_CROSSING: f64 = 1e-6;
+pub(crate) const STRING_SAME_CROSSING: f64 = ONE_PLACE;
 /// A cut this close to an end of an edge is at that end (m).
-pub(crate) const STRING_AT_THE_END: f64 = 1e-6;
+pub(crate) const STRING_AT_THE_END: f64 = ONE_PLACE;
 /// Cuts closer together along a string than this are the one cut, as where a cutting string passes through a vertex
 /// and so crosses both segments that meet there (m).
-pub(crate) const STRING_CUT_SAME_CUT: f64 = 1e-6;
+pub(crate) const STRING_CUT_SAME_CUT: f64 = ONE_PLACE;
 /// How far a surface's line may run backwards along the section (m): rounding, not a real fold.
-pub(crate) const SECTION_FILL_ALONG_TOLERANCE: f64 = 1e-6;
+pub(crate) const SECTION_FILL_ALONG_TOLERANCE: f64 = ONE_PLACE;
 /// A place along a string closer to a vertex than this is that vertex (m).
-pub(crate) const STRING_CUT_AT_A_VERTEX: f64 = 1e-9;
-/// Used in `string.rs` where a stretch of a string is redrawn, written there with no note.
-pub(crate) const STRING_REDRAWN_SAME: f64 = 1e-9;
+pub(crate) const STRING_CUT_AT_A_VERTEX: f64 = ONE_PLACE;
+/// Where a stretch of a string is redrawn, the new stretch's end this close in plan to the vertex beside it is that
+/// vertex (m).
+pub(crate) const STRING_REDRAWN_SAME: f64 = ONE_PLACE;
 /// A piece of an offset's edge shorter than this, where it's cut at the distance, is the noise of the cut, as at
-/// the square end of a band (m).
+/// the square end of a band (m): a least piece, not rounding, and kept at a millimetre on purpose (0128, step two).
 pub(crate) const STRING_LEAST_PIECE: f64 = 1e-3;
 
 // A height is on a surface or a target (m)
@@ -148,6 +152,10 @@ pub(crate) const WALL_TURNS: f64 = 1e-3;
 /// Under this, as a share of the way out, a hip after a closing goes neither out nor in: its neighbours are back to
 /// back.
 pub(crate) const WALL_BACK_TO_BACK: f64 = 1e-3;
+/// Where a stretch of a string is redrawn, a place along the string this close to a vertex, counted in vertices, is
+/// that vertex: a share of a segment, not a distance, so not the micron of a place along a line (0128, step two).
+/// It was one constant with `STRING_REDRAWN_SAME` until then.
+pub(crate) const STRING_REDRAWN_AT_A_VERTEX: f64 = 1e-9;
 
 // How far a check may be out, as a share
 

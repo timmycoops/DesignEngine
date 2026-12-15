@@ -476,11 +476,21 @@ pub fn redraw_stretch(line: &Polyline, through: &[[f64; 3]]) -> Result<Polyline,
     };
     let ends = path.len() - 1;
     (path[0], path[ends]) = (at(from), at(to));
-    use crate::tol::STRING_REDRAWN_SAME as SAME;
-    let mut vertices: Vec<[f64; 3]> = line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) < from - SAME).map(|(_, p)| *p).collect();
+    use crate::tol::{STRING_REDRAWN_AT_A_VERTEX as AT_A_VERTEX, STRING_REDRAWN_SAME as SAME};
+    let same = |p: &[f64; 3], q: &[f64; 3]| (p[0] - q[0]).hypot(p[1] - q[1]) <= SAME;
+    let mut vertices: Vec<[f64; 3]> = line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) < from - AT_A_VERTEX).map(|(_, p)| *p).collect();
+    let after: Vec<[f64; 3]> = line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) > to + AT_A_VERTEX).map(|(_, p)| *p).collect();
+    // Only the new stretch gives way: a point drawn twice is one, and an end that lands on the vertex beside it is that
+    // vertex. The vertices either side stay as they are, two at one place included.
+    path.dedup_by(|p, q| same(p, q));
+    if let (Some(v), Some(p)) = (vertices.last(), path.first()) && same(v, p) {
+        path.remove(0);
+    }
+    if let (Some(v), Some(p)) = (after.first(), path.last()) && same(v, p) {
+        path.pop();
+    }
     vertices.extend(path);
-    vertices.extend(line.vertices.iter().enumerate().filter(|(i, _)| (*i as f64) > to + SAME).map(|(_, p)| *p));
-    vertices.dedup_by(|p, q| (p[0] - q[0]).hypot(p[1] - q[1]) <= SAME);
+    vertices.extend(after);
     Ok(Polyline { vertices, closed: false })
 }
 
@@ -1065,6 +1075,43 @@ mod tests {
         // A line with the same vertex twice, as a toe can have at a switchback box, redraws as well.
         let twice = line(&[[0.0, 0.0, 100.0], [10.0, 0.0, 101.0], [20.0, 0.0, 102.0], [20.0, 0.0, 102.0], [30.0, 0.0, 103.0], [40.0, 0.0, 104.0]], false);
         assert_eq!(redraw_stretch(&twice, &drawn).unwrap(), redrawn);
+    }
+
+    /// A stretch redrawn from within a micron of a vertex starts at the vertex (0128, step two): a first point that
+    /// comes onto the line half a micron past the vertex at 10 m leaves that vertex as it was and adds none beside it,
+    /// where a nanometre's tolerance left two corners half a micron apart. A centimetre past, both are there, the new
+    /// one at 10.01 m and RL 101.001, to 1e-9 m.
+    #[test]
+    fn a_stretch_redrawn_from_within_a_micron_of_a_vertex_starts_at_the_vertex() {
+        let rising = line(&[[0.0, 0.0, 100.0], [10.0, 0.0, 101.0], [20.0, 0.0, 102.0], [30.0, 0.0, 103.0], [40.0, 0.0, 104.0]], false);
+        let drawn = |from: f64| [[E + from, N + 0.5, 0.0], [E + 15.0, N + 5.0, 90.0], [E + 25.0, N + 5.0, 90.0], [E + 29.0, N - 0.3, 0.0]];
+        for past in [0.0, 0.5e-6, 0.9e-6] {
+            let redrawn = redraw_stretch(&rising, &drawn(10.0 + past)).unwrap();
+            assert_eq!(redrawn.vertices.len(), 7, "{past} m past: {:?}", redrawn.vertices);
+            assert_eq!(redrawn.vertices[1], rising.vertices[1], "the vertex as it was");
+        }
+        let redrawn = redraw_stretch(&rising, &drawn(10.01)).unwrap();
+        assert_eq!(redrawn.vertices.len(), 8);
+        assert_eq!(redrawn.vertices[1], rising.vertices[1]);
+        let p = redrawn.vertices[2];
+        assert!((p[0] - E - 10.01).abs() < 1e-9 && (p[1] - N).abs() < 1e-9 && (p[2] - 101.001).abs() < 1e-9, "{p:?}");
+        // The same where it comes back: half a micron short of the vertex at 30 m, that vertex stays as it was.
+        let back = [[E + 10.0, N + 0.5, 0.0], [E + 15.0, N + 5.0, 90.0], [E + 25.0, N + 5.0, 90.0], [E + 30.0 - 0.5e-6, N - 0.3, 0.0]];
+        let redrawn = redraw_stretch(&rising, &back).unwrap();
+        assert_eq!(redrawn.vertices.len(), 6, "{:?}", redrawn.vertices);
+        assert_eq!(redrawn.vertices[4..], rising.vertices[3..]);
+    }
+
+    /// A redraw leaves the rest of the string as it was (0128, step two): two vertices half a micron apart at 35 m,
+    /// outside the stretch redrawn from 10 m to 29 m, are both still there, and so are two at one place.
+    #[test]
+    fn a_stretch_redrawn_leaves_vertices_a_hair_apart_elsewhere_as_they_were() {
+        let rising = line(&[[0.0, 0.0, 100.0], [10.0, 0.0, 101.0], [20.0, 0.0, 102.0], [30.0, 0.0, 103.0], [35.0, 0.0, 103.5], [35.0 + 0.5e-6, 0.0, 103.5], [38.0, 0.0, 103.8], [38.0, 0.0, 103.8], [40.0, 0.0, 104.0]], false);
+        let drawn = [[E + 10.0, N + 0.5, 0.0], [E + 15.0, N + 5.0, 90.0], [E + 25.0, N + 5.0, 90.0], [E + 29.0, N - 0.3, 0.0]];
+        let redrawn = redraw_stretch(&rising, &drawn).unwrap();
+        assert_eq!(redrawn.vertices.len(), 11, "{:?}", redrawn.vertices);
+        assert_eq!(redrawn.vertices[..2], rising.vertices[..2]);
+        assert_eq!(redrawn.vertices[5..], rising.vertices[3..]);
     }
 
     /// A 100 m square, anticlockwise from above.
