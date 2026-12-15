@@ -16,7 +16,7 @@ pub struct Rounded {
     pub tightened: bool,
 }
 
-use crate::tol::FILLET_SAME as SAME;
+use crate::tol::{FILLET_SAME as SAME, FILLET_TURNS_PAST as TURNS_PAST};
 
 /// Every corner of `line` turning more than `angle` degrees in plan rounded to `radius` metres, a vertex every `spacing`
 /// metres along each arc. A leg between two corners being rounded lends each half its length; a leg to an open string's
@@ -55,7 +55,7 @@ pub fn fillet_string(line: &Polyline, radius: f64, angle: f64, spacing: f64) -> 
         let inside = (u[0] * w[0] + u[1] * w[1]).clamp(-1.0, 1.0).acos();
         std::f64::consts::PI - inside
     };
-    let rounding: Vec<bool> = (0..n).map(|i| corners.contains(&i) && turn(i) > angle.to_radians() + SAME && turn(i) < std::f64::consts::PI - 1e-6).collect();
+    let rounding: Vec<bool> = (0..n).map(|i| corners.contains(&i) && turn(i) > angle.to_radians() + TURNS_PAST && turn(i) < std::f64::consts::PI - 1e-6).collect();
     let mut out: Vec<[f64; 3]> = Vec::new();
     let mut rounded = Vec::new();
     for i in 0..n {
@@ -133,6 +133,28 @@ mod tests {
     /// A right-angled corner with 100 m legs at mine coordinates, rounded at 20 m: every arc vertex 20 m from the centre
     /// (80 m along each leg, 20 m in), the plan length 2 × 80 + 20 × π/2 = 191.42 m from 200 m; heights graded along the
     /// arc from the legs' own (a leg climbing 10 % to the corner at RL 110 from 100, then flat).
+    /// A corner written twice, its two vertices half a micron apart, is one corner (0128, step two): it rounds at the
+    /// 20 m asked for, every arc vertex 20 m from the centre 80 m along and 20 m in, to 1e-6 m, where a nanometre's
+    /// tolerance took it as two corners with a leg half a micron long between them and tightened both.
+    #[test]
+    fn a_corner_written_twice_within_a_micron_is_one_corner() {
+        for apart in [0.0, 0.5e-6, 0.9e-6] {
+            let line = Polyline { vertices: vec![[E, N, 100.0], [E + 100.0, N, 110.0], [E + 100.0, N + apart, 110.0], [E + 100.0, N + 100.0, 110.0]], closed: false };
+            let (round, corners) = fillet_string(&line, 20.0, 10.0, 2.0).unwrap();
+            assert_eq!(corners, [Rounded { vertex: 1, radius: 20.0, tightened: false }], "{apart} m apart");
+            let arc = &round.vertices[1..round.vertices.len() - 1];
+            assert!(arc.len() > 10);
+            for v in arc {
+                assert!(((v[0] - E - 80.0).hypot(v[1] - N - 20.0) - 20.0).abs() < 1e-6, "{apart} m apart: {v:?}");
+            }
+        }
+        // A centimetre apart they are two corners, each with a leg too short for 20 m.
+        let line = Polyline { vertices: vec![[E, N, 100.0], [E + 100.0, N, 110.0], [E + 100.01, N + 0.01, 110.0], [E + 100.01, N + 100.0, 110.0]], closed: false };
+        let (_, corners) = fillet_string(&line, 20.0, 10.0, 2.0).unwrap();
+        assert_eq!(corners.len(), 2);
+        assert!(corners.iter().all(|c| c.tightened));
+    }
+
     #[test]
     fn a_right_angle_rounded_at_20_m() {
         let line = Polyline { vertices: vec![[E, N, 100.0], [E + 100.0, N, 110.0], [E + 100.0, N + 100.0, 110.0]], closed: false };

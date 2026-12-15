@@ -478,6 +478,19 @@ mod tests {
         assert_eq!(find_crossings(&pierced(0.0005), 0.0001).pairs, 1);
     }
 
+    /// At the finest tolerance a search is run at, a crossing shallower than a micron is not one (0128, step two): a
+    /// triangle half a micron through another doesn't cross it, two microns through it does, and so does a centimetre.
+    /// At a nanometre all three did.
+    #[test]
+    fn a_crossing_shallower_than_a_micron_is_not_one_at_the_finest_tolerance() {
+        assert_eq!(COINCIDENT, 1e-6);
+        assert_eq!(find_crossings(&pierced(0.5e-6), COINCIDENT).pairs, 0);
+        assert_eq!(find_crossings(&pierced(2e-6), COINCIDENT).pairs, 1);
+        let found = find_crossings(&pierced(0.01), COINCIDENT);
+        assert_eq!(found.pairs, 1);
+        assert_eq!(found.at[0], [E + 2.5, N + 2.0, 0.0]);
+    }
+
     #[test]
     fn triangles_touching_near_their_corners_do_not_cross() {
         // Each passes through the other's plane by more than 1 mm, but they only touch, at one point,
