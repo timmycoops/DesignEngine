@@ -957,6 +957,9 @@ fn line_report(name: &str, face: &zd_geom::Face, [toe_in, toe_out]: [usize; 2], 
     if welded > 0 {
         report += &format!("; {welded} corners within 1 mm of another made one, the furthest {:.2} mm", furthest * 1e3);
     }
+    if face.folded > 0 {
+        report += &format!("; {} triangles two of its parts both had, a fold with nothing in it, taken out", face.folded);
+    }
     let mut notes = vec![Note::info(report)];
     if off_grid > 0 {
         notes.push(Note::warning(Code::ToeOffGrid, format!("{name}: {off_grid} toe vertices off their grid carried on at their grade")).measured(off_grid as f64, "vertices"));
