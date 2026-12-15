@@ -18,7 +18,7 @@ pub(super) fn into_table(out: &mut Outcome, project: &zd_core::Project, object: 
     // table's rows from those solids, so they give way (decision 0117, workstream 2c).
     let (old, gave_way) = without_solid_rows(old);
     let (mut merged, lost) = merge_rerun(&old, &new, &prepared.upper, &case, &p.only, &by_key);
-    // A table made before setups (Table setup plan, decision 1) takes the one its run was made from.
+    // A table with no reserves dataflow of its own, run into by name, takes the setup this run was given.
     if !merged.has_setup()
         && let Some(setup) = new.setup()
     {
@@ -311,12 +311,13 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
     out
 }
 
-/// The settings to run a reserves table's blocks under `only` again into it (decision 0085): its own run's, read from the
-/// log as the column view reads them, the blocks still there, the table and the run that last wrote it named.
+/// The settings to run a reserves table's blocks under `only` again into it (decision 0085): its setup as it is now
+/// (decision 0129, workstream 4), the blocks it picks that are still there, the table and the run that last wrote it
+/// named. What Run, Run again and every preview of the table read.
 pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId, only: &[String]) -> Result<RunReservesParams, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let record = table_run(log, object);
-    let setup = setup_of(project, log, table)?;
+    let setup = setup_of(project, table)?;
     // Its Input by a range of its own (0113).
     let ranges = match &object.body {
         Body::Table(t) => zd_core::Ranges::of(t),
@@ -347,30 +348,34 @@ pub fn rerun_params(project: &zd_core::Project, log: &[crate::LogEntry], table: 
     })
 }
 
-/// What fills a reserves table (Table setup plan, decision 1): the setup it holds, or, for a table made before setups,
-/// the one the run that made it gives, its blocks picked by their layers where they were every solid on them.
-pub fn setup_of(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId) -> Result<zd_core::TableSetup, CommandError> {
+/// What fills a reserves table (Table setup plan, decision 1): the setup it holds. A table made before setups was
+/// given one from the run that made it as its file opened (decision 0129, workstream 4), so nothing here reads a
+/// table's settings from the run log; one with no reserves dataflow is refused.
+pub fn setup_of(project: &zd_core::Project, table: ObjectId) -> Result<zd_core::TableSetup, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() }) };
-    if let Some(setup) = t.setup() {
-        return Ok(setup);
-    }
-    let record = table_run(log, object).ok_or_else(|| CommandError::Invalid(format!("{} has no setup and wasn't made by a reserves run in this project's log, so it can't be run again", object.name)))?;
-    let p: RunReservesParams = serde_json::from_value(record.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))?;
-    let blocks: Vec<ObjectId> = p.blocks.into_iter().filter(|id| project.object(*id).is_some()).collect();
-    let all: Vec<&Arc<Object>> = project.objects().collect();
-    Ok(zd_core::TableSetup { dataflow: p.dataflow, add_ons: p.add_ons, tables: p.tables, blocks: zd_core::BlockPick::of_blocks(all.iter().copied(), &blocks), model: p.model, stack: p.stack, parameters: p.parameters, sources: p.sources, input: p.input, row_dataflows: Vec::new(), own_layer: None, taken_from: None })
+    t.setup().ok_or_else(|| CommandError::Invalid(format!("{} has no reserves dataflow in its setup, so there is nothing to run again: give it one in Setup", object.name)))
 }
 
 /// The reserves run that last wrote a table: the run its revision came from, or where a person has since entered values
-/// in it (decision 2 of 0099), the last reserves run before that which made or revised it.
+/// in it (decision 2 of 0099), the last reserves run before that which made or revised it and wasn't undone, as the
+/// file's step from version 5 finds it (decision 0129, workstream 4).
 pub(crate) fn table_run<'a>(log: &'a [crate::LogEntry], object: &Object) -> Option<&'a crate::RunRecord> {
     if let Some(record) = run_of(log, object.provenance) {
         return Some(record);
     }
     let at = log.iter().position(|e| matches!(e, crate::LogEntry::Run(r) if r.run == object.provenance)).unwrap_or(log.len());
+    // A run undone before then, and not put back, wrote nothing the table still holds.
+    let mut undone: Vec<zd_core::RunId> = Vec::new();
+    for e in &log[..at] {
+        match e {
+            crate::LogEntry::Undo { run, .. } => undone.push(*run),
+            crate::LogEntry::Redo { run, .. } => undone.retain(|u| u != run),
+            _ => {}
+        }
+    }
     log[..at].iter().rev().find_map(|e| match e {
-        crate::LogEntry::Run(r) if r.command == RunReserves::NAME && r.outputs.iter().any(|o| o.id == object.id) => Some(r),
+        crate::LogEntry::Run(r) if r.command == RunReserves::NAME && r.outputs.iter().any(|o| o.id == object.id) && !undone.contains(&r.run) => Some(r),
         _ => None,
     })
 }

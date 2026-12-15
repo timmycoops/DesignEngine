@@ -1028,7 +1028,10 @@ pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration],
             let Some(json) = body[row].take() else { continue };
             let at = if kinds[row] == "table" {
                 let held = serde_json::to_string(&attributes[row]).map_err(|e| StoreError::Format(format!("{OBJECTS}: attributes of '{}': {e}", names[row])))?;
-                stored.push_with_attributes(&kinds[row], &names[row], json, held)
+                let at = stored.push_with_attributes(&kinds[row], &names[row], json, held);
+                // And with which object it is, for a step that finds it in the run log (decision 0129, workstream 4).
+                stored.made_by(at, &ids[row], &provenance[row]);
+                at
             } else {
                 stored.push(&kinds[row], &names[row], json)
             };

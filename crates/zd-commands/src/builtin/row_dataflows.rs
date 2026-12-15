@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::Serialize;
-use zd_core::{AttrValue, Attributes, Body, Change, ColumnKind, ColumnValues, Dataflow, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Table, TableColumn, TableSetup};
+use zd_core::{Body, Change, ColumnKind, ColumnValues, Dataflow, Object, ObjectId, ObjectKind, ParameterTable, Table, TableColumn, TableSetup};
 use zd_script::{ColumnInput, Declared, FieldDecl, Formula, ScriptValue, UnitInput};
 
+use crate::row_units;
 use crate::{Code, CommandError, Inputs, Note, Outcome};
 
 /// One of a case's row dataflows, read: its object's name, the dataflow, the parameter tables it reads in order, its range
@@ -138,54 +139,8 @@ fn filter_keys(f: &RowFlow) -> std::collections::HashSet<String> {
             keys.extend(formula.when.keys().map(|k| k.to_lowercase()));
         }
     }
-    for t in &f.tables {
-        keys.extend(t.filters.iter().map(|k| k.to_lowercase()));
-        for r in &t.rows {
-            keys.extend(r.when.keys().map(|k| k.to_lowercase()));
-        }
-    }
+    keys.extend(row_units::filter_keys(&f.tables));
     keys
-}
-
-/// A row's words and numbers as attributes: what its range and a step's filter fit, and its parameter rows are matched on;
-/// only the columns `keys` names (lower case), where given.
-fn row_attributes_of(table: &Table, row: usize, keys: Option<&std::collections::HashSet<String>>) -> Attributes {
-    let mut a = Attributes::new();
-    for c in table.columns.iter().filter(|c| keys.is_none_or(|k| k.contains(&c.name.to_lowercase()))) {
-        match &c.values {
-            ColumnValues::Text(v) => {
-                if let Some(w) = v[row].as_deref().filter(|w| !w.is_empty()) {
-                    a.insert(c.name.clone(), AttrValue::Text(w.to_string()));
-                }
-            }
-            ColumnValues::Number(v) => {
-                if let Some(x) = v[row] {
-                    a.insert(c.name.clone(), AttrValue::Number(x));
-                }
-            }
-        }
-    }
-    a
-}
-
-/// A row's parameters: each column of the tables, from the first row that fits the row's words.
-fn row_parameters(tables: &[Arc<ParameterTable>], words: &Attributes) -> zd_script::Values {
-    let refs: Vec<&ParameterTable> = tables.iter().map(|t| t.as_ref()).collect();
-    let mut out: Vec<(&str, ScriptValue)> = Vec::new();
-    for t in tables {
-        for c in &t.columns {
-            if out.iter().any(|(n, _)| *n == c.name) {
-                continue;
-            }
-            let value = match ParameterTable::lookup_in(&refs, words, &c.name).map(|f| f.value) {
-                Some(ParamValue::Number(x)) => ScriptValue::Number(*x),
-                Some(ParamValue::Text(w)) => ScriptValue::Text(w.clone()),
-                None => ScriptValue::None,
-            };
-            out.push((c.name.as_str(), value));
-        }
-    }
-    zd_script::values(out)
 }
 
 /// What a row dataflow's run did: the rows it ran on and left out, each step's stops, and what its scripts said.
@@ -204,9 +159,6 @@ pub struct RowsRan {
     #[serde(skip)]
     pub sets: BTreeMap<String, Vec<String>>,
 }
-
-/// How many rows a formula runs on at once; a batch it stops in is run again a row at a time.
-const BATCH: usize = 256;
 
 /// A row's label for a note: its case and its levels' words.
 fn label(table: &Table, row: usize) -> String {
@@ -406,50 +358,22 @@ fn run_formula_step(
         }
     }
     ran.reads.insert(step.to_string(), read.clone());
+    // A row as a unit (`row_units`): the table's numbers it reads and its words, then the dataflow's own fields so far.
     let unit = |row: usize| -> UnitInput {
-        let mut v: Vec<(&str, ScriptValue)> = Vec::new();
-        for c in &numbers {
-            if read.is_empty() || read.contains(&c.name) {
-                let ColumnValues::Number(x) = &c.values else { unreachable!() };
-                v.push((c.name.as_str(), x[row].map_or(ScriptValue::None, ScriptValue::Number)));
-            }
-        }
-        for c in &texts {
-            let ColumnValues::Text(x) = &c.values else { unreachable!() };
-            v.push((c.name.as_str(), x[row].clone().filter(|w| !w.is_empty()).map_or(ScriptValue::None, ScriptValue::Text)));
-        }
+        let takes = |c: &TableColumn| !own_columns.contains(&c.name.as_str()) && (matches!(c.values, ColumnValues::Text(_)) || read.is_empty() || read.contains(&c.name));
+        let mut v = row_units::row_fields(t, row, &takes);
         for (name, x) in values.iter() {
             v.push((name.as_str(), x[row].map_or(ScriptValue::None, ScriptValue::Number)));
         }
         for (name, x) in words.iter() {
             v.push((name.as_str(), x[row].clone().map_or(ScriptValue::None, ScriptValue::Text)));
         }
-        UnitInput { fields: zd_script::values(v), block: zd_script::values([]), parameters: row_parameters(&f.tables, &row_attributes_of(t, row, Some(keys))), section: None, rom_coal: None }
+        row_units::unit_of(v, row_units::parameters_for(&f.tables, &row_units::row_attributes(t, row, Some(keys))))
     };
     let input = ColumnInput { units: rows.iter().map(|&r| unit(r)).collect(), ..Default::default() };
-    let mut stops = 0usize;
-    let mut first = String::new();
-    let mut sets_all: Vec<zd_script::UnitSets> = Vec::new();
-    let all: Vec<usize> = (0..rows.len()).collect();
-    for batch in all.chunks(BATCH) {
-        match formula.run(&input, batch) {
-            Ok(sets) => sets_all.extend(sets),
-            Err(_) => {
-                for &u in batch {
-                    match formula.run(&input, &[u]) {
-                        Ok(sets) => sets_all.extend(sets),
-                        Err(p) => {
-                            stops += 1;
-                            if first.is_empty() {
-                                let at = p.line.map_or(String::new(), |l| format!("line {l}: "));
-                                first = format!("{} ({at}{})", label(t, rows[u]), p.message);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let (sets_all, stopped) = row_units::run_in_batches(&formula, &input);
+    let stops = stopped.len();
+    let first = stopped.first().map(|(u, p)| row_units::stopped_words(&label(t, rows[*u]), p)).unwrap_or_default();
     let mut set: Vec<String> = Vec::new();
     for s in sets_all {
         let row = rows[s.unit];

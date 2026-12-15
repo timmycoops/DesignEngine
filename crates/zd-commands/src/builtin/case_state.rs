@@ -73,7 +73,7 @@ fn plural(n: usize) -> &'static str {
 pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId) -> Result<CaseState, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(_) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: zd_core::ObjectKind::Table, found: object.kind() }) };
-    let setup = super::setup_of(project, log, table)?;
+    let setup = super::setup_of(project, table)?;
     let undone = undone(log);
     let name_of = |id: ObjectId| project.object(id).map_or_else(|| "a dataflow since deleted".to_string(), |o| o.name.clone());
     // A dataflow's settings tables: those the setup lists for it, else its own.

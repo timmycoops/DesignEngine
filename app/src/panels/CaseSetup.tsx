@@ -17,8 +17,7 @@ import { TakeBlocksInSaid } from './TakeInAgain';
  * which took the Setup tab out): what fills the case's reserves table, opened from the band's Setup. What it's run on (its
  * blocks by layer and filter, its seam model or stack), its dataflow and add-ons in order, the dataflows after it with the
  * rows each runs on, the steps they run, each field and where it comes from (the table's own marked), its parameter tables
- * in the order read with what it reads from each. Every edit is `table.setup`: the table's next revision, one undo. A
- * table made before setups shows the one its run gives, and takes it as its own on the first edit.
+ * in the order read with what it reads from each. Every edit is `table.setup`: the table's next revision, one undo.
  *
  * Its own view (Case setup and unit plan, decisions 1 to 4): it takes the working area under the header, framed, with
  * Done back to the case; it has no Run of its own, an edit putting the case out of date for Run to run; it reads top
@@ -63,9 +62,8 @@ export function CaseSetup({ table, onDone }: { table: string; onDone: () => void
           Done
         </Button>
       </div>
-      {(view && !view.held) || said || error ? (
+      {said || error ? (
         <div className="shrink-0 space-y-0.5 border-b border-border px-3 py-1">
-          {view && !view.held && <div className="text-warning">From the run that made it: saved as the table's own on the first change.</div>}
           <SaidLine said={said} slot="setup-said" />
           {error && <div className="text-destructive">{error}</div>}
         </div>

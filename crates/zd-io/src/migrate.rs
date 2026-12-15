@@ -19,9 +19,10 @@ use serde_json::Value;
 mod levels_one_place;
 mod older_tables;
 pub(crate) mod one_rule;
+mod setup_from_the_log;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 5;
+pub const ZDP_VERSION: u32 = 6;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -56,6 +57,11 @@ pub const MIGRATIONS: &[Migration] = &[
         what: "Levels from one place (decision 0129): a level's default word is on the level, not in the table's `levels` attribute, and a table with rows that was told no levels keeps those its words columns name.",
         rewrite: Some(levels_one_place::levels_one_place),
     },
+    Migration {
+        from: 5,
+        what: "A reserves table holds its setup (decision 0129): one a run made before tables had setups is given the settings of that run, from the run log, its blocks named one by one.",
+        rewrite: Some(setup_from_the_log::setup_from_the_log),
+    },
 ];
 
 /// A table's values, for a step that must read them, where the file keeps them apart from the table's body: a `.zdp`
@@ -74,6 +80,16 @@ struct StoredBody {
     json: String,
     /// The object's attributes as a JSON object (name: a word, a number or a flag); none where the reader gave none.
     attributes: Option<String>,
+    /// The object's id and the run that made its revision, as the file writes them; none where the reader gave none.
+    made: Option<(String, String)>,
+}
+
+/// Which object a body is, for a step that must find it in the run log: its name, its id and the run that made the
+/// revision the file holds, as the file writes them.
+pub struct Made<'a> {
+    pub name: &'a str,
+    pub id: &'a str,
+    pub provenance: &'a str,
 }
 
 /// What a file holds that a step may rewrite: each object's JSON body, by kind, and the run log. A table's body in a
@@ -106,15 +122,22 @@ impl<'a> Stored<'a> {
 
     /// Adds an object's JSON body, and returns where it's kept for [`Stored::body`].
     pub fn push(&mut self, kind: &str, name: &str, json: String) -> usize {
-        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: None });
+        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: None, made: None });
         self.bodies.len() - 1
     }
 
     /// Adds an object's JSON body with its attributes as a JSON object, for [`Stored::each_object`]; a reader gives
     /// them for the kinds a step reads them of (a table's, decision 0129).
     pub fn push_with_attributes(&mut self, kind: &str, name: &str, json: String, attributes: String) -> usize {
-        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: Some(attributes) });
+        self.bodies.push(StoredBody { kind: kind.to_string(), name: name.to_string(), json, attributes: Some(attributes), made: None });
         self.bodies.len() - 1
+    }
+
+    /// Says which object the body kept at `at` is: its id and the run that made its revision, as the file writes them.
+    /// A reader gives them for the kinds a step finds in the run log (a table's, decision 0129), for
+    /// [`Stored::each_made`].
+    pub fn made_by(&mut self, at: usize, id: &str, provenance: &str) {
+        self.bodies[at].made = Some((id.to_string(), provenance.to_string()));
     }
 
     /// The attributes kept at `at`, as they now are; none where none were given.
@@ -178,6 +201,28 @@ impl<'a> Stored<'a> {
         }
         self.rewritten |= changed > 0;
         Ok(changed)
+    }
+
+    /// Hands each object of `kind` the reader said the id of to `change`, with which object it is; `change` says whether
+    /// it changed the body. Returns how many it changed. A body `change` leaves alone stays byte for byte as the file
+    /// holds it, as does one the reader gave no id for.
+    pub fn each_made(&mut self, kind: &str, mut change: impl FnMut(&Made<'_>, &mut Value) -> Result<bool, String>) -> Result<usize, String> {
+        let mut changed = 0;
+        for body in self.bodies.iter_mut().filter(|b| b.kind == kind) {
+            let Some((id, provenance)) = &body.made else { continue };
+            let mut value: Value = serde_json::from_str(&body.json).map_err(|e| format!("{kind} '{}' is not JSON: {e}", body.name))?;
+            if change(&Made { name: &body.name, id, provenance }, &mut value).map_err(|e| format!("{kind} '{}': {e}", body.name))? {
+                body.json = serde_json::to_string(&value).map_err(|e| format!("{kind} '{}': {e}", body.name))?;
+                changed += 1;
+            }
+        }
+        self.rewritten |= changed > 0;
+        Ok(changed)
+    }
+
+    /// The run log as the file holds it, to read: none where the file has none.
+    pub fn read_run_log(&self) -> Result<Option<Value>, String> {
+        self.run_log.as_deref().map(|text| serde_json::from_str(text).map_err(|e| format!("the run log is not JSON: {e}"))).transpose()
     }
 
     /// Hands the run log to `change`, which says whether it changed it. False where the file has no run log.
