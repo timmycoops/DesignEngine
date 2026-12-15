@@ -5,11 +5,18 @@
 //! thousand or finer. What a tool is built to reach, clear or limit (a run-out of 200 m, a mitre of four widths, how
 //! near a click must be) is the tool's own and stays with it.
 //!
-//! Each is named for the file that uses it and has the value and the note it had there; the file takes it back under
-//! its old name. Moving them changed no result. They are grouped by what they decide, so the ones that disagree sit
-//! side by side: bringing a group to one value changes results, and is a later step, each value agreed first.
+//! Each is named for the file that uses it and has the note it had there; the file takes it back under its old name.
+//! Moving them changed no result. They are grouped by what they decide, so the ones that disagree sit side by side:
+//! bringing a group to one value changes results, and is done a group at a time, each value agreed first (step two).
+//! A group that has been brought to one value names that value once and each of its tolerances takes it.
 //!
 //! A new tolerance goes here, in its group, not in the file that uses it: the test at the foot fails otherwise.
+
+/// Rounding in the arithmetic, as a distance (m): a micron. A northing of 7,500,000 m is held to about a nanometre, so
+/// anything finer asks two corners worked out two ways to be exactly equal; the finest detail seen in real solids is
+/// hundredths of a millimetre (0053), ten times coarser. A group brought to one value takes this one (0128, step two,
+/// Tim 2026-12-15); a tolerance of a millimetre covers something else, and says what.
+const ROUNDING: f64 = 1e-6;
 
 // Two points are one point (m)
 
@@ -92,19 +99,23 @@ pub(crate) const STRING_LEAST_PIECE: f64 = 1e-3;
 
 // A height is on a surface or a target (m)
 
+/// The one value for this group where it only covers rounding in the arithmetic: a micron (0128, step two).
+const ON_A_HEIGHT: f64 = ROUNDING;
+
 /// A corner within this height of a grid (m) lies on it.
-pub(crate) const DRAPE_ON: f64 = 1e-6;
+pub(crate) const DRAPE_ON: f64 = ON_A_HEIGHT;
 /// A height this near the target is on it (m).
-pub(crate) const RAMP_ON_TARGET: f64 = 1e-6;
+pub(crate) const RAMP_ON_TARGET: f64 = ON_A_HEIGHT;
 /// A corner this close to another patch's surface along the ray (m) is on it, and says nothing
 /// about which side of it the patch lies.
-pub(crate) const ORIENT_ON_SURFACE: f64 = 1e-6;
+pub(crate) const ORIENT_ON_SURFACE: f64 = ON_A_HEIGHT;
 /// A gap up to the target this small is rounding (m).
-pub(crate) const ROAD_ON_TARGET: f64 = 1e-7;
+pub(crate) const ROAD_ON_TARGET: f64 = ON_A_HEIGHT;
 /// A gap up to the target this small is rounding, not height: the string is on the target there. A
 /// string registered on a grid and stepped to that same grid is only ever this far off it.
-pub(crate) const WALL_ON_TARGET: f64 = 1e-7;
-/// Strings this close in height where they cross or touch in plan are at one height there (m).
+pub(crate) const WALL_ON_TARGET: f64 = ON_A_HEIGHT;
+/// Strings this close in height where they cross or touch in plan are at one height there (m): a millimetre, for
+/// strings from files written to three decimals. Kept at that on purpose (0128, step two).
 pub const TIN_SAME_HEIGHT: f64 = 1e-3;
 
 // A piece this small is nothing

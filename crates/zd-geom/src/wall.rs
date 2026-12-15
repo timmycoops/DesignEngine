@@ -2231,6 +2231,29 @@ mod tests {
         assert!(project_wall(&toes[0], OffsetSide::Left, 70.0, &lower).unwrap_err().to_string().contains("no wall to make"));
     }
 
+    /// A string within a micron of its target is on it (0128, step two): half a micron under a flat target at RL 100
+    /// there is no wall to make, where a tenth of a micron's tolerance made one half a micron high. A centimetre under,
+    /// a 45 degree wall is a centimetre high and its crest a centimetre out, to 1e-8 m at these coordinates.
+    #[test]
+    fn a_string_within_a_micron_of_its_target_is_on_it() {
+        let level = target(|_, _| 100.0);
+        for (toe, closed) in [(vec![[100.0, 100.0], [300.0, 100.0]], false), (vec![[100.0, 100.0], [300.0, 100.0], [300.0, 250.0], [100.0, 250.0]], true)] {
+            let at = |rl: f64| string(&toe.iter().map(|p| [p[0], p[1], rl]).collect::<Vec<_>>(), closed);
+            for under in [0.0, 0.5e-6, 0.9e-6] {
+                let refused = project_wall(&at(100.0 - under), OffsetSide::Left, 45.0, &level).unwrap_err();
+                assert!(refused.to_string().contains("no wall to make"), "{under} m under: {refused}");
+            }
+            let step = project_wall(&at(99.99), OffsetSide::Left, 45.0, &level).unwrap();
+            let line = crest(&step);
+            assert!(line.len() >= 2);
+            for p in &line {
+                close(p[2], 100.0, 1e-8);
+            }
+            // Left of the string heading east is north of it: the first segment's crest is a centimetre out.
+            assert!(line.iter().any(|p| (p[1] - 100.01).abs() < 1e-8), "{line:?}");
+        }
+    }
+
     #[test]
     fn a_target_that_lifts_off_the_string_starts_its_wall_there() {
         // The string lies on the target to x = 200, and the target rises away from it after that.
