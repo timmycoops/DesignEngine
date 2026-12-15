@@ -3822,4 +3822,24 @@ mod tests {
             close(road.pit_edge.vertices.last().unwrap()[2], 160.0, 1e-6);
         }
     }
+
+    /// A road's wall-side edge that ends within a micron of the surface is on it (0128, step two): half a micron
+    /// under a flat surface at RL 110 it is left as it is, where a tenth of a micron's tolerance carried it on five
+    /// microns. A centimetre under, at 10 %, it is carried on 0.1 m and comes out at RL 110, to 1e-8 m.
+    #[test]
+    fn a_road_edge_within_a_micron_of_the_surface_is_on_it() {
+        let sheet = TriMesh::new(vec![[E - 500.0, N - 500.0, 110.0], [E + 1000.0, N - 500.0, 110.0], [E + 1000.0, N + 500.0, 110.0], [E - 500.0, N + 500.0, 110.0]], vec![[0, 1, 2], [0, 2, 3]]);
+        let edge_to = |rl: f64| Polyline { vertices: vec![[E, N, rl - 10.0], [E + 100.0, N, rl]], closed: false };
+        for under in [0.0, 0.5e-6, 0.9e-6] {
+            let mut edge = edge_to(110.0 - under);
+            run_out_onto(&mut edge, 0.1, &sheet).unwrap();
+            assert_eq!(edge.vertices.len(), 2, "{under} m under");
+        }
+        let mut edge = edge_to(109.99);
+        run_out_onto(&mut edge, 0.1, &sheet).unwrap();
+        assert_eq!(edge.vertices.len(), 3);
+        close(edge.vertices[2][0] - E, 100.1, 1e-8);
+        close(edge.vertices[2][1] - N, 0.0, 1e-8);
+        close(edge.vertices[2][2], 110.0, 1e-8);
+    }
 }

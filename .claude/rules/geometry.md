@@ -15,4 +15,10 @@ paths:
   `compare_surfaces` and `string_cut`, and the six segment-crossing routines, move there in step two (0128), since each
   move changes an answer in the last digit.
 - **A tolerance's value changes only on Tim's say**, a group at a time, with what moved on the synthetic cases and on
-  PIT B (counts only) reported first. The values disagree between files today by history, not by design.
+  the client projects (counts only) reported first.
+- **Rounding in the arithmetic is a micron, `tol::ROUNDING`** (0128, step two, Tim 2026-12-15): two points being one,
+  two places along a line being one, a height being on a target. A group brought to it names it once and its
+  tolerances take it from there; a new tolerance of that kind takes its group's value, not a number of its own. A
+  tolerance of a millimetre covers something else (the face weld of 0049, data written to three decimals, a least
+  piece or width) and its note says what. Heights are done; places along a line and points follow, a pull request
+  each.

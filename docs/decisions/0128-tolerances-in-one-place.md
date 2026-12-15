@@ -1,7 +1,8 @@
 # 0128 — Every tolerance the geometry works to is kept in one place, each with the value it had, and a ring's area and a point in a ring are written once; bringing the ones that disagree to one value is a later step, each value agreed first
 
 Date: 2026-12-12 · Status: accepted (Tim, 2026-12-12: "Yes agree - go for it", to the order of the review's structural
-items; this is the first step of the third, "plan geometry and tolerances in two steps")
+items; this is the first step of the third, "plan geometry and tolerances in two steps"; step two's values, Tim,
+2026-12-15: "I agree", to a micron and the four calls under Step two)
 
 ## Why
 
@@ -53,6 +54,33 @@ Making them agree changes results, so it can't be done in one go or on anyone's 
    step two, because the change moves its answer in the last digit, and a point lying on an edge can then fall the
    other way.
 
+## Step two: the values
+
+Agreed by Tim on 2026-12-15, before any value moved.
+
+1. **Rounding in the arithmetic is a micron (1e-6 m)**, for two points being one, two places along a line being one,
+   and a height being on a target. It is the value most of each group already held. A northing of 7,500,000 m is
+   held to about a nanometre, so a nanometre's tolerance on mine grid coordinates asks two corners worked out two
+   ways to be exactly equal. The finest detail seen in real solids is hundredths of a millimetre (0053), ten times
+   coarser than a micron. Eleven tolerances move: seven for points (five from a nanometre, two from a tenth of a
+   micron), two for places along a line (from a nanometre) and two for heights (from a tenth of a micron).
+   `tol.rs` names the value once, `ROUNDING`, and a group brought to it takes it from there.
+2. **The seven at a millimetre stay**, because each covers something other than the arithmetic: the weld of a
+   face's pieces and the two road tolerances tied to it (0049); a vertex on a bounding string and strings at one
+   height where a triangulation takes strings from files written to three decimals; the least piece of an offset;
+   the least width of a berm.
+3. **The other three groups don't change**: a piece this small is nothing, two directions are one, and how far a
+   check may be out. Within each, the values agree already or measure different things.
+4. **A pull request a group, smallest first:** heights, then places along a line, then points. Each is run on the
+   synthetic tests and on every project here, the client ones by counts only: each project's recorded design runs
+   are run again by the build before and by the change, and what each made is compared. What moved is reported
+   before it merges. The points group goes last because of the crossings tolerance: a crossing shallower than a
+   micron stops counting as one.
+
+Tried before the say, on the 1,090 geometry and command tests: with all eleven at a micron, and with each alone,
+every test passes. Everything taken to a nanometre instead fails four wall and road tests, on corners a hair apart
+and roads on a wandering wall no longer one sheet.
+
 ## Built
 
 **Step one** (2026-12-12). `tol.rs` with the 52 tolerances in seven groups, moved by a script from 26 files; each
@@ -74,6 +102,35 @@ triangle with legs of 12 m and 5 m is 30 m² at any RL; a ring of indices has it
 have none; points a millimetre inside and outside a pad; a point in a notch 10 m by 15 m is outside, the ring is
 450 m², and either way round holds the same points.
 
+**How step two is checked on real projects** (2026-12-15). A program outside the repo opens each project here, the
+same 23 files and 17 folders the table work was checked on, and runs each recorded design run again with the
+parameters the run log holds: 1,496 runs of 23 commands (walls by step and by projection, face joins, slices by
+faces, solids between surfaces, cuts by seams, benches, polygons and surfaces, strings draped, offset, redrawn and
+edited). Each run is undone before the next, so every run reads the project as it was saved. It is built against the
+build before and against the change, and what each makes is compared object by object: corners and triangles
+counted, every coordinate to the last bit, validity flags, volume and area. Counts only are printed. Of the 1,496
+runs, 1,351 run again and 145 are refused, the same way by every build (a name already taken, for the most part).
+They make 113,959 objects in about 15 minutes.
+
+Two runs of the same build are not the same to the last bit: 177 of the 113,959 objects have every corner the same
+and their triangles listed in another order, their volumes and areas the same to 3e-14 and 1.6e-14 of themselves.
+That is the floor a change is judged against.
+
+**Step two, heights** (2026-12-15). `tol.rs` names `ROUNDING`, a micron, once, and the heights group takes it:
+`ROAD_ON_TARGET` and `WALL_ON_TARGET` move from a tenth of a micron; `DRAPE_ON`, `RAMP_ON_TARGET` and
+`ORIENT_ON_SURFACE` held it already. `TIN_SAME_HEIGHT` stays at a millimetre and its note says why.
+
+Tests, at mine grid coordinates: a string 0, 0.5 and 0.9 microns under a flat target at RL 100, open and closed, has
+no wall to make, where a tenth of a micron's tolerance made a wall half a micron high with its corners in pairs half
+a micron apart; a centimetre under, a 45 degree wall has its crest at RL 100 a centimetre out, to 1e-8 m. A road's
+wall-side edge ending 0.5 microns under a flat surface at RL 110 is left as it is, where it was carried on five
+microns; a centimetre under, at 10 %, it is carried on 0.1 m to RL 110, to 1e-8 m. Both fail at the old value. The
+engine's 1,478 tests pass.
+
+On the projects: nothing moved. Every corner of every one of the 113,959 objects is the same to the last bit as the
+build before made it; 188 objects list their triangles in another order, against 177 between two runs of the build
+before, with volumes and areas to the same 3e-14 and 1.5e-14. No run is refused by one build and not the other.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -82,6 +139,11 @@ have none; points a millimetre inside and outside a pad; a point in a notch 10 m
 - The test stops reading a file at its first `#[cfg(test)]`, and sees only `f64` constants with a plain number.
 - The command layer's default welding tolerances (0.001 m for solids, seams and surfaces, 0.1 m for faces) are
   parameters a planner sets, not rounding, and stay where they are.
+- Two runs of one build list some solids' triangles in another order (177 of 113,959 objects here), with every
+  corner the same. A project saved twice from the same runs is then not the same file to the byte. Found by step
+  two's check and not looked into.
+- Step two's check runs each recorded run on the project as it was saved, not as it was when the run was first made,
+  and 145 of the 1,496 are refused there by every build.
 - Left for step two, each a small change to results: four area routines that multiply coordinates as they are
   (`between` and `halfspace` work about a local origin already; `blocks` and `string` are used mostly for which way
   round a ring runs); three point-in-ring routines that do the sum in another order (`compare_surfaces`,
