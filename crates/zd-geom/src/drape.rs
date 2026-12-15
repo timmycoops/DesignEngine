@@ -129,8 +129,11 @@ fn plan_area2(t: [[f64; 3]; 3]) -> f64 {
     (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])
 }
 
-/// The grid triangle `b` clipped in plan to the triangle `a`, with heights on `b`'s plane.
-fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> Vec<[f64; 3]> {
+/// The grid triangle `b` clipped in plan to the triangle `a`, with heights on `b`'s plane, and twice the plan area the
+/// two share. The area is measured before corners within `SAME` of each other are made one: a piece metres long with
+/// an end narrower than that loses the end and its area with it, though the grid covers it, and added up afterwards
+/// the pieces of a sliver came short of it, so it was taken as not covered and left off its grid (0128, step two).
+fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> (Vec<[f64; 3]>, f64) {
     let ccw = plan_area2(a) > 0.0;
     let mut poly: Vec<[f64; 2]> = b.iter().map(|p| [p[0], p[1]]).collect();
     for k in 0..3 {
@@ -153,9 +156,12 @@ fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> Vec<[f64; 3]> {
         }
         poly = out;
         if poly.len() < 3 {
-            return Vec::new();
+            return (Vec::new(), 0.0);
         }
     }
+    // About its first corner: mine grid coordinates multiplied together lose an area this small.
+    let o = poly[0];
+    let shared: f64 = (1..poly.len() - 1).map(|i| (poly[i][0] - o[0]) * (poly[i + 1][1] - o[1]) - (poly[i + 1][0] - o[0]) * (poly[i][1] - o[1])).sum::<f64>().abs();
     poly.dedup_by(|x, y| (x[0] - y[0]).hypot(x[1] - y[1]) < SAME);
     if poly.len() > 1 && (poly[0][0] - poly[poly.len() - 1][0]).hypot(poly[0][1] - poly[poly.len() - 1][1]) < SAME {
         poly.pop();
@@ -164,7 +170,7 @@ fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> Vec<[f64; 3]> {
         let (u, w) = barycentric(b, r).unwrap_or((0.0, 0.0));
         [r[0], r[1], b[0][2] + u * (b[1][2] - b[0][2]) + w * (b[2][2] - b[0][2])]
     };
-    poly.into_iter().map(on_b).collect()
+    (poly.into_iter().map(on_b).collect(), shared)
 }
 
 /// Where the plan segment `p`–`q` crosses the grid's edges, strictly between its ends: the share along it and the point,
@@ -242,7 +248,8 @@ pub fn drape_on_grids(sheet: &TriMesh, grids: &[&TriMesh]) -> (TriMesh, GridDrap
         let mut out = Vec::new();
         let mut covered = 0.0;
         for c in index.candidates(lo, hi) {
-            let poly = clip(a, index.triangle(c));
+            let (poly, shared) = clip(a, index.triangle(c));
+            covered += shared;
             if poly.len() < 3 {
                 continue;
             }
@@ -262,7 +269,6 @@ pub fn drape_on_grids(sheet: &TriMesh, grids: &[&TriMesh]) -> (TriMesh, GridDrap
                 if (pa > 0.0) != (area > 0.0) {
                     piece.swap(1, 2);
                 }
-                covered += pa.abs();
                 out.push(piece);
             }
         }

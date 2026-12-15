@@ -46,7 +46,9 @@ alone left the chords. Together the cut is clean.
     lies on the grid's triangles, the plan area stays 400 m², it's one sheet, and it moved 0.2 m at most (the chord at
     x = 20 m: 0.0005 × 1600 / 2 − 0.0005 × 400);
   - on a plane grid it's already on, nothing changes;
-  - over RL 100 + 0.002 x² (0.8 m off) it's left as it is and counted.
+  - over RL 100 + 0.002 x² (0.8 m off) it's left as it is and counted;
+  - a sliver 30 m by 2.5 mm whose edges are 0.67 microns apart where they cross a grid line is draped like its
+    neighbours, with no triangle written twice (0128, step two: the cover is measured before corners are made one).
 - `zd-geom/tests/layers.rs`:
   - a strip's top 4 mm over U's roof: the overburden film, 4 mm × 500 × 60 = 120 m³, is a flap, taken off and said; with
     no flap thickness it's a piece;

@@ -74,3 +74,40 @@ fn a_band_far_off_its_grid_is_left_and_counted() {
     assert_eq!((log.draped, log.too_far), (0, 2), "{log:?}");
     assert_eq!(draped.triangles.len(), 2);
 }
+
+/// A sliver the grid covers is laid on it like any other triangle (0128, step two). The sliver is 30 m long and 2.5 mm
+/// wide at its east end, its tip 8 mm west of the grid line at E, between a triangle to its north and one to its
+/// south. Where its two long edges cross that line they are 8 mm × 2.5 mm / 30 m = 0.67 microns apart, under the
+/// micron at which two corners are one, so the piece from there to the next grid line, 5.3 m long, loses that end.
+/// Added up after that, the pieces came 0.67e-6 × 5.3 m = 3.5e-6 m² short (twice the area) against 1e-6 allowed: the
+/// sliver was taken as not covered by the grid, left as a chord and fanned from its middle to its neighbours' corners.
+/// On the Grid template project the weld then made the two fan triangles at such a tip one triangle written twice.
+///
+/// Laid on the grid: all three triangles are draped and none left; every corner is on the grid to 1e-9 m; no triangle
+/// is written twice; the plan area is the three triangles' own, to 1e-6 m²; and it is one sheet.
+#[test]
+fn a_sliver_narrower_than_a_micron_at_its_tip_is_laid_on_its_grid() {
+    let rise = |x: f64| 0.0005 * x * x;
+    let at = |x: f64, y: f64| [E + x, N + y, on_grid(&rise, E + x, N + y)];
+    let (tip, north, south) = (at(-0.008, 5.3), at(30.0, 5.30125), at(30.0, 5.29875));
+    let sheet = TriMesh::new(vec![tip, south, north, at(10.0, 9.0), at(10.0, 1.0)], vec![[0, 1, 2], [0, 2, 3], [0, 4, 1]]);
+    let plan = |m: &TriMesh| -> f64 {
+        m.triangles.iter().map(|t| {
+            let [a, b, c] = t.map(|i| m.vertices[i as usize]);
+            0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]))
+        }).sum()
+    };
+    let (draped, log) = drape_on_grids(&sheet, &[&grid(rise)]);
+    assert_eq!((log.draped, log.left, log.too_far, log.fanned), (3, 0, 0, 0), "{log:?}");
+    for v in &draped.vertices {
+        assert!((v[2] - on_grid(&rise, v[0], v[1])).abs() < 1e-9, "a corner off the grid at {v:?}");
+    }
+    let mut named = std::collections::HashSet::new();
+    for t in &draped.triangles {
+        let mut corners = *t;
+        corners.sort_unstable();
+        assert!(named.insert(corners), "a triangle written twice: {:?}", t.map(|i| draped.vertices[i as usize]));
+    }
+    assert!((plan(&draped) - plan(&sheet)).abs() < 1e-6, "{} against {}", plan(&draped), plan(&sheet));
+    assert_eq!(boundary_loops(&draped).unwrap().len(), 1, "one sheet");
+}

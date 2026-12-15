@@ -38,10 +38,8 @@ pub(crate) const SELF_UNION_SNAP: f64 = ONE_POINT;
 pub(crate) const VERTICES_ON_A_VERTEX: f64 = ONE_POINT;
 /// Used in `across_a_road_end` in `face.rs`, where it was written with no note.
 pub(crate) const FACE_ROAD_END_SAME_POINT: f64 = ONE_POINT;
-/// Plan points closer than this (m) are one corner. Kept at a tenth of a micron on purpose (0128, step two): at a
-/// micron, nine faces of the Grid template projects each came out with a sliver 20 m long written twice, folded back
-/// on itself, where at this value they have none. It takes `ONE_POINT` once a face no longer folds there.
-pub(crate) const DRAPE_SAME: f64 = 1e-7;
+/// Plan points closer than this (m) are one corner.
+pub(crate) const DRAPE_SAME: f64 = ONE_POINT;
 /// Plan distance within which a road passes through a wall's vertex (m).
 pub(crate) const ROAD_AT_VERTEX: f64 = ONE_POINT;
 /// Plan distance under which two points are one (m).
