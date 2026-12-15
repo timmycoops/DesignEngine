@@ -1,0 +1,2921 @@
+{
+  "format": "zdproj",
+  "version": 1,
+  "saved_unix_ms": 1797306885324,
+  "run_log": "run-log-01a277d6a4c360a90000000000000030.json",
+  "strings": null,
+  "layers": [
+    {
+      "id": "01a277d6a4b660a9000000000000002c",
+      "name": "blocks",
+      "colour": [
+        168,
+        145,
+        107
+      ],
+      "visible": true
+    },
+    {
+      "id": "01a277d6a4b660a9000000000000002d",
+      "name": "parameters",
+      "colour": [
+        91,
+        107,
+        125
+      ],
+      "visible": true
+    },
+    {
+      "id": "01a277d6a4b660a9000000000000002e",
+      "name": "dataflows",
+      "colour": [
+        140,
+        154,
+        166
+      ],
+      "visible": true
+    },
+    {
+      "id": "01a277d6a4b660a9000000000000002f",
+      "name": "reserves",
+      "colour": [
+        201,
+        162,
+        39
+      ],
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "01a277d6a4ab60a90000000000000002",
+      "revision": 2,
+      "name": "3_B1_OB",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ab60a90000000000000003",
+      "attributes": {
+        "block": "B1",
+        "horizon": "OB",
+        "material": "waste",
+        "seam": "U",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ab60a90000000000000002-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ab60a90000000000000002-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ab60a90000000000000005",
+      "revision": 2,
+      "name": "3_B1_U",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ab60a90000000000000006",
+      "attributes": {
+        "ash": 10.0,
+        "block": "B1",
+        "horizon": "U",
+        "material": "coal",
+        "rd": 1.4,
+        "seam": "U",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ab60a90000000000000005-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ab60a90000000000000005-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ac60a90000000000000008",
+      "revision": 2,
+      "name": "3_B1_U-L",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ac60a90000000000000009",
+      "attributes": {
+        "block": "B1",
+        "horizon": "U-L",
+        "material": "waste",
+        "seam": "L",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ac60a90000000000000008-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ac60a90000000000000008-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ac60a9000000000000000b",
+      "revision": 2,
+      "name": "3_B1_L",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ac60a9000000000000000c",
+      "attributes": {
+        "ash": 20.0,
+        "block": "B1",
+        "horizon": "L",
+        "material": "coal",
+        "rd": 1.5,
+        "seam": "L",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ac60a9000000000000000b-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ac60a9000000000000000b-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ac60a9000000000000000e",
+      "revision": 2,
+      "name": "3_B2_OB",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ac60a9000000000000000f",
+      "attributes": {
+        "block": "B2",
+        "horizon": "OB",
+        "material": "waste",
+        "seam": "U",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ac60a9000000000000000e-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ac60a9000000000000000e-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ac60a90000000000000011",
+      "revision": 2,
+      "name": "3_B2_U_18",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ac60a90000000000000012",
+      "attributes": {
+        "ash": 10.0,
+        "bench": 18.0,
+        "bench_floor": 18.0,
+        "bench_top": 20.0,
+        "block": "B2",
+        "horizon": "U",
+        "material": "coal",
+        "rd": 1.4,
+        "seam": "U",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ac60a90000000000000011-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ac60a90000000000000011-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ad60a90000000000000014",
+      "revision": 2,
+      "name": "3_B2_U_16",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ad60a90000000000000015",
+      "attributes": {
+        "ash": 10.0,
+        "bench": 16.0,
+        "bench_floor": 16.0,
+        "bench_top": 18.0,
+        "block": "B2",
+        "horizon": "U",
+        "material": "coal",
+        "rd": 1.6,
+        "seam": "U",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ad60a90000000000000014-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ad60a90000000000000014-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ad60a90000000000000017",
+      "revision": 2,
+      "name": "3_B2_U-L",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ad60a90000000000000018",
+      "attributes": {
+        "block": "B2",
+        "horizon": "U-L",
+        "material": "waste",
+        "seam": "L",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ad60a90000000000000017-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ad60a90000000000000017-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ad60a9000000000000001a",
+      "revision": 2,
+      "name": "3_B2_L",
+      "layer": "01a277d6a4b660a9000000000000002c",
+      "provenance": "01a277d6a4ad60a9000000000000001b",
+      "attributes": {
+        "ash": 20.0,
+        "block": "B2",
+        "horizon": "L",
+        "material": "coal",
+        "rd": 1.5,
+        "seam": "L",
+        "strip": 3.0
+      },
+      "body": {
+        "kind": "solid",
+        "vertices": "objects/01a277d6a4ad60a9000000000000001a-r2-vertices.parquet",
+        "triangles": "objects/01a277d6a4ad60a9000000000000001a-r2-triangles.parquet",
+        "crossings": {
+          "check": {
+            "by": "solid_search",
+            "tolerance": 0.001
+          },
+          "pairs": 0,
+          "at": [],
+          "thin": 0,
+          "thin_at": []
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4ad60a9000000000000001e",
+      "revision": 1,
+      "name": "assumptions",
+      "layer": "01a277d6a4b660a9000000000000002d",
+      "provenance": "01a277d6a4ad60a9000000000000001c",
+      "attributes": {},
+      "body": {
+        "kind": "parameter_table",
+        "table": {
+          "filters": [
+            "material",
+            "seam"
+          ],
+          "columns": [
+            {
+              "name": "rd",
+              "unit": "t/m3"
+            },
+            {
+              "name": "ash_cutoff",
+              "unit": "%"
+            }
+          ],
+          "rows": [
+            {
+              "when": {
+                "material": "waste"
+              },
+              "values": {
+                "rd": 2.3
+              }
+            },
+            {
+              "values": {
+                "ash_cutoff": 35.0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4b260a90000000000000021",
+      "revision": 1,
+      "name": "Flow",
+      "layer": "01a277d6a4b660a9000000000000002e",
+      "provenance": "01a277d6a4ad60a9000000000000001f",
+      "attributes": {},
+      "body": {
+        "kind": "dataflow",
+        "dataflow": {
+          "levels": [
+            {
+              "attribute": "pit",
+              "default": "Pit"
+            },
+            {
+              "attribute": "strip"
+            },
+            {
+              "attribute": "block"
+            },
+            {
+              "attribute": "seam"
+            },
+            {
+              "attribute": "bench"
+            }
+          ],
+          "fields": [
+            {
+              "name": "volume",
+              "kind": "volume",
+              "rule": {
+                "by": "sum"
+              },
+              "from": "volume"
+            },
+            {
+              "name": "thickness",
+              "kind": "thickness",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "from": "thickness"
+            },
+            {
+              "name": "area",
+              "kind": "area",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "from": "plan_area"
+            },
+            {
+              "name": "rd",
+              "kind": "density",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "from": "attribute",
+              "attribute": "rd"
+            },
+            {
+              "name": "ash",
+              "kind": "quality",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume",
+                "times": "rd"
+              },
+              "from": "attribute",
+              "attribute": "ash"
+            },
+            {
+              "name": "ash_cutoff",
+              "kind": "setting",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "from": "parameter",
+              "column": "ash_cutoff"
+            }
+          ],
+          "steps": [
+            {
+              "step": "initialise"
+            },
+            {
+              "step": "fill_size",
+              "formula": {
+                "script": "# Size filled in, as Spry's Initialise does. A measured value is never changed: only one that's missing.\n# - no thickness: the volume over the plan area;\n# - no area: the volume over the thickness;\n# - no RD but air-dried tonnes on the block (a `tonnes_ad` field): the tonnes over the volume.\ndef formula(unit):\n    if unit.thickness == None and unit.area:\n        unit.thickness = unit.volume / unit.area\n        print(\"thickness filled in from volume over area\")\n    elif unit.area == None and unit.thickness:\n        unit.area = unit.volume / unit.thickness\n        print(\"area filled in from volume over thickness\")\n    tonnes = getattr(unit, \"tonnes_ad\", None)\n    if unit.rd == None and tonnes != None and unit.volume:\n        unit.rd = tonnes / unit.volume\n        print(\"rd worked back from tonnes_ad over volume\")\n",
+                "tests": [
+                  {
+                    "name": "no thickness: 20,000 m3 over 5,000 m2",
+                    "unit": {
+                      "area": 5000.0,
+                      "rd": 1.4,
+                      "volume": 20000.0
+                    },
+                    "expect": {
+                      "thickness": 4.0
+                    }
+                  },
+                  {
+                    "name": "no area: 15,000 m3 over 3 m",
+                    "unit": {
+                      "rd": 1.5,
+                      "thickness": 3.0,
+                      "volume": 15000.0
+                    },
+                    "expect": {
+                      "area": 5000.0
+                    }
+                  },
+                  {
+                    "name": "both measured: left alone",
+                    "unit": {
+                      "area": 400.0,
+                      "rd": 1.5,
+                      "thickness": 2.0,
+                      "volume": 1000.0
+                    },
+                    "expect": {
+                      "area": 400.0,
+                      "thickness": 2.0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "step": "limits",
+              "formula": {
+                "script": "# Limits and defaults (decisions 0073, point 3, and 0074), as Spry's Initialise sets them. For each field with a\n# `<field>_default` parameter for this unit:\n# - coal, and any unit's size: the default where it has no value, where it's outside `<field>_min` to `<field>_max`\n#   (inclusive), or always where the minimum equals the maximum;\n# - waste's grades (qualities, densities, moistures): the default outright, as waste has no grids.\n# So an odd value is put right in the parameters, never on the block.\nSKIP = [\"volume\", \"ash_cutoff\"]\nSIZE = [\"thickness\", \"area\"]\n\ndef formula(unit, p):\n    if unit.became != None:\n        return\n    coal = unit.material.lower() == \"coal\"\n    for name in dir(p):\n        if not name.endswith(\"_default\"):\n            continue\n        field = name[:-len(\"_default\")]\n        if field in SKIP or not hasattr(unit, field):\n            continue\n        value = unit[field]\n        low = getattr(p, field + \"_min\", None)\n        high = getattr(p, field + \"_max\", None)\n        forced = low != None and low == high\n        if coal or field in SIZE:\n            if forced:\n                why = \"forced to its default\"\n            elif value == None:\n                why = \"with none given its default\"\n            elif (low != None and value < low) or (high != None and value > high):\n                why = \"outside its limits given its default\"\n            else:\n                continue\n            why = (\"coal \" if coal else \"waste \") + why\n        else:\n            why = \"waste given its default\"\n        unit[field] = getattr(p, name)\n        print(field + \": \" + why)\n",
+                "tests": [
+                  {
+                    "name": "coal outside its limits: 20 % takes 12",
+                    "unit": {
+                      "ash": 20.0,
+                      "material": "coal"
+                    },
+                    "parameters": {
+                      "ash_default": 12.0,
+                      "ash_max": 10.0,
+                      "ash_min": 5.0
+                    },
+                    "expect": {
+                      "ash": 12.0
+                    }
+                  },
+                  {
+                    "name": "coal on its limit: 10 % kept",
+                    "unit": {
+                      "ash": 10.0,
+                      "material": "coal"
+                    },
+                    "parameters": {
+                      "ash_default": 12.0,
+                      "ash_max": 10.0,
+                      "ash_min": 5.0
+                    },
+                    "expect": {
+                      "ash": 10.0
+                    }
+                  },
+                  {
+                    "name": "waste takes its default outright",
+                    "unit": {
+                      "ash": 3.0,
+                      "material": "waste"
+                    },
+                    "parameters": {
+                      "ash_default": 12.0,
+                      "ash_max": 10.0,
+                      "ash_min": 5.0
+                    },
+                    "expect": {
+                      "ash": 12.0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "step": "final"
+            }
+          ],
+          "parameters": [
+            "01a277d6a4ad60a9000000000000001e"
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4b460a90000000000000024",
+      "revision": 2,
+      "name": "Reserves",
+      "layer": "01a277d6a4b660a9000000000000002f",
+      "provenance": "01a277d6a4b460a90000000000000025",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "pit",
+              "kind": "text",
+              "values": [
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "3",
+                "3",
+                "3",
+                "3",
+                "3",
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B2",
+                "B2",
+                "B2",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "L",
+                "U",
+                "U",
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "kind": "text",
+              "values": [
+                null,
+                null,
+                null,
+                "18",
+                "16",
+                null
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0,
+                50000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                1.0,
+                10.0,
+                null,
+                null,
+                1.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                2.3,
+                2.3,
+                2.3,
+                null,
+                null,
+                2.3
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                null,
+                null,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                114999.99999999999,
+                11500.0,
+                114999.99999999999,
+                null,
+                null,
+                11500.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                4.0,
+                3.0,
+                null,
+                2.0,
+                2.0,
+                3.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                null,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                1.4,
+                1.5,
+                null,
+                1.4,
+                1.6,
+                1.5
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume",
+                "times": "rd"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                20.0,
+                null,
+                10.0,
+                10.0,
+                20.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                null,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                28000.0,
+                22500.0,
+                null,
+                14000.0,
+                16000.0,
+                22500.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0,
+                10.0,
+                2.0,
+                2.0,
+                4.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7,
+                2.3,
+                1.4,
+                1.6,
+                1.7
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "basis": "as_received",
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0,
+                114999.99999999999,
+                14000.0,
+                16000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0,
+                10.0,
+                2.0,
+                2.0,
+                4.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7,
+                2.3,
+                1.4,
+                1.6,
+                1.7
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0,
+                114999.99999999999,
+                14000.0,
+                16000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0,
+                50000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\run",
+              "kind": "text",
+              "values": [
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\dataflow",
+              "kind": "text",
+              "values": [
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\parameters",
+              "kind": "text",
+              "values": [
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1"
+              ]
+            },
+            {
+              "name": "comment",
+              "made": "entered",
+              "kind": "text",
+              "values": [
+                "checked",
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
+            }
+          ],
+          "levels": [
+            {
+              "name": "pit",
+              "default": "Pit",
+              "positions": [
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "positions": [
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "positions": [
+                "B1",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "positions": [
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "positions": [
+                "18",
+                "16"
+              ]
+            }
+          ],
+          "ends": {
+            "Base › Pit › 3 › B1": {
+              "ground": 90000.0,
+              "underburden: ground": 50000.0
+            },
+            "Base › Pit › 3 › B2": {
+              "ground": 90000.0,
+              "underburden: ground": 50000.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4b560a90000000000000027",
+      "revision": 1,
+      "name": "Reserves B1",
+      "layer": "01a277d6a4b660a9000000000000002f",
+      "provenance": "01a277d6a4b460a90000000000000026",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "pit",
+              "kind": "text",
+              "values": [
+                "Pit",
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "3",
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "kind": "text",
+              "values": [
+                null,
+                null
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                1.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                2.3,
+                2.3
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                114999.99999999999,
+                11500.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                4.0,
+                3.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                1.4,
+                1.5
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume",
+                "times": "rd"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                20.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                28000.0,
+                22500.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "basis": "as_received",
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\run",
+              "kind": "text",
+              "values": [
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\dataflow",
+              "kind": "text",
+              "values": [
+                "Flow r1",
+                "Flow r1"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\parameters",
+              "kind": "text",
+              "values": [
+                "assumptions r1",
+                "assumptions r1"
+              ]
+            }
+          ],
+          "levels": [
+            {
+              "name": "pit",
+              "default": "Pit",
+              "positions": [
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "positions": [
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "positions": [
+                "B1"
+              ]
+            },
+            {
+              "name": "seam",
+              "positions": [
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench"
+            }
+          ],
+          "ends": {
+            "Base › Pit › 3 › B1": {
+              "ground": 90000.0,
+              "underburden: ground": 50000.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "01a277d6a4b660a9000000000000002b",
+      "revision": 1,
+      "name": "Reserves kept",
+      "layer": "01a277d6a4b660a9000000000000002f",
+      "provenance": "01a277d6a4b560a9000000000000002a",
+      "attributes": {},
+      "body": {
+        "kind": "table",
+        "table": {
+          "columns": [
+            {
+              "name": "case",
+              "kind": "text",
+              "values": [
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base",
+                "Base"
+              ]
+            },
+            {
+              "name": "pit",
+              "kind": "text",
+              "values": [
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit",
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "kind": "text",
+              "values": [
+                "3",
+                "3",
+                "3",
+                "3",
+                "3",
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "kind": "text",
+              "values": [
+                "B1",
+                "B1",
+                "B2",
+                "B2",
+                "B2",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "kind": "text",
+              "values": [
+                "U",
+                "L",
+                "U",
+                "U",
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "kind": "text",
+              "values": [
+                null,
+                null,
+                null,
+                "18",
+                "16",
+                null
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0,
+                50000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                1.0,
+                10.0,
+                null,
+                null,
+                1.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                2.3,
+                2.3,
+                2.3,
+                null,
+                null,
+                2.3
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                null,
+                null,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                114999.99999999999,
+                11500.0,
+                114999.99999999999,
+                null,
+                null,
+                11500.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                4.0,
+                3.0,
+                null,
+                2.0,
+                2.0,
+                3.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                null,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                1.4,
+                1.5,
+                null,
+                1.4,
+                1.6,
+                1.5
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume",
+                "times": "rd"
+              },
+              "basis": "air_dried",
+              "made": "source",
+              "kind": "number",
+              "values": [
+                10.0,
+                20.0,
+                null,
+                10.0,
+                10.0,
+                20.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                null,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Imported\\Coal\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "made": "source",
+              "kind": "number",
+              "values": [
+                28000.0,
+                22500.0,
+                null,
+                14000.0,
+                16000.0,
+                22500.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0,
+                10.0,
+                2.0,
+                2.0,
+                4.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7,
+                2.3,
+                1.4,
+                1.6,
+                1.7
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "ROM\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "basis": "as_received",
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0,
+                114999.99999999999,
+                14000.0,
+                16000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\volume",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\thickness",
+              "unit": "m",
+              "rule": {
+                "by": "block",
+                "total": "stacked"
+              },
+              "kind": "number",
+              "values": [
+                14.0,
+                4.0,
+                10.0,
+                2.0,
+                2.0,
+                4.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\area",
+              "unit": "m2",
+              "rule": {
+                "by": "block",
+                "total": "footprint"
+              },
+              "kind": "number",
+              "values": [
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0,
+                5000.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\rd",
+              "unit": "t/m3",
+              "rule": {
+                "by": "weighted_by",
+                "field": "volume"
+              },
+              "basis": "air_dried",
+              "kind": "number",
+              "values": [
+                2.0428571428571427,
+                1.7,
+                2.3,
+                1.4,
+                1.6,
+                1.7
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\ash_cutoff",
+              "rule": {
+                "by": "same",
+                "total": "smallest"
+              },
+              "kind": "number",
+              "values": [
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0,
+                35.0
+              ]
+            },
+            {
+              "name": "Scheduled\\Waste\\tonnes",
+              "unit": "t",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                143000.0,
+                34000.0,
+                114999.99999999999,
+                14000.0,
+                16000.0,
+                34000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Coal\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                50000.0,
+                5000.0,
+                50000.0,
+                null,
+                null,
+                5000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\to_waste",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                20000.0,
+                15000.0,
+                null,
+                10000.0,
+                10000.0,
+                15000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Waste\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\imported",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                70000.0,
+                20000.0,
+                50000.0,
+                10000.0,
+                10000.0,
+                20000.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_rom",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Balance\\Total\\unaccounted_scheduled",
+              "unit": "m3",
+              "rule": {
+                "by": "sum"
+              },
+              "kind": "number",
+              "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\run",
+              "kind": "text",
+              "values": [
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC",
+                "2026-12-15 03:54 UTC"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\dataflow",
+              "kind": "text",
+              "values": [
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1",
+                "Flow r1"
+              ]
+            },
+            {
+              "name": "Summary\\Audit\\parameters",
+              "kind": "text",
+              "values": [
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1",
+                "assumptions r1"
+              ]
+            }
+          ],
+          "inputs": [
+            {
+              "kind": "solids",
+              "blocks": {
+                "layers": [
+                  "01a277d6a4b660a9000000000000002c"
+                ]
+              }
+            }
+          ],
+          "steps": [
+            {
+              "kind": "reserves",
+              "dataflow": "01a277d6a4b260a90000000000000021",
+              "stack": [
+                "OB",
+                "U",
+                "U-L",
+                "L",
+                "below L"
+              ]
+            }
+          ],
+          "levels": [
+            {
+              "name": "pit",
+              "default": "Pit",
+              "positions": [
+                "Pit"
+              ]
+            },
+            {
+              "name": "strip",
+              "positions": [
+                "3"
+              ]
+            },
+            {
+              "name": "block",
+              "positions": [
+                "B1",
+                "B2"
+              ]
+            },
+            {
+              "name": "seam",
+              "positions": [
+                "U",
+                "L"
+              ]
+            },
+            {
+              "name": "bench",
+              "positions": [
+                "18",
+                "16"
+              ]
+            }
+          ],
+          "ends": {
+            "Base › Pit › 3 › B1": {
+              "ground": 90000.0,
+              "underburden: ground": 50000.0
+            },
+            "Base › Pit › 3 › B2": {
+              "ground": 90000.0,
+              "underburden: ground": 50000.0
+            }
+          }
+        }
+      }
+    }
+  ]
+}

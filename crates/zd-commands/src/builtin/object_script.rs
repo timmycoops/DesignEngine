@@ -15,7 +15,7 @@ use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ParameterTable, T
 use zd_script::{ColumnInput, Declared, FieldDecl, Formula, ScriptValue, UnitInput};
 
 use super::attributes::NOT_TYPED;
-use super::formulas::param_value;
+use crate::row_units;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
 
 pub struct ObjectScript;
@@ -169,54 +169,20 @@ impl Command for ObjectScript {
             CommandError::Invalid(format!("{script_name}: {}", said.join("; ")))
         })?;
 
-        // Each block as a unit: its row's values, and its parameters by its attributes.
-        let refs: Vec<&ParameterTable> = tables.iter().map(|t| t.as_ref()).collect();
+        // Each block as a unit (`row_units`): its row's cells, and its parameters by the block's own attributes.
         let objects: Vec<&Arc<zd_core::Object>> = ids.iter().map(|&id| project.object(id).expect("read above")).collect();
-        let units: Vec<UnitInput> = (0..table.rows())
-            .map(|r| {
-                let mut values: Vec<(&str, ScriptValue)> = Vec::new();
-                for c in &table.columns {
-                    values.push((
-                        c.name.as_str(),
-                        match &c.values {
-                            ColumnValues::Number(v) => v[r].map_or(ScriptValue::None, ScriptValue::Number),
-                            ColumnValues::Text(v) => v[r].clone().filter(|w| !w.is_empty()).map_or(ScriptValue::None, ScriptValue::Text),
-                        },
-                    ));
-                }
-                let mut parameters: Vec<(&str, ScriptValue)> = Vec::new();
-                for t in &tables {
-                    for c in &t.columns {
-                        if parameters.iter().any(|(n, _)| *n == c.name) {
-                            continue;
-                        }
-                        let v = ParameterTable::lookup_in(&refs, &objects[r].attributes, &c.name).map_or(ScriptValue::None, |f| param_value(f.value));
-                        parameters.push((c.name.as_str(), v));
-                    }
-                }
-                UnitInput { fields: zd_script::values(values), block: zd_script::values([]), parameters: zd_script::values(parameters), section: None, rom_coal: None }
-            })
-            .collect();
+        let units: Vec<UnitInput> = (0..table.rows()).map(|r| row_units::unit_of(row_units::row_fields(&table, r, &|_| true), row_units::parameters_for(&tables, &objects[r].attributes))).collect();
         let input = ColumnInput { units, ..Default::default() };
-        let all: Vec<usize> = (0..objects.len()).collect();
         let mut changes = Vec::new();
         let mut set_count: BTreeMap<String, usize> = BTreeMap::new();
         let mut said = Vec::new();
-        for batch in all.chunks(256) {
-            let ran = formula.run(&input, batch).or_else(|_| {
-                // Run again a block at a time, to say which it stopped on.
-                let mut each = Vec::new();
-                for &u in batch {
-                    match formula.run(&input, &[u]) {
-                        Ok(s) => each.extend(s),
-                        Err(q) => {
-                            let at = q.line.map_or(String::new(), |l| format!(" at line {l}"));
-                            return Err(CommandError::Invalid(format!("{script_name} stopped on {}{at}: {}; nothing was written", objects[u].name, q.message)));
-                        }
-                    }
-                }
-                Ok(each)
-            })?;
+        // A block it stops on refuses the whole script: said by name, nothing written.
+        let (ran, stopped) = row_units::run_in_batches(&formula, &input);
+        if let Some((u, q)) = stopped.first() {
+            let at = q.line.map_or(String::new(), |l| format!(" at line {l}"));
+            return Err(CommandError::Invalid(format!("{script_name} stopped on {}{at}: {}; nothing was written", objects[*u].name, q.message)));
+        }
+        {
             for sets in ran {
                 let object = objects[sets.unit];
                 said.extend(sets.said.iter().map(|s| format!("{}: {s}", object.name)));

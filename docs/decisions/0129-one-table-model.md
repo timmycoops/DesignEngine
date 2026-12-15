@@ -97,7 +97,29 @@ His four calls on it, each as recommended:
   is.
 - **Seam or horizon, any case, everywhere,** knowing it can move a number where a level is named `horizon`.
 
-Workstreams 1 to 3 each change what a file holds, so each moves the file's version by one with its own step (0126).
+Workstream 4 in detail (Tim, 2026-12-15: "I agree", to the four points and the three recommended answers):
+
+1. **One loop for a block column:** a step run, then the volume balance, stopping with the Run's sentence. The Run,
+   Open its column, a formula's trace from a dataflow and from the notebook, the units at a step and the Reserves
+   case tab all call it. Before, only the Run's loop checked the balance.
+2. **One "table row as a unit"** and one batch runner, for calculated columns, row dataflows and object scripts. A
+   calculated column matches parameter rows on the row's words and numbers, as a row dataflow does.
+3. **Every preview reads the table's setup as it is now,** so Open its column and its trace show what a Run would
+   give today. Where the setup differs from what the column was last run with, what has changed since says so.
+4. **Checked as the others were:** known answers, the demo's recorded totals, every table here totalled by `main`
+   and by the branch, and the Reserves case tab timed before and after.
+
+His three calls on it, each as recommended:
+
+- **A column that doesn't balance in a preview stops at that step** with the Run's sentence, and the Reserves case
+  tab counts it as stopped, as a Run leaves it out.
+- **A subtotal a calculated column works from its own inputs matches on a number only where every row of the group
+  holds the same number,** as it does for words.
+- **A reserves table with no setup is given one as the file opens** (file version 6): the settings of the run that
+  made it, from the run log, its blocks named one by one, said. Nothing reads a table's settings from the run log
+  after that.
+
+Workstreams 1 to 4 each change what a file holds, so each moves the file's version by one with its own step (0126).
 Each is checked on the engine's tests, the workflow demo's recorded totals to 1e-9, and PIT B (counts only).
 
 ## Built
@@ -327,6 +349,94 @@ Tests, all synthetic:
   runs and its recorded totals hold.
 - **Kept files:** `version-5.zdp`, `tables-version-5.zdp`, `rules-version-5.zdp` and `levels-version-5.zdp`.
 
+**Workstream 4: one way to run a column** (2026-12-15). The file's version is 6.
+
+- **One checked step** (`run_checked`, `reserves_run/column.rs`): a step run, then the column's volume held against
+  what came in, to 1e-9 of it as before (`BALANCE_TOLERANCE`), stopping with the Run's sentence. The Run's loop, a
+  formula's trace from a dataflow, Open its column, the notebook's trace, the units at a step and the Reserves case
+  tab's step all call it; nothing else runs a step.
+- **One table row as a unit** (`zd-commands/src/row_units.rs`): a row's fields, its attributes, the first parameter
+  row that fits them, and one batch runner that runs a batch a row at a time only where the formula stops in it.
+  Calculated columns, row dataflows and object scripts are made from it, and each says a stop the same way. A
+  calculated column's row is matched on its words and its numbers. A group worked from its own inputs is matched on
+  a word or a number only where every one of its rows holds the same.
+- **Previews read the setup as it is now.** `rerun_params` is the one reader: Run, Run again, Open its column, the
+  notebook's trace, the units at a step and the Reserves case tab take the table's setup from it. Where the setup
+  differs from the run that made the table, what has changed since names it: "Reserves Base's setup (its own
+  parameter rows)", and likewise its dataflow, add-on dataflows, parameter tables, seam model, where its fields come
+  from, its input table and the blocks it picks (`setup_changed`).
+- **A table's settings are its setup and nothing else.** `setup_of` no longer takes the run log, and a table with no
+  reserves dataflow is refused in a sentence. The Setup view's `held` flag and its line "From the run that made it"
+  are gone. The run log still says which run last wrote a table (`table_run`): what has changed since is judged
+  against it, and a Run again is named as it was.
+- **The file's step from version 5** (`zd-io/src/migrate/setup_from_the_log.rs`) gives a reserves table with no
+  reserves step the settings of the run that last wrote it: the run its revision came from where that is a reserves
+  run, else the last reserves run before it that made or revised the table and wasn't undone, so values entered
+  since and a run undone don't mislead it. The run's dataflow, add-ons, parameter tables, seam model or stack, own rows and sources
+  become its reserves step, and its blocks its solids input, named one by one (or the table it read in place of
+  blocks). It says how many tables and names them. A table with a reserves step, one no reserves run wrote, and a file
+  with no run log are left byte for byte. `Stored` carries a table's id and the run its revision came from
+  (`made_by`, `each_made`), given by both readers, and the run log to read.
+
+Tests, all synthetic:
+
+- **The one checked step** (`column.rs`): OB 10 m over 4 m of coal, 100 m by 50 m, is 70,000 m³ in (to 1e-6 m³). A
+  step that keeps it passes; judged against 5,000 m³ more it has lost 5,000 m³ and against 5,000 m³ less made it,
+  each in the Run's sentence word for word; half the tolerance (0.000035 m³) passes and twice it stops.
+- **A step that stops a column stops it in every preview** (`zd-commands/tests/reserves_run.rs`): a formula that
+  halves U's coal, edited in and not saved, is refused on the first unit it sets the volume of. The units at a step,
+  Open its column and a traced formula cell each give that sentence; the step before has both columns; saved and run,
+  the Run says the same of both.
+- **A preview on a changed setup:** a table run with waste at RD 2.3 is given a row of its own, waste at 2.5. Open
+  its column and the units at a step show 2.5 with no run, and what has changed since says "Reserves Base's setup
+  (its own parameter rows)"; run again, nothing has changed since.
+- **A table row as a unit** (`row_units.rs`, 4, and `table_calc.rs`): bench 4's row loses 0.4 m and the rest 0.1 m
+  from a parameter table that filters on bench. On a grid by strip, strip 1 (benches 3 and 4) takes 0.1 m, strip 2
+  (bench 4 alone) 0.4 m and the whole table 0.1 m. Before, every row and group took 0.1 m. Ash doubled over four rows
+  with one that stops gives 20, a stop, 60 and 80.
+- **A file the build of version 5 wrote** (`zd-io/tests/data/setup-version-5.zdp`, and the same project as a
+  folder), by that build's own commands and writer (PR #396, commit a472442): strip 3's two blocks as nine solids, a
+  dataflow, and its run log. `Reserves` (every block, a comment entered since its run) and `Reserves B1` (B1's four
+  solids) hold no setup; a third run was undone; `Reserves kept` holds its own. Beside it is what that build's own
+  reader made of each table from the run log (`setup-version-5-read.json`). Brought up, each of the two holds that
+  same dataflow and stack, and its blocks one by one resolve to the same 9 and 4 solids that reader picked;
+  `Reserves kept` is as it was; the imported volumes are still 180,000 m³ and 90,000 m³ (to 1e-6 m³) and the comment
+  is there. The line said is checked word for word. The file keeps its bytes until saved, is version 6 once saved,
+  then opens with nothing to convert. The folder gives the same tables.
+- **The step on its own** (`setup_from_the_log.rs`, 7): a run's settings and blocks; its own rows, a stack and a
+  table read in place of blocks; a later run undone; values entered since; a run undone before values were entered,
+  and one put back; tables left byte for byte; two tables said together.
+- **Opened by a session and run again** (`reserves_run.rs`): each of the two tables has its own copy of the dataflow
+  as the project opens, Open its column says nothing has changed since, and `Reserves` run again from its setup holds
+  every number it held, to 1e-9 of itself, with its comment.
+- **Every table here, `main` against this branch** (counts only): the same 23 project files and 17 project folders,
+  four of the files and nine of the folders client data; every one opens on both. Their 28 tables' 807,699 totals are
+  the same to the last digit. Eleven are reserves tables, all in five older copies of the demo; eight of them, in
+  four of those copies, held no setup. The step gives all eight one, and each runs again under the same blocks
+  (1,815 or 3,580) and the same settings `main` read from the run log. Every column of the eleven run to its
+  dataflow's last step: 1,530 columns and 12,757 units, each unit the same on both builds. 990 of those columns stop
+  on both builds, in seven tables whose dataflows are older than the densities step (coal with no in situ RD, or no
+  moistures); none of the 540 that run is off balance. Four calculated columns, two reading a parameter table and one
+  worked from its inputs: no value moves, on any row or group. No client project holds a table.
+- **The Reserves case tab, timed** (the demo as the build before saved it, the engine's work behind the tab, median
+  of 7, twice): Base, 90 columns through 15 steps, opens as read in 23 ms on both, reaches its last step with its
+  totals in 86 to 87 ms on `main` and 91 to 94 ms here, and runs again in 19 ms on both; the 50 m case, 180 columns,
+  35 ms, 161 to 163 ms against 150 to 152 ms, and 29 ms. The balance checked at every step costs nothing that shows.
+  In the app the tab opens at loss with the whole case in 939 ms (925 to 1,040 ms on the build before) and runs the
+  whole case again on a typed value in 573 ms (565 to 568 ms).
+- **The run behind a table** (`reserves_run.rs`): run, run again, the second run undone and a comment entered, the
+  run behind it is the first. The session's reader and the file's step find it the same way.
+- **In the running app** (this branch's release build, the app's own checks on the demo pit as the build before
+  saved it, version 5, brought up as it opened): case 76 of 76, and 76 of 76 on a demo this build saved, dataflow 63
+  of 63, library 29 of 29, fields 34 of 34, CSV mapping 19 of 19, checks 11 of 11, take in again 11 of 11, ranges 12
+  of 12, analyse 21 of 23 (its two copies to the clipboard got no answer with the window run unattended, as
+  before).
+- **CI's set on Windows:** engine tests 1,476 passed and 57 ignored, the three lint runs clean, the bindings built
+  and `test_session.py`, the app's typecheck, 368 tests and build, the shell's tests 37 passed. The workflow demo
+  runs and its recorded totals hold.
+- **Kept files:** `version-6.zdp`, `tables-version-6.zdp`, `rules-version-6.zdp`, `levels-version-6.zdp` and
+  `setup-version-6.zdp`.
+
 ## Known limits
 
 - **A column made some other way and named for a measure has no rule.** A table a schedule writes, or a field added
@@ -379,5 +489,23 @@ Tests, all synthetic:
 - **Two conversions still run on every open:** the dataflows' one list of steps (`one_list_on_open`, 0115) and the
   commands the session runs as a project opens (filters as ranges, a table's own recipe). They work on this build's
   types and across objects, and are not table forms; they move into the file's steps when their own work is done.
-- **A table from before the per-table setup (0103) has no setup and no lists.** Run again still finds what filled it
-  in the run log. Workstream 4 looks at that with the other ways to run a column.
+- **The volume balance can't be tripped from outside.** A formula that sets a volume is refused before it, and the
+  built-in steps keep it, so it is tested on the one checked step and not through a preview. It guards the engine's
+  own steps. No column here is off balance on either build.
+- **A table given its setup as its file opens names its blocks one by one.** It doesn't take up a block put on the
+  layer later, as a table whose run picked a whole layer does; pick the layer in its Setup for that. A block since
+  deleted is passed over.
+- **That table then takes its own copies of its dataflow and parameter tables as the project opens,** as any table
+  with a setup that doesn't own its recipe does (0112), in a `table.own_recipe` run the log records.
+- **Only a table whose run is in the file's log is given a setup.** A reserves table with no setup and no reserves
+  run in the log keeps none, and Run again says it has no reserves dataflow in its setup. None is known here.
+- **The run log is still read for which run last wrote a table:** what has changed since is judged against that
+  run, and a Run again takes that run's name. A table's settings are never read from it.
+- **A formula's trace from the Dataflow tab and Python's `reserves_preview` run on the settings they are given** (a
+  picked solid's layer and the first seam model; the caller's), not a table's setup: they are not a table's previews.
+- **A group whose rows differ in a number takes the parameter row for any value of it.** Strip 1 with benches 3 and
+  4 takes the row with no bench, as a group of two seams takes the row with no seam. Where every parameter row
+  filters on it, the group fits none and its formula reads no value for that parameter.
+- **No calculated column here moves with the match on numbers** (Tim's second call asked for before and after):
+  the two that read a parameter table filter on words only. The known answer in the tests is the before and after,
+  0.1 m to 0.4 m on bench 4.

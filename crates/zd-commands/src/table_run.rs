@@ -22,8 +22,7 @@ pub struct PlannedRun {
 }
 
 /// What Run on a table will run, in order (decision 0117, decision 8). With `only` (a block or strip,
-/// `["Pit", "3", "B1"]`), only its reserves dataflow, on those blocks, as Run again did. A table saved before setups runs
-/// from the run that made it. With no reserves dataflow and solids taken in, its rows are read again from its own solids
+/// `["Pit", "3", "B1"]`), only its reserves dataflow, on those blocks, as Run again did. With no reserves dataflow and solids taken in, its rows are read again from its own solids
 /// once Interrogate has written to them: before the first step that isn't Interrogate, or after the last. Each row
 /// dataflow runs in the reserves run, after final (Reserves case plan, decision 2). Interrogate reads its coal solids
 /// only, as Make a table did. Refused before anything runs where a step can't: its steps out of order, or Interrogate
@@ -50,9 +49,6 @@ pub fn table_run_steps(project: &zd_core::Project, log: &[LogEntry], table: Obje
         Ok(PlannedRun { command: "reserves.run".into(), params, step, what })
     };
     let steps = &t.steps;
-    if steps.is_empty() && t.solids_in().is_none() && crate::builtin::setup_of(project, log, table).is_ok() {
-        return Ok(vec![reserves(only, None)?]);
-    }
     let at = steps.iter().position(|s| matches!(s, RunStep::Reserves(_)));
     if !only.is_empty() {
         let at = at.ok_or_else(|| CommandError::Invalid(format!("{name} has no reserves dataflow to run on some of its blocks")))?;

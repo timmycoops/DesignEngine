@@ -1824,7 +1824,7 @@ pub async fn table_setup_view(table: ObjectId, state: State<'_, AppState>) -> Re
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::setup_view(app.session.project(), app.session.log(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::setup_view(app.session.project(), table).map_err(|e| e.to_string())
     })
     .await?
 }

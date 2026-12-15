@@ -95,21 +95,21 @@ fn begin(prepared: &Prepared, key: &ColumnKey) -> Kept {
     Ok(ColumnState::of(run, input_volume))
 }
 
-/// One step on one column: the column as kept, the step run on it, kept again; and the parameter columns it looked up.
+/// One step on one column: the column as kept, the step run on it and its balance checked as a Run checks it, kept
+/// again; and the parameter columns it looked up. A column the step leaves off balance stops there, as a Run leaves it
+/// out (decision 0129, workstream 4).
 fn step_column(prepared: &Prepared, kept: Kept, i: usize) -> (Kept, BTreeSet<String>) {
     let state = match kept {
         Ok(state) => state,
         Err(why) => return (Err(why), BTreeSet::new()),
     };
-    let (name, step, settings) = &prepared.steps[i];
     let input_volume = state.input_volume;
-    let words = state.column.key.words();
     let mut run = state.resume(prepared);
-    let done = super::run_step(&mut run, step, settings, &prepared.declared);
+    let done = super::run_checked(&mut run, prepared, i, input_volume);
     let asked = run.asked.take().map(|a| a.into_inner()).unwrap_or_default();
     match done {
         Ok(()) => (Ok(ColumnState::of(run, input_volume)), asked),
-        Err(why) => (Err(format!("{words} at {name}: {why}")), asked),
+        Err(why) => (Err(why), asked),
     }
 }
 

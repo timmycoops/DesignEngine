@@ -128,6 +128,10 @@ fn brought_up(bytes: &[u8], run_log: Option<String>, steps: &[Migration]) -> Res
                 Some(attributes) => stored.push_with_attributes(kind, name, object["body"][key].to_string(), attributes.to_string()),
                 None => stored.push(kind, name, object["body"][key].to_string()),
             };
+            // And with which object it is, for a step that finds it in the run log (decision 0129, workstream 4).
+            if let (true, Some(id), Some(provenance)) = (kind == "table", object["id"].as_str(), object["provenance"].as_str()) {
+                stored.made_by(at, id, provenance);
+            }
             kept.push((index, key, at));
         }
     }

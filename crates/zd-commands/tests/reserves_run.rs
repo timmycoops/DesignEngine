@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zd_commands::builtin::{RunReservesParams, StepKind, Unsaved, column_trace, rerun_params, reserves_preview, table_column};
+use zd_commands::builtin::{RunReservesParams, StepKind, Unsaved, column_trace, rerun_params, reserves_preview, table_column, units_at_step};
 use zd_commands::{Code, Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session, Severity};
 use zd_core::{Attributes, Body, Change, ChangeKind, ColumnValues, ObjectId, Table};
 
@@ -3294,7 +3294,7 @@ fn a_reserves_table_holds_its_setup_and_run_again_takes_up_a_new_block() {
     assert_eq!(setup.dataflow, flow);
     assert_eq!(setup.blocks, zd_core::BlockPick { layers: vec![blocks_layer], ..Default::default() }, "every solid on the layer: picked by it");
     assert_eq!(setup.stack, STACK.map(String::from).to_vec());
-    assert_eq!(zd_commands::builtin::setup_of(s.project(), s.log(), id).unwrap(), setup);
+    assert_eq!(zd_commands::builtin::setup_of(s.project(), id).unwrap(), setup);
 
     let waste = |t: &Table| -> f64 { (0..t.rows()).filter_map(|i| value(t, i, "Imported\\Waste\\volume")).sum() };
     let before = waste(&made);
@@ -3655,8 +3655,8 @@ fn the_setup_tab_shows_what_fills_a_table_and_saves_each_edit() {
     let (_, add_on) = s.add_waste_allocation(main).unwrap();
     assert_eq!(add_on, main, "waste allocation is the dataflow's own steps (0115, 5c-1)");
     let id = created(&s.run("reserves.run", json!({ "dataflow": main, "blocks": ids, "stack": ALLOCATION_STACK, "layer": "reserves" })).unwrap())[0];
-    let view = zd_commands::builtin::setup_view(s.project(), s.log(), id).unwrap();
-    assert!(view.held && view.problems.is_empty(), "{:?}", view.problems);
+    let view = zd_commands::builtin::setup_view(s.project(), id).unwrap();
+    assert!(view.problems.is_empty(), "{:?}", view.problems);
     assert_eq!((view.dataflow.name.as_str(), view.own_add_ons, view.own_tables), ("Reserves", false, false));
     assert!(view.add_ons.is_empty(), "one list: no add-ons");
     assert_eq!((view.blocks.layers.len(), view.blocks.named, view.blocks.picked), (1, 0, 6));
@@ -3683,7 +3683,7 @@ fn the_setup_tab_shows_what_fills_a_table_and_saves_each_edit() {
     setup.sources.insert("dip".into(), zd_core::FieldSource::Parameter { column: "design_dip".into() });
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     assert_eq!(s.project().object(id).unwrap().revision, revision + 1, "one edit, the table's next revision");
-    let view = zd_commands::builtin::setup_view(s.project(), s.log(), id).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), id).unwrap();
     assert!(view.own_tables && view.problems.is_empty(), "{:?}", view.problems);
     assert_eq!((view.tables[0].table.name.as_str(), view.tables[0].from.as_str(), view.tables[0].read.clone()), ("Case waste", "table", vec!["rd".to_string()]));
     assert!(view.tables[1].shadowed.contains(&("rd".to_string(), "Case waste".to_string())), "{:?}", view.tables[1].shadowed);
@@ -3872,7 +3872,7 @@ fn a_dataflow_runs_on_a_table_through_a_mapping_and_says_its_volumes_are_importe
     assert!(p.blocks.is_empty() && p.input.as_ref().map(|i| i.table) == Some(imported));
     s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
     assert!((total(&table(&s, from_table), "ROM\\Coal\\tonnes") - total(&a, "ROM\\Coal\\tonnes")).abs() <= 1e-9 * total(&a, "ROM\\Coal\\tonnes"));
-    let view = zd_commands::builtin::setup_view(s.project(), s.log(), from_table).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), from_table).unwrap();
     let input = view.input.unwrap();
     assert_eq!((input.table.name.as_str(), input.rows), ("Deswik export", 6));
     assert!(view.problems.is_empty(), "{:?}", view.problems);
@@ -3924,7 +3924,7 @@ fn a_mapping_that_cant_hold_is_refused_before_it_runs() {
     setup.input = Some(zd_core::TableInput { table: imported, map: zd_core::InputMap { volume: "Volume".into(), ..Default::default() } });
     let saved = s.run("table.setup", json!({ "table": made, "setup": setup })).unwrap();
     assert!(saved.messages[0].contains("the mapping not yet whole"), "{:?}", saved.messages);
-    let view = zd_commands::builtin::setup_view(s.project(), s.log(), made).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), made).unwrap();
     assert!(view.problems.iter().any(|p| p.contains("a column Export hasn't")), "{:?}", view.problems);
     let p = rerun_params(s.project(), s.log(), made, &[]).unwrap();
     let refused = s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap_err();
@@ -4188,4 +4188,163 @@ fn a_pivot_s_totals_are_the_breakdown_s_nodes() {
         checked += 1;
     }
     assert!(checked > 20, "{checked} fields checked");
+}
+
+/// One way to run a column (decision 0129, workstream 4): a step that stops a column stops it wherever the column is
+/// run, with the Run's sentence. A formula can't lose ground: one that halves U's coal, edited in and not saved on a
+/// table whose own run was sound, is refused on the first unit it sets the volume of. The units at a step, Open its
+/// column and a traced formula cell each stop there; at the step before, both columns are there. Saved and run, the
+/// Run says the same of both columns.
+#[test]
+fn a_step_that_stops_a_column_stops_it_in_every_preview_with_the_run_s_sentence() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = dataflow(&mut s, &["initialise", "final"]);
+    let id = created(&s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap())[0];
+    let node: Vec<String> = ["Pit", "3", "B1"].map(String::from).to_vec();
+    let opened = table_column(s.project(), s.log(), id, &node, &Unsaved::default()).unwrap();
+    let initialise = opened.steps.iter().position(|c| c.step == "initialise").unwrap();
+    let formula = (initialise + 1..opened.steps.len()).find(|&i| opened.steps[i].kind == StepKind::Formula).expect("a starter formula after initialise");
+    let unit = opened.steps[formula - 1].units.iter().find(|u| u.horizon == "U").unwrap().id;
+
+    let Body::Dataflow(saved) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
+    let mut edited = (**saved).clone();
+    let halve: zd_core::DataflowStep = serde_json::from_value(json!({ "step": "halve", "formula": { "when": { "material": "coal", "seam": "U" }, "script": "def formula(unit):\n    unit.volume = unit.volume / 2\n" } })).unwrap();
+    let at = edited.steps.iter().position(|st| st.step == "initialise").unwrap() + 1;
+    edited.steps.insert(at, halve);
+    let steps = edited.steps.len();
+    let edited = Unsaved::flow(std::sync::Arc::new(edited));
+    let stops = |block: &str, solid: &str| format!("Pit/3/{block} at halve: it sets volume on {solid}: the volume is of record, and moving material is a built-in step's work");
+
+    // The units at a step: both columns stop at `halve`; at `initialise`, before it, neither has.
+    let after = units_at_step(s.project(), s.log(), id, steps, &edited).unwrap();
+    assert_eq!(after.stopped, [stops("B1", "3_B1_U"), stops("B2", "3_B2_U_18")]);
+    assert_eq!(after.table.rows(), 0, "a stopped column's units aren't in the table");
+    let before = units_at_step(s.project(), s.log(), id, at, &edited).unwrap();
+    assert!(before.stopped.is_empty() && before.table.rows() > 0);
+    // Open its column, and a formula cell traced after the step.
+    let err = table_column(s.project(), s.log(), id, &node, &edited).unwrap_err();
+    assert_eq!(err.to_string(), CommandError::Invalid(stops("B1", "3_B1_U")).to_string());
+    let err = column_trace(s.project(), s.log(), id, &node, formula + 1, unit, &edited).unwrap_err();
+    assert_eq!(err.to_string(), CommandError::Invalid(stops("B1", "3_B1_U")).to_string());
+    // As saved, with nothing edited, every column runs on.
+    assert!(units_at_step(s.project(), s.log(), id, steps - 1, &Unsaved::default()).unwrap().stopped.is_empty());
+
+    // Saved and run, the Run stops both columns with the same sentences.
+    let Some(halved) = &edited.dataflow else { panic!("the edited dataflow") };
+    let other = created(&s.run("dataflow.save", json!({ "name": "Halved", "content": &**halved })).unwrap())[0];
+    let ran = s.run("reserves.run", json!({ "dataflow": other, "blocks": ids, "stack": STACK, "layer": "reserves", "name": "Halved run" }));
+    let said = match &ran {
+        Ok(record) => record.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n"),
+        Err(refused) => refused.to_string(),
+    };
+    assert!(said.contains(&stops("B1", "3_B1_U")) && said.contains(&stops("B2", "3_B2_U_18")), "{said}");
+}
+
+/// A preview reads the table's setup as it is now (decision 0129, workstream 4). The table's run gave waste the
+/// assumptions' RD of 2.3. Its setup is then given a row of its own, waste at 2.5: Open its column shows B1's OB at
+/// 2.5 without a run, and says the setup has changed since the table was made, naming what. Run again, the table is
+/// from the setup as it is and nothing has changed since.
+#[test]
+fn a_preview_reads_the_setup_as_it_is_now_and_says_what_changed_since_the_run() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = dataflow(&mut s, &["initialise", "final"]);
+    let id = created(&s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves", "name": "Reserves Base" })).unwrap())[0];
+    let node: Vec<String> = ["Pit", "3", "B1"].map(String::from).to_vec();
+    let ob_rd = |s: &Session| {
+        let opened = table_column(s.project(), s.log(), id, &node, &Unsaved::default()).unwrap();
+        let rd = opened.steps.last().unwrap().units.iter().find(|u| u.horizon == "OB").unwrap().values["rd"];
+        (rd, opened.changed)
+    };
+    assert_eq!(ob_rd(&s), (2.3, Vec::<String>::new()));
+
+    let mut setup = table(&s, id).setup().unwrap();
+    setup.parameters = Some(zd_core::ParameterTable::from_csv("when material,rd (t/m3)\nwaste,2.5\n").unwrap());
+    s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
+    assert_eq!(ob_rd(&s), (2.5, vec!["Reserves Base's setup (its own parameter rows)".to_string()]));
+    // The units at a step read the same setup: B1's and B2's OB, each at 2.5.
+    let units = units_at_step(s.project(), s.log(), id, 1, &Unsaved::default()).unwrap();
+    let rd = numbers(&units.table, "rd");
+    assert!(rd.contains(&Some(2.5)) && !rd.contains(&Some(2.3)), "every waste unit of both blocks: {rd:?}");
+
+    let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
+    s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
+    assert_eq!(ob_rd(&s), (2.5, Vec::<String>::new()));
+}
+
+/// A reserves table made before tables kept a setup is given one as its file opens (decision 0129, workstream 4):
+/// the file the build of version 5 wrote (`zd-io/tests/data/setup-version-5.zdp`), opened by a session. `Reserves`
+/// (every block of strip 3, a comment entered since its run) and `Reserves B1` (B1's four solids) each hold the
+/// settings of the run that made them, with nothing said to have changed since; and as a project opens, each takes its
+/// own copies of the dataflow and its assumptions. Run again from that setup, `Reserves` holds what it held, every
+/// number to 1e-9 of itself, with its comment.
+#[test]
+fn a_table_given_its_setup_as_its_file_opened_runs_again_to_what_it_held() {
+    let dir = std::env::temp_dir().join(format!("zd-setup-from-the-log-{}-{}", std::process::id(), ObjectId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("setups.zdp");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../zd-io/tests/data/setup-version-5.zdp"), &path).unwrap();
+    {
+        let mut s = Session::open(&path).unwrap();
+        assert_eq!(s.converted().iter().filter(|l| l.starts_with("2 reserves tables made before tables kept a setup hold the settings of the run that made them")).count(), 1, "{:?}", s.converted());
+        let named = |s: &Session, name: &str| s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).id;
+        let (id, b1, flow) = (named(&s, "Reserves"), named(&s, "Reserves B1"), named(&s, "Flow"));
+        let held = table(&s, id);
+        for (table, blocks) in [(id, 9), (b1, 4)] {
+            let setup = zd_commands::builtin::setup_of(s.project(), table).unwrap();
+            assert_eq!((setup.blocks.ids.len(), setup.blocks.layers.len(), setup.stack.len()), (blocks, 0, STACK.len()));
+            assert_ne!(setup.dataflow, flow, "its own copy of the dataflow, made as the project opened");
+            assert_eq!(rerun_params(s.project(), s.log(), table, &[]).unwrap().blocks.len(), blocks);
+        }
+        // Open its column reads that setup, and nothing has changed since the run that made the table.
+        let node: Vec<String> = ["Pit", "3", "B1"].map(String::from).to_vec();
+        let opened = table_column(s.project(), s.log(), id, &node, &Unsaved::default()).unwrap();
+        assert_eq!((opened.blocks.len(), opened.changed.clone()), (4, Vec::<String>::new()));
+
+        let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
+        s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
+        let again = table(&s, id);
+        assert_eq!(again.rows(), held.rows());
+        let mut compared = 0;
+        for c in &held.columns {
+            match (&c.values, again.column(&c.name).map(|c| &c.values)) {
+                (ColumnValues::Number(was), Some(ColumnValues::Number(now))) => {
+                    for (a, b) in was.iter().zip(now) {
+                        assert!(match (a, b) {
+                            (Some(a), Some(b)) => close(*b, *a),
+                            (None, None) => true,
+                            _ => false,
+                        }, "{}: {a:?} then {b:?}", c.name);
+                        compared += 1;
+                    }
+                }
+                (ColumnValues::Text(was), Some(ColumnValues::Text(now))) if !c.name.starts_with("Summary\\Audit") => assert_eq!(was, now, "{}", c.name),
+                (_, None) => panic!("{} is gone", c.name),
+                _ => {}
+            }
+        }
+        assert!(compared > 100, "{compared} numbers compared");
+        assert_eq!(texts(&again, "comment")[0].as_deref(), Some("checked"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The run that last wrote a table is not one undone (decision 0129, workstream 4, as the file's step from version 5
+/// finds it). The table is run, run again, the second run undone, and a comment entered: its revision is the entry's,
+/// and the run behind it is the first, not the one undone.
+#[test]
+fn the_run_behind_a_table_is_not_one_undone_before_values_were_entered() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = dataflow(&mut s, &["initialise", "final"]);
+    let first = s.run("reserves.run", json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" })).unwrap();
+    let id = created(&first)[0];
+    let p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
+    assert_eq!(p.previous, Some(first.run));
+    let second = s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
+    assert_eq!(rerun_params(s.project(), s.log(), id, &[]).unwrap().previous, Some(second.run));
+    assert_eq!(s.undo(), Some(second.run));
+    s.run("table.enter", json!({ "table": id, "column": "comment", "words": true, "cells": [{ "row": 0, "value": "checked" }] })).unwrap();
+    assert_eq!(rerun_params(s.project(), s.log(), id, &[]).unwrap().previous, Some(first.run));
 }

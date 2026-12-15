@@ -79,8 +79,6 @@ pub struct InputView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SetupView {
     pub table: Named,
-    /// Whether the table holds its setup (else it's filled from the run that made it, and saved on the first edit).
-    pub held: bool,
     pub setup: TableSetup,
     pub dataflow: Named,
     pub add_ons: Vec<Named>,
@@ -138,11 +136,11 @@ fn step_kind(s: &zd_core::DataflowStep) -> &'static str {
     }
 }
 
-/// The Setup tab's view of a reserves table: its setup held, or filled from the run that made it.
-pub fn setup_view(project: &Project, log: &[crate::LogEntry], table: ObjectId) -> Result<SetupView, CommandError> {
+/// The Setup tab's view of a reserves table: the setup it holds.
+pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() }) };
-    let setup = super::setup_of(project, log, table)?;
+    let setup = super::setup_of(project, table)?;
     let main = dataflow_of(project, setup.dataflow).ok_or_else(|| CommandError::Invalid(format!("{}'s dataflow is gone: pick another in its setup", object.name)))?;
     let flow_name = named(project, setup.dataflow).name;
     let mut problems = Vec::new();
@@ -253,7 +251,6 @@ pub fn setup_view(project: &Project, log: &[crate::LogEntry], table: ObjectId) -
 
     Ok(SetupView {
         table: named(project, table),
-        held: t.has_setup(),
         dataflow: named(project, setup.dataflow),
         add_ons: add_on_ids.iter().map(|&id| named(project, id)).collect(),
         own_add_ons: setup.add_ons.is_some(),

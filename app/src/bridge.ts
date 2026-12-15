@@ -2581,7 +2581,6 @@ export interface SetupNamed {
 /** A reserves table's setup as the Setup tab shows it (Table setup plan, decision 5). */
 export interface SetupView {
   table: SetupNamed;
-  held: boolean;
   setup: TableSetup;
   dataflow: SetupNamed;
   add_ons: SetupNamed[];

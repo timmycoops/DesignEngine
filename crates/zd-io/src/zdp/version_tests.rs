@@ -284,6 +284,20 @@ fn a_file_kept_from_every_version_still_opens() {
         assert_eq!(read.version, version);
         holds_the_levels(&read.project);
     }
+    // And from version 6 on, a file of setups: the reserves tables below, once brought up.
+    for version in 6..=ZDP_VERSION {
+        let path = kept_setups(version);
+        assert!(path.is_file(), "no file of setups kept from version {version}: see this test's note");
+        let read = read_project(&read_zip(&path).unwrap()).unwrap_or_else(|e| panic!("the setups kept from version {version} no longer open: {e}"));
+        assert_eq!(read.version, version);
+        holds_the_setups(&read.project);
+    }
+}
+
+/// Where a file of setups from each version is kept, from version 6 on (decision 0129, workstream 4); version 5's is
+/// the file the step from version 5 is tested on.
+fn kept_setups(version: u32) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(format!("setup-version-{version}.zdp"))
 }
 
 /// Where a file of levels from each version is kept, from version 5 on (decision 0129, workstream 3); version 4's is
@@ -338,6 +352,15 @@ fn keep_a_file_of_this_version() {
         store.save(&Snapshot::of(&read.project), "[]", false).unwrap();
         drop(store);
         std::fs::copy(&levels, kept_levels(ZDP_VERSION)).unwrap();
+    }
+    // This version's file of setups: the version 5 file, brought up and saved by this build beside its run log.
+    if ZDP_VERSION > 5 && !kept_setups(ZDP_VERSION).exists() {
+        let setups = dir.0.join("setups.zdp");
+        std::fs::copy(kept_setups(5), &setups).unwrap();
+        let (mut store, read) = ZdpStore::open(&setups).unwrap();
+        store.save(&Snapshot::of(&read.project), read.run_log.as_deref().unwrap(), false).unwrap();
+        drop(store);
+        std::fs::copy(&setups, kept_setups(ZDP_VERSION)).unwrap();
     }
     // Version 1 was the version until decision 0126 and held exactly what version 2 holds, so its kept file is
     // version 2's under the earlier number.
@@ -687,4 +710,112 @@ fn a_folder_from_before_levels_came_from_one_place_has_its_default_words_moved()
     }
     assert_eq!(table(&opened.project, "Summary").levels, table(&file.project, "Summary").levels);
     assert_eq!(table(&opened.project, "LOM events").level_names(), ["Unit", "Process", "strip", "block", "Start", "Finish", "Why"]);
+}
+
+// A reserves table holds its setup (decision 0129, workstream 4): a file the build of version 5 wrote (PR #396, commit
+// a472442), by that build's own commands and writer and never written again (`tests/data/setup-version-5-writer.rs`).
+// Two reserves tables hold no setup, as a table made before tables kept one did: `Reserves`, run on every block of
+// strip 3 with a comment entered since, and `Reserves B1`, run on B1's four solids. A third run was undone, and
+// `Reserves kept` holds the setup its run wrote. `setup-version-5-read.json` is what that build's own reader made of
+// each table's settings from the run log: what the step must give again, but for the blocks, named one by one.
+
+const SETUPS_SAID: [&str; 1] =
+    ["2 reserves tables made before tables kept a setup hold the settings of the run that made them, their blocks named one by one (decision 0129): Reserves, Reserves B1; save to keep it"];
+
+/// What the version 5 build's own reader made of each table: its setup from the run log, and the blocks it picked.
+fn read_by_version_5() -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(older_tables("setup-version-5-read.json")).unwrap()).unwrap()
+}
+
+/// What the file of setups holds once brought up: each reserves table with its dataflow and stack as its reserves
+/// step and its blocks as its solids input, the two that held none with theirs named one by one; and the volumes the
+/// runs wrote, 180,000 m3 over both blocks (each 100 m by 50 m by 18 m) and 90,000 m3 over B1.
+fn holds_the_setups(p: &Project) {
+    let read = read_by_version_5();
+    let flow = named(p, "Flow").id;
+    let solids: Vec<&Arc<Object>> = p.objects().filter(|o| matches!(o.body, Body::Solid(_))).collect();
+    assert_eq!(solids.len(), 9);
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    let ids_read = |name: &str| sorted(read[name]["blocks"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_string()).collect());
+    for (name, blocks, volume) in [("Reserves", 9, 180_000.0), ("Reserves B1", 4, 90_000.0), ("Reserves kept", 9, 180_000.0)] {
+        let t = table(p, name);
+        let setup = t.setup().unwrap_or_else(|| panic!("{name} holds its setup"));
+        assert_eq!((setup.dataflow, setup.model, setup.stack.join(" "), setup.parameters.is_none()), (flow, None, "OB U U-L L below L".to_string(), true), "{name}");
+        // The blocks it picks are those the version 5 build's reader picked for it from the run log.
+        let picked = sorted(setup.blocks.resolve_in(p.objects(), &zd_core::Ranges::of(&t)).iter().map(|id| id.to_string()).collect());
+        assert_eq!((picked.len(), &picked), (blocks, &ids_read(name)), "{name}");
+        // And but for how its blocks are picked, its setup is the one that reader made.
+        let mut ours = serde_json::to_value(&setup).unwrap();
+        let mut theirs = read[name]["setup"].clone();
+        if name == "Reserves kept" {
+            assert_eq!(ours, theirs, "a table that held its setup is as it was");
+            assert_eq!((setup.blocks.layers.len(), setup.blocks.ids.len()), (1, 0));
+        } else {
+            assert_eq!((setup.blocks.layers.len(), setup.blocks.ids.len()), (0, blocks), "{name}: its blocks named one by one");
+            ours.as_object_mut().unwrap().remove("blocks");
+            theirs.as_object_mut().unwrap().remove("blocks");
+            assert_eq!(ours, theirs, "{name}");
+        }
+        let total: f64 = t
+            .columns
+            .iter()
+            .filter(|c| c.name.starts_with("Imported\\") && c.name.ends_with("\\volume"))
+            .map(|c| match &c.values {
+                ColumnValues::Number(v) => v.iter().flatten().sum::<f64>(),
+                _ => 0.0,
+            })
+            .sum();
+        assert!((total - volume).abs() < 1e-6, "{name}: {total} m3 imported");
+        t.check().unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    // The comment entered on Reserves since its run is still there.
+    assert_eq!(table(p, "Reserves").column("comment").map(|c| &c.values), Some(&ColumnValues::Text({
+        let mut words = vec![None; table(p, "Reserves").rows()];
+        words[0] = Some("checked".to_string());
+        words
+    })));
+    assert!(p.objects().all(|o| o.name != "Trial"), "the run undone left no table");
+}
+
+#[test]
+fn a_file_from_before_a_table_held_its_setup_is_brought_up_as_it_opens() {
+    let dir = TempDir::new("setups");
+    let path = dir.0.join("setups.zdp");
+    std::fs::copy(kept_setups(5), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let (mut store, read) = ZdpStore::open(&path).unwrap();
+    assert_eq!((read.version, read.rewritten), (5, true));
+    assert_eq!(read.converted, SETUPS_SAID);
+    holds_the_setups(&read.project);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file keeps its old form until it's saved");
+
+    // Saved, it is this version's: nothing is converted again, and it holds the same.
+    let log = read.run_log.clone().expect("its run log");
+    assert!(!store.save(&Snapshot::of(&read.project), &log, false).unwrap().unchanged);
+    drop(store);
+    let (_store, again) = ZdpStore::open(&path).unwrap();
+    assert_eq!((again.version, again.rewritten), (ZDP_VERSION, false));
+    assert!(again.converted.is_empty());
+    holds_the_setups(&again.project);
+    assert_eq!(project_differences(&read.project, &again.project), Vec::<String>::new());
+    for name in ["Reserves", "Reserves B1", "Reserves kept"] {
+        assert_eq!(table(&read.project, name), table(&again.project, name));
+    }
+}
+
+#[test]
+fn a_folder_from_before_a_table_held_its_setup_opens_to_the_same_tables() {
+    // A folder says no version, so it goes through every step from the first (decision 0126); only this one has
+    // anything to bring up in tables the build of version 5 wrote.
+    let opened = ProjectStore::open(older_tables("setup-version-5-folder")).unwrap();
+    assert_eq!(opened.converted, SETUPS_SAID);
+    holds_the_setups(&opened.project);
+    let file = read_project(&read_zip(&kept_setups(5)).unwrap()).unwrap();
+    for name in ["Reserves", "Reserves B1", "Reserves kept"] {
+        assert_eq!(table(&opened.project, name), table(&file.project, name));
+    }
 }

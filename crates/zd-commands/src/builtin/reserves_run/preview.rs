@@ -7,9 +7,9 @@ use super::*;
 pub fn formula_trace(get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError>, dataflow: &Arc<Dataflow>, p: &RunReservesParams, step: &str, solid: ObjectId) -> Result<FormulaTraceView, CommandError> {
     let prepared = prepare_flow("dataflow", dataflow, get, p, true)?;
     let (key, blocks) = prepared.columns.iter().find(|(_, blocks)| blocks.iter().any(|b| b.id == solid)).ok_or_else(|| CommandError::Invalid("the picked solid isn't one of the blocks run".into()))?;
-    let (mut run, _) = begin_column(&prepared, key, blocks).map_err(|s| CommandError::Invalid(s.why))?;
+    let (mut run, input_volume) = begin_column(&prepared, key, blocks).map_err(|s| CommandError::Invalid(s.why))?;
     let mut traced = None;
-    for (name, s, settings) in &prepared.steps {
+    for (i, (name, s, settings)) in prepared.steps.iter().enumerate() {
         if name == step {
             match s {
                 StepRun::Formula(f) => traced = Some((f.clone(), settings.clone())),
@@ -18,8 +18,7 @@ pub fn formula_trace(get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError>
             }
             break;
         }
-        let done = run_step(&mut run, s, settings, &prepared.declared);
-        done.map_err(|why| CommandError::Invalid(format!("{} at {name}: {why}", key.words())))?;
+        run_checked(&mut run, &prepared, i, input_volume).map_err(CommandError::Invalid)?;
     }
     let (formula, settings) = traced.ok_or_else(|| CommandError::Invalid(format!("{step} isn't a step the dataflow runs (is it off?)")))?;
     let id = solid.to_string();
@@ -85,9 +84,9 @@ pub fn reserves_preview(get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandErr
 }
 
 /// Runs the column a node of a reserves table sits in (a block, or a seam or bench of it) through the dataflow again,
-/// with the parameters the table's own run was given, read from the run log; or through `dataflow` as given, one being
-/// edited (decision 0081). Nothing is kept. A node above a column (a pit, a strip) is refused, as is a table no reserves
-/// run in the log made.
+/// with the table's setup as it is now, as Run again reads it (decision 0129, workstream 4): what a Run would give
+/// today; or through `dataflow` as given, one being edited (decision 0081). Nothing is kept. A node above a column (a
+/// pit, a strip) is refused, as is a table with no setup.
 pub fn table_column(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId, node: &[String], unsaved: &Unsaved) -> Result<ColumnSteps, CommandError> {
     let get = unsaved.reader(project)?;
     let opened = open_column(project, log, &get, table, node, unsaved.dataflow.as_ref())?;
@@ -125,10 +124,9 @@ pub fn column_trace(project: &zd_core::Project, log: &[crate::LogEntry], table: 
     if matches!(s, StepRun::BuiltIn(_)) {
         return Err(CommandError::Invalid(format!("{name} is built in, not a formula: it has no lines to trace")));
     }
-    let (mut run, _) = begin_column(prepared, &opened.key, &prepared.columns[&opened.key]).map_err(|s| CommandError::Invalid(s.why))?;
-    for (name, s, settings) in &prepared.steps[..step - 1] {
-        let done = run_step(&mut run, s, settings, &prepared.declared);
-        done.map_err(|why| CommandError::Invalid(format!("{} at {name}: {why}", opened.key.words())))?;
+    let (mut run, input_volume) = begin_column(prepared, &opened.key, &prepared.columns[&opened.key]).map_err(|s| CommandError::Invalid(s.why))?;
+    for i in 0..step - 1 {
+        run_checked(&mut run, prepared, i, input_volume).map_err(CommandError::Invalid)?;
     }
     let formula = match s {
         StepRun::Formula(f) => f,
@@ -172,10 +170,9 @@ pub fn units_at_step(project: &zd_core::Project, log: &[crate::LogEntry], table:
     let case = crate::reserves_view::case_of(&object.attributes);
     let columns: Vec<(&ColumnKey, &Vec<Arc<Object>>)> = prepared.columns.iter().filter(|(k, _)| k.case == case).collect();
     let ran = super::super::in_parallel(&columns, |(key, blocks)| -> Result<Vec<UnitView>, String> {
-        let (mut run, _) = begin_column(&prepared, key, blocks).map_err(|s| s.why)?;
-        for (name, s, settings) in &prepared.steps[..step] {
-            let done = run_step(&mut run, s, settings, &prepared.declared);
-            done.map_err(|why| format!("{} at {name}: {why}", key.words()))?;
+        let (mut run, input_volume) = begin_column(&prepared, key, blocks).map_err(|s| s.why)?;
+        for i in 0..step {
+            run_checked(&mut run, &prepared, i, input_volume)?;
         }
         Ok(view(&run, "", Vec::new()).units)
     });
@@ -240,8 +237,8 @@ pub(super) fn step_units(prepared: &Prepared, step: usize, keys: &[&ColumnKey], 
     StepUnits { step: step_name, upper, columns: columns.len(), stopped, table }
 }
 
-/// A table's column made ready to run: the dataflow prepared with the table's own run's parameters, the column's key,
-/// the tables read by name, and what has changed since the table was made.
+/// A table's column made ready to run: the dataflow prepared with the table's setup as it is now, the column's key,
+/// the tables read by name, and what has changed since the column was last run.
 pub(super) struct OpenedColumn {
     prepared: Prepared,
     dataflow_id: ObjectId,
@@ -255,33 +252,73 @@ pub(super) struct OpenedColumn {
     unsaved: Vec<String>,
 }
 
+/// What of a table's setup, read as a run's settings now, differs from the settings a run was given: each in a
+/// planner's words, none where a Run today would be given the same.
+pub(super) fn setup_changed(ran: &RunReservesParams, now: &RunReservesParams) -> Vec<&'static str> {
+    fn json<T: Serialize>(v: &T) -> serde_json::Value {
+        serde_json::to_value(v).unwrap_or_default()
+    }
+    let same = |a: &dyn Fn(&RunReservesParams) -> serde_json::Value| a(ran) == a(now);
+    let blocks = |p: &RunReservesParams| {
+        let mut ids: Vec<String> = p.blocks.iter().map(|id| id.to_string()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        json(&ids)
+    };
+    let mut out = Vec::new();
+    let mut note = |same: bool, what: &'static str| {
+        if !same {
+            out.push(what);
+        }
+    };
+    note(ran.dataflow == now.dataflow, "its dataflow");
+    note(same(&|p| json(&p.add_ons)), "its add-on dataflows");
+    note(same(&|p| json(&p.tables)), "its parameter tables");
+    note(same(&|p| json(&p.parameters)), "its own parameter rows");
+    note(ran.model == now.model && ran.stack == now.stack, "its seam model");
+    note(same(&|p| json(&p.sources)), "where its fields come from");
+    note(same(&|p| json(&p.input)), "its input table");
+    note(same(&blocks), "the blocks it picks");
+    out
+}
+
 pub(super) fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError>, table: ObjectId, node: &[String], dataflow: Option<&Arc<Dataflow>>) -> Result<OpenedColumn, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else {
         return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() });
     };
-    let record = table_run(log, object).ok_or_else(|| CommandError::Invalid(format!("{} wasn't made by a reserves run in this project's log, so its columns can't be run again", object.name)))?;
-    let p: RunReservesParams = serde_json::from_value(record.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))?;
+    // The table's setup as it is now, as Run again reads it, into no table: the settings a preview runs on.
+    let mut p = rerun_params(project, log, table, &[])?;
+    p.table = None;
+    p.previous = None;
     // The run that last wrote this node's column (decision 0085): what it's read against for what has changed since. A
-    // node's words start with its column's, so they're checked against what each run again took.
-    let wrote = run_for_column(log, record.run, node).unwrap_or(record);
-    let mut p: RunReservesParams = if std::ptr::eq(wrote, record) { p } else { serde_json::from_value(wrote.params.clone()).map_err(|e| CommandError::Invalid(format!("the run that made {} can't be read again: {e}", object.name)))? };
-    let record = wrote;
-    // A run before the table owned its recipe named the originals; its own copies are what it reads now (0112).
-    onto_own_copies(project, table, &mut p);
+    // node's words start with its column's, so they're checked against what each run again took. A table whose run
+    // isn't in the log has nothing to be read against.
+    let wrote = table_run(log, object).map(|record| run_for_column(log, record.run, node).unwrap_or(record));
     let mut changed: Vec<String> = Vec::new();
-    let mut gone = 0;
-    // The table itself, revised by a run again into it, isn't a change to what it was made from.
-    for read in read_since(project, log, record, object, true) {
-        match read {
-            ReadSince::Block(name) | ReadSince::Other(name) => changed.push(name),
-            ReadSince::Gone => gone += 1,
+    if let Some(record) = wrote {
+        let mut gone = 0;
+        // The table itself, revised by a run again into it, isn't a change to what it was made from.
+        for read in read_since(project, log, record, object, true) {
+            match read {
+                ReadSince::Block(name) | ReadSince::Other(name) => changed.push(name),
+                ReadSince::Gone => gone += 1,
+            }
+        }
+        if gone > 0 {
+            changed.push(format!("{gone} object{} deleted since", plural(gone)));
+        }
+        // The setup itself, where it no longer says what that run was given.
+        if let Ok(mut ran) = serde_json::from_value::<RunReservesParams>(record.params.clone()) {
+            // A run before the table owned its recipe named the originals; its own copies are what it reads now (0112).
+            onto_own_copies(project, table, &mut ran);
+            ran.blocks.retain(|id| project.object(*id).is_some());
+            let differs = setup_changed(&ran, &p);
+            if !differs.is_empty() {
+                changed.push(format!("{}'s setup ({})", object.name, differs.join(", ")));
+            }
         }
     }
-    if gone > 0 {
-        changed.push(format!("{gone} object{} deleted since", plural(gone)));
-    }
-    p.blocks.retain(|id| project.object(*id).is_some());
     let saved = get(p.dataflow)?;
     let calculated = crate::objects_own::with_calculated(project, &p.blocks, get);
     let get: &dyn Fn(ObjectId) -> Result<Arc<Object>, CommandError> = &calculated;

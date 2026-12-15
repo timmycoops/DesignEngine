@@ -98,7 +98,7 @@ pub(super) fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Obj
         run.reads = Some(std::cell::RefCell::new(Vec::new()));
         run.workings = Some(std::cell::RefCell::new(Vec::new()));
     }
-    for (name, step, settings) in &prepared.steps {
+    for (i, (name, step, settings)) in prepared.steps.iter().enumerate() {
         let before = preview.is_some().then(|| run.said.clone());
         let written = run.rows.len();
         let moved = run.step_moves.len();
@@ -107,13 +107,7 @@ pub(super) fn run_column(prepared: &Prepared, key: &ColumnKey, blocks: &[Arc<Obj
             (true, StepRun::BuiltIn(_) | StepRun::Allocation(_)) => run.column.units().iter().map(|u| u.id).collect(),
             _ => Vec::new(),
         };
-        let done = run_step(&mut run, step, settings, &prepared.declared);
-        done.map_err(|why| stop(format!("{} at {name}: {why}", key.words())))?;
-        // The balance after every step (decision 0115): what's in the column is what came in, to 1e-9 of it.
-        let off = input_volume - (run.column.balance()[volume] - run.added_volume);
-        if off.abs() > 1e-9 * input_volume.abs().max(1.0) {
-            return Err(stop(format!("{} at {name}: the column doesn't balance after it, {} m³ {} (only a split or a move shares a volume out)", key.words(), vol(off.abs()), if off > 0.0 { "lost" } else { "made" })));
-        }
+        run_checked(&mut run, prepared, i, input_volume).map_err(stop)?;
         if let (Some(p), Some(before)) = (preview.as_deref_mut(), before) {
             let mut cell = view(&run, name, run.said.since(&before));
             cell.dataflow = prepared.step_from.get(name).copied();
@@ -264,8 +258,22 @@ pub(super) fn run_formula(run: &mut ColumnRun<'_>, formula: &zd_script::Formula,
     Ok(())
 }
 
+/// One step of a column, then its balance: the one way a step is run, for the Run and for every preview and trace
+/// (decision 0129, workstream 4). What's in the column is what came in, to `BALANCE_TOLERANCE` of it (decision 0115).
+/// A step that stops, or one that leaves the column off balance, is said with the column's words and the step's name.
+pub(super) fn run_checked(run: &mut ColumnRun<'_>, prepared: &Prepared, i: usize, input_volume: f64) -> Result<(), String> {
+    let (name, step, settings) = &prepared.steps[i];
+    run_step(run, step, settings, &prepared.declared).map_err(|why| format!("{} at {name}: {why}", run.column.key.words()))?;
+    let off = input_volume - (run.column.balance()[prepared.fields.volume()] - run.added_volume);
+    if off.abs() > BALANCE_TOLERANCE * input_volume.abs().max(1.0) {
+        return Err(format!("{} at {name}: the column doesn't balance after it, {} m³ {} (only a split or a move shares a volume out)", run.column.key.words(), vol(off.abs()), if off > 0.0 { "lost" } else { "made" }));
+    }
+    Ok(())
+}
+
 /// A step of the column, whatever kind: a built-in step, a formula on its units, or an allocation script on the column.
-pub(super) fn run_step(run: &mut ColumnRun<'_>, step: &StepRun, settings: &DataflowStep, declared: &zd_script::Declared) -> Result<(), String> {
+/// Run only through `run_checked`, so no step goes without its balance.
+fn run_step(run: &mut ColumnRun<'_>, step: &StepRun, settings: &DataflowStep, declared: &zd_script::Declared) -> Result<(), String> {
     match step {
         StepRun::BuiltIn(f) => f(run, settings),
         StepRun::Formula(f) => run_formula(run, f, settings, declared),
@@ -585,4 +593,60 @@ pub(super) fn formula_fits(run: &ColumnRun<'_>, step: &DataflowStep) -> Vec<usiz
             ranges.fits(&when, &attributes)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zd_core::{AttrValue, Attributes, Body, Change, Project, RunId, Solid, TriMesh};
+
+    /// A box 100 m by 50 m between two levels, as a block solid of strip 3, block B1.
+    fn block(name: &str, z: (f64, f64), horizon: &str, material: &str) -> Change {
+        let vertices: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 1 { 100.0 } else { 0.0 }, if i >> 1 & 1 == 1 { 50.0 } else { 0.0 }, if i >> 2 & 1 == 1 { z.1 } else { z.0 }]).collect();
+        let triangles = vec![[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+        let mut attributes = Attributes::new();
+        attributes.insert("strip".into(), AttrValue::Number(3.0));
+        for (key, word) in [("block", "B1"), ("horizon", horizon), ("material", material), ("seam", "U")] {
+            attributes.insert(key.into(), AttrValue::Text(word.into()));
+        }
+        Change::Create { name: name.into(), layer: "blocks".into(), attributes, body: Body::Solid(Solid::new(TriMesh::new(vertices, triangles)).unwrap()) }
+    }
+
+    /// The one checked step every run of a column goes through (decision 0129, workstream 4), on a column of known
+    /// volume: OB 10 m over U coal 4 m, 100 m by 50 m, so 50,000 + 20,000 = 70,000 m³ in. A step that keeps that
+    /// passes. The same step judged against 5,000 m³ more than the column holds has lost 5,000 m³, and against
+    /// 5,000 m³ less has made it: each stops the column with the Run's sentence. The tolerance is 1e-9 of the volume
+    /// in (0.00007 m³ here): half of it passes, twice it stops.
+    #[test]
+    fn a_step_is_run_then_the_column_s_volume_is_checked_against_what_came_in() {
+        let mut project = Project::new();
+        let flow: zd_core::Dataflow = serde_json::from_value(serde_json::json!({
+            "fields": [
+                { "name": "volume", "kind": "volume", "rule": { "by": "sum" }, "from": "volume" },
+                { "name": "thickness", "kind": "thickness", "rule": { "by": "block", "total": "stacked" }, "from": "thickness" },
+                { "name": "area", "kind": "area", "rule": { "by": "block", "total": "footprint" }, "from": "plan_area" }
+            ],
+            "steps": [{ "step": "initialise" }]
+        }))
+        .unwrap();
+        let made = project
+            .apply(RunId::new(), vec![block("3_B1_OB", (20.0, 30.0), "OB", "waste"), block("3_B1_U", (16.0, 20.0), "U", "coal"), Change::Create { name: "Flow".into(), layer: "reserves".into(), attributes: Attributes::new(), body: Body::Dataflow(Arc::new(flow)) }])
+            .unwrap();
+        let ids: Vec<ObjectId> = made.changes.iter().map(|c| c.id).collect();
+        let p: RunReservesParams = serde_json::from_value(serde_json::json!({ "dataflow": ids[2], "blocks": ids[..2], "stack": ["OB", "U", "below U"], "layer": "reserves" })).unwrap();
+        let get = |id: ObjectId| project.object(id).cloned().ok_or(CommandError::MissingObject(id));
+        let prepared = prepare(&get, &p).unwrap();
+        let (key, blocks) = prepared.columns.iter().next().unwrap();
+        let checked = |against: f64| {
+            let (mut run, input_volume) = begin_column(&prepared, key, blocks).map_err(|s| s.why).unwrap();
+            assert!((input_volume - 70_000.0).abs() < 1e-6, "{input_volume} m³ in");
+            run_checked(&mut run, &prepared, 0, input_volume + against)
+        };
+        assert_eq!(checked(0.0), Ok(()));
+        let off = |what: &str| Err(format!("Pit/3/B1 at initialise: the column doesn't balance after it, 5,000 m³ {what} (only a split or a move shares a volume out)"));
+        assert_eq!(checked(5_000.0), off("lost"));
+        assert_eq!(checked(-5_000.0), off("made"));
+        assert_eq!(checked(0.000_035), Ok(()), "within 1e-9 of 70,000 m³");
+        assert!(checked(0.000_14).is_err(), "beyond it");
+    }
 }

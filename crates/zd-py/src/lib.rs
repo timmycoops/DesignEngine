@@ -184,11 +184,11 @@ impl PySession {
         to_py(py, &serde_json::to_value(d).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
-    /// What fills a reserves table (Table setup plan, decision 1): the setup it holds, or for a table made before setups,
-    /// the one the run that made it gives. Save a changed one with `run("table.setup", table=..., setup=...)`.
+    /// What fills a reserves table (Table setup plan, decision 1): the setup it holds; a table with no reserves dataflow
+    /// is refused. Save a changed one with `run("table.setup", table=..., setup=...)`.
     fn table_setup(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let setup = zd_commands::builtin::setup_of(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let setup = zd_commands::builtin::setup_of(self.inner.project(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
         to_py(py, &serde_json::to_value(setup).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
@@ -205,7 +205,7 @@ impl PySession {
     /// read from each, and any problems.
     fn setup_view(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let view = zd_commands::builtin::setup_view(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let view = zd_commands::builtin::setup_view(self.inner.project(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
         to_py(py, &serde_json::to_value(view).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 

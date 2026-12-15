@@ -3,19 +3,21 @@
 //! handed over as a formula's unit is: `def formula(row, p): row.strip_ratio = row["Insitu\\Waste\\volume"] / …`.
 //!
 //! A formula reads the row's numbers by their columns, its words, and the parameter tables the column names, a row's
-//! parameters the first row of them that fits its words. It's checked as formulas are, every problem on its line, and
+//! parameters the first row of them that fits its words and numbers, as a row dataflow's are (`row_units`, decision
+//! 0129, workstream 4). It's checked as formulas are, every problem on its line, and
 //! traced on one row line by line. A group's value is worked again on the group's own inputs, each added up by its rule
 //! (a ratio's way), or worked on each row and then added up (summed, the largest, the smallest, or weighted by a column).
 
 use std::sync::Arc;
 
 use serde::Serialize;
-use zd_core::{AttrValue, Attributes, CalculatedColumn, FieldRule, ColumnValues, ObjectId, ParamValue, ParameterTable, Table};
-use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Problem, ScriptValue, UnitInput, Values};
+use zd_core::{CalculatedColumn, FieldRule, ColumnValues, ObjectId, ParameterTable, Table};
+use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Problem, ScriptValue, UnitInput};
 
 use crate::builtin::{FormulaTraceView, TraceLineView};
 use crate::builtin::FormulaProblem;
 use crate::reserves_view::add_up_column;
+use crate::row_units;
 
 /// The project's objects a calculated column reads, by id: its parameter tables and the scripts it loads.
 pub type ParameterLookup<'a> = &'a dyn Fn(ObjectId) -> Option<Arc<zd_core::Object>>;
@@ -50,6 +52,8 @@ pub struct Calc<'a> {
     parameters: Vec<Arc<ParameterTable>>,
     /// The number columns its formula reads, read off its source: only those are handed over.
     reads: Vec<String>,
+    /// The columns its parameter tables' rows filter on: what a row is matched on.
+    keys: std::collections::HashSet<String>,
 }
 
 /// Its parameter tables, by the ids it names; one gone is said.
@@ -78,78 +82,33 @@ pub fn compile<'a>(table: &Table, column: &'a CalculatedColumn, lookup: Paramete
     if reads.is_empty() {
         reads = numbers.iter().map(|n| n.to_string()).collect();
     }
-    Ok(Calc { column, formula, parameters, reads })
+    let keys = row_units::filter_keys(&parameters);
+    Ok(Calc { column, formula, parameters, reads, keys })
 }
 
-/// A row's words as attributes, for its parameter rows to be matched on.
-fn words_of(table: &Table, row: usize) -> Attributes {
-    let mut a = Attributes::new();
-    for c in &table.columns {
-        if let ColumnValues::Text(v) = &c.values
-            && let Some(w) = v[row].as_deref().filter(|w| !w.is_empty())
-        {
-            a.insert(c.name.clone(), AttrValue::Text(w.to_string()));
-        }
-    }
-    a
-}
-
-fn parameter_values(calc: &Calc<'_>, words: &Attributes) -> Values {
-    let tables: Vec<&ParameterTable> = calc.parameters.iter().map(|t| t.as_ref()).collect();
-    let mut out = Vec::new();
-    for t in &calc.parameters {
-        for c in &t.columns {
-            if out.iter().any(|(n, _): &(&str, ScriptValue)| *n == c.name) {
-                continue;
-            }
-            let value = match ParameterTable::lookup_in(&tables, words, &c.name).map(|f| f.value) {
-                Some(ParamValue::Number(x)) => ScriptValue::Number(*x),
-                Some(ParamValue::Text(w)) => ScriptValue::Text(w.clone()),
-                None => ScriptValue::None,
-            };
-            out.push((c.name.as_str(), value));
-        }
-    }
-    zd_script::values(out)
-}
-
-/// The unit a row is handed over as: the numbers it reads, its words, its parameters.
+/// The unit a row is handed over as: the numbers it reads, its words, and its parameters, matched on its words and
+/// numbers.
 fn row_unit(table: &Table, calc: &Calc<'_>, row: usize) -> UnitInput {
-    let mut fields: Vec<(&str, ScriptValue)> = Vec::new();
-    for name in &calc.reads {
-        if let Some(ColumnValues::Number(v)) = table.column(name).map(|c| &c.values) {
-            fields.push((name.as_str(), v[row].map_or(ScriptValue::None, ScriptValue::Number)));
-        }
-    }
-    for c in &table.columns {
-        if let ColumnValues::Text(v) = &c.values {
-            fields.push((c.name.as_str(), v[row].clone().filter(|w| !w.is_empty()).map_or(ScriptValue::None, ScriptValue::Text)));
-        }
-    }
-    let words = words_of(table, row);
-    UnitInput { fields: zd_script::values(fields), block: zd_script::values([]), parameters: parameter_values(calc, &words), section: None, rom_coal: None }
+    let fields = row_units::row_fields(table, row, &|c| matches!(c.values, ColumnValues::Text(_)) || calc.reads.contains(&c.name));
+    row_units::unit_of(fields, row_units::parameters_for(&calc.parameters, &row_units::row_attributes(table, row, Some(&calc.keys))))
 }
 
 /// A group handed over as one unit: each number it reads added up over the group by its rule, each word where every row
-/// has the same, and the parameters for those words.
+/// has the same, and the parameters for the words and numbers every row of the group shares.
 fn group_unit(table: &Table, calc: &Calc<'_>, rows: &[usize]) -> UnitInput {
     let mut fields: Vec<(&str, ScriptValue)> = Vec::new();
     for name in &calc.reads {
         fields.push((name.as_str(), add_up_column(table, name, rows).map_or(ScriptValue::None, ScriptValue::Number)));
     }
-    let mut words = Attributes::new();
     for c in &table.columns {
         if let ColumnValues::Text(v) = &c.values {
             let mut all = rows.iter().map(|&r| v[r].as_deref().unwrap_or(""));
             let first = all.next().unwrap_or("");
             let same = !first.is_empty() && all.all(|w| w == first);
             fields.push((c.name.as_str(), if same { ScriptValue::Text(first.to_string()) } else { ScriptValue::None }));
-            if same {
-                words.insert(c.name.clone(), AttrValue::Text(first.to_string()));
-            }
         }
     }
-    UnitInput { fields: zd_script::values(fields), block: zd_script::values([]), parameters: parameter_values(calc, &words), section: None, rom_coal: None }
+    row_units::unit_of(fields, row_units::parameters_for(&calc.parameters, &row_units::group_attributes(table, rows, Some(&calc.keys))))
 }
 
 fn number(v: Option<&ScriptValue>) -> Option<f64> {
@@ -167,9 +126,6 @@ pub struct CalcSaid {
     pub first: Option<String>,
 }
 
-/// How many rows a formula is run on at once; a batch it stops in is run again a row at a time.
-const BATCH: usize = 256;
-
 /// The column worked out on each of `rows` (the rest none), and what stopped it where it stopped: a row the formula
 /// stops on (a division by an empty coal, words where a number is) has no value, said, and the rest go on. Rows are run
 /// a batch at a time, and only a batch the formula stops in a row at a time, so many such rows stay quick.
@@ -177,31 +133,12 @@ pub fn leaf_values(table: &Table, calc: &Calc<'_>, rows: &[usize], label: &dyn F
     let mut values = vec![None; table.rows()];
     let mut said = CalcSaid { column: calc.column.name.clone(), ..Default::default() };
     let input = ColumnInput { units: rows.iter().map(|&r| row_unit(table, calc, r)).collect(), ..Default::default() };
-    let all: Vec<usize> = (0..rows.len()).collect();
-    for batch in all.chunks(BATCH) {
-        let mut keep = |sets: Vec<zd_script::UnitSets>| {
-            for s in sets {
-                values[rows[s.unit]] = number(s.get(&calc.column.name));
-            }
-        };
-        match calc.formula.run(&input, batch) {
-            Ok(sets) => keep(sets),
-            Err(_) => {
-                for &u in batch {
-                    match calc.formula.run(&input, &[u]) {
-                        Ok(sets) => keep(sets),
-                        Err(p) => {
-                            said.stopped += 1;
-                            if said.first.is_none() {
-                                let at = p.line.map_or(String::new(), |l| format!("line {l}: "));
-                                said.first = Some(format!("{} ({at}{})", label(rows[u]), p.message));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let (sets, stopped) = row_units::run_in_batches(&calc.formula, &input);
+    for s in sets {
+        values[rows[s.unit]] = number(s.get(&calc.column.name));
     }
+    said.stopped = stopped.len();
+    said.first = stopped.first().map(|(u, p)| row_units::stopped_words(&label(rows[*u]), p));
     (values, said)
 }
 
@@ -417,6 +354,30 @@ mod tests {
         // U at $80: 800 + 4,000; L at the default $60 on no coal: 0.
         assert_eq!(numbers(&g.rows[0].cells)[0], Some(4_800.0));
         assert_eq!(numbers(&g.rows[3].cells)[0], Some(0.0));
+    }
+
+    /// A parameter row that filters on a number fits a row by that number, as it fits a unit of a block column
+    /// (decision 0129, workstream 4): bench 4's rows lose 0.4 m, the rest 0.1 m. A group worked from its own inputs is
+    /// matched on a number only where every one of its rows holds the same: strip 1, benches 3 and 4, takes the 0.1 m
+    /// of any bench; strip 2, bench 4 alone, takes 0.4 m; the whole table 0.1 m.
+    #[test]
+    fn a_row_s_parameters_fit_its_numbers_and_a_group_s_only_what_every_row_shares() {
+        let mut t = made_up();
+        t.columns.push(TableColumn::number("bench", "", vec![Some(3.0), Some(4.0), Some(4.0)]));
+        let losses = Arc::new(ParameterTable::from_csv("when bench,loss (m)\n4,0.4\n,0.1\n").unwrap());
+        let id = ObjectId::new();
+        let object = Arc::new(zd_core::Object { id, revision: 1, name: "losses".into(), layer: zd_core::LayerId::new(), provenance: zd_core::RunId::new(), attributes: Default::default(), body: zd_core::Body::ParameterTable(losses) });
+        let lookup = |asked: ObjectId| (asked == id).then(|| object.clone());
+        let mut loss = calc("loss", "def formula(row, p):\n    row.loss = p.loss\n", zd_core::FieldRule::FromInputs);
+        loss.parameters = vec![id];
+        t.calculated.push(loss);
+        let g = grid_with(&t, &GridAsk { group: vec!["strip".into()], open: vec![vec!["1".into()], vec!["2".into()]], columns: vec!["loss".into()], ..Default::default() }, &lookup).unwrap();
+        let got: Vec<(String, Option<f64>)> = g.rows.iter().map(|r| (r.label.clone(), numbers(&r.cells)[0])).collect();
+        assert_eq!(got.iter().map(|(_, v)| *v).collect::<Vec<_>>(), [Some(0.1), Some(0.1), Some(0.1), Some(0.4), Some(0.4), Some(0.4)], "the table, strip 1, its B1 (bench 3) and B2 (bench 4), strip 2, its B3 (bench 4): {got:?}");
+        assert_eq!((got[1].0.as_str(), got[4].0.as_str()), ("1", "2"));
+        // And traced on a row, the same row of the table is read.
+        let c = compile(&t, &t.calculated[0], &lookup).unwrap();
+        assert_eq!(trace_row(&t, &c, 1, "1 B2 U").sets, [("loss".to_string(), "0.4".to_string())]);
     }
 
     #[test]
