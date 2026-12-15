@@ -478,6 +478,25 @@ mod tests {
         assert_eq!(t.pieces[0].vertices.last(), graded().vertices.last());
     }
 
+    /// A cut within a micron of a vertex is at the vertex (0128, step two): a line across half a micron short of the
+    /// vertex at 50 m splits the string there, each part with the vertex exactly and no stub, where a nanometre's
+    /// tolerance left a piece half a micron long. A centimetre short, the cut is at 49.99 m and RL 104.999, to 1e-9 m.
+    #[test]
+    fn a_cut_within_a_micron_of_a_vertex_is_at_the_vertex() {
+        for short in [0.0, 0.5e-6, 0.9e-6, -0.5e-6] {
+            let t = trim_string(&graded(), &across(50.0 - short), Keep::Both).unwrap();
+            assert_eq!((t.cuts, t.pieces.len()), (1, 2), "{short} m short");
+            assert_eq!(t.pieces[0].vertices, graded().vertices[..2], "{short} m short");
+            assert_eq!(t.pieces[1].vertices, graded().vertices[1..], "{short} m short");
+        }
+        let t = trim_string(&graded(), &across(49.99), Keep::Both).unwrap();
+        assert_eq!((t.pieces[0].vertices.len(), t.pieces[1].vertices.len()), (2, 3));
+        let cut = t.pieces[0].vertices[1];
+        assert!((cut[0] - E - 49.99).abs() < 1e-9 && (cut[2] - 104.999).abs() < 1e-9, "{cut:?}");
+        assert_eq!(t.pieces[1].vertices[0], cut);
+        assert_eq!(t.pieces[1].vertices[1..], graded().vertices[1..]);
+    }
+
     #[test]
     fn keep_both_splits_at_each_crossing_sharing_the_vertex() {
         let t = trim_string(&graded(), &across(60.0), Keep::Both).unwrap();

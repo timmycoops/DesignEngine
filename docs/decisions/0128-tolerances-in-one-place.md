@@ -131,6 +131,32 @@ On the projects: nothing moved. Every corner of every one of the 113,959 objects
 build before made it; 188 objects list their triangles in another order, against 177 between two runs of the build
 before, with volumes and areas to the same 3e-14 and 1.5e-14. No run is refused by one build and not the other.
 
+**Step two, places along a line** (2026-12-15). The group takes `ROUNDING` through `ONE_PLACE`.
+`STRING_CUT_AT_A_VERTEX` moves from a nanometre; the five at a micron held it already; `STRING_LEAST_PIECE` stays at
+a millimetre and its note says why.
+
+`STRING_REDRAWN_SAME` was doing two jobs, and only one was a distance. As a plan distance (a redrawn stretch's end
+on the vertex beside it) it moves from a nanometre to a micron. As a place along the string counted in vertices, a
+share of a segment, it keeps a nanometre under its own name, `STRING_REDRAWN_AT_A_VERTEX`, with the shares: a micron
+of a share is a millimetre on a kilometre's segment.
+
+The first run on the projects showed what the wider value would do to a redraw: it merged points within the
+tolerance over the whole string, so one redraw of the five recorded here dropped four vertices of 731 that were
+nowhere near the stretch redrawn. A redraw now merges only where the new stretch goes in: a point drawn twice, and
+an end that lands on the vertex beside it, which is kept as it was at both ends. The rest of the string is left as
+it was, two vertices at one place included; before, those were dropped as well, wherever they were.
+
+Tests, at mine grid coordinates: a line across 0, 0.5 and 0.9 microns short of a vertex, and half a micron past it,
+cuts a graded string at the vertex, each part with the vertex exactly and no stub; a centimetre short, the cut is at
+49.99 m and RL 104.999, to 1e-9 m. A stretch redrawn from 0, 0.5 and 0.9 microns past a vertex starts at that
+vertex, kept as it was, and one coming back half a micron short of a vertex ends at it; a centimetre past, both are
+there. Two vertices half a micron apart, and two at one place, outside the stretch redrawn are all still there. The
+cut and the redraw's start fail at the old value. The engine's 1,481 tests pass.
+
+On the projects, against the heights change: nothing moved. Every corner of every one of the 113,959 objects is the
+same to the last bit, the five redraws included; 164 objects list their triangles in another order, as between two
+runs of one build.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -139,6 +165,8 @@ before, with volumes and areas to the same 3e-14 and 1.5e-14. No run is refused 
 - The test stops reading a file at its first `#[cfg(test)]`, and sees only `f64` constants with a plain number.
 - The command layer's default welding tolerances (0.001 m for solids, seams and surfaces, 0.1 m for faces) are
   parameters a planner sets, not rounding, and stay where they are.
+- A redraw no longer drops two vertices at one place outside the stretch redrawn. Nothing here did so in the five
+  redraws recorded.
 - Two runs of one build list some solids' triangles in another order (177 of 113,959 objects here), with every
   corner the same. A project saved twice from the same runs is then not the same file to the byte. Found by step
   two's check and not looked into.
