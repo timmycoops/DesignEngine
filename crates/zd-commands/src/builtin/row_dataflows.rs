@@ -351,9 +351,7 @@ fn run_formula_step(
     // written or with their backslashes doubled; none found, every column.
     let mut read: Vec<String> = formula.fields_read();
     for c in &numbers {
-        let doubled = c.name.replace('\\', "\\\\");
-        let quoted = [c.name.as_str(), doubled.as_str()].iter().any(|n| script.contains(&format!("\"{n}\"")) || script.contains(&format!("'{n}'")));
-        if quoted && !read.contains(&c.name) {
+        if row_units::names_in_quotes(script, &c.name) && !read.contains(&c.name) {
             read.push(c.name.clone());
         }
     }

@@ -97,6 +97,61 @@ pub fn parameters_for(tables: &[Arc<ParameterTable>], attributes: &Attributes) -
     zd_script::values(out)
 }
 
+/// The ways a formula writes a column's name in quotes: either quote, its backslashes doubled, or left as they are.
+fn quoted(name: &str) -> Vec<String> {
+    let doubled = name.replace('\\', "\\\\");
+    let mut ways = Vec::new();
+    for q in ['"', '\''] {
+        ways.push(format!("{q}{}{q}", doubled.replace(q, &format!("\\{q}"))));
+        if name.contains('\\') {
+            ways.push(format!("{q}{name}{q}"));
+        }
+    }
+    ways
+}
+
+/// Whether a formula names a column in quotes, as it must one with a space or a folder: `row["ROM ratio"]`. A scan of
+/// its dotted names (`Formula::fields_read`) doesn't see these.
+pub fn names_in_quotes(script: &str, column: &str) -> bool {
+    quoted(column).iter().any(|q| script.contains(q.as_str()))
+}
+
+/// A column as a formula writes it on its row: `row.tonnes`, or `row["ROM ratio"]` where the name can't follow a dot.
+pub fn on_the_row(column: &str) -> String {
+    if crate::builtin::plain_name(column) { format!("row.{column}") } else { format!("row[{}]", quoted(column)[0]) }
+}
+
+/// Whether a formula sets a column on its row: `row.name = …` or `row["name"] = …`, not `==`, and not in a comment.
+pub fn sets_on_the_row(script: &str, column: &str) -> bool {
+    let is_set = |after: &str| {
+        let after = after.trim_start();
+        after.starts_with('=') && !after.starts_with("==")
+    };
+    let dotted = format!(".{column}");
+    let ways = quoted(column);
+    script.lines().map(without_comment).any(|l| {
+        l.match_indices(&dotted).any(|(at, w)| is_set(&l[at + w.len()..]))
+            || ways.iter().any(|q| l.match_indices(q.as_str()).any(|(at, w)| l[..at].trim_end().ends_with('[') && l[at + w.len()..].trim_start().strip_prefix(']').is_some_and(is_set)))
+    })
+}
+
+/// A line up to its comment: a `#` inside quotes is part of a name.
+fn without_comment(line: &str) -> &str {
+    let (mut quote, mut escaped) = (None, false);
+    for (at, c) in line.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '#' => return &line[..at],
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {}
+        }
+    }
+    line
+}
+
 /// A row's cells as a formula reads them, for the columns `takes` passes: a number, words, or none for an empty cell.
 pub fn row_fields<'a>(table: &'a Table, row: usize, takes: &dyn Fn(&TableColumn) -> bool) -> Vec<(&'a str, ScriptValue)> {
     table
