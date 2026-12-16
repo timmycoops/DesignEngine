@@ -148,11 +148,10 @@ fn work_out(project: &Project, t: &Table, check: &TableCheck) -> (CheckResult, V
 }
 
 fn total(project: &Project, t: &Table, check: &TableCheck, shown: &TableCheck) -> (CheckResult, Vec<usize>) {
-    let lookup = |id| project.object(id).cloned();
     let field = check.field.clone().unwrap_or_default();
     let rows = zd_core::leaves::rows_fitting(t, &check.when);
     let cant = |said: String, rows: &[usize]| (CheckResult { check: shown.clone(), outcome: CheckOutcome::CantTell, said, rows: rows.len(), ours: None, theirs: None, unit: String::new() }, rows.to_vec());
-    let (ours, unit) = match field_total(t, &field, &rows, &lookup) {
+    let (ours, unit) = match field_total(t, &field, &rows, project) {
         Ok((Some(v), unit)) => (v, unit),
         Ok((None, _)) => return cant(format!("{field} has no value on the {} it reads", plural(rows.len(), "row", "rows")), &rows),
         Err(e) => return cant(e, &rows),
@@ -163,7 +162,7 @@ fn total(project: &Project, t: &Table, check: &TableCheck, shown: &TableCheck) -
             let Some((o, other)) = other_table(project, *table, name) else { return cant(format!("no table {name} to hold it against"), &rows) };
             let theirs_field = f.clone().unwrap_or_else(|| field.clone());
             let their_rows = zd_core::leaves::rows_fitting(other, when);
-            match field_total(other, &theirs_field, &their_rows, &lookup) {
+            match field_total(other, &theirs_field, &their_rows, project) {
                 Ok((Some(v), _)) => (v, if theirs_field == field { format!("{}'s ", o.name) } else { format!("{}'s {theirs_field} ", o.name) }),
                 Ok((None, _)) => return cant(format!("{}'s {theirs_field} has no value to hold it against", o.name), &rows),
                 Err(e) => return cant(format!("{}: {e}", o.name), &rows),

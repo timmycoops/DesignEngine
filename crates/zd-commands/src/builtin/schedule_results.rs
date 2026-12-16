@@ -152,8 +152,7 @@ fn named<'a>(t: &'a Table, prefix: &str) -> Vec<(&'a str, &'a str)> {
 fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Option<f64>)> {
     let mut totals = HashMap::new();
     let Some(Body::Schedule(s)) = project.object(id).map(|o| &o.body) else { return totals };
-    let lookup = |id: ObjectId| project.object(id).cloned();
-    let worked = |t: &Table| crate::table_calc::with_worked_out(t, &|_| true, &lookup).ok().and_then(|(w, _)| w).unwrap_or_else(|| t.clone());
+    let worked = |t: &Table| crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| t.clone());
     let Some(processes) = s.processes.and_then(|p| table_of(project, p)).map(worked) else { return totals };
     let Ok(processes) = zd_sched::inputs::processes_from_table(&processes) else { return totals };
     let scheduled = s.table.and_then(|t| table_of(project, t)).map(worked);

@@ -49,7 +49,6 @@ pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<Strin
     let table = objects_table_with(project, ids, Some(OBJECTS_DENSITY));
     let mut values = BTreeMap::new();
     let mut said = Vec::new();
-    let lookup = |id: ObjectId| project.object(id).cloned();
     let rows: Vec<usize> = (0..table.rows()).collect();
     let names = table.column("name");
     let label = |r: usize| match names.map(|c| &c.values) {
@@ -57,7 +56,7 @@ pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<Strin
         _ => format!("row {}", r + 1),
     };
     for column in &table.calculated {
-        match table_calc::compile(&table, column, &lookup) {
+        match table_calc::compile(&table, column, project) {
             Ok(calc) => {
                 let (v, s) = table_calc::leaf_values(&table, &calc, &rows, &label);
                 if s.stopped > 0 {

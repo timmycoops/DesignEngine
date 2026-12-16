@@ -81,7 +81,7 @@ pub fn check_script(project: &Project, b: &BriefFor) -> Result<Vec<FormulaProble
             let table = calc_table(project, b)?;
             let mut column = calculated(b);
             column.scripts = super::bind_loads(project.objects(), &[b.source.as_str()]).map(|(ids, _)| ids).unwrap_or_default();
-            crate::table_calc::check(&table, &column, &|id| project.object(id).cloned()).problems
+            crate::table_calc::check(&table, &column, project).problems
         }
         ScriptKind::Object => match try_object(project, b, 1) {
             Ok(_) => Vec::new(),
@@ -168,8 +168,7 @@ pub fn try_script(project: &Project, b: &BriefFor, row: usize) -> Result<Tried, 
             }
             let mut column = calculated(b);
             column.scripts = super::bind_loads(project.objects(), &[b.source.as_str()]).map(|(ids, _)| ids).unwrap_or_default();
-            let lookup = |id| project.object(id).cloned();
-            let calc = crate::table_calc::compile(&table, &column, &lookup).map_err(|p| CommandError::Invalid(p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
+            let calc = crate::table_calc::compile(&table, &column, project).map_err(|p| CommandError::Invalid(p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
             let label = match table.column("name").map(|c| &c.values) {
                 Some(zd_core::ColumnValues::Text(v)) => v[row].clone().unwrap_or_default(),
                 _ => format!("row {}", row + 1),

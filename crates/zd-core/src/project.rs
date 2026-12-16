@@ -165,6 +165,9 @@ pub struct Project {
     filtered: Arc<HashSet<ObjectId>>,
     /// What isn't drawn, snapped to or cut by a section: the hidden and the filtered out together. Shared as `hidden` is.
     concealed: Arc<HashSet<ObjectId>>,
+    /// The names of objects deleted before the project was opened, by id, read from its run log: a saved table may still
+    /// name one (decision 0059). Not saved: the run log is.
+    gone_names: Arc<HashMap<ObjectId, String>>,
     /// See [`Project::generation`]. Not saved.
     generation: u64,
 }
@@ -521,6 +524,18 @@ impl Project {
     /// project was opened, as a file keeps no deleted objects.
     pub fn last_live(&self, id: ObjectId) -> Option<&Arc<Object>> {
         self.histories.get(&id)?.iter().rev().find_map(|e| e.object.as_ref())
+    }
+
+    /// The name an object has, or had last where it's been deleted, this session or before it was opened. None for one
+    /// the project never held.
+    pub fn last_name(&self, id: ObjectId) -> Option<&str> {
+        self.last_live(id).map(|o| o.name.as_str()).or_else(|| self.gone_names.get(&id).map(String::as_str))
+    }
+
+    /// The project with the names of what was deleted before it was opened, for [`Project::last_name`].
+    pub fn with_gone_names(mut self, names: HashMap<ObjectId, String>) -> Project {
+        self.gone_names = Arc::new(names);
+        self
     }
 
     /// Any revision still in the history.

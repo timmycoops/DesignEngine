@@ -385,3 +385,61 @@ fn analyse_lists_a_table_s_views_charts_and_fields() {
     let fields: Vec<(&str, &str, bool)> = lists.fields.iter().map(|f| (f.name.as_str(), f.rule.as_str(), f.adds_up)).collect();
     assert_eq!(fields, vec![("tonnes", "adds up", true), ("ash", "weighted by tonnes", false)]);
 }
+
+/// A calculated column whose parameter table has been deleted says which it was, wherever the column is shown: the grid
+/// (the column empty, the rest as they were), the pivot, a chart and a check. It says so by the name the
+/// table had last, before and after the project is saved and opened again; undo works the column out as before: coal at
+/// $80 a tonne, 600 t and $48,000.
+#[test]
+fn a_calculated_column_names_its_deleted_parameter_table() {
+    use zd_commands::table_checks::{CheckOutcome, table_checks};
+    use zd_commands::table_grid::{Cell, GridAsk, grid_with};
+    use zd_commands::table_pivot::{PivotAsk, pivot_with};
+    let mut s = session();
+    let id = put(&mut s, strips());
+    let prices = created(&s.run("parameters.save", json!({ "name": "Prices", "csv": "when seam,price ($/t)\n,80\n" })).unwrap())[0];
+    let column = json!({ "name": "value", "unit": "$", "script": "def formula(row, p):\n    row.value = row.tonnes * p.price\n", "rule": { "by": "sum" }, "parameters": [prices] });
+    s.run("table.calculate", json!({ "table": id, "column": column })).unwrap();
+    s.run("table.save_check", json!({ "table": id, "name": "Worth", "kind": "total", "field": "value", "against": { "number": 48_000.0 } })).unwrap();
+    s.run("object.rename", json!({ "object": prices, "name": "Coal prices" })).unwrap();
+
+    let grid = |s: &Session| {
+        let Body::Table(t) = &s.project().object(id).unwrap().body else { unreachable!() };
+        grid_with(t, &GridAsk { columns: vec!["tonnes".into(), "value".into()], ..Default::default() }, s.project()).unwrap()
+    };
+    let total = |s: &Session, c: usize| match &grid(s).rows[0].cells[c] {
+        Some(Cell::Number(x)) => Some(*x),
+        _ => None,
+    };
+    near(total(&s, 1).unwrap(), 48_000.0, "the coal's value");
+    assert!(grid(&s).said.is_empty());
+
+    s.run("object.delete", json!({ "object": prices })).unwrap();
+    let names_it = |s: &Session| {
+        let says = "value: it reads Coal prices, a parameter table since deleted";
+        assert_eq!(grid(s).said, [says]);
+        near(total(s, 0).unwrap(), 600.0, "the tonnes as they were");
+        assert_eq!(total(s, 1), None);
+        let Body::Table(t) = &s.project().object(id).unwrap().body else { unreachable!() };
+        let ask: PivotAsk = serde_json::from_value(json!({ "down": "strip", "across": "seam", "field": "value" })).unwrap();
+        assert_eq!(pivot_with(t, &ask, s.project()).unwrap_err(), says);
+        let bars = TableChart { along: Some("strip".into()), ..chart(ChartKind::Bars, &["value"]) };
+        assert_eq!(table_chart(t, &bars, s.project()).unwrap_err(), says);
+        let check = table_checks(s.project(), id).unwrap().pop().unwrap();
+        assert_eq!((check.outcome, check.said.as_str()), (CheckOutcome::CantTell, says));
+    };
+    names_it(&s);
+
+    let dir = std::env::temp_dir().join(format!("zd-columns-gone-{}-{}", std::process::id(), zd_core::RunId::new()));
+    let path = dir.join("pit.zdp");
+    s.save(&path).unwrap();
+    names_it(&Session::open(&path).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    s.undo().unwrap();
+    near(total(&s, 1).unwrap(), 48_000.0, "worked out again once the table is back");
+    // A lookup that knows no names says what it can.
+    let none = |_: ObjectId| None;
+    let Body::Table(t) = &s.project().object(id).unwrap().body else { unreachable!() };
+    assert_eq!(grid_with(t, &GridAsk { columns: vec!["value".into()], ..Default::default() }, &none).unwrap().said, ["value: it reads a parameter table since deleted"]);
+}

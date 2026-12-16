@@ -20,7 +20,44 @@ use crate::reserves_view::add_up_column;
 use crate::row_units;
 
 /// The project's objects a calculated column reads, by id: its parameter tables and the scripts it loads.
-pub type ParameterLookup<'a> = &'a dyn Fn(ObjectId) -> Option<Arc<zd_core::Object>>;
+pub type ParameterLookup<'a> = &'a dyn ReadById;
+
+/// Where a calculated column's parameter tables and scripts are read from: the project, what a run reads (each recorded
+/// as an input), or any function from an id to its object.
+pub trait ReadById {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>>;
+
+    /// The name it had last where it's gone, to say which it was (decision 0059).
+    fn last_name(&self, _id: ObjectId) -> Option<String> {
+        None
+    }
+}
+
+impl<F: Fn(ObjectId) -> Option<Arc<zd_core::Object>>> ReadById for F {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self(id)
+    }
+}
+
+impl ReadById for zd_core::Project {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self.object(id).cloned()
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.last_name(id).map(String::from)
+    }
+}
+
+impl ReadById for crate::Inputs<'_> {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self.object(id).ok().cloned()
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.project().last_name(id).map(String::from)
+    }
+}
 
 /// The names a calculated column's formula is given: every number column of the table, and the column itself, which it
 /// sets; every word column as a label; and its parameter tables' columns.
@@ -56,14 +93,17 @@ pub struct Calc<'a> {
     keys: std::collections::HashSet<String>,
 }
 
-/// Its parameter tables, by the ids it names; one gone is said.
+/// Its parameter tables, by the ids it names; one gone is said by the name it had last.
 pub fn parameter_tables(column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Vec<Arc<ParameterTable>>, String> {
     column
         .parameters
         .iter()
-        .map(|&id| match lookup(id).map(|o| o.body.clone()) {
+        .map(|&id| match lookup.held(id).map(|o| o.body.clone()) {
             Some(zd_core::Body::ParameterTable(t)) => Ok(t),
-            _ => Err(format!("{} reads a parameter table since deleted", column.name)),
+            _ => Err(match lookup.last_name(id) {
+                Some(name) => format!("it reads {name}, a parameter table since deleted"),
+                None => "it reads a parameter table since deleted".to_string(),
+            }),
         })
         .collect()
 }
@@ -72,8 +112,8 @@ pub fn parameter_tables(column: &CalculatedColumn, lookup: ParameterLookup<'_>) 
 pub fn compile<'a>(table: &Table, column: &'a CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
     let parameters = parameter_tables(column, lookup).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
     let mut names = declared(table, column, &parameters);
-    names.libraries = crate::builtin::libraries_of(&|id| lookup(id), &column.scripts).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
-    let named = crate::builtin::lookups_by_id(&|id| lookup(id), &column.lookups, &column.lookup_names).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
+    names.libraries = crate::builtin::libraries_of(&|id| lookup.held(id), &column.scripts).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
+    let named = crate::builtin::lookups_by_id(&|id| lookup.held(id), &column.lookups, &column.lookup_names).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
     names.lookups = Arc::new(zd_script::Lookups { own: parameters.clone(), named });
     let formula = Formula::compile(&column.script, names)?;
     let numbers: Vec<&str> = table.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| c.name.as_str()).collect();
