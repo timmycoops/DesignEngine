@@ -9,9 +9,10 @@ use serde::Serialize;
 use zd_core::{Body, Dataflow, FieldSource, LayerId, Object, ObjectId, ObjectKind, Project, TableSetup};
 
 use super::read_by::read_through_p;
-use crate::CommandError;
+use crate::{CommandError, LogEntry};
 
-/// An object the setup names: its id, its name as it is now and its revision; `missing` where it's been deleted since.
+/// An object the setup names: its id, its name as it is now and its revision; `missing` where it's
+/// been deleted since, its name then the one it had last.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Named {
     pub id: ObjectId,
@@ -110,10 +111,10 @@ pub struct SetupView {
     pub add_on_choices: Vec<Named>,
 }
 
-fn named(project: &Project, id: ObjectId) -> Named {
+fn named(project: &Project, log: &[LogEntry], id: ObjectId) -> Named {
     match project.object(id) {
         Some(o) => Named { id, name: o.name.clone(), revision: o.revision, missing: false },
-        None => Named { id, name: "deleted since".into(), revision: 0, missing: true },
+        None => Named { id, name: crate::gone::name_now_or_last(project, log, id, "deleted since"), revision: 0, missing: true },
     }
 }
 
@@ -137,19 +138,19 @@ fn step_kind(s: &zd_core::DataflowStep) -> &'static str {
 }
 
 /// The Setup tab's view of a reserves table: the setup it holds.
-pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, CommandError> {
+pub fn setup_view(project: &Project, log: &[LogEntry], table: ObjectId) -> Result<SetupView, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() }) };
     let setup = super::setup_of(project, table)?;
     let main = dataflow_of(project, setup.dataflow).ok_or_else(|| CommandError::Invalid(format!("{}'s dataflow is gone: pick another in its setup", object.name)))?;
-    let flow_name = named(project, setup.dataflow).name;
+    let flow_name = named(project, log, setup.dataflow).name;
     let mut problems = Vec::new();
 
     let add_on_ids = setup.add_ons.clone().unwrap_or_else(|| main.add_ons.clone());
-    let add_ons: Vec<(String, Arc<Dataflow>)> = add_on_ids.iter().filter_map(|&id| Some((named(project, id).name, dataflow_of(project, id)?))).collect();
+    let add_ons: Vec<(String, Arc<Dataflow>)> = add_on_ids.iter().filter_map(|&id| Some((named(project, log, id).name, dataflow_of(project, id)?))).collect();
     for &id in &add_on_ids {
         if dataflow_of(project, id).is_none() {
-            problems.push(format!("the add-on {} isn't a dataflow in the project", named(project, id).name));
+            problems.push(format!("the add-on {} isn't a dataflow in the project", named(project, log, id).name));
         }
     }
     let pairs: Vec<(&str, &Dataflow)> = add_ons.iter().map(|(n, d)| (n.as_str(), d.as_ref())).collect();
@@ -189,7 +190,7 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
     };
     let mut tables = Vec::new();
     for (k, (id, from)) in order.iter().enumerate() {
-        let n = named(project, *id);
+        let n = named(project, log, *id);
         if !n.missing && !matches!(project.object(*id).map(|o| &o.body), Some(Body::ParameterTable(_))) {
             problems.push(format!("{} is listed as a parameter table and isn't one", n.name));
         }
@@ -203,7 +204,7 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
                 unread.push(c.clone());
             }
             if let Some((earlier, _)) = order[..k].iter().find(|(e, _)| columns_of(*e).iter().any(|x| x.eq_ignore_ascii_case(&c))) {
-                shadowed.push((c, named(project, *earlier).name));
+                shadowed.push((c, named(project, log, *earlier).name));
             }
         }
         tables.push(TableRead { table: n, from: from.clone(), read, unread, shadowed });
@@ -213,8 +214,8 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
         .iter()
         .enumerate()
         .map(|(i, &id)| {
-            let mut n = named(project, id);
-            if let Some(used) = merged.lookup_names.get(i).filter(|u| !u.is_empty() && **u != n.name) {
+            let mut n = named(project, log, id);
+            if let Some(used) = merged.lookup_names.get(i).filter(|u| !u.is_empty() && **u != n.name && !(n.missing && n.name.starts_with(&format!("{u} (")))) {
                 n.name = format!("{} (looked up as {used})", n.name);
             }
             n
@@ -245,14 +246,14 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
     if let Some(input) = &setup.input
         && let Err(e) = super::reserves_run::pieces_of_table(&|id| project.object(id).cloned().ok_or(CommandError::MissingObject(id)), input)
     {
-        problems.push(e.to_string());
+        problems.push(crate::gone::name_the_gone(project, log, e).to_string());
     }
     let steps = merged.steps.iter().map(|s| SetupStep { step: s.step.clone(), kind: step_kind(s).into(), on: s.on, from: from_of(Some(&s.step), None) }).collect();
 
     Ok(SetupView {
-        table: named(project, table),
-        dataflow: named(project, setup.dataflow),
-        add_ons: add_on_ids.iter().map(|&id| named(project, id)).collect(),
+        table: named(project, log, table),
+        dataflow: named(project, log, setup.dataflow),
+        add_ons: add_on_ids.iter().map(|&id| named(project, log, id)).collect(),
         own_add_ons: setup.add_ons.is_some(),
         tables,
         own_tables,
@@ -274,9 +275,9 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
             }
             let mut seen = std::collections::HashSet::new();
             reads.retain(|r| seen.insert(r.to_ascii_lowercase()));
-            InputView { table: named(project, i.table), rows, columns, reads }
+            InputView { table: named(project, log, i.table), rows, columns, reads }
         }),
-        model: setup.model.map(|id| named(project, id)),
+        model: setup.model.map(|id| named(project, log, id)),
         stack: setup.stack.clone(),
         own_rows: setup.parameters.as_ref().map_or(0, |p| p.rows.len()),
         fields,
@@ -284,7 +285,7 @@ pub fn setup_view(project: &Project, table: ObjectId) -> Result<SetupView, Comma
         calculated: t.calculated.iter().map(|c| c.name.clone()).collect(),
         problems,
         setup,
-        mains: all.iter().filter(|o| matches!(&o.body, Body::Dataflow(d) if !d.add_on)).map(|o| named(project, o.id)).collect(),
-        add_on_choices: all.iter().filter(|o| matches!(&o.body, Body::Dataflow(d) if d.add_on)).map(|o| named(project, o.id)).collect(),
+        mains: all.iter().filter(|o| matches!(&o.body, Body::Dataflow(d) if !d.add_on)).map(|o| named(project, log, o.id)).collect(),
+        add_on_choices: all.iter().filter(|o| matches!(&o.body, Body::Dataflow(d) if d.add_on)).map(|o| named(project, log, o.id)).collect(),
     })
 }

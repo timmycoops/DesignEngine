@@ -479,7 +479,7 @@ pub struct SetupPartView {
     pub part: String,
     pub id: Option<ObjectId>,
     pub name: Option<String>,
-    /// Picked once, deleted since.
+    /// Picked once, deleted since: `name` is then the one it had last, where the run log knows it.
     pub gone: bool,
 }
 
@@ -617,12 +617,19 @@ fn check_line(part: &str, title: &str, ok: bool, said: String) -> CheckLineView 
     CheckLineView { part: part.into(), title: title.into(), ok, refuses: true, said }
 }
 
-/// The setup page's view of a schedule.
+/// The setup page's view of a schedule, without its run log.
 pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupView, String> {
+    setup_page(project, &[], id)
+}
+
+fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let lookup = |id: ObjectId| project.object(id).cloned();
     let table_named = |id: ObjectId| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((o.name.clone(), t.clone())) } else { None });
+
+    // A part deleted since it was picked, by the name it had last.
+    let last_name = |id: Option<ObjectId>| id.and_then(|id| crate::gone::gone(project, log, id)).map(|g| g.name);
 
     let mut parts = Vec::new();
     let mut tables = Vec::new();
@@ -630,7 +637,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
-        parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()), gone: pid.is_some() && found.is_none() });
+        parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
         let Some((name, t)) = found else { continue };
         if part == "table" {
             continue;
@@ -653,7 +660,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
 
     // The starting surface (0123, SS3): a surface, not a table, listed with the parts.
     let surface = s.surface.and_then(|id| project.object(id)).filter(|o| matches!(o.body, Body::Surface(_)));
-    parts.push(SetupPartView { part: "surface".into(), id: s.surface, name: surface.map(|o| o.name.clone()), gone: s.surface.is_some() && surface.is_none() });
+    parts.push(SetupPartView { part: "surface".into(), id: s.surface, name: surface.map(|o| o.name.clone()).or_else(|| last_name(s.surface)), gone: s.surface.is_some() && surface.is_none() });
 
     let scheduled = s.table.and_then(table_named);
     let table = scheduled.as_ref().map(|(name, t)| {
@@ -675,7 +682,13 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     let mut rules = Vec::new();
     let get = |part: &str| tables.iter().find(|t| t.part == part).and_then(|t| table_named(t.id)).map(|(_, t)| t);
     let needed = [("table", "A table to schedule"), ("processes", "A processes table"), ("rates", "A rates table"), ("calendars", "A calendars table")];
-    let missing: Vec<&str> = needed.iter().filter(|(p, _)| if *p == "table" { scheduled.is_none() } else { get(p).is_none() }).map(|(_, w)| *w).collect();
+    // One picked and deleted since says which it was.
+    let was = |p: &str| parts.iter().find(|x| x.part == p && x.gone).and_then(|x| x.name.as_ref());
+    let missing: Vec<String> = needed
+        .iter()
+        .filter(|(p, _)| if *p == "table" { scheduled.is_none() } else { get(p).is_none() })
+        .map(|(p, w)| was(p).map_or_else(|| w.to_string(), |n| format!("{w} ({n} deleted since)")))
+        .collect();
     if !missing.is_empty() {
         check.push(check_line("schedule", "Every part picked", false, format!("{} still to pick.", missing.join(", "))));
     } else if let Some(table) = table.as_ref().filter(|t| !t.not_ready.is_empty()) {
@@ -707,7 +720,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     if let (Some((ran_table, ran)), Some(table_object)) = (results.first().and_then(|r| project.object(r.id)).and_then(|r| ran_on(&r.attributes)), s.table.and_then(|t| project.object(t))) {
         let now = table_object.revision;
         let said = if ran_table != table_object.id.to_string() {
-            let other = ObjectId::parse(&ran_table).and_then(|id| project.object(id)).map_or_else(|| "a table since deleted".to_string(), |t| t.name.clone());
+            let other = ObjectId::parse(&ran_table).map_or_else(|| "a table since deleted".to_string(), |id| crate::gone::name_now_or_last(project, log, id, "a table since deleted"));
             Some(format!("{} last ran on {other}, not {}. Run again to schedule {} as it is.", o.name, table_object.name, table_object.name))
         } else if ran != now {
             Some(format!("{} ran on {} as it was at revision {ran}; it's at revision {now} now. Run again to schedule it as it is.", o.name, table_object.name))
@@ -737,7 +750,7 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of
 /// date, its solids or what else it read changed since the table last ran, said in the check and never refused.
 pub fn schedule_setup_logged(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
-    let mut view = schedule_setup(project, id)?;
+    let mut view = setup_page(project, log, id)?;
     if let Some(said) = schedule_table_state(project, log, id) {
         view.check.push(CheckLineView { part: "table".into(), title: "The table is up to date".into(), ok: false, refuses: false, said });
     }

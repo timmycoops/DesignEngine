@@ -22,6 +22,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::project_summary,
             commands::object_details,
+            commands::names_since,
             commands::run_command,
             commands::table_model,
             commands::table_schema_check,

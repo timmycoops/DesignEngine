@@ -846,7 +846,7 @@ export interface CsvPreview {
 export const tableCsvPreview = (table: string | null, source: { path: string } | { at: number }, mapping: CsvMapping | null) =>
   invoke<CsvPreview>('table_csv_preview', { table, path: 'path' in source ? source.path : null, at: 'at' in source ? source.at : null, mapping });
 
-/** A schedule's part as its setup page names it: which table, or none, or one since deleted (0120, workstream 2). */
+/** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
   part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'surface';
   id: string | null;
@@ -2731,6 +2731,9 @@ export interface ObjectDetails {
 }
 
 export const objectDetails = (id: string) => invoke<ObjectDetails>('object_details', { id });
+
+/** The name of each object that's gone, "Factors (deleted since)"; null for one that's there, or the run log doesn't know. */
+export const namesSince = (ids: string[]) => invoke<(string | null)[]>('names_since', { ids });
 
 /** One horizon of a seam model, staged as its roof coloured by thickness. */
 export interface StagedHorizon {

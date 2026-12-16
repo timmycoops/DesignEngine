@@ -987,7 +987,7 @@ function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) 
               </option>
             ))}
           </Select>
-          {at?.gone && <span className="ml-2 text-destructive">deleted since</span>}
+          {at?.gone && <span className="ml-2 text-destructive">{at.name ? `${at.name}, deleted since` : 'deleted since'}</span>}
         </td>
         <td className="py-1.5 text-muted-foreground">{line}</td>
       </tr>
@@ -1054,7 +1054,7 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
                     Open
                   </TextButton>
                 )}
-                {p.gone && <span className="text-destructive">deleted since</span>}
+                {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}
               </td>
               <td className="py-1 text-muted-foreground">{WHAT[p.part]}</td>
             </tr>

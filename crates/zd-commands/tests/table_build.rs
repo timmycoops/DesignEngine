@@ -481,7 +481,7 @@ fn the_reserves_template_on_a_new_table_gives_make_a_table_s_numbers() {
     }
     near(total(&y, r"Insitu\Coal\volume"), 70_000.0, "coal in situ");
     near(total(&y, r"Insitu\Waste\volume"), 110_000.0, "waste in situ");
-    let view = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let view = zd_commands::builtin::table_build_view(s.project(), s.log(), id).unwrap();
     assert_eq!(view.inputs[0].rows, y.rows(), "Build says its solids gave the run's rows, not none");
 }
 
@@ -576,4 +576,47 @@ fn a_reserves_run_again_says_the_blocks_off_a_fixed_list_and_keeps_them() {
     assert_eq!(t.rows(), rows, "the run goes on: every leaf kept");
     assert_eq!(t.levels[block].positions, ["B1"], "never added to a fixed list");
     assert!(!zd_commands::table_ready::table_ready(&t, 0).ready);
+}
+
+/// A view asked for a table that's been deleted names it and what deleted it, and a table whose parameter table has been
+/// deleted lists that by the name it had last, before and after the project is opened again.
+#[test]
+fn views_name_a_deleted_table_and_what_deleted_it() {
+    use zd_commands::builtin::{case_state, setup_view, table_build_view};
+    let (mut s, id, flow) = reserves_case();
+    // Its settings listed on the table itself: the dataflow's own, then one that's deleted.
+    let own = s.project().object(id).unwrap().clone();
+    let Body::Table(t) = &own.body else { unreachable!() };
+    let mut setup = t.setup().unwrap();
+    let Body::Dataflow(d) = &s.project().object(setup.dataflow).unwrap().body else { panic!("{flow}") };
+    let mut tables = d.parameters.clone();
+    let factors = created(&s.run("parameters.save", json!({ "name": "Wet factors", "csv": "when material,wet\nwaste,1.1\n" })).unwrap())[0];
+    tables.push(factors);
+    setup.tables = Some(tables);
+    s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
+    s.run("object.delete", json!({ "object": factors })).unwrap();
+
+    let named = |s: &Session| {
+        let read = setup_view(s.project(), s.log(), id).unwrap().tables.pop().unwrap().table;
+        assert_eq!((read.name.as_str(), read.missing), ("Wet factors (deleted since)", true));
+        let state = case_state(s.project(), s.log(), id).unwrap();
+        assert!(state.dataflows[0].tables.contains(&"Wet factors (deleted since)".to_string()), "{:?}", state.dataflows[0].tables);
+        assert_eq!(s.names_since(&[factors, id, ObjectId::new()]), [Some("Wet factors (deleted since)".to_string()), None, None]);
+    };
+    named(&s);
+
+    // The table itself.
+    s.run("object.delete", json!({ "object": id })).unwrap();
+    let says = "the table 'Base' isn't in the project any more: object.delete deleted it";
+    assert_eq!(s.live(id).unwrap_err().to_string(), says);
+    assert_eq!(s.name_the_gone(table_build_view(s.project(), s.log(), id).unwrap_err()).to_string(), says);
+    assert_eq!(s.table_report(id, 600).unwrap_err().to_string(), says);
+    s.undo().unwrap();
+    assert_eq!(s.live(id).unwrap().name, "Base");
+
+    let dir = std::env::temp_dir().join(format!("zd-views-gone-{}-{}", std::process::id(), zd_core::RunId::new()));
+    let path = dir.join("pit.zdp");
+    s.save(&path).unwrap();
+    named(&Session::open(&path).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

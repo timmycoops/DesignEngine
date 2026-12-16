@@ -28,6 +28,7 @@ import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelH
 import { openItem, setTableView } from '@/workspace/tablesSide';
 import { useWorkspace } from '@/workspace/context';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
+import { useGoneNames } from './goneNames';
 import { ruleWords } from './tableGrid';
 
 /**
@@ -341,13 +342,14 @@ const cell = (v: number | string | null | undefined) => (v === null || v === und
 function DataflowView({ flow }: { flow: Dataflow }) {
   const { summary } = useWorkspace();
   const names = new Map((summary?.objects ?? []).map((o) => [o.id, o.name]));
+  const goneNames = useGoneNames(flow.parameters.filter((id) => !names.has(id)));
   const steps = flow.steps.map((s) => (s.on === false ? `${s.step} (off)` : s.step));
   return (
     <>
       <ShownSection title="Dataflow">
         <ShownRow label="Levels">{(flow.levels ?? []).map((l) => (l.default ? `${l.attribute} (else ${l.default})` : l.attribute)).join(' › ') || 'pit › strip › block › seam › bench'}</ShownRow>
         <ShownRow label="Steps">{steps.join(', ') || 'none'}</ShownRow>
-        <ShownRow label="Parameter tables">{flow.parameters.map((id) => names.get(id) ?? 'missing').join(', ') || 'none'}</ShownRow>
+        <ShownRow label="Parameter tables">{flow.parameters.map((id) => names.get(id) ?? goneNames.get(id) ?? 'missing').join(', ') || 'none'}</ShownRow>
         <ShownRow label="Fields">{fmt(flow.fields.length)}</ShownRow>
       </ShownSection>
       <ShownSection title="Fields">

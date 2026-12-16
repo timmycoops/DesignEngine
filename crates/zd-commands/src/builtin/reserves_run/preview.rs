@@ -334,7 +334,7 @@ pub(super) fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], g
     }
     let mut unsaved: Vec<String> = dataflow.map(|_| saved.name.clone()).into_iter().collect();
     for &id in &prepared.dataflow.parameters {
-        let name = project.object(id).map_or_else(|| "a table since deleted".into(), |o| o.name.clone());
+        let name = crate::gone::name_now_or_last(project, log, id, "a table since deleted");
         // A table read as edited is said by name: the lookup gave it in place of the saved one.
         if get(id).ok().zip(project.object(id)).is_some_and(|(read, stored)| !Arc::ptr_eq(&read, stored)) {
             unsaved.push(name.clone());
@@ -355,6 +355,6 @@ pub(super) fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], g
     if !prepared.columns.contains_key(&key) {
         return Err(CommandError::Invalid(format!("no blocks of case {case} at {} now", key.words())));
     }
-    let model = p.model.map(|id| project.object(id).map_or_else(|| "a seam model since deleted".into(), |o| o.name.clone()));
+    let model = p.model.map(|id| crate::gone::name_now_or_last(project, log, id, "a seam model since deleted"));
     Ok(OpenedColumn { prepared, dataflow_id: p.dataflow, key, tables, table_ids, model, changed, unsaved })
 }

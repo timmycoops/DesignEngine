@@ -196,7 +196,7 @@ impl PySession {
     /// "columns": [{column, read_by, shadowed_by}]}`.
     fn read_by(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let read = zd_commands::builtin::read_by(self.inner.project(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let read = zd_commands::builtin::read_by(self.inner.project(), id).map_err(|e| CommandError::new_err(self.inner.name_the_gone(e).to_string()))?;
         to_py(py, &serde_json::to_value(read).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
@@ -205,7 +205,7 @@ impl PySession {
     /// read from each, and any problems.
     fn setup_view(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
         let id = object_id(table)?;
-        let view = zd_commands::builtin::setup_view(self.inner.project(), id).map_err(|e| CommandError::new_err(e.to_string()))?;
+        let view = zd_commands::builtin::setup_view(self.inner.project(), self.inner.log(), id).map_err(|e| CommandError::new_err(self.inner.name_the_gone(e).to_string()))?;
         to_py(py, &serde_json::to_value(view).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 

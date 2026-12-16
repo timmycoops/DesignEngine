@@ -167,7 +167,10 @@ pub fn bind_lookups<'a>(objects: impl IntoIterator<Item = &'a Arc<Object>>, sour
 pub fn lookups_by_id(get: &dyn Fn(ObjectId) -> Option<Arc<Object>>, ids: &[ObjectId], names: &[String]) -> Result<NamedTables, String> {
     let mut out = Vec::with_capacity(ids.len());
     for (i, &id) in ids.iter().enumerate() {
-        let object = get(id).ok_or("it looks up a parameter table since deleted")?;
+        let object = get(id).ok_or_else(|| match names.get(i).filter(|n| !n.is_empty()) {
+            Some(n) => format!("it looks up {n}, a parameter table since deleted"),
+            None => "it looks up a parameter table since deleted".to_string(),
+        })?;
         let Body::ParameterTable(t) = &object.body else { return Err(format!("{} isn't a parameter table", object.name)) };
         // The name the script looks it up by (Table setup plan, decision 4), so a table renamed since is still read.
         let name = names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| object.name.clone());

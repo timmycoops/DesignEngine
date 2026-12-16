@@ -1093,3 +1093,39 @@ fn who_may_dig_a_block_lists_each_unit_by_priority_first_choice_marked() {
     let who: Vec<(String, String, usize, bool)> = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
     assert_eq!(who, [("Waste dig".to_string(), "EX2".to_string(), 2, true), ("Waste dig".to_string(), "EX1".to_string(), 3, false), ("Coal dig".to_string(), "LD1".to_string(), 4, true)]);
 }
+
+/// A schedule whose table is deleted says which table it was: on its setup page beside the part, in the check before a
+/// run, and where a view of its blocks is refused. The same once the project is saved and opened again, when only the run
+/// log has the name; put back by undo, nothing is said.
+#[test]
+fn a_schedule_names_the_table_it_scheduled_once_that_is_deleted() {
+    use zd_commands::builtin::{schedule_groups, schedule_setup_logged};
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let part = |s: &Session, p: &str| schedule_setup_logged(s.project(), s.log(), id).unwrap().parts.into_iter().find(|x| x.part == p).unwrap();
+    let table = part(&s, "table");
+    let (table, name) = (table.id.unwrap(), table.name.unwrap());
+    s.run("object.delete", json!({ "object": table })).unwrap();
+
+    let says = |s: &Session, gone: &str| {
+        let page = schedule_setup_logged(s.project(), s.log(), id).unwrap();
+        let part = page.parts.iter().find(|p| p.part == "table").unwrap();
+        assert_eq!((part.name.as_deref(), part.gone), (Some(name.as_str()), true));
+        assert!(!page.ready);
+        assert!(page.check.iter().any(|l| l.said.contains(&format!("A table to schedule ({name} deleted since) still to pick"))), "{:?}", page.check);
+        let refused = s.why_no_schedule_view(id, schedule_groups(s.project(), id).unwrap_err());
+        assert_eq!(refused, format!("Base's table is gone: {gone} isn't in the project any more: object.delete deleted it"));
+    };
+    says(&s, &format!("the table '{name}'"));
+
+    let dir = std::env::temp_dir().join(format!("zd-schedule-gone-{}-{}", std::process::id(), zd_core::RunId::new()));
+    let path = dir.join("pit.zdp");
+    s.save(&path).unwrap();
+    says(&Session::open(&path).unwrap(), &format!("'{name}'"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // There again: the part as it was, and a view's own refusal left as it is.
+    s.undo().unwrap();
+    assert_eq!((part(&s, "table").name, part(&s, "table").gone), (Some(name.clone()), false));
+    assert_eq!(s.why_no_schedule_view(id, "no such period".into()), "no such period");
+}
