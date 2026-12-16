@@ -632,6 +632,7 @@ impl Session {
             record.messages = record.notes.iter().map(|n| n.text.clone()).collect();
             self.apply(record.run, made, &mut record)
         });
+        let result = result.map_err(|e| self.name_the_gone(e));
         record.duration_ms = clock.elapsed().as_secs_f64() * 1e3;
         if let Err(e) = &result {
             record.status = RunStatus::Failed(e.to_string());

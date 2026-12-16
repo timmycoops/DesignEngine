@@ -438,7 +438,7 @@ impl Session {
         let StepDone { checked, done } = done;
         match checked {
             Some(Ok(notes)) => said.checked = notes,
-            Some(Err(e)) => said.refused = Some(format!("the check before the cut refused it: {e}")),
+            Some(Err(e)) => said.refused = Some(format!("the check before the cut refused it: {}", self.name_the_gone(e))),
             None => {}
         }
         let ended = done.map(|done| {
