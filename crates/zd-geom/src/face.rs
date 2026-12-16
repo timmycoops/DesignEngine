@@ -11,7 +11,7 @@
 //!
 //! A wall can have a road cut into it as it's built: see `road`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use zd_core::{FaceDirection, Polyline, TriMesh};
 
@@ -153,7 +153,7 @@ pub struct Face {
     pub too_close: Vec<TooClose>,
     /// Corners of the face's pieces made one with another within a millimetre, and the furthest any was apart (m).
     pub welded: (usize, f64),
-    /// Triangles two of the face's parts both had, a fold with nothing between them, taken out.
+    /// Triangles of folds with nothing in them, where two of the face's parts are built over the same ground, taken out.
     pub folded: usize,
     /// What was laid on the grids it was built to (decision 0064): berms registered on a grid lie on it, not on chords
     /// across its cells.
@@ -715,6 +715,10 @@ fn face_sheet(meshes: &[TriMesh], meets: &[[f64; 3]]) -> (TriMesh, (usize, f64),
 /// the wall below, that wall goes up to its crest and the berm on it comes back down the same triangles to the toe
 /// above. The two are a fold with nothing between them, not part of the face, so both go and the sheet either side
 /// meets along the foot. A third copy would stay.
+///
+/// Where the lower wall runs out to nothing on the toe above, the berm goes on past it as a triangle with no area, its
+/// corners in a line along the toe. That's the rest of the fold, its back uppermost, so it goes too, and the stitch
+/// gives the wall above the corner it held.
 fn without_folds(mut mesh: TriMesh) -> (TriMesh, usize) {
     let corners = |t: &[u32; 3]| {
         let mut c = *t;
@@ -739,9 +743,21 @@ fn without_folds(mut mesh: TriMesh) -> (TriMesh, usize) {
         }
     }
     kept.reverse();
+    let edge = |a: u32, b: u32| (a.min(b), a.max(b));
+    let folded_on: HashSet<(u32, u32)> = left.keys().flat_map(|c| [edge(c[0], c[1]), edge(c[1], c[2]), edge(c[0], c[2])]).collect();
+    kept.retain(|t| !(0..3).any(|e| folded_on.contains(&edge(t[e], t[(e + 1) % 3]))) || !in_a_line(t.map(|v| mesh.vertices[v as usize])));
     let gone = before - kept.len();
     mesh.triangles = kept;
     (mesh, gone)
+}
+
+/// Whether a triangle's corners are in a line: one within the weld of the side opposite it.
+fn in_a_line(t: [[f64; 3]; 3]) -> bool {
+    let from = |a: [f64; 3], b: [f64; 3]| [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let length = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let (u, w) = (from(t[0], t[1]), from(t[0], t[2]));
+    let twice_area = length([u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]);
+    twice_area <= WELD * length(u).max(length(w)).max(length(from(t[1], t[2])))
 }
 
 use crate::tol::FACE_SHEET_WELD as SHEET_WELD;
@@ -2537,6 +2553,35 @@ mod tests {
                 seen.insert(corners)
             }));
         }
+    }
+
+    /// The lower wall running out to nothing halfway along the toe above, 10 m of 20: the berm on it is the lower wall's
+    /// triangle again and then a triangle with no area, its three corners along the toe, wound against the berm below,
+    /// the berm past it and the wall above. It goes with the fold, and the wall above is split at the corner it held. Left
+    /// are the berm, 20 m by 5 m, and the wall above, 20 m by 5 m: 200 m² to 1e-9, every edge inside the sheet run once
+    /// each way, and no triangle with no area.
+    #[test]
+    fn what_a_fold_leaves_along_the_toe_goes_with_it() {
+        let (f0, out, f1, crest) = ([0.0, 5.0, 0.0], [10.0, 5.0, 0.0], [20.0, 5.0, 0.0], [0.0, 6.0, 1.0]);
+        let berm_below = TriMesh::new(vec![[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], f1, out, f0], vec![[0, 1, 3], [1, 2, 3], [0, 3, 4]]);
+        let wall = TriMesh::new(vec![f0, out, crest], vec![[0, 1, 2]]);
+        let berm_on_it = TriMesh::new(vec![f0, out, crest, f1], vec![[0, 1, 2], [1, 0, 3]]);
+        let wall_above = TriMesh::new(vec![f0, f1, [20.0, 9.0, 3.0], [0.0, 9.0, 3.0]], vec![[0, 1, 2], [0, 2, 3]]);
+        let (sheet, _, folded) = face_sheet(&[berm_below, wall, berm_on_it, wall_above], &[]);
+        assert_eq!((folded, sheet.triangles.len()), (3, 6));
+        assert_eq!(crate::boundary_loops(&sheet).unwrap().len(), 1, "one sheet");
+        assert!((sheet.area() - 200.0).abs() < 1e-9, "{}", sheet.area());
+        let validity = zd_core::MeshValidity::of(&sheet);
+        assert_eq!((validity.non_manifold_edges, validity.inconsistent_edges, validity.degenerate_triangles), (0, 0, 0));
+    }
+
+    /// A sliver 10 m long with its third corner half a micron off its long side: the corner lies on that side, and the
+    /// stitch split the sliver there, at its own corner, into two triangles with a corner twice. It's left as it is.
+    #[test]
+    fn a_sliver_is_not_split_at_its_own_corner() {
+        let sliver = TriMesh::new(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 5e-7, 0.0]], vec![[0, 1, 2]]);
+        let (stitched, splits) = crate::strips::stitch(sliver.clone(), WELD);
+        assert_eq!((stitched.triangles, splits), (sliver.triangles, 0));
     }
 
     #[test]

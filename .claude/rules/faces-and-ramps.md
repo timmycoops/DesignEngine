@@ -26,7 +26,8 @@ Decisions: 0023 (wall step), 0024 (face design), 0027 (rules), 0028 to 0035, 003
   along the grid's triangles, not a chord across its cells, and the seams are stacked from the same grids
   (`docs/decisions/0064-berms-on-their-grid-and-flaps.md`). Two parts of a face built over the same ground (a low
   wall and the berm on it, where a road's entrance moves the toe above back onto the foot below) are a fold with
-  nothing in it: both come out of the sheet and the run's report says how many
+  nothing in it: both come out of the sheet, with any triangle of no area left on their edges, and the run's report
+  says how many
   (`docs/decisions/0128-tolerances-in-one-place.md`). `FaceDesign` is the saved object the Face design panel edits:
   lines, profiles and any shared rules together (`docs/decisions/0024-face-design.md`). A face built by hand is a step
   design: a face design on one string that saves and runs whole as each step is added (`face.step`, one undo a step),

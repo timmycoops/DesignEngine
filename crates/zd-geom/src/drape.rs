@@ -133,9 +133,14 @@ fn plan_area2(t: [[f64; 3]; 3]) -> f64 {
 /// two share. The area is measured before corners within `SAME` of each other are made one: a piece metres long with
 /// an end narrower than that loses the end and its area with it, though the grid covers it, and added up afterwards
 /// the pieces of a sliver came short of it, so it was taken as not covered and left off its grid (0128, step two).
+///
+/// A corner of `a` inside `b` is that corner exactly, not where two of its sides are worked out to cross: at the tip of a
+/// sliver they're all but parallel, and the crossing lands more than `SAME` away from the corner its neighbours have.
 fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> (Vec<[f64; 3]>, f64) {
     let ccw = plan_area2(a) > 0.0;
     let mut poly: Vec<[f64; 2]> = b.iter().map(|p| [p[0], p[1]]).collect();
+    // The side of `a` each edge of the piece runs along, from its first corner on; none for an edge of `b`.
+    let mut along: Vec<Option<usize>> = vec![None; 3];
     for k in 0..3 {
         let (p, q) = (a[k], a[(k + 1) % 3]);
         let side = |r: [f64; 2]| {
@@ -143,18 +148,31 @@ fn clip(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> (Vec<[f64; 3]>, f64) {
             if ccw { s } else { -s }
         };
         let mut out = Vec::with_capacity(poly.len() + 1);
+        let mut out_along = Vec::with_capacity(poly.len() + 1);
         for i in 0..poly.len() {
             let (r, s) = (poly[i], poly[(i + 1) % poly.len()]);
             let (dr, ds) = (side(r), side(s));
             if dr >= 0.0 {
                 out.push(r);
+                out_along.push(along[i]);
             }
             if (dr >= 0.0) != (ds >= 0.0) {
-                let t = dr / (dr - ds);
-                out.push([r[0] + t * (s[0] - r[0]), r[1] + t * (s[1] - r[1])]);
+                out.push(match along[i] {
+                    // Two of `a`'s sides meet at the corner the later of them starts from.
+                    Some(j) => {
+                        let corner = a[if (j + 1) % 3 == k { k } else { j }];
+                        [corner[0], corner[1]]
+                    }
+                    None => {
+                        let t = dr / (dr - ds);
+                        [r[0] + t * (s[0] - r[0]), r[1] + t * (s[1] - r[1])]
+                    }
+                });
+                // Going out, the piece turns along this side; coming in, it carries on along the edge it was on.
+                out_along.push(if dr >= 0.0 { Some(k) } else { along[i] });
             }
         }
-        poly = out;
+        (poly, along) = (out, out_along);
         if poly.len() < 3 {
             return (Vec::new(), 0.0);
         }
@@ -357,4 +375,25 @@ pub fn drape_on_grids(sheet: &TriMesh, grids: &[&TriMesh]) -> (TriMesh, GridDrap
     // A corner a draped triangle gained on an edge it shares with one left as it was, where the two already lie on the
     // grid (an edge along a grid edge, or a neighbour already on the grid), splits that edge too.
     (crate::strips::stitch(crate::face::weld([&loose]), ON).0, log)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sliver 30 m long and 1.2 mm wide, its tip inside a grid triangle, at mine grid coordinates (from Strip 5 of the
+    /// Grid template project). The grid triangle's piece of it ends at the tip to the last bit; worked out as where the
+    /// two long sides cross, it came out a micron along from it, too far for the weld to make it one with the corner the
+    /// triangles beside it have (0128, step two).
+    #[test]
+    fn a_slivers_tip_is_the_corner_it_was() {
+        let (e, n) = (650_694.0, 7_450_450.0);
+        let tip = [e - 0.079760619, n + 11.418073528, 43.669015139];
+        let sliver = [[e + 2.122599241, n - 18.509552126, 45.199105420], [e + 2.123824377, n - 18.509432504, 45.199091596], tip];
+        let grid = [[650_675.0, n, 44.0], [650_700.0, n, 44.3], [650_700.0, n + 25.0, 43.0]];
+        let (piece, _) = clip(sliver, grid);
+        assert_eq!(piece.len(), 3, "the tip and the two corners on the grid line: {piece:?}");
+        assert!(piece.iter().any(|p| p[0] == tip[0] && p[1] == tip[1]), "{piece:?}");
+        assert_eq!(piece.iter().filter(|p| p[1] == n).count(), 2, "{piece:?}");
+    }
 }
