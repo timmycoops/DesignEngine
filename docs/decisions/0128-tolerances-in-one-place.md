@@ -278,6 +278,49 @@ corners become 868,186 and 1,684,957 triangles 1,684,830), and no corner of any 
 Triangles written twice go from 40 in 20 faces to none in any. The face runs took 737 s on `main` and 626 s on the
 fix.
 
+**Step two, what the fold left and a sliver's tip** (2026-12-16, Tim: "Trace what's left on the twelve fold faces",
+then "Fix both if the trial clears them"). Two faults, traced on the Grid template project.
+
+The twelve Strip 1 faces, the rest of the fold. The three edges wound against each other and the triangle of no area
+were one triangle. Where the lower wall runs out to nothing on the toe above, the berm on it goes on past the fold as
+a triangle 30 m long with its three corners in a line along that toe. It belongs to the berm coming back over the
+lower wall, so it lies the other way up to the sheet, and with the fold gone its three neighbours each ran an edge
+the same way as it did. A triangle with its corners in a line (one within the weld of the side opposite) on an edge
+of a fold taken out now goes with the fold, and the stitch gives the wall above the corner it held
+(`without_folds`). The run's line counts it: "5 triangles of a fold with nothing in it taken out, where two of its
+parts are built over the same ground".
+
+The twelve Strip 5 faces, a sliver's tip. Each had an edge three triangles shared and two triangles with a corner
+twice. A triangle 30 m long and 1.2 mm wide is laid on its grid in pieces, and the piece at its tip ended where the
+sliver's two long sides were worked out to cross. They're all but parallel, so the crossing came out 1.07 microns
+along from the tip, past the weld, and the piece had a corner of its own beside the one its neighbours have. A corner
+of a face triangle inside a grid triangle is now that corner exactly (`clip` in `drape.rs`). The two triangles with a
+corner twice came after, from the stitch: it left out an open edge's own two ends when looking for corners on it, but
+not the triangle's third corner, and split the sliver at itself. It leaves out all three now (`stitch` in
+`strips.rs`), which is never a split worth making.
+
+Tests: a berm, a lower wall running out halfway along a 20 m toe, the berm on it and the wall above make one sheet of
+200 m2 to 1e-9 with three triangles gone, every inside edge run once each way and no triangle of no area; a sliver
+with its third corner half a micron off its long side is not split there; and the Strip 5 sliver's tip comes out of
+its grid triangle to the last bit. Each fails on the code as it was. The engine's 1,489 tests pass.
+
+On the projects, `main` against the fix: every recorded face run and slice by faces (465 run again, 57 refused by
+both builds) of 29 project files and 17 folders, 27,265 objects, counts only. No string, solid or joined face
+changes; a slice run again cuts with the faces as the project holds them, so no slice by a face made by the fix was
+tried. Of 2,741 faces:
+
+- 59 had edges wound against each other or shared by three triangles, or triangles of no area: the 24 above and 35
+  faces of one client project. None has any now, and each has as many open edges as before. The twelve Strip 1 faces
+  keep their counts, one triangle of the fold gone and the wall above split in its place.
+- 50 have fewer corners and triangles, a sliver's tip made one corner: the twelve Strip 5 faces and one face in each
+  of three large mines 1 corner and 2 triangles, the 35 client faces 3 corners and 6 triangles.
+- 1,762 have corners moved, 1,169,736 of 34,849,436, the furthest 0.76 microns: a face's own corner put back where it
+  was instead of where two of its sides were worked out to cross. No face's area differs by more than 3.8e-12 as a
+  share.
+
+201 objects hold the same triangles in another order, which `main` run twice does too. The runs took 1,362 s on
+`main` and 1,379 s on the fix.
+
 ## Known limits
 
 - Tolerances written as bare numbers in the code are not covered: about 128 small numbers (1e-6, 1e-9 and the like)
@@ -291,8 +334,6 @@ fix.
 - A fold is taken out where two parts of a face give the same triangles; the walls are still built that way. Two
   parts over the same ground with different triangles (a wall above at the lower wall's batter, before the stitch
   gives it the lower wall's corners) are not found, and a fold the drape's own weld makes is not looked for.
-- The twelve Grid template faces that had a fold still have three edges wound against each other and one triangle
-  of no area each. Not traced.
 - A face triangle left off its grid between two draped ones is fanned from its middle to the corners its edges
   gained, and two of those within the weld's micron of each other still make one triangle written twice. The drape's
   fix stops a covered sliver being left; one left for another reason (the grid does not cover it, or it is more than

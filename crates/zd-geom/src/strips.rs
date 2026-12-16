@@ -196,7 +196,8 @@ pub(crate) fn stitch(mut mesh: TriMesh, tolerance: f64) -> (TriMesh, usize) {
             for i in lo.0..=hi.0 {
                 for j in lo.1..=hi.1 {
                     for &v in grid.get(&(i, j)).into_iter().flatten() {
-                        if v == a || v == b {
+                        // Its own third corner too: a sliver split there is two triangles with a corner twice.
+                        if mesh.triangles[tri].contains(&v) {
                             continue;
                         }
                         let p = mesh.vertices[v as usize];
