@@ -122,6 +122,26 @@ The app no longer judges a line by its words: the 17-word list (`kit/words.ts`) 
 Checked: the app's typecheck and its 27 tests, which now test the tones, when Show is offered, and the counts. Not
 checked by hand in the app when this was written.
 
+## A run on something that's gone says what it was (2026-12-16)
+
+A run naming an object that had been deleted was refused with "no live object" and its 32-digit id, which tells a
+planner nothing (met on the Reserves workflow projects, whose script deletes a face design its earlier runs used; Tim
+agreed the change 2026-12-16). Every refused run now looks the id up in the run log (`gone.rs` in `zd-commands`):
+
+- deleted: "the face design 'Block cuts' isn't in the project any more: object.delete_many deleted it", by the name it
+  had last;
+- the run that made it undone: "'toe' isn't in the project any more: the string.create run that made it was undone";
+- an id the project never held reads as before.
+
+A project file keeps no deleted objects, so for one deleted before the project was opened the sentence has its name and
+what deleted it but not what it was. The refusal's code stays `refused.missing_object`; `CommandError::Gone` carries
+the id, name, kind and cause. A workflow step's inputs, found by its rules before it runs, keep their own words ("1 of
+the 3 objects picked is gone"), and so do the views that read a table which has gone.
+
+Checked: a solid renamed then deleted is named by its last name and cut again once undo puts it back; a string deleted,
+saved and opened again is still named; one deleted, that undone and its making undone is said to be undone, not
+deleted, and deleted again once both are redone.
+
 ## Still to come
 
 All four workstreams are done. Left for later, as agreed: the Issues tab in a Results area (UI plan decision 3), places

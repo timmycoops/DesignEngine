@@ -2,14 +2,17 @@ use std::fmt;
 
 use zd_core::{MeshValidity, ObjectId, ObjectKind, ProjectError};
 
-use crate::{Code, Module};
+use crate::{Code, Gone, Module};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandError {
     UnknownCommand(String),
     /// The parameters did not match the command's (from the JSON decoder).
     BadParams(String),
+    /// An id this project doesn't hold.
     MissingObject(ObjectId),
+    /// An object that was in the project and isn't now, named with what took it away.
+    Gone(Gone),
     WrongKind { id: ObjectId, expected: ObjectKind, found: ObjectKind },
     /// Parameters that parse but make no sense (an index past the end, too few points).
     Invalid(String),
@@ -34,6 +37,7 @@ impl fmt::Display for CommandError {
             CommandError::UnknownCommand(name) => write!(f, "no command named '{name}'"),
             CommandError::BadParams(message) => write!(f, "bad parameters: {message}"),
             CommandError::MissingObject(id) => write!(f, "no live object {id}"),
+            CommandError::Gone(gone) => write!(f, "{gone}"),
             CommandError::WrongKind { id, expected, found } => {
                 write!(f, "object {id} is a {found:?}, not a {expected:?}")
             }
@@ -64,7 +68,7 @@ impl CommandError {
         match self {
             CommandError::UnknownCommand(_) => Code::RefusedUnknownCommand,
             CommandError::BadParams(_) => Code::RefusedBadParams,
-            CommandError::MissingObject(_) => Code::RefusedMissingObject,
+            CommandError::MissingObject(_) | CommandError::Gone(_) => Code::RefusedMissingObject,
             CommandError::WrongKind { .. } => Code::RefusedWrongKind,
             CommandError::Invalid(_) => Code::RefusedInvalid,
             CommandError::NotWatertight(_) => Code::RefusedNotWatertight,

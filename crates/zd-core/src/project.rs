@@ -517,6 +517,12 @@ impl Project {
         self.histories.get(&id)?.last()?.object.as_ref()
     }
 
+    /// The last revision an object had, deleted or not. None once its run is undone, and for one deleted before the
+    /// project was opened, as a file keeps no deleted objects.
+    pub fn last_live(&self, id: ObjectId) -> Option<&Arc<Object>> {
+        self.histories.get(&id)?.iter().rev().find_map(|e| e.object.as_ref())
+    }
+
     /// Any revision still in the history.
     pub fn revision(&self, id: ObjectId, revision: u32) -> Option<&Arc<Object>> {
         self.histories.get(&id)?.iter().find(|e| e.revision == revision)?.object.as_ref()

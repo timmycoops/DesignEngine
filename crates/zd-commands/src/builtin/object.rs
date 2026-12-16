@@ -267,7 +267,7 @@ fn moved_body(object: &Object, t: &Transform) -> Result<Body, String> {
     }
 }
 
-fn kind_words(kind: ObjectKind) -> &'static str {
+pub(crate) fn kind_words(kind: ObjectKind) -> &'static str {
     match kind {
         ObjectKind::String => "string",
         ObjectKind::Surface => "surface",

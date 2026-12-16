@@ -743,3 +743,68 @@ fn a_mesh_wound_inside_out_is_refused_as_a_solid() {
     let Body::Solid(solid) = &s.project().object(id).unwrap().body else { panic!("not a solid") };
     assert!((solid.volume() - 24.0).abs() < 1e-6, "{}", solid.volume());
 }
+
+/// A solid cut by a surface.
+fn cut_of(solid: ObjectId, surface: ObjectId) -> Value {
+    json!({ "solid": solid, "surface": surface, "layer": "cuts" })
+}
+
+/// A run that names something deleted says its name, what it was and what deleted it, by the name it had last, and the
+/// log keeps the sentence. The refusal's kind is what it was, and nothing changes.
+#[test]
+fn a_run_on_something_deleted_names_it_and_what_deleted_it() {
+    let mut s = Session::with_builtins();
+    let solid = created(&s.run("solid.from_mesh", box_mesh("seam A", [E, N, 100.0], [E + 10.0, N + 10.0, 110.0])).unwrap())[0];
+    let surface = created(&s.run("surface.from_mesh", plane(104.0)).unwrap())[0];
+    s.run("object.rename", json!({ "object": solid, "name": "Seam A, cut" })).unwrap();
+    s.run("object.delete_many", json!({ "objects": [solid] })).unwrap();
+
+    let refused = s.run("solid.cut_by_surface", cut_of(solid, surface)).unwrap_err();
+    let says = "the solid 'Seam A, cut' isn't in the project any more: object.delete_many deleted it";
+    assert_eq!(refused.to_string(), says);
+    assert_eq!(refused.code(), zd_commands::Code::RefusedMissingObject);
+    let Some(LogEntry::Run(record)) = s.log().last() else { panic!("the run is logged") };
+    assert_eq!(record.status, RunStatus::Failed(says.into()));
+    assert_eq!(s.project().objects().count(), 1, "the surface, and no cut");
+
+    // Put back by undo, the same run cuts.
+    s.undo().unwrap();
+    s.run("solid.cut_by_surface", cut_of(solid, surface)).unwrap();
+}
+
+/// A file keeps no deleted objects, so opened again what it was isn't known, but the run log still has its name and
+/// what deleted it.
+#[test]
+fn something_deleted_before_the_project_was_opened_is_still_named() {
+    let dir = std::env::temp_dir().join(format!("zd-commands-gone-{}-{}", std::process::id(), zd_core::RunId::new()));
+    let path = dir.join("pit.zdp");
+    let mut s = Session::with_builtins();
+    let toe = created(&s.run("string.create", json!({ "name": "toe", "layer": "design", "points": [[E, N, 1.25], [E + 9.5, N, 2.5]] })).unwrap())[0];
+    s.run("object.delete", json!({ "object": toe })).unwrap();
+    s.save(&path).unwrap();
+
+    let mut t = Session::open(&path).unwrap();
+    let refused = t.run("object.rename", json!({ "object": toe, "name": "crest" })).unwrap_err();
+    assert_eq!(refused.to_string(), "'toe' isn't in the project any more: object.delete deleted it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An object whose making was undone wasn't deleted, even where it had been deleted once and that undone first; and an
+/// id the project never held is said as before.
+#[test]
+fn something_undone_is_said_to_be_undone_and_a_strange_id_is_left_as_it_was() {
+    let mut s = Session::with_builtins();
+    let toe = created(&s.run("string.create", json!({ "name": "toe", "layer": "design", "points": [[E, N, 1.25], [E + 9.5, N, 2.5]] })).unwrap())[0];
+    s.run("object.delete", json!({ "object": toe })).unwrap();
+    s.undo().unwrap();
+    s.undo().unwrap();
+    let rename = |id: ObjectId| json!({ "object": id, "name": "crest" });
+    assert_eq!(s.run("object.rename", rename(toe)).unwrap_err().to_string(), "'toe' isn't in the project any more: the string.create run that made it was undone");
+    // The undone runs put back: there, then deleted again.
+    s.redo().unwrap();
+    s.redo().unwrap();
+    assert_eq!(s.run("object.rename", rename(toe)).unwrap_err().to_string(), "the string 'toe' isn't in the project any more: object.delete deleted it");
+
+    let strange = ObjectId::new();
+    assert_eq!(s.run("object.rename", rename(strange)).unwrap_err(), CommandError::MissingObject(strange));
+}
