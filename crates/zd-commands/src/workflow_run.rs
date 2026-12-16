@@ -336,7 +336,7 @@ impl Session {
         let Some(at) = run.workflow.position(step) else { return Err(CommandError::Invalid(format!("the workflow has no step id {step}"))) };
         let StepAction::Command { inputs, .. } = &run.workflow.steps[at].action else { return Err(CommandError::Invalid(format!("step {} is a pause, which takes nothing", at + 1))) };
         let Some(rule) = inputs.get(input) else { return Err(CommandError::Invalid(format!("step {} has no input '{input}'", at + 1))) };
-        crate::workflow::rule_pool(self.project(), &run.workflow, at, rule, &run.scope).map_err(CommandError::Invalid)
+        crate::workflow::rule_pool(self, &run.workflow, at, rule, &run.scope).map_err(CommandError::Invalid)
     }
 
     /// [`Session::begin_workflow`] for one of its cases (decision 0066): the steps with the case's settings, its layers
@@ -395,7 +395,7 @@ impl Session {
                     let mut found = BTreeMap::new();
                     let mut refused = None;
                     for (field, rule) in inputs {
-                        match resolve_in(self.project(), &run.workflow, at, rule, &run.scope) {
+                        match resolve_in(self, &run.workflow, at, rule, &run.scope) {
                             Ok(ids) => {
                                 found.insert(field.clone(), (rule.many, ids));
                             }

@@ -11,8 +11,8 @@ use crate::{CommandError, LogEntry, RunRecord, RunStatus, Session, Severity};
 
 /// The objects a rule finds now, for the step at `at` in the workflow's order: live ones only, in the order the rule
 /// gives. A rule for one object must find exactly one; a rule for many must find some.
-pub fn resolve(project: &Project, workflow: &Workflow, at: usize, rule: &InputRule) -> Result<Vec<ObjectId>, String> {
-    resolve_in(project, workflow, at, rule, &CaseScope::default())
+pub fn resolve(session: &Session, workflow: &Workflow, at: usize, rule: &InputRule) -> Result<Vec<ObjectId>, String> {
+    resolve_in(session, workflow, at, rule, &CaseScope::default())
 }
 
 /// What one case of a workflow sees (decision 0066): the objects it made and those no workflow step made, never another
@@ -48,8 +48,15 @@ impl CaseScope {
 /// The attribute naming the case that made an object (decision 0066).
 pub const CASE_ATTRIBUTE: &str = "case";
 
-/// [`resolve`] as one case sees the project.
-pub fn resolve_in(project: &Project, workflow: &Workflow, at: usize, rule: &InputRule, scope: &CaseScope) -> Result<Vec<ObjectId>, String> {
+/// [`resolve`] as one case sees the project. Where what it would take is gone from the project, it says what that was and
+/// what took it away (decision 0059).
+pub fn resolve_in(session: &Session, workflow: &Workflow, at: usize, rule: &InputRule, scope: &CaseScope) -> Result<Vec<ObjectId>, String> {
+    let project = session.project();
+    let gone_of = |ids: &[ObjectId]| -> Vec<ObjectId> { ids.iter().copied().filter(|&id| project.object(id).is_none()).collect() };
+    let are = |n: usize| if n == 1 { "is" } else { "are" };
+    let took = |gone: &[ObjectId]| session.what_took(gone).map(|said| format!(": {said}")).unwrap_or_default();
+    // What a step made that's gone since, said where its rule finds nothing.
+    let mut step_lost = String::new();
     let keep = |o: &Object| scope.sees(o) && rule.kind.is_none_or(|k| o.kind() == k) && input_filter_fits(&rule.filter, o);
     // What this step and the ones after it made the last time aren't there yet at this point of a run, which makes them
     // again after it: a layer or a name sees the project as it stood here. Otherwise an offset onto its own toe's layer
@@ -61,7 +68,15 @@ pub fn resolve_in(project: &Project, workflow: &Workflow, at: usize, rule: &Inpu
             let Some(position) = workflow.position(*id).filter(|&p| p < at) else { return Err(format!("takes what step id {id} made, which isn't before it")) };
             let Some(last) = &workflow.steps[position].last else { return Err(format!("takes what step {} made, which hasn't run", position + 1)) };
             let mut seen = HashSet::new();
-            last.outputs().filter(|id| seen.insert(*id)).filter(|&id| project.object(id).is_some_and(|o| keep(o))).collect()
+            let outputs: Vec<ObjectId> = last.outputs().filter(|id| seen.insert(*id)).collect();
+            let found: Vec<ObjectId> = outputs.iter().copied().filter(|&id| project.object(id).is_some_and(|o| keep(o))).collect();
+            if found.is_empty() {
+                let gone = gone_of(&outputs);
+                if !gone.is_empty() {
+                    step_lost = format!("; {} of its {} {} gone{}", gone.len(), outputs.len(), are(gone.len()), took(&gone));
+                }
+            }
+            found
         }
         // On the layer, and on the case's own layer of that name.
         Source::Layer(name) => {
@@ -70,15 +85,15 @@ pub fn resolve_in(project: &Project, workflow: &Workflow, at: usize, rule: &Inpu
         }
         Source::Named(name) => project.objects().filter(|o| &o.name == name && keep(o) && there_yet(o)).map(|o| o.id).collect(),
         Source::Picked(ids) => {
-            let gone = ids.iter().filter(|&&id| project.object(id).is_none()).count();
-            if gone > 0 {
-                return Err(format!("{gone} of the {} objects picked {} gone", ids.len(), if gone == 1 { "is" } else { "are" }));
+            let gone = gone_of(ids);
+            if !gone.is_empty() {
+                return Err(format!("{} of the {} objects picked {} gone{}", gone.len(), ids.len(), are(gone.len()), took(&gone)));
             }
             ids.iter().copied().filter(|&id| project.object(id).is_some_and(|o| keep(o))).collect()
         }
     };
     match (rule.many, found.len()) {
-        (_, 0) => Err(format!("finds nothing: {}", describe(workflow, rule))),
+        (_, 0) => Err(format!("finds nothing: {}{step_lost}", describe(workflow, rule))),
         (false, n) if n > 1 => Err(format!("finds {n} objects, and takes one: {}", describe(workflow, rule))),
         _ => Ok(found),
     }
@@ -87,9 +102,9 @@ pub fn resolve_in(project: &Project, workflow: &Workflow, at: usize, rule: &Inpu
 /// What a rule finds before its filter (decision 0088, workstream 5): the objects its filter chooses among, as the panel
 /// lists their values to tick and counts how many the filter keeps. One rule for one object still lists every one it
 /// might take; a rule that finds nothing at all says why.
-pub fn rule_pool(project: &Project, workflow: &Workflow, at: usize, rule: &InputRule, scope: &CaseScope) -> Result<Vec<ObjectId>, String> {
+pub fn rule_pool(session: &Session, workflow: &Workflow, at: usize, rule: &InputRule, scope: &CaseScope) -> Result<Vec<ObjectId>, String> {
     let unfiltered = InputRule { filter: BTreeMap::new(), many: true, ..rule.clone() };
-    resolve_in(project, workflow, at, &unfiltered, scope)
+    resolve_in(session, workflow, at, &unfiltered, scope)
 }
 
 /// A rule in words, as the panel and a refusal say it.

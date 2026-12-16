@@ -28,12 +28,23 @@ pub enum How {
     Undone { made_by: String },
 }
 
+/// How many objects that are gone a workflow step names before it counts the rest. Each is looked up in the run log, so
+/// a step that picked thousands of blocks doesn't search it for every one.
+const NAMED: usize = 5;
+
+impl Gone {
+    /// What it was: "the string 'toe'", or its name alone where what it was isn't known.
+    fn what(&self) -> String {
+        match self.kind {
+            Some(kind) => format!("the {} '{}'", crate::builtin::object::kind_words(kind), self.name),
+            None => format!("'{}'", self.name),
+        }
+    }
+}
+
 impl fmt::Display for Gone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(kind) = self.kind {
-            write!(f, "the {} ", crate::builtin::object::kind_words(kind))?;
-        }
-        write!(f, "'{}' isn't in the project any more: ", self.name)?;
+        write!(f, "{} isn't in the project any more: ", self.what())?;
         match &self.how {
             How::Deleted { by } => write!(f, "{by} deleted it"),
             How::Undone { made_by } => write!(f, "the {made_by} run that made it was undone"),
@@ -49,6 +60,34 @@ impl Session {
             CommandError::MissingObject(id) => self.gone(id).map_or(refusal, CommandError::Gone),
             other => other,
         }
+    }
+
+    /// What took several objects away, for a workflow step that can't find them: "object.delete deleted the string
+    /// 'toe'; undoing string.offset took away 'Toe 1' and 'Toe 2'", the first few named and the rest counted. Nothing
+    /// where the run log knows none of those.
+    pub(crate) fn what_took(&self, ids: &[ObjectId]) -> Option<String> {
+        let gone: Vec<Gone> = ids.iter().take(NAMED).filter_map(|&id| self.gone(id)).collect();
+        let mut by_cause: Vec<(&How, Vec<String>)> = Vec::new();
+        for g in &gone {
+            match by_cause.iter_mut().find(|(how, _)| *how == &g.how) {
+                Some((_, what)) => what.push(g.what()),
+                None => by_cause.push((&g.how, vec![g.what()])),
+            }
+        }
+        let mut said: Vec<String> = by_cause
+            .iter()
+            .map(|(how, what)| match how {
+                How::Deleted { by } => format!("{by} deleted {}", listed(what)),
+                How::Undone { made_by } => format!("undoing {made_by} took away {}", listed(what)),
+            })
+            .collect();
+        if said.is_empty() {
+            return None;
+        }
+        if ids.len() > gone.len() {
+            said.push(format!("and {} more", ids.len() - gone.len()));
+        }
+        Some(said.join("; "))
     }
 
     /// What became of an object that isn't in the project, from the run log; none if it's there, or never was.
@@ -77,6 +116,14 @@ impl Session {
             None => How::Undone { made_by: made?.1.command.clone() },
         };
         Some(Gone { id, name, kind: was.map(|o| o.kind()), how })
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed(words: &[String]) -> String {
+    match words {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
     }
 }
 

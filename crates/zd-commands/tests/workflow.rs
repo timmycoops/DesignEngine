@@ -99,7 +99,7 @@ fn capture_turns_ids_into_rules_that_find_them_again() {
         let StepAction::Command { inputs, .. } = &step.action else { panic!() };
         let run = if at == 0 { &solid } else { &cut };
         for (field, rule) in inputs {
-            let found = resolve(s.project(), &w, at, rule).unwrap();
+            let found = resolve(&s, &w, at, rule).unwrap();
             let given: Vec<ObjectId> = match &run.params[field] {
                 serde_json::Value::Array(ids) => ids.iter().map(|v| ObjectId::parse(v.as_str().unwrap()).unwrap()).collect(),
                 v => vec![ObjectId::parse(v.as_str().unwrap()).unwrap()],
@@ -148,7 +148,7 @@ fn capture_picks_one_of_a_step_by_an_attribute_it_alone_has() {
     // The offset is given what the numbering changed, where strip is 2.
     let rule = &inputs_of(&w, 1)["string"];
     assert_eq!((&rule.from, rule.filter.get("strip"), rule.many), (&Source::Step(1), Some(&AttrValue::Number(2.0)), false));
-    assert_eq!(resolve(s.project(), &w, 1, rule).unwrap(), vec![strip2]);
+    assert_eq!(resolve(&s, &w, 1, rule).unwrap(), vec![strip2]);
     assert_eq!(w.steps[0].last.as_ref().unwrap().revised.len(), 3);
 }
 
@@ -168,8 +168,81 @@ fn capture_falls_back_on_the_objects_as_picked_and_says_so() {
     assert_eq!(warned.len(), 1, "{:?}", record.notes);
     // Picked objects that are gone refuse the step, said.
     s.run("object.delete", json!({ "object": lines[1] })).unwrap();
-    let refused = resolve(s.project(), &w, 0, &inputs_of(&w, 0)["string"]).unwrap_err();
-    assert!(refused.contains("gone"), "{refused}");
+    let refused = resolve(&s, &w, 0, &inputs_of(&w, 0)["string"]).unwrap_err();
+    assert_eq!(refused, "1 of the 1 objects picked is gone: object.delete deleted the string 'Line'");
+}
+
+/// `n` strings "Line 1" on, 10 m apart.
+fn lines(s: &mut Session, n: usize) -> Vec<ObjectId> {
+    (1..=n)
+        .flat_map(|k| {
+            let y = N + 10.0 * k as f64;
+            created(&s.run("string.create", json!({ "name": format!("Line {k}"), "layer": "lines", "points": [[E, y, 0.0], [E + 50.0, y, 0.0]] })).unwrap())
+        })
+        .collect()
+}
+
+/// What a step that picked `ids` says when it can't find them.
+fn picked_refusal(s: &Session, ids: &[ObjectId]) -> String {
+    let rule = InputRule { from: Source::Picked(ids.to_vec()), kind: None, filter: Default::default(), many: true };
+    resolve(s, &Workflow::default(), 0, &rule).unwrap_err()
+}
+
+/// A step whose picked objects are gone names them by what took each away (0059): a run that deleted them, or the run
+/// that made them undone. The first five gone are named and the rest counted, and ids the log never held are counted
+/// alone.
+#[test]
+fn a_step_names_its_picked_objects_that_are_gone() {
+    let mut s = Session::with_builtins();
+    let ids = lines(&mut s, 8);
+    s.undo().unwrap();
+    s.run("object.delete", json!({ "object": ids[0] })).unwrap();
+    s.run("object.delete_many", json!({ "objects": [ids[1], ids[2], ids[3]] })).unwrap();
+    assert_eq!(
+        picked_refusal(&s, &[ids[0], ids[1], ids[2], ids[4], ids[7]]),
+        "4 of the 5 objects picked are gone: object.delete deleted the string 'Line 1'; object.delete_many deleted the string 'Line 2' and the string 'Line 3'; undoing string.create took away 'Line 8'"
+    );
+    s.run("object.delete_many", json!({ "objects": [ids[4], ids[5], ids[6]] })).unwrap();
+    assert_eq!(
+        picked_refusal(&s, &ids[1..7]),
+        "6 of the 6 objects picked are gone: object.delete_many deleted the string 'Line 2', the string 'Line 3', the string 'Line 4', the string 'Line 5' and the string 'Line 6'; and 1 more"
+    );
+    assert_eq!(picked_refusal(&s, &[ObjectId::new(), ObjectId::new()]), "2 of the 2 objects picked are gone");
+}
+
+/// A step that takes what an earlier one made says what took that away, in the workflow's own run and after the project
+/// is opened again, when what each was isn't known but its name is.
+#[test]
+fn a_step_names_what_an_earlier_step_made_that_is_gone() {
+    let mut s = Session::with_builtins();
+    let base = lines(&mut s, 1)[0];
+    let offsets = s.run("string.offset", json!({ "string": base, "distance": 60.0, "side": "left", "times": 2, "name": "Toe", "layer": "toes" })).unwrap();
+    let toes = created(&offsets);
+    let numbered = s.run("string.number_across", json!({ "strings": toes, "from": [E + 25.0, N, 0.0], "to": [E + 25.0, N + 200.0, 0.0], "start": 1.0 })).unwrap();
+    let id = created(&s.capture_workflow("Toes", &[offsets.run, numbered.run]).unwrap())[0];
+    assert_eq!(inputs_of(&workflow(&s, id), 1)["strings"].from, Source::Step(1));
+    let names: Vec<String> = toes.iter().map(|&t| s.project().object(t).unwrap().name.clone()).collect();
+
+    // One gone: the step goes on with the other, as before.
+    s.run("object.delete", json!({ "object": toes[0] })).unwrap();
+    let w = workflow(&s, id);
+    assert_eq!(resolve(&s, &w, 1, &inputs_of(&w, 1)["strings"]).unwrap(), vec![toes[1]]);
+
+    s.run("object.delete", json!({ "object": toes[1] })).unwrap();
+    let dir = std::env::temp_dir().join(format!("zd-workflow-{}", ObjectId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Toes.zdp");
+    s.save(&path).unwrap();
+    let refused = |s: &mut Session| {
+        let record = s.run_workflow(id, 2).unwrap();
+        assert_eq!(record.status, WorkflowStatus::Refused { at: 2 });
+        record.steps.last().unwrap().refused.clone().unwrap()
+    };
+    let says = |one: String, two: String| format!("its input 'strings' finds nothing: the objects step 1 made; 2 of its 2 are gone: object.delete deleted {one} and {two}");
+    assert_eq!(refused(&mut s), says(format!("the string '{}'", names[0]), format!("the string '{}'", names[1])));
+    let mut t = Session::open(&path).unwrap();
+    assert_eq!(refused(&mut t), says(format!("'{}'", names[0]), format!("'{}'", names[1])));
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -204,7 +277,7 @@ fn a_save_refuses_a_rule_naming_a_step_not_before_it() {
     // A rule naming a step that hasn't run says so.
     let mut fresh = s.captured(&[solid.run, cut.run]).unwrap();
     fresh.steps[0].last = None;
-    let said = resolve(s.project(), &fresh, 1, &inputs_of(&fresh, 1)["solids"]).unwrap_err();
+    let said = resolve(&s, &fresh, 1, &inputs_of(&fresh, 1)["solids"]).unwrap_err();
     assert!(said.contains("hasn't run"), "{said}");
 }
 
@@ -490,7 +563,7 @@ fn a_step_input_filters_by_the_filter_syntax_and_measures() {
     let above = pieces.iter().copied().find(|&id| (volume(&s, id) - 360_000.0).abs() < 1e-6).expect("the piece above RL 40");
     let rule = |key: &str, value: AttrValue| InputRule { from: Source::Layer("cut".into()), kind: Some(ObjectKind::Solid), filter: [(key.to_string(), value)].into(), many: true };
     let w = Workflow::default();
-    let found = |key: &str, value: AttrValue| resolve(s.project(), &w, 0, &rule(key, value));
+    let found = |key: &str, value: AttrValue| resolve(&s, &w, 0, &rule(key, value));
     assert_eq!(found("volume", AttrValue::Text("<300000".into())), Ok(vec![below]));
     assert_eq!(found("rl_min", AttrValue::Text(">=40".into())), Ok(vec![above]));
     assert_eq!(found("volume", AttrValue::Text("!240000".into())), Ok(vec![above]));
@@ -507,14 +580,14 @@ fn an_inputs_pool_is_what_it_finds_before_its_filter() {
     let w = Workflow::default();
     // A filter that keeps nothing, on a rule for one: the pool is still both pieces, 240,000 and 360,000 m³.
     let one = InputRule { from: Source::Layer("cut".into()), kind: Some(ObjectKind::Solid), filter: [("volume".to_string(), AttrValue::Text("<1".into()))].into(), many: false };
-    let pool = rule_pool(s.project(), &w, 0, &one, &CaseScope::default()).unwrap();
+    let pool = rule_pool(&s, &w, 0, &one, &CaseScope::default()).unwrap();
     assert_eq!(pool.iter().collect::<std::collections::HashSet<_>>(), pieces.iter().collect(), "both pieces");
     assert_eq!(pool.len(), 2);
     let volumes: f64 = pool.iter().map(|&id| volume(&s, id)).sum();
     assert!((volumes - 600_000.0).abs() < 1e-6, "{volumes}");
     // Nothing on the layer at all: said, as a run says it.
     let empty = InputRule { from: Source::Layer("no such layer".into()), ..one };
-    assert!(rule_pool(s.project(), &w, 0, &empty, &CaseScope::default()).unwrap_err().contains("finds nothing"));
+    assert!(rule_pool(&s, &w, 0, &empty, &CaseScope::default()).unwrap_err().contains("finds nothing"));
 
     // Through the session, for a saved workflow's step: step 2's cut takes the pit step 1 made, whatever its filter.
     let (mut s, id, pit, _) = captured_box_pit();
