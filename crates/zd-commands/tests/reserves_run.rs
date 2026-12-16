@@ -3655,7 +3655,7 @@ fn the_setup_tab_shows_what_fills_a_table_and_saves_each_edit() {
     let (_, add_on) = s.add_waste_allocation(main).unwrap();
     assert_eq!(add_on, main, "waste allocation is the dataflow's own steps (0115, 5c-1)");
     let id = created(&s.run("reserves.run", json!({ "dataflow": main, "blocks": ids, "stack": ALLOCATION_STACK, "layer": "reserves" })).unwrap())[0];
-    let view = zd_commands::builtin::setup_view(s.project(), id).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), s.log(), id).unwrap();
     assert!(view.problems.is_empty(), "{:?}", view.problems);
     assert_eq!((view.dataflow.name.as_str(), view.own_add_ons, view.own_tables), ("Reserves", false, false));
     assert!(view.add_ons.is_empty(), "one list: no add-ons");
@@ -3683,7 +3683,7 @@ fn the_setup_tab_shows_what_fills_a_table_and_saves_each_edit() {
     setup.sources.insert("dip".into(), zd_core::FieldSource::Parameter { column: "design_dip".into() });
     s.run("table.setup", json!({ "table": id, "setup": setup })).unwrap();
     assert_eq!(s.project().object(id).unwrap().revision, revision + 1, "one edit, the table's next revision");
-    let view = zd_commands::builtin::setup_view(s.project(), id).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), s.log(), id).unwrap();
     assert!(view.own_tables && view.problems.is_empty(), "{:?}", view.problems);
     assert_eq!((view.tables[0].table.name.as_str(), view.tables[0].from.as_str(), view.tables[0].read.clone()), ("Case waste", "table", vec!["rd".to_string()]));
     assert!(view.tables[1].shadowed.contains(&("rd".to_string(), "Case waste".to_string())), "{:?}", view.tables[1].shadowed);
@@ -3872,7 +3872,7 @@ fn a_dataflow_runs_on_a_table_through_a_mapping_and_says_its_volumes_are_importe
     assert!(p.blocks.is_empty() && p.input.as_ref().map(|i| i.table) == Some(imported));
     s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap();
     assert!((total(&table(&s, from_table), "ROM\\Coal\\tonnes") - total(&a, "ROM\\Coal\\tonnes")).abs() <= 1e-9 * total(&a, "ROM\\Coal\\tonnes"));
-    let view = zd_commands::builtin::setup_view(s.project(), from_table).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), s.log(), from_table).unwrap();
     let input = view.input.unwrap();
     assert_eq!((input.table.name.as_str(), input.rows), ("Deswik export", 6));
     assert!(view.problems.is_empty(), "{:?}", view.problems);
@@ -3924,7 +3924,7 @@ fn a_mapping_that_cant_hold_is_refused_before_it_runs() {
     setup.input = Some(zd_core::TableInput { table: imported, map: zd_core::InputMap { volume: "Volume".into(), ..Default::default() } });
     let saved = s.run("table.setup", json!({ "table": made, "setup": setup })).unwrap();
     assert!(saved.messages[0].contains("the mapping not yet whole"), "{:?}", saved.messages);
-    let view = zd_commands::builtin::setup_view(s.project(), made).unwrap();
+    let view = zd_commands::builtin::setup_view(s.project(), s.log(), made).unwrap();
     assert!(view.problems.iter().any(|p| p.contains("a column Export hasn't")), "{:?}", view.problems);
     let p = rerun_params(s.project(), s.log(), made, &[]).unwrap();
     let refused = s.run("reserves.run", serde_json::to_value(&p).unwrap()).unwrap_err();

@@ -9,6 +9,7 @@ import { useLook } from '@/workspace/useLook';
 import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tabsNow, tableViewOf } from '@/workspace/tablesSide';
 import { PortalRoot } from '@/design-system/portalRoot';
 import { useCases } from './CasesBar';
+import { useGoneNames } from './goneNames';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
@@ -250,7 +251,8 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
   useEffect(() => {
     if (view === 'recipe') setSeenCase(true);
   }, [view]);
-  if (!table) return <Empty words="This table is gone." />;
+  const was = useGoneNames(table ? [] : [tableId]).get(tableId);
+  if (!table) return <Empty words={was ? `This table is gone: ${was}.` : 'This table is gone.'} />;
   // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, its set-up in
   // sheets beside it (decision 7); a step at a time shown in its place.
   return (

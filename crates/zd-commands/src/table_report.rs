@@ -53,7 +53,7 @@ impl Session {
     /// The report's figures for the table `table`, worked out now.
     pub fn table_report(&self, table: ObjectId, utc_offset_minutes: i32) -> Result<TableReport, CommandError> {
         let project = self.project();
-        let o = project.object(table).ok_or_else(|| CommandError::Invalid(format!("no object {table}")))?;
+        let o = self.live(table)?;
         let Body::Table(t) = &o.body else { return Err(CommandError::Invalid(format!("{} isn't a table", o.name))) };
         let checks = if t.checks.is_empty() { Vec::new() } else { table_checks(project, table).map_err(CommandError::Invalid)? };
         let failing = checks.iter().filter(|c| c.outcome == CheckOutcome::Fails).count();

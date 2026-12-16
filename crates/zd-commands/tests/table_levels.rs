@@ -135,7 +135,7 @@ fn levels_are_named_before_any_data_and_an_input_fills_them_by_name() {
     assert!(t.column("strip").is_none() && t.column("block").is_none(), "an attribute of a level's name is that level, not a field beside it");
     let fields = field_names(&s, id);
     assert!(fields.contains(&"horizon".to_string()) && !fields.iter().any(|f| ["Strip", "Block", "Seam"].contains(&f.as_str())), "{fields:?}");
-    let build = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let build = zd_commands::builtin::table_build_view(s.project(), s.log(), id).unwrap();
     let fills: Vec<(String, usize, usize)> = build.inputs[0].levels.iter().map(|f| (f.level.clone(), f.filled, f.without)).collect();
     assert_eq!(fills, [("Strip".into(), 8, 0), ("Block".into(), 8, 0), ("Seam".into(), 0, 8)]);
     assert!(build.inputs[0].picks);
@@ -152,7 +152,7 @@ fn levels_are_named_before_any_data_and_an_input_fills_them_by_name() {
     let t = table(&s, id);
     assert_eq!(plain(&t, "Seam"), ["OB", "U", "U-L", "L", "OB", "U", "U-L", "L"], "the pick fills it on every read");
     assert_eq!(plain(&t, "horizon"), plain(&t, "Seam"), "the field picked stays filled too");
-    let build = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let build = zd_commands::builtin::table_build_view(s.project(), s.log(), id).unwrap();
     assert_eq!(build.inputs[0].levels[2].from.as_deref(), Some("horizon"));
 
     // Refused: a pick for a level the table hasn't got, from a field it hasn't got, or from another level.

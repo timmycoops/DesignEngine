@@ -135,7 +135,7 @@ agreed the change 2026-12-16). Every refused run now looks the id up in the run 
 
 A project file keeps no deleted objects, so for one deleted before the project was opened the sentence has its name and
 what deleted it but not what it was. The refusal's code stays `refused.missing_object`; `CommandError::Gone` carries
-the id, name, kind and cause. The views that read a table which has gone keep their own words.
+the id, name, kind and cause.
 
 A workflow step finds its inputs by its rules before it runs, so it says this itself (Tim asked 2026-12-16):
 
@@ -148,9 +148,25 @@ A workflow step finds its inputs by its rules before it runs, so it says this it
 The first five gone are named and the rest counted, as each is looked up in the log and a step may have picked thousands
 of blocks. Ids the log never held are only counted.
 
+The views say it too (Tim asked 2026-12-16):
+
+- a view of a table that's gone (its grid, charts, checks, set-up, levels, pivot, report and the rest): "the table
+  'Reserves' isn't in the project any more: object.delete deleted it", in place of "no such object";
+- a view that lists what a table or dataflow reads: "Factors (deleted since)", in place of "a table since deleted" or
+  "missing". The table's set-up, its Build lists, its dataflows' settings tables, the dataflow editor and Properties;
+- a schedule whose table is gone: the name beside the part on its set-up page and in the check before a run, and
+  "Base's table is gone: the table 'Reserves' isn't in the project any more: …" where its groups, reach, trace or
+  blocks can't be shown, in place of "has no table picked".
+
+A calculated column whose parameter table is gone still says only "reads a parameter table since deleted": it's worked out
+without the run log, and the column keeps the table's id, not its name. One it looks up by name is named.
+
 Checked: a solid renamed then deleted is named by its last name and cut again once undo puts it back; a string deleted,
 saved and opened again is still named; one deleted, that undone and its making undone is said to be undone, not
 deleted, and deleted again once both are redone.
+A table deleted is named by its views and its report; a table's deleted parameter table is named in its set-up and its
+dataflow's settings, and a schedule's deleted table on its set-up page, each before and after the project is opened
+again; undo puts each back.
 A step's picked strings deleted by two runs and one undone are each put to what took them; six gone name five; a step
 whose earlier step's strings were deleted names them, before and after the project is opened again.
 

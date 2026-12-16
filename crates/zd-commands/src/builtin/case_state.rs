@@ -75,14 +75,14 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
     let Body::Table(_) = &object.body else { return Err(CommandError::WrongKind { id: table, expected: zd_core::ObjectKind::Table, found: object.kind() }) };
     let setup = super::setup_of(project, table)?;
     let undone = undone(log);
-    let name_of = |id: ObjectId| project.object(id).map_or_else(|| "a dataflow since deleted".to_string(), |o| o.name.clone());
+    let name_of = |id: ObjectId| crate::gone::name_now_or_last(project, log, id, "a dataflow since deleted");
     // A dataflow's settings tables: those the setup lists for it, else its own.
     let tables_of = |flow: ObjectId, listed: &Option<Vec<ObjectId>>| -> Vec<String> {
         let ids = listed.clone().unwrap_or_else(|| match project.object(flow).map(|o| &o.body) {
             Some(Body::Dataflow(d)) => d.parameters.clone(),
             _ => Vec::new(),
         });
-        ids.iter().map(|&id| project.object(id).map_or_else(|| "a table since deleted".to_string(), |o| o.name.clone())).collect()
+        ids.iter().map(|&id| crate::gone::name_now_or_last(project, log, id, "a table since deleted")).collect()
     };
     let mut out: Vec<DataflowState> = Vec::with_capacity(1 + setup.row_dataflows.len());
     // A table's own copies, each to its original: its runs before it owned them read the originals (0112).

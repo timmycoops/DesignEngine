@@ -40,6 +40,7 @@ import {
   WORD_FROMS,
   wordFrom,
 } from './parametersGrid';
+import { useGoneNames } from './goneNames';
 import { ruleWords } from './tableGrid';
 import { FormulaEditor } from './FormulaEditor';
 import { TABLE_STEP_TEMPLATE, TableStepEditor } from './TableStepEditor';
@@ -673,6 +674,9 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
     setDraft(object.id, { kind: 'dataflow', name: object.name, dataflow: flow, why: null });
   }, [flow, saved]);
   useEffect(() => () => setDraft(object.id, null), [object.id]);
+  // What it reads that has been deleted, by the name it had last.
+  const held = new Set((summary?.objects ?? []).map((o) => o.id));
+  const goneNames = useGoneNames([...(flow?.parameters ?? []), ...(flow?.add_ons ?? [])].filter((id) => !held.has(id)));
 
   if (!flow || !saved) return <div className="p-3 text-muted-foreground">Opening {object.name}…</div>;
 
@@ -821,7 +825,7 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
             {flow.parameters.map((t, i) => (
               <div key={t} className="flex items-center gap-1" data-table={names.get(t) ?? t}>
                 <span className={cn('min-w-0 flex-1 truncate', !names.has(t) && 'text-destructive', saved.parameters[i] !== t && 'text-edited')}>
-                  {i + 1}. {names.get(t) ?? 'missing'}
+                  {i + 1}. {names.get(t) ?? goneNames.get(t) ?? 'missing'}
                 </span>
                 <IconButton label="Read earlier" className="size-5" onClick={() => set({ parameters: moved(flow.parameters, i, -1) })}>
                   <ArrowUp />
@@ -854,7 +858,7 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
               {addOns.map((id, i) => (
                 <div key={id} className="flex items-center gap-1" data-add-on={dataflowNames.get(id) ?? id}>
                   <span className={cn('min-w-0 flex-1 truncate', !dataflowNames.has(id) && 'text-destructive', saved.add_ons?.[i] !== id && 'text-edited')}>
-                    {i + 1}. {dataflowNames.get(id) ?? 'missing'}
+                    {i + 1}. {dataflowNames.get(id) ?? goneNames.get(id) ?? 'missing'}
                   </span>
                   <IconButton label="Run earlier" className="size-5" onClick={() => set({ add_ons: moved(addOns, i, -1) })}>
                     <ArrowUp />

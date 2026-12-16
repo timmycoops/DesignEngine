@@ -6,6 +6,7 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import type { Attributes } from '../filters';
+import { useGoneNames } from './goneNames';
 import { coalOf } from './newCase';
 import { countWords, foldsNames } from './reservesCase';
 import { namesIn, onlyRange, rangeAlone, withRanges } from './ranges';
@@ -100,7 +101,9 @@ export function CaseSetup({ table, onDone }: { table: string; onDone: () => void
 function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
   const { summary } = useWorkspace();
   const rows = view.setup.row_dataflows ?? [];
-  const nameOf = (id: string) => (summary?.objects ?? []).find((o) => o.id === id)?.name ?? 'a dataflow since deleted';
+  const held = new Set((summary?.objects ?? []).map((o) => o.id));
+  const goneNames = useGoneNames(rows.map((r) => r.dataflow).filter((id) => !held.has(id)));
+  const nameOf = (id: string) => (summary?.objects ?? []).find((o) => o.id === id)?.name ?? goneNames.get(id) ?? 'a dataflow since deleted';
   // The table's ranges (0113): a row dataflow's rows by a range, shown and typed by name.
   const ranges = useTableRanges(view.table.id);
   return (

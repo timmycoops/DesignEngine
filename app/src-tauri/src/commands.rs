@@ -160,7 +160,7 @@ pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let object = project.object(id).ok_or("no such object")?.clone();
+        let object = live(&app.session, id)?.clone();
         let layer = project.layer(object.layer).map(|l| l.name.clone()).unwrap_or_default();
         let runs: HashMap<RunId, (&str, u64)> = app
             .session
@@ -194,6 +194,14 @@ pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<
         })
     })
     .await?
+}
+
+/// The name of each object a saved thing still names that's gone, "Factors (deleted since)"; none for one that's there or
+/// that the run log doesn't know (decision 0059).
+#[tauri::command]
+pub async fn names_since(ids: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<Option<String>>, String> {
+    let app = state.app.clone();
+    blocking(move || app.lock().session.names_since(&ids)).await
 }
 
 #[derive(Serialize)]
@@ -232,7 +240,7 @@ pub async fn table_build_view(table: ObjectId, state: State<'_, AppState>) -> Re
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::table_build_view(app.session.project(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::table_build_view(app.session.project(), app.session.log(), table).map_err(named(&app.session))
     })
     .await?
 }
@@ -244,7 +252,7 @@ pub async fn table_run_steps(table: ObjectId, only: Vec<String>, state: State<'_
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::table_run_steps(app.session.project(), app.session.log(), table, &only).map_err(|e| e.to_string())
+        zd_commands::table_run_steps(app.session.project(), app.session.log(), table, &only).map_err(named(&app.session))
     })
     .await?
 }
@@ -267,7 +275,7 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule)
+        zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -290,7 +298,7 @@ pub async fn schedule_groups(schedule: ObjectId, state: State<'_, AppState>) -> 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_groups(app.session.project(), schedule)
+        zd_commands::builtin::schedule_groups(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -301,7 +309,7 @@ pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: S
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::leaf_values_by_solid(app.session.project(), schedule, &values)
+        zd_commands::builtin::leaf_values_by_solid(app.session.project(), schedule, &values).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -313,6 +321,7 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
     blocking(move || {
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
+        live(session, schedule)?;
         Ok(traces.results(session.project(), schedule)?.map(|v| (*v).clone()))
     })
     .await?
@@ -326,7 +335,7 @@ pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usi
     blocking(move || {
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
-        traces.period_trace(session.project(), schedule, &what, period, &process)
+        traces.period_trace(session.project(), schedule, &what, period, &process).map_err(|e| session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -339,11 +348,11 @@ pub async fn schedule_pick(schedule: ObjectId, solid: ObjectId, state: State<'_,
     blocking(move || {
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
-        let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid)? else { return Ok(None) };
+        let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid).map_err(|e| session.why_no_schedule_view(schedule, e))? else { return Ok(None) };
         // Who may dig it reads the setup as it stands, which may not pass its check now: said, not refused.
         let (diggers, diggers_note) = match traces.diggers(session.project(), schedule, solid) {
             Ok(d) => (d.unwrap_or_default(), None),
-            Err(e) => (Vec::new(), Some(e)),
+            Err(e) => (Vec::new(), Some(session.why_no_schedule_view(schedule, e))),
         };
         Ok(Some(PickView { leaf, diggers, diggers_note }))
     })
@@ -366,7 +375,7 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_solid_leaves(app.session.project(), schedule)
+        zd_commands::builtin::schedule_solid_leaves(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -377,7 +386,7 @@ pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, unit: 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, unit.as_deref())
+        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, unit.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -388,6 +397,7 @@ pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, Ap
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, schedule)?;
         zd_commands::builtin::schedule_task(app.session.project(), schedule, index)
     })
     .await?
@@ -1045,6 +1055,7 @@ pub async fn library_add_preview(table: ObjectId, library: String, item: String,
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::builtin::library_add_preview(app.session.project(), table, &lib, &item, None, &map)
     })
     .await?
@@ -1056,6 +1067,7 @@ pub async fn library_save(library: String, table: ObjectId, object: Option<Objec
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::builtin::library_save(app.session.project(), &library, table, object, &name, &note)
     })
     .await?
@@ -1068,6 +1080,7 @@ pub async fn library_changes(object: ObjectId, library: String, state: State<'_,
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
         let app = app.lock();
+        live(&app.session, object)?;
         zd_commands::builtin::library_changes(app.session.project(), object, &lib).map(|(c, _)| c)
     })
     .await?
@@ -1079,6 +1092,8 @@ pub async fn table_compare(a: ObjectId, b: ObjectId, state: State<'_, AppState>)
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, a)?;
+        live(&app.session, b)?;
         zd_commands::builtin::table_compare(app.session.project(), a, b)
     })
     .await?
@@ -1091,7 +1106,7 @@ pub async fn table_ranges(table: ObjectId, state: State<'_, AppState>) -> Result
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::table_ranges(app.session.project(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::table_ranges(app.session.project(), table).map_err(named(&app.session))
     })
     .await?
 }
@@ -1124,8 +1139,8 @@ pub async fn take_in_changes(table: ObjectId, from: Option<TakeFromAsked>, state
         let asked = match from {
             None => None,
             Some(f) => {
-                let ranges = match project.object(table).map(|o| &o.body) {
-                    Some(Body::Table(t)) => t.ranges.clone(),
+                let ranges = match &live(&app.session, table)?.body {
+                    Body::Table(t) => t.ranges.clone(),
                     _ => return Err(format!("{table} isn't a table")),
                 };
                 let filter = zd_core::ranges::to_ids(&ranges, &f.filter)?;
@@ -1133,7 +1148,7 @@ pub async fn take_in_changes(table: ObjectId, from: Option<TakeFromAsked>, state
                 Some(zd_core::TakenFrom { layers: f.layers, filter, moved })
             }
         };
-        let changes = zd_commands::builtin::take_in_changes(project, log, table, asked.clone()).map_err(|e| e.to_string())?;
+        let changes = zd_commands::builtin::take_in_changes(project, log, table, asked.clone()).map_err(named(&app.session))?;
         Ok(TakeInLook { changes, from: asked })
     })
     .await?
@@ -1156,6 +1171,7 @@ pub async fn table_recipe(table: ObjectId, state: State<'_, AppState>) -> Result
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::builtin::table_recipe(app.session.project(), table)
     })
     .await?
@@ -1168,8 +1184,7 @@ pub async fn table_schema_check(table: ObjectId, mut schema: serde_json::Value, 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        let project = app.session.project();
-        let zd_core::Body::Table(t) = &project.object(table).ok_or("no such object")?.body else {
+        let zd_core::Body::Table(t) = &live(&app.session, table)?.body else {
             return Err("not a table".to_string());
         };
         schema["table"] = serde_json::to_value(table).map_err(|e| e.to_string())?;
@@ -1186,7 +1201,7 @@ pub async fn table_schema_text(table: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        let object = app.session.project().object(table).ok_or("no such object")?;
+        let object = live(&app.session, table)?;
         let zd_core::Body::Table(t) = &object.body else {
             return Err("not a table".to_string());
         };
@@ -1202,7 +1217,7 @@ pub async fn table_schema_from_text(table: ObjectId, text: String, state: State<
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        let zd_core::Body::Table(t) = &app.session.project().object(table).ok_or("no such object")?.body else {
+        let zd_core::Body::Table(t) = &live(&app.session, table)?.body else {
             return Err("not a table".to_string());
         };
         let schema = zd_commands::builtin::schema_from_text(t, table, &text)?;
@@ -1226,7 +1241,7 @@ pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        match &project.object(table).ok_or("no such object")?.body {
+        match &live(&app.session, table)?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::table_model(project, t)),
             _ => Err("not a table".to_string()),
         }
@@ -1251,7 +1266,7 @@ pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAs
         let app = app.lock();
         let project = app.session.project();
         match source {
-            GridSource::Table { table } => match &project.object(table).ok_or("no such object")?.body {
+            GridSource::Table { table } => match &live(&app.session, table)?.body {
                 zd_core::Body::Table(t) => zd_commands::table_grid::grid_with(t, &ask, &|id| project.object(id).cloned()),
                 _ => Err("not a table".to_string()),
             },
@@ -1270,7 +1285,7 @@ pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: Sta
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        match &project.object(table).ok_or("no such object")?.body {
+        match &live(&app.session, table)?.body {
             zd_core::Body::Table(t) => zd_commands::table_chart::table_chart(t, &chart, &|id| project.object(id).cloned()),
             _ => Err("not a table".to_string()),
         }
@@ -1286,7 +1301,7 @@ pub async fn table_pivot(table: ObjectId, ask: zd_commands::table_pivot::PivotAs
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        match &project.object(table).ok_or("no such object")?.body {
+        match &live(&app.session, table)?.body {
             zd_core::Body::Table(t) => zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()),
             _ => Err("not a table".to_string()),
         }
@@ -1302,6 +1317,7 @@ pub async fn table_chart_rows(table: ObjectId, chart: zd_core::TableChart, serie
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::table_chart::mark_rows(app.session.project(), table, &chart, series, mark, limit)
     })
     .await?
@@ -1314,6 +1330,7 @@ pub async fn table_checks(table: ObjectId, state: State<'_, AppState>) -> Result
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::table_checks::table_checks(app.session.project(), table)
     })
     .await?
@@ -1326,6 +1343,7 @@ pub async fn table_schedule_ready(table: ObjectId, state: State<'_, AppState>) -
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::table_ready::schedule_ready(app.session.project(), table)
     })
     .await?
@@ -1338,6 +1356,7 @@ pub async fn table_check_rows(table: ObjectId, check: String, limit: usize, stat
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        live(&app.session, table)?;
         zd_commands::table_checks::check_rows(app.session.project(), table, &check, limit)
     })
     .await?
@@ -1349,7 +1368,7 @@ pub async fn table_analyse(table: ObjectId, state: State<'_, AppState>) -> Resul
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        match &app.session.project().object(table).ok_or("no such object")?.body {
+        match &live(&app.session, table)?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::table_chart::analyse_lists(t)),
             _ => Err("not a table".to_string()),
         }
@@ -1364,7 +1383,7 @@ pub async fn records_preview(params: zd_commands::builtin::UpdateRecordsParams, 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::match_records(app.session.project(), &params).map(|(report, _)| report).map_err(|e| e.to_string())
+        zd_commands::builtin::match_records(app.session.project(), &params).map(|(report, _)| report).map_err(named(&app.session))
     })
     .await?
 }
@@ -1377,6 +1396,7 @@ pub async fn table_csv_preview(table: Option<ObjectId>, path: Option<String>, at
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
+        table.map(|id| live(&app.session, id)).transpose()?;
         zd_commands::builtin::csv_preview_for(app.session.project(), table, path.as_deref(), at, mapping.as_ref())
     })
     .await?
@@ -1431,8 +1451,18 @@ pub async fn script_check(name: String, source: String, script: Option<ObjectId>
     .await?
 }
 
-fn results_table(project: &zd_core::Project, id: ObjectId) -> Result<Arc<zd_core::Table>, String> {
-    match &project.object(id).ok_or("no such object")?.body {
+/// An object a view is asked for. One that's gone is refused by its name and what took it away (decision 0059).
+fn live(session: &Session, id: ObjectId) -> Result<&Arc<zd_core::Object>, String> {
+    session.live(id).map_err(|e| e.to_string())
+}
+
+/// A view's refusal in words, an object that's gone named (decision 0059).
+fn named(session: &Session) -> impl Fn(zd_commands::CommandError) -> String + '_ {
+    |e| session.name_the_gone(e).to_string()
+}
+
+fn results_table(session: &Session, id: ObjectId) -> Result<Arc<zd_core::Table>, String> {
+    match &live(session, id)?.body {
         zd_core::Body::Table(t) => Ok(t.clone()),
         _ => Err("not a table".to_string()),
     }
@@ -1491,9 +1521,10 @@ pub async fn brief_check(brief: zd_commands::builtin::BriefFor, state: State<'_,
 
 /// The table a calculated column is checked and traced against: a reserves table, or with none the Objects table (Table
 /// setup plan, decision 9), every solid's row, or the one solid traced on.
-fn calc_table(project: &zd_core::Project, object: Option<ObjectId>, solid: Option<ObjectId>) -> Result<Arc<zd_core::Table>, String> {
+fn calc_table(session: &Session, object: Option<ObjectId>, solid: Option<ObjectId>) -> Result<Arc<zd_core::Table>, String> {
+    let project = session.project();
     match object {
-        Some(id) => results_table(project, id),
+        Some(id) => results_table(session, id),
         None => {
             let ids = match solid {
                 Some(id) => vec![id],
@@ -1512,7 +1543,7 @@ pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedCol
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = calc_table(project, object, None)?;
+        let table = calc_table(&app.session, object, None)?;
         let column = bound_column(project, column)?;
         Ok(zd_commands::table_calc::check(&table, &column, &|id| project.object(id).cloned()))
     })
@@ -1526,7 +1557,7 @@ pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedCol
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = calc_table(project, object, solid)?;
+        let table = calc_table(&app.session, object, solid)?;
         let row = if object.is_none() { 0 } else { row };
         if row >= table.rows() {
             return Err(format!("the table has {} rows", table.rows()));
@@ -1562,7 +1593,7 @@ pub async fn reserves_changed(object: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::changed_since(app.session.project(), app.session.log(), object).map_err(|e| e.to_string())
+        zd_commands::builtin::changed_since(app.session.project(), app.session.log(), object).map_err(named(&app.session))
     })
     .await?
 }
@@ -1573,7 +1604,7 @@ pub async fn reserves_tree(object: ObjectId, when: Option<std::collections::BTre
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        match &app.session.project().object(object).ok_or("no such object")?.body {
+        match &live(&app.session, object)?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::tree_where(t, &when.unwrap_or_default())),
             _ => Err("not a table".to_string()),
         }
@@ -1594,7 +1625,7 @@ pub async fn reserves_breakdown(object: ObjectId, node: Vec<String>, open: Vec<V
         let project = app.session.project();
         let table = match revision {
             Some(r) => project.revision(object, r).ok_or_else(|| format!("revision {r} of the table isn't kept any more"))?,
-            None => project.object(object).ok_or("no such object")?,
+            None => live(&app.session, object)?,
         };
         match &table.body {
             zd_core::Body::Table(t) if leaves == Some(true) => zd_commands::reserves_view::breakdown_leaves_where(t, &node, &when),
@@ -1612,7 +1643,7 @@ pub async fn reserves_filter_rows(object: ObjectId, state: State<'_, AppState>) 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        match &app.session.project().object(object).ok_or("no such object")?.body {
+        match &live(&app.session, object)?.body {
             zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::filter_rows(t)),
             _ => Err("not a table".to_string()),
         }
@@ -1639,7 +1670,7 @@ pub async fn reserves_column(
         let app = app.lock();
         let dataflow = dataflow.map(|d| bound(app.session.project(), d).map(|(d, _)| d)).transpose()?;
         let unsaved = unsaved(dataflow, tables);
-        zd_commands::builtin::table_column(app.session.project(), app.session.log(), object, &node, &unsaved).map_err(|e| e.to_string())
+        zd_commands::builtin::table_column(app.session.project(), app.session.log(), object, &node, &unsaved).map_err(named(&app.session))
     })
     .await?
 }
@@ -1671,7 +1702,7 @@ pub async fn reserves_step_grid(object: ObjectId, step: usize, ask: zd_commands:
         let units = match &app.step_units {
             Some((k, units)) if *k == key => units.clone(),
             _ => {
-                let units = Arc::new(zd_commands::builtin::units_at_step(project, app.session.log(), object, step, &zd_commands::builtin::Unsaved::default()).map_err(|e| e.to_string())?);
+                let units = Arc::new(zd_commands::builtin::units_at_step(project, app.session.log(), object, step, &zd_commands::builtin::Unsaved::default()).map_err(named(&app.session))?);
                 app.step_units = Some((key, units.clone()));
                 units
             }
@@ -1718,23 +1749,23 @@ pub async fn reserves_case_step(
         // The case as saved, kept for this table: run again on what's saved now (nothing runs where nothing changed).
         let mut kept = match inner.case_kept.take() {
             Some(mut k) if k.table == table => {
-                k.saved.rerun(project, log, &none).map_err(|e| e.to_string())?;
+                k.saved.rerun(project, log, &none).map_err(named(&inner.session))?;
                 k
             }
-            _ => crate::state::KeptCase { table, saved: zd_commands::builtin::CaseAtStep::open(project, log, table, 0, &none).map_err(|e| e.to_string())?, live: None },
+            _ => crate::state::KeptCase { table, saved: zd_commands::builtin::CaseAtStep::open(project, log, table, 0, &none).map_err(named(&inner.session))?, live: None },
         };
         let result = (|| -> Result<CaseStepView, String> {
-            kept.saved.go_to(step).map_err(|e| e.to_string())?;
+            kept.saved.go_to(step).map_err(named(&inner.session))?;
             if edited {
                 let mut live = match kept.live.take() {
                     Some(mut live) => {
-                        live.rerun(project, log, &unsaved).map_err(|e| e.to_string())?;
+                        live.rerun(project, log, &unsaved).map_err(named(&inner.session))?;
                         live
                     }
                     // The first edit: from a copy of the case as saved, so it too runs only what it reaches.
-                    None => kept.saved.edited(project, log, &unsaved).map_err(|e| e.to_string())?,
+                    None => kept.saved.edited(project, log, &unsaved).map_err(named(&inner.session))?,
                 };
-                live.go_to(step).map_err(|e| e.to_string())?;
+                live.go_to(step).map_err(named(&inner.session))?;
                 kept.live = Some(live);
             } else {
                 kept.live = None;
@@ -1757,7 +1788,7 @@ pub async fn case_state(table: ObjectId, state: State<'_, AppState>) -> Result<z
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::case_state(app.session.project(), app.session.log(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::case_state(app.session.project(), app.session.log(), table).map_err(named(&app.session))
     })
     .await?
 }
@@ -1778,7 +1809,7 @@ pub async fn row_dataflow_step(
         let app = app.lock();
         let project = app.session.project();
         let edited = edited.map(|d| bound(project, d).map(|(d, _)| d)).transpose()?;
-        zd_commands::builtin::row_dataflow_at_step(project, table, dataflow, step, &unsaved(edited, tables)).map_err(|e| e.to_string())
+        zd_commands::builtin::row_dataflow_at_step(project, table, dataflow, step, &unsaved(edited, tables)).map_err(named(&app.session))
     })
     .await?
 }
@@ -1800,7 +1831,7 @@ pub async fn reserves_column_trace(
         let app = app.lock();
         let dataflow = dataflow.map(|d| bound(app.session.project(), d).map(|(d, _)| d)).transpose()?;
         let unsaved = unsaved(dataflow, tables);
-        zd_commands::builtin::column_trace(app.session.project(), app.session.log(), object, &node, step, unit, &unsaved).map_err(|e| e.to_string())
+        zd_commands::builtin::column_trace(app.session.project(), app.session.log(), object, &node, step, unit, &unsaved).map_err(named(&app.session))
     })
     .await?
 }
@@ -1812,7 +1843,7 @@ pub async fn reserves_rerun_params(object: ObjectId, only: Vec<String>, state: S
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::rerun_params(app.session.project(), app.session.log(), object, &only).map_err(|e| e.to_string())
+        zd_commands::builtin::rerun_params(app.session.project(), app.session.log(), object, &only).map_err(named(&app.session))
     })
     .await?
 }
@@ -1824,7 +1855,7 @@ pub async fn table_setup_view(table: ObjectId, state: State<'_, AppState>) -> Re
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::setup_view(app.session.project(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::setup_view(app.session.project(), app.session.log(), table).map_err(named(&app.session))
     })
     .await?
 }
@@ -1854,7 +1885,7 @@ pub async fn parameters_read_by(table: ObjectId, state: State<'_, AppState>) -> 
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::read_by(app.session.project(), table).map_err(|e| e.to_string())
+        zd_commands::builtin::read_by(app.session.project(), table).map_err(named(&app.session))
     })
     .await?
 }
@@ -2037,7 +2068,7 @@ pub async fn reserves_solids(object: ObjectId, node: Vec<String>, when: Option<s
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = project.object(object).ok_or("no such object")?;
+        let table = live(&app.session, object)?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
         let leaves = zd_core::leaves::TableLeaves::new(t, &table.attributes, &when.unwrap_or_default());
         Ok(leaves.solids(&node, project.objects().filter(|o| matches!(o.body, zd_core::Body::Solid(_))).map(|o| (o.id, &o.attributes))))
@@ -2053,7 +2084,7 @@ pub async fn table_moves(object: ObjectId, node: Vec<String>, limit: usize, stat
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::table_moves_under(app.session.project(), object, &node, limit).map_err(|e| e.to_string())
+        zd_commands::builtin::table_moves_under(app.session.project(), object, &node, limit).map_err(named(&app.session))
     })
     .await?
 }
@@ -2065,7 +2096,7 @@ pub async fn table_balance(object: ObjectId, node: Vec<String>, state: State<'_,
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::table_balance_under(app.session.project(), object, &node).map_err(|e| e.to_string())
+        zd_commands::builtin::table_balance_under(app.session.project(), object, &node).map_err(named(&app.session))
     })
     .await?
 }
@@ -2078,7 +2109,7 @@ pub async fn reserves_field_values(object: ObjectId, column: String, by_block: b
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = project.object(object).ok_or("no such object")?;
+        let table = live(&app.session, object)?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
         let solids = project.objects().filter(|o| matches!(o.body, zd_core::Body::Solid(_))).map(|o| (o.id, &o.attributes));
         Ok(zd_commands::reserves_view::values_by_solid(t, &table.attributes, &column, by_block, solids))
@@ -2095,7 +2126,7 @@ pub async fn reserves_node_of(object: ObjectId, solid: ObjectId, state: State<'_
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = project.object(object).ok_or("no such object")?;
+        let table = live(&app.session, object)?;
         let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
         let Some(s) = project.object(solid) else { return Ok(None) };
         if !matches!(s.body, zd_core::Body::Solid(_)) || case_of(&s.attributes) != case_of(&table.attributes) {

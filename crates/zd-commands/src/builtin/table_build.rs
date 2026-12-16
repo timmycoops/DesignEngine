@@ -580,12 +580,12 @@ fn input_fills(t: &zd_core::Table, input: &TableIn, label: &str, labels: Option<
 }
 
 /// A table's Build tab: its inputs with the rows each gave, and its steps, each in words.
-pub fn table_build_view(project: &zd_core::Project, table: ObjectId) -> Result<BuildView, CommandError> {
+pub fn table_build_view(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId) -> Result<BuildView, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
     let Body::Table(t) = &object.body else {
         return Err(CommandError::WrongKind { id: table, expected: ObjectKind::Table, found: object.kind() });
     };
-    let named = |id: ObjectId| project.object(id).map_or_else(|| "something since deleted".to_string(), |o| o.name.clone());
+    let named = |id: ObjectId| crate::gone::name_now_or_last(project, log, id, "something since deleted");
     let layer = |id: zd_core::LayerId| project.layer(id).map_or_else(|| "a layer since deleted".to_string(), |l| l.name.clone());
     let labels: Option<Vec<Option<String>>> = t.column(zd_core::INPUT_COLUMN).map(|c| match &c.values {
         zd_core::ColumnValues::Text(v) => v.clone(),

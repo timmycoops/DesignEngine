@@ -308,7 +308,7 @@ fn the_build_tab_reads_each_input_with_its_rows_and_each_step_in_words() {
     let (mut s, id) = solids_table();
     s.run("table.add_input", json!({ "table": id, "input": { "kind": "csv", "csv": "name,volume (m3)\nstockpile,100\n", "name": "survey" } })).unwrap();
     s.run("table.add_rows", json!({ "table": id, "rows": [{ "name": "pad", "volume": 5.0 }] })).unwrap();
-    let view = zd_commands::builtin::table_build_view(s.project(), id).unwrap();
+    let view = zd_commands::builtin::table_build_view(s.project(), s.log(), id).unwrap();
     let inputs: Vec<(&str, &str, usize, &str)> = view.inputs.iter().map(|i| (i.kind.as_str(), i.label.as_str(), i.rows, i.refresh.as_str())).collect();
     assert_eq!(inputs, [("solids", "solids", 8, "solids"), ("a CSV", "survey", 1, ""), ("rows by hand", "by hand", 1, "")]);
     assert_eq!(view.inputs[0].detail, "8 solids on Strip 3 solids, taken in from blocks");
