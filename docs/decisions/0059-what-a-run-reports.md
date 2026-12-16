@@ -135,12 +135,24 @@ agreed the change 2026-12-16). Every refused run now looks the id up in the run 
 
 A project file keeps no deleted objects, so for one deleted before the project was opened the sentence has its name and
 what deleted it but not what it was. The refusal's code stays `refused.missing_object`; `CommandError::Gone` carries
-the id, name, kind and cause. A workflow step's inputs, found by its rules before it runs, keep their own words ("1 of
-the 3 objects picked is gone"), and so do the views that read a table which has gone.
+the id, name, kind and cause. The views that read a table which has gone keep their own words.
+
+A workflow step finds its inputs by its rules before it runs, so it says this itself (Tim asked 2026-12-16):
+
+- objects picked: "2 of the 3 objects picked are gone: object.delete deleted the string 'Toe 1'; undoing string.offset
+  took away 'Toe 2'";
+- what an earlier step made, where the rule finds nothing: "finds nothing: the objects step 1 made; 2 of its 2 are gone:
+  object.delete deleted the string 'Toe 1' and the string 'Toe 2'". With some of them still there the step goes on with
+  those, as before.
+
+The first five gone are named and the rest counted, as each is looked up in the log and a step may have picked thousands
+of blocks. Ids the log never held are only counted.
 
 Checked: a solid renamed then deleted is named by its last name and cut again once undo puts it back; a string deleted,
 saved and opened again is still named; one deleted, that undone and its making undone is said to be undone, not
 deleted, and deleted again once both are redone.
+A step's picked strings deleted by two runs and one undone are each put to what took them; six gone name five; a step
+whose earlier step's strings were deleted names them, before and after the project is opened again.
 
 ## Still to come
 
