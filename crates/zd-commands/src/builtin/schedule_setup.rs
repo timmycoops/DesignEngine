@@ -625,7 +625,6 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
 fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
-    let lookup = |id: ObjectId| project.object(id).cloned();
     let table_named = |id: ObjectId| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((o.name.clone(), t.clone())) } else { None });
 
     // A part deleted since it was picked, by the name it had last.
@@ -642,7 +641,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         if part == "table" {
             continue;
         }
-        let (worked, _) = crate::table_calc::with_worked_out(&t, &|_| true, &lookup).unwrap_or((None, Vec::new()));
+        let (worked, _) = crate::table_calc::with_worked_out(&t, &|_| true, project).unwrap_or((None, Vec::new()));
         let shown = worked.as_ref().unwrap_or(&t);
         let columns: Vec<SetupColumnView> = shown
             .columns
@@ -701,7 +700,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
         let params = super::schedule::params_for(project.objects().map(|o| &**o));
         let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
-        match work_out(given, &lookup) {
+        match work_out(given, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
                 let c = zd_sched::check(w.tables(given));
@@ -819,12 +818,11 @@ pub(crate) fn checked_setup(project: &Project, id: ObjectId) -> Result<(&zd_core
     let (p, r, c) = (need(s.processes, "processes table")?, need(s.rates, "rates table")?, need(s.calendars, "calendars table")?);
     let (e, d, k, g) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups));
     let table_object = project.object(s.table.expect("needed")).expect("found");
-    let lookup = |id: ObjectId| project.object(id).cloned();
     let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
     let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
     let params = super::schedule::params_for(project.objects().map(|o| &**o));
     let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
-    let worked = work_out(given, &lookup).map_err(|e| e.replace("{table}", &table_object.name))?;
+    let worked = work_out(given, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     let check = zd_sched::check(worked.tables(given));
     let refusal = check.refusal();
     let ready = check.prepared.ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;

@@ -345,6 +345,21 @@ and `table.import` for CSVs.
 | `zdp` round trip (zd-io) | a setup's input and mapping saved and read back | exact |
 | The demo pit (by hand, from Python) | Base's 1,815 blocks as a CSV of their attributes, imported (10 ms) and run by a mapping of volume and plan area (103 ms): Imported, Insitu and ROM coal and waste volumes and tonnes all the solids' own, largest difference 0; the run says imported | exact |
 
+## Built: a column's name with spaces (2026-12-17)
+
+Two faults in calculated columns, found while 0059's message was being tested; Tim asked for both to go.
+
+- A column named with a space (`wet rate`) was always refused as never set, however its formula set it: the check took
+  the spaces out of the formula and not out of the name. A name with a folder or a `#` was refused too. The check now
+  reads the name as a formula writes it, and what it suggests is right for the name: `row["wet rate"] = …`.
+- A formula naming one column by dot and another in brackets, `row.tonnes * row["wet share"]`, was given only the dotted
+  one, so the column came out empty, the rows said to have stopped. It's now given both, read as a row dataflow's formula
+  step reads them (`row_units::names_in_quotes`). A saved column that was empty for this has its values when next shown;
+  nothing in the project file changes.
+
+Tests: names with a space, a folder and a `#`, in either quote, 60 t at 0.9 being 54 t; 100 t at 0.9 and 200 t at 0.8
+being 90, 160 and 250 t; a schedule's rates table with a spaced column saved and run.
+
 ## Known limits
 
 - Entered values carry through Run again into the same table; a fresh reserves run makes a new table without them.

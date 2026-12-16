@@ -112,7 +112,6 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
     let (p, r, c) = (part(s.processes), part(s.rates), part(s.calendars));
     let (e, d, k) = (part(s.equipment), part(s.downtime), part(s.dependencies));
     let params = params_for(project.objects().map(|o| &**o));
-    let lookup = |id: ObjectId| project.object(id).cloned();
     let given = Given {
         table: &table,
         processes: p.as_deref().unwrap_or(&empty),
@@ -125,7 +124,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         places: Some(&places),
         params: Some(&params),
     };
-    let worked = match work_out(given, &lookup) {
+    let worked = match work_out(given, project) {
         Ok(w) => w,
         Err(e) => {
             view.refused = Some(e.replace("{table}", &table_object.name));

@@ -295,6 +295,8 @@ impl Session {
             Some(text) => serde_json::from_str(text).map_err(|e| CommandError::Store(format!("run log: {e}")))?,
             None => Vec::new(),
         };
+        let names = crate::gone::names_of_the_gone(&project, &log);
+        let project = project.with_gone_names(names);
         log.push(LogEntry::Opened { path: path.display().to_string(), at_unix_ms: now_ms() });
         // An old folder hasn't been saved as a file yet; a file just read has nothing new to save.
         let saved_log_len = if store.is_some() { log.len() } else { 0 };

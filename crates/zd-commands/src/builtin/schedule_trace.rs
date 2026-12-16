@@ -210,10 +210,9 @@ fn scheduled(project: &Project, id: ObjectId, run_levels: &[String]) -> Result<S
     for r in 0..table.rows() {
         rows.entry(cols.iter().map(|c| low(&c[r])).collect()).or_default().push(r);
     }
-    let lookup = |id: ObjectId| project.object(id).cloned();
     let mut fields = HashMap::new();
     if let Some(p) = s.processes.and_then(|p| table_of(project, p)) {
-        let worked = crate::table_calc::with_worked_out(p, &|_| true, &lookup).ok().and_then(|(w, _)| w).unwrap_or_else(|| p.clone());
+        let worked = crate::table_calc::with_worked_out(p, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| p.clone());
         for p in zd_sched::inputs::processes_from_table(&worked).unwrap_or_default() {
             fields.insert(p.name.clone(), p.field.clone());
         }
@@ -241,9 +240,8 @@ impl Scheduled {
     fn leaf_fields(&self, project: &Project, leaves: &[Vec<String>], fields: &[String]) -> Result<HashMap<Vec<String>, HashMap<String, f64>>, String> {
         let keep: Vec<usize> = leaves.iter().flat_map(|w| self.rows.get(w).cloned().unwrap_or_default()).collect();
         let part = rows_of(self.table(), &keep);
-        let lookup = |id: ObjectId| project.object(id).cloned();
         let wanted = |n: &str| fields.iter().any(|f| f.eq_ignore_ascii_case(n));
-        let worked = crate::table_calc::with_worked_out(&part, &wanted, &lookup)?.0.unwrap_or(part);
+        let worked = crate::table_calc::with_worked_out(&part, &wanted, project)?.0.unwrap_or(part);
         let cols: Vec<(String, Vec<f64>)> = fields
             .iter()
             .map(|f| {

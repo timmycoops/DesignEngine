@@ -57,11 +57,10 @@ impl Session {
         let Body::Table(t) = &o.body else { return Err(CommandError::Invalid(format!("{} isn't a table", o.name))) };
         let checks = if t.checks.is_empty() { Vec::new() } else { table_checks(project, table).map_err(CommandError::Invalid)? };
         let failing = checks.iter().filter(|c| c.outcome == CheckOutcome::Fails).count();
-        let lookup = |id: ObjectId| project.object(id).cloned();
         let charts = t
             .charts
             .iter()
-            .map(|c| match table_chart(t, c, &lookup) {
+            .map(|c| match table_chart(t, c, project) {
                 Ok(view) => ReportChart { name: c.name.clone(), view: Some(view), refused: None },
                 Err(e) => ReportChart { name: c.name.clone(), view: None, refused: Some(e) },
             })

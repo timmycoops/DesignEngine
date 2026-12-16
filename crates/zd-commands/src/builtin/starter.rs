@@ -35,7 +35,8 @@ const KEYWORDS: [&str; 33] = [
     "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "None", "True",
 ];
 
-fn plain_name(name: &str) -> bool {
+/// Whether a name can follow a dot in a formula; one that can't is written in brackets.
+pub(crate) fn plain_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_') && !KEYWORDS.contains(&name) && name != "False"
 }

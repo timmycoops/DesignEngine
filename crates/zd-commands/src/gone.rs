@@ -1,7 +1,7 @@
 //! An object a run names that isn't in the project any more, named in the refusal with what took it away, not by its id
 //! alone (decision 0059).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -148,6 +148,22 @@ pub(crate) fn name_now_or_last(project: &Project, log: &[LogEntry], id: ObjectId
         Some(o) => o.name.clone(),
         None => gone(project, log, id).map_or_else(|| unknown.to_string(), |g| g.since()),
     }
+}
+
+/// The last name of everything the run log made that isn't in the project, for a project just opened to keep: its file
+/// holds no deleted objects, and what a table reads may be one.
+pub(crate) fn names_of_the_gone(project: &Project, log: &[LogEntry]) -> HashMap<ObjectId, String> {
+    let mut names = HashMap::new();
+    for e in log {
+        if let LogEntry::Run(r) = e
+            && r.status == RunStatus::Ok
+        {
+            for o in r.outputs.iter().filter(|o| project.object(o.id).is_none()) {
+                names.insert(o.id, o.name.clone());
+            }
+        }
+    }
+    names
 }
 
 /// What became of an object that isn't in the project, from the run log; none if it's there, or never was.

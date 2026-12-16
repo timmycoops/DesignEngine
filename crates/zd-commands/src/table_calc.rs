@@ -20,7 +20,44 @@ use crate::reserves_view::add_up_column;
 use crate::row_units;
 
 /// The project's objects a calculated column reads, by id: its parameter tables and the scripts it loads.
-pub type ParameterLookup<'a> = &'a dyn Fn(ObjectId) -> Option<Arc<zd_core::Object>>;
+pub type ParameterLookup<'a> = &'a dyn ReadById;
+
+/// Where a calculated column's parameter tables and scripts are read from: the project, what a run reads (each recorded
+/// as an input), or any function from an id to its object.
+pub trait ReadById {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>>;
+
+    /// The name it had last where it's gone, to say which it was (decision 0059).
+    fn last_name(&self, _id: ObjectId) -> Option<String> {
+        None
+    }
+}
+
+impl<F: Fn(ObjectId) -> Option<Arc<zd_core::Object>>> ReadById for F {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self(id)
+    }
+}
+
+impl ReadById for zd_core::Project {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self.object(id).cloned()
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.last_name(id).map(String::from)
+    }
+}
+
+impl ReadById for crate::Inputs<'_> {
+    fn held(&self, id: ObjectId) -> Option<Arc<zd_core::Object>> {
+        self.object(id).ok().cloned()
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.project().last_name(id).map(String::from)
+    }
+}
 
 /// The names a calculated column's formula is given: every number column of the table, and the column itself, which it
 /// sets; every word column as a label; and its parameter tables' columns.
@@ -56,14 +93,17 @@ pub struct Calc<'a> {
     keys: std::collections::HashSet<String>,
 }
 
-/// Its parameter tables, by the ids it names; one gone is said.
+/// Its parameter tables, by the ids it names; one gone is said by the name it had last.
 pub fn parameter_tables(column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Vec<Arc<ParameterTable>>, String> {
     column
         .parameters
         .iter()
-        .map(|&id| match lookup(id).map(|o| o.body.clone()) {
+        .map(|&id| match lookup.held(id).map(|o| o.body.clone()) {
             Some(zd_core::Body::ParameterTable(t)) => Ok(t),
-            _ => Err(format!("{} reads a parameter table since deleted", column.name)),
+            _ => Err(match lookup.last_name(id) {
+                Some(name) => format!("it reads {name}, a parameter table since deleted"),
+                None => "it reads a parameter table since deleted".to_string(),
+            }),
         })
         .collect()
 }
@@ -72,12 +112,18 @@ pub fn parameter_tables(column: &CalculatedColumn, lookup: ParameterLookup<'_>) 
 pub fn compile<'a>(table: &Table, column: &'a CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
     let parameters = parameter_tables(column, lookup).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
     let mut names = declared(table, column, &parameters);
-    names.libraries = crate::builtin::libraries_of(&|id| lookup(id), &column.scripts).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
-    let named = crate::builtin::lookups_by_id(&|id| lookup(id), &column.lookups, &column.lookup_names).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
+    names.libraries = crate::builtin::libraries_of(&|id| lookup.held(id), &column.scripts).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
+    let named = crate::builtin::lookups_by_id(&|id| lookup.held(id), &column.lookups, &column.lookup_names).map_err(|e| vec![Problem { message: e, line: None, unit: None }])?;
     names.lookups = Arc::new(zd_script::Lookups { own: parameters.clone(), named });
     let formula = Formula::compile(&column.script, names)?;
     let numbers: Vec<&str> = table.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| c.name.as_str()).collect();
+    // The columns it names by dot, and those in brackets (`row["ROM ratio"]`), as a row dataflow's formula step reads them.
     let mut reads: Vec<String> = formula.fields_read().into_iter().filter(|f| numbers.contains(&f.as_str())).collect();
+    for n in &numbers {
+        if row_units::names_in_quotes(&column.script, n) && !reads.iter().any(|r| r == n) {
+            reads.push(n.to_string());
+        }
+    }
     // A name read in a way the source scan can't see (built up in a loop): every number column, to be safe.
     if reads.is_empty() {
         reads = numbers.iter().map(|n| n.to_string()).collect();
@@ -250,16 +296,10 @@ pub fn check(table: &Table, column: &CalculatedColumn, lookup: ParameterLookup<'
         Ok(_) => Vec::new(),
         Err(p) => p.into_iter().map(|p| FormulaProblem { message: p.message, line: p.line }).collect(),
     };
-    if problems.is_empty() && !sets_itself(&column.script, &column.name) {
-        problems.push(FormulaProblem { message: format!("the formula never sets `row.{}`, so the column has no value: set it, `row.{0} = …`", column.name), line: None });
+    if problems.is_empty() && !row_units::sets_on_the_row(&column.script, &column.name) {
+        problems.push(FormulaProblem { message: format!("the formula never sets `{0}`, so the column has no value: set it, `{0} = …`", row_units::on_the_row(&column.name)), line: None });
     }
     CalcCheck { problems, names }
-}
-
-/// Whether the source sets the column on the row, by `.name =` or `["name"] =`.
-fn sets_itself(script: &str, name: &str) -> bool {
-    let set = |s: &str| script.lines().any(|l| l.split('#').next().unwrap_or("").replace(' ', "").contains(s));
-    set(&format!(".{name}=")) || set(&format!("[\"{name}\"]=")) || set(&format!("['{name}']="))
 }
 
 #[cfg(test)]
@@ -378,6 +418,51 @@ mod tests {
         // And traced on a row, the same row of the table is read.
         let c = compile(&t, &t.calculated[0], &lookup).unwrap();
         assert_eq!(trace_row(&t, &c, 1, "1 B2 U").sets, [("loss".to_string(), "0.4".to_string())]);
+    }
+
+    /// A column named with spaces, a folder or a # is set in brackets, its backslashes doubled as a formula writes them:
+    /// checked with nothing to say, and worked out, 10 and 50 t at 0.9 wet (decision 0099).
+    #[test]
+    fn a_column_s_name_may_have_spaces_a_folder_or_a_hash() {
+        for (name, set) in [("wet tonnes", r#"row["wet tonnes"]"#), ("wet tonnes", "row['wet tonnes']"), ("Costs\\wet tonnes", r#"row["Costs\\wet tonnes"]"#), ("Truck # t", r#"row["Truck # t"]"#)] {
+            let mut t = made_up();
+            let c = calc(name, &format!("def formula(row):\n    {set} = row[\"Insitu\\\\Coal\\\\tonnes\"] * 0.9  # wet\n"), zd_core::FieldRule::AddsUp);
+            let said: Vec<String> = check(&t, &c, &none).problems.into_iter().map(|p| p.message).collect();
+            assert!(said.is_empty(), "{name}: {said:?}");
+            t.calculated.push(c);
+            let g = grid_with(&t, &GridAsk { columns: vec![name.into()], ..Default::default() }, &none).unwrap();
+            assert!((numbers(&g.rows[0].cells)[0].unwrap() - 54.0).abs() < 1e-12, "{name}: {:?}", g.rows[0]);
+        }
+        // Never set, it's told how to: in brackets. A test of it (`==`), or its name in a comment, doesn't set it.
+        for script in ["def formula(row):\n    x = 1\n", "def formula(row):\n    x = 1 if row[\"wet tonnes\"] == 1 else 0\n", "def formula(row):\n    x = 1  # row[\"wet tonnes\"] = 1\n"] {
+            let said = check(&made_up(), &calc("wet tonnes", script, zd_core::FieldRule::AddsUp), &none).problems;
+            assert_eq!(said.len(), 1, "{script}");
+            assert_eq!(said[0].message, r#"the formula never sets `row["wet tonnes"]`, so the column has no value: set it, `row["wet tonnes"] = …`"#);
+        }
+    }
+
+    /// A formula that names one column by dot and another in brackets is given both: 100 t at 0.9 wet and 200 at 0.8 are
+    /// 90 and 160, and 250 worked row by row and added up.
+    #[test]
+    fn a_formula_is_given_the_columns_it_names_in_brackets_beside_those_by_dot() {
+        for bracketed in ["row[\"wet share\"]", "row['wet share']", "row[ \"wet share\" ]"] {
+            let mut t = Table {
+                columns: vec![
+                    TableColumn::text("block", vec![Some("B1".into()), Some("B2".into())]),
+                    TableColumn::adding("tonnes", "t", FieldRule::AddsUp, vec![Some(100.0), Some(200.0)]),
+                    TableColumn::number("wet share", "", vec![Some(0.9), Some(0.8)]),
+                ],
+                ..Default::default()
+            }
+            .with_levels_from_words();
+            t.calculated.push(calc("wet", &format!("def formula(row):\n    row.wet = row.tonnes * {bracketed}\n"), zd_core::FieldRule::AddsUp));
+            let g = grid_with(&t, &GridAsk { columns: vec!["wet".into()], ..Default::default() }, &none).unwrap();
+            assert!(g.said.is_empty(), "{:?}", g.said);
+            let got: Vec<f64> = g.rows.iter().map(|r| numbers(&r.cells)[0].unwrap()).collect();
+            for (a, b) in got.iter().zip([250.0, 90.0, 160.0]) {
+                assert!((a - b).abs() < 1e-12, "{got:?}");
+            }
+        }
     }
 
     #[test]

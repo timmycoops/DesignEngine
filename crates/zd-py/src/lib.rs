@@ -430,7 +430,7 @@ impl PySession {
         let project = self.inner.project();
         let o = project.object(object_id(table)?).ok_or_else(|| CommandError::new_err("no such table"))?;
         let zd_core::Body::Table(t) = &o.body else { return Err(CommandError::new_err(format!("{} isn't a table", o.name))) };
-        let g = zd_commands::table_grid::grid_with(t, &ask, &|id| project.object(id).cloned()).map_err(CommandError::new_err)?;
+        let g = zd_commands::table_grid::grid_with(t, &ask, project).map_err(CommandError::new_err)?;
         to_py(py, &serde_json::to_value(g).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
@@ -442,7 +442,7 @@ impl PySession {
         let project = self.inner.project();
         let o = project.object(object_id(table)?).ok_or_else(|| CommandError::new_err("no such table"))?;
         let zd_core::Body::Table(t) = &o.body else { return Err(CommandError::new_err(format!("{} isn't a table", o.name))) };
-        let p = zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()).map_err(CommandError::new_err)?;
+        let p = zd_commands::table_pivot::pivot_with(t, &ask, project).map_err(CommandError::new_err)?;
         to_py(py, &serde_json::to_value(p).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 

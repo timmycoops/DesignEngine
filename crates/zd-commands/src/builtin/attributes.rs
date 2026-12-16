@@ -359,8 +359,7 @@ impl Command for CalculateInTable {
         c.lookups = lookups;
         c.lookup_names = named.into_iter().map(|(n, _)| n).collect();
         let c = &c;
-        let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
-        let checked = crate::table_calc::check(table, c, &lookup);
+        let checked = crate::table_calc::check(table, c, inputs);
         if !checked.problems.is_empty() {
             let said: Vec<String> = checked.problems.iter().map(|p| match p.line {
                 Some(l) => format!("line {l}: {}", p.message),

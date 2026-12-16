@@ -475,7 +475,7 @@ fn in_bin(rows: &[usize], values: &[Option<f64>], step: Option<f64>, mark: usize
 /// columns.
 pub fn saved_chart(project: &zd_core::Project, table: zd_core::ObjectId, chart: &str) -> Result<ChartView, String> {
     let (t, c) = saved(project, table, chart)?;
-    table_chart(t, c, &|id| project.object(id).cloned())
+    table_chart(t, c, project)
 }
 
 /// A table and one of its saved charts, by name or id.
@@ -570,11 +570,10 @@ pub fn field_total(table: &Table, field: &str, rows: &[usize], lookup: Parameter
 pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &TableChart, series: usize, mark: usize, limit: usize) -> Result<MarkRows, String> {
     let object = project.object(table).ok_or("no such table")?;
     let zd_core::Body::Table(t) = &object.body else { return Err(format!("{} isn't a table", object.name)) };
-    let lookup = |id| project.object(id).cloned();
     let rows = match chart.kind {
         ChartKind::Scatter if mark < t.rows() => vec![mark],
         ChartKind::Scatter => return Err("no such row".into()),
-        _ => chart_mark_rows(t, chart, series, mark, &lookup)?,
+        _ => chart_mark_rows(t, chart, series, mark, project)?,
     };
     rows_listed(project, object, t, &rows, &chart.fields, limit)
 }
@@ -582,9 +581,8 @@ pub fn mark_rows(project: &zd_core::Project, table: zd_core::ObjectId, chart: &T
 /// Rows of a table listed for a grid under a chart or a check: how many, the first `limit` with their name or level
 /// words and `columns`' values, and every solid of the table's case on their leaves (Select its solids).
 pub fn rows_listed(project: &zd_core::Project, object: &zd_core::Object, t: &Table, rows: &[usize], columns: &[String], limit: usize) -> Result<MarkRows, String> {
-    let lookup = |id| project.object(id).cloned();
     let mut said = Vec::new();
-    let fields: Vec<Values<'_>> = columns.iter().map(|f| values_of(t, f, rows, &lookup, &mut said)).collect::<Result<_, _>>()?;
+    let fields: Vec<Values<'_>> = columns.iter().map(|f| values_of(t, f, rows, project, &mut said)).collect::<Result<_, _>>()?;
     let level_names = levels(t);
     // A leaf as the solids find it (zd_core::leaves): a level of numbers gives no word.
     let level_words: Vec<Option<Vec<String>>> = level_names.iter().map(|l| words_of(t, l).ok()).collect();

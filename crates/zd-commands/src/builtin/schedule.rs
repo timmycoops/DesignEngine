@@ -369,11 +369,10 @@ impl Command for RunSchedule {
         }
 
         let started = std::time::Instant::now();
-        let lookup = |id: ObjectId| inputs.object(id).ok().cloned();
         let places = places_for(inputs.objects().map(|o| &**o), &|o| inputs.layer_name(o), table_object, table, groups);
         let params = params_for(inputs.objects().map(|o| &**o));
         let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies, groups, places: places.as_ref(), params: Some(&params) };
-        let worked = work_out(given, &lookup).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
+        let worked = work_out(given, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = worked.said.clone();
         let check = zd_sched::check(worked.tables(given));
         if !check.ready() {

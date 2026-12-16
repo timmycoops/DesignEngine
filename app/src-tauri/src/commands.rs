@@ -1267,11 +1267,11 @@ pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAs
         let project = app.session.project();
         match source {
             GridSource::Table { table } => match &live(&app.session, table)?.body {
-                zd_core::Body::Table(t) => zd_commands::table_grid::grid_with(t, &ask, &|id| project.object(id).cloned()),
+                zd_core::Body::Table(t) => zd_commands::table_grid::grid_with(t, &ask, project),
                 _ => Err("not a table".to_string()),
             },
             // With the Objects table's own calculated columns (Table setup plan, decision 9), worked out as shown.
-            GridSource::Objects { objects, density } => zd_commands::table_grid::grid_with(&zd_commands::objects_own::objects_table_with(project, &objects, density.as_deref()), &ask, &|id| project.object(id).cloned()),
+            GridSource::Objects { objects, density } => zd_commands::table_grid::grid_with(&zd_commands::objects_own::objects_table_with(project, &objects, density.as_deref()), &ask, project),
         }
     })
     .await?
@@ -1286,7 +1286,7 @@ pub async fn table_chart(table: ObjectId, chart: zd_core::TableChart, state: Sta
         let app = app.lock();
         let project = app.session.project();
         match &live(&app.session, table)?.body {
-            zd_core::Body::Table(t) => zd_commands::table_chart::table_chart(t, &chart, &|id| project.object(id).cloned()),
+            zd_core::Body::Table(t) => zd_commands::table_chart::table_chart(t, &chart, project),
             _ => Err("not a table".to_string()),
         }
     })
@@ -1302,7 +1302,7 @@ pub async fn table_pivot(table: ObjectId, ask: zd_commands::table_pivot::PivotAs
         let app = app.lock();
         let project = app.session.project();
         match &live(&app.session, table)?.body {
-            zd_core::Body::Table(t) => zd_commands::table_pivot::pivot_with(t, &ask, &|id| project.object(id).cloned()),
+            zd_core::Body::Table(t) => zd_commands::table_pivot::pivot_with(t, &ask, project),
             _ => Err("not a table".to_string()),
         }
     })
@@ -1545,7 +1545,7 @@ pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedCol
         let project = app.session.project();
         let table = calc_table(&app.session, object, None)?;
         let column = bound_column(project, column)?;
-        Ok(zd_commands::table_calc::check(&table, &column, &|id| project.object(id).cloned()))
+        Ok(zd_commands::table_calc::check(&table, &column, project))
     })
     .await?
 }
@@ -1563,8 +1563,7 @@ pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedCol
             return Err(format!("the table has {} rows", table.rows()));
         }
         let column = bound_column(project, column)?;
-        let lookup = |id: ObjectId| project.object(id).cloned();
-        let calc = zd_commands::table_calc::compile(&table, &column, &lookup).map_err(|p| p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; "))?;
+        let calc = zd_commands::table_calc::compile(&table, &column, project).map_err(|p| p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; "))?;
         Ok(zd_commands::table_calc::trace_row(&table, &calc, row, &label))
     })
     .await?

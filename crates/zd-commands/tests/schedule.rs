@@ -1129,3 +1129,25 @@ fn a_schedule_names_the_table_it_scheduled_once_that_is_deleted() {
     assert_eq!((part(&s, "table").name, part(&s, "table").gone), (Some(name.clone()), false));
     assert_eq!(s.why_no_schedule_view(id, "no such period".into()), "no such period");
 }
+
+/// A calculated column of one of a schedule's own tables whose parameter table is deleted: the check before a run says
+/// which it was, and so does a run, which is refused.
+#[test]
+fn a_schedule_names_the_parameter_table_its_column_lost() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let page = |s: &Session| zd_commands::builtin::schedule_setup_logged(s.project(), s.log(), id).unwrap();
+    let rates = page(&s).parts.into_iter().find(|p| p.part == "rates").unwrap().id.unwrap();
+    let factors = created(&s.run("parameters.save", json!({ "name": "Wet factors", "csv": "when unit,wet\n,0.9\n" })).unwrap())[0];
+    let column = json!({ "name": "wet rate", "script": "def formula(row, p):\n    row[\"wet rate\"] = row.rate * p.wet\n", "rule": { "by": "sum" }, "parameters": [factors] });
+    s.run("table.calculate", json!({ "table": rates, "column": column })).unwrap();
+    assert!(page(&s).ready, "{:?}", page(&s).check);
+
+    s.run("object.delete", json!({ "object": factors })).unwrap();
+    let says = "wet rate: it reads Wet factors, a parameter table since deleted";
+    assert!(page(&s).check.iter().any(|l| !l.ok && l.said.contains(says)), "{:?}", page(&s).check);
+    let refused = s.run("schedule.run", json!({ "schedule": id })).unwrap_err().to_string();
+    assert!(refused.contains(says), "{refused}");
+    s.undo().unwrap();
+    assert!(page(&s).ready);
+}

@@ -158,15 +158,19 @@ The views say it too (Tim asked 2026-12-16):
   "Base's table is gone: the table 'Reserves' isn't in the project any more: …" where its groups, reach, trace or
   blocks can't be shown, in place of "has no table picked".
 
-A calculated column whose parameter table is gone still says only "reads a parameter table since deleted": it's worked out
-without the run log, and the column keeps the table's id, not its name. One it looks up by name is named.
+A calculated column says it too (Tim asked 2026-12-17): "value: it reads Coal prices, a parameter table since deleted", in
+the grid, pivot, charts, checks, report, its editor, and a schedule's check and run. A column keeps its table's id, not
+its name, and is worked out without the run log, so the project itself now knows the last name of what's gone
+(`Project::last_name`): deleted this session from its history, and deleted before from the run log as the project opens.
+The names are held in memory, not saved, so a project file is as it was.
 
 Checked: a solid renamed then deleted is named by its last name and cut again once undo puts it back; a string deleted,
 saved and opened again is still named; one deleted, that undone and its making undone is said to be undone, not
 deleted, and deleted again once both are redone.
 A table deleted is named by its views and its report; a table's deleted parameter table is named in its set-up and its
 dataflow's settings, and a schedule's deleted table on its set-up page, each before and after the project is opened
-again; undo puts each back.
+again; undo puts each back. A column's deleted parameter table is named, by the name it was last given, in the grid,
+pivot, a chart, a check and a schedule's check and run, the table's other columns as they were.
 A step's picked strings deleted by two runs and one undone are each put to what took them; six gone name five; a step
 whose earlier step's strings were deleted names them, before and after the project is opened again.
 
