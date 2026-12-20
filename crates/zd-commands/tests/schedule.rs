@@ -430,8 +430,9 @@ fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula()
 
 /// A schedule as an object (0120, workstream 2), worked by hand on five strips of one 10,000 BCM block, seam U:
 ///
-/// - `schedule.new` makes it and its six setup tables, the dependencies the three rules, the calendar one row, Site at 24 hours from 1 January 2027; its
-///   check says the processes table has no rows.
+/// - `schedule.new` makes it, its own five setup tables (the dependencies the three rules) and, the project having none,
+///   a site calendar (one row, Site at 24 hours from 1 January 2027) and a site downtime for any schedule to share
+///   (0130); its check says the processes table has no rows.
 /// - Rows written as the setup page writes them: Waste dig linked to the waste volume; EX1, a PC5500 counted 2, on
 ///   Site; the class's rate 1,000 BCM/h. The check passes: 50 h of work against EX1's 17,520 h in the first year (24 ×
 ///   365 × 2). Run by the schedule, 48 operating hours a day: done in 25 h, 01:00 on 2 January.
@@ -448,7 +449,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base calendars", "Base downtime", "Base dependencies", "Base groups", ""], "its tables, and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Site calendar", "Site downtime", "Base dependencies", "Base groups", ""], "its tables, and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -505,10 +506,10 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     assert!(e.contains("Base reads Base dependencies as its dependencies already"), "{e}");
     s.run("schedule.set", json!({ "schedule": id, "parts": { "dependencies": null } })).unwrap();
     let r = s.run("schedule.make_part", json!({ "schedule": id, "part": "dependencies" })).unwrap();
-    assert_eq!(r.messages[0], "Base: made Base dependencies 2 and picked it as its dependencies");
+    assert_eq!(r.messages[0], "Base: made Base dependencies, its own, and picked it as its dependencies");
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
-    assert_eq!((deps.name.as_str(), deps.rows.len(), deps.own_rows), ("Base dependencies 2", 3, true));
+    assert_eq!((deps.name.as_str(), deps.rows.len(), deps.own_rows), ("Base dependencies", 3, true), "the one taken off went with it, so its name is free");
 
     // Its tables picked again: equipment taken off, the rates naming the unit.
     s.run("schedule.set", json!({ "schedule": id, "parts": { "equipment": null } })).unwrap();
@@ -873,9 +874,10 @@ Site,2027-01-30,17.5
     assert_eq!(found.layers, [blocks]);
 }
 
-/// Copy (0123, decision 4): the copy schedules the same table with a copy of each setup table named for it, so a change
-/// to the copy's rates leaves the original's as they were; it has no run until it's run, then finishes when the original
-/// did (same setup, same answer). One undo takes the copy and its tables away; a name taken is refused.
+/// Copy (0123, decision 4; 0130, decision 9): the copy schedules the same table with a copy of each part the original
+/// owns, named for it, and reads the same calendar, so a change to the copy's rates leaves the original's as they were;
+/// it has no run until it's run, then finishes when the original did (same setup, same answer). One undo takes the copy
+/// and its tables away; a name taken is refused.
 #[test]
 fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     let mut s = session();
@@ -888,7 +890,7 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     let objects = s.project().objects().count();
 
     let r = s.run("schedule.copy", json!({ "schedule": base, "name": "Faster" })).unwrap();
-    assert_eq!(created(&r).len(), 8, "seven setup tables and the schedule");
+    assert_eq!(created(&r).len(), 6, "its five own parts and the schedule; the calendar and downtime shared");
     let copy = s.project().objects().find(|o| o.name == "Faster").unwrap().id;
     let setup = |s: &Session, id| zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let part = |v: &zd_commands::builtin::ScheduleSetupView, p: &str| v.parts.iter().find(|x| x.part == p).unwrap().clone();
@@ -896,6 +898,8 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     assert_eq!(part(&b, "table").id, part(&c, "table").id, "the same table scheduled");
     assert_ne!(part(&b, "rates").id, part(&c, "rates").id, "its own rates table");
     assert_eq!(part(&c, "rates").name.as_deref(), Some("Faster rates"));
+    assert_eq!(part(&b, "calendars").id, part(&c, "calendars").id, "the same calendar, shared");
+    assert_eq!(part(&b, "downtime").id, part(&c, "downtime").id, "the same downtime, shared");
     assert!(zd_commands::builtin::schedule_results(s.project(), copy).unwrap().is_none(), "no run of its own yet");
 
     let rates = part(&c, "rates").id.unwrap();
@@ -1150,4 +1154,161 @@ fn a_schedule_names_the_parameter_table_its_column_lost() {
     assert!(refused.contains(says), "{refused}");
     s.undo().unwrap();
     assert!(page(&s).ready);
+}
+
+fn owner(s: &Session, id: ObjectId) -> Option<ObjectId> {
+    zd_core::recipe::owner_of(&s.project().object(id).unwrap().attributes)
+}
+
+fn named(s: &Session, name: &str) -> ObjectId {
+    s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn listed(s: &Session) -> Vec<String> {
+    zd_commands::builtin::tables_list(s.project(), s.log()).into_iter().map(|t| t.name).collect()
+}
+
+fn reads(s: &Session, schedule: ObjectId, part: &str) -> ObjectId {
+    let view = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
+    view.parts.iter().find(|p| p.part == part).unwrap().id.unwrap()
+}
+
+/// A scenario owns its parts and shares its inputs (0130, decisions 1, 2 and 9), on the hand-worked strip:
+///
+/// - Base given the project's processes, rates and calendar takes the processes and rates as its own and reads the
+///   calendar as an input; the Library lists the reserves table, the calendar and the site downtime made with it, none
+///   of Base's own.
+/// - Second, given no calendar, reads the one Base reads, said; Third given Base's processes gets a copy of its own and
+///   Base keeps its table. A calendar that's Base's rates is refused, as is a downtime that's a schedule's part.
+/// - Base's run writes five tables of its own, out of the Library. Base deleted takes its four parts (no equipment
+///   table) and five results with it, said, and leaves the calendar Second reads; one undo brings all ten back.
+#[test]
+fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_deleted() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    let r = s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, dependencies, groups tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
+    let base = named(&s, "Base");
+    // No equipment table: the rates name the units (as the hand-worked strip).
+    s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
+    assert_eq!((owner(&s, ids.processes), owner(&s, ids.rates)), (Some(base), Some(base)));
+    assert_eq!((owner(&s, ids.calendars), owner(&s, ids.table)), (None, None), "inputs belong to no schedule");
+    assert_eq!(listed(&s), ["Reserves", "Calendars", "Site downtime"], "the Library lists inputs, not a scenario's own");
+
+    let r = s.run("schedule.new", json!({ "name": "Second", "table": ids.table })).unwrap();
+    assert!(r.messages[0].ends_with("; calendars Calendars as 1 other schedule does; downtime Site downtime as 1 other schedule does"), "{}", r.messages[0]);
+    let second = named(&s, "Second");
+    assert_eq!(reads(&s, second, "calendars"), ids.calendars);
+
+    let r = s.run("schedule.new", json!({ "name": "Third", "table": ids.table, "processes": ids.processes })).unwrap();
+    assert!(r.messages[0].contains("processes: a copy of Processes, Base's own"), "{}", r.messages[0]);
+    let third = named(&s, "Third");
+    let thirds = reads(&s, third, "processes");
+    assert_ne!(thirds, ids.processes);
+    assert_eq!((owner(&s, thirds), reads(&s, base, "processes")), (Some(third), ids.processes), "Base keeps its own");
+    assert_eq!(table(&s, thirds).rows(), table(&s, ids.processes).rows());
+
+    let e = s.run("schedule.set", json!({ "schedule": second, "parts": { "calendars": ids.rates } })).unwrap_err().to_string();
+    assert!(e.contains("Rates is Base's own: the calendars is an input any schedule may share"), "{e}");
+    let e = s.run("schedule.new", json!({ "name": "Fourth", "table": ids.table, "downtime": thirds })).unwrap_err().to_string();
+    assert!(e.contains("is Third's own"), "{e}");
+    let e = s.run("schedule.copy", json!({ "schedule": base, "name": "Fourth", "calendars": thirds })).unwrap_err().to_string();
+    assert!(e.contains("is Third's own"), "{e}");
+
+    s.run("schedule.run", json!({ "schedule": base })).unwrap();
+    let results: Vec<ObjectId> = ["events", "by month", "by quarter", "by year", "by leaf"].iter().map(|w| named(&s, &format!("Base {w}"))).collect();
+    assert!(results.iter().all(|&r| owner(&s, r) == Some(base)), "a run's tables are the schedule's own");
+    assert_eq!(listed(&s), ["Reserves", "Calendars", "Site downtime"]);
+
+    let objects = s.project().objects().count();
+    let r = s.run("object.delete", json!({ "object": base })).unwrap();
+    assert!(r.messages.iter().any(|m| m == "Base: its 9 own tables deleted with it"), "{:?}", r.messages);
+    assert_eq!(s.project().objects().count(), objects - 10);
+    assert!(s.project().object(ids.processes).is_none() && s.project().object(results[0]).is_none());
+    assert!(s.project().object(ids.calendars).is_some(), "the calendar Second reads stays");
+    s.undo().unwrap();
+    assert_eq!(s.project().objects().count(), objects, "one undo brings all ten back");
+    assert_eq!(owner(&s, ids.processes), Some(base));
+}
+
+/// `schedule.set` on a part a scenario owns (0130, decision 1): the table given becomes its own, and the one it owned
+/// before goes in the same run, since nothing else may read it; one undo puts both back. `schedule.make_part` makes a
+/// calendar for any schedule to share, a site calendar, not the scenario's own.
+#[test]
+fn a_part_changed_takes_the_table_it_owned_before_with_it_and_a_calendar_made_is_shared() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    let base = named(&s, "Base");
+    let faster = import(&mut s, "Faster rates", "unit,process,rate\nEX1,Waste dig,2000\nLD1,Coal dig,500\n");
+    let r = s.run("schedule.set", json!({ "schedule": base, "parts": { "rates": faster } })).unwrap();
+    assert_eq!(r.messages[0], "Base: rates: Faster rates now its own; Rates taken out with it");
+    assert!(s.project().object(ids.rates).is_none());
+    assert_eq!((owner(&s, faster), reads(&s, base, "rates")), (Some(base), faster));
+    s.undo().unwrap();
+    assert_eq!((owner(&s, faster), reads(&s, base, "rates")), (None, ids.rates), "one undo: the old rates back, the new one no one's");
+
+    s.run("schedule.set", json!({ "schedule": base, "parts": { "calendars": null } })).unwrap();
+    assert!(s.project().object(ids.calendars).is_some(), "an input taken off stays in the project");
+    let r = s.run("schedule.make_part", json!({ "schedule": base, "part": "calendars" })).unwrap();
+    assert_eq!(r.messages[0], "Base: made Site calendar, for any schedule to share, and picked it as its calendars");
+    assert_eq!(owner(&s, reads(&s, base, "calendars")), None);
+}
+
+/// A project saved before 0130 (0130, decision 12): two schedules read one processes table and nothing is owned. As it
+/// opens, Base (first in the project's order) takes its parts and its run's five tables as its own, and Second gets a
+/// copy of the processes it shared; each said with what opening converted, one undo each. The Library then lists only
+/// the inputs, Base runs again to the same finish, and the file saved and opened again converts nothing more.
+#[test]
+fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    let base = named(&s, "Base");
+    s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": base })).unwrap();
+    let end = |s: &Session| zd_commands::builtin::schedule_results(s.project(), base).unwrap().unwrap().end;
+    let finish = end(&s);
+    // Second given Base's rates gets a copy of its own, made as Second was.
+    s.run("schedule.new", json!({ "name": "Second", "table": ids.table, "rates": ids.rates })).unwrap();
+    let second = named(&s, "Second");
+
+    // As a file from before 0130 holds it: no owners, and Second reading Base's processes.
+    let disown = |s: &mut Session| {
+        let cells: Vec<serde_json::Value> = s.project().objects().filter(|o| zd_core::recipe::owner_of(&o.attributes).is_some_and(|w| w == base || w == second)).map(|o| json!({ "object": o.id, "attribute": "owner", "value": null })).collect();
+        s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+    };
+    disown(&mut s);
+    let made = named(&s, "Second processes");
+    s.run("schedule.set", json!({ "schedule": second, "parts": { "processes": ids.processes } })).unwrap();
+    s.run("object.delete", json!({ "object": made })).unwrap();
+    disown(&mut s);
+    assert_eq!(reads(&s, second, "processes"), ids.processes);
+    assert!(listed(&s).contains(&"Processes".to_string()) && listed(&s).contains(&"Base events".to_string()), "before, the Library lists them all");
+
+    let dir = std::env::temp_dir().join(format!("zd-owned-{}-{}", std::process::id(), zd_core::RunId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Older.zdp");
+    s.save(&path).unwrap();
+    let started = std::time::Instant::now();
+    let mut opened = Session::open(&path).unwrap();
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let said = opened.converted().join("\n");
+    assert!(said.contains("Base: its processes, rates, dependencies, groups tables its own; the 5 tables its runs wrote its own, as the project opened"), "{said}");
+    assert!(said.contains("Second: its rates, equipment, dependencies, groups tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
+    assert_eq!(owner(&opened, ids.processes), Some(base));
+    let seconds = reads(&opened, second, "processes");
+    assert_ne!(seconds, ids.processes);
+    assert_eq!(owner(&opened, seconds), Some(second));
+    assert_eq!(opened.project().object(seconds).unwrap().name, "Second processes");
+    assert_eq!(listed(&opened), ["Reserves", "Calendars", "Site downtime"]);
+    opened.run("schedule.run", json!({ "schedule": base })).unwrap();
+    assert_eq!(end(&opened), finish, "the same setup, the same finish");
+    println!("opened and brought up 2 schedules (13 tables taken, 1 copied) in {ms:.1} ms");
+
+    let again_path = dir.join("Brought up.zdp");
+    opened.save(&again_path).unwrap();
+    let again = Session::open(&again_path).unwrap();
+    assert!(again.converted().iter().all(|c| !c.contains("as the project opened (scenarios own")), "{:?}", again.converted());
+    let _ = std::fs::remove_dir_all(&dir);
 }

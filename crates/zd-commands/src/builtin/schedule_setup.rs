@@ -2,13 +2,19 @@
 //! tables, `schedule.set` changes which tables it reads, `table.set_rows` writes a setup table's rows as the setup page
 //! edits them, and [`schedule_setup`] is what the page shows: each table's rows (calculated columns worked out), the
 //! scheduled table's fields, and the check before a run, worked out whenever shown. `schedule.run` runs one.
+//!
+//! A schedule owns its processes, rates, equipment, dependencies and groups (decision 0130, decision 1): each a table
+//! marked with the schedule as its `owner`, made, copied and deleted with it, never another schedule's. Its table,
+//! calendars, downtime and starting surface are inputs (decision 2), picked by any schedule and never copied.
+//! `schedule.own_parts` brings a schedule made before 0130 to this as the project opens.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{Body, Change, ColumnValues, INPUT_COLUMN, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn};
+use zd_core::recipe::{OWNER, owner_of};
+use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, Object, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn, is_owned_part};
 
-use super::schedule::{Given, SCHEDULES_LAYER, structure_not_ready, work_out};
+use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_ready, work_out};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The seven setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
@@ -86,9 +92,79 @@ fn surface_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd
     }
 }
 
-/// `schedule.new`: a schedule of a table, with a setup table of its own for each part not given (processes, equipment,
-/// rates, calendars, downtime, dependencies, groups), each named for it and empty but for a calendar's first row from its
-/// start and the dependencies' three rules.
+/// The attributes of a table a schedule owns (0130, decision 1): its own, with the schedule as its owner.
+pub(crate) fn owned_by(schedule: ObjectId, mut attributes: Attributes) -> Attributes {
+    attributes.insert(OWNER.into(), AttrValue::Text(schedule.to_string()));
+    attributes
+}
+
+/// The schedule an object belongs to, if it's a schedule's own (0130).
+pub(crate) fn owning_schedule<'a>(inputs: &'a Inputs<'_>, o: &Object) -> Option<&'a Arc<Object>> {
+    owner_of(&o.attributes).and_then(|id| inputs.object(id).ok()).filter(|s| matches!(s.body, Body::Schedule(_)))
+}
+
+/// `base`, or `base 2`, `base 3` … : the first name nothing in the project has.
+fn free_name(inputs: &Inputs<'_>, base: &str) -> String {
+    let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
+    std::iter::once(base.to_string()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name")
+}
+
+/// A table given for a part a schedule owns: its own already; a table no one owns, taken as its own; or one another
+/// schedule or a table owns, copied for it (0130, decisions 1 and 12). Returns the id it reads, the change (none if it's
+/// its own already) and what was done in words (none likewise).
+pub(crate) fn take_part(inputs: &Inputs<'_>, schedule: ObjectId, schedule_name: &str, part: &str, id: ObjectId) -> Result<(ObjectId, Option<Change>, Option<String>), CommandError> {
+    let t = table_object(inputs, id)?;
+    match owner_of(&t.attributes) {
+        Some(owner) if owner == schedule => Ok((id, None, None)),
+        Some(owner) => {
+            let whose = inputs.object(owner).map(|o| o.name.clone()).unwrap_or_else(|_| "another".into());
+            let new = ObjectId::new();
+            let name = free_name(inputs, &format!("{schedule_name} {part}"));
+            let said = format!("{part}: a copy of {}, {whose}'s own", t.name);
+            Ok((new, Some(Change::CreateAs { id: new, name, layer: inputs.layer_name(t), attributes: owned_by(schedule, t.attributes.clone()), body: t.body.clone() }), Some(said)))
+        }
+        None => {
+            let change = Change::Revise { id, base: t.revision, name: None, layer: None, attributes: Some(owned_by(schedule, t.attributes.clone())), body: None };
+            Ok((id, Some(change), Some(format!("{part}: {} now its own", t.name))))
+        }
+    }
+}
+
+/// A table given for an input (the table scheduled, calendars, downtime): refused if it's a schedule's own part.
+fn input_table<'a>(inputs: &'a Inputs<'_>, part: &str, id: ObjectId) -> Result<&'a Arc<Object>, CommandError> {
+    let t = table_object(inputs, id)?;
+    if let Some(s) = owning_schedule(inputs, t) {
+        return Err(CommandError::Invalid(format!(
+            "{} is {}'s own: the {part} is an input any schedule may share, so pick a table of the project, not another schedule's part",
+            t.name, s.name
+        )));
+    }
+    Ok(t)
+}
+
+/// The calendars or downtime a new schedule reads when none is given (0130, decision 2): the one the most schedules
+/// read, the first in the project's order of those that tie, and how many read it; none if no schedule reads one.
+fn shared_input_in_use(inputs: &Inputs<'_>, part: &str) -> Option<(ObjectId, usize)> {
+    let mut count: Vec<(ObjectId, usize)> = Vec::new();
+    for o in inputs.objects() {
+        let Body::Schedule(s) = &o.body else { continue };
+        let Some(id) = part_of(s, part) else { continue };
+        if inputs.object(id).is_ok_and(|t| matches!(t.body, Body::Table(_)) && owner_of(&t.attributes).is_none()) {
+            match count.iter_mut().find(|(c, _)| *c == id) {
+                Some((_, n)) => *n += 1,
+                None => count.push((id, 1)),
+            }
+        }
+    }
+    let most = count.iter().map(|(_, n)| *n).max()?;
+    count.into_iter().find(|(_, n)| *n == most)
+}
+
+/// `schedule.new`: a schedule of a table, with a setup table of its own for each part it owns and isn't given
+/// (processes, equipment, rates, dependencies, groups), each named for it and empty but for the dependencies' three
+/// rules (0130, decision 1). A part given is taken as its own, or copied for it if another schedule owns it. Its
+/// calendars and downtime are inputs (decision 2): those given, else those the most schedules read, else a site
+/// calendar (one row from its start) and a site downtime made for any schedule to share.
 pub struct NewSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,10 +234,13 @@ impl Command for NewSchedule {
         };
         let mut schedule = Schedule { table: p.table, layer: p.layer.clone(), ..Schedule::default() };
         if let Some(id) = p.table {
-            table_object(inputs, id)?;
+            input_table(inputs, "table scheduled", id)?;
         }
+        let me = ObjectId::new();
         let mut changes = Vec::new();
         let mut made = Vec::new();
+        let mut said_parts = Vec::new();
+        let mut reads = Vec::new();
         for (part, columns) in SETUP_PARTS {
             let given = match part {
                 "processes" => p.processes,
@@ -172,31 +251,64 @@ impl Command for NewSchedule {
                 "dependencies" => p.dependencies,
                 _ => p.groups,
             };
-            if let Some(id) = given {
-                table_object(inputs, id)?;
+            let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+            if is_owned_part(part) {
+                let id = match given {
+                    Some(id) => {
+                        let (id, change, said) = take_part(inputs, me, name, part, id)?;
+                        changes.extend(change);
+                        said_parts.extend(said);
+                        id
+                    }
+                    None => {
+                        let id = ObjectId::new();
+                        let table_name = free_name(inputs, &format!("{name} {part}"));
+                        let body = Body::Table(Arc::new(setup_table(columns, &new_rows(part, columns, &day))));
+                        changes.push(Change::CreateAs { id, name: table_name, layer: p.layer.clone(), attributes: owned_by(me, Default::default()), body });
+                        made.push(part);
+                        id
+                    }
+                };
                 set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
                 continue;
             }
-            let table_name = format!("{name} {part}");
-            if taken(&table_name) {
-                return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the schedule something else, or give that table")));
-            }
-            let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
-            let rows = new_rows(part, columns, &day);
-            let id = ObjectId::new();
-            changes.push(Change::CreateAs { id, name: table_name.clone(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &rows))) });
+            // An input: given, else the one the most schedules read, else one made for every schedule to share.
+            let id = match given.map(|id| input_table(inputs, part, id).map(|t| (t.id, t.name.clone()))).transpose()? {
+                Some((id, _)) => id,
+                None => match shared_input_in_use(inputs, part) {
+                    Some((id, users)) => {
+                        let t = inputs.object(id)?;
+                        let start_said = if part == "calendars" && start.is_some() { ", its start the calendar's" } else { "" };
+                        reads.push(format!("{part} {} as {users} other schedule{} do{}{start_said}", t.name, if users == 1 { "" } else { "s" }, if users == 1 { "es" } else { "" }));
+                        id
+                    }
+                    None => {
+                        let id = ObjectId::new();
+                        let table_name = free_name(inputs, if part == "calendars" { "Site calendar" } else { "Site downtime" });
+                        let body = Body::Table(Arc::new(setup_table(columns, &new_rows(part, columns, &day))));
+                        reads.push(format!("{part} {table_name}, made for any schedule to share"));
+                        changes.push(Change::CreateAs { id, name: table_name, layer: p.layer.clone(), attributes: Default::default(), body });
+                        id
+                    }
+                },
+            };
             set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
-            made.push(part);
         }
-        changes.push(Change::Create { name: name.to_string(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Schedule(Arc::new(schedule)) });
-        let said = if made.is_empty() { format!("made the schedule {name}") } else { format!("made the schedule {name} and its {} tables", made.join(", ")) };
+        changes.push(Change::CreateAs { id: me, name: name.to_string(), layer: p.layer.clone(), attributes: Default::default(), body: Body::Schedule(Arc::new(schedule)) });
+        let mut said = if made.is_empty() { format!("made the schedule {name}") } else { format!("made the schedule {name} and its own {} tables", made.join(", ")) };
+        for s in said_parts.iter().chain(&reads) {
+            said.push_str("; ");
+            said.push_str(s);
+        }
         Ok(Outcome::new(changes).message(said))
     }
 }
 
-/// `schedule.copy`: a new schedule of the same table with a copy of each of its setup tables, named for the copy, so the
-/// copy is set up and run on its own and the original stays as it was (decision 0123, decision 4). One run, one undo. The
-/// table it schedules is shared, not copied; its results aren't copied: the copy runs to make its own.
+/// `schedule.copy`: a new schedule with a copy of each part the schedule owns (processes, rates, equipment,
+/// dependencies, groups), named for the copy and owned by it, so the copy is set up and run on its own and the original
+/// stays as it was (decision 0123, decision 4; 0130, decision 9). One run, one undo. Its inputs (the table it
+/// schedules, calendars, downtime, starting surface) are shared, not copied, each kept unless another is given; its
+/// results aren't copied: the copy runs to make its own.
 pub struct CopySchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,6 +317,15 @@ pub struct CopyScheduleParams {
     pub schedule: ObjectId,
     /// The copy's name.
     pub name: String,
+    /// Inputs the copy reads in place of the schedule's: next year's reserves, another calendar, a new survey.
+    #[serde(default)]
+    pub table: Option<ObjectId>,
+    #[serde(default)]
+    pub calendars: Option<ObjectId>,
+    #[serde(default)]
+    pub downtime: Option<ObjectId>,
+    #[serde(default)]
+    pub surface: Option<ObjectId>,
 }
 
 impl Command for CopySchedule {
@@ -214,9 +335,15 @@ impl Command for CopySchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Copy a schedule: the same table, with a copy of each of its setup tables named for the copy",
+            summary: "Copy a schedule: a copy of each part it owns, named for the copy; the same inputs unless others are given",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule copied")],
-            params: vec![Field::new("name", FieldType::Text, "The copy's name")],
+            params: vec![
+                Field::new("name", FieldType::Text, "The copy's name"),
+                Field::object("table", ObjectKind::Table, "The table the copy schedules, if not the same"),
+                Field::object("calendars", ObjectKind::Table, "The calendars the copy reads, if not the same"),
+                Field::object("downtime", ObjectKind::Table, "The downtime the copy reads, if not the same"),
+                Field::object("surface", ObjectKind::Surface, "The copy's starting surface, if not the same"),
+            ],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The copy")],
         }
     }
@@ -232,24 +359,36 @@ impl Command for CopySchedule {
         if taken(name) {
             return Err(CommandError::Invalid(format!("there's already something called {name}: name the copy something else")));
         }
-        let mut schedule = Schedule { table: from.table, surface: from.surface, layer: from.layer.clone(), ..Schedule::default() };
+        let me = ObjectId::new();
+        let mut schedule = (**from).clone();
         let mut changes = Vec::new();
         let mut copied = Vec::new();
+        let mut reads = Vec::new();
         for (part, _) in SETUP_PARTS {
             let Some(id) = part_of(from, part) else { continue };
-            let t = table_object(inputs, id)?;
-            let table_name = format!("{name} {part}");
-            if taken(&table_name) {
-                return Err(CommandError::Invalid(format!("there's already something called {table_name}: name the copy something else")));
+            if !is_owned_part(part) {
+                continue;
             }
+            let t = table_object(inputs, id)?;
             let new = ObjectId::new();
-            changes.push(Change::CreateAs { id: new, name: table_name, layer: inputs.layer_name(t), attributes: t.attributes.clone(), body: t.body.clone() });
+            let table_name = free_name(inputs, &format!("{name} {part}"));
+            changes.push(Change::CreateAs { id: new, name: table_name, layer: inputs.layer_name(t), attributes: owned_by(me, t.attributes.clone()), body: t.body.clone() });
             set_part(&mut schedule, part, Some(new)).map_err(CommandError::Invalid)?;
             copied.push(part);
         }
-        changes.push(Change::Create { name: name.to_string(), layer: inputs.layer_name(o), attributes: o.attributes.clone(), body: Body::Schedule(Arc::new(schedule)) });
-        let what = if copied.is_empty() { String::new() } else { format!(" with a copy of its {} tables", copied.join(", ")) };
-        Ok(Outcome::new(changes).message(format!("copied {} as {name}{what}", o.name)))
+        // Inputs: the same ones, or another given in its place (0130, decision 9).
+        for (part, given) in [("table", p.table), ("calendars", p.calendars), ("downtime", p.downtime), ("surface", p.surface)] {
+            let Some(id) = given else { continue };
+            let t = if part == "surface" { surface_object(inputs, id)? } else { input_table(inputs, part, id)? };
+            if part_of(from, part) != Some(id) {
+                reads.push(format!("{} {}", if part == "surface" { "starting surface" } else { part }, t.name));
+            }
+            set_part(&mut schedule, part, Some(id)).map_err(CommandError::Invalid)?;
+        }
+        changes.push(Change::CreateAs { id: me, name: name.to_string(), layer: inputs.layer_name(o), attributes: o.attributes.clone(), body: Body::Schedule(Arc::new(schedule)) });
+        let what = if copied.is_empty() { String::new() } else { format!(" with its own copy of {}'s {} tables", o.name, copied.join(", ")) };
+        let inputs_said = if reads.is_empty() { format!("; it reads the same inputs as {}", o.name) } else { format!("; it reads {} in place of {}'s", reads.join(", "), o.name) };
+        Ok(Outcome::new(changes).message(format!("copied {} as {name}{what}{inputs_said}", o.name)))
     }
 }
 
@@ -291,14 +430,31 @@ impl Command for SetSchedule {
         };
         let mut next = (**s).clone();
         let mut said = Vec::new();
+        let mut changes = Vec::new();
         for (part, id) in &p.parts {
-            if let Some(id) = id {
-                let named = if part == "surface" { surface_object(inputs, *id)? } else { table_object(inputs, *id)? };
+            // A part it owns: the table given is taken as its own, or copied for it (0130, decision 1); the table it
+            // owned before goes with the change, in the same undo, since nothing else may read it.
+            let mut id = *id;
+            if is_owned_part(part) {
+                if let Some(given) = id {
+                    let (reads, change, how) = take_part(inputs, o.id, &o.name, part, given)?;
+                    changes.extend(change);
+                    said.push(how.unwrap_or_else(|| format!("{part}: {}", inputs.object(reads).map(|t| t.name.clone()).unwrap_or_default())));
+                    id = Some(reads);
+                } else {
+                    said.push(format!("{part}: none"));
+                }
+                if let Some(old) = part_of(s, part).filter(|old| Some(*old) != id).and_then(|old| inputs.object(old).ok()).filter(|t| owner_of(&t.attributes) == Some(o.id)) {
+                    said.push(format!("{} taken out with it", old.name));
+                    changes.push(Change::Delete { id: old.id, base: old.revision });
+                }
+            } else if let Some(given) = id {
+                let named = if part == "surface" { surface_object(inputs, given)? } else { input_table(inputs, part, given)? };
                 said.push(format!("{}: {}", if part == "surface" { "starting surface" } else { part }, named.name));
             } else {
                 said.push(format!("{part}: none"));
             }
-            set_part(&mut next, part, *id).map_err(CommandError::Invalid)?;
+            set_part(&mut next, part, id).map_err(CommandError::Invalid)?;
         }
         if let Some(l) = &p.layer {
             next.layer = l.trim().to_string();
@@ -307,7 +463,8 @@ impl Command for SetSchedule {
         if next == **s {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
         }
-        Ok(Outcome::new(vec![Change::revise_body(o, Body::Schedule(Arc::new(next)))]).message(format!("{}: {}", o.name, said.join("; "))))
+        changes.push(Change::revise_body(o, Body::Schedule(Arc::new(next))));
+        Ok(Outcome::new(changes).message(format!("{}: {}", o.name, said.join("; "))))
     }
 }
 
@@ -350,18 +507,113 @@ impl Command for MakePart {
         if let Some(id) = part_of(s, part).filter(|id| inputs.object(*id).is_ok()) {
             return Err(CommandError::Invalid(format!("{} reads {} as its {part} already", o.name, inputs.object(id)?.name)));
         }
-        let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
-        let base = format!("{} {part}", o.name);
-        let name = std::iter::once(base.clone()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name");
+        // A part it owns is made its own and named for it; calendars or downtime are an input, made for any schedule to
+        // share (0130, decisions 1 and 2).
+        let owned = is_owned_part(part);
+        let name = match (owned, part) {
+            (true, _) => free_name(inputs, &format!("{} {part}", o.name)),
+            (false, "calendars") => free_name(inputs, "Site calendar"),
+            (false, _) => free_name(inputs, "Site downtime"),
+        };
         let id = ObjectId::new();
         let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
         let mut next = (**s).clone();
         set_part(&mut next, part, Some(id)).map_err(CommandError::Invalid)?;
+        let attributes = if owned { owned_by(o.id, Default::default()) } else { Default::default() };
         let changes = vec![
-            Change::CreateAs { id, name: name.clone(), layer, attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &new_rows(part, columns, "")))) },
+            Change::CreateAs { id, name: name.clone(), layer, attributes, body: Body::Table(Arc::new(setup_table(columns, &new_rows(part, columns, "")))) },
             Change::revise_body(o, Body::Schedule(Arc::new(next))),
         ];
-        Ok(Outcome::new(changes).message(format!("{}: made {name} and picked it as its {part}", o.name)))
+        let whose = if owned { "its own" } else { "for any schedule to share" };
+        Ok(Outcome::new(changes).message(format!("{}: made {name}, {whose}, and picked it as its {part}", o.name)))
+    }
+}
+
+/// `schedule.own_parts`: a schedule made before 0130 brought to owning its parts, run as the project opens (0130,
+/// decision 12): each table it reads as processes, rates, equipment, dependencies or groups becomes its own, or is copied
+/// for it where another schedule owns it already (the first schedule in the project's order keeps a shared one), and
+/// the tables its runs wrote become its own. Its table, calendars and downtime stay inputs, as they are. One undo.
+pub struct OwnParts;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnPartsParams {
+    pub schedule: ObjectId,
+}
+
+/// Whether a schedule reads a part it doesn't own, or its runs wrote tables it doesn't own: what `schedule.own_parts`
+/// would change.
+pub fn owns_too_little(project: &Project, id: ObjectId) -> bool {
+    let Some(o) = project.object(id) else { return false };
+    let Body::Schedule(s) = &o.body else { return false };
+    let not_mine = |t: &Object| owner_of(&t.attributes) != Some(id);
+    s.owned_parts().iter().any(|(_, t)| project.object(*t).is_some_and(|t| matches!(t.body, Body::Table(_)) && not_mine(t)))
+        || project.objects().any(|t| matches!(t.body, Body::Table(_)) && result_of(&t.attributes, &o.name) && owner_of(&t.attributes).is_none())
+}
+
+/// Whether a table is one a schedule of this name wrote.
+fn result_of(attributes: &Attributes, schedule: &str) -> bool {
+    matches!(attributes.get(SCHEDULE_ATTRIBUTE), Some(AttrValue::Text(t)) if t == schedule)
+}
+
+impl Command for OwnParts {
+    type Params = OwnPartsParams;
+    const NAME: &'static str = "schedule.own_parts";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Bring a schedule made before scenarios owned their parts to owning them: its setup tables and results its own, shared ones copied",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![],
+            outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its parts its own")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(s) = &o.body else {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        };
+        let mut next = (**s).clone();
+        let mut changes = Vec::new();
+        let mut taken = Vec::new();
+        let mut copied = Vec::new();
+        for (part, id) in s.owned_parts() {
+            let Ok(t) = inputs.object(id) else { continue };
+            if !matches!(t.body, Body::Table(_)) || owner_of(&t.attributes) == Some(o.id) {
+                continue;
+            }
+            let (reads, change, _) = take_part(inputs, o.id, &o.name, part, id)?;
+            changes.extend(change);
+            if reads == id {
+                taken.push(part);
+            } else {
+                copied.push(format!("{part} (a copy of {})", t.name));
+                set_part(&mut next, part, Some(reads)).map_err(CommandError::Invalid)?;
+            }
+        }
+        let results: Vec<&Arc<Object>> = inputs.objects().filter(|t| matches!(t.body, Body::Table(_)) && result_of(&t.attributes, &o.name) && owner_of(&t.attributes).is_none()).collect();
+        for t in &results {
+            changes.push(Change::Revise { id: t.id, base: t.revision, name: None, layer: None, attributes: Some(owned_by(o.id, t.attributes.clone())), body: None });
+        }
+        if changes.is_empty() {
+            return Err(CommandError::Invalid(format!("{} owns its parts already", o.name)));
+        }
+        if next != **s {
+            changes.push(Change::revise_body(o, Body::Schedule(Arc::new(next))));
+        }
+        let mut said = Vec::new();
+        if !taken.is_empty() {
+            said.push(format!("its {} tables its own", taken.join(", ")));
+        }
+        if !copied.is_empty() {
+            said.push(format!("its own copy of what another schedule owns: {}", copied.join(", ")));
+        }
+        if !results.is_empty() {
+            said.push(format!("the {} table{} its runs wrote its own", results.len(), if results.len() == 1 { "" } else { "s" }));
+        }
+        Ok(Outcome::new(changes).message(format!("{}: {}", o.name, said.join("; "))))
     }
 }
 

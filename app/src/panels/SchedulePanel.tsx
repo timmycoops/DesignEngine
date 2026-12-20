@@ -6,7 +6,7 @@ import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Sa
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import { pickSchedule } from '@/workspace/scheduleSide';
+import { OWNED_PARTS, pickSchedule, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
@@ -24,7 +24,9 @@ export const ALL_SCHEDULES = 'all-schedules';
  */
 export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => void; onCancel: () => void }) {
   const { summary, runRecord } = useWorkspace();
-  const tables = (summary?.objects ?? []).filter((o) => o.kind === 'table');
+  const objects = summary?.objects ?? [];
+  // A scenario's own tables aren't one to dig from (0130).
+  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && !scheduleOwnerOf(o, objects));
   const [name, setName] = useState('');
   const [table, setTable] = useState('');
   const [start, setStart] = useState(`${new Date().getFullYear() + 1}-01-01`);
@@ -966,7 +968,7 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
 function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
   const objects = summary?.objects ?? [];
-  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined);
+  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
   const surfaces = objects.filter((o) => o.kind === 'surface');
   const part = (p: string) => view.parts.find((x) => x.part === p) ?? null;
   const set = async (p: string, id: string) => {
@@ -1016,7 +1018,15 @@ function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) 
 
 function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
-  const tables = (summary?.objects ?? []).filter((o) => o.kind === 'table');
+  const objects = summary?.objects ?? [];
+  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own);
+  // A part it owns may be one of its own or a table no scenario owns (taken as its own, or copied); an input, a table
+  // no scenario owns (0130, decisions 1 and 2).
+  const offered = (part: string) =>
+    tables.filter((t) => {
+      const owner = scheduleOwnerOf(t, objects);
+      return OWNED_PARTS.includes(part) ? owner === null || owner === view.id : owner === null;
+    });
   const set = async (part: string, id: string) => {
     const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [part]: id || null } });
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
@@ -1032,7 +1042,7 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
   };
   return (
-    <CardBody title="Its tables" line="A schedule reads eight tables of the project. Two schedules may share any of them: a fleet, a calendar, the rates. Each is a table in its own right, opened in a tab of its own.">
+    <CardBody title="Its tables" line="Its processes, equipment, rates, dependencies and groups are its own: copied with it, deleted with it, never another scenario's. The table it digs from, its calendars and downtime are inputs any scenario may share. Each opens in a tab of its own.">
       <table className="w-full text-xs">
         <tbody>
           {view.parts.filter((p) => p.part !== 'surface').map((p) => (
@@ -1041,7 +1051,7 @@ function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) =
               <td className="py-1 pr-2">
                 <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
                   <option value="">none</option>
-                  {tables.map((t) => (
+                  {offered(p.part).map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
                     </option>

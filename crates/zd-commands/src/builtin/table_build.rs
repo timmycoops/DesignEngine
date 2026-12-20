@@ -469,7 +469,8 @@ pub fn last_run(log: &[crate::LogEntry], id: ObjectId) -> Option<u64> {
         .next_back()
 }
 
-/// Every table of the project but the Objects table's own, in the project's order (decision 0117, decision 3).
+/// Every table of the project but the Objects table's own and a schedule's own parts and results (0130, decision 1:
+/// they're listed under their scenario), in the project's order (decision 0117, decision 3).
 pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<TableListed> {
     let mut last: std::collections::HashMap<ObjectId, u64> = std::collections::HashMap::new();
     for e in log {
@@ -487,7 +488,7 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
     project
         .objects()
         .filter_map(|o| match &o.body {
-            Body::Table(t) if !t.objects => {
+            Body::Table(t) if !t.objects && !schedule_owns(project, o) => {
                 let checks = if t.checks.is_empty() { Vec::new() } else { checked(o.id) };
                 let failing = checks.iter().filter(|c| c.outcome == crate::table_checks::CheckOutcome::Fails).count();
                 let ready = crate::table_ready::table_ready(t, failing);
@@ -510,6 +511,11 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
             _ => None,
         })
         .collect()
+}
+
+/// Whether an object is a schedule's own (0130): a part of its setup, or a table its run wrote.
+pub fn schedule_owns(project: &zd_core::Project, o: &zd_core::Object) -> bool {
+    zd_core::recipe::owner_of(&o.attributes).and_then(|id| project.object(id)).is_some_and(|s| matches!(s.body, Body::Schedule(_)))
 }
 
 /// An input as the Build tab shows it (decision 0117, decision 6): what it is in words, what its rows say in the

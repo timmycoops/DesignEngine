@@ -86,10 +86,32 @@ impl Command for DeleteObject {
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let object = inputs.object(p.object)?;
-        let mut outcome = Outcome::new(vec![Change::Delete { id: object.id, base: object.revision }]);
-        outcome.notes.extend(solids_deleted(&[object.as_ref()]));
-        Ok(outcome)
+        deleted_with_parts(inputs, &[object])
     }
+}
+
+/// The objects deleted, and with each schedule the tables it owns (decision 0130, decision 1: its setup and its
+/// results), each once, in one run so one undo brings them all back.
+fn deleted_with_parts(inputs: &Inputs<'_>, objects: &[&std::sync::Arc<zd_core::Object>]) -> Result<Outcome, CommandError> {
+    let mut gone: Vec<&std::sync::Arc<zd_core::Object>> = objects.to_vec();
+    let mut said = Vec::new();
+    for s in objects.iter().filter(|o| matches!(o.body, zd_core::Body::Schedule(_))) {
+        let parts: Vec<&std::sync::Arc<zd_core::Object>> = inputs.objects().filter(|o| zd_core::recipe::owner_of(&o.attributes) == Some(s.id)).collect();
+        if !parts.is_empty() {
+            said.push(format!("{}: its {} own table{} deleted with it", s.name, parts.len(), if parts.len() == 1 { "" } else { "s" }));
+        }
+        for t in parts {
+            if !gone.iter().any(|g| g.id == t.id) {
+                gone.push(t);
+            }
+        }
+    }
+    let mut outcome = Outcome::new(gone.iter().map(|o| Change::Delete { id: o.id, base: o.revision }).collect());
+    outcome.notes.extend(solids_deleted(&gone.iter().map(|o| o.as_ref()).collect::<Vec<_>>()));
+    for line in said {
+        outcome = outcome.message(line);
+    }
+    Ok(outcome)
 }
 
 /// The objects of a run, each once, by id.
@@ -118,9 +140,7 @@ impl Command for DeleteObjects {
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let objects = p.objects.iter().map(|&id| inputs.object(id)).collect::<Result<Vec<_>, _>>()?;
-        let mut outcome = Outcome::new(objects.iter().map(|o| Change::Delete { id: o.id, base: o.revision }).collect());
-        outcome.notes.extend(solids_deleted(&objects.iter().map(|o| o.as_ref()).collect::<Vec<_>>()));
-        Ok(outcome)
+        deleted_with_parts(inputs, &objects)
     }
 }
 

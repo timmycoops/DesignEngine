@@ -304,6 +304,7 @@ impl Session {
         session.relink_beside(&links, path);
         session.rename_older_fields();
         session.own_older_recipes();
+        session.own_older_schedule_parts();
         session.make_older_ranges();
         // Tables made before 0110 still follow a design layer (0114, decision 6): said, for Take its blocks in.
         let following = crate::builtin::tables_following_a_layer(&session.project);
@@ -406,6 +407,32 @@ impl Session {
             match self.run("object.set_attributes", serde_json::json!({ "cells": cells })) {
                 Ok(_) => self.converted.push(format!("{} shared dataflows and parameter tables kept in the project's library: {}", left.len(), names.join(", "))),
                 Err(e) => self.converted.push(format!("the shared dataflows and parameter tables ({}) weren't marked as the library's: {e}", names.join(", "))),
+            }
+        }
+    }
+
+    /// A schedule made before scenarios owned their parts (decision 0130, decision 12) is brought to owning them as the
+    /// project opens, in the project's order, by a `schedule.own_parts` run each, logged and undone like any other: its
+    /// setup tables and results its own, a setup table two schedules shared copied for the later one. Each is said with
+    /// what opening converted.
+    fn own_older_schedule_parts(&mut self) {
+        let schedules: Vec<(ObjectId, String)> = self
+            .project
+            .objects()
+            .filter(|o| matches!(o.body, Body::Schedule(_)))
+            .map(|o| (o.id, o.name.clone()))
+            .collect();
+        for (id, name) in schedules {
+            if !crate::builtin::owns_too_little(&self.project, id) {
+                continue;
+            }
+            match self.run("schedule.own_parts", serde_json::json!({ "schedule": id })) {
+                Ok(record) => {
+                    let said = record.notes.first().map(|n| n.text.clone()).unwrap_or_default();
+                    let said = said.strip_prefix(&format!("{name}: ")).unwrap_or(&said).to_string();
+                    self.converted.push(format!("{name}: {said}, as the project opened (scenarios own their parts, 0130); save to keep it"));
+                }
+                Err(e) => self.converted.push(format!("{name}: its parts its own as the project opened, not done: {e}")),
             }
         }
     }

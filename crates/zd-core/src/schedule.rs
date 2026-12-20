@@ -1,6 +1,9 @@
-//! A schedule (decision 0120, workstream 2): the table it schedules and the six setup tables it reads, each a table
-//! of the project named by id, and the layer its results go on. Two schedules may share a fleet and differ in their
-//! processes, or the other way round. It holds no rows of its own: what it reads is in its tables, edited as tables.
+//! A schedule (decision 0120, workstream 2), a scenario in the app (decision 0130): the table it schedules and the
+//! setup tables it reads, each a table of the project named by id, and the layer its results go on. Its processes,
+//! rates, equipment, dependencies and groups are its own parts (0130, decision 1): tables it owns, marked by the
+//! `owner` attribute (`recipe::OWNER`), never listed in the Library, copied and deleted with it. The table it schedules,
+//! its calendars, downtime and starting surface are inputs (decision 2), shared by any schedule that picks them. It
+//! holds no rows of its own: what it reads is in its tables, edited as tables.
 
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +42,22 @@ pub struct Schedule {
     pub layer: String,
 }
 
+/// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
+pub const OWNED_PARTS: [&str; 5] = ["processes", "rates", "equipment", "dependencies", "groups"];
+/// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
+pub const SHARED_PARTS: [&str; 4] = ["table", "calendars", "downtime", "surface"];
+
+/// Whether a part is one a schedule owns.
+pub fn is_owned_part(part: &str) -> bool {
+    OWNED_PARTS.contains(&part)
+}
+
 impl Schedule {
+    /// The tables it owns, with their part's name, in the setup's order.
+    pub fn owned_parts(&self) -> Vec<(&'static str, ObjectId)> {
+        self.parts().into_iter().filter(|(k, _)| is_owned_part(k)).collect()
+    }
+
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
         [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("groups", self.groups)]

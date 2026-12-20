@@ -84,6 +84,8 @@ struct Picked {
     groups: Option<ObjectId>,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
     again: bool,
+    /// The schedule run, whose own its tables are (0130); none for a run of loose tables.
+    schedule: Option<ObjectId>,
 }
 
 fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandError> {
@@ -111,6 +113,7 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         dependencies: of(p.dependencies, |s| s.dependencies),
         groups: of(p.groups, |s| s.groups),
         again: schedule.is_some(),
+        schedule: p.schedule,
         name,
         layer,
     })
@@ -413,6 +416,11 @@ impl Command for RunSchedule {
                     attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(what.clone()));
                     attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
                     attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
+                    // A schedule's results are its own (0130, decision 1): out of the Library, deleted with it.
+                    match picked.schedule {
+                        Some(id) => attributes.insert(zd_core::recipe::OWNER.into(), zd_core::AttrValue::Text(id.to_string())),
+                        None => attributes.remove(zd_core::recipe::OWNER),
+                    };
                     let earlier = inputs.objects().find(|o| {
                         matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, &what)
                     });

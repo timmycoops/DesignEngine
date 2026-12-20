@@ -708,6 +708,8 @@ impl Command for CopyTable {
         }
         let mut attributes = object.attributes.clone();
         attributes.insert(COPIED_FROM.into(), AttrValue::Text(object.id.to_string()));
+        // A copy of a scenario's own table is a table of the project, in the Library, not the scenario's (0130).
+        attributes.remove(OWNER);
         if attributes.contains_key("case") {
             attributes.insert("case".into(), AttrValue::Text(name.to_string()));
         }
