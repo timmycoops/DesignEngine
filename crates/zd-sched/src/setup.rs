@@ -6,6 +6,7 @@ use chrono::NaiveDate;
 use zd_core::{ColumnValues, Table};
 
 use crate::assign::Assign;
+use crate::paths::{self, Reach};
 use crate::calendar::{Downtime, Timeline, UnitClock};
 use crate::inputs::{self, Fleet, Process};
 use crate::deps::{default_rules, rules_from_table};
@@ -19,6 +20,8 @@ pub struct SetupTables<'a> {
     pub table: &'a Table,
     pub processes: &'a Table,
     pub rates: &'a Table,
+    /// The equipment paths (0130 S5), if any: with none, every unit digs wherever its rates allow, in the table's order.
+    pub paths: Option<&'a Table>,
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
@@ -38,6 +41,7 @@ pub enum Part {
     Processes,
     Equipment,
     Rates,
+    Paths,
     Calendars,
     Downtime,
     Dependencies,
@@ -50,6 +54,7 @@ impl Part {
             Part::Processes => "processes",
             Part::Equipment => "equipment",
             Part::Rates => "rates",
+            Part::Paths => "paths",
             Part::Calendars => "calendars",
             Part::Downtime => "downtime",
             Part::Dependencies => "dependencies",
@@ -75,6 +80,8 @@ pub struct Prepared {
     pub plan: Plan,
     pub fleet: Fleet,
     pub assign: Assign,
+    /// Each unit's path worked out: what it may dig and in what order.
+    pub reach: Reach,
     pub line: Timeline,
     pub clocks: Vec<UnitClock>,
 }
@@ -198,12 +205,65 @@ fn own<'a>(downtime: &'a [Downtime], unit: &crate::inputs::Unit) -> Vec<&'a Down
     downtime.iter().filter(|d| d.who.eq_ignore_ascii_case(&unit.calendar) || unit.is(&d.who)).collect()
 }
 
+/// A process's unit as written after a quantity: ` t`, ` m³`.
+fn unit_words(plan: &Plan, p: usize) -> String {
+    let u = &plan.units[p];
+    if u.is_empty() { String::new() } else { format!(" {u}") }
+}
+
+/// Where some tasks are, in the fewest filter words that keep their blocks; none where the table has no strip and block
+/// levels or the words can't say them.
+fn where_tasks(table: &Table, plan: &Plan, tasks: &[usize]) -> Option<String> {
+    let levels = table.level_names();
+    let (strip, block) = crate::tasks::strip_and_block(&levels).ok()?;
+    let words = table.level_words();
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &t in tasks {
+        let r = plan.tasks[t].row;
+        let b: Vec<String> = (0..=block).map(|k| words[k][r].clone()).collect();
+        if seen.insert(b.clone()) {
+            blocks.push(b);
+        }
+    }
+    paths::blocks_in_words(table, &levels, strip, block, &blocks).ok().map(|w| w.join(" and "))
+}
+
+/// What the paths cover, in a sentence a process: each unit's tasks, those two paths or more share, and lines the lines
+/// above them hold already.
+fn paths_said(plan: &Plan, fleet: &Fleet, reach: &Reach, table: &Table) -> String {
+    if !reach.any() {
+        return "no paths, so each unit digs wherever its rates allow, in the table's order.".into();
+    }
+    let mut out = Vec::new();
+    for (p, process) in plan.processes.iter().enumerate() {
+        if reach.open[p] {
+            out.push(format!("{}: no path rows, so each unit with a rate digs it anywhere, in the table's order.", process.name));
+            continue;
+        }
+        let mine = |u: usize| reach.steps[u].iter().map(|st| st.tasks.iter().filter(|&&t| plan.tasks[t].process == p).count()).sum::<usize>();
+        let each: Vec<String> = (0..fleet.units.len()).filter_map(|u| Some(mine(u)).filter(|&n| n > 0).map(|n| format!("{} {}", fleet.units[u].name, amount(n as f64)))).collect();
+        let shared: Vec<usize> = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && reach.holders[t].len() > 1).collect();
+        let mut said = format!("{}: {}", process.name, if each.is_empty() { "no unit".to_string() } else { format!("{} tasks", each.join(", ")) });
+        if !shared.is_empty() {
+            said.push_str(&format!("; {} shared by two paths or more ({})", amount(shared.len() as f64), where_tasks(table, plan, &shared).unwrap_or_default()));
+        }
+        out.push(format!("{said}."));
+    }
+    for (u, s) in reach.covered() {
+        let step = &reach.steps[u][s];
+        out.push(format!("{}'s line {} digs nothing the lines above it don't.", fleet.units[u].name, paths::words_of(step.line)));
+    }
+    out.join(" ")
+}
+
 /// The check before a run.
 pub fn check(s: SetupTables<'_>) -> Check {
     const LINKED: &str = "Every process is linked to a field";
     const CALENDARS: &str = "Calendars and downtime read";
     const FLEET: &str = "Every unit has a calendar; every rates row names a unit or class";
     const TASKS: &str = "Every task has a unit that may do it";
+    const PATHS: &str = "What the paths cover";
     const DEPS: &str = "Dependencies link the tasks, with no loop";
     const GROUPS: &str = "Groups made";
     const IDLE: &str = "Units no row gives a task";
@@ -298,7 +358,19 @@ pub fn check(s: SetupTables<'_>) -> Check {
         }
     });
 
-    let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(cals), Ok(down)) = (plan.as_ref(), fleet.as_ref(), assign, calendars.as_ref(), downtime.as_ref()) else {
+    // The paths, read once the fleet and the plan are.
+    let reach: Result<Option<Reach>, String> = match (&processes, &plan, &fleet, &assign) {
+        (Ok((worked, off, _)), Ok(plan), Ok(fleet), Ok(Some(assign))) => match s.paths {
+            None => Ok(Some(Reach::everywhere(table, plan, fleet, assign))),
+            Some(t) => paths::paths_from_table(t, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map(Some),
+        },
+        _ => Ok(None),
+    };
+    if let Err(e) = &reach {
+        lines.push(line(Part::Paths, PATHS, Err(e.clone())));
+    }
+
+    let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(Some(reach)), Ok(cals), Ok(down)) = (plan.as_ref(), fleet.as_ref(), assign, reach, calendars.as_ref(), downtime.as_ref()) else {
         // A plan the table can't give is said on the tasks line; the rest wait.
         match &plan {
             Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
@@ -311,27 +383,33 @@ pub fn check(s: SetupTables<'_>) -> Check {
         return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
     }
 
-    // Every task with a unit that may do it, and each task's fastest rate.
+    // Every task with a unit whose path reaches it, and each task's fastest rate there.
     let units = fleet.units.len();
     let mut best = vec![0.0f64; plan.tasks.len()];
     let mut gives = vec![false; units];
     let mut on = vec![vec![false; plan.processes.len()]; units];
     for (t, task) in plan.tasks.iter().enumerate() {
-        for u in 0..units {
-            if let Some(fit) = assign.fit(fleet, u, task) {
-                best[t] = best[t].max(fit.rate);
-                gives[u] = true;
-                on[u][task.process] = true;
-            }
+        for &(u, s, k) in &reach.holders[t] {
+            best[t] = best[t].max(reach.steps[u][s].fits[k].rate);
+            gives[u] = true;
+            on[u][task.process] = true;
         }
     }
     let mut orphans = Vec::new();
     for (p, process) in plan.processes.iter().enumerate() {
         let none: Vec<usize> = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] <= 0.0).collect();
-        if let Some(&first) = none.first() {
-            let leaf = plan.task_words(first);
-            let leaf = leaf.split_once(" on ").map_or(leaf.clone(), |(_, l)| l.to_string());
-            orphans.push(format!("{}: {} task{} no unit may do, first {leaf}.", process.name, none.len(), if none.len() == 1 { "" } else { "s" }));
+        let Some(&first) = none.first() else { continue };
+        let leaf = plan.task_words(first);
+        let leaf = leaf.split_once(" on ").map_or(leaf.clone(), |(_, l)| l.to_string());
+        let n = none.len();
+        let tasks = format!("{} task{}", amount(n as f64), if n == 1 { "" } else { "s" });
+        // On a process with paths, a task a unit has a rate for but no path reaches is on no path: said where.
+        let rated = none.iter().any(|&t| (0..units).any(|u| assign.fit(fleet, u, &plan.tasks[t]).is_some()));
+        if reach.open[p] || !rated {
+            orphans.push(format!("{}: {tasks} no unit may do, first {leaf}.", process.name));
+        } else {
+            let quantity: f64 = none.iter().map(|&t| plan.tasks[t].quantity).sum();
+            orphans.push(format!("{}: {tasks} on no path ({}{}): {}.", process.name, amount(quantity), unit_words(plan, p), where_tasks(s.table, plan, &none).unwrap_or(format!("first {leaf}"))));
         }
     }
     lines.push(if orphans.is_empty() {
@@ -340,13 +418,15 @@ pub fn check(s: SetupTables<'_>) -> Check {
         line(Part::Rates, TASKS, Err(orphans.join(" ")))
     });
 
+    lines.push(CheckLine { part: Part::Paths, title: PATHS, ok: true, refuses: false, said: paths_said(plan, fleet, &reach, s.table) });
+
     let idle: Vec<String> = (0..units).filter(|&u| !gives[u]).map(|u| fleet.units[u].name.clone()).collect();
     lines.push(CheckLine {
         part: Part::Rates,
         title: IDLE,
         ok: true,
         refuses: false,
-        said: if idle.is_empty() { "every unit has work it may do.".into() } else { format!("{} would never work: no rates row fits a task for {}.", and(&idle), if idle.len() == 1 { "it" } else { "them" }) },
+        said: if idle.is_empty() { "every unit has work it may do.".into() } else { format!("{} would never work: no task on {} path has a rate for {}.", and(&idle), if idle.len() == 1 { "its" } else { "their" }, if idle.len() == 1 { "it" } else { "them" }) },
     });
 
     // Each unit's clock from the schedule's start: the earliest first day of the calendars its units use.
@@ -377,7 +457,7 @@ pub fn check(s: SetupTables<'_>) -> Check {
     }
     lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
-    let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, line: Timeline { start }, clocks: Vec::new() };
+    let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, reach, line: Timeline { start }, clocks: Vec::new() };
     let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
     let prepared = Prepared { clocks, ..prepared };
     let rules = rule_links(Some(&prepared.plan));
@@ -428,7 +508,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -451,16 +531,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

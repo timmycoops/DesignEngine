@@ -306,6 +306,7 @@ impl Session {
         session.own_older_recipes();
         session.own_older_schedule_parts();
         session.bring_up_schedule_results();
+        session.bring_up_schedule_paths();
         session.make_older_ranges();
         // Tables made before 0110 still follow a design layer (0114, decision 6): said, for Take its blocks in.
         let following = crate::builtin::tables_following_a_layer(&session.project);
@@ -453,6 +454,26 @@ impl Session {
                     self.converted.push(format!("{name}: {said}, as the project opened (one output a scenario, 0130); save to keep it"));
                 }
                 Err(e) => self.converted.push(format!("{name}: its results brought up to one output as the project opened, not done: {e}")),
+            }
+        }
+    }
+
+    /// Gives each schedule made before equipment paths (0130 S5) its Paths part as the project opens: its rates'
+    /// priorities made path lines, or an empty Paths table where they were all one, the priority column taken off the
+    /// rates, by a `schedule.paths_from_rates` run, logged and undone like any other.
+    fn bring_up_schedule_paths(&mut self) {
+        let schedules: Vec<(ObjectId, String)> = self.project.objects().filter(|o| matches!(o.body, Body::Schedule(_))).map(|o| (o.id, o.name.clone())).collect();
+        for (id, name) in schedules {
+            if !crate::builtin::paths_older(&self.project, id) {
+                continue;
+            }
+            match self.run("schedule.paths_from_rates", serde_json::json!({ "schedule": id })) {
+                Ok(record) => {
+                    let said = record.notes.first().map(|n| n.text.clone()).unwrap_or_default();
+                    let said = said.strip_prefix(&format!("{name}: ")).unwrap_or(&said).to_string();
+                    self.converted.push(format!("{name}: {said}, as the project opened (equipment paths, 0130); save to keep it"));
+                }
+                Err(e) => self.converted.push(format!("{name}: its paths made from its rates as the project opened, not done: {e}")),
             }
         }
     }

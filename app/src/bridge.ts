@@ -848,7 +848,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1113,11 +1113,12 @@ export interface PeriodTraceView {
   ms: number;
 }
 
-/** A unit a rates row lets dig a block, by priority. */
+/** A unit whose path reaches a block, by the line it's on (0130 S5): the paths row that puts it there (none where the process is open to every unit) and the rates row that gives its rate. */
 export interface DiggerView {
   process: string;
   unit: string;
-  priority: number;
+  line: number;
+  path_row: number | null;
   row: number;
   rate: number;
   first: boolean;
@@ -1164,8 +1165,41 @@ export interface ReachView {
   leaves: [number, number];
   said: string;
 }
-export const scheduleReach = (schedule: string, ask: { ratesRow?: number; unit?: string }) =>
-  invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, unit: ask.unit ?? null });
+export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRow?: number; unit?: string }) =>
+  invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, pathRow: ask.pathRow ?? null, unit: ask.unit ?? null });
+
+/** A line of a unit's path and what it takes (0130 S5): tasks a line above doesn't, their quantity and hours. */
+export interface PathLineView {
+  row: number;
+  who: string;
+  units: string[];
+  line: number;
+  process: string;
+  place: string;
+  advance: boolean;
+  tasks: number;
+  quantity: number;
+  hours: number;
+  held_above: boolean;
+}
+/** What the paths cover of a process: open to every unit when no row names it, shared blocks, blocks on no path. */
+export interface PathProcessView {
+  process: string;
+  unit: string;
+  open: boolean;
+  shared: number;
+  shared_where: string;
+  gap: number;
+  gap_quantity: number;
+  gap_where: string;
+}
+export interface PathsView {
+  lines: PathLineView[];
+  units: { unit: string; process: string; tasks: number; quantity: number; hours: number }[];
+  processes: PathProcessView[];
+}
+/** A schedule's paths worked out against its table, as its check reads its setup now; refused while the check doesn't pass. */
+export const schedulePaths = (schedule: string) => invoke<PathsView>('schedule_paths', { schedule });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

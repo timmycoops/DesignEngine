@@ -1,6 +1,6 @@
 //! A schedule (decision 0120, workstream 2), a scenario in the app (decision 0130): the table it schedules and the
 //! setup tables it reads, each a table of the project named by id, and the layer its results go on. Its processes,
-//! rates, equipment, dependencies, groups, reporting periods and reporting fields are its own parts (0130, decision 1): tables it owns, marked by the
+//! rates, paths, equipment, dependencies, groups, reporting periods and reporting fields are its own parts (0130, decision 1): tables it owns, marked by the
 //! `owner` attribute (`recipe::OWNER`), never listed in the Library, copied and deleted with it. The table it schedules,
 //! its calendars, downtime and starting surface are inputs (decision 2), shared by any schedule that picks them. It
 //! holds no rows of its own: what it reads is in its tables, edited as tables.
@@ -41,6 +41,11 @@ pub struct Schedule {
     /// years, months to five, years after), the output cut into them when shown. None reads that default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub periods: Option<ObjectId>,
+    /// Its equipment paths (0130, S5): a row a line of a unit's path (unit or class, line, process, place, advance),
+    /// what a unit may dig and in what order it goes after it. None, or a process no row names, lets every unit with a
+    /// rate for it dig anywhere, in the table's order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<ObjectId>,
     /// Its reporting fields (0130, S4): a row a field of the scheduled table each task carries in proportion to what it
     /// dug, by the process named, beyond what each process did and the strip ratio. None reports only those.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,7 +56,7 @@ pub struct Schedule {
 }
 
 /// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
-pub const OWNED_PARTS: [&str; 7] = ["processes", "rates", "equipment", "dependencies", "groups", "periods", "fields"];
+pub const OWNED_PARTS: [&str; 8] = ["processes", "rates", "paths", "equipment", "dependencies", "groups", "periods", "fields"];
 /// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
 pub const SHARED_PARTS: [&str; 4] = ["table", "calendars", "downtime", "surface"];
 
@@ -68,7 +73,7 @@ impl Schedule {
 
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("groups", self.groups), ("periods", self.periods), ("fields", self.fields)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("groups", self.groups), ("periods", self.periods), ("fields", self.fields)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

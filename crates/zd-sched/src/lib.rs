@@ -1,7 +1,7 @@
 //! The scheduler (decision 0100, amended 6 December: our own schedule first; its setup, decision 0120):
 //!
 //! - [`inputs`]: the setup tables a schedule reads besides the scheduled table: processes made in the schedule and
-//!   linked to any number field, equipment, rates (who may do what, where, how fast, and in what priority), calendars
+//!   linked to any number field, equipment, rates (who may do what, where, and how fast), calendars
 //!   and downtime.
 //! - [`tasks`]: a task is a process on a leaf, wherever the leaf has that process's quantity (or on a blast unit's
 //!   leaves at once); the dependencies' rules link them, each link naming its rule.
@@ -9,10 +9,11 @@
 //!   blast unit, hold and link, each with its lag.
 //! - [`groups`]: the schedule's own groupings of the leaves (0122), made by the Groups table without touching the table.
 //! - [`params`]: setup cells naming a parameter's column (`Area settings › lag_days`), read for each record (0122, D2b).
-//! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits.
+//! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits, its rate.
+//! - [`paths`]: each unit's equipment path (0130 S5): what it may dig and in what order it goes after it.
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
-//! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit takes the released task with its
-//!   best priority, then the first in the table's order, and every placement says why it started when it did.
+//! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit goes along its path to the
+//!   earliest line with a released task, and every placement says why it started when it did.
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
 //! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
@@ -26,6 +27,9 @@ pub mod deps;
 pub mod fields;
 pub mod groups;
 pub mod params;
+pub mod paths;
+#[cfg(test)]
+mod paths_cases;
 #[cfg(test)]
 mod groups_cases;
 #[cfg(test)]
@@ -47,5 +51,6 @@ pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
 pub use sequence::{Event, Release, Sequenced, Why, sequence};
 pub use setup::{Capacity, Check, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
+pub use paths::{PathRow, Reach, Step, paths_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
 pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_setup, plan_tasks_with};

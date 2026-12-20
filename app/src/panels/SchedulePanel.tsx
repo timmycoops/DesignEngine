@@ -1,6 +1,6 @@
 import { CalendarPlus, Copy, Eye, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type PathsView, type RecordsReport, recordsPreview, schedulePaths, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -74,9 +74,9 @@ const VIEWS: readonly RibbonTabOf<View>[] = [
 type Show = Exclude<ScenarioPart, 'results'> | 'calendars' | 'downtime';
 
 /** A rates row (its number in the rates table, from 1) or a unit shown on the pit (decision 0123, SS3). */
-type Reach = { ratesRow: number; unit?: undefined } | { unit: string; ratesRow?: undefined };
+type Reach = { ratesRow: number; pathRow?: undefined; unit?: undefined } | { pathRow: number; ratesRow?: undefined; unit?: undefined } | { unit: string; ratesRow?: undefined; pathRow?: undefined };
 const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void } | null>(null);
-const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.unit === b.unit;
+const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit;
 
 /** A Show on the pit toggle: lit while its reach is shown. */
 function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: boolean }) {
@@ -84,7 +84,7 @@ function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: b
   if (!r) return null;
   const on = sameReach(r.asked, reach);
   return (
-    <TextButton tone={on ? 'primary' : 'plain'} className={cn(on && 'font-semibold')} title={on ? 'Showing on the pit: click to put the play back' : label} onClick={() => r.ask(on ? null : reach)} data-slot="schedule-show-reach" data-on={on ? 'yes' : 'no'} data-row={reach.ratesRow} data-unit={reach.unit}>
+    <TextButton tone={on ? 'primary' : 'plain'} className={cn(on && 'font-semibold')} title={on ? 'Showing on the pit: click to put the play back' : label} onClick={() => r.ask(on ? null : reach)} data-slot="schedule-show-reach" data-on={on ? 'yes' : 'no'} data-row={reach.ratesRow} data-path-row={reach.pathRow} data-unit={reach.unit}>
       <Eye className="size-3" />
       {row ? '' : on ? ' Shown on the pit' : ' Show on the pit'}
     </TextButton>
@@ -203,8 +203,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
         const levelOf = new Map(r.ids.map((id, k) => [id, r.level[k]]));
         const units = unitsOf(view);
         const unitName = reach.unit ?? (() => {
-          const rates = view.tables.find((t) => t.part === 'rates');
-          return rates ? (rates.rows[reach.ratesRow - 1]?.[colIndex(rates, 'unit')] ?? '') : '';
+          const t = view.tables.find((x) => x.part === (reach.pathRow ? 'paths' : 'rates'));
+          const row = reach.pathRow ?? reach.ratesRow ?? 0;
+          return t ? (t.rows[row - 1]?.[colIndex(t, 'unit')] ?? '') : '';
         })();
         const k = units.findIndex((u) => same(u.name, unitName));
         const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb }) ?? 0;
@@ -369,6 +370,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
             {show === 'equipment' && (picked ? <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} /> : <Empty words="No units yet: New unit makes one." />)}
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
+            {show === 'paths' && <PathsCard view={view} edit={edit} />}
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
@@ -565,7 +567,7 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
         )}
       </CardSection>
 
-      <CardSection title="Processes and rates" line="Tick what it does. A rate is a number an operating hour, or a field of the table (a column a lookup works out a block at a time); 0 or empty it can't do the block. Where is a place in the one filter syntax (strip: 1-3; seam: L); the first row that fits a block gives its priority.">
+      <CardSection title="Processes and rates" line="Tick what it does. A rate is a number an operating hour, or a field of the table (a column a lookup works out a block at a time); 0 or empty it can't do the block. Where is a place in the one filter syntax (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path.">
         {procs && rates ? (
           procs.rows
             .map((r) => r[colIndex(procs, 'process')])
@@ -585,7 +587,7 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
   const byClass = unit.cls ? rates.rows.filter((r) => same(r[ui], unit.cls) && same(r[pi], process)) : [];
   const on = mine.length > 0 || byClass.length > 0;
   const tick = (yes: boolean) => {
-    if (yes) void edit.write(rates, (rows) => [...rows, rowOf(rates, { unit: unit.name, process, priority: '1' })]);
+    if (yes) void edit.write(rates, (rows) => [...rows, rowOf(rates, { unit: unit.name, process })]);
     else void edit.write(rates, (rows) => rows.filter((r) => !(same(r[ui], unit.name) && same(r[pi], process))));
   };
   const fields = view.table?.numbers.map((f) => f.name) ?? [];
@@ -597,7 +599,7 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
         </Check>
         {byClass.length > 0 && <span className="text-muted-foreground">by its class {unit.cls}: {byClass.map((r) => `${cellIn(rates, r, 'rate') || '?'}${cellIn(rates, r, 'where') ? ` at ${cellIn(rates, r, 'where')}` : ''}`).join('; ')}</span>}
       </div>
-      {mine.length > 0 && <SetupGrid t={rates} rows={mine} hide={['unit', 'process']} edit={edit} fresh={() => ({ unit: unit.name, process, priority: String(mine.length + 1) })} addLabel="+ Place" suggest={{ rate: fields }} />}
+      {mine.length > 0 && <SetupGrid t={rates} rows={mine} hide={['unit', 'process']} edit={edit} fresh={() => ({ unit: unit.name, process })} addLabel="+ Place" suggest={{ rate: fields }} />}
     </div>
   );
 }
@@ -631,8 +633,67 @@ function RatesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const procs = view.tables.find((x) => x.part === 'processes');
   const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
   return (
-    <CardBody title="All rates" line="Every rate side by side: a unit or class, its process, where, its rate (a number an operating hour, or a field of the table) and its priority. The first row that fits a block, by priority, is the unit's assignment there.">
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])] }} suggest={{ rate: view.table?.numbers.map((f) => f.name) ?? [] }} fresh={() => ({ priority: '1' })} addLabel="+ Rate" />
+    <CardBody title="All rates" line="Every rate side by side: a unit or class, its process, where, and its rate (a number an operating hour, or a field of the table). The first row that fits a block gives the unit's rate there; where it goes, and in what order, is its path.">
+      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])] }} suggest={{ rate: view.table?.numbers.map((f) => f.name) ?? [] }} addLabel="+ Rate" />
+    </CardBody>
+  );
+}
+
+/**
+ * The paths (0130 S5): each unit's or class's lines, worked in order, rows sharing a line worked together; a process no
+ * row names is open to every unit with a rate for it. Below, what each line takes and what each process leaves on no path,
+ * as the check reads it.
+ */
+function PathsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+  const t = view.tables.find((x) => x.part === 'paths');
+  const [paths, setPaths] = useState<PathsView | null>(null);
+  const [why, setWhy] = useState('');
+  useEffect(() => {
+    let live = true;
+    schedulePaths(view.id)
+      .then((v) => live && (setPaths(v), setWhy('')))
+      .catch((e) => live && (setPaths(null), setWhy(String(e))));
+    return () => {
+      live = false;
+    };
+  }, [view]);
+  if (!t) return <Empty words="No paths table: make one in its Settings, or leave it, and each unit digs wherever its rates allow." />;
+  const units = unitsOf(view);
+  const procs = view.tables.find((x) => x.part === 'processes');
+  const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
+  const lineOf = new Map(paths?.lines.map((l) => [l.row, l]) ?? []);
+  return (
+    <CardBody title="Paths" line="Where each unit goes, line by line: a free unit takes the first released task on its earliest line, in the table's order; strip: 30-1 walks the strips the other way. Rows sharing a line are worked together. Advance no makes it wait for the line's next task. A process no row names is open: any unit with a rate digs it anywhere.">
+      <SetupGrid
+        t={t}
+        rows={allRows(t)}
+        edit={edit}
+        choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])], advance: ['', 'yes', 'no'] }}
+        fresh={() => ({ line: String(Math.max(0, ...t.rows.map((r) => Number(cellIn(t, r, 'line')) || 0)) + 1) })}
+        addLabel="+ Line"
+        empty="No paths: each unit digs wherever its rates allow, in the table's order."
+      />
+      {paths && (
+        <div className="mt-2 flex flex-col gap-0.5 text-muted-foreground" data-slot="schedule-paths-said">
+          {t.rows.map((_, r) => {
+            const l = lineOf.get(r + 1);
+            if (!l) return null;
+            return (
+              <div key={r} data-slot="schedule-path-line" data-row={r + 1} data-tasks={l.tasks}>
+                Row {r + 1}, {l.who} line {fmt(l.line, l.line % 1 ? 1 : 0)}: {l.tasks ? `${l.tasks.toLocaleString()} tasks, ${fmt(l.quantity)} ${paths.processes.find((p) => p.process === l.process)?.unit ?? ''}, ${fmt(l.hours)} h` : 'takes nothing'}
+                {l.held_above ? ' (the lines above take all it keeps)' : ''}
+              </div>
+            );
+          })}
+          {paths.processes.map((p) => (
+            <div key={p.process} data-slot="schedule-path-process" data-process={p.process} data-gap={p.gap} data-open={p.open ? 'yes' : 'no'}>
+              {p.process}: {p.open ? 'open, no path names it' : p.gap ? `${p.gap.toLocaleString()} tasks on no path (${fmt(p.gap_quantity)} ${p.unit}): ${p.gap_where}` : 'every task on a path'}
+              {p.shared ? `; ${p.shared.toLocaleString()} shared${p.shared_where ? ` (${p.shared_where})` : ''}` : ''}
+            </div>
+          ))}
+        </div>
+      )}
+      {why && <div className="mt-2 text-muted-foreground">{why}</div>}
     </CardBody>
   );
 }
@@ -1141,7 +1202,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   const WHAT: Record<string, string> = {
     processes: 'process, order, digs, field, by (leaf or blast unit), on',
     equipment: 'unit, class, calendar, arrives, leaves, count (optional: without it the rates name the units)',
-    rates: 'unit (or class), process, where, rate, priority',
+    rates: 'unit (or class), process, where, rate',
+    paths: 'unit (or class), line, process, place, advance (optional: without rows, each unit digs wherever its rates allow)',
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
@@ -1311,7 +1373,7 @@ function SetupGrid({
               </th>
             ))}
             {extra && <th className="px-1 py-0.5 text-right font-medium whitespace-nowrap">{extra.name}</th>}
-            {t.part === 'rates' && <th className="w-6" />}
+            {(t.part === 'rates' || t.part === 'paths') && <th className="w-6" />}
             <th className="w-6" />
           </tr>
         </thead>
@@ -1339,6 +1401,11 @@ function SetupGrid({
               {t.part === 'rates' && (
                 <td className="w-6">
                   <ShowReach row reach={{ ratesRow: r + 1 }} label={`The blocks rates row ${r + 1}'s where covers, on the pit`} />
+                </td>
+              )}
+              {t.part === 'paths' && (
+                <td className="w-6">
+                  <ShowReach row reach={{ pathRow: r + 1 }} label={`The blocks paths row ${r + 1}'s line takes, on the pit (pale where a line above took them)`} />
                 </td>
               )}
               <td>

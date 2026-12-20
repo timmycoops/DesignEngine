@@ -387,13 +387,25 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
     .await?
 }
 
-/// Where a rates row reaches or a unit may dig, on the scheduled table's solids (decision 0123, SS3).
+/// Where a rates row reaches, a paths row puts its unit or a unit may dig, on the scheduled table's solids (decision
+/// 0123, SS3; 0130 S5).
 #[tauri::command]
-pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, unit: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
+pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, unit.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, path_row, unit.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// What a schedule's paths cover: each line, each unit, each process (0130 S5).
+#[tauri::command]
+pub async fn schedule_paths(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathsView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_paths(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }

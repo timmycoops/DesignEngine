@@ -218,13 +218,63 @@ after the run said. A new scenario makes nine tables, a copy eight; delete and r
 Timings (release, synthetic, the large mine's size, 140,000 tasks over 110 years): the Results view with two reporting
 fields cut into all four sets of periods in 245 ms (158 ms without), 10.7 MB as JSON.
 
+**S5, paths in the engine (2026-12-21).** Tim agreed the proposal with two changes ("Go ahead", 21 December): rates
+keep an optional `where`, only to say which rate applies; and a process no path row names is open, every unit with a
+rate for it digging it anywhere in the table's order, so a new scenario starts with an empty Paths table and runs as
+before.
+
+**Paths** are a new owned part (`paths`: rows of unit or class, line, process, place, advance; `zd_core::Schedule.paths`,
+made empty with a new scenario, copied, renamed and deleted with it). A free unit goes along its path: to its earliest
+line that has a released task it may do, and the first there in the table's order. Rows sharing a line number are
+worked together, as one line. A span written high first (`strip: 30-1`) walks that level the other way. Advance is on
+by default; with it off (`no`) the unit waits for the line's next task in order, passing over only a task already taken.
+Two units wanting one task: the Units list's order decides. A task sits on a unit's earliest line that keeps it; a
+later line that keeps it too is counted, and a line the lines above wholly cover is flagged. The rates still give the
+rate: the first rates row that fits (unit or class, process, `where`), as before. `priority` is gone from the rates; a
+rates table whose priorities differ is refused, pointing to the conversion.
+
+**The check** says, a process at a time, what each unit's path holds, the tasks two paths or more share (with where in
+the fewest words, as Put in group writes them) and refuses the tasks on no path, named the same way: "Coal dig: 8 tasks
+on no path (40,000 t): strip: 5, 6; block: B1, B2." **The output** gets a Path column after Rates row (`line 3: strip:
+1-3`, empty where the process is open) and each why starts with its path line. **The reach** shows a paths row on the
+pit (bright where its line takes a block for its unit, pale where a line above took it), and a unit by path line: first
+choice where no unit has the block on an earlier line. **Who may dig a block** lists each unit by its line, with the
+paths row and the rates row. **`schedule.add_to_path`** writes picked blocks as a row of a unit's path in the fewest
+words, on the line given or after its last. **`schedule_paths`** says what each line takes (tasks, quantity, hours at
+the unit's rate), each unit's totals, and for each process whether it's open, what's shared and what's on no path.
+
+**Projects already made** are brought up as they open by `schedule.paths_from_rates`, a logged command, one undo, as
+S1 and S3 do (not a file version step): each rates row becomes a paths row (its unit or class, process, `where` as the
+place), its line the rank of its priority, so rows of one priority are worked together and the run goes as it did;
+where every priority was the same the Paths table is made empty. The priority column comes off the rates. Where a later
+rates row fitting a task had a better priority than the first that fits, the path follows the better and how many
+tasks that is is said. The app shows Paths in the tree under Rates, its grid with a Show on the pit button a row, and
+under it what each line takes and what each process leaves on no path.
+
+Tests: `zd-sched`: a span written high first walked backwards (3U, 3L, 2U, 2L, 1U, 1L at 0, 10 … 50 h); advance on
+moves to the next line while a task waits (EX1 2U 0–10, 2L 10–20, 1L 20–30), off waits for it (1L 20–30, 2U 30–40, 2L
+40–50); two units on one block settled by the Units list both ways; a line set by a field (`Thickness: <8`); an open
+process; paths rows that don't read said; the check's gap, shared blocks and covered line in words. `zd-commands`: the
+reach case with paths (a paths row and a unit on the pit, who may dig by line); a project from before paths opened,
+its four rates rows made two lines, the priority column off, and its run matching, unit, block, start and finish for
+every task, the same case with paths written by hand; a second schedule of one priority given an empty Paths table;
+one undo each; saved and opened again, nothing more; the better later row's 6 tasks said; Add to path writing two
+picked blocks as one row, the coal then not open and its 4 other tasks refused as on no path. A new scenario makes ten
+tables, a copy nine. The app bench adds a paths row, reads what its line takes and shows it on the pit.
+
+Timings (release, synthetic, the large mine's size): 100 strips of 350 blocks, two seams, 140,000 tasks, four
+excavators on paths of four lines each (two walking their strips high first, every waste block on all four paths) and
+two loaders on the open coal: the check in 940 ms (711 ms with no paths rows), the run and its output in 1,400 ms, the
+paths view in 1,075 ms. Putting blocks in the fewest words was quadratic in the blocks (81 s for the view at first);
+it now matches them by hash.
+
 ## Known limits
 
 - A table a schedule took over from the project when given it (`schedule.new` or `schedule.set`) leaves the Tables list;
   a planner who meant it as a template for several scenarios gets a copy in each later one, said.
 - Results stay linked to their schedule by name (`schedule` attribute) as well as by owner; since S2 a rename marks them
   with the new name in the same run.
-- The output's path line comes with S5. Reporting fields are worked out when shown and not written on the output: a
+- Reporting fields are worked out when shown and not written on the output: a
   table changed since the run is said, and Run again matches them to what was dug. Changing a field's rule or unit
   counts as a change to the table.
 - A field worked out by its formula from its inputs (a strip ratio column) can't be carried: report its inputs instead.
@@ -235,5 +285,11 @@ fields cut into all four sets of periods in 245 ms (158 ms without), 10.7 MB as 
 - Blocks by when dug colours a leaf's solids by that leaf's period; the by-leaf table coloured a block by its last
   leaf's. A blast unit's task covering two blocks (`B1+B2`) is one leaf of its own and matches no solid, as before.
 - Start and finish are kept both as times in words and as clock hours, so the output reads in a grid as it did.
+- The why names the path line a task was taken on, not the task a unit waited on with advance off; Snapshot-style "why
+  is EX2 idle" waits for S6's equipment window.
+- Paths are edited as a grid for now; the equipment window (S6) draws them on the pit, a line at a time, with the rest
+  greyed. Add to path is a command and Python call until then.
+- A unit's place is filter words: a place that names a level or field the table hasn't is refused; one that keeps no
+  block is flagged as a line the lines above cover only when another line keeps its blocks.
 - The tree's check marks are for the scenario open only: the others would each need their check run, which waits until
   it is cheap on the large mine.

@@ -1,0 +1,402 @@
+//! Equipment paths in the commands (decision 0130, S5): `schedule.paths_from_rates` turns a schedule's rates priorities
+//! into path lines (run on open for a schedule made before paths, and on asking), `schedule.add_to_path` writes picked
+//! blocks as a line of a unit's path, and [`schedule_paths`] says what each line, unit and process covers.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use zd_core::{Body, Change, INPUT_COLUMN, ObjectId, ObjectKind, Project, Table};
+
+use super::schedule::SCHEDULES_LAYER;
+use super::schedule_setup::{SETUP_PARTS, checked_setup, checked_setup_with, owned_by, rows_written, setup_table, table_object, words_of};
+use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
+
+/// The columns a Paths table is written with, as words.
+fn path_columns() -> Vec<String> {
+    SETUP_PARTS.iter().find(|(k, _)| *k == "paths").expect("a paths part").1.iter().map(|c| c.trim_end_matches('#').to_string()).collect()
+}
+
+/// Whether a schedule was made before paths (0130 S5): it reads rates and has no Paths part. What
+/// `schedule.paths_from_rates` brings up as the project opens.
+pub fn paths_older(project: &Project, id: ObjectId) -> bool {
+    matches!(project.object(id).map(|o| &o.body), Some(Body::Schedule(s)) if s.paths.is_none() && s.rates.is_some())
+}
+
+/// A table's written columns and its rows as words, calculated columns and the input column left out.
+fn words_table(t: &Table) -> (Vec<String>, Vec<Vec<String>>) {
+    let columns: Vec<String> = t.columns.iter().filter(|c| c.name != INPUT_COLUMN && !t.calculated.iter().any(|k| k.name == c.name)).map(|c| c.name.clone()).collect();
+    let rows = (0..t.rows()).map(|r| columns.iter().map(|c| t.column(c).map(|k| words_of(&k.values, r)).unwrap_or_default()).collect()).collect();
+    (columns, rows)
+}
+
+/// `schedule.paths_from_rates`: a schedule's rates priorities made path lines (0130 S5). Each rates row becomes a paths
+/// row (its unit or class, its process, its `where` as the place), its line the rank of its priority, so rows of one
+/// priority share a line and a run goes as it did; where every row has the same priority the Paths table is made empty,
+/// each unit digging wherever its rates allow in the table's order, as they did. The priority column is taken off the
+/// rates. Where a later rates row fitting a task had a better priority than the first that fits (which set the order
+/// before), the path follows the better one, and how many tasks that is is said. One undo.
+pub struct PathsFromRates;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathsFromRatesParams {
+    pub schedule: ObjectId,
+}
+
+impl Command for PathsFromRates {
+    type Params = PathsFromRatesParams;
+    const NAME: &'static str = "schedule.paths_from_rates";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make a schedule's rates priorities its equipment paths: a path line a rates row, lines in priority order, the priority column taken off the rates",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![],
+            outputs: vec![Field::object("paths", ObjectKind::Table, "Its Paths table")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(s) = &o.body else {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        };
+        let rates_o = s.rates.map(|id| table_object(inputs, id)).transpose()?.ok_or_else(|| CommandError::Invalid(format!("{} has no rates table to make paths from", o.name)))?;
+        let Body::Table(rates) = &rates_o.body else { unreachable!("a table") };
+        let paths_o = s.paths.and_then(|id| inputs.object(id).ok());
+        if let Some(Body::Table(t)) = paths_o.map(|x| &x.body)
+            && (0..t.rows()).any(|r| t.columns.iter().any(|c| !words_of(&c.values, r).trim().is_empty()))
+        {
+            return Err(CommandError::Invalid(format!("{} has paths already in {}: edit them there", o.name, paths_o.map(|x| x.name.as_str()).unwrap_or_default())));
+        }
+
+        let (columns, rows) = words_table(rates);
+        let at = |name: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(name));
+        let prio_at = at("priority");
+        let mut priorities = Vec::with_capacity(rows.len());
+        for (r, row) in rows.iter().enumerate() {
+            let w = prio_at.map(|k| row[k].trim()).unwrap_or("");
+            priorities.push(match w {
+                "" => 1.0,
+                w => w.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| CommandError::Invalid(format!("{}: rates row {}'s priority {w:?} isn't a number", rates_o.name, r + 1)))?,
+            });
+        }
+        let mut distinct = priorities.clone();
+        distinct.sort_by(f64::total_cmp);
+        distinct.dedup();
+        let cell = |row: &[String], name: &str| at(name).map(|k| row[k].clone()).unwrap_or_default();
+        let path_rows: Vec<Vec<String>> = if distinct.len() > 1 {
+            rows.iter()
+                .zip(&priorities)
+                .map(|(row, pr)| {
+                    let line = distinct.iter().position(|d| d == pr).expect("listed") + 1;
+                    vec![cell(row, "unit"), line.to_string(), cell(row, "process"), cell(row, "where"), String::new()]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        // Where the old order and the paths could differ: a later rates row fitting a task with a better priority than
+        // the first that fits, which gave the task its priority before.
+        let mut differ = String::new();
+        if distinct.len() > 1 {
+            let stripped = without_priority(rates);
+            match checked_setup_with(inputs.project(), o.id, Some((&stripped, None))) {
+                Ok((_, _, _, ready)) => {
+                    let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
+                    let mut count = 0usize;
+                    let mut first = None;
+                    for (u, unit) in fleet.units.iter().enumerate() {
+                        for (t, task) in plan.tasks.iter().enumerate() {
+                            let Some(fit) = assign.fit(fleet, u, task) else { continue };
+                            let given = priorities[fit.row - 1];
+                            let best = fleet.rows.iter().enumerate().filter(|(i, r)| unit.is(&r.who) && r.process == task.process && assign.keeps(*i, task.row)).map(|(_, r)| priorities[r.row - 1]).fold(f64::INFINITY, f64::min);
+                            if best < given {
+                                count += 1;
+                                first.get_or_insert_with(|| format!("{} on {}", unit.name, plan.task_words(t)));
+                            }
+                        }
+                    }
+                    if count > 0 {
+                        differ = format!("; for {} task{} a later rates row had a better priority than the first that fits, and its path line follows the better (first {})", zd_sched::amount(count as f64), if count == 1 { "" } else { "s" }, first.unwrap_or_default());
+                    }
+                }
+                Err(e) => differ = format!("; not compared with the old order, as its setup doesn't check: {e}"),
+            }
+        }
+
+        let mut changes = Vec::new();
+        let paths_table = setup_table(SETUP_PARTS.iter().find(|(k, _)| *k == "paths").expect("a paths part").1, &path_rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect::<Vec<_>>());
+        let paths_name = match paths_o {
+            Some(x) => {
+                changes.push(Change::revise_body(x, Body::Table(Arc::new(paths_table))));
+                x.name.clone()
+            }
+            None => {
+                let base = format!("{} paths", o.name);
+                let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
+                let name = std::iter::once(base.clone()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name");
+                let id = ObjectId::new();
+                let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
+                let mut next = (**s).clone();
+                next.paths = Some(id);
+                changes.push(Change::CreateAs { id, name: name.clone(), layer, attributes: owned_by(o.id, Default::default()), body: Body::Table(Arc::new(paths_table)) });
+                changes.push(Change::revise_body(o, Body::Schedule(Arc::new(next))));
+                name
+            }
+        };
+        let mut said = if path_rows.is_empty() {
+            format!("made {paths_name}, empty: every unit digs wherever its rates allow, in the table's order, as its rates' one priority had it")
+        } else {
+            format!("made {paths_name} from its rates' priorities: {} rows on {} lines{differ}", path_rows.len(), distinct.len())
+        };
+        if prio_at.is_some() {
+            changes.push(Change::revise_body(rates_o, Body::Table(Arc::new(without_priority(rates)))));
+            said.push_str(&format!("; priority taken off {}", rates_o.name));
+        }
+        Ok(Outcome::new(changes).message(format!("{}: {said}", o.name)))
+    }
+}
+
+/// A rates table with its priority column taken off: the order a unit goes in is its path now.
+fn without_priority(rates: &Table) -> Table {
+    let mut next = rates.clone();
+    next.columns.retain(|c| !c.name.eq_ignore_ascii_case("priority"));
+    next
+}
+
+/// `schedule.add_to_path` (0130 S5): picked blocks made a line of a unit's path, in the fewest filter words that keep
+/// exactly them, as Put in group writes them; a row a run of strips sharing their blocks, each on the line given (the
+/// unit's next line when none is). A schedule with no Paths table is given one. One undo.
+pub struct AddToPath;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddToPathParams {
+    pub schedule: ObjectId,
+    /// The unit or class whose path it goes on.
+    pub unit: String,
+    /// The process.
+    pub process: String,
+    /// The line; none puts it after the unit's last.
+    #[serde(default)]
+    pub line: Option<f64>,
+    /// Whether the unit may go on past a task on it not yet released; none is yes.
+    #[serde(default)]
+    pub advance: Option<bool>,
+    /// The blocks, each its words from the table's top level down to its block level.
+    pub blocks: Vec<Vec<String>>,
+}
+
+impl Command for AddToPath {
+    type Params = AddToPathParams;
+    const NAME: &'static str = "schedule.add_to_path";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Add picked blocks to a unit's path: a line in the fewest words that keep exactly them",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![
+                Field::new("unit", FieldType::Text, "The unit or class"),
+                Field::new("process", FieldType::Text, "The process"),
+                Field::new("line", FieldType::Number { unit: "" }, "The line; none after the unit's last"),
+                Field::new("blocks", FieldType::Text, "The blocks, each its words down to its block level"),
+            ],
+            outputs: vec![Field::object("paths", ObjectKind::Table, "The Paths table, rows added")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let o = inputs.object(p.schedule)?;
+        let Body::Schedule(s) = &o.body else {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        };
+        let (unit, process) = (p.unit.trim(), p.process.trim());
+        if unit.is_empty() || process.is_empty() {
+            return Err(CommandError::Invalid("name the unit and the process the blocks go on the path for".into()));
+        }
+        if p.blocks.is_empty() {
+            return Err(CommandError::Invalid("pick the blocks to add to the path".into()));
+        }
+        let table_id = s.table.ok_or_else(|| CommandError::Invalid(format!("{} has no table picked", o.name)))?;
+        let table_o = table_object(inputs, table_id)?;
+        let Body::Table(table) = &table_o.body else { unreachable!("a table") };
+        let levels = table.level_names();
+        let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
+        let places = zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
+
+        let paths_o = s.paths.and_then(|id| inputs.object(id).ok());
+        let (columns, mut rows) = match paths_o.map(|x| &x.body) {
+            Some(Body::Table(t)) => words_table(t),
+            _ => (path_columns(), Vec::new()),
+        };
+        let at = |name: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(name));
+        let line = match p.line {
+            Some(x) if x.is_finite() => x,
+            Some(_) => return Err(CommandError::Invalid("the line is a number, 1 first".into())),
+            None => {
+                let mine = rows.iter().filter(|r| at("unit").is_some_and(|k| r[k].trim().eq_ignore_ascii_case(unit))).filter_map(|r| at("line").and_then(|k| r[k].trim().parse::<f64>().ok()));
+                mine.fold(0.0f64, f64::max).floor() + 1.0
+            }
+        };
+        let advance = match p.advance {
+            Some(false) => "no",
+            _ => "",
+        };
+        for place in &places {
+            let cells = [("unit", unit.to_string()), ("line", zd_sched::paths::words_of(line)), ("process", process.to_string()), ("place", place.clone()), ("advance", advance.to_string())];
+            rows.push(columns.iter().map(|c| cells.iter().find(|(k, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default()).collect());
+        }
+        let picked = p.blocks.len();
+        let said = format!("{unit}'s line {} for {process} is {}, {} block{}", zd_sched::paths::words_of(line), places.join(" and "), zd_sched::amount(picked as f64), if picked == 1 { "" } else { "s" });
+        match paths_o {
+            Some(x) => {
+                let Body::Table(t) = &x.body else { return Err(CommandError::Invalid(format!("{}'s paths {} isn't a table", o.name, x.name))) };
+                let next = rows_written(t, &columns, &rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", x.name)))?;
+                Ok(Outcome::new(vec![Change::revise_body(x, Body::Table(Arc::new(next)))]).message(format!("{}: {said}", x.name)))
+            }
+            None => {
+                let base = format!("{} paths", o.name);
+                let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
+                let name = std::iter::once(base.clone()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name");
+                let id = ObjectId::new();
+                let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
+                let mut next = (**s).clone();
+                next.paths = Some(id);
+                let spec = SETUP_PARTS.iter().find(|(k, _)| *k == "paths").expect("a paths part").1;
+                let table = setup_table(spec, &rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect::<Vec<_>>());
+                let changes = vec![Change::CreateAs { id, name: name.clone(), layer, attributes: owned_by(o.id, Default::default()), body: Body::Table(Arc::new(table)) }, Change::revise_body(o, Body::Schedule(Arc::new(next)))];
+                Ok(Outcome::new(changes).message(format!("{}: made {name}; {said}", o.name)))
+            }
+        }
+    }
+}
+
+/// A line of a path and what it takes (0130 S5).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathLineView {
+    /// Its row in the Paths table, from 1.
+    pub row: usize,
+    /// The unit or class it's for, and the units that are.
+    pub who: String,
+    pub units: Vec<String>,
+    pub line: f64,
+    pub process: String,
+    pub place: String,
+    pub advance: bool,
+    /// The tasks it takes (those a line above doesn't), their quantity in the process's unit, and the operating hours
+    /// at each unit's rate.
+    pub tasks: usize,
+    pub quantity: f64,
+    pub hours: f64,
+    /// Whether the lines above it on a unit's path take everything its place keeps.
+    pub held_above: bool,
+}
+
+/// What a unit's path takes of a process.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathUnitView {
+    pub unit: String,
+    pub process: String,
+    pub tasks: usize,
+    pub quantity: f64,
+    pub hours: f64,
+}
+
+/// What the paths cover of a process: open to every unit when no row names it; the tasks two paths or more share and
+/// those on no path, each with where in the fewest words.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathProcessView {
+    pub process: String,
+    pub unit: String,
+    pub open: bool,
+    pub shared: usize,
+    pub shared_where: String,
+    pub gap: usize,
+    pub gap_quantity: f64,
+    pub gap_where: String,
+}
+
+/// A schedule's paths worked out against its table (0130 S5): each line, each unit, each process.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathsView {
+    pub lines: Vec<PathLineView>,
+    pub units: Vec<PathUnitView>,
+    pub processes: Vec<PathProcessView>,
+}
+
+/// What a schedule's paths cover, as its check reads its setup now. Refused while the check doesn't pass, naming why.
+pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, String> {
+    let (_, _, t, ready) = checked_setup(project, id)?;
+    let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
+    let mut view = PathsView::default();
+    let where_of = |tasks: &[usize]| -> String {
+        let levels = t.level_names();
+        let Ok((strip, block)) = zd_sched::tasks::strip_and_block(&levels) else { return String::new() };
+        let words = t.level_words();
+        let mut blocks: Vec<Vec<String>> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &k in tasks {
+            let b: Vec<String> = (0..=block).map(|lv| words[lv][plan.tasks[k].row].clone()).collect();
+            if seen.insert(b.clone()) {
+                blocks.push(b);
+            }
+        }
+        if blocks.is_empty() { String::new() } else { zd_sched::paths::blocks_in_words(&t, &levels, strip, block, &blocks).map(|w| w.join(" and ")).unwrap_or_default() }
+    };
+    let held: Vec<(usize, usize)> = reach.covered();
+    for r in &reach.rows {
+        let mut line = PathLineView { row: r.row, who: r.who.clone(), line: r.line, process: plan.processes[r.process].name.clone(), place: r.place.clone(), advance: r.advance, ..PathLineView::default() };
+        for (u, steps) in reach.steps.iter().enumerate() {
+            if !fleet.units[u].is(&r.who) {
+                continue;
+            }
+            line.units.push(fleet.units[u].name.clone());
+            for (s, step) in steps.iter().enumerate() {
+                if held.contains(&(u, s)) && step.rows.contains(&r.row) {
+                    line.held_above = true;
+                }
+                for (k, &task) in step.tasks.iter().enumerate().filter(|(k, _)| step.from[*k] == Some(r.row)) {
+                    line.tasks += 1;
+                    line.quantity += plan.tasks[task].quantity;
+                    line.hours += plan.tasks[task].quantity / step.fits[k].rate;
+                }
+            }
+        }
+        view.lines.push(line);
+    }
+    for (u, steps) in reach.steps.iter().enumerate() {
+        for (p, process) in plan.processes.iter().enumerate() {
+            let mut each = PathUnitView { unit: fleet.units[u].name.clone(), process: process.name.clone(), ..PathUnitView::default() };
+            for step in steps {
+                for (k, &task) in step.tasks.iter().enumerate().filter(|(_, task)| plan.tasks[**task].process == p) {
+                    each.tasks += 1;
+                    each.quantity += plan.tasks[task].quantity;
+                    each.hours += plan.tasks[task].quantity / step.fits[k].rate;
+                }
+            }
+            if each.tasks > 0 {
+                view.units.push(each);
+            }
+        }
+    }
+    for (p, process) in plan.processes.iter().enumerate() {
+        let mine: Vec<usize> = (0..plan.tasks.len()).filter(|&k| plan.tasks[k].process == p).collect();
+        let shared: Vec<usize> = mine.iter().copied().filter(|&k| reach.holders[k].len() > 1).collect();
+        let gap: Vec<usize> = mine.iter().copied().filter(|&k| reach.holders[k].is_empty()).collect();
+        view.processes.push(PathProcessView {
+            process: process.name.clone(),
+            unit: plan.units[p].clone(),
+            open: reach.open[p],
+            shared: shared.len(),
+            shared_where: where_of(&shared),
+            gap: gap.len(),
+            gap_quantity: gap.iter().map(|&k| plan.tasks[k].quantity).sum(),
+            gap_where: where_of(&gap),
+        });
+    }
+    Ok(view)
+}

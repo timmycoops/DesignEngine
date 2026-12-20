@@ -9,9 +9,11 @@
 //!   factor on the unit's hours, 0 or more; empty 1). Units are taken in the order listed, the order free units choose
 //!   in. With none, the units are the names the rates table gives, on
 //!   the only calendar.
-//! - **Rates**: `unit` (a unit or a class), `process`, `where` (a filter, `strip: 1-5; seam: U`; empty is everywhere),
-//!   `rate` (an operating hour in the process field's unit, or a number field's name for a rate a leaf) and `priority`
-//!   (1 first; empty is 1). The first row that fits a unit and a task gives its rate and priority.
+//! - **Rates**: `unit` (a unit or a class), `process`, `where` (a filter, `strip: 1-5; seam: U`; empty is everywhere)
+//!   and `rate` (an operating hour in the process field's unit, or a number field's name for a rate a leaf). The first
+//!   row that fits a unit and a task gives its rate; 0 forbids it. Where a unit goes and in what order is its path
+//!   (`paths`, 0130 S5): a `priority` column from before paths is refused where its rows differ, until they are made
+//!   path lines.
 //! - **Calendars**: `calendar` (its name; no column, one calendar), `from` (a date), `hours` (rostered a day),
 //!   `availability` and `utilisation` (%, empty 100) and `count` (a factor on the hours of each unit on it from that
 //!   date, 0 or more; empty 1). Rows may come in any order: each calendar's are sorted by date, a date given twice
@@ -93,8 +95,6 @@ pub struct RateRow {
     pub where_words: String,
     pub when: BTreeMap<String, String>,
     pub rate: RateOf,
-    /// 1 first.
-    pub priority: f64,
 }
 
 /// The units and the rates rows: who may do what, where, and how fast.
@@ -117,7 +117,7 @@ impl Fleet {
             if !fleet.units.iter().any(|u| u.name == *unit) {
                 fleet.units.push(Unit { name: unit.to_string(), class: String::new(), calendar: calendar.into(), arrives: None, leaves: None, count: 1.0 });
             }
-            fleet.rows.push(RateRow { row: i + 1, who: unit.to_string(), process: *process, where_words: String::new(), when: BTreeMap::new(), rate: RateOf::Hourly(*rate), priority: 1.0 });
+            fleet.rows.push(RateRow { row: i + 1, who: unit.to_string(), process: *process, where_words: String::new(), when: BTreeMap::new(), rate: RateOf::Hourly(*rate) });
         }
         fleet
     }
@@ -348,8 +348,11 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
     let rate_words = words(column(table, "rates", "rate")?);
     let rates = numbers(column(table, "rates", "rate")?);
     let wheres = words_or_empty(table, "where");
+    // Priorities were the order before paths (0130 S5): rows giving different ones are refused until they're path lines.
     let priority_words = words_or_empty(table, "priority");
-    let priorities = optional(table, "priority").map(numbers).unwrap_or_else(|| vec![None; table.rows()]);
+    if let Some(r) = (1..table.rows()).find(|&r| priority_words[r].trim() != priority_words[0].trim()) {
+        return Err(format!("rates rows 1 and {} give different priorities: the order a unit goes in is its path now. Make paths from rates turns them into path lines", r + 1));
+    }
     let given = equipment.is_some();
     let mut units = equipment.unwrap_or_default();
     let mut rows = Vec::new();
@@ -378,12 +381,7 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
             None => RateOf::Field(rate_words[r].clone()),
         };
         let when = zd_core::filter_from_words(&wheres[r]).map_err(|e| format!("{what}: where {e}"))?;
-        let priority = match priorities[r] {
-            Some(x) if x.is_finite() => x,
-            None if priority_words[r].is_empty() => 1.0,
-            _ => return Err(format!("{what}: priority is {:?}, a number", priority_words[r])),
-        };
-        rows.push(RateRow { row, who: who[r].clone(), process, where_words: wheres[r].clone(), when, rate, priority });
+        rows.push(RateRow { row, who: who[r].clone(), process, where_words: wheres[r].clone(), when, rate });
     }
     if units.is_empty() {
         return Err("the rates table has no rows".into());
@@ -454,7 +452,6 @@ pub(crate) mod tests {
                 text("process", &["Waste dig", "Waste dig", "Drill", "Charge"]),
                 text("where", &["strip: 1-3; seam: L", "", "", ""]),
                 text("rate", &["1800", "1000", "Insitu\\Drill\\rate", "50"]),
-                TableColumn::number("priority", "", vec![None, Some(2.0), None, None]),
             ]),
             &worked,
             &["Charge".to_string()],
@@ -464,7 +461,6 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(fleet.rows.len(), 3, "the row for Charge, switched off, is passed over");
         assert_eq!(fleet.rows[0].when.get("seam").map(String::as_str), Some("L"));
-        assert_eq!((fleet.rows[1].priority, fleet.rows[0].priority), (2.0, 1.0));
         assert_eq!(fleet.rows[2].rate, RateOf::Field("Insitu\\Drill\\rate".into()));
         assert!(fleet.units[1].is("pc5500"));
         let downtime = downtime_from_table(&table(vec![text("who", &["Fleet"]), text("from", &["2027-12-24"]), text("to", &["2027-12-27"]), text("reason", &["Christmas"])])).unwrap();

@@ -71,7 +71,7 @@ fn rules(columns: &[(&str, &[&str])]) -> Vec<Rule> {
 /// The schedule, everything done, round the clock from 1 January 2027.
 fn schedule(t: &Table, plan: &Plan, fleet: &Fleet) -> Vec<Event> {
     let assign = Assign::new(t, plan, fleet).unwrap();
-    let s = sequence(plan, fleet, &assign, &round_the_clock(fleet), &Timeline { start: day(2027, 1, 1) });
+    let s = sequence(plan, &crate::paths::Reach::everywhere(t, plan, fleet, &assign), &round_the_clock(fleet), &Timeline { start: day(2027, 1, 1) });
     assert!(s.undone.is_empty(), "{} tasks undone", s.undone.len());
     s.events
 }
@@ -280,7 +280,7 @@ fn timing_the_large_mine_s_size() {
     let fleet = Fleet::simple("", &[("DR1", 0, 50.0), ("DR2", 0, 50.0), ("CH1", 1, 5_000.0), ("SF1", 2, 2.0), ("EX1", 3, 2_000.0), ("EX2", 3, 2_000.0), ("EX3", 3, 2_000.0)]);
     let assign = Assign::new(&t, &plan, &fleet).unwrap();
     let started = std::time::Instant::now();
-    let s = sequence(&plan, &fleet, &assign, &round_the_clock(&fleet), &Timeline { start: day(2027, 1, 1) });
+    let s = sequence(&plan, &crate::paths::Reach::everywhere(&t, &plan, &fleet, &assign), &round_the_clock(&fleet), &Timeline { start: day(2027, 1, 1) });
     let scheduled = started.elapsed().as_secs_f64() * 1000.0;
     assert!(s.undone.is_empty());
     println!("{} leaves, {} tasks; {}; linked in {linked:.0} ms, scheduled in {scheduled:.0} ms", t.rows(), plan.tasks.len(), plan.links_said());
