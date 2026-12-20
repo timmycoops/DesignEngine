@@ -90,8 +90,8 @@ const inputsOf = (role: string) => [...document.querySelectorAll<HTMLElement>(`[
 const marks = () => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => [p.dataset.part, p.dataset.mark]));
 
 const RESERVES = (() => {
-  const lines = ['Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)'];
-  for (let s = 1; s <= 6; s++) for (let b = 1; b <= 4; b++) for (const [seam, waste, coal] of [['U', 300000, 40000], ['L', 180000, 52000]] as const) lines.push(`S${s},B${b},${seam},${waste},${coal}`);
+  const lines = ['Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t),Scheduled\\Coal\\ash (%)'];
+  for (let s = 1; s <= 6; s++) for (let b = 1; b <= 4; b++) for (const [seam, waste, coal, ash] of [['U', 300000, 40000, 12], ['L', 180000, 52000, 18]] as const) lines.push(`S${s},B${b},${seam},${waste},${coal},${ash}`);
   return `${lines.join('\n')}\n`;
 })();
 const CALENDAR_CSV = 'calendar,from,hours,availability,utilisation,count,note\nSite,2027-03-01,20,85,80,,Wet season\nSite,2028-01-01,24,90,85,,\n';
@@ -126,6 +126,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const table = imported.record.outputs.find((o) => o.change === 'created')?.id ?? '';
   await show(imported.summary);
   await show((await runCommand('table.levels', { table, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Seam', positions: ['U', 'L'], fixed: true }] })).summary);
+  // Its coal's ash weighted by the coal's tonnes, for a reporting field (0130, S4).
+  await show((await runCommand('table.fields', { table, fields: [{ name: 'Scheduled\\Coal\\tonnes', rule: { by: 'sum' } }, { name: 'Scheduled\\Coal\\ash', rule: { by: 'weighted_by', field: 'tonnes' } }] })).summary);
   // A box solid a leaf, strip s at y 50(s-1), block b at x 100(b-1), U from 0 to 10 m down to L from -20 to -10 m.
   const faces = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
   const cells: { object: string; attribute: string; value: string }[] = [];
@@ -159,11 +161,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('the check refuses at first, Run off', !!refusing && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, refusing?.textContent);
   await picture?.('schedule-1-new');
 
-  // The tree (0130, S2): Base opened out into its seven parts, Settings shown; under Inputs the reserves it digs from and
+  // The tree (0130, S2; S4): Base opened out into its nine parts, Settings shown; under Inputs the reserves it digs from and
   // the site calendar and downtime, each read by Base; the check's marks on its parts, some to fix.
-  const parts = await until(() => (document.querySelectorAll('[data-slot="scenario-part"][data-scenario="Base"]').length === 7 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => p.dataset.part) : null));
+  const parts = await until(() => (document.querySelectorAll('[data-slot="scenario-part"][data-scenario="Base"]').length === 9 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => p.dataset.part) : null));
   const crumb = q<HTMLElement>('[data-slot="schedule-crumb"]');
-  expect('the tree: Base opened out into its seven parts, Settings in the dock', parts?.join(',') === 'settings,processes,equipment,rates,dependencies,groups,results' && crumb?.dataset.show === 'settings' && /Base › Settings/.test(crumb?.textContent ?? ''), { parts, crumb: crumb?.textContent });
+  expect('the tree: Base opened out into its nine parts, Settings in the dock', parts?.join(',') === 'settings,processes,equipment,rates,dependencies,groups,periods,fields,results' && crumb?.dataset.show === 'settings' && /Base › Settings/.test(crumb?.textContent ?? ''), { parts, crumb: crumb?.textContent });
   const deposit = await until(() => (inputsOf('deposit').length ? inputsOf('deposit') : null));
   expect('Inputs: Sample reserves to dig from, the Site calendar and downtime, each read by Base', deposit?.join() === 'Sample reserves:1' && inputsOf('calendars').join() === 'Site calendar:1' && inputsOf('downtime').join() === 'Site downtime:1', { deposit, calendars: inputsOf('calendars'), downtime: inputsOf('downtime') });
   const fixMarks = await until(() => (Object.values(marks()).includes('fix') ? marks() : null));
@@ -379,6 +381,34 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
   expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);
+  // Reporting fields (0130, S4): ash ticked on the Reporting fields part, carried by Coal dig; on the output schedule it
+  // is a column of By period and a chart and a figure of the reports, weighted by tonnes over the whole schedule:
+  // (40,000 t × 12 % + 52,000 t × 18 %) / 92,000 t = 15.39 %, not the 15 % its seams averaged give.
+  q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="fields"]')?.click();
+  const all = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)];
+  const ashPick = await until(() => all('[data-slot="schedule-field-pick"]').find((e) => e.getAttribute('aria-label')?.startsWith('Report Scheduled\\Coal\\ash, carried by Coal dig')) ?? null);
+  expect('Reporting fields: ash offered, carried by Coal dig, the fields each process digs left out', !!ashPick && !q('[data-slot="schedule-field-pick"][aria-label*="tonnes"]'), document.querySelectorAll('[data-slot="schedule-field-pick"]').length);
+  ashPick?.click();
+  const ashTotal = await until(() => all('[data-slot="schedule-field-total"]').find((e) => e.dataset.field === 'Scheduled\\Coal\\ash') ?? null, 10_000);
+  const ash = Number(ashTotal?.dataset.total ?? NaN);
+  expect('ticked: the whole schedule\'s ash weighted by tonnes, 15.39 %', Math.abs(ash - 1_416_000 / 92_000) < 1e-9, ash);
+  expect('the tree counts one reporting field', marks().fields === '' && q('[data-slot="scenario-part"][data-scenario="Base"][data-part="fields"]')?.textContent?.endsWith('1') === true, q('[data-slot="scenario-part"][data-part="fields"]')?.textContent);
+  await picture?.('schedule-6c-reporting-fields');
+  q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="results"]')?.click();
+  const fieldBars = await until(() => (q('[data-slot="schedule-reports"] [data-slot="schedule-period-bars"]')?.getAttribute('data-fields') === '1' ? true : null));
+  const byPeriod = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-ribbon"] button')].find((b) => b.textContent === 'By period');
+  byPeriod?.click();
+  const fieldCells = await until(() => (document.querySelectorAll('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]').length > 0 ? document.querySelectorAll<HTMLElement>('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]') : null));
+  const firstAsh = fieldCells?.[0]?.textContent ?? '';
+  expect('the output schedule: ash a chart of the reports and a column of By period, between 12 and 18 %', !!fieldBars && !!fieldCells && Number(firstAsh) >= 12 && Number(firstAsh) <= 18, { bars: !!fieldBars, first: firstAsh });
+  await picture?.('schedule-6d-by-period-fields');
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-ribbon"] button')].find((b) => b.textContent === 'Gantt')?.click();
+  q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="periods"]')?.click();
+  const periodsCounted = await until(() => q<HTMLElement>('[data-slot="schedule-periods-count"]'));
+  expect('Reporting periods: its rows, and how many its last run was cut into', !!periodsCounted && Number(periodsCounted.dataset.periods) > 300, periodsCounted?.dataset.periods);
+  q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="results"]')?.click();
+  await until(() => q('[data-slot="schedule-results"]'));
+
   // The page shows the schedule picked on the Schedule side.
   const base = pickedSchedule();
   const first = base ? await scheduleTask(base, 0).catch(() => null) : null;
@@ -555,7 +585,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
   await until(() => (timeNow() === 744 ? true : null), 3000);
   expect("a period's row takes the date to its start", !!toJan);
-  button('Event log', ribbonOf)?.click();
+  button('Lines', ribbonOf)?.click();
   // In sight: the row's box inside the list's, below its head row.
   const inSight = (list: string, row: string) => {
     const box = q(list)?.getBoundingClientRect();
@@ -563,7 +593,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     return !!box && !!r && r.top >= box.top + 18 && r.bottom <= box.bottom + 1;
   };
   const logNow = await until(() => (Number(q('[data-slot="schedule-log"]')?.dataset.now ?? 0) >= 1 && inSight('[data-slot="schedule-log"]', '[data-slot="schedule-log-row"][data-now="yes"]') ? q('[data-slot="schedule-log"]') : null), 5000);
-  expect('Event log: 96 rows, those under way at the date marked and in sight', logNow?.dataset.rows === '96', { rows: logNow?.dataset.rows, now: logNow?.dataset.now });
+  expect('Lines: 96 rows, those under way at the date marked and in sight', logNow?.dataset.rows === '96', { rows: logNow?.dataset.rows, now: logNow?.dataset.now });
   await picture?.('schedule-6k-event-log');
   button('By leaf', ribbonOf)?.click();
   const leafNow = await until(() => (Number(q('[data-slot="schedule-leaf-rows"]')?.dataset.now ?? 0) >= 1 && inSight('[data-slot="schedule-leaf-rows"]', '[data-slot="schedule-leaf-row"][data-state="digging"]') ? q('[data-slot="schedule-leaf-rows"]') : null), 5000);

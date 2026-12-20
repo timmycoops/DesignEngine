@@ -1,6 +1,6 @@
 //! What a schedule's Results tab shows (decision 0100, S2; 0120; 0130, S3): read from the one output its last run wrote,
 //! its periods (months, quarters, years and the scenario's reporting periods) cut from it when shown, by the operating
-//! hours its units' clocks counted. The tasks go as columns of numbers (a unit, a process, a leaf, a start and a finish
+//! hours its units' clocks counted, with the scenario's reporting fields (S4) cut by the same shares. The tasks go as columns of numbers (a unit, a process, a leaf, a start and a finish
 //! each) for the Gantt; a task's words and why it started then are read one at a time, as the Gantt is hovered.
 
 use std::collections::HashMap;
@@ -55,6 +55,12 @@ pub struct ScheduleResultsView {
     /// Whether the periods split a task by its units' clocks as the run counted them: false for an output from before
     /// clocks were kept whose setup no longer checks, split by clock hours.
     pub by_operating_hours: bool,
+    /// Its reporting fields (S4), beyond what each process did and the strip ratio, each carried by a process's tasks.
+    pub fields: Vec<super::schedule_fields::ReportFieldView>,
+    /// What of its reporting fields can't be read, or that the table has changed since the run.
+    pub fields_said: Vec<String>,
+    /// Its reporting fields part, none until one is made.
+    pub fields_part: Option<ObjectId>,
     pub tasks: TasksView,
     /// Each leaf's words at each level, a task's `leaf` an index into these.
     pub leaves: Vec<Vec<String>>,
@@ -99,6 +105,8 @@ pub struct PeriodsView {
     pub operating: Vec<Vec<f64>>,
     /// How many leaves were finished in each period.
     pub dug: Vec<usize>,
+    /// Each reporting field's value in each period, by its rule: `fields[field][period]`.
+    pub fields: Vec<Vec<Option<f64>>>,
 }
 
 /// Every task the run placed, a column each, in the event log's order.
@@ -223,8 +231,8 @@ pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingR
 }
 
 /// A set of periods and the output cut into them, as the view has them.
-fn periods_view(what: &str, p: PeriodEdges, c: Cut) -> PeriodsView {
-    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug }
+fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>>) -> PeriodsView {
+    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug, fields }
 }
 
 /// The Results tab's view of a schedule; none until it's run.
@@ -302,19 +310,40 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
     let hours = numbers(log, "Hours");
     let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours };
     let (reporting, reporting_said) = reporting_rows(project, id);
+    let reported = super::schedule_fields::reported(project, id, output, &levels, &leaves, &tasks, &process_names);
+    // Every field's parts in one list, to be cut in one pass; each field's back by where its parts start.
+    let parts: Vec<Vec<f64>> = reported.carried.iter().flat_map(|c| c.parts.iter().cloned()).collect();
     let mut periods = Vec::new();
     if let Some(first) = first {
         let line = Timeline { start: first };
-        let cut_into = |p: &PeriodEdges| zd_sched::cut(spans, process_names.len(), units.len(), &p.edges, end_hour, &clocks);
+        let cut_into = |p: &PeriodEdges| {
+            let c = zd_sched::cut(spans, process_names.len(), units.len(), &p.edges, end_hour, &clocks);
+            let cut = zd_sched::cut_amounts(spans, &parts, &p.edges, &clocks);
+            let mut at = 0;
+            let fields = reported
+                .carried
+                .iter()
+                .map(|f| {
+                    let mine = &cut[at..at + f.parts.len()];
+                    at += f.parts.len();
+                    zd_sched::fields::period_values(f.how, mine)
+                })
+                .collect();
+            (c, fields)
+        };
         for kind in PeriodKind::ALL {
             let p = zd_sched::kind_edges(kind, &line, end_hour);
-            let c = cut_into(&p);
-            periods.push(periods_view(kind.words(), p, c));
+            let (c, fields) = cut_into(&p);
+            periods.push(periods_view(kind.words(), p, c, fields));
         }
         let p = zd_sched::period_edges(&reporting, &line, end_hour);
-        let c = cut_into(&p);
-        periods.push(periods_view("reporting", p, c));
+        let (c, fields) = cut_into(&p);
+        periods.push(periods_view("reporting", p, c, fields));
     }
+    let fields_part = match &o.body {
+        Body::Schedule(s) => s.fields,
+        _ => None,
+    };
     let unit_hours = units
         .iter()
         .enumerate()
@@ -338,6 +367,9 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         periods,
         reporting_said,
         by_operating_hours,
+        fields: reported.views,
+        fields_said: reported.said,
+        fields_part,
         tasks,
         leaves,
         output: output.id,

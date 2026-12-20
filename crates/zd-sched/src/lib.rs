@@ -15,6 +15,7 @@
 //!   best priority, then the first in the table's order, and every placement says why it started when it did.
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
+//! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
 //!
 //! Quantities come from the table and are never worked out again, so what a schedule digs adds back to the table's
 //! totals by construction. No UI here, f64 throughout, the same inputs give the same schedule.
@@ -22,6 +23,7 @@
 pub mod assign;
 pub mod calendar;
 pub mod deps;
+pub mod fields;
 pub mod groups;
 pub mod params;
 #[cfg(test)]
@@ -41,7 +43,8 @@ pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};
 pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows_from_table};
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock, clocks_from_words, clocks_words};
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
-pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, event_log, kind_edges, period_edges};
+pub use fields::{Carried, Carry, ReportField};
+pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
 pub use sequence::{Event, Release, Sequenced, Why, sequence};
 pub use setup::{Capacity, Check, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
 pub use params::{Num, ParamRead, ParamRef, Params};

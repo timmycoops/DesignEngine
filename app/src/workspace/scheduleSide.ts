@@ -32,15 +32,25 @@ const tell = () => {
   for (const listener of listeners) listener();
 };
 
-/** The parts of a scenario the tree lists and the dock shows (0130, S2): Periods and the output come with S3 and S4. */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'results';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'results'];
-export const PART_WORDS: Record<ScenarioPart, string> = { settings: 'Settings', processes: 'Processes', equipment: 'Equipment', rates: 'Rates', dependencies: 'Dependencies', groups: 'Groups', results: 'Results' };
+/** The parts of a scenario the tree lists and the dock shows (0130, S2; reporting periods and fields and the output, S4). */
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'periods', 'fields', 'results'];
+export const PART_WORDS: Record<ScenarioPart, string> = {
+  settings: 'Settings',
+  processes: 'Processes',
+  equipment: 'Equipment',
+  rates: 'Rates',
+  dependencies: 'Dependencies',
+  groups: 'Groups',
+  periods: 'Reporting periods',
+  fields: 'Reporting fields',
+  results: 'Output schedule',
+};
 
 /** What the dock shows: a part of the scenario picked, or a shared calendar or downtime table read through it. */
 export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: 'calendars' | 'downtime'; id: string };
 let focus: Focus = { kind: 'part', part: 'settings' };
-/** The setup part last shown, for the ribbon's Setup tab to go back to from Results. */
+/** The setup part last shown, for the ribbon's Setup tab to go back to from the output schedule. */
 let lastSetup: ScenarioPart = 'settings';
 export const focusNow = (): Focus => focus;
 export const lastSetupPart = (): ScenarioPart => lastSetup;
@@ -117,7 +127,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'equipment', 'dependencies', 'groups', 'periods'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'equipment', 'dependencies', 'groups', 'periods', 'fields'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {
