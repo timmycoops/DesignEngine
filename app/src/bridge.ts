@@ -848,7 +848,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1003,6 +1003,21 @@ export interface PeriodsView {
   operating: number[][];
   /** Leaves finished in each period. */
   dug: number[];
+  /** Each reporting field's value in each period, by its rule: `fields[field][period]` (0130, S4). */
+  fields: (number | null)[][];
+}
+
+/** A reporting field (0130, S4): a field of the scheduled table carried by a process's tasks, totalled by its rule. */
+export interface ReportFieldView {
+  name: string;
+  field: string;
+  process: string;
+  unit: string;
+  /** Its rule in words: `adds up`, `weighted by tonnes`. */
+  rule: string;
+  total: number | null;
+  /** Each task's own value: what it carried of a field that adds up, its leaf's value of a quality or a ratio. */
+  each: (number | null)[];
 }
 
 /** A schedule's Results tab, read from the output its last run wrote. Clock hours count from `start`'s midnight. */
@@ -1021,6 +1036,10 @@ export interface ScheduleResultsView {
   reporting_said: string | null;
   /** False for an older output whose setup no longer checks: its periods split a task by clock hours. */
   by_operating_hours: boolean;
+  /** Its reporting fields beyond each process's quantity and the strip ratio, what of them can't be read, and its part. */
+  fields: ReportFieldView[];
+  fields_said: string[];
+  fields_part: string | null;
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];

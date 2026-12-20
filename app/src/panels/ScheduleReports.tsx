@@ -13,7 +13,7 @@ import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
 import { fmt } from './format';
 import { PickedProperties } from './PropertiesPanel';
 import { dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
-import { PeriodBars, useScheduleDate } from './ScheduleResults';
+import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
 import { agrees, busy, PERIOD_KEYS, PERIOD_WORDS, periodAt } from './schedulePeriods';
 
 const share = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
@@ -112,6 +112,15 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
               <td />
             </tr>
           )}
+          {view.fields.map((f, j) => (
+            <tr key={f.name} className="border-t border-border" data-slot="schedule-period-field" data-field={f.name} data-value={periods.fields[j]?.[pick] ?? ''} title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
+              <td className="py-0.5">{f.name}</td>
+              <td className="text-right">
+                {fieldWords(periods.fields[j]?.[pick])} {f.unit}
+              </td>
+              <td />
+            </tr>
+          ))}
         </tbody>
       </table>
       <div className="text-muted-foreground" data-slot="schedule-dug-before">
@@ -150,7 +159,7 @@ function UnitsNow({ view, pick, hour }: { view: ScheduleResultsView; pick: numbe
 /** The whole schedule against the table: each process's total, and whether it equals the table's. */
 function WholeSchedule({ view }: { view: ScheduleResultsView }) {
   return (
-    <ReportPart title="The whole schedule" note="each process against the table it schedules">
+    <ReportPart title="The whole schedule" note="each process against the table it schedules, then its reporting fields">
       <table className="w-full tabular-nums">
         <tbody>
           {view.processes.map((p) => {
@@ -167,6 +176,17 @@ function WholeSchedule({ view }: { view: ScheduleResultsView }) {
               </tr>
             );
           })}
+          {view.fields.map((f) => (
+            <tr key={f.name} className="border-t border-border" data-slot="schedule-field-total" data-field={f.name} data-total={f.total ?? ''}>
+              <td className="py-0.5" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
+                {f.name}
+              </td>
+              <td className="text-right">
+                {fieldWords(f.total)} {f.unit}
+              </td>
+              <td className="w-14 pl-2 text-muted-foreground">{f.rule.startsWith('adds') ? '' : f.rule.split(' ')[0]}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </ReportPart>

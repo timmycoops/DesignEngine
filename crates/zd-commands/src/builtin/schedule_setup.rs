@@ -17,8 +17,8 @@ use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, O
 use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_ready, work_out};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
-/// The seven setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 8] = [
+/// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
+pub const SETUP_PARTS: [(&str, &[&str]); 9] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate", "priority#"]),
@@ -27,6 +27,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 8] = [
     ("dependencies", &zd_sched::deps::COLUMNS),
     ("groups", &["grouping", "group", "how", "value", "where", "order"]),
     ("periods", &zd_sched::periods::REPORTING_COLUMNS),
+    ("fields", &zd_sched::fields::COLUMNS),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -43,6 +44,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "dependencies" => s.dependencies,
         "groups" => s.groups,
         "periods" => s.periods,
+        "fields" => s.fields,
         "surface" => s.surface,
         _ => None,
     }
@@ -59,8 +61,9 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "dependencies" => s.dependencies = id,
         "groups" => s.groups = id,
         "periods" => s.periods = id,
+        "fields" => s.fields = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups, periods or surface")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups, periods, fields or surface")),
     }
     Ok(())
 }
@@ -974,7 +977,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups", "periods"] {
+    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups", "periods", "fields"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });

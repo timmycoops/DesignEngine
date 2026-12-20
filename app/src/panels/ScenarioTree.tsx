@@ -76,6 +76,14 @@ function markOf(lines: readonly CheckLineView[], part: ScenarioPart): { mark: 'o
   return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
 }
 
+/** The reporting periods' and fields' marks (0130, S4), from the open scenario's output: what can't be read, or how many fields. */
+function reportMark(results: ScheduleResultsView | null, part: 'periods' | 'fields'): { mark: 'ok' | 'fix' | 'note' | ''; words: string; tip: string } {
+  if (!results) return { mark: '', words: '', tip: '' };
+  if (part === 'periods') return results.reporting_said ? { mark: 'note', words: '!', tip: `${results.reporting_said}; the default used meanwhile` } : { mark: '', words: '', tip: '' };
+  if (results.fields_said.length) return { mark: 'note', words: '!', tip: results.fields_said.join('\n') };
+  return { mark: '', words: results.fields.length ? String(results.fields.length) : '', tip: results.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') };
+}
+
 export function ScenarioTree({ picked, objects, results, say }: { picked: ObjectSummary | null; objects: readonly ObjectSummary[]; results: ScheduleResultsView | null; say: (said: Said | null) => void }) {
   const { runRecord, openTool } = useWorkspace();
   const tree = useTree();
@@ -274,7 +282,7 @@ export function ScenarioTree({ picked, objects, results, say }: { picked: Object
               {open &&
                 SCENARIO_PARTS.map((part) => {
                   const on = lit && focus.kind === 'part' && focus.part === part;
-                  const m = part === 'results' ? { mark: '' as const, words: s.results === 1 ? 'output' : s.results ? `${s.results} tables` : '', tip: '' } : markOf(lines, part);
+                  const m = part === 'results' ? { mark: '' as const, words: s.results === 1 ? '' : s.results ? `${s.results} tables` : 'not run', tip: '' } : part === 'periods' || part === 'fields' ? reportMark(lit ? results : null, part) : markOf(lines, part);
                   const own = s.parts.find((p) => p.part === part);
                   const none = !!own && !own.id;
                   return (

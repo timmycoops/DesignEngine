@@ -4,14 +4,15 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleSolidLeaves, scheduleTask, type SolidLeavesView, type TaskWordsView } from '@/bridge';
-import { Check, Choice, Select } from '@/design-system/kit';
+import { Check, Choice, PanelButton, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
 import { cssColour } from './AnalyseView';
 import { fmt } from './format';
-import { byStart, leafSpans, leafState, startedBy, underWay } from './scheduleNow';
+import { focusPart } from '@/workspace/scheduleSide';
+import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, leafPeriods, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 
@@ -20,7 +21,7 @@ echarts.use([BarChart, CustomChart, GridComponent, TooltipComponent, MarkAreaCom
 /** What the dock's results show (decision 0123, point 8). */
 export type ResultsShow = 'gantt' | 'log' | 'periods' | 'leaves';
 const SHOWS: readonly ResultsShow[] = ['gantt', 'log', 'periods', 'leaves'];
-const SHOW_WORDS: Record<ResultsShow, string> = { gantt: 'Gantt', log: 'Event log', periods: 'By period', leaves: 'By leaf' };
+const SHOW_WORDS: Record<ResultsShow, string> = { gantt: 'Gantt', log: 'Lines', periods: 'By period', leaves: 'By leaf' };
 
 /** What the Results tab is looking at: which view, what colours the bars, keeping the rows under way in sight, and the
  * blocks in 3D. The periods and the one at the date are the Schedule side's (`scheduleDate`). */
@@ -68,7 +69,17 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
   return (
     <>
       <RibbonGroup name="Show">
-        <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="Every task on its unit, the event log, a row a period, or a row a leaf: each at the timeline's date" />
+        <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="Every task on its unit, the output's lines, a row a period, or a row a leaf: each at the timeline's date" />
+      </RibbonGroup>
+      <RibbonGroup name="Reporting fields">
+        <RibbonRow>
+          <span className="max-w-56 truncate text-muted-foreground" title={view.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') || 'Each process and the strip ratio'} data-slot="schedule-fields-shown" data-fields={view.fields.length}>
+            {view.fields.length ? view.fields.map((f) => f.name).join(', ') : 'each process, strip ratio'}
+          </span>
+          <PanelButton row onClick={() => focusPart(view.id, 'fields')} title="Tick the reserves table's fields to report, each carried by its process: no run needed" data-slot="schedule-pick-fields">
+            Pick…
+          </PanelButton>
+        </RibbonRow>
       </RibbonGroup>
       <RibbonGroup name="Periods">
         <Choice value={kind} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="What the reports, the period rows and the blocks go by: months, quarters or years" />
@@ -142,6 +153,12 @@ export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: R
           {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug by its end
         </span>
       </div>
+      {view.fields_said.length > 0 && (
+        <div className="shrink-0 text-warning" data-slot="schedule-results-fields-said" title={view.fields_said.join('\n')}>
+          Reporting fields: {view.fields_said[0]}
+          {view.fields_said.length > 1 ? ` (and ${view.fields_said.length - 1} more, on Reporting fields)` : ''}
+        </div>
+      )}
       {look.show === 'gantt' && <GanttCard view={view} look={look} span={periodSpan(periods, pick, view.end_hour)} hour={hour} />}
       {look.show === 'log' && <EventLog view={view} hour={hour} follow={look.follow} />}
       {look.show === 'periods' && <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />}
@@ -207,7 +224,7 @@ export function useChart(onReady?: (c: echarts.ECharts) => void) {
 }
 
 /**
- * A bar chart a process, one over another, each on its own axis and unit; the picked period a band laid over the bars,
+ * A bar chart a process and a reporting field, one over another, each on its own axis and unit; the picked period a band laid over the bars,
  * moved without drawing them again (the date passes six months a quarter second on the large mine's 123 years).
  */
 export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; onPick: (k: number) => void; each?: number }) {
@@ -230,7 +247,12 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
     c.on('click', (e) => typeof e.dataIndex === 'number' && onPickNow.current(e.dataIndex));
     c.on('finished', () => place(c));
   });
-  const n = view.processes.length;
+  // A chart a process, then a chart a reporting field (0130, S4), each its own axis and unit.
+  const charts = [
+    ...view.processes.map((pr, p) => ({ name: `${pr.name}, ${pr.unit}`, data: periods.done[p] as (number | null)[] })),
+    ...view.fields.map((f, j) => ({ name: f.unit ? `${f.name}, ${f.unit}` : f.name, data: periods.fields[j] ?? [] })),
+  ];
+  const n = charts.length;
   useEffect(() => {
     const c = chart.current;
     if (!c || !box.current) return;
@@ -238,22 +260,23 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
     const muted = cssColour(box.current, '--muted-foreground', '#777');
     const line = cssColour(box.current, '--border', '#ddd');
     const colours = palette(box.current);
-    const grids = view.processes.map((_, p) => ({ left: 48, right: 6, top: 18 + p * each, height: each - 40 }));
+    const grids = charts.map((_, p) => ({ left: 48, right: 6, top: 18 + p * each, height: each - 40 }));
     c.setOption(
       {
         animation: false,
-        tooltip: { trigger: 'item', valueFormatter: (v: unknown) => fmt(Number(v)) },
+        tooltip: { trigger: 'item', valueFormatter: (v: unknown) => fmt(Number(v), Math.abs(Number(v)) < 100 ? 2 : 0) },
         grid: grids,
-        xAxis: view.processes.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels, axisLabel: { color: muted, fontSize: 9 }, axisLine: { lineStyle: { color: line } } })),
-        yAxis: view.processes.map((pr, p) => ({
+        xAxis: charts.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels, axisLabel: { color: muted, fontSize: 9 }, axisLine: { lineStyle: { color: line } } })),
+        yAxis: charts.map((ch, p) => ({
           type: 'value',
           gridIndex: p,
-          name: `${pr.name}, ${pr.unit}`,
+          name: ch.name,
           nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -42] },
-          axisLabel: { color: muted, fontSize: 9, formatter: (v: number) => fmt(v) },
+          axisLabel: { color: muted, fontSize: 9, formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
           splitLine: { lineStyle: { color: line } },
+          scale: p >= view.processes.length,
         })),
-        series: view.processes.map((pr, p) => ({ type: 'bar', name: pr.name, xAxisIndex: p, yAxisIndex: p, data: periods.done[p], itemStyle: { color: colours[p % colours.length], opacity: 0.8 } })),
+        series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: colours[p % colours.length], opacity: 0.8 } })),
       },
       { notMerge: true },
     );
@@ -263,7 +286,7 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
   }, [pick]);
   return (
     <div className="relative w-full">
-      <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={n} data-pick={pick} />
+      <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={view.processes.length} data-fields={view.fields.length} data-pick={pick} />
       <div ref={band} className="pointer-events-none absolute inset-y-0 rounded-sm bg-primary/20 ring-1 ring-primary/60" data-slot="schedule-period-band" />
     </div>
   );
@@ -429,6 +452,9 @@ function Rows({ count, columns, head, row, target, follow, slot, data }: { count
   );
 }
 
+/** A reporting field's value as a row shows it: two decimals for a quality or a ratio, whole for tonnes; a dash for none. */
+export const fieldWords = (x: number | null | undefined) => (x == null ? '—' : fmt(x, Math.abs(x) < 100 ? 2 : 0));
+
 const rowClass = (now: boolean, past: boolean) => cn('grid h-full cursor-pointer items-center gap-x-3 px-2 hover:bg-accent', now && 'bg-primary/15 font-medium', past && !now && 'text-muted-foreground');
 
 /** The event log, a row a task in order of its start: the tasks under way at the date marked "now", those finished pale. */
@@ -449,7 +475,7 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
     under++;
     if (firstNow === null || position[i] < firstNow) firstNow = position[i];
   }
-  const columns = '4rem 6rem minmax(8rem,1fr) 7rem 8.5rem 8.5rem 2.5rem';
+  const columns = `4rem 6rem minmax(8rem,1fr) 7rem ${view.fields.map(() => '6.5rem ').join('')}8.5rem 8.5rem 2.5rem`;
   return (
     <Rows
       count={order.length}
@@ -464,6 +490,12 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
           <span>Process</span>
           <span>{view.levels.join(' › ')}</span>
           <span className="text-right">Done</span>
+          {view.fields.map((f) => (
+            <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
+              {f.name}
+              {f.unit ? `, ${f.unit}` : ''}
+            </span>
+          ))}
           <span>Start</span>
           <span>Finish</span>
           <span />
@@ -481,6 +513,11 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
             <span className="text-right">
               {fmt(t.done?.[i] ?? 0)} {p?.unit}
             </span>
+            {view.fields.map((f) => (
+              <span key={f.name} className="text-right tabular-nums">
+                {fieldWords(f.each[i])}
+              </span>
+            ))}
             <span>{hourWhen(view.start, t.start[i])}</span>
             <span>{hourWhen(view.start, t.finish[i])}</span>
             <span className="text-primary">{now ? 'now' : ''}</span>
@@ -493,7 +530,9 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
 
 /** A row a period: what each process did, the leaves finished; the period at the date marked. */
 function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; follow: boolean }) {
-  const columns = `5rem 6rem 6rem ${view.processes.map(() => '8rem').join(' ')} 5rem 2.5rem`;
+  const ratios = periods.labels.map((_, k) => stripRatio(view.processes, view.processes.map((_, j) => periods.done[j]?.[k] ?? 0)));
+  const withRatio = ratios.some((r) => r !== null);
+  const columns = `5rem 6rem 6rem ${view.processes.map(() => '8rem').join(' ')} ${withRatio ? '5.5rem ' : ''}${view.fields.map(() => '7rem ').join('')}5rem 2.5rem`;
   return (
     <Rows
       count={periods.labels.length}
@@ -512,6 +551,13 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
               {p.name}, {p.unit}
             </span>
           ))}
+          {withRatio && <span className="text-right">Strip ratio</span>}
+          {view.fields.map((f) => (
+            <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
+              {f.name}
+              {f.unit ? `, ${f.unit}` : ''}
+            </span>
+          ))}
           <span className="text-right">Leaves dug</span>
           <span />
         </>
@@ -524,6 +570,12 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
           {view.processes.map((p, j) => (
             <span key={p.name} className="text-right">
               {fmt(periods.done[j]?.[k] ?? 0)}
+            </span>
+          ))}
+          {withRatio && <span className="text-right">{ratios[k]?.ratio == null ? '—' : fmt(ratios[k].ratio, 2)}</span>}
+          {view.fields.map((f, j) => (
+            <span key={f.name} className="text-right" data-slot="schedule-period-field" data-field={f.name}>
+              {fieldWords(periods.fields[j]?.[k] ?? null)}
             </span>
           ))}
           <span className="text-right">{periods.dug[k]?.toLocaleString()}</span>

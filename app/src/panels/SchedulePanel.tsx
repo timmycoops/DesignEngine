@@ -68,7 +68,7 @@ export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => 
 type View = 'setup' | 'results';
 const VIEWS: readonly RibbonTabOf<View>[] = [
   { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime, dependencies and groups, the check, and Run' },
-  { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
+  { id: 'results', title: 'Output schedule', tip: 'What its last run did: every task on its unit, its lines, a row a period with its reporting fields, a row a leaf' },
 ];
 /** What the dock shows, from the tree's pick (0130, S2): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results'> | 'calendars' | 'downtime';
@@ -331,7 +331,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
           {view.name}
           <span className="font-normal text-muted-foreground">
             {' › '}
-            {tab === 'results' ? 'Results' : focus.kind === 'input' ? `${focus.role === 'calendars' ? 'Calendars' : 'Downtime'}, shared` : PART_WORDS[show as ScenarioPart]}
+            {tab === 'results' ? 'Output schedule' : focus.kind === 'input' ? `${focus.role === 'calendars' ? 'Calendars' : 'Downtime'}, shared` : PART_WORDS[show as ScenarioPart]}
           </span>
         </span>
         <span className="text-muted-foreground">
@@ -373,6 +373,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
             {show === 'groups' && <GroupsCard view={view} edit={edit} />}
+            {show === 'periods' && <PeriodsCard view={view} edit={edit} />}
+            {show === 'fields' && <FieldsCard view={view} edit={edit} />}
           </div>
           {checkOn && <CheckColumn view={view} />}
         </div>
@@ -388,7 +390,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
 function Results({ results, look }: { results: ReturnType<typeof useResultsView>; look: ResultsLook }) {
   if (results.error) return <div className="p-3 text-destructive">{results.error}</div>;
   if (results.view === undefined) return <div className="p-3 text-muted-foreground">Reading its run…</div>;
-  if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run on Setup.</div>;
+  if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run on Setup writes its output schedule.</div>;
   return <ResultsBody view={results.view} look={look} />;
 }
 
@@ -797,6 +799,119 @@ function GroupsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   );
 }
 
+const GRAINS = ['shift', 'day', 'week', 'month', 'quarter', 'year'];
+
+/**
+ * The reporting periods (0130, S3 and S4): the periods the output is cut into when shown beside months, quarters and
+ * years, a row a grain and how far it runs; the last runs to the end. A row that can't be read is said, the default used
+ * meanwhile.
+ */
+function PeriodsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+  const { runRecord } = useWorkspace();
+  const t = view.tables.find((x) => x.part === 'periods');
+  const results = useResultsView(view.id);
+  const reporting = results.view?.periods.find((p) => p.what === 'reporting');
+  const line =
+    "The periods the output schedule is cut into when shown, beside months, quarters and years: a row a grain (shift, day, week, month, quarter, year), its length (a shift's hours, 6, 8, 12 or 24, changing at 6 am; days or weeks a period) and how far it runs (a date, or a time after the start: 6 months, 2 years). The last runs to the end. A task across an edge is shared by its unit's operating hours either side.";
+  if (!t) {
+    const make = async () => {
+      const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'periods' });
+      edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
+    };
+    return (
+      <CardBody title="Reporting periods" line={line}>
+        <span className="text-muted-foreground">This scenario has no reporting periods table, so it reads the default: 12-hour shifts to six months, days to two years, months to five years, years after.</span>
+        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes a reporting periods table with the default rows, this scenario's own (one undo)" data-slot="schedule-make-periods">
+          <Plus className="size-3" /> Make a reporting periods table
+        </PanelButton>
+      </CardBody>
+    );
+  }
+  return (
+    <CardBody title="Reporting periods" line={line}>
+      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ period: ['', ...GRAINS] }} suggest={{ length: ['12', '8', '6', '24', '2'], to: ['6 months', '1 year', '2 years', '5 years'] }} fresh={() => ({ period: 'month' })} addLabel="+ Row" />
+      {results.view?.reporting_said && (
+        <div className="mt-2 text-warning" data-slot="schedule-periods-said">
+          {results.view.reporting_said}: the default is used meanwhile.
+        </div>
+      )}
+      {reporting && !results.view?.reporting_said && (
+        <div className="mt-2 text-muted-foreground" data-slot="schedule-periods-count" data-periods={reporting.labels.length}>
+          Its last run cut into {reporting.labels.length.toLocaleString()} reporting periods, {reporting.labels[0]} to {reporting.labels[reporting.labels.length - 1]}.
+        </div>
+      )}
+    </CardBody>
+  );
+}
+
+/** The folder a field is in (`Scheduled\Coal\ash` → `scheduled\coal`), lower case; none for a field in no folder. */
+const folderOf = (field: string) => (field.includes('\\') ? field.slice(0, field.lastIndexOf('\\')).toLowerCase() : '');
+
+/**
+ * The reporting fields (0130, S4): fields of the table it digs from, each carried by a process's tasks in proportion to
+ * what each dug of its leaf, beyond each process's quantity and the strip ratio. Ticked from the table's fields of numbers
+ * (the process guessed from the folder the field shares with a process's own), or written in the grid. Worked out when
+ * the output is shown, so no run is needed.
+ */
+function FieldsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+  const { runRecord } = useWorkspace();
+  const t = view.tables.find((x) => x.part === 'fields');
+  const results = useResultsView(view.id);
+  const line =
+    "Each process's quantity and the strip ratio are always reported. Add any other field of the table it digs from (ash, CV, ROM t, product t): each task of the process named carries it in proportion to what the task dug of its block, and a period's value is made by the field's own rule: tonnes added, a quality weighted by its tonnes, a ratio worked out again from its sums, never an average. Worked out as the output is shown, from the table as it is: no run needed.";
+  if (!t) {
+    const make = async () => {
+      const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'fields' });
+      edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
+    };
+    return (
+      <CardBody title="Reporting fields" line={line}>
+        <span className="text-muted-foreground">This scenario has no reporting fields table, so it reports each process's quantity and the strip ratio.</span>
+        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty reporting fields table, this scenario's own (one undo)" data-slot="schedule-make-fields">
+          <Plus className="size-3" /> Make a reporting fields table
+        </PanelButton>
+      </CardBody>
+    );
+  }
+  const procs = view.tables.find((x) => x.part === 'processes');
+  const processes = procs ? procs.rows.map((r) => ({ name: cellIn(procs, r, 'process').trim(), field: cellIn(procs, r, 'field').trim() })).filter((p) => p.name) : [];
+  const digs = new Set(processes.map((p) => p.field.toLowerCase()));
+  const numbers = (view.table?.numbers ?? []).filter((f) => !digs.has(f.name.toLowerCase()));
+  const fi = colIndex(t, 'field');
+  const pi = colIndex(t, 'process');
+  const rowOf = (name: string) => t.rows.findIndex((r) => same(r[fi], name));
+  const guess = (field: string) => processes.find((p) => folderOf(p.field) && folderOf(p.field) === folderOf(field))?.name ?? processes[processes.length - 1]?.name ?? '';
+  const tick = (field: string, on: boolean) =>
+    void edit.write(t, (rows) => (on ? [...rows, t.columns.map((_, i) => (i === fi ? field : i === pi ? guess(field) : ''))] : rows.filter((r) => !same(r[fi], field))));
+  const shown = results.view?.fields ?? [];
+  return (
+    <CardBody title="Reporting fields" line={line}>
+      <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-x-3 gap-y-0.5" data-slot="schedule-field-picks">
+        {numbers.length === 0 && <span className="text-muted-foreground">{view.table ? `${view.table.name} has no other fields of numbers.` : 'Pick the table it digs from in its Settings first.'}</span>}
+        {numbers.map((f) => {
+          const at = rowOf(f.name);
+          const by = at >= 0 ? t.rows[at][pi] : '';
+          const got = shown.find((x) => same(x.field, f.name));
+          return (
+            <Check key={f.name} className="min-w-0 whitespace-nowrap" title={f.name} checked={at >= 0} onChange={(on) => tick(f.name, on)} label={at >= 0 ? `${f.name}, carried by ${by}: untick to stop reporting it` : `Report ${f.name}, carried by ${guess(f.name)}`} slot="schedule-field-pick">
+              <span className="min-w-0 truncate">{f.name}</span>
+              {f.unit && <span className="text-muted-foreground">{f.unit}</span>}
+              {at >= 0 && <span className="text-muted-foreground">· {by}</span>}
+              {got?.total != null && <span className="text-muted-foreground tabular-nums">· {fmt(got.total, Math.abs(got.total) < 100 ? 2 : 0)}</span>}
+            </Check>
+          );
+        })}
+      </div>
+      <SetupGrid t={t} rows={allRows(t)} edit={edit} suggest={{ field: (view.table?.numbers ?? []).map((f) => f.name), process: processes.map((p) => p.name) }} fresh={() => ({ process: processes[processes.length - 1]?.name ?? '' })} addLabel="+ Field" empty="None added: tick a field above, or + Field." />
+      {(results.view?.fields_said ?? []).map((w) => (
+        <div key={w} className="mt-1 text-warning" data-slot="schedule-fields-said">
+          {w}
+        </div>
+      ))}
+    </CardBody>
+  );
+}
+
 function CalendarsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const t = view.tables.find((x) => x.part === 'calendars');
   const [only, setOnly] = useState('All');
@@ -1030,6 +1145,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
+    fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">

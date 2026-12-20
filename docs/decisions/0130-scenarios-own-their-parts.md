@@ -183,14 +183,53 @@ at one excavator and one loader: the run and its output written in 987 ms; the R
 quarters, 110 years and 1,055 reporting periods in 161 ms, 8.8 MB as JSON (the tasks' columns most of it), each set
 adding back to the table's 700 million BCM; the two units' clocks kept in 21 bytes.
 
+**S4, the output in the app (2026-12-21).** Tim agreed the reporting fields as a part of each scenario, worked out
+when shown ("Go for it", 21 December). Under each scenario the tree now lists Reporting periods, Reporting fields and
+Output schedule (Results before). The Output schedule tab shows the Gantt, the output's Lines, a row a period (month,
+quarter, year or reporting period) and a row a leaf. Each process's quantity and the strip ratio are always reported.
+
+**Reporting fields** are a new owned part (`fields`: rows of field, process, as; `zd_core::Schedule.fields`, made empty
+with a new scenario, copied and deleted with it). Each field is a field of numbers of the table the scenario digs from,
+carried by the tasks of the process named in proportion to what each dug of its leaf: a task that digs 30 % of a block's
+coal carries 30 % of its coal tonnes. A period's value is made by the field's own rule (`zd_sched::fields::carry`, its
+parts cut by `cut_amounts` with the same shares as what was dug): a field that adds up is added; a weighted one (a
+quality by its tonnes) is its weight times its value over its weight; a ratio (a yield) its sums divided, never an
+average. A field the same for all of a node, one worked out by its formula from its inputs, or a block's own measure
+carries nothing a part of a block can take, and is said. Worked out as the output is shown, from the table as it is
+(`schedule_fields`), so a field added shows at once; where the table has changed since the run that is said. The Lines
+show each task's own value (what it carried of a field that adds up, its leaf's value of a quality or a ratio); By
+period, the reports' period figures, their charts (a chart a process, then a chart a field) and the whole schedule show
+each field's value by its rule. The Reporting fields part ticks the table's fields of numbers, those the processes dig
+left out, the process guessed from the folder the field shares with a process's own field (`Scheduled\Coal\ash` with
+Coal dig's `Scheduled\Coal\tonnes`), the grid beside it for the rest. The Reporting periods part edits the scenario's
+periods, said where they don't read, with how many its last run was cut into.
+
+Tests: `zd-sched`: tonnes carried in proportion and added; ash weighted by the tonnes carried (1,000 t at 10 % and
+3,000 t at 20 % give 17.5 %, not 15 %); a yield worked out again from carried sums (2,900 / 4,000 = 0.725, not 0.75); a
+rule no part of a block carries said; the reporting fields table read and its mistakes said; a field's parts split by
+the shifts as the task's quantity is (1,200 t at 15 % ash: 180, 360, 420 and 240 t, 15 % in every shift).
+`zd-commands`: a strip of five blocks, seam U 6,000 t at 10 % ash yielding 4,800 t, L 4,000 t at 20 % yielding 2,400 t:
+coal 50,000 t, ash 14 % (not 15 %), yield 0.72 (not 0.70); a coal task carries its leaf's tonnes and shows its ash,
+a waste task none; in every set of periods the coal field equals what Coal dig did and the ash weighted back is 14 %;
+January's ash worked by hand from each coal task's share before 1 February; a block's own measure, a process the run
+hasn't and a field the table hasn't each said, the rest still shown; a row with no process said; the table changed
+after the run said. A new scenario makes nine tables, a copy eight; delete and rename carry the part.
+
+Timings (release, synthetic, the large mine's size, 140,000 tasks over 110 years): the Results view with two reporting
+fields cut into all four sets of periods in 245 ms (158 ms without), 10.7 MB as JSON.
+
 ## Known limits
 
 - A table a schedule took over from the project when given it (`schedule.new` or `schedule.set`) leaves the Tables list;
   a planner who meant it as a template for several scenarios gets a copy in each later one, said.
 - Results stay linked to their schedule by name (`schedule` attribute) as well as by owner; since S2 a rename marks them
   with the new name in the same run.
-- The output's reporting fields (coal tonnes, waste BCM, strip ratio and any the planner maps, decision 7) come with S4,
-  and its path line with S5: until then a task's quantities are its processes' `Done\` columns, as the event log's were.
+- The output's path line comes with S5. Reporting fields are worked out when shown and not written on the output: a
+  table changed since the run is said, and Run again matches them to what was dug. Changing a field's rule or unit
+  counts as a change to the table.
+- A field worked out by its formula from its inputs (a strip ratio column) can't be carried: report its inputs instead.
+  A blast unit's task covering two blocks finds no row of the table and carries none, said.
+- Fields are ticked on the Reporting fields part; the Output schedule's ribbon lists them with Pick… to go there.
 - An output brought up from before S3 takes its units' clocks from the setup as it is when the project opens; where the
   calendars changed since that run, its periods split a task by the new clocks until it is run again.
 - Blocks by when dug colours a leaf's solids by that leaf's period; the by-leaf table coloured a block by its last

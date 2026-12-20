@@ -500,6 +500,45 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     Cut { done, worked, operating, dug }
 }
 
+/// Amounts each task carries (`amounts[set][task]`, a reporting field's parts, 0130 S4) cut into periods as [`cut`] cuts
+/// what it dug: a task across an edge shared by its unit's operating hours either side. `amounts[set][period]` back.
+pub fn cut_amounts(tasks: TaskSpans<'_>, amounts: &[Vec<f64>], edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+    let periods = edges.len();
+    let mut out = vec![vec![0.0; periods]; amounts.len()];
+    if periods == 0 {
+        return out;
+    }
+    let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
+    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
+    for r in 0..tasks.start.len() {
+        if amounts.iter().all(|a| a[r] == 0.0) {
+            continue;
+        }
+        let u = tasks.unit[r] as usize;
+        let (start, finish) = (tasks.start[r], tasks.finish[r]);
+        let span = op(u, finish) - op(u, start);
+        let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
+        if span <= 0.0 {
+            for (o, a) in out.iter_mut().zip(amounts) {
+                o[k] += a[r];
+            }
+            continue;
+        }
+        while k < periods && edges[k] < finish {
+            let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
+            let (a, b) = (start.max(edges[k]), finish.min(to));
+            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
+            if overlap > 0.0 {
+                for (o, x) in out.iter_mut().zip(amounts) {
+                    o[k] += x[r] * overlap / span;
+                }
+            }
+            k += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,6 +721,12 @@ mod tests {
         assert!(c.done[0].iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", c.done[0]);
         assert!((c.worked[0].iter().sum::<f64>() - 30.0).abs() < 1e-9);
         assert_eq!(c.dug, vec![0, 0, 0, 1]);
+        // A reporting field's parts are cut the same way (0130, S4): 1,200 t of coal at 15 % ash carried by the task.
+        let clock = UnitClock::new(day(2027, 3, 1), &cal, &[&down], None, None, 1.0);
+        let parts = cut_amounts(spans, &[vec![1_200.0 * 15.0], vec![1_200.0]], &shifts.edges, &[Some(clock)]);
+        let tonnes = [180.0, 360.0, 420.0, 240.0];
+        assert!(parts[1].iter().zip(tonnes).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", parts[1]);
+        assert!(parts[0].iter().zip(&parts[1]).all(|(a, b)| (a / b - 15.0).abs() < 1e-9), "ash stays 15 % in every shift");
     }
 
     /// A reporting periods table is read row by row, a row's words checked: a shift must fit a day, a month has no

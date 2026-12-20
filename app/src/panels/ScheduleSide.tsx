@@ -8,7 +8,7 @@ import { Crosshair, MapPin, Pause, Play, SkipBack, StepBack, StepForward } from 
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
-import { type ObjectSummary, type ScheduleResultsView } from '@/bridge';
+import { type ObjectSummary, type ScheduleResultsView, scheduleResults } from '@/bridge';
 import { Choice, ok, PanelButton, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
@@ -105,7 +105,30 @@ export function ScheduleSidePanel() {
     playSchedule(schedule.id);
   }, [inFront, schedule?.id, runKey, layersKey, solidsKey, playSchedule]);
   useEffect(() => () => playSchedule(null), [playSchedule]);
-  const results = played && played.schedule === schedule?.id ? played.results : null;
+  const playedResults = played && played.schedule === schedule?.id ? played.results : null;
+  // The reports read the run again as the scenario's own parts change (its reporting fields and periods, 0130 S4), without
+  // readying the play again: what was dug and when stays the run's.
+  const partsKey = schedule
+    ? objects
+        .filter((o) => o.kind === 'table' && o.attributes.owner === schedule.id && o.attributes.schedule === undefined)
+        .map((o) => `${o.id}:${o.revision}`)
+        .join(',')
+    : '';
+  // The parts as the play read them, kept with the run it read.
+  const base = useRef<{ of: ScheduleResultsView; key: string } | null>(null);
+  if (playedResults && base.current?.of !== playedResults) base.current = { of: playedResults, key: partsKey };
+  const [reread, setReread] = useState<{ of: ScheduleResultsView; key: string; view: ScheduleResultsView } | null>(null);
+  useEffect(() => {
+    if (!playedResults || !base.current || partsKey === base.current.key) return;
+    let live = true;
+    void scheduleResults(playedResults.id)
+      .then((v) => live && v && setReread({ of: playedResults, key: partsKey, view: v }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [partsKey, playedResults]);
+  const results = playedResults && reread?.of === playedResults && partsKey !== base.current?.key ? reread.view : playedResults;
 
   const [playing, setPlaying] = useState(false);
   const [pinsInto, setPinsInto] = useState<HTMLDivElement | null>(null);
