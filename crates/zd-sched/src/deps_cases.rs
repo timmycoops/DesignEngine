@@ -112,16 +112,12 @@ fn a_blast_group_of_two_blocks_is_drilled_charged_and_blasted_as_one() {
     assert_eq!(waits(&plan, find(&plan, "Dig on 1 › B3 › U")), ["Dig on 1 › B2 › U", "Blast on 1 › B3+B4 › U"]);
     assert_eq!(plan.links_said(), "11 links: 8 process order, 3 along the strip, 2 blast units");
 
-    // The event log says the shot's blocks, and by leaf each block gets its share of the shot's metres.
+    // The output says the shot's blocks.
     let fleet = Fleet::simple("", &[("DR1", 0, 100.0), ("CH1", 1, 1_000.0), ("SF1", 2, 1.0), ("EX1", 3, 1_000.0)]);
     let events = schedule(&t, &plan, &fleet);
     let log = event_log(&plan, &fleet, &events, &Timeline { start: day(2027, 1, 1) });
     let ColumnValues::Text(blocks) = &log.column("Block").unwrap().values else { panic!("words") };
     assert_eq!(blocks[0].as_deref(), Some("B1+B2"));
-    let leaves = crate::periods::leaf_table(&plan, &events, &Timeline { start: day(2027, 1, 1) });
-    assert_eq!(leaves.rows(), 4);
-    let ColumnValues::Number(drilled) = &leaves.column("Done\\Drill").unwrap().values else { panic!("numbers") };
-    assert_eq!(drilled, &[Some(100.0); 4]);
 }
 
 /// Two seams, each its own blast horizon (no horizon field: each place in the stack its own). Down the stack, the lower

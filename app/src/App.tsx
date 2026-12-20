@@ -319,7 +319,7 @@ export default function App() {
       void syncRef.current?.colourBlocks(null);
       return;
     }
-    void reservesFieldValues(field.table, field.column, field.byBlock)
+    void (field.pairs ? Promise.resolve(field.pairs) : reservesFieldValues(field.table, field.column, field.byBlock))
       .then(async (pairs) => {
         if (pairs.length === 0) {
           setStatus({ text: `No block has a ${field.column}: run the reserves (or Run again) so the table holds it`, error: true });
@@ -350,6 +350,8 @@ export default function App() {
       return;
     }
     if (colouredRevision === null) return colourBlocksByField(null);
+    // Values given (a schedule's blocks by when dug): whoever gave them gives them again.
+    if (fieldColoured.pairs) return;
     if (colouredAt.current !== null && colouredAt.current !== colouredRevision) colourBlocksByField({ table: fieldColoured.table, column: fieldColoured.column, byBlock: fieldColoured.byBlock, upTo: fieldColoured.upTo });
     colouredAt.current = colouredRevision;
   }, [colouredRevision, fieldColoured?.table]);

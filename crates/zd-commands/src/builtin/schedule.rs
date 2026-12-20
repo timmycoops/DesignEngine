@@ -17,7 +17,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, ObjectId, ObjectKind, Table};
 use zd_sched::calendar::when;
-use zd_sched::periods::{PeriodKind, event_log, leaf_table, period_table};
+use zd_sched::periods::event_log;
 use zd_sched::{SetupTables, amount};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -25,10 +25,18 @@ use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcom
 /// The layer a schedule's tables go on unless another is named.
 pub const SCHEDULES_LAYER: &str = "Schedules";
 
-/// The attribute naming the schedule a table is of, and the one naming which of its tables it is (`events`, `by month`,
-/// `by quarter`, `by year`, `by leaf`).
+/// The attribute naming the schedule a table is of, and the one naming which of its tables it is (`output`; runs before
+/// 0130, S3 wrote `events`, `by month`, `by quarter`, `by year` and `by leaf`).
 pub const SCHEDULE_ATTRIBUTE: &str = "schedule";
 pub const SCHEDULE_TABLE_ATTRIBUTE: &str = "schedule table";
+/// Which of a schedule's tables its output is (0130, decision 7): a row a process on a block, the one table a run
+/// writes. Its periods are cut from it when shown.
+pub const OUTPUT_TABLE: &str = "output";
+/// What runs before S3 wrote beside the output, the event log as it was then: brought up on open, a run writes none.
+pub const OLDER_RESULT_TABLES: [&str; 5] = ["events", "by month", "by quarter", "by year", "by leaf"];
+/// The attribute on the output keeping each unit's clock as the run counted it (0130, S3), so its periods are cut
+/// later by the operating hours the run used, whatever the calendars say by then.
+pub const UNIT_CLOCKS_ATTRIBUTE: &str = "unit clocks";
 /// The attribute giving the revision of the scheduled table a run read (decision 0123, SS3): a run on an older table
 /// is said by the check and the list.
 pub const SCHEDULED_REVISION_ATTRIBUTE: &str = "scheduled revision";
@@ -342,11 +350,7 @@ impl Command for RunSchedule {
                 Field::new("layer", FieldType::Text, "The layer its tables go on"),
             ],
             outputs: vec![
-                Field::object("events", ObjectKind::Table, "The event log"),
-                Field::object("by month", ObjectKind::Table, "What was done each month"),
-                Field::object("by quarter", ObjectKind::Table, "What was done each quarter"),
-                Field::object("by year", ObjectKind::Table, "What was done each year"),
-                Field::object("by leaf", ObjectKind::Table, "When each leaf was dug, on the table's levels, for colouring its blocks by period"),
+                Field::object("output", ObjectKind::Table, "The output schedule: a row a unit on a task, what it did, its hours, rate, when it started and finished and why; its periods cut from it when shown"),
             ],
         }
     }
@@ -392,46 +396,39 @@ impl Command for RunSchedule {
         let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
-        // The by-leaf table carries the scheduled table's attributes (its case, its levels' defaults), so the view matches
-        // its rows to the same block solids as the scheduled table's and colours them by when they were dug.
-        // The event log carries each task's operating start and finish (SS4), so a period's figure traces to its tasks.
-        let mut log = event_log(plan, fleet, events, line);
-        log.columns.extend(zd_sched::periods::operating_columns(events, clocks));
-        let mut tables = vec![("events".to_string(), log, Default::default())];
-        for kind in PeriodKind::ALL {
-            tables.push((kind.words().to_string(), period_table(plan, fleet, events, line, clocks, kind), Default::default()));
-        }
-        tables.push(("by leaf".to_string(), leaf_table(plan, events, line), table_object.attributes.clone()));
-        for (_, t, _) in &tables {
-            t.check().map_err(|e| CommandError::Invalid(format!("a schedule table is out of shape: {e}")))?;
-        }
+        // The output (0130, decision 7): the event log with each task's operating start and finish (SS4), and each unit's
+        // clock kept beside it, so periods are cut from it when shown, a task across an edge split as the run counted.
+        let mut output = event_log(plan, fleet, events, line);
+        output.columns.extend(zd_sched::periods::operating_columns(events, clocks));
+        output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
+        let unit_names: Vec<String> = fleet.units.iter().map(|u| u.name.clone()).collect();
 
-        // Every process's work adds back to the table's total: taken from it, never worked out again. Each table says the
-        // schedule it's of (`schedule`) and which of its tables it is (`schedule table`), so a schedule is found by name.
-        let mut outcome = Outcome::new(
-            tables
-                .into_iter()
-                .map(|(what, t, mut attributes): (String, Table, zd_core::Attributes)| {
-                    attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
-                    attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(what.clone()));
-                    attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
-                    attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
-                    // A schedule's results are its own (0130, decision 1): out of the Library, deleted with it.
-                    match picked.schedule {
-                        Some(id) => attributes.insert(zd_core::recipe::OWNER.into(), zd_core::AttrValue::Text(id.to_string())),
-                        None => attributes.remove(zd_core::recipe::OWNER),
-                    };
-                    let earlier = inputs.objects().find(|o| {
-                        matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, &what)
-                    });
-                    match earlier.filter(|_| picked.again) {
-                        // A schedule run again writes its tables' next revisions: one undo puts the last run back.
-                        Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(Body::Table(Arc::new(t))) },
-                        None => Change::Create { name: format!("{name} {what}"), layer: picked.layer.clone(), attributes, body: Body::Table(Arc::new(t)) },
-                    }
-                })
-                .collect(),
-        );
+        // Every process's work adds back to the table's total: taken from it, never worked out again. The output says
+        // the schedule it's of (`schedule`) and that it's its output (`schedule table`), so a schedule is found by name.
+        let mut attributes = zd_core::Attributes::default();
+        attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
+        attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(OUTPUT_TABLE.into()));
+        attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
+        attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
+        attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), zd_core::AttrValue::Text(zd_sched::clocks_words(&unit_names, clocks)));
+        // A schedule's output is its own (0130, decision 1): out of the Library, deleted with it.
+        if let Some(id) = picked.schedule {
+            attributes.insert(zd_core::recipe::OWNER.into(), zd_core::AttrValue::Text(id.to_string()));
+        }
+        let mine = |o: &&std::sync::Arc<zd_core::Object>, what: &str| {
+            matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, what)
+        };
+        let earlier = inputs.objects().find(|o| mine(o, OUTPUT_TABLE));
+        let mut changes = vec![match earlier.filter(|_| picked.again) {
+            // A schedule run again writes its output's next revision: one undo puts the last run back.
+            Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(Body::Table(Arc::new(output))) },
+            None => Change::Create { name: format!("{name} {OUTPUT_TABLE}"), layer: picked.layer.clone(), attributes, body: Body::Table(Arc::new(output)) },
+        }];
+        // The tables a run before S3 wrote go when it runs again: the output holds all they did.
+        if picked.again {
+            changes.extend(inputs.objects().filter(|o| OLDER_RESULT_TABLES.iter().any(|w| mine(o, w))).map(|o| Change::Delete { id: o.id, base: o.revision }));
+        }
+        let mut outcome = Outcome::new(changes);
         let mut lines = vec![format!(
             "{name}: {} tasks on {} units, {} to {} ({}; {ms:.0} ms)",
             amount(events.len() as f64),

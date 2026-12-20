@@ -987,10 +987,12 @@ export interface ScheduleTreeView {
 }
 export const scheduleTree = () => invoke<ScheduleTreeView>('schedule_tree');
 
-/** One period table as columns: a row a period; `done[process][period]`, `worked` and `operating` `[unit][period]`. */
+/**
+ * The output cut into periods when shown (0130, S3), as columns: a row a period; `done[process][period]`, `worked` and
+ * `operating` `[unit][period]`. `reporting` is the scenario's reporting periods, shifts to years.
+ */
 export interface PeriodsView {
-  what: 'by month' | 'by quarter' | 'by year';
-  id: string;
+  what: 'by month' | 'by quarter' | 'by year' | 'reporting';
   labels: string[];
   from: string[];
   to: string[];
@@ -1003,7 +1005,7 @@ export interface PeriodsView {
   dug: number[];
 }
 
-/** A schedule's Results tab, read from the tables its last run wrote. Clock hours count from `start`'s midnight. */
+/** A schedule's Results tab, read from the output its last run wrote. Clock hours count from `start`'s midnight. */
 export interface ScheduleResultsView {
   id: string;
   name: string;
@@ -1015,10 +1017,15 @@ export interface ScheduleResultsView {
   processes: { name: string; unit: string; done: number; in_table: number | null; field: string }[];
   unit_hours: { unit: string; worked: number; operating: number; tasks: number }[];
   periods: PeriodsView[];
+  /** Why the scenario's reporting periods table doesn't read, its default used meanwhile. */
+  reporting_said: string | null;
+  /** False for an older output whose setup no longer checks: its periods split a task by clock hours. */
+  by_operating_hours: boolean;
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];
-  by_leaf: string | null;
+  /** The output table, a row a task. */
+  output: string;
   results: { what: string; id: string; name: string }[];
 }
 

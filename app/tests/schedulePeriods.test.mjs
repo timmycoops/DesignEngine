@@ -2,7 +2,7 @@
 // hour is in, and what was dug up to a period. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agrees, busy, defaultColourBy, dugTo, ganttData, hourWhen, periodAt, periodSpan, taskColours } from '../src/panels/schedulePeriods.ts';
+import { agrees, busy, defaultColourBy, dugTo, ganttData, hourWhen, leafPeriods, periodAt, periodSpan, taskColours } from '../src/panels/schedulePeriods.ts';
 
 /** The hand-worked strip (as the engine's test): two tasks of S1, a third of S2, from 30 January 2027. */
 const view = {
@@ -54,4 +54,13 @@ test('busy is worked over operating, and a process agrees with the table to a bi
   assert.equal(agrees(100_000.0000001, 100_000), true);
   assert.equal(agrees(99_000, 100_000), false);
   assert.equal(agrees(5, null), null);
+});
+
+test('a leaf is dug in the period its last task finishes in, a finish on an edge the earlier one’s (0130, S3)', () => {
+  // S1 B1 U done 13.7 h in and S1 B2 U 27.4 h: January (month 1). S2 B1 U 41.1 h: January too, until a second task on
+  // it finishes in February; a task finishing at 48 h, February's first hour, is still January's.
+  assert.deepEqual(leafPeriods(view, months), [1, 1, 1]);
+  const more = { ...view, tasks: { ...view.tasks, leaf: [0, 1, 2, 2, 1], finish: [13.7, 27.4, 41.1, 60, 48] } };
+  assert.deepEqual(leafPeriods(more, months), [1, 1, 2]);
+  assert.deepEqual(leafPeriods({ ...view, leaves: [...view.leaves, ['S3', 'B1', 'U']] }, months), [1, 1, 1, 0], 'a leaf with no task has none');
 });

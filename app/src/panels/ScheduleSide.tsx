@@ -246,7 +246,8 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
   const { viewportNow } = useWorkspace();
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
-    const finest = results.periods.reduce<(typeof results.periods)[number] | null>((best, p) => (!best || p.edges.length > best.edges.length ? p : best), null);
+    // Back and on a month at a time: the finest of months, quarters and years; the reporting periods' shifts are shown, not stepped.
+    const finest = results.periods.filter((p) => p.what !== 'reporting').reduce<(typeof results.periods)[number] | null>((best, p) => (!best || p.edges.length > best.edges.length ? p : best), null);
     const years = results.periods.find((p) => p.what === 'by year') ?? null;
     const byUnit: number[][] = results.units.map(() => []);
     results.tasks.unit.forEach((u, k) => byUnit[u]?.push(k));

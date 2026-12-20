@@ -81,6 +81,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "range.rename",
             "range.save",
             "reserves.run",
+            "schedule.bring_up_results",
             "schedule.copy",
             "schedule.make_part",
             "schedule.new",

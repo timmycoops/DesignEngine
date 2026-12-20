@@ -34,7 +34,7 @@ const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', cale
 const ROLES: readonly TreeInput['role'][] = ['deposit', 'calendars', 'downtime', 'parameters', 'surface'];
 
 /** A scenario's event log, if it has been run. */
-export const ranOf = (objects: readonly ObjectSummary[], name: string) => objects.find((o) => o.kind === 'table' && o.attributes.schedule === name && o.attributes['schedule table'] === 'events');
+export const ranOf = (objects: readonly ObjectSummary[], name: string) => objects.find((o) => o.kind === 'table' && o.attributes.schedule === name && (o.attributes['schedule table'] === 'output' || o.attributes['schedule table'] === 'events'));
 
 /** Whether a run's table has changed since it ran (SS3): its events table names the table and the revision it read. */
 const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
@@ -274,7 +274,7 @@ export function ScenarioTree({ picked, objects, results, say }: { picked: Object
               {open &&
                 SCENARIO_PARTS.map((part) => {
                   const on = lit && focus.kind === 'part' && focus.part === part;
-                  const m = part === 'results' ? { mark: '' as const, words: s.results ? `${s.results} tables` : '', tip: '' } : markOf(lines, part);
+                  const m = part === 'results' ? { mark: '' as const, words: s.results === 1 ? 'output' : s.results ? `${s.results} tables` : '', tip: '' } : markOf(lines, part);
                   const own = s.parts.find((p) => p.part === part);
                   const none = !!own && !own.id;
                   return (

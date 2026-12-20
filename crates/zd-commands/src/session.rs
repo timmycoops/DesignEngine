@@ -305,6 +305,7 @@ impl Session {
         session.rename_older_fields();
         session.own_older_recipes();
         session.own_older_schedule_parts();
+        session.bring_up_schedule_results();
         session.make_older_ranges();
         // Tables made before 0110 still follow a design layer (0114, decision 6): said, for Take its blocks in.
         let following = crate::builtin::tables_following_a_layer(&session.project);
@@ -433,6 +434,25 @@ impl Session {
                     self.converted.push(format!("{name}: {said}, as the project opened (scenarios own their parts, 0130); save to keep it"));
                 }
                 Err(e) => self.converted.push(format!("{name}: its parts its own as the project opened, not done: {e}")),
+            }
+        }
+    }
+
+    /// Brings each schedule run before 0130, S3 up to one output (decision 12): its event log its output, the tables
+    /// beside it removed, by a `schedule.bring_up_results` run, logged and undone like any other.
+    fn bring_up_schedule_results(&mut self) {
+        let schedules: Vec<(ObjectId, String)> = self.project.objects().filter(|o| matches!(o.body, Body::Schedule(_))).map(|o| (o.id, o.name.clone())).collect();
+        for (id, name) in schedules {
+            if !crate::builtin::results_older(&self.project, id) {
+                continue;
+            }
+            match self.run("schedule.bring_up_results", serde_json::json!({ "schedule": id })) {
+                Ok(record) => {
+                    let said = record.notes.first().map(|n| n.text.clone()).unwrap_or_default();
+                    let said = said.strip_prefix(&format!("{name}: ")).unwrap_or(&said).to_string();
+                    self.converted.push(format!("{name}: {said}, as the project opened (one output a scenario, 0130); save to keep it"));
+                }
+                Err(e) => self.converted.push(format!("{name}: its results brought up to one output as the project opened, not done: {e}")),
             }
         }
     }

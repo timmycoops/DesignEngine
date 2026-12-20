@@ -156,6 +156,39 @@ impl UnitClock {
         UnitClock { days, cum }
     }
 
+    /// Its operating hours a day as runs, `(first day, days, operating hours each)`, the last run going on for ever: what
+    /// a run keeps with its output (decision 0130, S3), so the output is cut into periods later exactly as the run's
+    /// clock counted, whatever the calendars say by then.
+    pub fn operating_runs(&self) -> Vec<(usize, usize, f64)> {
+        let mut runs: Vec<(usize, usize, f64)> = Vec::new();
+        for (d, h) in self.days.iter().enumerate() {
+            match runs.last_mut() {
+                Some(run) if run.2 == h.operating => run.1 += 1,
+                _ => runs.push((d, 1, h.operating)),
+            }
+        }
+        runs
+    }
+
+    /// A clock from its operating runs, as [`UnitClock::operating_runs`] gave them: its operating hours to any time are
+    /// the first clock's, to the last bit (the days are added in the same order). Only operating hours are kept.
+    pub fn from_operating_runs(runs: &[(usize, usize, f64)]) -> UnitClock {
+        let mut days = Vec::new();
+        for &(_, n, operating) in runs {
+            days.extend(std::iter::repeat_n(DayHours { operating, ..DayHours::default() }, n));
+        }
+        if days.is_empty() {
+            days.push(DayHours::default());
+        }
+        let mut cum = Vec::with_capacity(days.len());
+        let mut total = 0.0;
+        for h in &days {
+            cum.push(total);
+            total += h.operating;
+        }
+        UnitClock { days, cum }
+    }
+
     fn day(&self, d: usize) -> DayHours {
         self.days.get(d).copied().unwrap_or_else(|| *self.days.last().expect("a clock has a day"))
     }
@@ -229,6 +262,38 @@ impl UnitClock {
         sum.add(self.day(whole).scaled(t / 24.0 - whole as f64));
         sum
     }
+}
+
+/// The units' clocks as words, kept with a run's output (decision 0130, S3): a line a unit, its name, a tab, then its
+/// operating runs as `days*hours` apart by spaces (`EX1\t1*0 400*17.5`), each number written so it reads back exactly.
+pub fn clocks_words(names: &[String], clocks: &[UnitClock]) -> String {
+    names
+        .iter()
+        .zip(clocks)
+        .map(|(name, c)| {
+            let runs: Vec<String> = c.operating_runs().iter().map(|(_, n, h)| format!("{n}*{h}")).collect();
+            format!("{name}\t{}", runs.join(" "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The units' clocks back from [`clocks_words`], each with its name; a line that doesn't read is passed over.
+pub fn clocks_from_words(words: &str) -> Vec<(String, UnitClock)> {
+    words
+        .lines()
+        .filter_map(|line| {
+            let (name, runs) = line.split_once('\t')?;
+            let runs: Option<Vec<(usize, usize, f64)>> = runs
+                .split_whitespace()
+                .map(|r| {
+                    let (n, h) = r.split_once('*')?;
+                    Some((0, n.parse().ok()?, h.parse().ok()?))
+                })
+                .collect();
+            Some((name.to_string(), UnitClock::from_operating_runs(&runs?)))
+        })
+        .collect()
 }
 
 /// Clock hours from a schedule's first day at midnight as dates.
@@ -324,5 +389,24 @@ pub(crate) mod tests {
         assert_eq!(clock.time_after(0.0, 25.0), None);
         assert_eq!(clock.next_working(50.0), None);
         assert!(Calendar::new("", vec![row(day(2027, 1, 1), 25.0)]).unwrap_err().contains("not 0 to 24"));
+    }
+
+    /// A clock kept as words reads back with the same operating hours to any time, to the last bit: 17.5 h a day from
+    /// 1 January, a shutdown 2-4 January and wet days losing 5 h on 5-6 January, then on for ever.
+    #[test]
+    fn a_clock_kept_as_words_reads_back_exactly() {
+        let cal = Calendar::new("", vec![row(day(2027, 1, 1), 17.5)]).unwrap();
+        let shut = Downtime { who: String::new(), from: day(2027, 1, 2), to: day(2027, 1, 4), hours: None, reason: "shut".into() };
+        let wet = Downtime { who: String::new(), from: day(2027, 1, 5), to: day(2027, 1, 6), hours: Some(5.0), reason: "wet".into() };
+        let clock = UnitClock::new(day(2027, 1, 1), &cal, &[&shut, &wet], None, None, 1.3);
+        let words = clocks_words(&["EX 1".to_string()], std::slice::from_ref(&clock));
+        assert_eq!(words.lines().count(), 1);
+        let back = clocks_from_words(&words);
+        assert_eq!(back[0].0, "EX 1");
+        for k in 0..2_000 {
+            let t = k as f64 * 0.37;
+            assert_eq!(back[0].1.op_at(t).to_bits(), clock.op_at(t).to_bits(), "at {t} h");
+        }
+        assert_eq!(clock.operating_runs().len(), 4, "a day, the shutdown, the wet days, then on for ever");
     }
 }

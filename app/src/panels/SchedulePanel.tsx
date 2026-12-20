@@ -6,7 +6,7 @@ import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Sa
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
+import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
@@ -91,6 +91,7 @@ function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: b
   );
 }
 const RESULT_TIPS: Record<string, string> = {
+  output: 'Every task: unit, process, block, what it did, hours, rate, start and finish, why then; its periods cut from it when shown',
   events: 'Every task: unit, start, finish, rate, the rates row that let it',
   'by month': 'Quantities and hours a month',
   'by quarter': 'Quantities and hours a quarter',
@@ -305,16 +306,16 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
     ) : (
       <>
         {results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
-        <RibbonGroup name="Its run's tables">
+        <RibbonGroup name="Its run's output">
           <RibbonRow>
-            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run on Setup writes them.</span>}
+            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run on Setup writes it.</span>}
             {view.results.map((r) => (
               <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
                   openItem('results', r.id);
                   openTool('case');
                 }}
                 data-slot="schedule-result" data-what={r.what}>
-                {r.what === 'events' ? 'Event log' : r.what === 'by leaf' ? 'By leaf' : r.what[0].toUpperCase() + r.what.slice(1)}
+                {r.what === 'output' ? 'Output' : r.what === 'events' ? 'Event log' : r.what === 'by leaf' ? 'By leaf' : r.what[0].toUpperCase() + r.what.slice(1)}
               </PanelButton>
             ))}
           </RibbonRow>
@@ -1028,6 +1029,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     rates: 'unit (or class), process, where, rate, priority',
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
+    periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
@@ -1069,7 +1071,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                   </Select>
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap">
-                  {p.id && !p.gone && (
+                  {p.id && !p.gone && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
                     <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, in the dock">
                       Show
                     </TextButton>

@@ -60,6 +60,9 @@ export interface FieldColour {
    * A schedule's slider colours the blocks dug up to a period so (S2).
    */
   upTo?: number;
+  /** Each solid's value given, by id, in place of reading the table's column: a schedule's blocks by when dug, worked
+   * out from its output's tasks (0130, S3). `table` is then the output, for a run again to be seen. */
+  pairs?: [string, number][];
 }
 
 /** Where a right click in the view opened its menu, in client pixels, and what the menu acts on; `n` tells two apart. */

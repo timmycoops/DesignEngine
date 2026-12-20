@@ -135,11 +135,66 @@ from the tree (the calendars through Settings' Edit), copies Base from its right
 (its Settings: the reserves shared with Base, the wet calendar its own; Inputs list both calendars, each read by one), and
 renames the copy Wet season from its right-click, its own tables named for it.
 
+**S3, one output schedule in the engine (2026-12-20).** A run writes one table, `<scenario> output` (`schedule table`
+`output`), and no others: a row a unit on a task, as the event log was (unit, process, the levels and groupings, what it
+did in each process's unit, operating hours, rate, rates row, start and finish as times and as clock hours, why then),
+with each task's operating start and finish, and each unit's clock kept on it as words (`unit clocks`: its operating
+hours a day as runs, read back to the last bit), so its periods are cut later exactly as the run counted, whatever the
+calendars say by then. Run again revises it; one undo puts the last run back.
+
+Periods are cut from the output whenever the Results tab, the reports or the play read it (`schedule_results`), never
+stored: months, quarters and years, and the scenario's **reporting periods**, a new owned part (`periods`: rows of
+period, length, to; a new scenario's table starts with shifts of 12 hours to six months, days to two years, months to
+five years, years after, and a scenario with none reads that default). A shift changes at 6 am and every length after;
+a week starts on a Monday, a length of 2 a fortnight; `to` is a date or a time after the start (`6 months`); a row runs
+from where the one above stopped, its first period cut short to its grain's edge. A task across an edge is shared by its
+unit's operating hours either side (`zd_sched::periods::cut`), so downtime takes its share and the pieces add back to
+the task; a leaf is dug in the period its last task finishes in. A reporting periods table that doesn't read is said and
+the default used meanwhile.
+
+Projects already made are brought up as they open, by a logged run (`schedule.bring_up_results`), as S1's parts were,
+in place of file version 7: a file's step works on each object's body and can't take an object out, and the period and
+by-leaf tables must go. The last run's event log becomes the output, named for the scenario, its units' clocks taken
+from the setup as it checks now (else its periods split a task by clock hours until it is run again, said); the period
+and by-leaf tables are removed; said in what opening converted, one undo. A run again also removes any left.
+
+In the app (just enough until S4): the run's one table on Results is Output and opens on Tables; the period choice
+offers Reporting period beside Month, Quarter and Year; Blocks by when dug colours each leaf's solids by the period its
+last task finished in, worked out from the output's tasks (`leafPeriods`), no table by leaf; the timeline still steps a
+month at a time; the Settings part lists Periods under Its own, opened on Tables to edit.
+
+Tests: `zd-sched` cuts the hand-worked strip from 30 January at 17.5 hours a day into months as the by-month table did
+(January 35,000 BCM and 12,500 t, February 65,000 and 37,500; hours worked 35 and 65, operating 35 and 85; leaves dug 2
+and 8; the year 50,000 t), clock-hour sharing still adding back; the default reporting periods from 30 January 2027 over
+ten years (363 shifts to 30 July, then a day each to 30 January 2029, January 2029's piece and 35 months to 30 January
+2032, then years); a unit on 24-hour days losing 6 hours on 1 March working a 30-hour task from midnight, split
+4.5, 9, 10.5 and 6 operating hours by its shifts (450, 900, 1,050 and 600 of 3,000 BCM); a reporting periods table read
+and its mistakes said (a 7-hour shift, a month with a length, an unknown grain, a `to` that isn't a date); fortnights
+from a Wednesday; a clock kept as words reads back to the bit. `zd-commands`: a run writes the output alone, its clocks
+and operating columns on it; the Results view's months, quarters, years and shifts each add back to 100,000 BCM and
+50,000 t, the first shift (midnight to 6 am) 4,375 BCM and the 6 am-6 pm one 8,750; an edited reporting periods table
+(days to 1 February, then weeks) and a wrong one (said, the default used); a new scenario made with its periods table;
+copy, delete and rename carrying it; a project run before S3, its event log and four tables, brought up as it opens
+(the log its output with its clocks, the four removed, January 35,000 BCM and 12,500 t again, one undo, saved and opened
+again nothing more). App: `leafPeriods` (a finish on an edge the earlier period's).
+
+Timings (release, synthetic, the large mine's size): 100 strips of 350 blocks, two seams, 140,000 tasks over 110 years
+at one excavator and one loader: the run and its output written in 987 ms; the Results view cut into 1,316 months, 439
+quarters, 110 years and 1,055 reporting periods in 161 ms, 8.8 MB as JSON (the tasks' columns most of it), each set
+adding back to the table's 700 million BCM; the two units' clocks kept in 21 bytes.
+
 ## Known limits
 
 - A table a schedule took over from the project when given it (`schedule.new` or `schedule.set`) leaves the Tables list;
   a planner who meant it as a template for several scenarios gets a copy in each later one, said.
 - Results stay linked to their schedule by name (`schedule` attribute) as well as by owner; since S2 a rename marks them
-  with the new name in the same run, until S3 makes the output schedule its own part.
+  with the new name in the same run.
+- The output's reporting fields (coal tonnes, waste BCM, strip ratio and any the planner maps, decision 7) come with S4,
+  and its path line with S5: until then a task's quantities are its processes' `Done\` columns, as the event log's were.
+- An output brought up from before S3 takes its units' clocks from the setup as it is when the project opens; where the
+  calendars changed since that run, its periods split a task by the new clocks until it is run again.
+- Blocks by when dug colours a leaf's solids by that leaf's period; the by-leaf table coloured a block by its last
+  leaf's. A blast unit's task covering two blocks (`B1+B2`) is one leaf of its own and matches no solid, as before.
+- Start and finish are kept both as times in words and as clock hours, so the output reads in a grid as it did.
 - The tree's check marks are for the scenario open only: the others would each need their check run, which waits until
   it is cheap on the large mine.
