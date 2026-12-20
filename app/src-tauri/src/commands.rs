@@ -268,6 +268,13 @@ pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::
     .await?
 }
 
+/// The Schedule side's tree (decision 0130, S2): every scenario with its parts, every input with who reads it.
+#[tauri::command]
+pub async fn schedule_tree(state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleTreeView, String> {
+    let app = state.app.clone();
+    blocking(move || zd_commands::builtin::schedule_tree(app.lock().session.project())).await
+}
+
 /// A schedule's setup page (decision 0120, workstream 2): its tables' rows, the scheduled table's fields, and the check
 /// before a run, worked out each time it's asked.
 #[tauri::command]

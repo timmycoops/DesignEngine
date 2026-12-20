@@ -1,12 +1,12 @@
 import { CalendarPlus, Copy, Eye, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import { OWNED_PARTS, pickSchedule, scheduleOwnerOf } from '@/workspace/scheduleSide';
+import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
 import { fmt } from './format';
@@ -70,9 +70,8 @@ const VIEWS: readonly RibbonTabOf<View>[] = [
   { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime, dependencies and groups, the check, and Run' },
   { id: 'results', title: 'Results', tip: 'What its last run did: a period at a time, every task on its unit, and the tables it wrote' },
 ];
-type Show = 'tables' | 'unit' | 'processes' | 'rates' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'parts';
-const SHOWS: readonly Show[] = ['tables', 'unit', 'processes', 'rates', 'calendars', 'downtime', 'dependencies', 'groups', 'parts'];
-const SHOW_LABELS: Record<Show, string> = { tables: 'Tables', unit: 'Units', processes: 'Processes', rates: 'All rates', calendars: 'Calendars', downtime: 'Downtime', dependencies: 'Dependencies', groups: 'Groups', parts: 'Its tables' };
+/** What the dock shows, from the tree's pick (0130, S2): a part of the scenario, or a shared calendar or downtime. */
+type Show = Exclude<ScenarioPart, 'results'> | 'calendars' | 'downtime';
 
 /** A rates row (its number in the rates table, from 1) or a unit shown on the pit (decision 0123, SS3). */
 type Reach = { ratesRow: number; unit?: undefined } | { unit: string; ratesRow?: undefined };
@@ -138,10 +137,11 @@ interface Edit {
 }
 
 /**
- * A schedule's setup and results (decision 0120, workstream 2), under the view on the Schedule side (0123), built a unit
- * at a time. Its head says the table it schedules; the ribbon's Setup tab shows a unit's card, the processes, all rates,
- * the calendars, the downtime, the dependencies (D1, a row a rule, each rule's links counted live) or which tables it
- * reads, and runs it; Results opens the tables its last run wrote. Every edit writes the setup table's rows whole
+ * A scenario's setup and results (decision 0120, workstream 2), under the view on the Schedule side (0123), built a unit
+ * at a time. Its head says the table it schedules and the part shown, picked in the tree on the left (0130, S2): its
+ * Settings, a unit's card under Equipment, the processes, all rates, the dependencies (D1, a row a rule, each rule's
+ * links counted live) or the groups, or a shared calendar or downtime read through it; the ribbon runs it, and Results
+ * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
 export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void }) {
@@ -150,8 +150,10 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
   const latest = useRef<ScheduleSetupView | null>(null);
   latest.current = view;
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const [tab, setTab] = useState<View>('setup');
-  const [show, setShow] = useState<Show>('tables');
+  const focus = useSyncExternalStore(onPicked, focusNow);
+  const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : 'setup';
+  const setTab = (next: View) => focusPart(schedule.id, next === 'results' ? 'results' : lastSetupPart());
+  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' ? 'settings' : focus.part;
   const [reach, setReach] = useState<Reach | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [checkOn, setCheckOn] = useState(true);
@@ -217,6 +219,10 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
     };
   }, [reach, view, viewportNow]);
   useEffect(() => () => void viewportNow()?.showReach(null), [viewportNow]);
+  // The check, for the tree's marks on this scenario's parts.
+  useEffect(() => {
+    if (view) publishCheck(view.id, view.check);
+  }, [view]);
 
   if (error && !view) return <div className="p-3 text-destructive">{error}</div>;
   if (!view) return <div className="p-3 text-muted-foreground">Reading the schedule…</div>;
@@ -239,7 +245,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
 
   const addUnit = async (copy: boolean) => {
     const eq = part('equipment');
-    if (!eq) return setSaid(refused('This schedule has no equipment table: pick one under Its tables'));
+    if (!eq) return setSaid(refused(`${view.name} has no equipment table: make or pick one in its Settings`));
     const taken = new Set(units.map((u) => u.name.toLowerCase()));
     const base = copy && picked ? `${picked.name} copy` : 'NEW';
     let name = base;
@@ -254,7 +260,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
       if (rates.rows.some((r) => same(r[ui], picked.name))) await edit.write(rates, (rows) => [...rows, ...rows.filter((r) => same(r[ui], picked.name)).map((r) => r.map((w, i) => (i === ui ? name : w)))]);
     }
     setPick(name);
-    setShow('unit');
+    focusPart(view.id, 'equipment');
   };
   const removeUnit = async () => {
     const eq = part('equipment');
@@ -267,9 +273,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
   const ribbon =
     tab === 'setup' ? (
       <>
-        <RibbonGroup name="Show">
-          <Choice value={show} options={SHOWS} labels={SHOW_LABELS} onChange={setShow} label="What it digs from and its starting surface, a unit's card, the processes, every rate, the calendars, the downtime, the dependencies, the groups, or the tables it reads" />
-        </RibbonGroup>
+        {show === 'equipment' && (
         <RibbonGroup name="Units">
           <RibbonRow>
             <PanelButton row onClick={() => void addUnit(false)} title="A unit with an empty card on the first calendar" data-slot="schedule-new-unit">
@@ -283,6 +287,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
             </PanelButton>
           </RibbonRow>
         </RibbonGroup>
+        )}
         <RibbonGroup name="Run">
           <RibbonRow>
             <Check checked={checkOn} onChange={setCheckOn} label="Show the check before the run">
@@ -292,7 +297,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
               </span>
             </Check>
             <PanelButton row variant="default" disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its five tables, again in place if it was run before (one undo)' : 'Fix the check first'} data-slot="schedule-run">
-              <Play className="size-3" /> {running ? 'Running…' : 'Run schedule'}
+              <Play className="size-3" /> {running ? 'Running…' : 'Run'}
             </PanelButton>
           </RibbonRow>
         </RibbonGroup>
@@ -302,7 +307,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
         {results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
         <RibbonGroup name="Its run's tables">
           <RibbonRow>
-            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run schedule on Setup writes them.</span>}
+            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run on Setup writes them.</span>}
             {view.results.map((r) => (
               <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
                   openItem('results', r.id);
@@ -321,11 +326,17 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>
       <div className="flex shrink-0 flex-wrap items-baseline gap-2 px-3 py-1.5">
-        <span className="text-sm font-bold">{view.name}</span>
+        <span className="text-sm font-bold" data-slot="schedule-crumb" data-show={tab === 'results' ? 'results' : show}>
+          {view.name}
+          <span className="font-normal text-muted-foreground">
+            {' › '}
+            {tab === 'results' ? 'Results' : focus.kind === 'input' ? `${focus.role === 'calendars' ? 'Calendars' : 'Downtime'}, shared` : PART_WORDS[show as ScenarioPart]}
+          </span>
+        </span>
         <span className="text-muted-foreground">
           {tbl ? (
             <>
-              a schedule of{' '}
+              digs from{' '}
               <TextButton
                 tone="plain"
                 className="font-medium"
@@ -340,28 +351,27 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
               · {tbl.levels.join(' › ') || 'no levels'} · {tbl.rows.toLocaleString()} rows · results on {view.layer}
             </>
           ) : (
-            'no table picked yet: pick it under Its tables'
+            'no table picked yet: pick it in its Settings'
           )}
         </span>
-        <ObjectMenu object={schedule} what="schedule" onDeleted={() => pickSchedule(null)} />
+        <ObjectMenu object={schedule} what="scenario" onDeleted={() => pickSchedule(null)} />
       </div>
-      <TableRibbon tab={tab} onTab={setTab} tabs={VIEWS} label="The schedule's ribbon" after={<SaidLine said={said} oneLine inline />}>
+      <TableRibbon tab={tab} onTab={setTab} tabs={VIEWS} label="The scenario's ribbon" after={<SaidLine said={said} oneLine inline />}>
         {ribbon}
       </TableRibbon>
       {tab === 'setup' ? (
         <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
-          {show === 'unit' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
+          {show === 'equipment' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
-            {show === 'tables' && <TablesCard view={view} say={setSaid} />}
-            {show === 'unit' && (picked ? <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} /> : <Empty words="No units yet: New unit makes one." />)}
+            {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
+            {show === 'equipment' && (picked ? <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} /> : <Empty words="No units yet: New unit makes one." />)}
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
             {show === 'groups' && <GroupsCard view={view} edit={edit} />}
-            {show === 'parts' && <PartsCard view={view} say={setSaid} />}
           </div>
           {checkOn && <CheckColumn view={view} />}
         </div>
@@ -377,7 +387,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
 function Results({ results, look }: { results: ReturnType<typeof useResultsView>; look: ResultsLook }) {
   if (results.error) return <div className="p-3 text-destructive">{results.error}</div>;
   if (results.view === undefined) return <div className="p-3 text-muted-foreground">Reading its run…</div>;
-  if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run schedule on Setup.</div>;
+  if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run on Setup.</div>;
   return <ResultsBody view={results.view} look={look} />;
 }
 
@@ -506,7 +516,7 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
         <span className="ml-auto text-muted-foreground">{hours !== undefined ? `${fmt(hours, 0)} operating h in its first year` : ''}</span>
         <ShowReach reach={{ unit: unit.name }} label={`The blocks ${unit.name} may dig, on the pit: strong where it's first choice, pale where it digs after another unit, grey where it can't`} />
       </div>
-      {!eq && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Pick an equipment table under Its tables to give each its own.</div>}
+      {!eq && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Make or pick an equipment table in its Settings to give each its own.</div>}
 
       <CardSection title="Calendar" line="Rostered hours a day, availability and utilisation (%, empty is 100), and a count, each row from its date to the next of its calendar.">
         <div className="flex flex-wrap items-center gap-2">
@@ -593,7 +603,7 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
 
 function ProcessesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const t = view.tables.find((x) => x.part === 'processes');
-  if (!t) return <Empty words="No processes table: pick one under Its tables." />;
+  if (!t) return <Empty words="No processes table: make or pick one in its Settings." />;
   const fields = view.table?.numbers.map((f) => f.name) ?? [];
   const rates = view.tables.find((x) => x.part === 'rates');
   const units = unitsOf(view);
@@ -613,7 +623,7 @@ function ProcessesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) 
 
 function RatesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const t = view.tables.find((x) => x.part === 'rates');
-  if (!t) return <Empty words="No rates table: pick one under Its tables." />;
+  if (!t) return <Empty words="No rates table: make or pick one in its Settings." />;
   const units = unitsOf(view);
   const procs = view.tables.find((x) => x.part === 'processes');
   const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
@@ -626,7 +636,7 @@ function RatesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
 
 function DowntimeCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const t = view.tables.find((x) => x.part === 'downtime');
-  if (!t) return <Empty words="No downtime table: pick one under Its tables." />;
+  if (!t) return <Empty words="No downtime table: make or pick one in its Settings." />;
   const units = unitsOf(view);
   const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name)])];
   return (
@@ -790,7 +800,7 @@ function CalendarsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) 
   const t = view.tables.find((x) => x.part === 'calendars');
   const [only, setOnly] = useState('All');
   const [box, setBox] = useState<'csv' | 'fill' | null>(null);
-  if (!t) return <Empty words="No calendars table: pick one under Its tables." />;
+  if (!t) return <Empty words="No calendars table: make or pick one in its Settings." />;
   const names = calendarNames(view);
   const shown = only === 'All' ? names : [only];
   const rows = allRows(t)
@@ -960,28 +970,35 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
   );
 }
 
-/** Which table each part of the schedule reads, picked from the project's tables. */
 /**
- * The Tables card (decision 0123, SS3), first in the dock: the table it digs from, its starting surface, and where it
- * dumps to (stage B). A copy may dig from another table or start from another survey.
+ * A scenario's Settings (decision 0130, S2), the first of its parts in the tree: the inputs it reads, each one any
+ * scenario may share and saying which others do (the table it digs from, its starting surface, its calendars and
+ * downtime; where it dumps to with stage B), then the parts it owns, copied with it and deleted with it, each picked,
+ * made or opened. The parameter tables its setup names are listed under Inputs in the tree.
  */
-function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
+function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
+  const tree = useSyncExternalStore(onTree, treeNow);
   const objects = summary?.objects ?? [];
-  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
+  const inputTables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
   const surfaces = objects.filter((o) => o.kind === 'surface');
   const part = (p: string) => view.parts.find((x) => x.part === p) ?? null;
   const set = async (p: string, id: string) => {
     const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [p]: id || null } });
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
   };
-  const row = (p: string, label: string, list: ObjectSummary[], line: string, none: string) => {
+  // The other scenarios reading an input, from the tree.
+  const alsoRead = (id: string | null) => (id ? (tree?.inputs.find((i) => i.id === id)?.readers ?? []).filter((r) => r !== view.name) : []);
+  const ROLE: Record<string, 'deposit' | 'surface' | 'calendars' | 'downtime'> = { table: 'deposit', surface: 'surface', calendars: 'calendars', downtime: 'downtime' };
+  const input = (p: string, label: string, list: readonly { id: string; name: string }[], line: string, none: string) => {
     const at = part(p);
+    const others = alsoRead(at?.id ?? null);
+    const editable = (p === 'calendars' || p === 'downtime') && at?.id && !at.gone;
     return (
-      <tr className="border-b border-border" data-slot="schedule-tables-row" data-part={p} data-picked={at?.name ?? ''}>
+      <tr className="border-b border-border" data-slot="schedule-tables-row" data-part={p} data-picked={at?.name ?? ''} data-role={ROLE[p]} data-shared={others.length}>
         <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">{label}</td>
         <td className="py-1.5 pr-3">
-          <Select className="h-6 w-64" aria-label={label} value={at?.id ?? ''} onChange={(e) => void set(p, e.target.value)}>
+          <Select className="h-6 w-56" aria-label={label} value={at?.id ?? ''} onChange={(e) => void set(p, e.target.value)}>
             <option value="">{none}</option>
             {[...list, ...(at?.id && !list.some((o) => o.id === at.id) && !at.gone ? [{ id: at.id, name: at.name ?? at.id }] : [])].map((o) => (
               <option key={o.id} value={o.id}>
@@ -991,84 +1008,82 @@ function TablesCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) 
           </Select>
           {at?.gone && <span className="ml-2 text-destructive">{at.name ? `${at.name}, deleted since` : 'deleted since'}</span>}
         </td>
+        <td className="py-1.5 pr-3 whitespace-nowrap" data-slot="schedule-shared-with">
+          {at?.id && !at.gone ? (others.length ? <span title={`A change to it marks ${others.join(', ')} out of date too`}>shared with {others.join(', ')}</span> : <span className="text-muted-foreground">read by it alone</span>) : null}
+          {editable && (
+            <TextButton className="ml-2" onClick={() => focusInput(p as 'calendars' | 'downtime', at.id as string, view.id)} title={`Its rows, edited here: ${others.length ? `${others.join(', ')} read${others.length === 1 ? 's' : ''} them too` : 'only this scenario reads them'}`} data-slot="schedule-input-edit">
+              Edit
+            </TextButton>
+          )}
+        </td>
         <td className="py-1.5 text-muted-foreground">{line}</td>
       </tr>
     );
   };
-  return (
-    <CardBody title="Tables" line="What it digs from and the ground it starts from. A copy of a schedule may dig from another table (next year's reserves) or start from another survey; its results say which it ran on.">
-      <table className="w-full text-xs">
-        <tbody>
-          {row('table', 'Dig from', tables, "The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.", 'none picked')}
-          {row('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
-          <tr className="border-b border-border text-muted-foreground" data-slot="schedule-tables-row" data-part="dump">
-            <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">Dump to</td>
-            <td className="py-1.5 pr-3">
-              <Select className="h-6 w-64" aria-label="Dump to" value="" disabled onChange={() => undefined}>
-                <option value="">with stage B</option>
-              </Select>
-            </td>
-            <td className="py-1.5">Where the waste goes, with the dumps of the scheduler's stage B.</td>
-          </tr>
-        </tbody>
-      </table>
-    </CardBody>
-  );
-}
-
-function PartsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
-  const { summary, runRecord } = useWorkspace();
-  const objects = summary?.objects ?? [];
-  const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own);
-  // A part it owns may be one of its own or a table no scenario owns (taken as its own, or copied); an input, a table
-  // no scenario owns (0130, decisions 1 and 2).
-  const offered = (part: string) =>
-    tables.filter((t) => {
-      const owner = scheduleOwnerOf(t, objects);
-      return OWNED_PARTS.includes(part) ? owner === null || owner === view.id : owner === null;
-    });
-  const set = async (part: string, id: string) => {
-    const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [part]: id || null } });
-    say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
-  };
+  // A part it owns may be one of its own or a table no scenario owns (taken as its own, or copied; 0130, decision 2).
+  const offered = inputTables.concat(objects.filter((o) => o.kind === 'table' && scheduleOwnerOf(o, objects) === view.id));
   const WHAT: Record<string, string> = {
-    table: 'The table it schedules: a leaf a task, its levels the places',
     processes: 'process, order, digs, field, by (leaf or blast unit), on',
     equipment: 'unit, class, calendar, arrives, leaves, count (optional: without it the rates name the units)',
     rates: 'unit (or class), process, where, rate, priority',
-    calendars: 'calendar, from, hours, availability, utilisation, count, note',
-    downtime: 'who, from, to, hours, reason (optional)',
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
   };
   return (
-    <CardBody title="Its tables" line="Its processes, equipment, rates, dependencies and groups are its own: copied with it, deleted with it, never another scenario's. The table it digs from, its calendars and downtime are inputs any scenario may share. Each opens in a tab of its own.">
+    <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
+      <div className="mb-1 font-semibold text-muted-foreground">Inputs, shared</div>
+      <table className="mb-3 w-full text-xs">
+        <tbody>
+          {input('table', 'Dig from', inputTables, 'The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.', 'none picked')}
+          {input('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
+          {input('calendars', 'Calendars', inputTables, 'calendar, from, hours, availability, utilisation, count, note', 'none')}
+          {input('downtime', 'Downtime', inputTables, 'who, from, to, hours, reason (optional)', 'none')}
+          <tr className="border-b border-border text-muted-foreground" data-slot="schedule-tables-row" data-part="dump">
+            <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">Dump to</td>
+            <td className="py-1.5 pr-3">
+              <Select className="h-6 w-56" aria-label="Dump to" value="" disabled onChange={() => undefined}>
+                <option value="">with stage B</option>
+              </Select>
+            </td>
+            <td />
+            <td className="py-1.5">Where the waste goes, with the dumps of the scheduler's stage B.</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="mb-1 font-semibold text-muted-foreground">Its own</div>
       <table className="w-full text-xs">
         <tbody>
-          {view.parts.filter((p) => p.part !== 'surface').map((p) => (
-            <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
-              <td className="py-1 pr-2 font-semibold capitalize">{p.part}</td>
-              <td className="py-1 pr-2">
-                <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
-                  <option value="">none</option>
-                  {offered(p.part).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </Select>
-              </td>
-              <td className="py-1 pr-2">
-                {p.id && !p.gone && (
-                  <TextButton onClick={() => openItem('case', p.id)} title="Open it in a tab of its own">
-                    Open
-                  </TextButton>
-                )}
-                {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}
-              </td>
-              <td className="py-1 text-muted-foreground">{WHAT[p.part]}</td>
-            </tr>
-          ))}
+          {view.parts
+            .filter((p) => OWNED_PARTS.includes(p.part))
+            .map((p) => (
+              <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
+                <td className="py-1 pr-2 font-semibold capitalize">{p.part}</td>
+                <td className="py-1 pr-2">
+                  <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
+                    <option value="">none</option>
+                    {offered.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </Select>
+                </td>
+                <td className="py-1 pr-2 whitespace-nowrap">
+                  {p.id && !p.gone && (
+                    <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, in the dock">
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && (
+                    <TextButton className="ml-2" onClick={() => openItem('case', p.id)} title="Open it in a tab of its own on the Tables side">
+                      Open
+                    </TextButton>
+                  )}
+                  {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}
+                </td>
+                <td className="py-1 text-muted-foreground">{WHAT[p.part]}</td>
+              </tr>
+            ))}
         </tbody>
       </table>
     </CardBody>

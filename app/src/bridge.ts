@@ -961,6 +961,32 @@ export interface RuleLinksView {
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });
 
+/** A part under a scenario in the Schedule side's tree (0130, S2): its own table or an input it reads. */
+export interface TreePart {
+  part: SetupPartView['part'];
+  id: string | null;
+  name: string | null;
+  owned: boolean;
+}
+export interface TreeScenario {
+  id: string;
+  name: string;
+  parts: TreePart[];
+  results: number;
+}
+/** An input any scenario may share, with the scenarios that read it. */
+export interface TreeInput {
+  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface';
+  id: string;
+  name: string;
+  readers: string[];
+}
+export interface ScheduleTreeView {
+  scenarios: TreeScenario[];
+  inputs: TreeInput[];
+}
+export const scheduleTree = () => invoke<ScheduleTreeView>('schedule_tree');
+
 /** One period table as columns: a row a period; `done[process][period]`, `worked` and `operating` `[unit][period]`. */
 export interface PeriodsView {
   what: 'by month' | 'by quarter' | 'by year';
