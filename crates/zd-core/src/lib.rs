@@ -35,7 +35,7 @@ mod workflow;
 pub use analyse::{ChartKind, CheckAgainst, CheckKind, TableChart, TableCheck, TableView, Tolerance, ViewSort};
 pub use attributes::intern;
 pub use bounds::Aabb;
-pub use schedule::Schedule;
+pub use schedule::{OWNED_PARTS, SHARED_PARTS, Schedule, is_owned_part};
 pub use script::{Script, columns_looked_up_in, curves_in, loads_in, lookups_in, parameters_read_in};
 pub use dataflow::{AllocationStep, Dataflow, DataflowField, DataflowStep, FieldSource, FormulaStep, FormulaTest, Level, TableStep, UNIT_LABELS, WordField, default_levels, is_schedule_field, row_column};
 pub use fields::{Field, FieldKind, Fields, FieldsError, Weight};

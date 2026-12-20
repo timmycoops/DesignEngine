@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AttrValue, Attributes, Dataflow, ObjectId, ParameterTable, Project, Script, Table};
 
-/// The attribute naming the table an object belongs to.
+/// The attribute naming the table an object belongs to, or the schedule a setup table or result belongs to (0130).
 pub const OWNER: &str = "owner";
 /// The library item a table's object was added from, and its revision: a note, not a link (decision 5).
 pub const LIBRARY_ITEM: &str = "library_item";
@@ -20,7 +20,7 @@ pub const COPIED_FROM: &str = "copied_from";
 /// Kept in the project's own library: an object no table owns, kept for adding from (decision 3, b).
 pub const IN_LIBRARY: &str = "library";
 
-/// The table an object belongs to, if any.
+/// The table or schedule an object belongs to, if any.
 pub fn owner_of(attributes: &Attributes) -> Option<ObjectId> {
     match attributes.get(OWNER) {
         Some(AttrValue::Text(t)) => ObjectId::parse(t),

@@ -84,6 +84,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "schedule.copy",
             "schedule.make_part",
             "schedule.new",
+            "schedule.own_parts",
             "schedule.put_in_group",
             "schedule.run",
             "schedule.set",
