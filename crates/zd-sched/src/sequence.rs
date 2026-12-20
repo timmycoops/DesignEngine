@@ -193,8 +193,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                     while next[u][s] < step.tasks.len() && taken[step.tasks[next[u][s]]] {
                         next[u][s] += 1;
                     }
-                    for k in next[u][s]..step.tasks.len() {
-                        let t = step.tasks[k];
+                    for (k, &t) in step.tasks.iter().enumerate().skip(next[u][s]) {
                         if taken[t] {
                             continue;
                         }
