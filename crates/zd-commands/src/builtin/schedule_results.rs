@@ -1,24 +1,27 @@
-//! What a schedule's Results tab shows (decision 0100, S2; 0120): read from the tables its last run wrote, the event log,
-//! the period tables and the table by leaf, never worked out again, so the screen and the tables can't differ. The tasks
-//! go as columns of numbers (a unit, a process, a leaf, a start and a finish each) for the Gantt; a task's words and why
-//! it started then are read one at a time, as the Gantt is hovered.
+//! What a schedule's Results tab shows (decision 0100, S2; 0120; 0130, S3): read from the one output its last run wrote,
+//! its periods (months, quarters, years and the scenario's reporting periods) cut from it when shown, by the operating
+//! hours its units' clocks counted. The tasks go as columns of numbers (a unit, a process, a leaf, a start and a finish
+//! each) for the Gantt; a task's words and why it started then are read one at a time, as the Gantt is hovered.
 
 use std::collections::HashMap;
 
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDateTime};
 use serde::Serialize;
 use zd_core::{AttrValue, Attributes, Body, ColumnValues, ObjectId, Project, Table};
+use zd_sched::periods::{Cut, PeriodEdges, PeriodKind, ReportingRow, TaskSpans};
+use zd_sched::{Timeline, UnitClock};
 
-use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE};
+use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
 use super::schedule_setup::ResultTableView;
 
-/// The tables a schedule's run wrote, in their order: events, by month, by quarter, by year, by leaf.
+/// The tables a schedule's run wrote: its output, and any a run before S3 wrote (events, by month, by quarter, by
+/// year, by leaf) not yet brought up.
 pub(crate) fn result_tables(project: &Project, schedule: &str) -> Vec<ResultTableView> {
     let text = |a: &Attributes, key: &str| match a.get(key) {
         Some(AttrValue::Text(t)) => Some(t.clone()),
         _ => None,
     };
-    let order = ["events", "by month", "by quarter", "by year", "by leaf"];
+    let order: Vec<&str> = std::iter::once(OUTPUT_TABLE).chain(OLDER_RESULT_TABLES).collect();
     let mut results: Vec<ResultTableView> = project
         .objects()
         .filter(|r| matches!(r.body, Body::Table(_)) && text(&r.attributes, SCHEDULE_ATTRIBUTE).as_deref() == Some(schedule))
@@ -45,13 +48,18 @@ pub struct ScheduleResultsView {
     pub processes: Vec<ProcessDoneView>,
     /// Each unit's hours worked and its operating hours to the end, over the whole schedule.
     pub unit_hours: Vec<UnitDoneView>,
-    /// A month, quarter and year at a time.
+    /// A month, quarter and year at a time, then the scenario's reporting periods (`reporting`).
     pub periods: Vec<PeriodsView>,
+    /// Why the scenario's reporting periods table can't be read, its default used meanwhile; none when it reads.
+    pub reporting_said: Option<String>,
+    /// Whether the periods split a task by its units' clocks as the run counted them: false for an output from before
+    /// clocks were kept whose setup no longer checks, split by clock hours.
+    pub by_operating_hours: bool,
     pub tasks: TasksView,
     /// Each leaf's words at each level, a task's `leaf` an index into these.
     pub leaves: Vec<Vec<String>>,
-    /// The table by leaf, to colour the blocks by when they were dug.
-    pub by_leaf: Option<ObjectId>,
+    /// The output, a row a task.
+    pub output: ObjectId,
     pub results: Vec<ResultTableView>,
 }
 
@@ -74,12 +82,11 @@ pub struct UnitDoneView {
     pub tasks: usize,
 }
 
-/// One of the period tables, as columns: a row a period.
+/// The output cut into periods, as columns: a row a period.
 #[derive(Debug, Clone, Serialize)]
 pub struct PeriodsView {
-    /// `by month`, `by quarter` or `by year`.
+    /// `by month`, `by quarter`, `by year` or `reporting`.
     pub what: String,
-    pub id: ObjectId,
     pub labels: Vec<String>,
     pub from: Vec<String>,
     pub to: Vec<String>,
@@ -169,17 +176,69 @@ fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Opt
     totals
 }
 
+/// A schedule's output: a run's from S3 on, else the event log a run before it wrote, not yet brought up.
+pub(crate) fn output_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a zd_core::Object, &'a Table)> {
+    let results = result_tables(project, schedule);
+    [OUTPUT_TABLE, "events"].iter().find_map(|what| {
+        let r = results.iter().find(|r| r.what == *what)?;
+        let o = project.object(r.id)?;
+        match &o.body {
+            Body::Table(t) => Some((&**o, &**t)),
+            _ => None,
+        }
+    })
+}
+
+/// The schedule's first day, from a task's start in words (to the minute) and in clock hours from that day's midnight.
+fn first_day(log: &Table) -> Option<chrono::NaiveDate> {
+    let starts = words(log, "Start");
+    let hours = numbers(log, "Start hour");
+    let r = (0..log.rows()).min_by(|a, b| hours[*a].total_cmp(&hours[*b]))?;
+    let at = NaiveDateTime::parse_from_str(&starts[r], "%Y-%m-%d %H:%M").ok()?;
+    let midnight = at - Duration::seconds((hours[r] * 3_600.0).round() as i64);
+    Some((midnight + Duration::hours(12)).date())
+}
+
+/// Each unit's clock, in `units`' order: as the run kept them, else as the setup gives them now (an output from before
+/// clocks were kept, its setup checking still), else none and periods split by clock hours.
+fn unit_clocks(project: &Project, id: ObjectId, output: &zd_core::Object, units: &[String]) -> Vec<Option<UnitClock>> {
+    let kept: Vec<(String, UnitClock)> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
+        Some(AttrValue::Text(w)) => zd_sched::clocks_from_words(w),
+        _ => match super::schedule_setup::checked_setup(project, id) {
+            Ok((_, _, _, ready)) => ready.fleet.units.iter().map(|u| u.name.clone()).zip(ready.clocks).collect(),
+            Err(_) => Vec::new(),
+        },
+    };
+    units.iter().map(|u| kept.iter().find(|(n, _)| n == u).map(|(_, c)| c.clone())).collect()
+}
+
+/// The scenario's reporting periods: its own table's rows, else the default; why its table doesn't read, if it doesn't.
+pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingRow>, Option<String>) {
+    let Some(Body::Schedule(s)) = project.object(id).map(|o| &o.body) else { return (zd_sched::periods::default_reporting(), None) };
+    let Some(t) = s.periods.and_then(|t| table_of(project, t)) else { return (zd_sched::periods::default_reporting(), None) };
+    match zd_sched::periods::reporting_from_table(t) {
+        Ok(rows) => (rows, None),
+        Err(e) => (zd_sched::periods::default_reporting(), Some(e)),
+    }
+}
+
+/// A set of periods and the output cut into them, as the view has them.
+fn periods_view(what: &str, p: PeriodEdges, c: Cut) -> PeriodsView {
+    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug }
+}
+
 /// The Results tab's view of a schedule; none until it's run.
 pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<ScheduleResultsView>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(_) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let results = result_tables(project, &o.name);
-    let find = |what: &str| results.iter().find(|r| r.what == what).and_then(|r| table_of(project, r.id).map(|t| (r.id, t)));
-    let Some((_, log)) = find("events") else { return Ok(None) };
-    let leaf_table = find("by leaf");
+    let Some((output, log)) = output_of(project, &o.name) else { return Ok(None) };
 
-    // Units in the fleet's order, as the period tables have them; any only in the log after.
-    let mut units: Vec<String> = find("by month").map(|(_, t)| named(t, "Hours\\").into_iter().map(|(n, _)| n.to_string()).collect()).unwrap_or_default();
+    // Units in the fleet's order, as the run kept their clocks; any only in the log after.
+    let mut units: Vec<String> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
+        Some(AttrValue::Text(w)) => w.lines().filter_map(|l| l.split_once('\t').map(|(n, _)| n.to_string())).collect(),
+        _ => Vec::new(),
+    };
     let log_units = words(log, "Unit");
     for u in &log_units {
         if !units.contains(u) {
@@ -188,15 +247,17 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
     }
     let done_cols = named(log, "Done\\");
     let process_names: Vec<String> = done_cols.iter().map(|(n, _)| n.to_string()).collect();
-    let levels: Vec<String> = match leaf_table {
-        Some((_, t)) if !t.levels.is_empty() => t.level_names(),
-        _ => {
-            // The log's word columns between Process and the first Done.
-            let at = |name: &str| log.columns.iter().position(|c| c.name == name);
-            let from = at("Process").map_or(0, |k| k + 1);
-            let to = log.columns.iter().position(|c| c.name.starts_with("Done\\")).unwrap_or(from);
-            log.columns[from..to.max(from)].iter().map(|c| c.name.clone()).collect()
-        }
+    // The scheduled table's levels, as the log's word columns between Process and the first Done name them; the
+    // groupings after them (0122) are not levels. All of them where the table can't be read.
+    let levels: Vec<String> = {
+        let at = |name: &str| log.columns.iter().position(|c| c.name == name);
+        let from = at("Process").map_or(0, |k| k + 1);
+        let to = log.columns.iter().position(|c| c.name.starts_with("Done\\")).unwrap_or(from);
+        let words: Vec<String> = log.columns[from..to.max(from)].iter().map(|c| c.name.clone()).collect();
+        let Body::Schedule(sch) = &o.body else { unreachable!("a schedule") };
+        let table_levels = sch.table.and_then(|t| table_of(project, t)).map(zd_core::leaves::levels).unwrap_or_default();
+        let kept: Vec<String> = words.iter().filter(|w| table_levels.iter().any(|l| l.eq_ignore_ascii_case(w))).cloned().collect();
+        if kept.is_empty() { words } else { kept }
     };
 
     // The tasks: a leaf an index into the leaves met, in the log's order.
@@ -233,49 +294,27 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         })
         .collect();
 
-    // The period tables, and when the schedule starts.
-    let mut start = String::new();
-    let mut periods = Vec::new();
-    for what in ["by month", "by quarter", "by year"] {
-        let Some((pid, t)) = find(what) else { continue };
-        let from = words(t, "From");
-        if start.is_empty() {
-            start = from.first().cloned().unwrap_or_default();
-        }
-        let first = NaiveDate::parse_from_str(&start, "%Y-%m-%d").ok();
-        let edges = from
-            .iter()
-            .map(|f| match (first, NaiveDate::parse_from_str(f, "%Y-%m-%d").ok()) {
-                (Some(a), Some(b)) => 24.0 * (b - a).num_days() as f64,
-                _ => 0.0,
-            })
-            .collect();
-        let labels = words(t, "Period");
-        // Leaves finished in each period, from the table by leaf's `<Month> number` (1 the first period).
-        let title = what.trim_start_matches("by ");
-        let number = format!("{}{} number", title[..1].to_uppercase(), &title[1..]);
-        let mut dug = vec![0; labels.len()];
-        if let Some((_, lt)) = leaf_table {
-            for n in numbers(lt, &number) {
-                if n >= 1.0 && (n as usize) <= dug.len() {
-                    dug[n as usize - 1] += 1;
-                }
-            }
-        }
-        periods.push(PeriodsView {
-            what: what.into(),
-            id: pid,
-            to: words(t, "To"),
-            from,
-            edges,
-            done: process_names.iter().map(|p| numbers(t, &format!("Done\\{p}"))).collect(),
-            worked: units.iter().map(|u| numbers(t, &format!("Hours\\{u}"))).collect(),
-            operating: units.iter().map(|u| numbers(t, &format!("Operating\\{u}"))).collect(),
-            labels,
-            dug,
-        });
-    }
+    // The periods, cut from the output now: months, quarters and years, then the scenario's reporting periods.
+    let first = first_day(log);
+    let start = first.map(|d| d.to_string()).unwrap_or_default();
+    let clocks = unit_clocks(project, id, output, &units);
+    let by_operating_hours = clocks.iter().all(Option::is_some);
     let hours = numbers(log, "Hours");
+    let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours };
+    let (reporting, reporting_said) = reporting_rows(project, id);
+    let mut periods = Vec::new();
+    if let Some(first) = first {
+        let line = Timeline { start: first };
+        let cut_into = |p: &PeriodEdges| zd_sched::cut(spans, process_names.len(), units.len(), &p.edges, end_hour, &clocks);
+        for kind in PeriodKind::ALL {
+            let p = zd_sched::kind_edges(kind, &line, end_hour);
+            let c = cut_into(&p);
+            periods.push(periods_view(kind.words(), p, c));
+        }
+        let p = zd_sched::period_edges(&reporting, &line, end_hour);
+        let c = cut_into(&p);
+        periods.push(periods_view("reporting", p, c));
+    }
     let unit_hours = units
         .iter()
         .enumerate()
@@ -297,20 +336,21 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         processes,
         unit_hours,
         periods,
+        reporting_said,
+        by_operating_hours,
         tasks,
         leaves,
-        by_leaf: leaf_table.map(|(id, _)| id),
+        output: output.id,
         results,
     }))
 }
 
-/// One task of a schedule's event log in words: its row, as the Gantt's `index`.
+/// One task of a schedule's output in words: its row, as the Gantt's `index`.
 pub fn schedule_task(project: &Project, id: ObjectId, index: usize) -> Result<TaskWordsView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
-    let results = result_tables(project, &o.name);
-    let log = results.iter().find(|r| r.what == "events").and_then(|r| table_of(project, r.id)).ok_or_else(|| format!("{} hasn't been run", o.name))?;
+    let (_, log) = output_of(project, &o.name).ok_or_else(|| format!("{} hasn't been run", o.name))?;
     if index >= log.rows() {
-        return Err(format!("the event log has {} rows, not {}", log.rows(), index + 1));
+        return Err(format!("the output has {} rows, not {}", log.rows(), index + 1));
     }
     let at = |name: &str| words(log, name).swap_remove(index);
     let number = |name: &str| match log.column(name).map(|c| &c.values) {

@@ -494,7 +494,7 @@ def a_table_is_scheduled():
     assert "2027-03-01 00:00 to 2027-03-02 12:00" in said, said
     assert "EX1: 30 h rostered, 0 lost to downtime, 30 available, 30 operating, 20 worked (67 % of operating)" in said, said
     assert f"Coal dig: 10,000 t from {coal}, equal to the table's total" in said, said
-    assert len(run["outputs"]) == 5, run["outputs"]
+    assert [o["name"] for o in run["outputs"]] == ["Base output"], run["outputs"]  # one output a scenario (0130, S3)
 
 
 def a_csv_is_read_through_a_mapping_seen_first():

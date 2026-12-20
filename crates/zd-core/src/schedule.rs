@@ -37,13 +37,17 @@ pub struct Schedule {
     /// project. A copy may start from another survey.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<ObjectId>,
+    /// Its reporting periods (decision 0130, S3): a row a grain and how far it runs (shifts to six months, days to two
+    /// years, months to five, years after), the output cut into them when shown. None reads that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub periods: Option<ObjectId>,
     /// The layer its results are written on; empty is the schedule's own layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,
 }
 
 /// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
-pub const OWNED_PARTS: [&str; 5] = ["processes", "rates", "equipment", "dependencies", "groups"];
+pub const OWNED_PARTS: [&str; 6] = ["processes", "rates", "equipment", "dependencies", "groups", "periods"];
 /// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
 pub const SHARED_PARTS: [&str; 4] = ["table", "calendars", "downtime", "surface"];
 
@@ -60,7 +64,7 @@ impl Schedule {
 
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("groups", self.groups)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("groups", self.groups), ("periods", self.periods)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

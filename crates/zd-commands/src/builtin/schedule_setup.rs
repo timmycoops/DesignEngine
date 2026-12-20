@@ -18,7 +18,7 @@ use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The seven setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 7] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 8] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate", "priority#"]),
@@ -26,6 +26,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 7] = [
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
     ("groups", &["grouping", "group", "how", "value", "where", "order"]),
+    ("periods", &zd_sched::periods::REPORTING_COLUMNS),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -41,6 +42,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "downtime" => s.downtime,
         "dependencies" => s.dependencies,
         "groups" => s.groups,
+        "periods" => s.periods,
         "surface" => s.surface,
         _ => None,
     }
@@ -56,10 +58,93 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "downtime" => s.downtime = id,
         "dependencies" => s.dependencies = id,
         "groups" => s.groups = id,
+        "periods" => s.periods = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups or surface")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups, periods or surface")),
     }
     Ok(())
+}
+
+/// `schedule.bring_up_results`: a schedule run before 0130, S3 brought up to one output: its event log becomes its output
+/// (named for it, its units' clocks kept when its setup checks now) and the tables it wrote beside it, by month,
+/// quarter, year and leaf, go: their figures are cut from the output when shown. Run by the session on open.
+pub struct BringUpResults;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BringUpResultsParams {
+    pub schedule: ObjectId,
+}
+
+/// Whether a schedule's results are still as a run before S3 wrote them: what `schedule.bring_up_results` changes.
+pub fn results_older(project: &Project, id: ObjectId) -> bool {
+    let Some(o) = project.object(id) else { return false };
+    project.objects().any(|t| matches!(t.body, Body::Table(_)) && result_of(&t.attributes, &o.name) && older_result(&t.attributes).is_some())
+}
+
+/// Which of the tables a run before S3 wrote this is, if it's one.
+fn older_result(attributes: &Attributes) -> Option<&'static str> {
+    match attributes.get(super::schedule::SCHEDULE_TABLE_ATTRIBUTE) {
+        Some(AttrValue::Text(t)) => super::schedule::OLDER_RESULT_TABLES.iter().copied().find(|w| w == t),
+        _ => None,
+    }
+}
+
+impl Command for BringUpResults {
+    type Params = BringUpResultsParams;
+    const NAME: &'static str = "schedule.bring_up_results";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Bring a schedule run before scenarios had one output up to it: its event log its output, its period and by-leaf tables removed",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![],
+            outputs: vec![Field::object("output", ObjectKind::Table, "Its output")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        use super::schedule::{OUTPUT_TABLE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
+        let o = inputs.object(p.schedule)?;
+        if !matches!(o.body, Body::Schedule(_)) {
+            return Err(CommandError::WrongKind { id: p.schedule, expected: ObjectKind::Schedule, found: o.kind() });
+        }
+        let older: Vec<(&Arc<Object>, &str)> =
+            inputs.objects().filter(|t| matches!(t.body, Body::Table(_)) && result_of(&t.attributes, &o.name)).filter_map(|t| older_result(&t.attributes).map(|w| (t, w))).collect();
+        if older.is_empty() {
+            return Err(CommandError::Invalid(format!("{}'s results are its output already", o.name)));
+        }
+        let has_output = inputs.objects().any(|t| matches!(t.body, Body::Table(_)) && result_of(&t.attributes, &o.name) && matches!(t.attributes.get(SCHEDULE_TABLE_ATTRIBUTE), Some(AttrValue::Text(w)) if w == OUTPUT_TABLE));
+        let mut changes = Vec::new();
+        let mut said = Vec::new();
+        let mut gone = Vec::new();
+        for (t, what) in older {
+            if what == "events" && !has_output {
+                let mut attributes = t.attributes.clone();
+                attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), AttrValue::Text(OUTPUT_TABLE.into()));
+                // Its units' clocks as the setup gives them now, if it checks: periods split by operating hours.
+                match checked_setup(inputs.project(), o.id) {
+                    Ok((_, _, _, ready)) => {
+                        let names: Vec<String> = ready.fleet.units.iter().map(|u| u.name.clone()).collect();
+                        attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), AttrValue::Text(zd_sched::clocks_words(&names, &ready.clocks)));
+                    }
+                    Err(_) => said.push("its setup doesn't check now, so its periods split a task by clock hours until it's run again".to_string()),
+                }
+                let base = format!("{} {OUTPUT_TABLE}", o.name);
+                let name = if t.name.eq_ignore_ascii_case(&base) { None } else { Some(free_name(inputs, &base)) };
+                said.insert(0, format!("its event log {} is its output{}", t.name, name.as_ref().map(|n| format!(", named {n}")).unwrap_or_default()));
+                changes.push(Change::Revise { id: t.id, base: t.revision, name, layer: None, attributes: Some(attributes), body: None });
+            } else {
+                gone.push(t.name.clone());
+                changes.push(Change::Delete { id: t.id, base: t.revision });
+            }
+        }
+        if !gone.is_empty() {
+            said.push(format!("{} removed, cut from the output when shown", gone.join(", ")));
+        }
+        Ok(Outcome::new(changes).message(format!("{}: {}", o.name, said.join("; "))))
+    }
 }
 
 /// A new setup table: its columns, entered, and its rows, words to be read as each column's kind.
@@ -249,7 +334,8 @@ impl Command for NewSchedule {
                 "calendars" => p.calendars,
                 "downtime" => p.downtime,
                 "dependencies" => p.dependencies,
-                _ => p.groups,
+                "groups" => p.groups,
+                _ => None,
             };
             let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
             if is_owned_part(part) {
@@ -622,6 +708,9 @@ fn new_rows<'a>(part: &str, columns: &[&'a str], day: &'a str) -> Vec<Vec<&'a st
     match part {
         "calendars" if !day.is_empty() => vec![vec!["Site", day, "24", "", "", "", ""]],
         "dependencies" => DEPENDENCY_ROWS.iter().map(|r| std::iter::once(*r).chain(std::iter::repeat_n("", columns.len() - 1)).collect()).collect(),
+        // The reporting periods a scenario starts with (0130, S3): shifts to six months, days to two years, months to five,
+        // years after.
+        "periods" => zd_sched::periods::default_reporting_words().into_iter().map(|r| r.to_vec()).collect(),
         _ => Vec::new(),
     }
 }
@@ -885,7 +974,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups"] {
+    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups", "periods"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });

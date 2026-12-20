@@ -1,15 +1,16 @@
-//! The event log, the record of a schedule (decision 0100, decision 4), and period tables cut from it without a rerun.
+//! The output schedule, the record of a schedule (decision 0100, decision 4; one a scenario since 0130, S3), and the
+//! periods cut from it whenever shown, without a rerun.
 //!
 //! The event log is a row a unit working a task: the unit, the process, the leaf's word at each level, what it did (a
 //! `Done\<process>` column a process, in that field's unit, adding up), its operating hours and rate, when it started and
-//! finished, and why it started then. A period table is a row a month, quarter or year: what each process did, each
-//! unit's hours worked in it (`Hours\<unit>`) and its operating hours to the schedule's end (`Operating\<unit>`), an event split across a period's edge by its unit's operating hours either side. Both
-//! add back to the table's totals. Times are clock hours from the schedule's start (0120).
+//! finished, and why it started then. A period is cut from it when shown ([`cut`]): what each process did, each unit's
+//! hours worked and its operating hours to the schedule's end, a task split across a period's edge by its unit's
+//! operating hours either side. Both add back to the table's totals. Times are clock hours from the schedule's start
+//! (0120). Periods are months, quarters and years, or a scenario's reporting periods ([`period_edges`]), which may
+//! coarsen from shifts to years through the horizon.
 
 use chrono::{Datelike, Duration, NaiveDate};
-use zd_core::analyse::ChartKind;
-use zd_core::table_model::SameTotal;
-use zd_core::{FieldRule, ObjectId, Table, TableChart, TableColumn, TableLevel};
+use zd_core::{FieldRule, Table, TableColumn, TableLevel};
 
 use crate::calendar::{Timeline, UnitClock, when};
 use crate::inputs::Fleet;
@@ -178,163 +179,331 @@ pub fn operating_columns(events: &[Event], clocks: &[UnitClock]) -> [TableColumn
     ]
 }
 
-/// A period table: a row a period from the schedule's start to the period its last task finishes in.
-pub fn period_table(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline, clocks: &[UnitClock], kind: PeriodKind) -> Table {
-    let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
-    let mut starts = vec![kind.start_of(line.start)];
-    loop {
-        let next = kind.next(*starts.last().expect("a period"));
-        if line.hours_at(next) >= end {
-            break;
-        }
-        starts.push(next);
+/// How fine a reporting period is (decision 0130, S3; 0125, point 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grain {
+    Shift,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+impl Grain {
+    /// A planner's word for it, one or many: `shift`, `days`, `Month`.
+    pub fn read(word: &str) -> Option<Grain> {
+        let w = word.trim().to_lowercase();
+        let w = w.strip_suffix('s').unwrap_or(&w);
+        Some(match w {
+            "shift" => Grain::Shift,
+            "day" => Grain::Day,
+            "week" => Grain::Week,
+            "month" => Grain::Month,
+            "quarter" => Grain::Quarter,
+            "year" => Grain::Year,
+            _ => return None,
+        })
     }
-    let edges: Vec<f64> = starts.iter().map(|d| line.hours_at(*d)).collect();
-    let periods = starts.len();
-    let processes = plan.processes.len();
-    let units = fleet.units.len();
-    let mut done = vec![vec![0.0; periods]; processes];
-    let mut hours = vec![vec![0.0; periods]; units];
-    for e in events {
-        let p = plan.tasks[e.task].process;
-        let clock = &clocks[e.unit];
-        // The event's operating hours as its unit's clock counts them, so the pieces add back to its quantity exactly.
-        let span = clock.op_at(e.finish) - clock.op_at(e.start);
-        let mut k = edges.partition_point(|x| *x <= e.start).max(1) - 1;
-        if span <= 0.0 {
-            done[p][k] += plan.tasks[e.task].quantity;
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Grain::Shift => "shift",
+            Grain::Day => "day",
+            Grain::Week => "week",
+            Grain::Month => "month",
+            Grain::Quarter => "quarter",
+            Grain::Year => "year",
+        }
+    }
+
+    fn kind(self) -> Option<PeriodKind> {
+        match self {
+            Grain::Month => Some(PeriodKind::Month),
+            Grain::Quarter => Some(PeriodKind::Quarter),
+            Grain::Year => Some(PeriodKind::Year),
+            _ => None,
+        }
+    }
+}
+
+impl From<PeriodKind> for Grain {
+    fn from(k: PeriodKind) -> Grain {
+        match k {
+            PeriodKind::Month => Grain::Month,
+            PeriodKind::Quarter => Grain::Quarter,
+            PeriodKind::Year => Grain::Year,
+        }
+    }
+}
+
+/// How far a row of reporting periods runs: to a date, or a time after the schedule's start (`6 months`, `2 years`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Until {
+    Date(NaiveDate),
+    After(u32, Grain),
+}
+
+/// A row of a scenario's reporting periods: its grain, its length (a shift's hours, else how many of the grain make one
+/// period: 2 weeks a fortnight) and how far it runs; each row runs on from the one above, the last to the end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReportingRow {
+    pub grain: Grain,
+    pub length: f64,
+    pub to: Option<Until>,
+}
+
+/// The columns of a reporting periods table, in order.
+pub const REPORTING_COLUMNS: [&str; 3] = ["period", "length", "to"];
+
+/// The reporting periods a scenario has with no table of its own (0125, point 3): 12-hour shifts to six months, days
+/// to two years, months to five, years after.
+pub fn default_reporting() -> Vec<ReportingRow> {
+    vec![
+        ReportingRow { grain: Grain::Shift, length: 12.0, to: Some(Until::After(6, Grain::Month)) },
+        ReportingRow { grain: Grain::Day, length: 1.0, to: Some(Until::After(2, Grain::Year)) },
+        ReportingRow { grain: Grain::Month, length: 1.0, to: Some(Until::After(5, Grain::Year)) },
+        ReportingRow { grain: Grain::Year, length: 1.0, to: None },
+    ]
+}
+
+/// The default rows as a table's words: period, length, to.
+pub fn default_reporting_words() -> Vec<[&'static str; 3]> {
+    vec![["shift", "12", "6 months"], ["day", "", "2 years"], ["month", "", "5 years"], ["year", "", ""]]
+}
+
+/// A reporting periods table read: a row a grain, its length and how far it runs. A row with no period is passed over.
+pub fn reporting_from_table(table: &Table) -> Result<Vec<ReportingRow>, String> {
+    let period = crate::inputs::words_or_empty(table, "period");
+    let length = crate::inputs::words_or_empty(table, "length");
+    let to = crate::inputs::words_or_empty(table, "to");
+    let mut rows = Vec::new();
+    for r in 0..table.rows() {
+        let word = period[r].trim();
+        if word.is_empty() {
             continue;
         }
-        while k < periods && edges[k] < e.finish {
+        let row = r + 1;
+        let grain = Grain::read(word).ok_or_else(|| format!("reporting periods row {row}: {word:?} isn't shift, day, week, month, quarter or year"))?;
+        let given = length[r].trim().trim_end_matches('h').trim();
+        let length = match given {
+            "" => if grain == Grain::Shift { 12.0 } else { 1.0 },
+            w => w.parse::<f64>().ok().filter(|x| *x > 0.0).ok_or_else(|| format!("reporting periods row {row}: its length {w:?} isn't a number above zero"))?,
+        };
+        if grain == Grain::Shift && (length > 24.0 || (24.0 / length).fract().abs() > 1e-9) {
+            return Err(format!("reporting periods row {row}: a shift of {length} h doesn't fit a day evenly: 6, 8, 12 or 24 h"));
+        }
+        if grain.kind().is_some() && length != 1.0 {
+            return Err(format!("reporting periods row {row}: a {} has no length: use month, quarter or year", grain.word()));
+        }
+        if matches!(grain, Grain::Day | Grain::Week) && length.fract() != 0.0 {
+            return Err(format!("reporting periods row {row}: a length of {length} {}s isn't a whole number", grain.word()));
+        }
+        let to = match to[r].trim() {
+            "" => None,
+            w => Some(until(w).ok_or_else(|| format!("reporting periods row {row}: to {w:?} isn't a date like 2027-07-01 or a time after the start like 6 months"))?),
+        };
+        rows.push(ReportingRow { grain, length, to });
+    }
+    if rows.is_empty() {
+        return Err("the reporting periods table has no rows: a row a grain, the last running to the end".into());
+    }
+    Ok(rows)
+}
+
+fn until(w: &str) -> Option<Until> {
+    if let Ok(d) = NaiveDate::parse_from_str(w, "%Y-%m-%d") {
+        return Some(Until::Date(d));
+    }
+    let (n, unit) = w.split_once(' ')?;
+    let n: u32 = n.trim().parse().ok()?;
+    let g = Grain::read(unit)?;
+    (g != Grain::Shift && g != Grain::Quarter).then_some(Until::After(n, g))
+}
+
+/// The periods a set of rows cuts a schedule into, from its start to its end: each period's first clock hour, its name
+/// and when it runs from and to, as a planner reads them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PeriodEdges {
+    pub edges: Vec<f64>,
+    pub labels: Vec<String>,
+    pub from: Vec<String>,
+    pub to: Vec<String>,
+}
+
+fn add(d: NaiveDate, n: u32, g: Grain) -> NaiveDate {
+    match g {
+        Grain::Day => d + Duration::days(i64::from(n)),
+        Grain::Week => d + Duration::weeks(i64::from(n)),
+        Grain::Month => d.checked_add_months(chrono::Months::new(n)).expect("a date in range"),
+        Grain::Quarter => d.checked_add_months(chrono::Months::new(3 * n)).expect("a date in range"),
+        Grain::Year => d.checked_add_months(chrono::Months::new(12 * n)).expect("a date in range"),
+        Grain::Shift => d,
+    }
+}
+
+/// The next edge of a row's periods after clock hour `t`.
+fn next_edge(row: &ReportingRow, line: &Timeline, t: f64) -> f64 {
+    let day = line.at(t).date();
+    match row.grain {
+        // Shifts change at 6 am and on every `length` hours from there (6 pm for 12-hour shifts).
+        Grain::Shift => {
+            let base = line.hours_at(day) + 6.0 - 24.0;
+            let k = ((t - base) / row.length).floor() + 1.0;
+            base + k * row.length
+        }
+        Grain::Day => line.hours_at(day) + 24.0 * row.length,
+        // Weeks start on a Monday, `length` of them a period counted from the first.
+        Grain::Week => {
+            // The Monday may be before the start, so counted back from the day itself.
+            let into = f64::from(day.weekday().num_days_from_monday());
+            line.hours_at(day) + 24.0 * (7.0 * row.length - into)
+        }
+        g => {
+            let kind = g.kind().expect("a month, quarter or year");
+            line.hours_at(kind.next(kind.start_of(day)))
+        }
+    }
+}
+
+fn label(row: &ReportingRow, line: &Timeline, t: f64) -> String {
+    let at = line.at(t);
+    match row.grain {
+        Grain::Shift => when(at),
+        Grain::Day => at.date().to_string(),
+        Grain::Week => {
+            let w = at.date().iso_week();
+            format!("{}-W{:02}", w.year(), w.week())
+        }
+        g => g.kind().expect("a month, quarter or year").label(at.date()),
+    }
+}
+
+/// The periods `rows` cut a schedule starting `line.start` and ending `end` clock hours in into. A row runs from where
+/// the one above stopped to its `to`, its first period cut short to its grain's next edge (a month starting on the 30th
+/// runs two days); the last row, or one past its `to` with none below, runs to the end.
+pub fn period_edges(rows: &[ReportingRow], line: &Timeline, end: f64) -> PeriodEdges {
+    let mut out = PeriodEdges::default();
+    let mut t = 0.0;
+    for (i, row) in rows.iter().enumerate() {
+        let last = i + 1 == rows.len();
+        let limit = match row.to {
+            _ if last => f64::INFINITY,
+            None => f64::INFINITY,
+            Some(Until::Date(d)) => line.hours_at(d),
+            Some(Until::After(n, g)) => line.hours_at(add(line.start, n, g)),
+        };
+        while t < limit && (t < end || out.edges.is_empty()) {
+            let next = next_edge(row, line, t).min(limit);
+            out.edges.push(t);
+            out.labels.push(label(row, line, t));
+            let at = line.at(t);
+            out.from.push(if row.grain == Grain::Shift { when(at) } else { at.date().to_string() });
+            out.to.push(if row.grain == Grain::Shift { when(line.at(next)) } else { (line.at(next).date() - Duration::days(1)).to_string() });
+            t = next;
+        }
+        if t >= end && !out.edges.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// A month, quarter or year from the start to the end.
+pub fn kind_edges(kind: PeriodKind, line: &Timeline, end: f64) -> PeriodEdges {
+    period_edges(&[ReportingRow { grain: kind.into(), length: 1.0, to: None }], line, end)
+}
+
+/// The output's tasks as columns of numbers, a row a task: its unit, process and leaf (indices), its start and finish
+/// in clock hours, what it did in its process's unit and its hours worked.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskSpans<'a> {
+    pub unit: &'a [u32],
+    pub process: &'a [u32],
+    pub leaf: &'a [u32],
+    pub start: &'a [f64],
+    pub finish: &'a [f64],
+    pub done: &'a [f64],
+    pub hours: &'a [f64],
+}
+
+/// The output cut into periods: what each process did in each period (`done[process][period]`), each unit's hours
+/// worked and operating hours in it, and how many leaves were finished in it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cut {
+    pub done: Vec<Vec<f64>>,
+    pub worked: Vec<Vec<f64>>,
+    pub operating: Vec<Vec<f64>>,
+    pub dug: Vec<usize>,
+}
+
+/// Cuts the tasks at the periods' edges (0125, point 2; 0130, S3): a task across an edge is shared by its unit's
+/// operating hours either side, so dated downtime takes its share and the pieces add back to the task exactly. A unit
+/// with no clock kept (an output from before clocks were kept) shares by clock hours. Each unit's operating hours run
+/// to the schedule's end. A leaf is finished in the period its last task ends in, a finish on an edge the earlier one's.
+pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], end: f64, clocks: &[Option<UnitClock>]) -> Cut {
+    let periods = edges.len();
+    let mut done = vec![vec![0.0; periods]; processes];
+    let mut worked = vec![vec![0.0; periods]; units];
+    let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
+    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
+    let mut last_finish: Vec<f64> = Vec::new();
+    for r in 0..tasks.start.len() {
+        let (u, p) = (tasks.unit[r] as usize, tasks.process[r] as usize);
+        let (start, finish) = (tasks.start[r], tasks.finish[r]);
+        let leaf = tasks.leaf[r] as usize;
+        if leaf >= last_finish.len() {
+            last_finish.resize(leaf + 1, f64::NEG_INFINITY);
+        }
+        last_finish[leaf] = last_finish[leaf].max(finish);
+        if periods == 0 || p >= processes {
+            continue;
+        }
+        let span = op(u, finish) - op(u, start);
+        let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
+        if span <= 0.0 {
+            done[p][k] += tasks.done[r];
+            continue;
+        }
+        while k < periods && edges[k] < finish {
             let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
-            let (a, b) = (e.start.max(edges[k]), e.finish.min(to));
-            let overlap = if b > a { clock.op_at(b) - clock.op_at(a) } else { 0.0 };
+            let (a, b) = (start.max(edges[k]), finish.min(to));
+            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
             if overlap > 0.0 {
-                done[p][k] += plan.tasks[e.task].quantity * overlap / span;
-                hours[e.unit][k] += e.worked * overlap / span;
+                done[p][k] += tasks.done[r] * overlap / span;
+                if u < units {
+                    worked[u][k] += tasks.hours[r] * overlap / span;
+                }
             }
             k += 1;
         }
     }
-    let last_day = |k: usize| kind.next(starts[k]) - Duration::days(1);
-    let labels: Vec<String> = starts.iter().map(|d| kind.label(*d)).collect();
-    let mut columns = vec![
-        TableColumn::text("Period", labels.iter().cloned().map(Some).collect()),
-        TableColumn::text("From", (0..periods).map(|k| Some(starts[k].max(line.start).to_string())).collect()),
-        TableColumn::text("To", (0..periods).map(|k| Some(last_day(k).to_string())).collect()),
-    ];
-    for (p, values) in done.into_iter().enumerate() {
-        columns.push(done_column(plan, p, values.into_iter().map(Some).collect()));
-    }
-    for (u, values) in hours.into_iter().enumerate() {
-        columns.push(TableColumn::adding(&format!("Hours\\{}", fleet.units[u].name), "h", FieldRule::AddsUp, values.into_iter().map(Some).collect()));
-    }
-    // Each unit's operating hours in the period, to the schedule's end: worked over operating is how busy it was.
-    for (u, unit) in fleet.units.iter().enumerate() {
-        let clock = &clocks[u];
-        let values = (0..periods)
-            .map(|k| {
-                let to = if k + 1 < periods { edges[k + 1].min(end) } else { end };
-                Some((clock.op_at(to) - clock.op_at(edges[k])).max(0.0))
-            })
-            .collect();
-        columns.push(TableColumn::adding(&format!("Operating\\{}", unit.name), "h", FieldRule::AddsUp, values));
-    }
-    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    // A bar chart a process, drawn by Analyse as any saved chart (S2): what each period did.
-    let charts = (0..processes)
-        .map(|p| TableChart {
-            id: ObjectId::new(),
-            name: plan.processes[p].name.clone(),
-            kind: ChartKind::Bars,
-            when: Default::default(),
-            fields: vec![done_name(plan, p)],
-            along: Some("Period".into()),
-            step: None,
-            by: None,
-            count_rows: false,
+    let operating = (0..units)
+        .map(|u| {
+            (0..periods)
+                .map(|k| match clock(u) {
+                    Some(c) => {
+                        let to = if k + 1 < periods { edges[k + 1].min(end) } else { end };
+                        (c.op_at(to) - c.op_at(edges[k])).max(0.0)
+                    }
+                    None => 0.0,
+                })
+                .collect()
         })
         .collect();
-    Table { columns, levels: vec![TableLevel::fixed("Period", &label_refs)], charts, ..Table::default() }
-}
-
-/// The schedule by leaf (S2): a row a leaf the schedule worked, on the scheduled table's own levels and positions, so the
-/// view colours each block's solids by when it was dug as it colours them by any field. Its start and finish, the month,
-/// quarter and year it finished in as words (`2027-03`, `2027 Q1`, `2027`) and as a number counted from the schedule's
-/// first (`Month number` 1 is the first month), and what each process did on it. A block's numbers are its leaves'
-/// largest (the last of it dug), its start hour their smallest.
-pub fn leaf_table(plan: &Plan, events: &[Event], line: &Timeline) -> Table {
-    let mut rows: Vec<usize> = Vec::new();
-    let mut at: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut span: Vec<(f64, f64)> = Vec::new();
-    let mut done: Vec<Vec<Option<f64>>> = vec![Vec::new(); plan.processes.len()];
-    for e in events {
-        let task = &plan.tasks[e.task];
-        // A blast unit's task is each of its leaves', its quantity theirs.
-        for &(row, quantity) in &task.parts {
-            let k = *at.entry(row).or_insert_with(|| {
-                rows.push(row);
-                span.push((f64::INFINITY, f64::NEG_INFINITY));
-                for d in done.iter_mut() {
-                    d.push(None);
-                }
-                rows.len() - 1
-            });
-            span[k] = (span[k].0.min(e.start), span[k].1.max(e.finish));
-            let cell = &mut done[task.process][k];
-            *cell = Some(cell.unwrap_or(0.0) + quantity);
+    let mut dug = vec![0; periods];
+    for f in last_finish.into_iter().filter(|f| f.is_finite()) {
+        if periods > 0 {
+            dug[edges.partition_point(|x| *x < f).max(1) - 1] += 1;
         }
     }
-    // Leaves in the table's order, as the tasks are.
-    let mut first_rank: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for t in &plan.tasks {
-        for &(row, _) in &t.parts {
-            first_rank.entry(row).or_insert(t.rank);
-        }
-    }
-    let mut order: Vec<usize> = (0..rows.len()).collect();
-    order.sort_by_key(|&k| first_rank.get(&rows[k]).copied().unwrap_or(usize::MAX));
-    let pick = |v: &[Option<f64>]| order.iter().map(|&k| v[k]).collect::<Vec<_>>();
-
-    let mut columns = Vec::new();
-    for (l, level) in plan.levels.iter().enumerate() {
-        columns.push(TableColumn::text(level, order.iter().map(|&k| Some(plan.words[rows[k]][l].clone()).filter(|w| !w.is_empty())).collect()));
-    }
-    for grouping in &plan.groups.list {
-        if plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&grouping.name)) {
-            continue;
-        }
-        columns.push(TableColumn::text(&grouping.name, order.iter().map(|&k| Some(grouping.words[rows[k]].clone()).filter(|w| !w.is_empty())).collect()));
-    }
-    let starts: Vec<Option<f64>> = span.iter().map(|s| Some(s.0)).collect();
-    let finishes: Vec<Option<f64>> = span.iter().map(|s| Some(s.1)).collect();
-    columns.push(TableColumn::text("Start", order.iter().map(|&k| Some(when(line.at(span[k].0)))).collect()));
-    columns.push(TableColumn::text("Finish", order.iter().map(|&k| Some(when(line.at(span[k].1)))).collect()));
-    columns.push(TableColumn::adding("Start hour", "h", FieldRule::Same(SameTotal::Smallest), pick(&starts)));
-    columns.push(TableColumn::adding("Finish hour", "h", FieldRule::Same(SameTotal::Largest), pick(&finishes)));
-    for kind in PeriodKind::ALL {
-        let first = kind.start_of(line.start);
-        // The day a leaf's last work was done on: a finish on a day's last moment is that day's, not the next.
-        let day = |k: usize| line.at((span[k].1 - 1e-6).max(span[k].0)).date();
-        let name = kind.title();
-        columns.push(TableColumn::text(name, order.iter().map(|&k| Some(kind.label(kind.start_of(day(k))))).collect()));
-        let number = |k: usize| {
-            let (a, b) = (first, kind.start_of(day(k)));
-            let months = (b.year() - a.year()) * 12 + b.month() as i32 - a.month() as i32;
-            Some((months / kind.months() as i32 + 1) as f64)
-        };
-        columns.push(TableColumn::adding(&format!("{name} number"), "", FieldRule::Same(SameTotal::Largest), order.iter().map(|&k| number(k)).collect()));
-    }
-    for (p, values) in done.iter().enumerate() {
-        columns.push(done_column(plan, p, pick(values)));
-    }
-    Table { columns, levels: plan.level_defs.clone(), ..Table::default() }
+    Cut { done, worked, operating, dug }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::Calendar;
+    use crate::calendar::{Calendar, Downtime};
     use crate::calendar::tests::{day, row};
     use crate::sequence::tests::{excavator_and_loader, run};
     use crate::tasks::plan_tasks;
@@ -366,31 +535,78 @@ mod tests {
         }
     }
 
+    /// The tasks as the output keeps them, a column each, for [`cut`].
+    struct Spans {
+        unit: Vec<u32>,
+        process: Vec<u32>,
+        leaf: Vec<u32>,
+        start: Vec<f64>,
+        finish: Vec<f64>,
+        done: Vec<f64>,
+        hours: Vec<f64>,
+    }
+
+    impl Spans {
+        fn of(plan: &Plan, events: &[Event]) -> Spans {
+            let leaf = |e: &Event| plan.tasks[e.task].parts.iter().map(|(l, _)| *l).max().unwrap_or(0) as u32;
+            Spans {
+                unit: events.iter().map(|e| e.unit as u32).collect(),
+                process: events.iter().map(|e| plan.tasks[e.task].process as u32).collect(),
+                leaf: events.iter().map(leaf).collect(),
+                start: events.iter().map(|e| e.start).collect(),
+                finish: events.iter().map(|e| e.finish).collect(),
+                done: events.iter().map(|e| plan.tasks[e.task].quantity).collect(),
+                hours: events.iter().map(|e| e.hours()).collect(),
+            }
+        }
+
+        fn spans(&self) -> TaskSpans<'_> {
+            TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours }
+        }
+    }
+
+    fn end_of(events: &[Event]) -> f64 {
+        events.iter().map(|e| e.finish).fold(0.0, f64::max)
+    }
+
     /// The hand-worked strip from 30 January at 17.5 hours a day: January holds the first 35 hours. By then the
     /// excavator has dug B1 U, B2 U and B1 L whole and half of B2 L (30–40 h): 35,000 BCM. The loader has loaded B1 U
-    /// and B2 U whole and half of B1 L (30–40 h): 12,500 t. February has the rest: 65,000 BCM and 37,500 t.
+    /// and B2 U whole and half of B1 L (30–40 h): 12,500 t. February has the rest: 65,000 BCM and 37,500 t. The same
+    /// figures the by-month table gave before S3, now cut from the output when shown.
     #[test]
     fn a_month_s_edge_splits_an_event_by_its_hours_either_side() {
         let (plan, fleet, events, line, clocks) = hand_worked(17.5);
-        let months = period_table(&plan, &fleet, &events, &line, &clocks, PeriodKind::Month);
-        assert_eq!(words(&months, "Period"), vec!["2027-01", "2027-02"]);
-        assert_eq!(words(&months, "From"), vec!["2027-01-30", "2027-02-01"]);
-        assert_eq!(words(&months, "To"), vec!["2027-01-31", "2027-02-28"]);
+        let end = end_of(&events);
+        let months = kind_edges(PeriodKind::Month, &line, end);
+        assert_eq!(months.labels, vec!["2027-01", "2027-02"]);
+        assert_eq!(months.from, vec!["2027-01-30", "2027-02-01"]);
+        assert_eq!(months.to, vec!["2027-01-31", "2027-02-28"]);
+        assert_eq!(months.edges, vec![0.0, 48.0]);
+        let kept: Vec<Option<UnitClock>> = clocks.iter().cloned().map(Some).collect();
+        let s = Spans::of(&plan, &events);
+        let cut_months = cut(s.spans(), plan.processes.len(), fleet.units.len(), &months.edges, end, &kept);
         // Clock times are kept to a billionth of an hour, so a split at an edge is exact to 1e-6 (BCM, t or h); the
         // pieces of each event add back to it exactly.
-        let close = |got: Vec<f64>, want: &[f64]| got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6);
-        assert!(close(numbers(&months, "Done\\Waste dig"), &[35_000.0, 65_000.0]), "{:?}", numbers(&months, "Done\\Waste dig"));
-        assert!(close(numbers(&months, "Done\\Coal dig"), &[12_500.0, 37_500.0]));
-        assert!(close(numbers(&months, "Hours\\EX1"), &[35.0, 65.0]));
-        assert!(close(numbers(&months, "Hours\\LD1"), &[25.0, 75.0]));
+        let close = |got: &[f64], want: &[f64]| got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(close(&cut_months.done[0], &[35_000.0, 65_000.0]), "{:?}", cut_months.done[0]);
+        assert!(close(&cut_months.done[1], &[12_500.0, 37_500.0]));
+        assert!(close(&cut_months.worked[0], &[35.0, 65.0]));
+        assert!(close(&cut_months.worked[1], &[25.0, 75.0]));
         // Both units are on the one calendar: January's two days are 35 operating hours, and February's to the end (the
         // last coal at 120 h) 85. The excavator worked 100 of its 120, the loader all 120.
-        assert!(close(numbers(&months, "Operating\\EX1"), &[35.0, 85.0]), "{:?}", numbers(&months, "Operating\\EX1"));
-        assert!(close(numbers(&months, "Operating\\LD1"), &[35.0, 85.0]));
-        assert!((numbers(&months, "Done\\Waste dig").iter().sum::<f64>() - 100_000.0).abs() < 1e-9);
-        let years = period_table(&plan, &fleet, &events, &line, &clocks, PeriodKind::Year);
-        assert_eq!(words(&years, "Period"), vec!["2027"]);
-        assert_eq!(numbers(&years, "Done\\Coal dig"), vec![50_000.0]);
+        assert!(close(&cut_months.operating[0], &[35.0, 85.0]), "{:?}", cut_months.operating[0]);
+        assert!(close(&cut_months.operating[1], &[35.0, 85.0]));
+        assert!((cut_months.done[0].iter().sum::<f64>() - 100_000.0).abs() < 1e-9);
+        // B1 U is done at 20 h and B2 U at 30 h (January); the other eight leaves in February.
+        assert_eq!(cut_months.dug, vec![2, 8]);
+        let years = kind_edges(PeriodKind::Year, &line, end);
+        assert_eq!(years.labels, vec!["2027"]);
+        let cut_years = cut(s.spans(), plan.processes.len(), fleet.units.len(), &years.edges, end, &kept);
+        assert_eq!(cut_years.done[1], vec![50_000.0]);
+        // With no clocks kept, a task is shared by clock hours: January's 48 clock hours of the excavator's 35 operating
+        // hours worth of B2 L split otherwise, but the totals still add back.
+        let none = cut(s.spans(), plan.processes.len(), fleet.units.len(), &months.edges, end, &[]);
+        assert!((none.done[0].iter().sum::<f64>() - 100_000.0).abs() < 1e-9);
 
         let log = event_log(&plan, &fleet, &events, &line);
         assert_eq!(log.rows(), 20);
@@ -409,28 +625,90 @@ mod tests {
         log.check().unwrap();
     }
 
-    /// The same strip by leaf, January being the first 35 h: B1 U is done at 20 h and B2 U at 30 h (January, month 1);
-    /// B1 L at 40 h, B2 L at 50 h and B5 L at 120 h (February, month 2). The leaves keep the table's levels and order, and each process's work on each.
+    /// The default reporting periods from 30 January 2027 (0125, point 3): 12-hour shifts changing at 6 am and 6 pm to
+    /// six months (the first cut short, midnight to 6 am), then days to two years, months to five, years after. On a
+    /// schedule of ten years: 362 shifts (181 days from 30 January to 30 July, two a day, and the first's 6-hour piece
+    /// before 6 am, less the last's piece after midnight), then 549 days to 30 January 2029, then 2029-01 cut short and
+    /// 35 more months to 30 January 2032, then years.
     #[test]
-    fn a_leaf_says_when_it_was_dug_on_the_table_s_own_levels() {
-        let (plan, fleet, events, line, clocks) = hand_worked(17.5);
-        let leaves = leaf_table(&plan, &events, &line);
-        assert_eq!(leaves.rows(), 10);
-        assert_eq!(leaves.level_names(), vec!["Strip", "Block", "Seam"]);
-        assert!(leaves.levels[2].fixed, "the seam keeps its Fixed list");
-        assert_eq!(words(&leaves, "Block")[..3], ["B1", "B1", "B2"]);
-        assert_eq!(words(&leaves, "Seam")[..2], ["U", "L"]);
-        assert!((numbers(&leaves, "Finish hour")[0] - 20.0 * 24.0 / 17.5).abs() < 1e-9, "20 operating hours in, as clock hours");
-        assert_eq!(words(&leaves, "Month"), ["2027-01", "2027-02", "2027-01", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02", "2027-02"]);
-        assert_eq!(numbers(&leaves, "Month number")[9], 2.0);
-        assert_eq!(numbers(&leaves, "Quarter number")[9], 1.0);
-        assert_eq!(numbers(&leaves, "Done\\Coal dig"), vec![5_000.0; 10]);
-        let months = period_table(&plan, &fleet, &events, &line, &clocks, PeriodKind::Month);
-        assert_eq!(months.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Waste dig", "Coal dig"]);
-        assert!(months.charts.iter().all(|c| c.check().is_ok()));
+    fn the_default_reporting_periods_coarsen_from_shifts_to_years() {
+        let line = Timeline { start: day(2027, 1, 30) };
+        let end = line.hours_at(day(2037, 1, 30));
+        let p = period_edges(&default_reporting(), &line, end);
+        assert_eq!(p.labels[..3], ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00"]);
+        assert_eq!(p.edges[..3], [0.0, 6.0, 18.0]);
+        assert_eq!(p.from[1], "2027-01-30 06:00");
+        assert_eq!(p.to[1], "2027-01-30 18:00");
+        let six_months = line.hours_at(day(2027, 7, 30));
+        let shifts = p.edges.iter().filter(|e| **e < six_months).count();
+        // 181 days of two shifts, the 6 am-6 pm and the 6 pm-6 am, plus the first piece; the last 6 pm shift of 29 July
+        // is cut at midnight by the days.
+        assert_eq!(shifts, 1 + 2 * 181);
+        let at = p.edges.iter().position(|e| *e == six_months).expect("days start at six months");
+        assert_eq!(p.labels[at], "2027-07-30");
+        assert_eq!(p.to[at], "2027-07-30");
+        let two_years = line.hours_at(day(2029, 1, 30));
+        let days = p.edges.iter().filter(|e| **e >= six_months && **e < two_years).count();
+        assert_eq!(days, (day(2029, 1, 30) - day(2027, 7, 30)).num_days() as usize);
+        let m = p.edges.iter().position(|e| *e == two_years).expect("months start at two years");
+        assert_eq!((p.labels[m].as_str(), p.from[m].as_str(), p.to[m].as_str()), ("2029-01", "2029-01-30", "2029-01-31"));
+        assert_eq!(p.labels[m + 1], "2029-02");
+        let five_years = line.hours_at(day(2032, 1, 30));
+        let y = p.edges.iter().position(|e| *e == five_years).expect("years start at five years");
+        assert_eq!(y - m, 1 + 36, "2029-01's piece, then February 2029 to January 2032");
+        assert_eq!((p.labels[y].as_str(), p.to[y].as_str()), ("2032", "2032-12-31"));
+        assert_eq!(p.labels.last().unwrap(), "2037");
+        assert!(p.edges.windows(2).all(|w| w[0] < w[1]), "edges rise");
     }
 
-    /// Each grouping is a column of words after the levels in the event log and by leaf (0122, D2c): on one strip of five
+    /// A task across a shift change is split by its unit's operating hours either side, downtime taking its share: a
+    /// unit on 24 h days, down 3-9 am on 1 March (6 of its 24 hours lost, spread over the day), works a 30-hour task
+    /// from midnight. The 00:00-06:00 piece is 6 clock hours of 18 operating hours a day, 4.5 h; the 06:00-18:00
+    /// shift 9 h; then 18:00 to 06:00 4.5 h of the 1st and 6 h of the 2nd... until the work is done.
+    #[test]
+    fn a_task_across_a_shift_change_splits_by_operating_hours() {
+        let cal = Calendar::new("", vec![row(day(2027, 3, 1), 24.0)]).unwrap();
+        let down = Downtime { who: String::new(), from: day(2027, 3, 1), to: day(2027, 3, 1), hours: Some(6.0), reason: "service".into() };
+        let clock = UnitClock::new(day(2027, 3, 1), &cal, &[&down], None, None, 1.0);
+        let finish = clock.time_after(0.0, 30.0).unwrap();
+        assert!((finish - 36.0).abs() < 1e-9, "18 h on the 1st, then 12 more: {finish}");
+        let line = Timeline { start: day(2027, 3, 1) };
+        let shifts = period_edges(&[ReportingRow { grain: Grain::Shift, length: 12.0, to: None }], &line, finish);
+        assert_eq!(shifts.edges, vec![0.0, 6.0, 18.0, 30.0]);
+        let spans = TaskSpans { unit: &[0], process: &[0], leaf: &[0], start: &[0.0], finish: &[finish], done: &[3_000.0], hours: &[30.0] };
+        let c = cut(spans, 1, 1, &shifts.edges, finish, &[Some(clock)]);
+        // Operating hours in each: 4.5, 9, 4.5 + 6 = 10.5, then 6 to 36 h: 6. Each piece of 30 hours is 100 BCM an hour.
+        let want = [450.0, 900.0, 1_050.0, 600.0];
+        assert!(c.done[0].iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", c.done[0]);
+        assert!((c.worked[0].iter().sum::<f64>() - 30.0).abs() < 1e-9);
+        assert_eq!(c.dug, vec![0, 0, 0, 1]);
+    }
+
+    /// A reporting periods table is read row by row, a row's words checked: a shift must fit a day, a month has no
+    /// length, `to` is a date or a time after the start.
+    #[test]
+    fn a_reporting_periods_table_is_read_and_its_mistakes_said() {
+        use crate::inputs::tests::{table, text};
+        let rows = |p: &[&str], l: &[&str], t: &[&str]| reporting_from_table(&table(vec![text("period", p), text("length", l), text("to", t)]));
+        let got = rows(&["shifts", "Week", "month", "year"], &["8", "2", "", ""], &["3 months", "2028-01-01", "4 years", ""]).unwrap();
+        assert_eq!(got[0], ReportingRow { grain: Grain::Shift, length: 8.0, to: Some(Until::After(3, Grain::Month)) });
+        assert_eq!(got[1], ReportingRow { grain: Grain::Week, length: 2.0, to: Some(Until::Date(day(2028, 1, 1))) });
+        assert_eq!(got[3].to, None);
+        let words: Vec<String> = default_reporting_words().iter().map(|r| r[0].to_string()).collect();
+        assert_eq!(words, ["shift", "day", "month", "year"]);
+        assert!(rows(&["shift"], &["7"], &[""]).unwrap_err().contains("doesn't fit a day"));
+        assert!(rows(&["month"], &["2"], &[""]).unwrap_err().contains("has no length"));
+        assert!(rows(&["fortnight"], &[""], &[""]).unwrap_err().contains("isn't shift, day"));
+        assert!(rows(&["day"], &[""], &["soon"]).unwrap_err().contains("isn't a date"));
+        assert!(rows(&[""], &[""], &[""]).unwrap_err().contains("no rows"));
+        // Fortnights from a Wednesday: the first runs to the Monday after next, then a fortnight each.
+        let line = Timeline { start: day(2027, 1, 6) };
+        let p = period_edges(&got[1..2], &line, 24.0 * 40.0);
+        assert_eq!(p.labels[..2], ["2027-W01", "2027-W03"]);
+        assert_eq!(p.edges[..3], [0.0, 24.0 * 12.0, 24.0 * 26.0]);
+    }
+
+    /// Each grouping is a column of words after the levels in the output (0122, D2c): on one strip of five
     /// blocks, every 2 makes B1-B2, B1-B2, B3-B4, B3-B4, B5 down the blocks, and the Area range puts all ten leaves in North.
     #[test]
     fn the_run_s_tables_carry_each_grouping_as_a_column() {
@@ -451,22 +729,17 @@ mod tests {
         let clocks: Vec<UnitClock> = fleet.units.iter().map(|_| UnitClock::new(day(2027, 1, 30), &cal, &[], None, None, 1.0)).collect();
         let events = run(&t, &plan, &fleet, &clocks);
         let line = Timeline { start: day(2027, 1, 30) };
-        let leaves = leaf_table(&plan, &events, &line);
-        assert_eq!(words(&leaves, "Area"), vec!["North"; 10]);
-        let by_block: Vec<(String, String)> = words(&leaves, "Block").into_iter().zip(words(&leaves, "Mining group")).collect();
-        for (block, group) in &by_block {
+        let log = event_log(&plan, &fleet, &events, &line);
+        let at = |name: &str| log.columns.iter().position(|c| c.name == name).unwrap_or_else(|| panic!("no {name}"));
+        assert!(at("Seam") < at("Area") && at("Area") < at("Mining group") && at("Mining group") < at(r"Done\Waste dig"), "the groupings come after the levels");
+        assert_eq!(words(&log, "Area"), vec!["North"; log.rows()]);
+        for (block, group) in words(&log, "Block").into_iter().zip(words(&log, "Mining group")) {
             let want = match block.as_str() {
                 "B1" | "B2" => "B1-B2",
                 "B3" | "B4" => "B3-B4",
                 _ => "B5",
             };
             assert_eq!(group, want, "{block}");
-        }
-        let log = event_log(&plan, &fleet, &events, &line);
-        let at = |name: &str| log.columns.iter().position(|c| c.name == name).unwrap_or_else(|| panic!("no {name}"));
-        assert!(at("Seam") < at("Area") && at("Area") < at("Mining group") && at("Mining group") < at(r"Done\Waste dig"), "the groupings come after the levels");
-        for (block, group) in words(&log, "Block").into_iter().zip(words(&log, "Mining group")) {
-            assert_eq!(group, by_block.iter().find(|(b, _)| *b == block).unwrap().1, "{block}");
         }
     }
 }

@@ -90,7 +90,7 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     let r = s
         .run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "name": "Base" }))
         .unwrap();
-    assert_eq!(created(&r).len(), 5, "the event log, three period tables and the table by leaf");
+    assert_eq!(created(&r).len(), 1, "the output alone (0130, S3)");
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Base: 20 tasks on 2 units, 2027-01-30 00:00 to 2027-02-05 20:34"), "{said}");
     // 120 operating hours at 17.5 a day (all rostered hours operate here); each unit worked 100 of them.
@@ -99,59 +99,20 @@ fn a_strip_is_scheduled_as_worked_out_by_hand_and_adds_back_to_the_table() {
     assert!(said.contains("Waste dig: 100,000 m3 from Scheduled\\Waste\\volume, equal to the table's total"), "{said}");
     assert!(said.contains("Coal dig: 50,000 t from Scheduled\\Coal\\tonnes, equal to the table's total"), "{said}");
 
-    let log = by_name(&s, "Base events");
+    let log = by_name(&s, "Base output");
     assert_eq!(log.rows(), 20);
     assert_eq!(words(&log, "Block")[..4], ["B1", "B2", "B1", "B1"]);
     assert_eq!(words(&log, "Finish").last().unwrap(), "2027-02-05 20:34");
 
-    let months = by_name(&s, "Base by month");
-    assert_eq!(words(&months, "Period"), vec!["2027-01", "2027-02"]);
-    let waste = numbers(&months, "Done\\Waste dig");
-    let coal = numbers(&months, "Done\\Coal dig");
-    assert!((waste[0] - 35_000.0).abs() < 1e-6 && (waste[1] - 65_000.0).abs() < 1e-6, "{waste:?}");
-    assert!((coal[0] - 12_500.0).abs() < 1e-6 && (coal[1] - 37_500.0).abs() < 1e-6, "{coal:?}");
-    for kind in ["by month", "by quarter", "by year"] {
-        let t = by_name(&s, &format!("Base {kind}"));
-        let w: f64 = numbers(&t, "Done\\Waste dig").iter().sum();
-        let c: f64 = numbers(&t, "Done\\Coal dig").iter().sum();
-        assert!((w - 100_000.0).abs() <= TOLERANCE * 100_000.0 && (c - 50_000.0).abs() <= TOLERANCE * 50_000.0, "{kind}: {w} BCM, {c} t");
-    }
+    // Each unit's clock is kept with it, a line a unit, and each task's operating start and finish.
+    let output = s.project().objects().find(|o| o.name == "Base output").unwrap();
+    assert_eq!(output.attributes.get("schedule table"), Some(&zd_core::AttrValue::Text("output".into())));
+    let Some(zd_core::AttrValue::Text(clocks)) = output.attributes.get("unit clocks") else { panic!("no clocks kept") };
+    assert_eq!(clocks.lines().map(|l| l.split('\t').next().unwrap()).collect::<Vec<_>>(), ["EX1", "LD1"]);
+    // 120 operating hours, to the billionth of an hour clock times are kept to.
+    assert!((numbers(&log, "Operating finish").last().unwrap() - 120.0).abs() < 1e-6);
     // The reserves table is only read.
     assert_eq!(s.project().object(ids.table).unwrap().revision, before);
-
-    // Each period table carries a bar chart a process for Analyse.
-    let months = by_name(&s, "Base by month");
-    assert_eq!(months.charts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Waste dig", "Coal dig"]);
-}
-
-/// Colour by period (S2): the by-leaf table matched to block solids as the view matches any table's, by the solids'
-/// level attributes. January is the first 35 hours: B1 U (done 20 h) and B2 U (30 h) are month 1; B1 L (40 h) and B5 L
-/// (120 h) month 2. By block, a block is its last leaf's: B1 (L at 40 h) and B2 (L at 50 h) are month 2, U and L alike.
-#[test]
-fn the_blocks_are_coloured_by_the_month_they_were_dug() {
-    use zd_core::{AttrValue, Attributes};
-    let mut s = session();
-    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
-    // S1's names for the rates and calendars tables still read.
-    s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "fleet": ids.rates, "calendar": ids.calendars, "name": "Base" })).unwrap();
-    let leaf = s.project().objects().find(|o| o.name == "Base by leaf").unwrap().clone();
-    let Body::Table(t) = &leaf.body else { panic!("not a table") };
-    assert_eq!(leaf.attributes.get("schedule"), Some(&AttrValue::Text("Base".into())), "each table says its schedule");
-    assert_eq!(leaf.attributes.get("schedule table"), Some(&AttrValue::Text("by leaf".into())));
-    let solid = |block: &str, seam: &str| {
-        let mut a = Attributes::new();
-        a.insert("strip".into(), AttrValue::Text("S1".into()));
-        a.insert("block".into(), AttrValue::Text(block.into()));
-        a.insert("seam".into(), AttrValue::Text(seam.into()));
-        a
-    };
-    let solids = [solid("B1", "U"), solid("B2", "U"), solid("B1", "L"), solid("B5", "L"), solid("B9", "U")];
-    let ids: Vec<ObjectId> = solids.iter().map(|_| ObjectId::new()).collect();
-    let by_leaf = zd_commands::reserves_view::values_by_solid(t, &leaf.attributes, "Month number", false, ids.iter().copied().zip(solids.iter()));
-    let months: Vec<f64> = by_leaf.iter().map(|(_, v)| *v).collect();
-    assert_eq!(months, [1.0, 1.0, 2.0, 2.0], "B9 isn't in the schedule, so it isn't coloured");
-    let by_block = zd_commands::reserves_view::values_by_solid(t, &leaf.attributes, "Month number", true, ids.iter().copied().zip(solids.iter()));
-    assert_eq!(by_block.iter().map(|(_, v)| *v).collect::<Vec<_>>(), [2.0, 2.0, 2.0, 2.0], "B1 and B2 each finish with their L in February");
 }
 
 #[test]
@@ -193,7 +154,7 @@ fn a_pit_of_six_thousand_tasks_schedules_in_well_under_a_second() {
     println!("{said}\nwhole command, tables written: {ms:.0} ms");
     assert!(said.contains("Pit: 6,000 tasks on 5 units"), "{said}");
     assert!(said.contains("equal to the table's total"), "{said}");
-    let log = by_name(&s, "Pit events");
+    let log = by_name(&s, "Pit output");
     let waste: f64 = numbers(&log, "Done\\Waste dig").iter().sum();
     assert!((waste - 3_000.0 * 40_000.0).abs() <= TOLERANCE * waste);
 }
@@ -222,7 +183,7 @@ fn units_keep_to_their_home_strips_and_work_their_own_hours() {
     assert!(said.contains("Home: 8 tasks on 3 units, 2027-01-01 00:00 to 2027-01-06 04:00"), "{said}");
     assert!(said.contains("EX1: 124 h rostered, 24 lost to downtime, 50 available, 50 operating, 20 worked (40 % of operating)"), "{said}");
     assert!(said.contains("LD1: 124 h rostered, 24 lost to downtime, 50 available, 50 operating, 40 worked (80 % of operating)"), "{said}");
-    let log = by_name(&s, "Home events");
+    let log = by_name(&s, "Home output");
     let (units, strips, starts) = (words(&log, "Unit"), words(&log, "Strip"), words(&log, "Start"));
     for i in 0..log.rows() {
         if units[i] != "LD1" {
@@ -280,7 +241,7 @@ fn rates_and_fields_from_calculated_columns_are_read_as_the_grid_shows_them() {
     assert!(unit_line("LD1").contains(", 80 worked ("), "{}", unit_line("LD1"));
 
     // Each waste dig took its strip's rate from the lookup.
-    let log = by_name(&s, "Base events");
+    let log = by_name(&s, "Base output");
     let (process, strip, rate) = (words(&log, "Process"), words(&log, "Strip"), numbers(&log, "Rate"));
     for i in 0..log.rows() {
         let want = match (process[i].as_str(), strip[i].as_str()) {
@@ -382,7 +343,7 @@ fn a_calendar_read_from_csv_counts_by_date_and_a_unit_s_count_may_be_a_formula()
     assert_eq!(words(&cal, "from"), ["2027-01-01", "2027-01-01", "2027-01-02"], "the new row lands last");
     let said = run(&mut s, "Two");
     assert!(said.contains("Two: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 13:00"), "{said}");
-    let log = by_name(&s, "Two events");
+    let log = by_name(&s, "Two output");
     assert_eq!(words(&log, "Start")[3], "2027-01-02 03:00", "S4 starts as S3 ends: 4 h of S3 on 1 January, 3 the next day");
 
     let r = s.run("table.update_records", serde_json::to_value(read("calendar,from,hours,count\nDig,2027-01-01,20,2\n", RecordsMode::Replace, Some(RemoveRows::Within("calendar".into())))).unwrap()).unwrap();
@@ -445,11 +406,11 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
-    assert_eq!(created(&r).len(), 8, "the schedule and its seven tables");
+    assert_eq!(created(&r).len(), 9, "the schedule and its eight tables");
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Site calendar", "Site downtime", "Base dependencies", "Base groups", ""], "its tables, and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Site calendar", "Site downtime", "Base dependencies", "Base groups", "Base periods", ""], "its tables, and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -476,22 +437,22 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Base: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-02 01:00"), "{said}");
-    let events = s.project().objects().find(|o| o.name == "Base events").unwrap().id;
+    let output = s.project().objects().find(|o| o.name == "Base output").unwrap().id;
     let objects = s.project().objects().count();
     let results = zd_commands::builtin::schedule_setup(s.project(), id).unwrap().results;
     let whats: Vec<&str> = results.iter().map(|r| r.what.as_str()).collect();
-    assert_eq!(whats, ["events", "by month", "by quarter", "by year", "by leaf"], "the setup view lists its run's tables in order");
-    assert_eq!(results[0].id, events);
+    assert_eq!(whats, ["output"], "the setup view lists its run's output");
+    assert_eq!(results[0].id, output);
 
     write(&mut s, part(&view, "equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "PC5500", "Site", "", "", "1"]]);
     let r = s.run("schedule.run", json!({ "schedule": id })).unwrap();
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Base: 5 tasks on 1 units, 2027-01-01 00:00 to 2027-01-03 02:00"), "{said}");
-    assert_eq!(s.project().objects().count(), objects, "run again, its tables are revised, none made");
-    assert_eq!(r.outputs.iter().filter(|o| o.change == ChangeKind::Revised).count(), 5);
-    assert_eq!(words(&table(&s, events), "Finish").last().unwrap(), "2027-01-03 02:00");
+    assert_eq!(s.project().objects().count(), objects, "run again, its output is revised, none made");
+    assert_eq!(r.outputs.iter().filter(|o| o.change == ChangeKind::Revised).count(), 1, "its output");
+    assert_eq!(words(&table(&s, output), "Finish").last().unwrap(), "2027-01-03 02:00");
     s.undo();
-    assert_eq!(words(&table(&s, events), "Finish").last().unwrap(), "2027-01-02 01:00", "one undo puts the run before back");
+    assert_eq!(words(&table(&s, output), "Finish").last().unwrap(), "2027-01-02 01:00", "one undo puts the run before back");
 
     // Refused: a number column given words, a column left out, a calculated one given.
     let e = s.run("table.set_rows", json!({ "table": part(&view, "equipment"), "columns": ["unit", "class", "calendar", "arrives", "leaves", "count"], "rows": [["EX1", "", "Site", "", "", "two"]] })).unwrap_err().to_string();
@@ -576,9 +537,32 @@ fn the_results_tab_reads_back_what_the_run_wrote() {
     assert!(near(months.done[1][0], 12_500.0) && near(months.done[1][1], 37_500.0));
     assert!(near(months.worked[0][0], 35.0) && near(months.operating[0][1], 85.0), "{:?} {:?}", months.worked, months.operating);
     assert_eq!(months.dug, [2, 8]);
-    assert_eq!(r.periods.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["by month", "by quarter", "by year"]);
+    assert_eq!(r.periods.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["by month", "by quarter", "by year", "reporting"]);
     assert_eq!(r.periods[2].dug, [10]);
-    assert_eq!(r.by_leaf, r.results.iter().find(|t| t.what == "by leaf").map(|t| t.id));
+    // The quarter and the year hold what the months do, cut from the same output (0130, S3).
+    for p in &r.periods {
+        assert!(near(p.done[0].iter().sum(), 100_000.0) && near(p.done[1].iter().sum(), 50_000.0), "{}: {:?}", p.what, p.done);
+    }
+    assert_eq!(r.output, r.results[0].id);
+    assert!(r.by_operating_hours && r.reporting_said.is_none());
+    // Its reporting periods, the default the new scenario was made with: 12-hour shifts changing at 6 am and 6 pm. The
+    // first, midnight to 6 am, is 6 clock hours of 17.5 operating hours a day: 4.375 h of B1 U's waste at 1,000 m3 an
+    // hour; the 6 am-6 pm shift 8.75 h, B1 U's last 5.625 h and B2 U's first 3.125 h.
+    let shifts = &r.periods[3];
+    assert_eq!(shifts.labels[..3], ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00"]);
+    assert!(near(shifts.done[0][0], 4_375.0) && near(shifts.done[0][1], 8_750.0), "{:?}", &shifts.done[0][..3]);
+    assert!(near(shifts.operating[0][0], 4.375) && near(shifts.operating[0][1], 8.75));
+    assert_eq!(shifts.dug.iter().sum::<usize>(), 10);
+    // The scenario's own reporting periods, edited: days to 1 February, then weeks; a month given a length is said, and
+    // the default used meanwhile.
+    write(&mut s, part("periods"), &["period", "length", "to"], vec![vec!["day", "", "2027-02-01"], vec!["week", "", ""]]);
+    let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
+    assert_eq!(r.periods[3].labels, ["2027-01-30", "2027-01-31", "2027-W05"], "two days, then the week from Monday 1 February");
+    assert!(near(r.periods[3].done[0].iter().sum(), 100_000.0));
+    write(&mut s, part("periods"), &["period", "length", "to"], vec![vec!["month", "2", ""]]);
+    let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
+    assert!(r.reporting_said.as_deref().is_some_and(|w| w.contains("a month has no length")), "{:?}", r.reporting_said);
+    assert_eq!(r.periods[3].labels[0], "2027-01-30 00:00", "the default meanwhile");
 
     let first = zd_commands::builtin::schedule_task(s.project(), id, 0).unwrap();
     assert_eq!((first.unit.as_str(), first.process.as_str(), first.why.as_str()), ("EX1", "Waste dig", "at the start"));
@@ -601,7 +585,7 @@ fn a_dependencies_table_lags_holds_and_refuses_a_loop() {
         .unwrap();
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("10 links: 4 process order, 0 down the stack, 6 along the strip, 2 tasks held (hold)"), "{said}");
-    let log = by_name(&s, "Base events");
+    let log = by_name(&s, "Base output");
     let row = |process: &str, block: &str| (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Block")[r] == block).unwrap();
     let (b1_waste, b1_coal) = (row("Waste dig", "B1"), row("Coal dig", "B1"));
     let gap = numbers(&log, "Start hour")[b1_coal] - numbers(&log, "Finish hour")[b1_waste];
@@ -675,7 +659,7 @@ fn groups_split_a_pit_north_and_south_by_a_polygon_and_the_rules_keep_within_the
     let r = run(&mut s, groups, "Split").unwrap();
     let said = r.notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("34 links: 12 process order, 16 along the strip, 6 across strips"), "{said}");
-    let log = by_name(&s, "Split events");
+    let log = by_name(&s, "Split output");
     let row = |process: &str, strip: &str, block: &str| (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Strip")[r] == strip && words(&log, "Block")[r] == block).unwrap();
     assert!(words(&log, "Why")[row("Waste dig", "S2", "B1")].contains("S1 › B1"), "{}", words(&log, "Why")[row("Waste dig", "S2", "B1")]);
 
@@ -717,7 +701,7 @@ fn a_lag_from_a_parameter_table_is_read_for_each_area_and_named_in_the_why() {
         s.run("schedule.run", json!({ "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps, "groups": groups, "name": name }))
     };
     run(&mut s, deps, "Lags").unwrap();
-    let log = by_name(&s, "Lags events");
+    let log = by_name(&s, "Lags output");
     let why = |process: &str, strip: &str| {
         let r = (0..log.rows()).find(|&r| words(&log, "Process")[r] == process && words(&log, "Strip")[r] == strip && words(&log, "Block")[r] == "B1").unwrap();
         words(&log, "Why")[r].clone()
@@ -806,10 +790,13 @@ fn blocks_picked_on_the_plan_are_put_in_a_group_in_the_fewest_words() {
     // The run's tables carry the grouping as a column; the setup view lists the parameter tables.
     s.run("schedule.set", json!({ "schedule": schedule, "parts": { "equipment": null, "downtime": null, "dependencies": null } })).unwrap();
     s.run("schedule.run", json!({ "schedule": schedule })).unwrap();
-    let log = by_name(&s, "Base events");
+    let log = by_name(&s, "Base output");
     let r = (0..log.rows()).find(|&r| words(&log, "Strip")[r] == "S1" && words(&log, "Block")[r] == "B1").unwrap();
     assert_eq!(words(&log, "Area")[r], "Steps");
-    assert!(words(&by_name(&s, "Base by leaf"), "Area").contains(&"East".to_string()));
+    assert!(words(&log, "Area").contains(&"East".to_string()));
+    // The Results view's leaves are the table's levels; the groupings the output carries after them are not (0130, S3).
+    let r = zd_commands::builtin::schedule_results(s.project(), schedule).unwrap().unwrap();
+    assert_eq!(r.levels, ["Strip", "Block", "Seam"]);
     let setup = zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap();
     let p = setup.params.iter().find(|p| p.name == "Area settings").unwrap();
     assert_eq!(p.filters, ["Area"]);
@@ -890,7 +877,7 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     let objects = s.project().objects().count();
 
     let r = s.run("schedule.copy", json!({ "schedule": base, "name": "Faster" })).unwrap();
-    assert_eq!(created(&r).len(), 6, "its five own parts and the schedule; the calendar and downtime shared");
+    assert_eq!(created(&r).len(), 7, "its six own parts and the schedule; the calendar and downtime shared");
     let copy = s.project().objects().find(|o| o.name == "Faster").unwrap().id;
     let setup = |s: &Session, id| zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let part = |v: &zd_commands::builtin::ScheduleSetupView, p: &str| v.parts.iter().find(|x| x.part == p).unwrap().clone();
@@ -1180,14 +1167,14 @@ fn reads(s: &Session, schedule: ObjectId, part: &str) -> ObjectId {
 ///   of Base's own.
 /// - Second, given no calendar, reads the one Base reads, said; Third given Base's processes gets a copy of its own and
 ///   Base keeps its table. A calendar that's Base's rates is refused, as is a downtime that's a schedule's part.
-/// - Base's run writes five tables of its own, out of the Library. Base deleted takes its four parts (no equipment
-///   table) and five results with it, said, and leaves the calendar Second reads; one undo brings all ten back.
+/// - Base's run writes its output, its own, out of the Library. Base deleted takes its five parts (no equipment table)
+///   and its output with it, said, and leaves the calendar Second reads; one undo brings all seven back.
 #[test]
 fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_deleted() {
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
     let r = s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
-    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, dependencies, groups tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
+    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, dependencies, groups, periods tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
     let base = named(&s, "Base");
     // No equipment table: the rates name the units (as the hand-worked strip).
     s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
@@ -1216,18 +1203,18 @@ fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_de
     assert!(e.contains("is Third's own"), "{e}");
 
     s.run("schedule.run", json!({ "schedule": base })).unwrap();
-    let results: Vec<ObjectId> = ["events", "by month", "by quarter", "by year", "by leaf"].iter().map(|w| named(&s, &format!("Base {w}"))).collect();
-    assert!(results.iter().all(|&r| owner(&s, r) == Some(base)), "a run's tables are the schedule's own");
+    let results: Vec<ObjectId> = vec![named(&s, "Base output")];
+    assert!(results.iter().all(|&r| owner(&s, r) == Some(base)), "a run's output is the schedule's own");
     assert_eq!(listed(&s), ["Reserves", "Calendars", "Site downtime"]);
 
     let objects = s.project().objects().count();
     let r = s.run("object.delete", json!({ "object": base })).unwrap();
-    assert!(r.messages.iter().any(|m| m == "Base: its 9 own tables deleted with it"), "{:?}", r.messages);
-    assert_eq!(s.project().objects().count(), objects - 10);
+    assert!(r.messages.iter().any(|m| m == "Base: its 6 own tables deleted with it"), "{:?}", r.messages);
+    assert_eq!(s.project().objects().count(), objects - 7);
     assert!(s.project().object(ids.processes).is_none() && s.project().object(results[0]).is_none());
     assert!(s.project().object(ids.calendars).is_some(), "the calendar Second reads stays");
     s.undo().unwrap();
-    assert_eq!(s.project().objects().count(), objects, "one undo brings all ten back");
+    assert_eq!(s.project().objects().count(), objects, "one undo brings all seven back");
     assert_eq!(owner(&s, ids.processes), Some(base));
 }
 
@@ -1284,7 +1271,7 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     s.run("object.delete", json!({ "object": made })).unwrap();
     disown(&mut s);
     assert_eq!(reads(&s, second, "processes"), ids.processes);
-    assert!(listed(&s).contains(&"Processes".to_string()) && listed(&s).contains(&"Base events".to_string()), "before, the Library lists them all");
+    assert!(listed(&s).contains(&"Processes".to_string()) && listed(&s).contains(&"Base output".to_string()), "before, the Library lists them all");
 
     let dir = std::env::temp_dir().join(format!("zd-owned-{}-{}", std::process::id(), zd_core::RunId::new()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1294,8 +1281,8 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     let mut opened = Session::open(&path).unwrap();
     let ms = started.elapsed().as_secs_f64() * 1e3;
     let said = opened.converted().join("\n");
-    assert!(said.contains("Base: its processes, rates, dependencies, groups tables its own; the 5 tables its runs wrote its own, as the project opened"), "{said}");
-    assert!(said.contains("Second: its rates, equipment, dependencies, groups tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
+    assert!(said.contains("Base: its processes, rates, dependencies, groups, periods tables its own; the 1 table its runs wrote its own, as the project opened"), "{said}");
+    assert!(said.contains("Second: its rates, equipment, dependencies, groups, periods tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
     assert_eq!(owner(&opened, ids.processes), Some(base));
     let seconds = reads(&opened, second, "processes");
     assert_ne!(seconds, ids.processes);
@@ -1304,7 +1291,7 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     assert_eq!(listed(&opened), ["Reserves", "Calendars", "Site downtime"]);
     opened.run("schedule.run", json!({ "schedule": base })).unwrap();
     assert_eq!(end(&opened), finish, "the same setup, the same finish");
-    println!("opened and brought up 2 schedules (13 tables taken, 1 copied) in {ms:.1} ms");
+    println!("opened and brought up 2 schedules (11 tables taken, 1 copied) in {ms:.1} ms");
 
     let again_path = dir.join("Brought up.zdp");
     opened.save(&again_path).unwrap();
@@ -1345,6 +1332,7 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
             ("rates", Some("Rates"), true),
             ("dependencies", Some("Deps"), true),
             ("groups", Some("Base groups"), true),
+            ("periods", Some("Base periods"), true),
         ]
     );
     let inputs: Vec<(&str, &str, Vec<&str>)> = tree.inputs.iter().map(|i| (i.role.as_str(), i.name.as_str(), i.readers.iter().map(String::as_str).collect())).collect();
@@ -1361,7 +1349,7 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
     );
 }
 
-/// A scenario renamed (0130, S2) takes its own tables with it: Base's parts named for Wet season, its run's five tables
+/// A scenario renamed (0130, S2) takes its own tables with it: Base's parts named for Wet season, its run's output
 /// marked with the new name so its results are still found, in one undo; a name another object has is refused, and an
 /// owned table renamed by hand keeps its name.
 #[test]
@@ -1377,12 +1365,107 @@ fn a_scenario_renamed_takes_its_parts_and_results_with_it() {
     let e = s.run("object.rename", json!({ "object": base, "name": "calendars" })).unwrap_err().to_string();
     assert!(e.contains("there's already something called calendars"), "{e}");
     let r = s.run("object.rename", json!({ "object": base, "name": "Wet season" })).unwrap();
-    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 7 own tables with it", "dependencies, groups and five results; Processes and Rates keep their names");
-    assert!(s.project().objects().any(|o| o.name == "Wet season dependencies") && s.project().objects().any(|o| o.name == "Wet season events"));
+    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 4 own tables with it", "dependencies, groups, periods and its output; Processes and Rates keep their names");
+    assert!(s.project().objects().any(|o| o.name == "Wet season dependencies") && s.project().objects().any(|o| o.name == "Wet season output"));
     assert!(s.project().objects().any(|o| o.name == "Processes"), "a part not named for it keeps its name");
     let results = zd_commands::builtin::schedule_setup(s.project(), base).unwrap().results;
-    assert_eq!(results.len(), 5, "its results still found by its name");
+    assert_eq!(results.len(), 1, "its output still found by its name");
     assert_eq!(zd_commands::builtin::schedule_results(s.project(), base).unwrap().unwrap().end, finish);
     s.undo().unwrap();
-    assert!(s.project().objects().any(|o| o.name == "Base events") && s.project().object(base).unwrap().name == "Base", "one undo puts all back");
+    assert!(s.project().objects().any(|o| o.name == "Base output") && s.project().object(base).unwrap().name == "Base", "one undo puts all back");
+}
+
+/// A project whose schedule was run before 0130, S3 (decision 12): its event log, three period tables and table by leaf,
+/// no clocks kept. As it opens, the event log becomes its output, named for it, its units' clocks kept from the setup
+/// (which still checks), and the other four go, said with what opening converted, one undo. Its months then are the
+/// hand-worked strip's, cut from the output: 35,000 BCM and 12,500 t in January. Saved and opened again, nothing more.
+#[test]
+fn a_project_run_before_one_output_is_brought_up_as_it_opens() {
+    use zd_core::AttrValue;
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    let base = named(&s, "Base");
+    s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": base })).unwrap();
+
+    // As a file from before S3 holds it: the event log, its period tables and its table by leaf.
+    let log = named(&s, "Base output");
+    s.run("object.rename", json!({ "object": log, "name": "Base events" })).unwrap();
+    let mut cells = vec![json!({ "object": log, "attribute": "schedule table", "value": "events" }), json!({ "object": log, "attribute": "unit clocks", "value": null })];
+    for what in ["by month", "by quarter", "by year", "by leaf"] {
+        let t = import(&mut s, &format!("Base {what}"), "Period\n2027-01\n");
+        cells.push(json!({ "object": t, "attribute": "schedule", "value": "Base" }));
+        cells.push(json!({ "object": t, "attribute": "schedule table", "value": what }));
+        cells.push(json!({ "object": t, "attribute": "owner", "value": base.to_string() }));
+    }
+    s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+    assert!(zd_commands::builtin::results_older(s.project(), base));
+    let objects = s.project().objects().count();
+
+    let dir = std::env::temp_dir().join(format!("zd-output-{}-{}", std::process::id(), zd_core::RunId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Older.zdp");
+    s.save(&path).unwrap();
+    let started = std::time::Instant::now();
+    let mut opened = Session::open(&path).unwrap();
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let said = opened.converted().join("\n");
+    assert!(
+        said.contains("Base: its event log Base events is its output, named Base output; Base by month, Base by quarter, Base by year, Base by leaf removed, cut from the output when shown, as the project opened (one output a scenario, 0130)"),
+        "{said}"
+    );
+    println!("opened and brought up 1 schedule (1 output kept, 4 tables removed) in {ms:.1} ms");
+    assert_eq!(opened.project().objects().count(), objects - 4);
+    let output = opened.project().object(log).unwrap();
+    assert_eq!(output.name, "Base output");
+    assert_eq!(output.attributes.get("schedule table"), Some(&AttrValue::Text("output".into())));
+    assert!(matches!(output.attributes.get("unit clocks"), Some(AttrValue::Text(w)) if w.starts_with("EX1\t")));
+    let r = zd_commands::builtin::schedule_results(opened.project(), base).unwrap().unwrap();
+    assert_eq!(r.results.iter().map(|t| t.what.as_str()).collect::<Vec<_>>(), ["output"]);
+    let months = &r.periods[0];
+    assert_eq!(months.labels, ["2027-01", "2027-02"]);
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
+    assert!(near(months.done[0][0], 35_000.0) && near(months.done[1][0], 12_500.0) && r.by_operating_hours, "{:?}", months.done);
+    opened.undo().unwrap();
+    assert_eq!(opened.project().objects().count(), objects, "one undo puts the five back");
+    opened.redo().unwrap();
+
+    let again_path = dir.join("Brought up.zdp");
+    opened.save(&again_path).unwrap();
+    let again = Session::open(&again_path).unwrap();
+    assert!(again.converted().iter().all(|c| !c.contains("one output a scenario")), "{:?}", again.converted());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Timing at the large mine's size (0125: 140,220 tasks): 100 strips of 350 blocks, two seams, 140,000 tasks. The run
+/// writes one output; the Results view cuts it into months, quarters, years and the default reporting periods (shifts to
+/// six months, days to two years) each time it's shown. Run with `--ignored --nocapture`, in release for the numbers.
+#[test]
+#[ignore]
+fn timing_the_output_cut_into_periods_at_the_large_mine_s_size() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(100, 350, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.new", json!({ "name": "Big", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    let id = named(&s, "Big");
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "equipment": null } })).unwrap();
+    let started = std::time::Instant::now();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let run_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let output = by_name(&s, "Big output");
+    assert_eq!(output.rows(), 140_000);
+    let started = std::time::Instant::now();
+    let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap();
+    let view_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let bytes = serde_json::to_string(&r).unwrap().len();
+    let periods: Vec<String> = r.periods.iter().map(|p| format!("{} {}", p.labels.len(), p.what)).collect();
+    for p in &r.periods {
+        let w: f64 = p.done[0].iter().sum();
+        assert!((w - 70_000.0 * 10_000.0).abs() <= TOLERANCE * w, "{}: {w}", p.what);
+    }
+    let clocks = match s.project().objects().find(|o| o.name == "Big output").unwrap().attributes.get("unit clocks") {
+        Some(zd_core::AttrValue::Text(w)) => w.len(),
+        _ => 0,
+    };
+    println!("140,000 tasks: run and output written {run_ms:.0} ms; Results view cut into {} in {view_ms:.0} ms, {:.1} MB as JSON; clocks kept in {clocks} bytes", periods.join(", "), bytes as f64 / 1e6);
 }

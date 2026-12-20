@@ -19,7 +19,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use zd_core::{Body, ColumnValues, Object, ObjectId, Project, Table};
 
-use super::schedule_results::{ScheduleResultsView, result_tables, schedule_results};
+use super::schedule_results::{ScheduleResultsView, schedule_results};
 use super::schedule_setup::{DiggerView, checked_setup, diggers_of};
 
 /// A task on a leaf.
@@ -305,8 +305,7 @@ struct Log {
 
 fn log_of(project: &Project, id: ObjectId, levels: &[String]) -> Result<Log, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
-    let results = result_tables(project, &o.name);
-    let log = results.iter().find(|r| r.what == "events").and_then(|r| table_of(project, r.id)).ok_or_else(|| format!("{} hasn't been run", o.name))?;
+    let (_, log) = super::schedule_results::output_of(project, &o.name).ok_or_else(|| format!("{} hasn't been run", o.name))?;
     let cols: Vec<Vec<String>> = levels.iter().map(|l| words(log, l)).collect();
     let done = log
         .columns

@@ -7,7 +7,7 @@
 // dependencies' three rules counted, one switched off and on, a loop made and named in the check, then taken out; the
 // groups (0122): blocks picked on the plan put in Area North, rows for South and Mining group every Area settings › n,
 // the check counting them, the plan coloured by a grouping and the parameter columns offered in the lists; the
-// check passing with capacity; Run schedule, its five tables on Results; the run played in the view on its 48 solids,
+// check passing with capacity; Run schedule, its output on Results; the run played in the view on its 48 solids,
 // stepped a period on and back by button and key, played and paused (the dock folded while it plays), a copy made and
 // picked and the date kept picking back; the event log opened on the Tables side; then the project saved at the path
 // given and opened again, the schedule still ready. With `--pictures <folder>`, the window at each stage. Prints counts,
@@ -333,7 +333,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const lagOffered = await until(() => [...(grid('dependencies')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
   expect("the dependencies' lag offers Area settings › lag_days", !!lagOffered);
 
-  // The check passes, with capacity; Run schedule; its five tables on Results, the event log opened.
+  // The check passes, with capacity; Run schedule; its output on Results (0130, S3), opened.
   const ready = await until(() => page()?.dataset.ready === 'yes');
   const capacity = [...document.querySelectorAll('[data-slot="schedule-capacity"] .grid > span:first-child, [data-slot="schedule-capacity"] .grid > span')].length;
   expect('the check passes and says capacity for both processes', !!ready && capacity >= 6, { lines: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].map((l) => `${l.dataset.part}:${l.dataset.ok}`) });
@@ -341,9 +341,9 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('the tree marks every part ticked or noted, none to fix', !!ticked, marks());
   await picture?.('schedule-5-ready');
   q<HTMLButtonElement>('[data-slot="schedule-run"]')?.click();
-  const resultButtons = await until(() => (document.querySelectorAll('[data-slot="schedule-result"]').length === 5 ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-result"]')] : null), 60_000);
+  const resultButtons = await until(() => (document.querySelectorAll('[data-slot="schedule-result"]').length === 1 ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-result"]')] : null), 60_000);
   const said = page()?.querySelector('[data-slot="table-ribbon"]')?.textContent ?? '';
-  expect('Run schedule: 96 tasks on 2 units, five tables on Results', !!resultButtons && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
+  expect('Run schedule: 96 tasks on 2 units, its output on Results', !!resultButtons && resultButtons[0].dataset.what === 'output' && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
   await picture?.('schedule-6-results');
 
   // The Results tab (S2; SS4): every task a bar on its unit coloured by strip; the reports on the right have a chart a
@@ -369,6 +369,13 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const allDug = await until(() => q('[data-slot="schedule-upto"]')?.dataset.dug === '48');
   expect('the date at the end: all 48 leaves dug', !!allDug, q('[data-slot="schedule-upto"]')?.textContent);
   await picture?.('schedule-6b-results-last-month');
+  // The blocks by when dug, from the output's tasks (0130, S3: no table by leaf): at the end, all 48 solids coloured.
+  q<HTMLElement>('[data-slot="schedule-blocks"]')?.click();
+  const coloured = await until(() => (q('[data-slot="schedule-results"]')?.dataset.blocks === '48' ? true : null), 10_000);
+  expect('Blocks by when dug: all 48 solids coloured at the end', !!coloured, q('[data-slot="schedule-results"]')?.dataset.blocks);
+  q<HTMLElement>('[data-slot="schedule-blocks"]')?.click();
+  const uncoloured = await until(() => (q('[data-slot="schedule-results"]')?.dataset.blocks === '' ? true : null), 10_000);
+  expect('unticked, the blocks back to their layers', !!uncoloured, q('[data-slot="schedule-results"]')?.dataset.blocks);
   choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
   expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);
@@ -673,12 +680,12 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     inView.pick([]);
   }
 
-  // The event log, from the Results tab again (picking back puts the page on Setup).
+  // The output, from the Results tab again (picking back puts the page on Setup).
   button('Results', '[data-slot="schedule-setup"]')?.click();
-  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-result"][data-what="events"]')))?.click();
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-result"][data-what="output"]')))?.click();
   const opened = await until(() => (itemNow().section === 'case' ? itemNow().id : null));
-  expect('Event log opens its table in a tab of its own on the Tables side', !!opened && sideNow() === 'tables', { side: sideNow() });
-  await picture?.('schedule-7-event-log');
+  expect('Output opens its table in a tab of its own on the Tables side', !!opened && sideNow() === 'tables', { side: sideNow() });
+  await picture?.('schedule-7-output');
 
   // Saved and opened again: the schedule there, still ready.
   const saved = await saveProject(path);
@@ -686,7 +693,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await show(summary);
   const again = summary.objects.find((o) => o.kind === 'schedule' && o.name === 'Base');
   const view = again ? await scheduleSetup(again.id) : null;
-  expect('saved and opened again, the schedule is there and ready, its results listed', !!saved && !!view && view.ready && view.results.length === 5, { ready: view?.ready, results: view?.results.length });
+  expect('saved and opened again, the schedule is there and ready, its results listed', !!saved && !!view && view.ready && view.results.length === 1, { ready: view?.ready, results: view?.results.length });
   if (again) {
     openSchedule(again.id);
     await until(() => page());
