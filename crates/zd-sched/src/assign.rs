@@ -1,6 +1,6 @@
-//! Who may do a task (decision 0120, decisions 3 and 4): the rates rows are the assignment. For a unit and a task, the
-//! first row that fits (its `unit` the unit or its class, its process the task's, its `where` keeping the task's leaf)
-//! gives the rate and the priority; a rate of zero, or a field rate empty on the leaf, forbids it. Each row's `where` is
+//! How fast a unit does a task (decision 0120, decisions 3 and 4; 0130 S5): for a unit and a task, the first rates row
+//! that fits (its `unit` the unit or its class, its process the task's, its `where` keeping the task's leaf) gives the
+//! rate; a rate of zero, or a field rate empty on the leaf, forbids it. Where it goes and in what order is its path. Each row's `where` is
 //! worked out once over the scheduled table's rows, so a task is looked up, never filtered again.
 
 use zd_core::leaves::rows_fitting;
@@ -14,8 +14,6 @@ use crate::tasks::{Plan, Task};
 pub struct Fit {
     /// An operating hour, in the process field's unit.
     pub rate: f64,
-    /// 1 first.
-    pub priority: f64,
     /// The rates row, from 1.
     pub row: usize,
 }
@@ -72,11 +70,6 @@ impl Assign {
         !self.rows_of[unit][process].is_empty()
     }
 
-    /// The best priority any row gives this unit on this process.
-    pub fn best_priority(&self, fleet: &Fleet, unit: usize, process: usize) -> f64 {
-        self.rows_of[unit][process].iter().map(|&i| fleet.rows[i].priority).fold(f64::INFINITY, f64::min)
-    }
-
     /// The first row that fits a unit on a task, if it lets the unit do it.
     pub fn fit(&self, fleet: &Fleet, unit: usize, task: &Task) -> Option<Fit> {
         let &i = self.rows_of[unit][task.process].iter().find(|&&i| self.keeps[i][task.row])?;
@@ -85,7 +78,7 @@ impl Assign {
             RateOf::Hourly(x) => *x,
             RateOf::Field(_) => self.field_rates[i].as_ref().and_then(|v| v[task.row]).unwrap_or(0.0),
         };
-        (rate.is_finite() && rate > 0.0).then_some(Fit { rate, priority: row.priority, row: row.row })
+        (rate.is_finite() && rate > 0.0).then_some(Fit { rate, row: row.row })
     }
 }
 
@@ -100,12 +93,12 @@ mod tests {
         Unit { name: name.into(), class: class.into(), calendar: String::new(), arrives: None, leaves: None, count: 1.0 }
     }
 
-    fn row(n: usize, who: &str, process: usize, wh: &str, rate: RateOf, priority: f64) -> RateRow {
-        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), rate, priority }
+    fn row(n: usize, who: &str, process: usize, wh: &str, rate: RateOf) -> RateRow {
+        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), rate }
     }
 
     /// Two strips of three blocks. EX1's own row keeps it on strip 2 at 1,200 BCM/h; its class's row gives the rest at
-    /// 1,000, second priority; EX2 has only its class's row. B3 is kept from EX2 by a zero rate.
+    /// 1,000; EX2 has only its class's row. B3 is kept from EX2 by a zero rate.
     #[test]
     fn the_first_row_that_fits_gives_the_rate_and_a_zero_forbids() {
         let table = strip_table(2, 3);
@@ -113,21 +106,20 @@ mod tests {
         let fleet = Fleet {
             units: vec![unit("EX1", "PC5500"), unit("EX2", "PC5500")],
             rows: vec![
-                row(1, "EX1", 0, "strip: 2", RateOf::Hourly(1200.0), 1.0),
-                row(2, "EX2", 0, "block: B3", RateOf::Hourly(0.0), 1.0),
-                row(3, "pc5500", 0, "", RateOf::Hourly(1000.0), 2.0),
+                row(1, "EX1", 0, "strip: 2", RateOf::Hourly(1200.0)),
+                row(2, "EX2", 0, "block: B3", RateOf::Hourly(0.0)),
+                row(3, "pc5500", 0, "", RateOf::Hourly(1000.0)),
             ],
         };
         let assign = Assign::new(&table, &plan, &fleet).unwrap();
         let task = |words: &str| &plan.tasks[(0..plan.tasks.len()).find(|&t| plan.task_words(t) == words).unwrap()];
         let fit = |u: usize, words: &str| assign.fit(&fleet, u, task(words));
-        assert_eq!(fit(0, "Waste dig on 2 › B1 › U"), Some(Fit { rate: 1200.0, priority: 1.0, row: 1 }));
-        assert_eq!(fit(0, "Waste dig on 1 › B1 › U"), Some(Fit { rate: 1000.0, priority: 2.0, row: 3 }));
+        assert_eq!(fit(0, "Waste dig on 2 › B1 › U"), Some(Fit { rate: 1200.0, row: 1 }));
+        assert_eq!(fit(0, "Waste dig on 1 › B1 › U"), Some(Fit { rate: 1000.0, row: 3 }));
         assert_eq!(fit(1, "Waste dig on 1 › B3 › U"), None, "a zero rate keeps EX2 off B3");
         assert_eq!(fit(1, "Waste dig on 1 › B2 › U").map(|f| f.row), Some(3));
         assert_eq!(fit(0, "Coal dig on 1 › B1 › U"), None, "no row names a PC5500 on coal");
         assert!(assign.names(0, 0) && !assign.names(0, 1));
-        assert_eq!(assign.best_priority(&fleet, 0, 0), 1.0);
     }
 
     #[test]
@@ -136,14 +128,14 @@ mod tests {
         let n = table.rows();
         table.columns.push(zd_core::TableColumn::number("Dig rate", "m³/h", (0..n).map(|i| (i > 0).then_some(500.0 + i as f64)).collect()));
         let plan = plan_tasks(&table, &dig_processes()).unwrap();
-        let fleet = Fleet { units: vec![unit("EX1", "")], rows: vec![row(1, "EX1", 0, "", RateOf::Field("dig rate".into()), 1.0)] };
+        let fleet = Fleet { units: vec![unit("EX1", "")], rows: vec![row(1, "EX1", 0, "", RateOf::Field("dig rate".into()))] };
         let assign = Assign::new(&table, &plan, &fleet).unwrap();
         assert_eq!(assign.fit(&fleet, 0, &plan.tasks[0]), None, "the field is empty on the first leaf");
         let second = plan.tasks.iter().find(|t| t.row == 1 && t.process == 0).unwrap();
         assert_eq!(assign.fit(&fleet, 0, second).map(|f| f.rate), Some(501.0));
-        let bad = Fleet { units: fleet.units.clone(), rows: vec![row(4, "EX1", 0, "strp: 1", RateOf::Hourly(1.0), 1.0)] };
+        let bad = Fleet { units: fleet.units.clone(), rows: vec![row(4, "EX1", 0, "strp: 1", RateOf::Hourly(1.0))] };
         assert_eq!(Assign::new(&table, &plan, &bad).unwrap_err(), "rates row 4: where names strp, which the table hasn't");
-        let bad = Fleet { units: fleet.units.clone(), rows: vec![row(2, "EX1", 0, "", RateOf::Field("Seam".into()), 1.0)] };
+        let bad = Fleet { units: fleet.units.clone(), rows: vec![row(2, "EX1", 0, "", RateOf::Field("Seam".into()))] };
         assert!(Assign::new(&table, &plan, &bad).unwrap_err().contains("holds words"));
     }
 }

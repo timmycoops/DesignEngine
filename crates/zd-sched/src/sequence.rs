@@ -3,10 +3,10 @@
 //!
 //! Time runs in clock hours from the schedule's start, each unit on its own clock (its calendar, downtime, availability
 //! and utilisation, and the days it's on site). Whenever units are free in their working time, each in the equipment's
-//! order takes, of the released tasks the rates let it do, the one with the best priority, then the first in the table's
-//! order (home first: priority 1 rows are its home, 2 where it helps). It works the task whole, its operating hours the
-//! quantity over the rate, and takes it only if it can finish before it leaves. A unit free in a time with no hours
-//! wakes when its hours start again.
+//! order goes along its path (0130 S5, [`crate::paths`]): to the earliest line with a released task it may do, the first
+//! there in the line's order; on a line with advance off it waits for the line's next task to be released. It works the
+//! task whole, its operating hours the quantity over the rate, and takes it only if it can finish before it leaves. A
+//! unit free in a time with no hours wakes when its hours start again.
 //!
 //! A task is released when the last thing it waits for allows: the task it waits for done, a lag of clock hours after
 //! that, or a share of it done (by its unit's operating hours), and no sooner than any hold on it. So every placement can
@@ -16,10 +16,9 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
-use crate::assign::Assign;
 use crate::calendar::{Timeline, UnitClock};
 use crate::deps::Lag;
-use crate::inputs::Fleet;
+use crate::paths::Reach;
 use crate::tasks::Plan;
 
 /// What released a task.
@@ -54,6 +53,8 @@ pub struct Event {
     /// The rate, an operating hour, and the rates row that gave it (from 1).
     pub rate: f64,
     pub rate_row: usize,
+    /// The paths row (from 1) whose line it was taken from; none where its process is open to every unit.
+    pub line: Option<usize>,
     pub why: Why,
 }
 
@@ -99,21 +100,18 @@ impl Ord for Due {
     }
 }
 
-/// A unit's pick: its priority and rank (the order picks compare in), the process, the task, its finish and its fit.
+/// A unit's pick: the line and its place there, and its finish.
 struct Pick {
-    key: (f64, usize),
-    process: usize,
-    task: usize,
+    step: usize,
+    at: usize,
     finish: f64,
-    fit: crate::assign::Fit,
 }
 
-/// Every task placed that can be. A unit per clock in `clocks`, as `fleet.units`; `line` puts the holds' days on the
+/// Every task placed that can be. A unit per clock in `clocks`, as the paths' units; `line` puts the holds' days on the
 /// clock.
-pub fn sequence(plan: &Plan, fleet: &Fleet, assign: &Assign, clocks: &[UnitClock], line: &Timeline) -> Sequenced {
+pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline) -> Sequenced {
     let tasks = &plan.tasks;
-    let processes = plan.processes.len();
-    let units = fleet.units.len();
+    let units = reach.steps.len();
 
     // Each task's successors, with the wait that links them, and a count of what it still waits for.
     let mut after: Vec<Vec<(usize, usize)>> = vec![Vec::new(); tasks.len()];
@@ -127,22 +125,27 @@ pub fn sequence(plan: &Plan, fleet: &Fleet, assign: &Assign, clocks: &[UnitClock
     // When each task may start and what allows it: the latest of its hold and what it waits for.
     let mut release: Vec<(f64, Release)> = plan.held.iter().map(|h| h.map_or((0.0, Release::Start), |(d, rule)| (line.hours_at(d), Release::Held { rule }))).collect();
 
-    // Released tasks by process, first in the table's order; those still to come on the heap.
-    let mut released: Vec<BTreeSet<(usize, usize)>> = vec![BTreeSet::new(); processes];
+    // Released tasks on each unit's lines, by their place in the line; those still to come on the heap.
+    let mut released: Vec<Vec<BTreeSet<usize>>> = reach.steps.iter().map(|st| vec![BTreeSet::new(); st.len()]).collect();
+    let mut is_released = vec![false; tasks.len()];
+    let mut taken = vec![false; tasks.len()];
+    let free = |t: usize, released: &mut Vec<Vec<BTreeSet<usize>>>, is_released: &mut Vec<bool>| {
+        is_released[t] = true;
+        for &(u, s, k) in &reach.holders[t] {
+            released[u][s].insert(k);
+        }
+    };
     let mut due: BinaryHeap<Reverse<Due>> = BinaryHeap::new();
-    for (t, task) in tasks.iter().enumerate() {
+    for t in 0..tasks.len() {
         if waiting[t] == 0 {
             match release[t].0 {
-                h if h <= 0.0 => {
-                    released[task.process].insert((task.rank, t));
-                }
+                h if h <= 0.0 => free(t, &mut released, &mut is_released),
                 h => due.push(Reverse(Due(h, usize::MAX, Wake::Release(t)))),
             }
         }
     }
-
-    // The processes each unit is named on, with the best priority it has on each.
-    let does: Vec<Vec<(usize, f64)>> = (0..units).map(|u| (0..processes).filter(|&p| assign.names(u, p)).map(|p| (p, assign.best_priority(fleet, u, p))).collect()).collect();
+    // On a line with advance off, the first of its tasks not yet taken.
+    let mut next: Vec<Vec<usize>> = reach.steps.iter().map(|st| vec![0; st.len()]).collect();
     let mut ready = vec![false; units];
     let mut working: Vec<Option<usize>> = vec![None; units];
     for u in 0..units {
@@ -174,32 +177,51 @@ pub fn sequence(plan: &Plan, fleet: &Fleet, assign: &Assign, clocks: &[UnitClock
                     continue;
                 }
             }
-            // The released task with the best priority, then first in the table's order, that it can finish.
-            let mut best: Option<Pick> = None;
-            for &(p, top) in &does[u] {
-                for &(rank, t) in &released[p] {
-                    if best.as_ref().is_some_and(|b| (top, rank) >= b.key) {
-                        break;
+            // Along its path: the earliest line with a released task it can finish, the first there; on a line with
+            // advance off, the line's next task, or wait for it.
+            let mut pick: Option<Pick> = None;
+            'lines: for (s, step) in reach.steps[u].iter().enumerate() {
+                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate);
+                if step.advance {
+                    for &k in &released[u][s] {
+                        if let Some(finish) = finish_of(k) {
+                            pick = Some(Pick { step: s, at: k, finish });
+                            break 'lines;
+                        }
                     }
-                    let Some(fit) = assign.fit(fleet, u, &tasks[t]) else { continue };
-                    let worked = tasks[t].quantity / fit.rate;
-                    let Some(finish) = clocks[u].time_after(now, worked) else { continue };
-                    if best.as_ref().is_none_or(|b| (fit.priority, rank) < b.key) {
-                        best = Some(Pick { key: (fit.priority, rank), process: p, task: t, finish, fit });
+                } else {
+                    while next[u][s] < step.tasks.len() && taken[step.tasks[next[u][s]]] {
+                        next[u][s] += 1;
                     }
-                    if fit.priority <= top {
-                        break;
+                    for k in next[u][s]..step.tasks.len() {
+                        let t = step.tasks[k];
+                        if taken[t] {
+                            continue;
+                        }
+                        if !is_released[t] {
+                            break 'lines;
+                        }
+                        // One it can't finish before it leaves is passed over.
+                        if let Some(finish) = finish_of(k) {
+                            pick = Some(Pick { step: s, at: k, finish });
+                            break 'lines;
+                        }
                     }
                 }
             }
-            let Some(Pick { key: (_, rank), process: p, task: t, finish, fit }) = best else { continue };
-            released[p].remove(&(rank, t));
+            let Some(Pick { step: s, at: k, finish }) = pick else { continue };
+            let step = &reach.steps[u][s];
+            let (t, fit) = (step.tasks[k], step.fits[k]);
+            taken[t] = true;
+            for &(v, s2, k2) in &reach.holders[t] {
+                released[v][s2].remove(&k2);
+            }
             let (at, by) = release[t];
             let why = if now > at { Why::Waited { released: at, by } } else { Why::Released(by) };
             let worked = tasks[t].quantity / fit.rate;
             ready[u] = false;
             working[u] = Some(events.len());
-            events.push(Event { task: t, unit: u, start: now, finish, worked, rate: fit.rate, rate_row: fit.row, why });
+            events.push(Event { task: t, unit: u, start: now, finish, worked, rate: fit.rate, rate_row: fit.row, line: step.from[k], why });
             due.push(Reverse(Due(finish, u, Wake::Done)));
 
             // Its successors: each wait met at its finish, a lag after, or a share of it done.
@@ -216,7 +238,7 @@ pub fn sequence(plan: &Plan, fleet: &Fleet, assign: &Assign, clocks: &[UnitClock
                 waiting[s] -= 1;
                 if waiting[s] == 0 {
                     if release[s].0 <= now {
-                        released[tasks[s].process].insert((tasks[s].rank, s));
+                        free(s, &mut released, &mut is_released);
                     } else {
                         due.push(Reverse(Due(release[s].0, usize::MAX, Wake::Release(s))));
                     }
@@ -231,9 +253,7 @@ pub fn sequence(plan: &Plan, fleet: &Fleet, assign: &Assign, clocks: &[UnitClock
             }
             due.pop();
             match wake {
-                Wake::Release(s) => {
-                    released[tasks[s].process].insert((tasks[s].rank, s));
-                }
+                Wake::Release(s) => free(s, &mut released, &mut is_released),
                 Wake::Hours => ready[u] = true,
                 Wake::Done => {
                     ready[u] = true;
@@ -253,7 +273,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::calendar::tests::{day, row};
     use crate::calendar::{Calendar, CalendarRow, Downtime};
-    use crate::inputs::{RateOf, RateRow, Unit};
+    use crate::assign::Assign;
+    use crate::inputs::{Fleet, RateOf, RateRow, Unit};
+    use crate::paths::{PathRow, Reach};
     use crate::tasks::plan_tasks;
     use crate::tasks::tests::{dig_processes, strip_table};
 
@@ -270,7 +292,7 @@ pub(crate) mod tests {
 
     pub(crate) fn run(table: &zd_core::Table, plan: &Plan, fleet: &Fleet, clocks: &[UnitClock]) -> Vec<Event> {
         let assign = Assign::new(table, plan, fleet).unwrap();
-        let s = sequence(plan, fleet, &assign, clocks, &Timeline { start: day(2027, 1, 1) });
+        let s = sequence(plan, &crate::paths::Reach::everywhere(table, plan, fleet, &assign), clocks, &Timeline { start: day(2027, 1, 1) });
         assert!(s.undone.is_empty(), "{} tasks undone", s.undone.len());
         s.events
     }
@@ -353,24 +375,33 @@ pub(crate) mod tests {
         Unit { name: name.into(), class: "PC5500".into(), calendar: String::new(), arrives: None, leaves: None, count: 1.0 }
     }
 
-    fn rate(n: usize, who: &str, process: usize, wh: &str, x: f64, priority: f64) -> RateRow {
-        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), rate: RateOf::Hourly(x), priority }
+    fn rate(n: usize, who: &str, process: usize, wh: &str, x: f64) -> RateRow {
+        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), rate: RateOf::Hourly(x) }
     }
 
-    /// Two strips of three blocks, waste only. EX1's home is strip 1 and EX2's strip 2, each helping on the other at
-    /// priority 2. Home first, each digs its own strip's six leaves (60 h) and never crosses. With every priority 1 they
-    /// take the table's order: at 10 h EX1 takes strip 1's B1 L and EX2 crosses to strip 1's B2 U.
+    pub(crate) fn path(row: usize, who: &str, line: f64, process: usize, place: &str, advance: bool) -> PathRow {
+        let when = zd_core::filter_from_words(place).unwrap();
+        let backwards = if place.contains("30-1") || place.contains("3-1") { vec!["strip".to_string()] } else { Vec::new() };
+        PathRow { row, who: who.into(), line, process, place: place.into(), when, backwards, advance }
+    }
+
+    /// Two strips of three blocks, waste only. EX1's path is strip 1 then everywhere, EX2's strip 2 then everywhere.
+    /// Home first, each digs its own strip's six leaves (60 h) and never crosses. With no paths they take the table's
+    /// order: at 10 h EX1 takes strip 1's B1 L and EX2 crosses to strip 1's B2 U.
     #[test]
     fn home_first_keeps_each_unit_on_its_strip_while_it_has_work() {
         let table = strip_table(2, 3);
         let plan = plan_tasks(&table, &dig_processes()[..1]).unwrap();
-        let rows = |p2: f64| vec![rate(1, "EX1", 0, "strip: 1", 1000.0, 1.0), rate(2, "EX2", 0, "strip: 2", 1000.0, 1.0), rate(3, "PC5500", 0, "", 1000.0, p2)];
-        let fleet = Fleet { units: vec![unit("EX1"), unit("EX2")], rows: rows(2.0) };
-        let events = run(&table, &plan, &fleet, &round_the_clock(&fleet));
+        let fleet = Fleet { units: vec![unit("EX1"), unit("EX2")], rows: vec![rate(1, "PC5500", 0, "", 1000.0)] };
+        let paths = vec![path(1, "EX1", 1.0, 0, "strip: 1", true), path(2, "EX2", 1.0, 0, "strip: 2", true), path(3, "PC5500", 2.0, 0, "", true)];
+        let reach = Reach::new(&table, &plan, &fleet, &Assign::new(&table, &plan, &fleet).unwrap(), paths).unwrap();
+        let s = sequence(&plan, &reach, &round_the_clock(&fleet), &Timeline { start: day(2027, 1, 1) });
+        assert!(s.undone.is_empty());
+        let events = s.events;
+        assert!(events.iter().all(|e| e.line == Some(e.unit + 1)), "each from its own line 1");
         let strip = |e: &Event| plan.words[plan.tasks[e.task].row][0].clone();
         assert!(events.iter().all(|e| strip(e) == ["1", "2"][e.unit]), "each unit stays home");
         assert_eq!(events.iter().map(|e| e.finish).fold(0.0, f64::max), 60.0);
-        let fleet = Fleet { units: vec![unit("EX1"), unit("EX2")], rows: vec![rate(1, "PC5500", 0, "", 1000.0, 1.0)] };
         let events = run(&table, &plan, &fleet, &round_the_clock(&fleet));
         let at_ten: Vec<(usize, String)> = events.iter().filter(|e| e.start == 10.0).map(|e| (e.unit, plan.task_words(e.task))).collect();
         assert_eq!(at_ten, [(0, "Waste dig on 1 › B1 › L".to_string()), (1, "Waste dig on 1 › B2 › U".to_string())]);
@@ -384,7 +415,7 @@ pub(crate) mod tests {
         let plan = plan_tasks(&table, &dig_processes()).unwrap();
         let fleet = Fleet {
             units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: "Day".into(), arrives: None, leaves: None, count: 1.0 }, Unit { name: "LD1".into(), class: String::new(), calendar: "Half".into(), arrives: None, leaves: None, count: 1.0 }],
-            rows: vec![rate(1, "EX1", 0, "", 1000.0, 1.0), rate(2, "LD1", 1, "", 500.0, 1.0)],
+            rows: vec![rate(1, "EX1", 0, "", 1000.0), rate(2, "LD1", 1, "", 500.0)],
         };
         let full = Calendar::new("Day", vec![row(day(2027, 1, 1), 24.0)]).unwrap();
         let half = Calendar::new("Half", vec![CalendarRow { from: day(2027, 1, 1), hours: 12.0, availability: 1.0, utilisation: 1.0, count: 1.0 }]).unwrap();
@@ -402,11 +433,11 @@ pub(crate) mod tests {
     #[test]
     fn a_unit_takes_only_what_it_can_finish_before_it_leaves() {
         let plan = plan_tasks(&strip_table(1, 2), &dig_processes()[..1]).unwrap();
-        let fleet = Fleet { units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: String::new(), arrives: None, leaves: Some(day(2027, 1, 1)), count: 1.0 }], rows: vec![rate(1, "EX1", 0, "", 1000.0, 1.0)] };
+        let fleet = Fleet { units: vec![Unit { name: "EX1".into(), class: String::new(), calendar: String::new(), arrives: None, leaves: Some(day(2027, 1, 1)), count: 1.0 }], rows: vec![rate(1, "EX1", 0, "", 1000.0)] };
         let cal = Calendar::new("", vec![row(day(2027, 1, 1), 24.0)]).unwrap();
         let clocks = vec![UnitClock::new(day(2027, 1, 1), &cal, &[], None, Some(day(2027, 1, 1)), 1.0)];
         let table = strip_table(1, 2);
-        let s = sequence(&plan, &fleet, &Assign::new(&table, &plan, &fleet).unwrap(), &clocks, &Timeline { start: day(2027, 1, 1) });
+        let s = sequence(&plan, &crate::paths::Reach::everywhere(&table, &plan, &fleet, &Assign::new(&table, &plan, &fleet).unwrap()), &clocks, &Timeline { start: day(2027, 1, 1) });
         // 24 hours on site: B1 U, then B1 L (first in the table's order), 20 h; B2 U would end at 30 h, past its leaving,
         // and B2 L waits on it.
         assert_eq!(s.events.len(), 2);

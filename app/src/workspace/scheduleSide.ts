@@ -33,13 +33,14 @@ const tell = () => {
 };
 
 /** The parts of a scenario the tree lists and the dock shows (0130, S2; reporting periods and fields and the output, S4). */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'periods', 'fields', 'results'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Settings',
   processes: 'Processes',
   equipment: 'Equipment',
   rates: 'Rates',
+  paths: 'Paths',
   dependencies: 'Dependencies',
   groups: 'Groups',
   periods: 'Reporting periods',
@@ -127,7 +128,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'equipment', 'dependencies', 'groups', 'periods', 'fields'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'groups', 'periods', 'fields'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

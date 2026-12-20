@@ -18,10 +18,11 @@ use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 9] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 10] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
-    ("rates", &["unit", "process", "where", "rate", "priority#"]),
+    ("rates", &["unit", "process", "where", "rate"]),
+    ("paths", &zd_sched::paths::COLUMNS),
     ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
@@ -38,6 +39,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "table" => s.table,
         "processes" => s.processes,
         "rates" => s.rates,
+        "paths" => s.paths,
         "equipment" => s.equipment,
         "calendars" => s.calendars,
         "downtime" => s.downtime,
@@ -55,6 +57,7 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "table" => s.table = id,
         "processes" => s.processes = id,
         "rates" => s.rates = id,
+        "paths" => s.paths = id,
         "equipment" => s.equipment = id,
         "calendars" => s.calendars = id,
         "downtime" => s.downtime = id,
@@ -63,7 +66,7 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "periods" => s.periods = id,
         "fields" => s.fields = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, equipment, calendars, downtime, dependencies, groups, periods, fields or surface")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, periods, fields or surface")),
     }
     Ok(())
 }
@@ -268,6 +271,8 @@ pub struct NewScheduleParams {
     #[serde(default)]
     pub rates: Option<ObjectId>,
     #[serde(default)]
+    pub paths: Option<ObjectId>,
+    #[serde(default)]
     pub equipment: Option<ObjectId>,
     #[serde(default)]
     pub calendars: Option<ObjectId>,
@@ -296,7 +301,7 @@ impl Command for NewSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Make a schedule of a table, with its own processes, equipment, rates, calendars, downtime and dependencies tables unless given",
+            summary: "Make a schedule of a table, with its own processes, equipment, rates, paths, calendars, downtime and dependencies tables unless given",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table scheduled; picked later if none")],
             params: vec![
                 Field::new("name", FieldType::Text, "The schedule's name"),
@@ -333,6 +338,7 @@ impl Command for NewSchedule {
             let given = match part {
                 "processes" => p.processes,
                 "rates" => p.rates,
+                "paths" => p.paths,
                 "equipment" => p.equipment,
                 "calendars" => p.calendars,
                 "downtime" => p.downtime,
@@ -977,7 +983,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "calendars", "downtime", "dependencies", "groups", "periods", "fields"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "groups", "periods", "fields"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1038,12 +1044,12 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         check.push(check_line("schedule", "The table is ready for a schedule", false, table.not_ready.join(". ")));
     } else {
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
-        let (e, d, k, g) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"));
+        let (e, d, k, g, pa) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
         let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
         let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
         let params = super::schedule::params_for(project.objects().map(|o| &**o));
-        let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
+        let given = Given { table: &t, processes: &p, rates: &r, paths: pa.as_deref(), equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
         match work_out(given, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1154,18 +1160,28 @@ pub struct ReachView {
 /// A schedule's setup checked as a run checks it, for what reads the setup without running (the reach, who may dig a
 /// block): its table object and table, and what a run would use. Refused while the check doesn't pass, naming why.
 pub(crate) fn checked_setup(project: &Project, id: ObjectId) -> Result<(&zd_core::Object, &zd_core::Object, Arc<Table>, zd_sched::Prepared), String> {
+    checked_setup_with(project, id, None)
+}
+
+/// A schedule's setup checked with its rates and paths given in place of its own (`(rates, paths)`): what making paths
+/// from rates compares the old order with.
+pub(crate) fn checked_setup_with<'a>(project: &'a Project, id: ObjectId, instead: Option<(&Table, Option<&Table>)>) -> Result<(&'a zd_core::Object, &'a zd_core::Object, Arc<Table>, zd_sched::Prepared), String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
     let need = |pid: Option<ObjectId>, what: &str| table_named(pid).ok_or_else(|| format!("{} has no {what} yet", o.name));
     let t = need(s.table, "table to schedule")?;
     let (p, r, c) = (need(s.processes, "processes table")?, need(s.rates, "rates table")?, need(s.calendars, "calendars table")?);
-    let (e, d, k, g) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups));
+    let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
     let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
     let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
     let params = super::schedule::params_for(project.objects().map(|o| &**o));
-    let given = Given { table: &t, processes: &p, rates: &r, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
+    let (rates, paths) = match instead {
+        Some((r2, p2)) => (r2, p2),
+        None => (&*r, pa.as_deref()),
+    };
+    let given = Given { table: &t, processes: &p, rates, paths, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
     let worked = work_out(given, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     let check = zd_sched::check(worked.tables(given));
     let refusal = check.refusal();
@@ -1173,16 +1189,29 @@ pub(crate) fn checked_setup(project: &Project, id: ObjectId) -> Result<(&zd_core
     Ok((o, table_object, t, ready))
 }
 
-/// Where a rates row reaches (its row number in the rates table, from 1) or where a unit may dig (by name), as the
-/// schedule's check reads its setup now. Refused while the check doesn't pass, naming why.
-pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
+/// Where a rates row reaches (its row number in the rates table, from 1), where a paths row puts its unit (its row in
+/// the Paths table, 0130 S5) or where a unit may dig (by name), as the schedule's check reads its setup now. Refused while
+/// the check doesn't pass, naming why.
+pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
     let (o, table_object, t, ready) = checked_setup(project, id)?;
-    let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
+    let (plan, fleet, assign, reach) = (&ready.plan, &ready.fleet, &ready.assign, &ready.reach);
 
     // Each of the table's leaves (a row a leaf): 0, 1 or 2.
     let mut level = vec![0u8; plan.words.len()];
-    let said_of = match (rates_row, unit) {
-        (Some(n), _) => {
+    let said_of = match (path_row, rates_row, unit) {
+        (Some(n), ..) => {
+            // 2 where the row's line takes the task for its unit; 1 where its place keeps it but a line above took it.
+            let i = reach.rows.iter().position(|x| x.row == n).ok_or_else(|| format!("the paths table has no row {n}"))?;
+            let row = &reach.rows[i];
+            for (t, task) in plan.tasks.iter().enumerate().filter(|(_, t)| t.process == row.process && reach.keeps(i, t.row)) {
+                let here = if reach.holders[t].iter().any(|&(u, s, k)| reach.steps[u][s].from[k] == Some(n)) { 2 } else { 1 };
+                for &(leaf, _) in &task.parts {
+                    level[leaf] = level[leaf].max(here);
+                }
+            }
+            reach.row_said(n)
+        }
+        (None, Some(n), _) => {
             let i = fleet.rows.iter().position(|x| x.row == n).ok_or_else(|| format!("the rates table has no row {n}"))?;
             let row = &fleet.rows[i];
             for task in plan.tasks.iter().filter(|t| t.process == row.process && assign.keeps(i, t.row)) {
@@ -1193,19 +1222,22 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
             let where_words = if row.where_words.trim().is_empty() { "everywhere".to_string() } else { row.where_words.trim().to_string() };
             format!("rates row {n} ({}, {}, {where_words})", row.who, plan.processes[row.process].name)
         }
-        (None, Some(name)) => {
+        (None, None, Some(name)) => {
+            // 2 where no unit has the task on an earlier line than this one; 1 where another has it sooner.
             let u = fleet.units.iter().position(|x| x.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("{} has no unit {name}", o.name))?;
-            for task in &plan.tasks {
-                let Some(fit) = assign.fit(fleet, u, task) else { continue };
-                let best = (0..fleet.units.len()).filter_map(|v| assign.fit(fleet, v, task)).map(|f| f.priority).fold(f64::INFINITY, f64::min);
-                let here = if fit.priority <= best { 2 } else { 1 };
+            for (t, task) in plan.tasks.iter().enumerate() {
+                let line_of = |&(v, s, _): &(usize, usize, usize)| (v, reach.steps[v][s].line);
+                let lines: Vec<(usize, f64)> = reach.holders[t].iter().map(line_of).collect();
+                let Some(&(_, mine)) = lines.iter().find(|(v, _)| *v == u) else { continue };
+                let best = lines.iter().map(|x| x.1).fold(f64::INFINITY, f64::min);
+                let here = if mine <= best { 2 } else { 1 };
                 for &(leaf, _) in &task.parts {
                     level[leaf] = level[leaf].max(here);
                 }
             }
             fleet.units[u].name.clone()
         }
-        (None, None) => return Err("name a rates row or a unit to show".into()),
+        (None, None, None) => return Err("name a paths row, a rates row or a unit to show".into()),
     };
     let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
 
@@ -1228,22 +1260,27 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
             out.level.push(level[leaf]);
         }
     }
-    out.said = if unit.is_some() && rates_row.is_none() {
+    out.said = if unit.is_some() && rates_row.is_none() && path_row.is_none() {
         format!("{said_of}: first choice on {} leaves, after another unit on {}; {} solids shown", leaves[0], leaves[1], out.ids.len())
+    } else if path_row.is_some() {
+        format!("{said_of}: takes {} leaves, {} more a line above took; {} solids shown", leaves[0], leaves[1], out.ids.len())
     } else {
         format!("{said_of}: {} leaves, {} solids shown", leaves[0], out.ids.len())
     };
     Ok(out)
 }
 
-/// Who may dig a block (decision 0123, SS4): for each process on the picked solid's leaf, every unit a rates row lets
-/// dig it, by priority, the first choice marked.
+/// Who may dig a block (decision 0123, SS4; 0130 S5): for each process on the picked solid's leaf, every unit whose path
+/// reaches it, by the line it's on, the first choice marked.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DiggerView {
     pub process: String,
     pub unit: String,
-    pub priority: f64,
-    /// The rates row that lets it, from 1.
+    /// The line of its path the task is on.
+    pub line: f64,
+    /// The paths row that puts it there, from 1; none where the process is open to every unit.
+    pub path_row: Option<usize>,
+    /// The rates row that gives its rate, from 1.
     pub row: usize,
     pub rate: f64,
     pub first: bool,
@@ -1256,10 +1293,10 @@ pub fn schedule_diggers(project: &Project, id: ObjectId, solid: ObjectId) -> Res
     Ok(diggers_of(&ready, &t, so))
 }
 
-/// Who may dig a solid's leaf, from a setup checked: for each task on the leaf, every unit a rates row lets do it, by
-/// priority then the fleet's order, a unit once a process.
+/// Who may dig a solid's leaf, from a setup checked: for each task on the leaf, every unit whose path reaches it, by the
+/// line it's on then the fleet's order, a unit once a process.
 pub(crate) fn diggers_of(ready: &zd_sched::Prepared, t: &Table, so: &zd_core::Object) -> Option<Vec<DiggerView>> {
-    let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
+    let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
     let levels = zd_core::leaves::levels(t);
     let defaults = zd_core::leaves::level_defaults(t);
     let words = zd_core::leaves::leaf_of(&levels, &defaults, &so.attributes);
@@ -1267,16 +1304,16 @@ pub(crate) fn diggers_of(ready: &zd_sched::Prepared, t: &Table, so: &zd_core::Ob
     let key: Vec<String> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l)).map(|k| low(&words[k])).unwrap_or_default()).collect();
     let leaf = plan.words.iter().position(|w| w.len() == key.len() && w.iter().zip(&key).all(|(x, k)| low(x) == *k))?;
     let mut out: Vec<DiggerView> = Vec::new();
-    for task in plan.tasks.iter().filter(|t| t.row == leaf || t.parts.iter().any(|&(l, _)| l == leaf)) {
-        let mut fits: Vec<(usize, zd_sched::Fit)> = (0..fleet.units.len()).filter_map(|u| assign.fit(fleet, u, task).map(|f| (u, f))).collect();
-        fits.sort_by(|a, b| a.1.priority.total_cmp(&b.1.priority).then(a.0.cmp(&b.0)));
-        let best = fits.first().map(|f| f.1.priority);
+    for (t, task) in plan.tasks.iter().enumerate().filter(|(_, t)| t.row == leaf || t.parts.iter().any(|&(l, _)| l == leaf)) {
+        let mut on: Vec<(usize, f64, Option<usize>, zd_sched::Fit)> = reach.holders[t].iter().map(|&(u, s, k)| { let st = &reach.steps[u][s]; (u, st.line, st.from[k], st.fits[k]) }).collect();
+        on.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let best = on.first().map(|f| f.1);
         let process = &plan.processes[task.process].name;
-        for (u, f) in fits {
+        for (u, line, path_row, f) in on {
             if out.iter().any(|d| d.process == *process && d.unit == fleet.units[u].name) {
                 continue;
             }
-            out.push(DiggerView { process: process.clone(), unit: fleet.units[u].name.clone(), priority: f.priority, row: f.row, rate: f.rate, first: Some(f.priority) == best });
+            out.push(DiggerView { process: process.clone(), unit: fleet.units[u].name.clone(), line, path_row, row: f.row, rate: f.rate, first: Some(line) == best });
         }
     }
     Some(out)

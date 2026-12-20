@@ -66,7 +66,7 @@ const selectIn = (part: string, label: string, nth = 0) => grid(part, nth)?.quer
 /** What the page's last edit said, for a failure's detail. */
 const saidNow = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"] [data-slot="said-line"], [data-slot="schedule-setup"] [data-slot="table-ribbon"] [role="status"]')?.textContent ?? q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent?.slice(0, 240);
 /** A part of the scenario open, picked in the tree on the left (0130, S2); the calendars through its Settings' Edit. */
-const PARTS: Record<string, string> = { Processes: 'processes', Units: 'equipment', 'All rates': 'rates', Dependencies: 'dependencies', Groups: 'groups', Settings: 'settings' };
+const PARTS: Record<string, string> = { Processes: 'processes', Units: 'equipment', 'All rates': 'rates', Paths: 'paths', Dependencies: 'dependencies', Groups: 'groups', Settings: 'settings' };
 const treePart = (part: string, scenario?: string) => q<HTMLButtonElement>(`[data-slot="scenario-part"][data-part="${part}"]${scenario ? `[data-scenario="${scenario}"]` : ''}`);
 const showCard = (name: string) => {
   if (name === 'Calendars') {
@@ -161,11 +161,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('the check refuses at first, Run off', !!refusing && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, refusing?.textContent);
   await picture?.('schedule-1-new');
 
-  // The tree (0130, S2; S4): Base opened out into its nine parts, Settings shown; under Inputs the reserves it digs from and
+  // The tree (0130, S2; S4; S5): Base opened out into its ten parts, Settings shown; under Inputs the reserves it digs from and
   // the site calendar and downtime, each read by Base; the check's marks on its parts, some to fix.
-  const parts = await until(() => (document.querySelectorAll('[data-slot="scenario-part"][data-scenario="Base"]').length === 9 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => p.dataset.part) : null));
+  const parts = await until(() => (document.querySelectorAll('[data-slot="scenario-part"][data-scenario="Base"]').length === 10 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => p.dataset.part) : null));
   const crumb = q<HTMLElement>('[data-slot="schedule-crumb"]');
-  expect('the tree: Base opened out into its nine parts, Settings in the dock', parts?.join(',') === 'settings,processes,equipment,rates,dependencies,groups,periods,fields,results' && crumb?.dataset.show === 'settings' && /Base › Settings/.test(crumb?.textContent ?? ''), { parts, crumb: crumb?.textContent });
+  expect('the tree: Base opened out into its ten parts, Settings in the dock', parts?.join(',') === 'settings,processes,equipment,rates,paths,dependencies,groups,periods,fields,results' && crumb?.dataset.show === 'settings' && /Base › Settings/.test(crumb?.textContent ?? ''), { parts, crumb: crumb?.textContent });
   const deposit = await until(() => (inputsOf('deposit').length ? inputsOf('deposit') : null));
   expect('Inputs: Sample reserves to dig from, the Site calendar and downtime, each read by Base', deposit?.join() === 'Sample reserves:1' && inputsOf('calendars').join() === 'Site calendar:1' && inputsOf('downtime').join() === 'Site downtime:1', { deposit, calendars: inputsOf('calendars'), downtime: inputsOf('downtime') });
   const fixMarks = await until(() => (Object.values(marks()).includes('fix') ? marks() : null));
@@ -496,7 +496,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="schedule-copy-make"]')?.click();
   const copied = await until(() => (q('[data-slot="schedule-item"][data-name="Base copy"]')?.dataset.lit === 'yes' ? true : null));
   const notRun = await until(() => q('[data-slot="schedule-not-run"]'));
-  expect('Copy… from the right-click makes Base copy, picked, not run yet; its own copy of the five parts', !!copied && !!notRun && /processes, equipment, rates, dependencies, groups/.test(owned), { owned });
+  expect('Copy… from the right-click makes Base copy, picked, not run yet; its own copy of the six parts', !!copied && !!notRun && /processes, equipment, rates, paths, dependencies, groups/.test(owned), { owned });
   const sharedWith = await until(() => (q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="table"]')?.dataset.shared === '1' && q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="calendars"]')?.dataset.picked === 'Wet calendar' ? true : null));
   const calendarsNow = inputsOf('calendars');
   expect("its Settings: the reserves shared with Base, the wet calendar its own; Inputs list both calendars, each read by one", !!sharedWith && calendarsNow.join() === 'Site calendar:1,Wet calendar:1' && inputsOf('deposit').join() === 'Sample reserves:2', { calendars: calendarsNow, deposit: inputsOf('deposit'), shared: q('[data-slot="schedule-tables-row"][data-part="table"] [data-slot="schedule-shared-with"]')?.textContent });
@@ -515,8 +515,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const back = await until(() => (timeline() && Math.abs(timeNow() - kept) < 1e-6 ? true : null), 10_000);
   expect('Base picked back plays from the same date', !!back, { kept: Math.round(kept), now: Math.round(timeNow()) });
 
-  // A rates row and a unit shown on the pit (SS3). A third rates row, LD1 digging waste on strips S1 and S2 after EX1,
-  // lights those strips' 16 solids exactly; LD1 itself is first choice on all 48 (the coal); Play puts the play back.
+  // A rates row and a unit shown on the pit (SS3). A third rates row, LD1 digging waste on strips S1 and S2 (no paths, so
+  // the waste is open to it), lights those strips' 16 solids exactly; LD1 itself is first choice on all 48 (the coal); Play puts the play back.
   const stageSaid = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent ?? '';
   showCard('All rates');
   (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="rates"]')))?.click();
@@ -526,7 +526,6 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     ['process', 'Waste dig', true],
     ['where', 'strip: S1-S2', false],
     ['rate', '800', false],
-    ['priority', '2', false],
   ] as const) {
     if (pick) choose(await until(() => selectIn('rates', `${col} of row 3`)), words);
     else await type(await until(() => boxIn('rates', `${col} of row 3`)), words);
@@ -551,6 +550,28 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   showCard('All rates');
   (await until(() => grid('rates')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[2]))?.click();
   await until(() => rowsIn('rates') === 2);
+
+  // Paths (0130 S5): none yet, so every process is open. A row puts EX1 on the waste everywhere, line 1: the card says
+  // its line takes all 48 waste tasks and the coal stays open; shown on the pit, the 48 solids; taken out again.
+  showCard('Paths');
+  (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="paths"]')))?.click();
+  await until(() => rowsIn('paths') === 1);
+  for (const [col, words] of [['unit', 'EX1'], ['process', 'Waste dig']] as const) {
+    choose(await until(() => selectIn('paths', `${col} of row 1`)), words);
+    await until(() => (selectIn('paths', `${col} of row 1`)?.value === words ? true : null));
+    await wait(300);
+  }
+  const pathSaid = await until(() => (q<HTMLElement>('[data-slot="schedule-path-line"][data-row="1"]')?.dataset.tasks === '48' && q<HTMLElement>('[data-slot="schedule-path-process"][data-process="Coal dig"]')?.dataset.open === 'yes' ? q('[data-slot="schedule-paths-said"]') : null), 10_000);
+  expect('a paths row: EX1 line 1 takes all 48 waste tasks, the coal open', !!pathSaid, { said: q('[data-slot="schedule-paths-said"]')?.textContent?.slice(0, 200) ?? saidNow() });
+  await until(() => page()?.dataset.ready === 'yes');
+  (await until(() => grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="schedule-show-reach"][data-path-row="1"]')))?.click();
+  const pathShown = await until(() => (play.reach.value === 1 && /EX1, path line 1: everywhere: takes 48 leaves, 0 more a line above took; 48 solids shown/.test(stageSaid()) ? true : null));
+  expect('Show paths row 1 on the pit: all 48 solids', !!pathShown, { reach: play.reach.value, said: stageSaid().match(/EX1, path line[^;]*/)?.[0] });
+  await picture?.('schedule-6h2-reach-path');
+  grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="schedule-show-reach"][data-path-row="1"]')?.click();
+  await until(() => (play.reach.value === 0 ? true : null), 3000);
+  (await until(() => grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="setup-row-remove"]')))?.click();
+  await until(() => rowsIn('paths') === 0);
 
   // A run on an older table (SS3): the table changed after the run is said on the list and in the check, never refused;
   // Run again keeps the date and says how the finish moved (as before: nothing it digs changed).

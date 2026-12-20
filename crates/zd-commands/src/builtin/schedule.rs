@@ -60,6 +60,9 @@ pub struct RunScheduleParams {
     pub processes: Option<ObjectId>,
     #[serde(default, alias = "fleet")]
     pub rates: Option<ObjectId>,
+    /// The equipment paths (0130 S5), if any: where each unit goes and in what order.
+    #[serde(default)]
+    pub paths: Option<ObjectId>,
     #[serde(default)]
     pub equipment: Option<ObjectId>,
     #[serde(default, alias = "calendar")]
@@ -86,6 +89,7 @@ struct Picked {
     processes: ObjectId,
     rates: ObjectId,
     calendars: ObjectId,
+    paths: Option<ObjectId>,
     equipment: Option<ObjectId>,
     downtime: Option<ObjectId>,
     dependencies: Option<ObjectId>,
@@ -116,6 +120,7 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         processes: needs(of(p.processes, |s| s.processes), "processes table")?,
         rates: needs(of(p.rates, |s| s.rates), "rates table")?,
         calendars: needs(of(p.calendars, |s| s.calendars), "calendars table")?,
+        paths: of(p.paths, |s| s.paths),
         equipment: of(p.equipment, |s| s.equipment),
         downtime: of(p.downtime, |s| s.downtime),
         dependencies: of(p.dependencies, |s| s.dependencies),
@@ -137,6 +142,7 @@ pub(crate) struct Given<'a> {
     pub table: &'a Table,
     pub processes: &'a Table,
     pub rates: &'a Table,
+    pub paths: Option<&'a Table>,
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
@@ -215,6 +221,7 @@ pub(crate) struct Worked {
     table: Option<Table>,
     processes: Option<Table>,
     rates: Option<Table>,
+    paths: Option<Table>,
     equipment: Option<Table>,
     calendars: Option<Table>,
     downtime: Option<Table>,
@@ -229,6 +236,7 @@ impl Worked {
             table: self.table.as_ref().unwrap_or(g.table),
             processes: self.processes.as_ref().unwrap_or(g.processes),
             rates: self.rates.as_ref().unwrap_or(g.rates),
+            paths: self.paths.as_ref().or(g.paths),
             equipment: self.equipment.as_ref().or(g.equipment),
             calendars: self.calendars.as_ref().unwrap_or(g.calendars),
             downtime: self.downtime.as_ref().or(g.downtime),
@@ -257,6 +265,7 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         table: None,
         processes: own(g.processes, "processes")?,
         rates: own(g.rates, "rates")?,
+        paths: g.paths.map(|t| own(t, "paths")).transpose()?.flatten(),
         equipment: g.equipment.map(|t| own(t, "equipment")).transpose()?.flatten(),
         calendars: own(g.calendars, "calendars")?,
         downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
@@ -265,6 +274,9 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         said: Vec::new(),
     };
     let mut setup = vec![w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)];
+    if let Some(d) = w.paths.as_ref().or(g.paths) {
+        setup.push(d);
+    }
     if let Some(d) = w.dependencies.as_ref().or(g.dependencies) {
         setup.push(d);
     }
@@ -337,7 +349,8 @@ impl Command for RunSchedule {
             inputs: vec![
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
                 Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
-                Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field), priority"),
+                Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field)"),
+                Field::object("paths", ObjectKind::Table, "Paths, if any (0130 S5): unit (or class), line, process, place, advance: where each unit goes and in what order"),
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
@@ -365,6 +378,7 @@ impl Command for RunSchedule {
         let (_, processes) = table_of(inputs, picked.processes, "processes table")?;
         let (_, rates) = table_of(inputs, picked.rates, "rates table")?;
         let (_, calendars) = table_of(inputs, picked.calendars, "calendars table")?;
+        let paths = picked.paths.map(|id| table_of(inputs, id, "paths table").map(|(_, t)| t)).transpose()?;
         let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
         let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
         let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
@@ -378,7 +392,7 @@ impl Command for RunSchedule {
         let started = std::time::Instant::now();
         let places = places_for(inputs.objects().map(|o| &**o), &|o| inputs.layer_name(o), table_object, table, groups);
         let params = params_for(inputs.objects().map(|o| &**o));
-        let given = Given { table, processes, rates, equipment, calendars, downtime, dependencies, groups, places: places.as_ref(), params: Some(&params) };
+        let given = Given { table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, places: places.as_ref(), params: Some(&params) };
         let worked = work_out(given, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = worked.said.clone();
         let check = zd_sched::check(worked.tables(given));
@@ -388,7 +402,7 @@ impl Command for RunSchedule {
         }
         let ready = check.prepared.expect("a check that passes prepares the run");
         let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
-        let done = zd_sched::sequence(plan, fleet, &ready.assign, clocks, line);
+        let done = zd_sched::sequence(plan, &ready.reach, clocks, line);
         let events = &done.events;
         if events.is_empty() {
             return Err(CommandError::Invalid(format!("{name}: no unit could do any task in its hours")));
@@ -399,6 +413,10 @@ impl Command for RunSchedule {
         // The output (0130, decision 7): the event log with each task's operating start and finish (SS4), and each unit's
         // clock kept beside it, so periods are cut from it when shown, a task across an edge split as the run counted.
         let mut output = event_log(plan, fleet, events, line);
+        // Each task's path line (0130 S5), after its rates row: empty where its process is open to every unit.
+        let at = output.columns.iter().position(|c| c.name == "Rates row").map_or(output.columns.len(), |k| k + 1);
+        output.columns.insert(at, zd_sched::paths::path_column(&ready.reach, events));
+        zd_sched::paths::name_path_lines(&ready.reach, events, &mut output);
         output.columns.extend(zd_sched::periods::operating_columns(events, clocks));
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
         let unit_names: Vec<String> = fleet.units.iter().map(|u| u.name.clone()).collect();

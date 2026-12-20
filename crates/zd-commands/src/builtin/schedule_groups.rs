@@ -2,7 +2,7 @@
 //! each leaf's group in every grouping and the Groups row that set it, the strings the rows name), and
 //! `schedule.put_in_group` writes a range row for blocks picked on it, in the fewest words that keep exactly them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         table: &table,
         processes: p.as_deref().unwrap_or(&empty),
         rates: r.as_deref().unwrap_or(&empty),
+        paths: None,
         equipment: e.as_deref(),
         calendars: c.as_deref().unwrap_or(&empty),
         downtime: d.as_deref(),
@@ -252,7 +253,7 @@ impl Command for PutInGroup {
             return Err(CommandError::Invalid(format!("{grouping} is a level of {}: name the grouping something else", table_o.name)));
         }
         let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
-        let ranges = range_rows(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
+        let ranges = zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
 
         // The rows go ahead of the grouping's first row, so they win there; at the end for a new grouping.
         let added: Vec<Vec<(&str, String)>> = ranges.iter().map(|w| vec![("grouping", grouping.to_string()), ("group", group.to_string()), ("how", "range".to_string()), ("value", w.clone())]).collect();
@@ -304,84 +305,6 @@ impl Command for PutInGroup {
 
 fn amount(n: usize) -> String {
     zd_sched::amount(n as f64)
-}
-
-/// The filter words that keep exactly the picked blocks' leaves: the picked blocks of each strip as a short list, strips
-/// whose lists are the same together, a level above the strip said only where the table has more than one word on it.
-/// Read back, the words must fit exactly the picked leaves; where a short list would keep another block (a block named
-/// out of its number's order), each block is written by name.
-fn range_rows(table: &Table, levels: &[String], strip: usize, block: usize, picked: &[Vec<String>]) -> Result<Vec<String>, String> {
-    let words = table.level_words();
-    let rows = table.rows();
-    let key = |r: usize| (0..=block).map(|k| words[k][r].as_str()).collect::<Vec<_>>();
-    // Every block in the table's order, so a short list keeps the table's order.
-    let mut order: Vec<Vec<&str>> = Vec::new();
-    let mut seen: std::collections::HashSet<Vec<&str>> = std::collections::HashSet::new();
-    for r in 0..rows {
-        let k = key(r);
-        if seen.insert(k.clone()) {
-            order.push(k);
-        }
-    }
-    let wanted: std::collections::HashSet<Vec<&str>> = picked.iter().map(|b| b.iter().map(|w| w.trim()).collect::<Vec<_>>()).collect();
-    for b in &wanted {
-        if b.len() != block + 1 {
-            return Err(format!("a block is named by its {} words, {}: {} given", block + 1, levels[..=block].join(" › "), b.join(" › ")));
-        }
-        if !seen.iter().any(|k| k.iter().zip(b).all(|(x, y)| x.eq_ignore_ascii_case(y))) {
-            return Err(format!("it has no block {}", b.join(" › ")));
-        }
-    }
-    let is_picked = |k: &Vec<&str>| wanted.iter().any(|b| b.iter().zip(k).all(|(x, y)| x.eq_ignore_ascii_case(y)));
-    let many = |k: usize| (0..rows).map(|r| words[k][r].as_str()).collect::<std::collections::HashSet<_>>().len() > 1;
-    let say_level: Vec<bool> = (0..strip).map(many).collect();
-    let name = |k: usize| levels[k].to_lowercase();
-
-    // The picked blocks of each strip, in order; then strips sharing their blocks (and what's above them) together.
-    let mut by_strip: Vec<(Vec<&str>, Vec<String>)> = Vec::new();
-    for k in order.iter().filter(|k| is_picked(k)) {
-        let strip_key = k[..=strip].to_vec();
-        match by_strip.iter_mut().find(|(s, _)| *s == strip_key) {
-            Some((_, bs)) => bs.push(k[block..].join(" › ")),
-            None => by_strip.push((strip_key, vec![k[block..].join(" › ")])),
-        }
-    }
-    let written = |short: bool| -> Vec<String> {
-        let list = |ws: &[String]| if short { zd_core::table_model::positions_words(ws) } else { ws.join(", ") };
-        let mut together: Vec<(Vec<&str>, Vec<String>, Vec<String>)> = Vec::new();
-        for (s, bs) in &by_strip {
-            let above = s[..strip].to_vec();
-            match together.iter_mut().find(|(a, _, b)| *a == above && b == bs) {
-                Some((_, strips, _)) => strips.push(s[strip].to_string()),
-                None => together.push((above, vec![s[strip].to_string()], bs.clone())),
-            }
-        }
-        together
-            .iter()
-            .map(|(above, strips, bs)| {
-                let mut parts: Vec<String> = (0..strip).filter(|&k| say_level[k]).map(|k| format!("{}: {}", name(k), above[k])).collect();
-                parts.push(format!("{}: {}", name(strip), list(strips)));
-                parts.push(format!("{}: {}", name(block), list(bs)));
-                parts.join("; ")
-            })
-            .collect()
-    };
-    let leaves_of = |rows_words: &[String]| -> Result<std::collections::BTreeSet<usize>, String> {
-        let mut out = std::collections::BTreeSet::new();
-        for w in rows_words {
-            let when: BTreeMap<String, String> = zd_core::filter_from_words(w)?;
-            out.extend(zd_core::leaves::rows_fitting(table, &when));
-        }
-        Ok(out)
-    };
-    let want: std::collections::BTreeSet<usize> = (0..rows).filter(|&r| is_picked(&key(r))).collect();
-    for short in [true, false] {
-        let rows_words = written(short);
-        if leaves_of(&rows_words)? == want {
-            return Ok(rows_words);
-        }
-    }
-    Err("the picked blocks can't be said in words that keep only them (two blocks of one name on a strip?)".into())
 }
 
 /// Each block solid of a schedule's table with a number its leaf is given (`values`, a leaf a row of the table): the

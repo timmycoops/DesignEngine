@@ -397,7 +397,7 @@ function Picked({ view, hour }: { view: ScheduleResultsView; hour: number }) {
         {picked.diggers_note && <span className="text-muted-foreground">{picked.diggers_note}</span>}
         {picked.diggers.map((d) => (
           <span key={`${d.process}:${d.unit}`} className={cn('tabular-nums', !d.first && 'text-muted-foreground')} data-slot="schedule-pick-digger" data-unit={d.unit} data-first={d.first ? 'yes' : 'no'}>
-            {d.process}: {d.unit}, rates row {d.row}, priority {fmt(d.priority, d.priority % 1 ? 1 : 0)}, {fmt(d.rate)} an hour{d.first ? ' (first choice)' : ''}
+            {d.process}: {d.unit}, {d.path_row === null ? 'open to every unit' : `path line ${fmt(d.line, d.line % 1 ? 1 : 0)} (paths row ${d.path_row})`}, rates row {d.row}, {fmt(d.rate)} an hour{d.first ? ' (first choice)' : ''}
           </span>
         ))}
       </div>
