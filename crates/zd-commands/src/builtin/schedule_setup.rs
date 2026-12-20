@@ -31,7 +31,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 7] = [
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
 const DEPENDENCY_ROWS: [&str; 3] = ["process order", "down the stack", "along the strip"];
 
-fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
+pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
     match part {
         "table" => s.table,
         "processes" => s.processes,

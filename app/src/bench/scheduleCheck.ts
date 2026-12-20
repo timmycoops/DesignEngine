@@ -65,7 +65,29 @@ const boxIn = (part: string, label: string, nth = 0) => grid(part, nth)?.querySe
 const selectIn = (part: string, label: string, nth = 0) => grid(part, nth)?.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`) ?? null;
 /** What the page's last edit said, for a failure's detail. */
 const saidNow = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"] [data-slot="said-line"], [data-slot="schedule-setup"] [data-slot="table-ribbon"] [role="status"]')?.textContent ?? q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent?.slice(0, 240);
-const showCard = (name: string) => button(name, '[data-slot="schedule-setup"] [data-slot="table-ribbon-row"]')?.click();
+/** A part of the scenario open, picked in the tree on the left (0130, S2); the calendars through its Settings' Edit. */
+const PARTS: Record<string, string> = { Processes: 'processes', Units: 'equipment', 'All rates': 'rates', Dependencies: 'dependencies', Groups: 'groups', Settings: 'settings' };
+const treePart = (part: string, scenario?: string) => q<HTMLButtonElement>(`[data-slot="scenario-part"][data-part="${part}"]${scenario ? `[data-scenario="${scenario}"]` : ''}`);
+const showCard = (name: string) => {
+  if (name === 'Calendars') {
+    treePart('settings')?.click();
+    setTimeout(() => q<HTMLButtonElement>('[data-slot="schedule-tables-row"][data-part="calendars"] [data-slot="schedule-input-edit"]')?.click(), 150);
+    return;
+  }
+  treePart(PARTS[name] ?? name.toLowerCase())?.click();
+};
+/** A right-click on an element, then a line of its menu by its words. */
+const rightClick = async (el: HTMLElement | null, line: string) => {
+  if (!el) return false;
+  const at = el.getBoundingClientRect();
+  el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: at.left + 20, clientY: at.top + at.height / 2 }));
+  const item = await until(() => q(`[data-slot="right-click-line"][data-line="${line}"]`), 5_000);
+  item?.click();
+  return !!item;
+};
+/** The tree's inputs of a role, name:readers. */
+const inputsOf = (role: string) => [...document.querySelectorAll<HTMLElement>(`[data-slot="schedule-input"][data-role="${role}"]`)].map((i) => `${i.dataset.name}:${i.dataset.readers}`);
+const marks = () => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => [p.dataset.part, p.dataset.mark]));
 
 const RESERVES = (() => {
   const lines = ['Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)'];
@@ -132,15 +154,25 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await wait(200);
   q<HTMLButtonElement>('[data-slot="schedule-make"]')?.click();
   const made = await until(() => page());
-  expect('Make it opens its page, a schedule of the table', made?.dataset.schedule === 'Base' && /a schedule of\s*Sample reserves · Strip › Block › Seam · 48 rows/.test(made?.textContent ?? ''), made?.querySelector('div')?.textContent);
+  expect('Make it opens its page, digging from the table', made?.dataset.schedule === 'Base' && /digs from\s*Sample reserves · Strip › Block › Seam · 48 rows/.test(made?.textContent ?? ''), made?.querySelector('div')?.textContent);
   const refusing = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].find((l) => l.dataset.refuses === 'yes'));
   expect('the check refuses at first, Run off', !!refusing && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, refusing?.textContent);
   await picture?.('schedule-1-new');
 
+  // The tree (0130, S2): Base opened out into its seven parts, Settings shown; under Inputs the reserves it digs from and
+  // the site calendar and downtime, each read by Base; the check's marks on its parts, some to fix.
+  const parts = await until(() => (document.querySelectorAll('[data-slot="scenario-part"][data-scenario="Base"]').length === 7 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"]')].map((p) => p.dataset.part) : null));
+  const crumb = q<HTMLElement>('[data-slot="schedule-crumb"]');
+  expect('the tree: Base opened out into its seven parts, Settings in the dock', parts?.join(',') === 'settings,processes,equipment,rates,dependencies,groups,results' && crumb?.dataset.show === 'settings' && /Base › Settings/.test(crumb?.textContent ?? ''), { parts, crumb: crumb?.textContent });
+  const deposit = await until(() => (inputsOf('deposit').length ? inputsOf('deposit') : null));
+  expect('Inputs: Sample reserves to dig from, the Site calendar and downtime, each read by Base', deposit?.join() === 'Sample reserves:1' && inputsOf('calendars').join() === 'Site calendar:1' && inputsOf('downtime').join() === 'Site downtime:1', { deposit, calendars: inputsOf('calendars'), downtime: inputsOf('downtime') });
+  const fixMarks = await until(() => (Object.values(marks()).includes('fix') ? marks() : null));
+  expect('the check marks the parts with something to fix', !!fixMarks, marks());
+
   // The Tables card first (SS3): it digs from the table; a starting surface picked; dumps wait for stage B.
   const tablesRow = (part: string) => q<HTMLElement>(`[data-slot="schedule-tables-row"][data-part="${part}"]`);
   await until(() => tablesRow('table'));
-  expect('the Tables card first: digs from Sample reserves, Dump to waits for stage B', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'tables' && tablesRow('table')?.dataset.picked === 'Sample reserves' && !!tablesRow('dump')?.querySelector('select:disabled'), { picked: tablesRow('table')?.dataset.picked });
+  expect('Settings first: digs from Sample reserves, Dump to waits for stage B', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'settings' && tablesRow('table')?.dataset.picked === 'Sample reserves' && !!tablesRow('dump')?.querySelector('select:disabled'), { picked: tablesRow('table')?.dataset.picked });
   const survey = made ? (await scheduleSetup(pickedSchedule() ?? '')).parts.find((x) => x.part === 'surface') : null;
   const surveyId = (document.querySelectorAll<HTMLOptionElement>('[data-slot="schedule-tables-row"][data-part="surface"] option'))[1]?.value ?? '';
   choose(tablesRow('surface')?.querySelector('select') ?? null, surveyId);
@@ -305,6 +337,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const ready = await until(() => page()?.dataset.ready === 'yes');
   const capacity = [...document.querySelectorAll('[data-slot="schedule-capacity"] .grid > span:first-child, [data-slot="schedule-capacity"] .grid > span')].length;
   expect('the check passes and says capacity for both processes', !!ready && capacity >= 6, { lines: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].map((l) => `${l.dataset.part}:${l.dataset.ok}`) });
+  const ticked = await until(() => (!Object.values(marks()).includes('fix') && marks().processes === 'ok' && marks().settings === 'ok' ? marks() : null));
+  expect('the tree marks every part ticked or noted, none to fix', !!ticked, marks());
   await picture?.('schedule-5-ready');
   q<HTMLButtonElement>('[data-slot="schedule-run"]')?.click();
   const resultButtons = await until(() => (document.querySelectorAll('[data-slot="schedule-result"]').length === 5 ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-result"]')] : null), 60_000);
@@ -412,13 +446,34 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('Pins off takes them away, on puts them back', !!pinsOff && !!pinsBack);
   const kept = timeNow();
 
-  // A copy: the same table, its own setup tables; picked, not run; Base picked back, the date as it was.
-  q<HTMLButtonElement>('[data-slot="schedule-copy-open"]')?.click();
-  await until(() => q('[data-slot="schedule-copy"]'));
+  // A copy (0130, S2): from Base's right-click, the wet calendar swapped in on the way; its own parts, the same reserves;
+  // picked, not run, its Settings saying the reserves are shared with Base and the wet calendar read by it alone. Then
+  // renamed Wet season from its right-click, its own tables named for it; Base picked back, the date as it was.
+  const wet = (await runCommand('table.import', { name: 'Wet calendar', csv: 'calendar,from,hours,availability,utilisation\nSite,2027-01-01,18,80,75\n' })).record.outputs.find((o) => o.change === 'created')?.id ?? '';
+  await show(await projectSummary());
+  await rightClick(q('[data-slot="schedule-item"][data-name="Base"]'), 'Copy…');
+  const copyForm = await until(() => q('[data-slot="schedule-copy"]'));
+  const owned = copyForm?.querySelector('[data-slot="schedule-copy-owned"]')?.textContent ?? '';
+  choose(await until(() => copyForm?.querySelector<HTMLSelectElement>('[data-slot="schedule-copy-input"][data-part="calendars"] select') ?? null), wet);
+  await wait(200);
   q<HTMLButtonElement>('[data-slot="schedule-copy-make"]')?.click();
   const copied = await until(() => (q('[data-slot="schedule-item"][data-name="Base copy"]')?.dataset.lit === 'yes' ? true : null));
   const notRun = await until(() => q('[data-slot="schedule-not-run"]'));
-  expect('Copy makes Base copy, picked, not run yet', !!copied && !!notRun);
+  expect('Copy… from the right-click makes Base copy, picked, not run yet; its own copy of the five parts', !!copied && !!notRun && /processes, equipment, rates, dependencies, groups/.test(owned), { owned });
+  const sharedWith = await until(() => (q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="table"]')?.dataset.shared === '1' && q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="calendars"]')?.dataset.picked === 'Wet calendar' ? true : null));
+  const calendarsNow = inputsOf('calendars');
+  expect("its Settings: the reserves shared with Base, the wet calendar its own; Inputs list both calendars, each read by one", !!sharedWith && calendarsNow.join() === 'Site calendar:1,Wet calendar:1' && inputsOf('deposit').join() === 'Sample reserves:2', { calendars: calendarsNow, deposit: inputsOf('deposit'), shared: q('[data-slot="schedule-tables-row"][data-part="table"] [data-slot="schedule-shared-with"]')?.textContent });
+  await picture?.('schedule-6g0-copy-settings');
+  await rightClick(q('[data-slot="schedule-item"][data-name="Base copy"]'), 'Rename');
+  const box = await until(() => q<HTMLInputElement>('[data-slot="scenario-rename"]'));
+  if (box) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(box, 'Wet season');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+  const renamed = await until(() => q('[data-slot="schedule-item"][data-name="Wet season"]'));
+  const ownNamed = (await projectSummary()).objects.filter((o) => o.name.startsWith('Wet season ')).map((o) => o.name).sort();
+  expect('Rename from the right-click: Wet season, its own tables named for it', !!renamed && ownNamed.includes('Wet season equipment') && ownNamed.includes('Wet season groups'), { ownNamed });
   q<HTMLButtonElement>('[data-slot="schedule-item"][data-name="Base"]')?.click();
   const back = await until(() => (timeline() && Math.abs(timeNow() - kept) < 1e-6 ? true : null), 10_000);
   expect('Base picked back plays from the same date', !!back, { kept: Math.round(kept), now: Math.round(timeNow()) });
@@ -596,7 +651,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     expect('back on Schedule, Surveys off again', !!offAgain);
     tick(here, 'Surveys');
     await until(() => (ticked(here, 'Surveys') ? true : null), 5000);
-    leftTab('Schedules')?.click();
+    leftTab('Scenarios')?.click();
 
     const survey = (await projectSummary()).objects.find((o) => o.name === 'Survey Dec 2026')?.id ?? '';
     inView.pick([survey]);

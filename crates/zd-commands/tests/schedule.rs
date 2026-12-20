@@ -1312,3 +1312,77 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     assert!(again.converted().iter().all(|c| !c.contains("as the project opened (scenarios own")), "{:?}", again.converted());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Schedule side's tree (0130, S2): Base and Wet season dig from the reserves and read the site calendar, Wet season
+/// a wet calendar in its place once copied; Area settings is named in Base's dependencies. The tree lists each
+/// scenario's parts in the setup's order, its own and its inputs, and each input with the scenarios that read it, the
+/// deposit first; a parameter table no cell names is read by none. No check is run.
+#[test]
+fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    let wet = import(&mut s, "Wet calendar", "calendar,from,hours\nSite,2027-01-30,12\n");
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "lag_days (days)\n2\n" })).unwrap();
+    s.run("parameters.save", json!({ "name": "Unused", "csv": "n\n1\n" })).unwrap();
+    let deps = import(&mut s, "Deps", "rule,lag\nprocess order,Area settings › lag_days\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars, "dependencies": deps })).unwrap();
+    let base = named(&s, "Base");
+    s.run("schedule.copy", json!({ "schedule": base, "name": "Wet season", "calendars": wet })).unwrap();
+
+    let tree = zd_commands::builtin::schedule_tree(s.project());
+    let names: Vec<&str> = tree.scenarios.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["Base", "Wet season"]);
+    let parts: Vec<(&str, Option<&str>, bool)> = tree.scenarios[0].parts.iter().map(|p| (p.part.as_str(), p.name.as_deref(), p.owned)).collect();
+    assert_eq!(
+        parts,
+        [
+            ("table", Some("Reserves"), false),
+            ("surface", None, false),
+            ("calendars", Some("Calendars"), false),
+            ("downtime", Some("Site downtime"), false),
+            ("processes", Some("Processes"), true),
+            ("equipment", Some("Base equipment"), true),
+            ("rates", Some("Rates"), true),
+            ("dependencies", Some("Deps"), true),
+            ("groups", Some("Base groups"), true),
+        ]
+    );
+    let inputs: Vec<(&str, &str, Vec<&str>)> = tree.inputs.iter().map(|i| (i.role.as_str(), i.name.as_str(), i.readers.iter().map(String::as_str).collect())).collect();
+    assert_eq!(
+        inputs,
+        [
+            ("deposit", "Reserves", vec!["Base", "Wet season"]),
+            ("calendars", "Calendars", vec!["Base"]),
+            ("calendars", "Wet calendar", vec!["Wet season"]),
+            ("downtime", "Site downtime", vec!["Base", "Wet season"]),
+            ("parameters", "Area settings", vec!["Base", "Wet season"]),
+            ("parameters", "Unused", vec![]),
+        ]
+    );
+}
+
+/// A scenario renamed (0130, S2) takes its own tables with it: Base's parts named for Wet season, its run's five tables
+/// marked with the new name so its results are still found, in one undo; a name another object has is refused, and an
+/// owned table renamed by hand keeps its name.
+#[test]
+fn a_scenario_renamed_takes_its_parts_and_results_with_it() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
+    let base = named(&s, "Base");
+    s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": base })).unwrap();
+    let finish = zd_commands::builtin::schedule_results(s.project(), base).unwrap().unwrap().end;
+
+    let e = s.run("object.rename", json!({ "object": base, "name": "calendars" })).unwrap_err().to_string();
+    assert!(e.contains("there's already something called calendars"), "{e}");
+    let r = s.run("object.rename", json!({ "object": base, "name": "Wet season" })).unwrap();
+    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 7 own tables with it", "dependencies, groups and five results; Processes and Rates keep their names");
+    assert!(s.project().objects().any(|o| o.name == "Wet season dependencies") && s.project().objects().any(|o| o.name == "Wet season events"));
+    assert!(s.project().objects().any(|o| o.name == "Processes"), "a part not named for it keeps its name");
+    let results = zd_commands::builtin::schedule_setup(s.project(), base).unwrap().results;
+    assert_eq!(results.len(), 5, "its results still found by its name");
+    assert_eq!(zd_commands::builtin::schedule_results(s.project(), base).unwrap().unwrap().end, finish);
+    s.undo().unwrap();
+    assert!(s.project().objects().any(|o| o.name == "Base events") && s.project().object(base).unwrap().name == "Base", "one undo puts all back");
+}

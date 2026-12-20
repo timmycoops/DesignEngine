@@ -103,9 +103,43 @@ finish; the file saved and opened again converts nothing more). The hand-worked 
 shared calendar. Opening and bringing up the two-schedule project (13 tables taken, 1 copied): 13.5 ms in a release
 build, the file read included.
 
+**S2, the tree (2026-12-20).** The Schedule side's left is Scenarios | Layers, Scenarios a tree as Spry's (`ScenarioTree`,
+read from the engine's `schedule_tree`, worked out from the schedules' ids with no check run): **Inputs**, shared, by role
+(Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps greyed until stage B), each saying how many scenarios read it
+and which in its tip; then **Scenarios**, each opening out into Settings, Processes, Equipment, Rates, Dependencies,
+Groups and Results. A part picked shows in the dock under the view, its head saying `Base › Equipment`; the ribbon's
+Show choice is gone (the tree is the one way in), Setup and Results kept in step with the Results part. The open
+scenario's parts carry the check's mark: a tick, the count of lines to fix (the table's and the calendars' lines under
+Settings), or a note that doesn't stop a run. The Settings part takes the Tables and Its tables cards' place: the inputs it
+reads, each picked and saying which other scenarios share it ("shared with Base", or "read by it alone"), a calendar or
+downtime edited through it (Edit: the dock shows it as `Base › Calendars, shared`), Dump to for stage B; then its own five
+parts, each picked, shown in the dock or opened on Tables. A deposit or parameter table picked under Inputs opens on
+Tables. Copy (under the Scenarios head, or Copy… on a scenario's right-click) is a form naming what it copies and
+offering each input, the same unless another is picked (`schedule.copy`'s overrides). A scenario's right-click: Open its
+settings, Run, Copy…, Rename, Delete (with its own tables); the Scenarios head's: New scenario. The app says scenario;
+the engine keeps `schedule`.
+
+Renaming a scenario (`object.rename`) now takes its own tables with it in the same run: each named for it (`Base
+dependencies` to `Wet season dependencies`, a name taken left as it was, a part not named for it kept) and each of its
+run's tables marked with the new name, so its results are still found; a name another object has is refused, since the
+name is how its results are found until S3.
+
+Tests (`crates/zd-commands/tests/schedule.rs`): the tree lists each scenario's parts in the setup's order, its own and
+its inputs, and each input with the scenarios that read it (Base and Wet season dig from the reserves; Wet season, copied
+with a wet calendar, reads it alone; Area settings named in Base's dependencies is read by both, a parameter table no
+cell names by none); a scenario renamed takes its parts and results with it (seven own tables renamed or marked, its five
+results still found, the same finish, one undo puts all back; a name taken refused). In the app, `zd-app --bench
+--schedule` (70 steps, all passing) now opens Base out into its seven parts with Settings shown, reads the reserves, site
+calendar and downtime under Inputs each read by Base, marks parts to fix at first and none once ready, drives every card
+from the tree (the calendars through Settings' Edit), copies Base from its right-click with the wet calendar swapped in
+(its Settings: the reserves shared with Base, the wet calendar its own; Inputs list both calendars, each read by one), and
+renames the copy Wet season from its right-click, its own tables named for it.
+
 ## Known limits
 
 - A table a schedule took over from the project when given it (`schedule.new` or `schedule.set`) leaves the Tables list;
   a planner who meant it as a template for several scenarios gets a copy in each later one, said.
-- Results stay linked to their schedule by name (`schedule` attribute) as well as by owner; renaming a schedule still
-  loses its results until S3 makes the output schedule its own part.
+- Results stay linked to their schedule by name (`schedule` attribute) as well as by owner; since S2 a rename marks them
+  with the new name in the same run, until S3 makes the output schedule its own part.
+- The tree's check marks are for the scenario open only: the others would each need their check run, which waits until
+  it is cheap on the large mine.

@@ -50,15 +50,51 @@ impl Command for RenameObject {
         if matches!(object.body, zd_core::Body::ParameterTable(_)) && inputs.objects().any(|o| o.id != object.id && o.name == p.name && matches!(o.body, zd_core::Body::ParameterTable(_))) {
             return Err(CommandError::Invalid(format!("a parameter table named {} is there already: give {} another name", p.name, object.name)));
         }
-        Ok(Outcome::new(vec![Change::Revise {
-            id: object.id,
-            base: object.revision,
-            name: Some(p.name.clone()),
-            layer: None,
-            attributes: None,
-            body: None,
-        }]))
+        let mut changes = vec![Change::Revise { id: object.id, base: object.revision, name: Some(p.name.clone()), layer: None, attributes: None, body: None }];
+        let mut said = None;
+        if matches!(object.body, zd_core::Body::Schedule(_)) {
+            let (more, line) = scenario_renamed(inputs, object, p.name.trim())?;
+            changes.extend(more);
+            said = line;
+        }
+        let outcome = Outcome::new(changes);
+        Ok(match said {
+            Some(line) => outcome.message(line),
+            None => outcome,
+        })
     }
+}
+
+/// A scenario renamed (decision 0130, S2): its name is how its results are found, so it must be one nothing else has,
+/// and the tables it owns follow it in the same run: each named for it (`Base rates` to `Wet season rates`, unless that
+/// name is taken) and each of its run's tables marked with the new name.
+fn scenario_renamed(inputs: &Inputs<'_>, scenario: &Object, name: &str) -> Result<(Vec<Change>, Option<String>), CommandError> {
+    if name.is_empty() {
+        return Err(CommandError::Invalid("give the scenario a name".into()));
+    }
+    if inputs.objects().any(|o| o.id != scenario.id && o.name.eq_ignore_ascii_case(name)) {
+        return Err(CommandError::Invalid(format!("there's already something called {name}: give {} another name", scenario.name)));
+    }
+    let old = scenario.name.as_str();
+    let mine: Vec<&std::sync::Arc<Object>> = inputs.objects().filter(|o| zd_core::recipe::owner_of(&o.attributes) == Some(scenario.id)).collect();
+    let mut changes = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    for o in &mine {
+        let renamed = o.name.strip_prefix(old).filter(|rest| rest.starts_with(' ')).map(|rest| format!("{name}{rest}"));
+        let renamed = renamed.filter(|n| !inputs.objects().any(|x| x.id != o.id && x.name.eq_ignore_ascii_case(n)) && !taken.iter().any(|t| t.eq_ignore_ascii_case(n)));
+        let mut attributes = o.attributes.clone();
+        let marked = matches!(attributes.get(super::schedule::SCHEDULE_ATTRIBUTE), Some(zd_core::AttrValue::Text(t)) if t == old);
+        if marked {
+            attributes.insert(super::schedule::SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
+        }
+        if renamed.is_none() && !marked {
+            continue;
+        }
+        taken.extend(renamed.clone());
+        changes.push(Change::Revise { id: o.id, base: o.revision, name: renamed, layer: None, attributes: marked.then_some(attributes), body: None });
+    }
+    let line = (!changes.is_empty()).then(|| format!("renamed {old} as {name}, and its {} own table{} with it", changes.len(), if changes.len() == 1 { "" } else { "s" }));
+    Ok((changes, line))
 }
 
 /// `object.delete`: removes an object from the project; undo brings it back.

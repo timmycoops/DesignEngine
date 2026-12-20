@@ -60,14 +60,22 @@ changes the map here first, in its own decision.
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`),
-  no row of tools. Its schedules down the left with New and Copy (`schedule.copy`); in the middle the view itself, lent
+  no row of tools. Down the left the tree (0130, S2; `ScenarioTree`, read from the engine's `schedule_tree`): **Inputs**,
+  shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with how many scenarios read it, then
+  **Scenarios**, each opening out into Settings, Processes, Equipment, Rates, Dependencies, Groups and Results, each
+  part marked from the open scenario's check (a tick, or how many to fix). A part picked shows in the dock (no inner
+  tab strip: the dock's head says `Base › Equipment`); a calendar or downtime is edited through a scenario that reads
+  it, the deposit and parameter tables open on Tables. New and Copy under the Scenarios head, Copy's form swapping any
+  input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and
+  results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. In the middle
+  the view itself, lent
   by Design's view panel while this side is in front (`viewport/viewHome.ts`: `lendView`, `returnView`; never a second
   canvas), the run playing on its table's solids (`viewport/schedulePlay.ts`, nothing written on a solid, put back on
   leaving); the timeline always under it (`Timeline`: play, back and on a period, the date dragged, speed, Follow the
   work; Space tapped plays, ← → step); under that the schedule's setup and results (`ScheduleSetup`), folded while it
-  plays. The schedule picked lives in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
+  plays. The schedule picked, and the part shown, live in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
   schedule asked for on Tables (`openItem('schedule', …)`) opens here. The side in front is `workspace/sideNow.ts`.
-  One set of design objects: what the side shows is the project's layers, never a copy. SS5: the left is Schedules |
+  One set of design objects: what the side shows is the project's layers, never a copy. SS5: the left is Scenarios |
   Layers, Layers the one tree shown only (`LayersPanel showOnly`: ticks, hide, opacity, colour, filters, zoom, pick; new,
   rename, delete, recolour and the drawn-on layer stay on Design); the stage has the view bar without Draw string
   (`ViewBar drawing={false}`); what's picked shows its Properties shown only (`PickedProperties showOnly`), a schedule's
