@@ -2,8 +2,9 @@
 // calendars, downtime, parameter tables, starting surfaces; dumps later), each with the scenarios that read it; then
 // Scenarios, each opening out into its parts, a part shown in the dock under the view. A part carries the check's mark
 // for the scenario open: a tick, or how many lines it has to fix. Right-click: New scenario on the head; open, Run,
-// Copy, Rename and Delete on a scenario. New and Copy are forms under the head; Copy may swap any input on the way.
-import { ChevronDown, ChevronRight, Copy, Plus } from 'lucide-react';
+// Copy, Rename and Delete on a scenario. New, Copy, Rename and Delete are also the ribbon's Scenarios group, across the
+// top as on Design (Tim, 20 December); New and Copy open as forms under the head, Copy may swap any input on the way.
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type CheckLineView, type ObjectSummary, type ScheduleResultsView, scheduleTableState, type ScheduleTreeView, scheduleTree, type TreeInput, type TreeScenario } from '@/bridge';
 import { type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
@@ -84,15 +85,21 @@ function reportMark(results: ScheduleResultsView | null, part: 'periods' | 'fiel
   return { mark: '', words: results.fields.length ? String(results.fields.length) : '', tip: results.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') };
 }
 
-export function ScenarioTree({ picked, objects, results, say }: { picked: ObjectSummary | null; objects: readonly ObjectSummary[]; results: ScheduleResultsView | null; say: (said: Said | null) => void }) {
+/** A form the tree shows, asked for by the ribbon or a right-click: a new scenario, a copy of one, or one renamed. */
+export type TreeForm = { kind: 'new' } | { kind: 'copy'; id: string } | { kind: 'rename'; id: string };
+
+export function ScenarioTree({ picked, objects, results, say, form, onForm }: { picked: ObjectSummary | null; objects: readonly ObjectSummary[]; results: ScheduleResultsView | null; say: (said: Said | null) => void; form: TreeForm | null; onForm: (form: TreeForm | null) => void }) {
   const { runRecord, openTool } = useWorkspace();
   const tree = useTree();
   const focus = useSyncExternalStore(onPicked, focusNow);
   useSyncExternalStore(onPicked, openedVersion);
   const check = useSyncExternalStore(onCheck, checkNow);
-  const [making, setMaking] = useState(false);
-  const [copying, setCopying] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const making = form?.kind === 'new';
+  const copying = form?.kind === 'copy' ? form.id : null;
+  const renaming = form?.kind === 'rename' ? form.id : null;
+  const setMaking = (on: boolean) => onForm(on ? { kind: 'new' } : null);
+  const setCopying = (id: string | null) => onForm(id ? { kind: 'copy', id } : null);
+  const setRenaming = (id: string | null) => onForm(id ? { kind: 'rename', id } : null);
 
   // The picked scenario's table out of date since it ran (0123, SS5), asked again as the project changes.
   const [tableSaid, setTableSaid] = useState<string | null>(null);
@@ -208,14 +215,8 @@ export function ScenarioTree({ picked, objects, results, say }: { picked: Object
           Dumps · later
         </span>
 
-        <div className="mt-2 flex items-center gap-1 px-1 pb-0.5" data-slot="scenarios-head" title="Right-click: New scenario">
+        <div className="mt-2 flex items-center gap-1 px-1 pb-0.5" data-slot="scenarios-head" title="New and Copy are on the ribbon; right-click: New scenario">
           <span className="flex-1 font-semibold">Scenarios</span>
-          <PanelButton row onClick={() => setMaking(!making)} data-slot="schedule-new-open" title="A new scenario digging from a table, its own parts made empty, the site calendar shared">
-            <Plus className="size-3" /> New
-          </PanelButton>
-          <PanelButton row disabled={!picked} onClick={() => setCopying(copying === null && picked ? picked.id : null)} data-slot="schedule-copy-open" title="A copy of the scenario open: its own copy of each part, the same inputs unless swapped">
-            <Copy className="size-3" /> Copy
-          </PanelButton>
         </div>
         {making && (
           <NewScheduleForm

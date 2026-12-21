@@ -155,6 +155,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   pickSchedule(null);
   const list = await until(() => q('[data-slot="schedule-list"]'));
   expect('the Schedule side is in front, listing none', sideNow() === 'schedule' && /None yet/.test(list?.textContent ?? '') && !!q('[data-slot="schedule-stage"] .viewport-host'), { side: sideNow() });
+  // The Scenarios group first on the ribbon across the top (Tim, 20 December), there with no scenario: New on, the rest
+  // off; the tree's head holds no buttons.
+  const scenariosGroup = q('[data-slot="schedule-ribbon"] [data-slot="schedule-scenarios-group"]');
+  const groupButtons = [...(scenariosGroup?.querySelectorAll<HTMLButtonElement>('button[data-ribbon-button]') ?? [])].map((b) => `${b.dataset.slot}:${b.disabled ? 'off' : 'on'}`);
+  expect('the ribbon starts with Scenarios: New, Copy, Rename, Delete, only New on with none; none on the tree head', groupButtons.join() === 'schedule-new-open:on,schedule-copy-open:off,schedule-rename-open:off,schedule-delete:off' && !q('[data-slot="scenarios-head"] button'), { groupButtons });
   q<HTMLButtonElement>('[data-slot="schedule-new-open"]')?.click();
   const form = await until(() => q('[data-slot="schedule-new"]'));
   await type(form?.querySelector<HTMLInputElement>('input[aria-label="Its name"]') ?? null, 'Base');
@@ -236,6 +241,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
 
   // The Site calendar: a row a month filled from February to April, then a CSV read in, one date changed and one added.
   showCard('Calendars');
+  const calendarButtons = await until(() => (q('[data-slot="schedule-calendars-group"] [data-slot="calendars-fill"]') ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-calendars-group"] button[data-ribbon-button]')].map((b) => b.dataset.slot) : null));
+  expect("the calendars' buttons on the ribbon's Calendars group, not in the dock", calendarButtons?.join() === 'calendars-csv,calendars-fill,calendars-open' && !q('[data-slot="schedule-dock"] [data-slot="calendars-fill"]'), { calendarButtons });
   (await until(() => q<HTMLButtonElement>('[data-slot="calendars-fill"]')))?.click();
   const fill = await until(() => q('[data-slot="calendars-fill-box"]'));
   await type(fill?.querySelector<HTMLInputElement>('input[aria-label^="The first month"]') ?? null, '2027-02');
