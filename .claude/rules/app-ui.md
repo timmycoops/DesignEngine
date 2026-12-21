@@ -61,8 +61,11 @@ changes the map here first, in its own decision.
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
   Across its top the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design), the open scenario's
-  page putting its groups there through a portal (`ribbonAt`) and what it said at its right (`saidAt`): Scenario (Check,
-  Run), Units and Path on Equipment, its run's output on Results; the dock under the view has no ribbon of its own.
+  side's own Scenarios group first (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms
+  shown under the tree's head), then the open scenario's page putting its groups there through a portal (`ribbonAt`)
+  and what it said at its right (`saidAt`): Scenario (Check, Run), Units and Path on Equipment, Calendars (Read a CSV,
+  Fill dates, Open in a tab) on Calendars, its run's output on Results; the dock under the view and the tree's head
+  hold no buttons of their own.
   Down the left the tree (0130, S2; `ScenarioTree`, read from the engine's `schedule_tree`): **Inputs**,
   shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with how many scenarios read it, then
   **Scenarios**, each opening out into Settings, Processes, Equipment, Rates, Dependencies, Groups and Results, each
@@ -73,7 +76,7 @@ changes the map here first, in its own decision.
   that colours the solids by units, lines or order with the route drawn (0131, S6c; `SchedulePit.tsx`,
   `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`), Edit on the pit and Line from pick in the Path
   group, Across units in the Units group; a calendar or downtime is edited through a scenario that reads
-  it, the deposit and parameter tables open on Tables. New and Copy under the Scenarios head, Copy's form swapping any
+  it, the deposit and parameter tables open on Tables. New and Copy open their forms under the Scenarios head, Copy's form swapping any
   input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and
   results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. In the middle
   the view itself, lent

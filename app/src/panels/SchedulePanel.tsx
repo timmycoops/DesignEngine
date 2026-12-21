@@ -1,4 +1,4 @@
-import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, Grid3x3, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
@@ -168,6 +168,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [across, setAcross] = useState(false);
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
+  // The calendars card's buttons, put in the ribbon's Calendars group as the pit's are in the Path group.
+  const [calendarsSlot, setCalendarsSlot] = useState<HTMLElement | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
 
   // Every edit waits for the one before it, so rows written whole never cross.
@@ -379,6 +381,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonRow>
         </RibbonGroup>
       )}
+      {tab === 'setup' && show === 'calendars' && (
+        <RibbonGroup name="Calendars" slot="schedule-calendars-group">
+          <RibbonRow>
+            <span ref={setCalendarsSlot} className="contents" data-slot="schedule-calendars-buttons" />
+          </RibbonRow>
+        </RibbonGroup>
+      )}
       {tab === 'results' && results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
       {tab === 'results' && (
         <RibbonGroup name="Its run's output">
@@ -466,7 +475,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
             {show === 'paths' && <PathsCard view={view} edit={edit} />}
-            {show === 'calendars' && <CalendarsCard view={view} edit={edit} />}
+            {show === 'calendars' && <CalendarsCard view={view} edit={edit} ribbonSlot={calendarsSlot} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
             {show === 'groups' && <GroupsCard view={view} edit={edit} />}
@@ -1109,7 +1118,7 @@ function FieldsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   );
 }
 
-function CalendarsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const t = view.tables.find((x) => x.part === 'calendars');
   const [only, setOnly] = useState('All');
   const [box, setBox] = useState<'csv' | 'fill' | null>(null);
@@ -1122,16 +1131,22 @@ function CalendarsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) 
   const users = (c: string) => unitsOf(view).filter((u) => same(u.calendar, c)).map((u) => u.name);
   return (
     <CardBody title={t.name} line={`${t.rows.length} rows, ${names.length} calendar${names.length === 1 ? '' : 's'}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}>
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonButton icon={<FileUp />} pressed={box === 'csv'} onClick={() => setBox(box === 'csv' ? null : 'csv')} title="Rows read from a CSV, matched on calendar and from, what it would change said before anything's written" slot="calendars-csv">
+              Read a CSV…
+            </RibbonButton>
+            <RibbonButton icon={<CalendarPlus />} pressed={box === 'fill'} onClick={() => setBox(box === 'fill' ? null : 'fill')} title="A row on the first of each month for a calendar, each a copy of its last row, to edit" slot="calendars-fill">
+              Fill dates…
+            </RibbonButton>
+            <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => openItem('case', t.id)} title="The calendars table in a tab of its own: its grid, its columns, a formula" slot="calendars-open">
+              Open in a tab
+            </RibbonButton>
+          </>,
+          ribbonSlot,
+        )}
       <div className="flex flex-wrap items-center gap-2">
-        <PanelButton row variant={box === 'csv' ? 'default' : 'outline'} onClick={() => setBox(box === 'csv' ? null : 'csv')} data-slot="calendars-csv">
-          <FileUp className="size-3" /> Read a CSV…
-        </PanelButton>
-        <PanelButton row variant={box === 'fill' ? 'default' : 'outline'} onClick={() => setBox(box === 'fill' ? null : 'fill')} data-slot="calendars-fill">
-          <CalendarPlus className="size-3" /> Fill dates…
-        </PanelButton>
-        <PanelButton row onClick={() => openItem('case', t.id)} title="The calendars table in a tab of its own: its grid, its columns, a formula">
-          Open in a tab
-        </PanelButton>
         <span className="ml-auto">
           <Choice value={only} options={['All', ...names]} onChange={setOnly} label="Show one calendar, or all" />
         </span>

@@ -4,24 +4,25 @@
 // solids; the timeline always under it (play, back and on a period, drag the date, speed, Follow the work; Space plays,
 // ← → step a period); and the schedule's setup and results under that, folded to the timeline while it plays. One set of
 // objects: the solids are the table's own, coloured where they're drawn, never written to, put back on leaving.
-import { Crosshair, MapPin, Pause, Play, SkipBack, StepBack, StepForward } from 'lucide-react';
+import { CopyPlus, Crosshair, MapPin, Pause, PencilLine, Play, Plus, SkipBack, StepBack, StepForward, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
 import { type ObjectSummary, type ScheduleResultsView, scheduleResults } from '@/bridge';
-import { Choice, ok, PanelButton, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { onPicked, pickedSchedule } from '@/workspace/scheduleSide';
+import { onPicked, pickSchedule, pickedSchedule } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
-import { ranOf, ScenarioTree } from './ScenarioTree';
+import { ranOf, ScenarioTree, type TreeForm } from './ScenarioTree';
+import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
@@ -138,6 +139,8 @@ export function ScheduleSidePanel() {
   // scenario's page puts its groups and what it said there.
   const [ribbonAt, setRibbonAt] = useState<HTMLDivElement | null>(null);
   const [saidAt, setSaidAt] = useState<HTMLDivElement | null>(null);
+  // The tree's New, Copy and Rename forms, asked for from the ribbon's Scenarios group or a right-click on the tree.
+  const [form, setForm] = useState<TreeForm | null>(null);
 
   // Run again (SS3): the view and the date stay put, and the side says how the finish moved, once the run's results
   // come back to play.
@@ -159,14 +162,18 @@ export function ScheduleSidePanel() {
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
       <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
-        <div ref={setRibbonAt} className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
-          {!schedule && <span className="self-center px-2 text-muted-foreground">New under Scenarios on the left makes a scenario; its buttons come here.</span>}
+        <div className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
+          <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
+          {/* The open scenario's own groups (its check and Run, units, path, output), put here by its page. */}
+          <div ref={setRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-scenario">
+            {!schedule && <span className="self-center px-2 text-muted-foreground">New makes a scenario; its own buttons come here.</span>}
+          </div>
         </div>
         <div ref={setSaidAt} className="ml-auto flex max-w-[40%] min-w-0 items-center px-3" data-slot="schedule-ribbon-said" />
       </div>
       <div className="flex min-h-0 flex-1">
       <SideLeft>
-        <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} />
+        <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
       </SideLeft>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
@@ -195,6 +202,47 @@ export function ScheduleSidePanel() {
       </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * The ribbon's first group, there with or without a scenario open (Tim, 20 December: the Schedule side's buttons across
+ * its top, as Design's): New and Copy open their forms under the tree's Scenarios head, Rename its name in the tree,
+ * Delete takes the scenario open with its own tables and results (one undo).
+ */
+function ScenariosGroup({ schedule, form, onForm, say }: { schedule: ObjectSummary | null; form: TreeForm | null; onForm: (form: TreeForm | null) => void; say: (said: Said | null) => void }) {
+  const { runRecord } = useWorkspace();
+  const asked = (kind: TreeForm['kind']) => form?.kind === kind && (kind === 'new' || (form as { id: string }).id === schedule?.id);
+  const toggle = (kind: TreeForm['kind']) => {
+    if (asked(kind)) return onForm(null);
+    if (kind === 'new') return onForm({ kind });
+    if (schedule) onForm({ kind, id: schedule.id });
+  };
+  const remove = async () => {
+    if (!schedule) return;
+    const outcome = await runRecord('object.delete', { object: schedule.id });
+    if (outcome.error) return say(refused(outcome.error));
+    say(ok(`${outcome.record?.messages?.join('; ') || `Deleted ${schedule.name}`}; one undo brings it back`));
+    pickSchedule(null);
+  };
+  const open = schedule ? ` ${schedule.name}` : '';
+  return (
+    <RibbonGroup name="Scenarios" slot="schedule-scenarios-group">
+      <RibbonRow>
+        <RibbonButton icon={<Plus />} pressed={asked('new')} onClick={() => toggle('new')} title="A new scenario digging from a table, its own parts made empty, the site calendar shared" slot="schedule-new-open">
+          New
+        </RibbonButton>
+        <RibbonButton icon={<CopyPlus />} pressed={asked('copy')} disabled={!schedule} onClick={() => toggle('copy')} title={`A copy of${open || ' the scenario open'}: its own copy of each part, the same inputs unless swapped`} slot="schedule-copy-open">
+          Copy
+        </RibbonButton>
+        <RibbonButton icon={<PencilLine />} pressed={asked('rename')} disabled={!schedule} onClick={() => toggle('rename')} title={`Renames${open || ' the scenario open'}; its own tables and results follow it`} slot="schedule-rename-open">
+          Rename
+        </RibbonButton>
+        <RibbonButton icon={<Trash2 />} disabled={!schedule} onClick={() => void remove()} title={`Deletes${open || ' the scenario open'} with its own tables and results; one undo brings them back`} slot="schedule-delete">
+          Delete
+        </RibbonButton>
+      </RibbonRow>
+    </RibbonGroup>
   );
 }
 

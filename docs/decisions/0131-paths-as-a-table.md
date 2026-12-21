@@ -135,6 +135,19 @@ of 300 blocks 101 ms, the pick 103 ms, the check 945 ms, the run 1.5 s, the path
   (10 tasks) and takes S3 B2 off (8); S4 B1's why says taken on by hand; the changes named under the table; two S5 blocks
   make line 4 (`strip: S5; block: B1, B3`, 4 tasks); Across units has EX1 and LD1 on the same ranges and a cell opens LD1's path.
 
+### After S6c, the rest of the Schedule side's buttons on the ribbon
+
+Tim's note of 20 December asked for New and Copy scenario, Run and the unit buttons across the top. S6b moved Run and
+the unit buttons; this moves the rest:
+
+- **Scenarios**, the ribbon's first group, there with no scenario open: New, Copy, Rename and Delete. New and Copy open
+  their forms under the tree's Scenarios head, as before; Rename opens the open scenario's name in the tree; Delete takes
+  it with its own tables and results, one undo. The tree's head keeps only its name; its right-click is unchanged.
+- **Calendars** on the calendars part: Read a CSV, Fill dates and Open in a tab, out of the card in the dock.
+
+The `--schedule` bench checks the Scenarios group before any scenario (only New on, nothing on the tree's head) and the
+calendars' buttons on the ribbon and none in the dock.
+
 ## Known limits
 
 - A line split per strip writes a strip that only blocks added by hand put on it as those blocks' words; an added node
