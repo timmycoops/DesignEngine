@@ -63,8 +63,15 @@ const grid = (part: string, nth = 0) => document.querySelectorAll<HTMLElement>(`
 const rowsIn = (part: string, nth = 0) => Number(grid(part, nth)?.dataset.rows ?? -1);
 const boxIn = (part: string, label: string, nth = 0) => grid(part, nth)?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) ?? null;
 const selectIn = (part: string, label: string, nth = 0) => grid(part, nth)?.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`) ?? null;
+/** A setup table's cell as the engine has it, from the open scenario's setup (row from 0, column by name). */
+let setupNow: { tables: { part: string; columns: { name: string }[]; rows: string[][] }[] } | null = null;
+const cellOf = (part: string, row: number, column: string) => {
+  const t = setupNow?.tables.find((x) => x.part === part);
+  const i = t ? t.columns.findIndex((c) => c.name.toLowerCase() === column.toLowerCase()) : -1;
+  return t && i >= 0 ? (t.rows[row]?.[i] ?? '') : '';
+};
 /** What the page's last edit said, for a failure's detail. */
-const saidNow = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"] [data-slot="said-line"], [data-slot="schedule-setup"] [data-slot="table-ribbon"] [role="status"]')?.textContent ?? q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent?.slice(0, 240);
+const saidNow = () => q('[data-slot="schedule-ribbon-said"]')?.textContent?.slice(0, 400) ?? '';
 /** A part of the scenario open, picked in the tree on the left (0130, S2); the calendars through its Settings' Edit. */
 const PARTS: Record<string, string> = { Processes: 'processes', Units: 'equipment', 'All rates': 'rates', Paths: 'paths', Dependencies: 'dependencies', Groups: 'groups', Settings: 'settings' };
 const treePart = (part: string, scenario?: string) => q<HTMLButtonElement>(`[data-slot="scenario-part"][data-part="${part}"]${scenario ? `[data-scenario="${scenario}"]` : ''}`);
@@ -210,8 +217,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     if (!(await until(cardOf))) break;
     if (cls) await type(await until(() => cardOf()?.querySelector<HTMLInputElement>('input[aria-label^="Its class"]')), cls);
     if (cls) await until(() => q('[data-slot="schedule-units"]')?.textContent?.includes(cls));
+    // Its count on Specifications, what it does on Processes (0131: the unit's three tabs).
+    if (count) (await until(() => cardOf()?.querySelector<HTMLButtonElement>('[data-unit-tab="specifications"]')))?.click();
     if (count) await type(await until(() => cardOf()?.querySelector<HTMLInputElement>('input[aria-label^="A factor on its hours"]')), count);
     if (count) await until(() => q(`[data-slot="schedule-unit"][data-unit="${unit}"]`)?.textContent?.includes(`×${count}`));
+    (await until(() => cardOf()?.querySelector<HTMLButtonElement>('[data-unit-tab="processes"]')))?.click();
     const procOf = () => cardOf()?.querySelector<HTMLElement>(`[data-slot="schedule-process"][data-process="${process}"]`);
     (await until(() => procOf()?.querySelector<HTMLButtonElement>(`[aria-label="${unit} does ${process}"]`)))?.click();
     await type(await until(() => procOf()?.querySelector<HTMLInputElement>('[data-slot="setup-grid"] input[aria-label^="rate of row"]')), rate);
@@ -344,7 +354,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await picture?.('schedule-5-ready');
   q<HTMLButtonElement>('[data-slot="schedule-run"]')?.click();
   const resultButtons = await until(() => (document.querySelectorAll('[data-slot="schedule-result"]').length === 1 ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-result"]')] : null), 60_000);
-  const said = page()?.querySelector('[data-slot="table-ribbon"]')?.textContent ?? '';
+  const said = saidNow();
   expect('Run schedule: 96 tasks on 2 units, its output on Results', !!resultButtons && resultButtons[0].dataset.what === 'output' && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
   await picture?.('schedule-6-results');
 
@@ -396,13 +406,13 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await picture?.('schedule-6c-reporting-fields');
   q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="results"]')?.click();
   const fieldBars = await until(() => (q('[data-slot="schedule-reports"] [data-slot="schedule-period-bars"]')?.getAttribute('data-fields') === '1' ? true : null));
-  const byPeriod = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-ribbon"] button')].find((b) => b.textContent === 'By period');
+  const byPeriod = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-ribbon"] button')].find((b) => b.textContent === 'By period');
   byPeriod?.click();
   const fieldCells = await until(() => (document.querySelectorAll('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]').length > 0 ? document.querySelectorAll<HTMLElement>('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]') : null));
   const firstAsh = fieldCells?.[0]?.textContent ?? '';
   expect('the output schedule: ash a chart of the reports and a column of By period, between 12 and 18 %', !!fieldBars && !!fieldCells && Number(firstAsh) >= 12 && Number(firstAsh) <= 18, { bars: !!fieldBars, first: firstAsh });
   await picture?.('schedule-6d-by-period-fields');
-  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="table-ribbon"] button')].find((b) => b.textContent === 'Gantt')?.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-ribbon"] button')].find((b) => b.textContent === 'Gantt')?.click();
   q<HTMLElement>('[data-slot="scenario-part"][data-scenario="Base"][data-part="periods"]')?.click();
   const periodsCounted = await until(() => q<HTMLElement>('[data-slot="schedule-periods-count"]'));
   expect('Reporting periods: its rows, and how many its last run was cut into', !!periodsCounted && Number(periodsCounted.dataset.periods) > 300, periodsCounted?.dataset.periods);
@@ -517,7 +527,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
 
   // A rates row and a unit shown on the pit (SS3). A third rates row, LD1 digging waste on strips S1 and S2 (no paths, so
   // the waste is open to it), lights those strips' 16 solids exactly; LD1 itself is first choice on all 48 (the coal); Play puts the play back.
-  const stageSaid = () => q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]')?.textContent ?? '';
+  const stageSaid = saidNow;
   showCard('All rates');
   (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="rates"]')))?.click();
   await until(() => rowsIn('rates') === 3);
@@ -573,6 +583,75 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   (await until(() => grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="setup-row-remove"]')))?.click();
   await until(() => rowsIn('paths') === 0);
 
+  // The equipment window (0131, S6b): the buttons in the ribbon across the top, EX1's Path tab a table typed in like a
+  // spreadsheet. New line puts EX1 on the waste everywhere (48 tasks); strip S3, S1-S2 typed takes 24; across the strips
+  // written as its order; Split per strip makes three lines of 8, S3, S1 and S2, in the written order; line 3 up gives S3,
+  // S2, S1; line 1 saved as the named range East names it, its strip tinted from the range; Copy path to LD1 gives LD1
+  // the three lines. Every row taken out again on the Paths part, so the run below digs as before.
+  // The setup as the engine has it, read every 200 ms while these steps run, for what a cell wrote.
+  const reading = setInterval(() => void scheduleSetup(pickedSchedule() ?? '').then((v) => (setupNow = v)).catch(() => undefined), 200);
+  showCard('Units');
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="EX1"]')))?.click();
+  const ex1 = () => q('[data-slot="schedule-unit-card"][data-unit="EX1"]');
+  (await until(() => ex1()?.querySelector<HTMLButtonElement>('[data-unit-tab="path"]')))?.click();
+  const pathOf = () => q<HTMLElement>('[data-slot="unit-path"]');
+  const pathRows = () => [...document.querySelectorAll<HTMLElement>('[data-slot="unit-path-row"]')];
+  const levelIn = (row: HTMLElement | undefined, level: string) => row?.querySelector<HTMLInputElement>(`input[data-slot="unit-path-level"][data-level="${level}"]`) ?? null;
+  const strips = () => pathRows().map((r) => levelIn(r, 'Strip')?.value ?? '');
+  const takes = () => pathRows().map((r) => r.querySelector<HTMLElement>('[data-slot="unit-path-takes"]')?.dataset.tasks ?? '');
+  const inRibbon = (slot: string) => q<HTMLButtonElement>(`[data-slot="schedule-ribbon"] [data-slot="${slot}"]`);
+  const empty = await until(() => (pathOf()?.dataset.lines === '0' && !!inRibbon('schedule-new-line') && !!inRibbon('schedule-new-unit') && !!inRibbon('schedule-run') ? true : null));
+  expect('the ribbon across the top: Scenario, Units and Path; EX1 has no lines yet', !!empty && !q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]'), { lines: pathOf()?.dataset.lines, groups: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-ribbon"] [data-group]')].map((g) => g.dataset.group) });
+  inRibbon('schedule-new-line')?.click();
+  const oneLine = await until(() => (pathRows().length === 1 && takes()[0] === '48' ? true : null), 10_000);
+  expect('New line: EX1 line 1 on the waste everywhere, taking all 48 waste tasks', !!oneLine, { rows: pathRows().length, takes: takes(), said: saidNow() });
+  await type(await until(() => levelIn(pathRows()[0], 'Strip')), 'S3, S1-S2');
+  const typed = await until(() => (cellOf('paths', 0, 'place') === 'strip: S3, S1-S2' && takes()[0] === '24' ? true : null), 10_000);
+  expect('strip S3, S1-S2 typed in its cell: written as the place, taking 24', !!typed, { place: cellOf('paths', 0, 'place'), takes: takes() });
+  choose(await until(() => pathRows()[0]?.querySelector<HTMLSelectElement>('select[data-slot="unit-path-order"]') ?? null), 'block, strip');
+  const across = await until(() => (cellOf('paths', 0, 'order') === 'block, strip' ? true : null), 10_000);
+  expect('across the strips: the order column written block, strip', !!across, { order: cellOf('paths', 0, 'order'), said: saidNow() });
+  pathRows()[0]?.click();
+  await until(() => (pathRows()[0]?.dataset.picked === 'yes' && !inRibbon('schedule-split-line')?.disabled ? true : null));
+  inRibbon('schedule-split-line')?.click();
+  const split = await until(() => (strips().join('|') === 'S3|S1|S2' && takes().join() === '8,8,8' ? true : null), 10_000);
+  expect('Split per strip: three lines, S3, S1 and S2 in the written order, 8 tasks each', !!split, { strips: strips(), takes: takes(), said: saidNow() });
+  await picture?.('schedule-6h3-path-table');
+  pathRows()[2]?.querySelector<HTMLButtonElement>('[data-slot="unit-path-up"]')?.click();
+  const moved3 = await until(() => (strips().join('|') === 'S3|S2|S1' ? true : null), 10_000);
+  expect('line 3 up: S3, S2, S1', !!moved3, { strips: strips(), lines: pathRows().map((r) => r.dataset.line) });
+  pathRows()[0]?.click();
+  await until(() => (!inRibbon('schedule-save-range')?.disabled ? true : null));
+  inRibbon('schedule-save-range')?.click();
+  const nameBox = await until(() => q<HTMLInputElement>('[data-slot="unit-path-name-range"] input'));
+  if (nameBox) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(nameBox, 'East');
+    nameBox.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(60);
+    nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+  const named = await until(() => {
+    const strip = levelIn(pathRows()[0], 'Strip');
+    return q('[data-slot="unit-path-range-item"][data-range="East"]') && /^range: /.test(cellOf('paths', 0, 'place')) && strip?.value === 'S3' && strip.closest('td')?.className.includes('bg-primary') ? true : null;
+  }, 10_000);
+  expect('line 1 saved as the named range East: it names it, its strip S3 tinted from the range', !!named, { place: cellOf('paths', 0, 'place'), strip: levelIn(pathRows()[0], 'Strip')?.value, said: saidNow() });
+  const trigger = inRibbon('schedule-copy-path')?.parentElement;
+  trigger?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true }));
+  (await until(() => q<HTMLElement>('[data-slot="schedule-copy-path-to"][data-to="LD1"]')))?.click();
+  await until(() => /copied to LD1/.test(saidNow()), 10_000);
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="LD1"]')))?.click();
+  const pathCopied = await until(() => (q('[data-slot="unit-path"][data-unit="LD1"]')?.getAttribute('data-lines') === '3' ? true : null), 10_000);
+  expect('Copy path to LD1: LD1 has the three lines', !!pathCopied, { lines: q('[data-slot="unit-path"]')?.getAttribute('data-lines'), said: saidNow() });
+  showCard('Paths');
+  await until(() => (rowsIn('paths') === 6 ? true : null));
+  for (let k = 0; k < 12 && rowsIn('paths') > 0; k++) {
+    const left = rowsIn('paths');
+    (await until(() => grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="setup-row-remove"]')))?.click();
+    await until(() => rowsIn('paths') < left);
+  }
+  await until(() => page()?.dataset.ready === 'yes');
+  clearInterval(reading);
+
   // A run on an older table (SS3): the table changed after the run is said on the list and in the check, never refused;
   // Run again keeps the date and says how the finish moved (as before: nothing it digs changed).
   const dated = timeNow();
@@ -591,7 +670,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // February; By period marks it, the event log and By leaf mark what's under way and keep it in sight; a period's row
   // takes the date there. Trace February's waste: every step checks; a leaf's click picks its solids, and the picked block
   // says its leaf, its tasks, who may dig it (EX1 first) and its checks.
-  const ribbonOf = '[data-slot="schedule-setup"] [data-slot="table-ribbon"]';
+  const ribbonOf = '[data-slot="schedule-ribbon"]';
   q<HTMLButtonElement>('[data-slot="timeline-start"]')?.click();
   await until(() => (timeNow() === 0 ? true : null), 3000);
   q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
@@ -731,8 +810,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     inView.pick([]);
   }
 
-  // The output, from the Results tab again (picking back puts the page on Setup).
-  button('Results', '[data-slot="schedule-setup"]')?.click();
+  // The output, from the tree's Results again (picking back puts the page on Settings).
+  treePart('results', 'Base')?.click();
   (await until(() => q<HTMLButtonElement>('[data-slot="schedule-result"][data-what="output"]')))?.click();
   const opened = await until(() => (itemNow().section === 'case' ? itemNow().id : null));
   expect('Output opens its table in a tab of its own on the Tables side', !!opened && sideNow() === 'tables', { side: sideNow() });

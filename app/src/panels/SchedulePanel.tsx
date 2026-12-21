@@ -1,5 +1,7 @@
-import { CalendarPlus, Copy, Eye, FileUp, Play, Plus, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type CheckLineView, type ObjectSummary, type PathsView, type RecordsReport, recordsPreview, schedulePaths, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
@@ -8,7 +10,9 @@ import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
-import { RibbonGroup, RibbonRow, type RibbonTabOf, TableRibbon } from './TableRibbon';
+import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { type PathEdit, unitLines, UnitPath } from './SchedulePath';
+import { nextLine } from './pathLines';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
@@ -66,10 +70,9 @@ export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => 
 // ---- The setup page -------------------------------------------------------------------------------------------------
 
 type View = 'setup' | 'results';
-const VIEWS: readonly RibbonTabOf<View>[] = [
-  { id: 'setup', title: 'Setup', tip: 'Its units, processes, rates, calendars, downtime, dependencies and groups, the check, and Run' },
-  { id: 'results', title: 'Output schedule', tip: 'What its last run did: every task on its unit, its lines, a row a period with its reporting fields, a row a leaf' },
-];
+
+/** The picked unit's tabs under the pit (0131, decision 11). */
+type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the dock shows, from the tree's pick (0130, S2): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results'> | 'calendars' | 'downtime';
 
@@ -132,10 +135,7 @@ function useSetupView(id: string): { view: ScheduleSetupView | null; error: stri
  * are when its turn comes, as the edits before it left them: writes go one at a time, each reading the setup back
  * before the next, so two quick edits never write over each other.
  */
-interface Edit {
-  write: (t: SetupTableView, next: (rows: string[][]) => string[][]) => Promise<boolean>;
-  say: (said: Said) => void;
-}
+type Edit = PathEdit;
 
 /**
  * A scenario's setup and results (decision 0120, workstream 2), under the view on the Schedule side (0123), built a unit
@@ -145,7 +145,7 @@ interface Edit {
  * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void }) {
+export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null }) {
   const { runRecord, openTool, viewportNow } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
@@ -161,16 +161,28 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
   const [said, setSaid] = useState<Said | null>(null);
   const [running, setRunning] = useState(false);
   const [look, setLook] = useState<ResultsLook>(NEW_LOOK);
+  const [unitTab, setUnitTab] = useState<UnitTab>('path');
+  const [pathRow, setPathRow] = useState<number | null>(null);
+  const [naming, setNaming] = useState<number | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
 
+  // Every edit waits for the one before it, so rows written whole never cross.
+  const inTurn = (work: () => Promise<boolean>) => {
+    const turn = queue.current.then(work);
+    queue.current = turn.catch(() => undefined);
+    return turn;
+  };
   const edit: Edit = {
-    write: (t, next) => {
-      const turn = queue.current.then(async () => {
+    write: (t, next, more = []) =>
+      inTurn(async () => {
         const now = latest.current?.tables.find((x) => x.id === t.id) ?? t;
-        const rows = next(now.rows.map((r) => [...r]));
+        // Columns the table hasn't yet go after its own, each row padded for them (0131: older Paths tables get the new
+        // columns as they're first written).
+        const extra = more.filter((c) => colIndex(now, c) < 0);
+        const rows = next(now.rows.map((r) => [...r, ...extra.map(() => '')]));
         const own = now.columns.filter((c) => !c.calculated);
-        const at = own.map((c) => now.columns.indexOf(c));
-        const outcome = await runRecord('table.set_rows', { table: now.id, columns: own.map((c) => c.name), rows: rows.map((r) => at.map((i) => r[i] ?? '')) });
+        const at = [...own.map((c) => now.columns.indexOf(c)), ...extra.map((_, k) => now.columns.length + k)];
+        const outcome = await runRecord('table.set_rows', { table: now.id, columns: [...own.map((c) => c.name), ...extra], rows: rows.map((r) => at.map((i) => r[i] ?? '')) });
         if (outcome.error) {
           setSaid(refused(outcome.error));
           return false;
@@ -179,10 +191,19 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
         const read = await reload();
         if (read) latest.current = read;
         return true;
-      });
-      queue.current = turn.catch(() => undefined);
-      return turn;
-    },
+      }),
+    run: (command, params) =>
+      inTurn(async () => {
+        const outcome = await runRecord(command, params);
+        if (outcome.error) {
+          setSaid(refused(outcome.error));
+          return false;
+        }
+        setSaid(ok(`${outcome.record?.messages?.[0] ?? 'Done'}; one undo puts it back`));
+        const read = await reload();
+        if (read) latest.current = read;
+        return true;
+      }),
     say: setSaid,
   };
 
@@ -272,44 +293,85 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
     if (await edit.write(eq, (rows) => rows.filter((r) => !same(r[ui], gone)))) setPick(null);
   };
 
-  const ribbon =
-    tab === 'setup' ? (
-      <>
-        {show === 'equipment' && (
+  // The picked unit's path (0131): its lines, the line picked on it, a new line after its last.
+  const pathsT = part('paths');
+  const lines = picked ? unitLines(pathsT, picked.name) : [];
+  const linePicked = pathRow !== null && pathsT && picked && same(cellIn(pathsT, pathsT.rows[pathRow] ?? [], 'unit'), picked.name) ? pathRow : null;
+  const newLine = async () => {
+    if (!pathsT) return setSaid(refused(`${view.name} has no paths table: make or pick one in its Settings`));
+    if (!picked) return;
+    const rates = part('rates');
+    const last = lines.at(-1);
+    const rated = rates ? rates.rows.filter((r) => same(cellIn(rates, r, 'unit'), picked.name) || (picked.cls && same(cellIn(rates, r, 'unit'), picked.cls))).map((r) => cellIn(rates, r, 'process')) : [];
+    const process = last ? cellIn(pathsT, pathsT.rows[last.rows[0]], 'process') : (rated.find(Boolean) ?? '');
+    if (await edit.write(pathsT, (rows) => [...rows, rowOf(pathsT, { unit: picked.name, line: String(nextLine(lines)), process })])) setPathRow(pathsT.rows.length);
+  };
+  const others = [...new Set([...units.filter((u) => u.name !== picked?.name).map((u) => u.name), ...units.map((u) => u.cls).filter((c) => c && !same(c, picked?.cls))])];
+  const atEquipment = tab === 'setup' && show === 'equipment';
+
+  const ribbon = (
+    <>
+      <RibbonGroup name="Scenario">
+        <RibbonRow>
+          <RibbonButton icon={<CircleCheck />} pressed={checkOn} onClick={() => setCheckOn(!checkOn)} title="Show the check beside the setup: what Run needs, and what each part says" slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
+            Check
+          </RibbonButton>
+          <RibbonButton icon={<Play />} primary disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} slot="schedule-run">
+            {running ? 'Running…' : 'Run'}
+          </RibbonButton>
+        </RibbonRow>
+      </RibbonGroup>
+      {atEquipment && (
         <RibbonGroup name="Units">
           <RibbonRow>
-            <PanelButton row onClick={() => void addUnit(false)} title="A unit with an empty card on the first calendar" data-slot="schedule-new-unit">
-              <Plus className="size-3" /> New unit
-            </PanelButton>
-            <PanelButton row disabled={!picked} onClick={() => void addUnit(true)} title="A copy of the picked unit: its class, calendar and count, and its own rates as the copy's" data-slot="schedule-copy-unit">
-              <Copy className="size-3" /> Copy unit
-            </PanelButton>
-            <PanelButton row disabled={!picked || picked.row === undefined} onClick={() => void removeUnit()} title="Takes the picked unit out of the equipment table; rates naming it stay until removed" data-slot="schedule-remove-unit">
-              <Trash2 className="size-3" /> Remove unit
-            </PanelButton>
+            <RibbonButton icon={<UserPlus />} onClick={() => void addUnit(false)} title="A unit with an empty card on the first calendar" slot="schedule-new-unit">
+              New unit
+            </RibbonButton>
+            <RibbonButton icon={<CopyPlus />} disabled={!picked} onClick={() => void addUnit(true)} title="A copy of the picked unit: its class, calendar and count, and its own rates as the copy's" slot="schedule-copy-unit">
+              Copy unit
+            </RibbonButton>
+            <RibbonButton icon={<UserMinus />} disabled={!picked || picked.row === undefined} onClick={() => void removeUnit()} title="Takes the picked unit out of the equipment table; rates and path lines naming it stay until removed" slot="schedule-remove-unit">
+              Remove unit
+            </RibbonButton>
           </RibbonRow>
         </RibbonGroup>
-        )}
-        <RibbonGroup name="Run">
+      )}
+      {atEquipment && unitTab === 'path' && (
+        <RibbonGroup name="Path">
           <RibbonRow>
-            <Check checked={checkOn} onChange={setCheckOn} label="Show the check before the run">
-              <span>Check</span>
-              <span className={cn('text-[11px]', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">
-                {bad ? `${bad} to fix` : 'ready'}
-              </span>
-            </Check>
-            <PanelButton row variant="default" disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its five tables, again in place if it was run before (one undo)' : 'Fix the check first'} data-slot="schedule-run">
-              <Play className="size-3" /> {running ? 'Running…' : 'Run'}
-            </PanelButton>
+            <RibbonButton icon={<ListPlus />} disabled={!picked || !pathsT} onClick={() => void newLine()} title={picked ? `A line last on ${picked.name}'s path, everywhere until its cells are typed` : 'Pick a unit first'} slot="schedule-new-line">
+              New line
+            </RibbonButton>
+            <RibbonButton icon={<Scissors />} disabled={linePicked === null} onClick={() => linePicked !== null && void edit.run('schedule.split_path_line', { schedule: view.id, row: linePicked + 1 })} title={`The picked line split into a line a ${(view.table?.levels[0] ?? 'strip').toLowerCase()}, in its order, the lines under it moved down`} slot="schedule-split-line">
+              Split per {(view.table?.levels[0] ?? 'strip').toLowerCase()}
+            </RibbonButton>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild disabled={!picked || !pathsT || lines.length === 0 || others.length === 0}>
+                <span>
+                  <RibbonButton icon={<Copy />} disabled={!picked || !pathsT || lines.length === 0 || others.length === 0} onClick={() => undefined} title={picked ? `${picked.name}'s lines copied after another unit's own, as its lines` : 'Pick a unit first'} slot="schedule-copy-path">
+                    Copy path to…
+                  </RibbonButton>
+                </span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {others.map((o) => (
+                  <DropdownMenuItem key={o} data-slot="schedule-copy-path-to" data-to={o} onSelect={() => picked && void edit.run('schedule.copy_path', { schedule: view.id, from: picked.name, to: o, replace: false })}>
+                    {o}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <RibbonButton icon={<BookmarkPlus />} disabled={linePicked === null} onClick={() => setNaming(linePicked)} title="The picked line saved as a named range on the table, the line naming it" slot="schedule-save-range">
+              Save as a range
+            </RibbonButton>
           </RibbonRow>
         </RibbonGroup>
-      </>
-    ) : (
-      <>
-        {results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
+      )}
+      {tab === 'results' && results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
+      {tab === 'results' && (
         <RibbonGroup name="Its run's output">
           <RibbonRow>
-            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run on Setup writes it.</span>}
+            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run writes it.</span>}
             {view.results.map((r) => (
               <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
                   openItem('results', r.id);
@@ -321,8 +383,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
             ))}
           </RibbonRow>
         </RibbonGroup>
-      </>
-    );
+      )}
+    </>
+  );
 
   const tbl = view.table;
   return (
@@ -358,16 +421,22 @@ export function ScheduleSetup({ schedule, quiet = false, onRan }: { schedule: Ob
         </span>
         <ObjectMenu object={schedule} what="scenario" onDeleted={() => pickSchedule(null)} />
       </div>
-      <TableRibbon tab={tab} onTab={setTab} tabs={VIEWS} label="The scenario's ribbon" after={<SaidLine said={said} oneLine inline />}>
-        {ribbon}
-      </TableRibbon>
+      {ribbonAt && createPortal(<div className="flex items-stretch" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'results' ? 'results' : show}>{ribbon}</div>, ribbonAt)}
+      {saidAt && createPortal(<SaidLine said={said} oneLine inline />, saidAt)}
       {tab === 'setup' ? (
         <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
           {show === 'equipment' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
-            {show === 'equipment' && (picked ? <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} /> : <Empty words="No units yet: New unit makes one." />)}
+            {show === 'equipment' &&
+              (picked ? (
+                <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
+                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} naming={naming} onNaming={setNaming} />
+                </UnitCard>
+              ) : (
+                <Empty words="No units yet: New unit makes one." />
+              ))}
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
             {show === 'paths' && <PathsCard view={view} edit={edit} />}
@@ -425,6 +494,7 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
   const classes = [...new Set(units.map((u) => u.cls))];
   const hours = new Map(view.unit_hours.map((h) => [h.unit, h.hours]));
   const rates = view.tables.find((t) => t.part === 'rates');
+  const paths = view.tables.find((t) => t.part === 'paths') ?? null;
   const procs = (u: UnitOf) => (rates ? [...new Set(rates.rows.filter((r) => same(r[colIndex(rates, 'unit')], u.name) || (u.cls && same(r[colIndex(rates, 'unit')], u.cls))).map((r) => r[colIndex(rates, 'process')]))] : []);
   return (
     <nav className="flex w-52 shrink-0 flex-col gap-0.5 overflow-auto" aria-label="The units" data-slot="schedule-units">
@@ -451,6 +521,7 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
                   <span className="text-muted-foreground">{u.count && u.count !== '1' ? `×${u.count}` : ''}</span>
                   <span className="col-span-2 col-start-2 truncate text-[11px] text-muted-foreground">
                     {idle ? 'no process' : p.join(' · ')}
+                    {paths ? ` · ${unitLines(paths, u.name).length} line${unitLines(paths, u.name).length === 1 ? '' : 's'}` : ''}
                     {hours.has(u.name) ? ` · ${fmt(hours.get(u.name) ?? 0, 0)} h` : ''}
                   </span>
                 </button>
@@ -462,7 +533,12 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
   );
 }
 
-function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: ScheduleSetupView; edit: Edit; onRenamed: (name: string) => void }) {
+/**
+ * The picked unit (0131, decision 11): its name and class over three tabs, its Path (the lines it goes along, `children`),
+ * its Processes (what it does and at what rate) and its Specifications (when it's here, its count, its calendar and its
+ * downtime).
+ */
+function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: { unit: UnitOf; view: ScheduleSetupView; edit: Edit; onRenamed: (name: string) => void; tab: UnitTab; onTab: (tab: UnitTab) => void; lines: number; children: ReactNode }) {
   const eq = view.tables.find((t) => t.part === 'equipment') ?? null;
   const cal = view.tables.find((t) => t.part === 'calendars') ?? null;
   const down = view.tables.find((t) => t.part === 'downtime') ?? null;
@@ -494,8 +570,13 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
   const whoRows = down ? rowsWhere(down, 'who', unit.name) : [];
   const inherited = down ? down.rows.filter((r) => [unit.cls, unit.calendar].some((w) => w && same(r[colIndex(down, 'who')], w))) : [];
 
+  const TABS: readonly { id: UnitTab; title: string; tip: string }[] = [
+    { id: 'path', title: `Path (${lines})`, tip: `Where ${unit.name} goes, line by line, and in what order` },
+    { id: 'processes', title: 'Processes', tip: `What ${unit.name} does, and its rate an operating hour at each place` },
+    { id: 'specifications', title: 'Specifications', tip: `When ${unit.name} is here, its count, its calendar and its downtime` },
+  ];
   return (
-    <div className="flex flex-col gap-3" data-slot="schedule-unit-card" data-unit={unit.name}>
+    <div className="flex flex-col gap-2" data-slot="schedule-unit-card" data-unit={unit.name} data-tab={tab}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {eq && unit.row !== undefined ? (
           <>
@@ -503,16 +584,7 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
               <SetupCell value={unit.name} label="The unit's name" onCommit={(w) => void setEq('unit', w)} />
             </span>
             <InlineLabel label="class">
-              <SetupCell value={unit.cls} label="Its class: a rates row may name it for every unit of the class" placeholder="none" onCommit={(w) => void setEq('class', w)} />
-            </InlineLabel>
-            <InlineLabel label="arrives">
-              <SetupCell value={cellOf(eq, unit.row, 'arrives')} label="The day it arrives, yyyy-mm-dd; empty is from the start" placeholder="start" onCommit={(w) => void setEq('arrives', w)} />
-            </InlineLabel>
-            <InlineLabel label="leaves">
-              <SetupCell value={cellOf(eq, unit.row, 'leaves')} label="The day it leaves, yyyy-mm-dd; empty is never" placeholder="never" onCommit={(w) => void setEq('leaves', w)} />
-            </InlineLabel>
-            <InlineLabel label="count">
-              <SetupCell numeric value={unit.count} label="A factor on its hours: 2 is two machines, 0.5 half the hours; empty is 1" placeholder="1" onCommit={(w) => void setEq('count', w)} />
+              <SetupCell value={unit.cls} label="Its class: a rates or paths row may name it for every unit of the class" placeholder="none" onCommit={(w) => void setEq('class', w)} />
             </InlineLabel>
           </>
         ) : (
@@ -521,62 +593,100 @@ function UnitCard({ unit, view, edit, onRenamed }: { unit: UnitOf; view: Schedul
         <span className="ml-auto text-muted-foreground">{hours !== undefined ? `${fmt(hours, 0)} operating h in its first year` : ''}</span>
         <ShowReach reach={{ unit: unit.name }} label={`The blocks ${unit.name} may dig, on the pit: strong where it's first choice, pale where it digs after another unit, grey where it can't`} />
       </div>
-      {!eq && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Make or pick an equipment table in its Settings to give each its own.</div>}
+      <div role="tablist" aria-label={`${unit.name}'s tabs`} className="flex items-stretch border-b border-border" data-slot="schedule-unit-tabs">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={t.id === tab}
+            title={t.tip}
+            data-unit-tab={t.id}
+            className={cn('px-3 py-1 text-[0.8rem] transition-colors outline-none focus-visible:bg-muted/50', t.id === tab ? 'font-medium text-foreground shadow-[inset_0_-2px_0_var(--primary)]' : 'text-muted-foreground hover:text-foreground')}
+            onClick={() => onTab(t.id)}
+          >
+            {t.title}
+          </button>
+        ))}
+      </div>
+      {!eq && tab !== 'path' && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Make or pick an equipment table in its Settings to give each its own.</div>}
 
-      <CardSection title="Calendar" line="Rostered hours a day, availability and utilisation (%, empty is 100), and a count, each row from its date to the next of its calendar.">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground">uses</span>
-          {eq && unit.row !== undefined ? (
-            <Select className="h-6 w-40" aria-label="The calendar it works to" value={unit.calendar} onChange={(e) => void setEq('calendar', e.target.value)}>
-              {[...new Set([unit.calendar, ...calendars])].map((c) => (
-                <option key={c} value={c}>
-                  {c || 'none'}
-                </option>
-              ))}
-            </Select>
-          ) : (
-            <span className="font-medium">{unit.calendar}</span>
+      {tab === 'path' && children}
+
+      {tab === 'specifications' && (
+        <>
+          {eq && unit.row !== undefined && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-slot="schedule-unit-specs">
+              <InlineLabel label="arrives">
+                <SetupCell value={cellOf(eq, unit.row, 'arrives')} label="The day it arrives, yyyy-mm-dd; empty is from the start" placeholder="start" onCommit={(w) => void setEq('arrives', w)} />
+              </InlineLabel>
+              <InlineLabel label="leaves">
+                <SetupCell value={cellOf(eq, unit.row, 'leaves')} label="The day it leaves, yyyy-mm-dd; empty is never" placeholder="never" onCommit={(w) => void setEq('leaves', w)} />
+              </InlineLabel>
+              <InlineLabel label="count">
+                <SetupCell numeric value={unit.count} label="A factor on its hours: 2 is two machines, 0.5 half the hours; empty is 1" placeholder="1" onCommit={(w) => void setEq('count', w)} />
+              </InlineLabel>
+            </div>
           )}
-          {shared.length > 0 && <span className="text-muted-foreground">shared with {shared.join(', ')}</span>}
-          {cal && <span className="text-muted-foreground">· its rows in {cal.name}</span>}
-        </div>
-        {cal ? (
-          <SetupGrid t={cal} rows={calRows} hide={['calendar']} edit={edit} fresh={() => lastRowOf(cal, unit.calendar, { calendar: unit.calendar })} addLabel="+ From a date" extra={operatingDay} empty={`${unit.calendar || 'Its calendar'} has no rows: + From a date gives it one.`} />
-        ) : (
-          <Empty words="No calendars table." />
-        )}
-      </CardSection>
-
-      <CardSection title="Downtime" line="Both days in; empty hours is the whole day. Rows naming its class or calendar are its too, shown under its own.">
-        {down ? (
-          <>
-            <SetupGrid t={down} rows={whoRows} hide={['who']} edit={edit} fresh={() => ({ who: unit.name })} addLabel="+ Downtime" empty="None of its own." />
-            {inherited.length > 0 && (
-              <div className="mt-1 flex flex-col text-muted-foreground italic" data-slot="schedule-inherited-downtime">
-                {inherited.map((r, k) => (
-                  <span key={k}>
-                    {cellIn(down, r, 'from')} to {cellIn(down, r, 'to')}, {cellIn(down, r, 'hours') || 'whole day'}
-                    {cellIn(down, r, 'reason') ? ` · ${cellIn(down, r, 'reason')}` : ''} · {cellIn(down, r, 'who')}'s
-                  </span>
-                ))}
-              </div>
+          <CardSection title="Calendar" line="Rostered hours a day, availability and utilisation (%, empty is 100), and a count, each row from its date to the next of its calendar.">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">uses</span>
+              {eq && unit.row !== undefined ? (
+                <Select className="h-6 w-40" aria-label="The calendar it works to" value={unit.calendar} onChange={(e) => void setEq('calendar', e.target.value)}>
+                  {[...new Set([unit.calendar, ...calendars])].map((c) => (
+                    <option key={c} value={c}>
+                      {c || 'none'}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <span className="font-medium">{unit.calendar}</span>
+              )}
+              {shared.length > 0 && <span className="text-muted-foreground">shared with {shared.join(', ')}</span>}
+              {cal && <span className="text-muted-foreground">· its rows in {cal.name}</span>}
+            </div>
+            {cal ? (
+              <SetupGrid t={cal} rows={calRows} hide={['calendar']} edit={edit} fresh={() => lastRowOf(cal, unit.calendar, { calendar: unit.calendar })} addLabel="+ From a date" extra={operatingDay} empty={`${unit.calendar || 'Its calendar'} has no rows: + From a date gives it one.`} />
+            ) : (
+              <Empty words="No calendars table." />
             )}
-          </>
-        ) : (
-          <Empty words="No downtime table: none is taken off." />
-        )}
-      </CardSection>
+          </CardSection>
 
-      <CardSection title="Processes and rates" line="Tick what it does. A rate is a number an operating hour, or a field of the table (a column a lookup works out a block at a time); 0 or empty it can't do the block. Where is a place in the one filter syntax (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path.">
-        {procs && rates ? (
-          procs.rows
-            .map((r) => r[colIndex(procs, 'process')])
-            .filter(Boolean)
-            .map((p) => <ProcessRates key={p} process={p} unit={unit} rates={rates} edit={edit} view={view} />)
-        ) : (
-          <Empty words="Needs a processes table and a rates table." />
-        )}
-      </CardSection>
+          <CardSection title="Downtime" line="Both days in; empty hours is the whole day. Rows naming its class or calendar are its too, shown under its own.">
+            {down ? (
+              <>
+                <SetupGrid t={down} rows={whoRows} hide={['who']} edit={edit} fresh={() => ({ who: unit.name })} addLabel="+ Downtime" empty="None of its own." />
+                {inherited.length > 0 && (
+                  <div className="mt-1 flex flex-col text-muted-foreground italic" data-slot="schedule-inherited-downtime">
+                    {inherited.map((r, k) => (
+                      <span key={k}>
+                        {cellIn(down, r, 'from')} to {cellIn(down, r, 'to')}, {cellIn(down, r, 'hours') || 'whole day'}
+                        {cellIn(down, r, 'reason') ? ` · ${cellIn(down, r, 'reason')}` : ''} · {cellIn(down, r, 'who')}'s
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <Empty words="No downtime table: none is taken off." />
+            )}
+          </CardSection>
+        </>
+      )}
+
+      {tab === 'processes' && (
+        <div className="flex flex-col gap-1" data-slot="schedule-unit-processes">
+          <p className="text-muted-foreground">Tick what it does. A rate is a number an operating hour, or a field of the table (a column a lookup works out a block at a time); 0 or empty it can't do the block. Where is a place in the one filter syntax (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path.</p>
+          {procs && rates ? (
+            procs.rows
+              .map((r) => r[colIndex(procs, 'process')])
+              .filter(Boolean)
+              .map((p) => <ProcessRates key={p} process={p} unit={unit} rates={rates} edit={edit} view={view} />)
+          ) : (
+            <Empty words="Needs a processes table and a rates table." />
+          )}
+        </div>
+      )}
     </div>
   );
 }
