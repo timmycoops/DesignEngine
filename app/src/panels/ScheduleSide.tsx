@@ -1,20 +1,21 @@
-// The Schedule side (decision 0123, SS1): a third side round the view. Its inputs and scenarios down the left as a tree
-// (0130, S2), a part picked there shown in the dock; the
-// view itself in the middle, lent by Design while this side is in front, the schedule's run playing on its table's
-// solids; the timeline always under it (play, back and on a period, drag the date, speed, Follow the work; Space plays,
-// ← → step a period); and the schedule's setup and results under that, folded to the timeline while it plays. One set of
-// objects: the solids are the table's own, coloured where they're drawn, never written to, put back on leaving.
+// The Schedule side (decision 0123, SS1): a third side round the view. Across its top a ribbon tab a part of the scenario
+// (decision 0132), each tab its own groups after the Scenarios and Run groups, each part a page of its own filling the
+// side; its scenarios and shared inputs down the left as a tree (0130, S2). The view, lent by Design while this side is
+// in front, shows only where the pit matters: on Equipment above the path, and on Play, where the run plays on its
+// table's solids with the timeline under it (back and on a period, drag the date, the units; Space plays, ← → step a
+// period) and the reports beside it. One set of objects: the solids are the table's own, coloured where they're drawn,
+// never written to, put back on leaving.
 import { CopyPlus, Crosshair, MapPin, Pause, PencilLine, Play, Plus, SkipBack, StepBack, StepForward, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
 import { type ObjectSummary, type ScheduleResultsView, scheduleResults } from '@/bridge';
-import { Choice, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { Choice, ok, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { focusNow, onPicked, pickSchedule, pickedSchedule } from '@/workspace/scheduleSide';
+import { checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { LayersPanel } from './LayersPanel';
@@ -77,14 +78,23 @@ export function ScheduleSidePanel() {
   const schedules = objects.filter((o) => o.kind === 'schedule');
   const schedule = schedules.find((s) => s.id === asked) ?? schedules[0] ?? null;
 
-  // The view: lent to the stage while this side is in front, back to Design as it goes.
+  // The page the tab shows (decision 0132): Equipment with the pit above it, Play with the view filling the page, a shared
+  // input's page, or a part's page filling the side with no view; with no scenario, the view and what to do first.
+  const focus = useSyncExternalStore(onPicked, focusNow);
+  const page: 'none' | 'equipment' | 'play' | 'input' | 'part' = !schedule ? 'none' : focus.kind === 'input' ? 'input' : focus.part === 'play' ? 'play' : focus.part === 'equipment' || focus.part === 'paths' ? 'equipment' : 'part';
+  // A part's page opens the pit beside it while a row or a unit is shown on it (a rates row's Show).
+  const [reachOn, setReachOn] = useState(false);
+  const besideView = page === 'part' && reachOn;
+  const withView = page === 'equipment' || page === 'play' || page === 'none' || besideView;
+
+  // The view: lent to the stage while this side is in front on a page that shows it, back to Design otherwise.
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const at = stage.current;
-    if (!shown || !at) return;
+    if (!shown || !withView || !at) return;
     lendView(at, viewportHost);
     return () => returnView(at);
-  }, [shown, viewportHost]);
+  }, [shown, withView, viewportHost]);
 
   // The run readied to play whenever this side is in front with a schedule, again as its run or its solids' layers
   // change; stopped as the side goes, so Design shows the solids as they are.
@@ -133,11 +143,8 @@ export function ScheduleSidePanel() {
 
   const [playing, setPlaying] = useState(false);
   const [pinsInto, setPinsInto] = useState<HTMLDivElement | null>(null);
-  const [dockHeight, setDockHeight] = useState(320);
-  // On Equipment the page is the equipment's (Equipment screen plan, decision 1): the timeline, the reports and the check
-  // step aside, the pit above and the equipment under it taking the larger share, the edge still dragged.
-  const focus = useSyncExternalStore(onPicked, focusNow);
-  const atEquipment = !!schedule && focus.kind === 'part' && focus.part === 'equipment';
+  // On Equipment the pit is above and the equipment under it takes the larger share (Equipment screen plan, decision 1),
+  // the edge still dragged.
   const column = useRef<HTMLDivElement>(null);
   const [equipHeight, setEquipHeight] = useState<number | null>(null);
   const equipmentHeight = equipHeight ?? Math.max(320, Math.round((column.current?.clientHeight ?? 900) * 0.6));
@@ -145,6 +152,8 @@ export function ScheduleSidePanel() {
   // The ribbon across the top (0131, decision 11; Tim, 20 December: the buttons in a ribbon as on Design): the open
   // scenario's page puts its groups and what it said there.
   const [ribbonAt, setRibbonAt] = useState<HTMLDivElement | null>(null);
+  // Play's own groups (the clock, the look, pins and Follow, the speed), put there by the timeline.
+  const [playRibbonAt, setPlayRibbonAt] = useState<HTMLDivElement | null>(null);
   const [saidAt, setSaidAt] = useState<HTMLDivElement | null>(null);
   // The tree's New, Copy and Rename forms, asked for from the ribbon's Scenarios group or a right-click on the tree.
   const [form, setForm] = useState<TreeForm | null>(null);
@@ -166,48 +175,103 @@ export function ScheduleSidePanel() {
   const layerName = (id: string) => summary?.layers.find((l) => l.id === id)?.name ?? id;
   const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
 
+  const ran = !!schedule && !!ranOf(objects, schedule.name);
   return (
-    <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
+    <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
+      <ScheduleTabs schedule={schedule} results={results} ran={ran} />
       <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
         <div className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
           <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
-          {/* The open scenario's own groups (its check and Run, units, path, output), put here by its page. */}
+          {/* The open scenario's Run group and its tab's own groups (units, path, output), put here by its page. */}
           <div ref={setRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-scenario">
             {!schedule && <span className="self-center px-2 text-muted-foreground">New makes a scenario; its own buttons come here.</span>}
           </div>
+          <div ref={setPlayRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-play" />
         </div>
-        <div ref={setSaidAt} className="ml-auto flex max-w-[40%] min-w-0 items-center px-3" data-slot="schedule-ribbon-said" />
+        <div className="ml-auto flex max-w-[40%] min-w-0 items-center gap-3 px-3">
+          {said && (
+            <div className="min-w-0" data-slot="schedule-side-said">
+              <SaidLine said={said} oneLine inline />
+            </div>
+          )}
+          <div ref={setSaidAt} className="flex min-w-0 items-center" data-slot="schedule-ribbon-said" />
+        </div>
       </div>
       <div className="flex min-h-0 flex-1">
       <SideLeft>
         <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
       </SideLeft>
-      <div ref={column} className="flex min-w-0 flex-1 flex-col" data-slot="schedule-column" data-equipment={atEquipment ? 'yes' : 'no'}>
-        <div className="flex min-h-0 flex-1">
-          <div className="view-panel relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
-            <div ref={stage} className="absolute inset-0" />
-            {shown && <StageTools />}
-            <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
-            <StageNote schedule={schedule} ran={!!schedule && !!ranOf(objects, schedule.name)} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
-            <div className="absolute bottom-2 left-2 z-10 max-w-[60%]">
-              <SaidLine said={said} oneLine inline />
+      <div ref={column} className={cn('flex min-w-0 flex-1', besideView ? 'flex-row' : 'flex-col')} data-slot="schedule-column" data-equipment={page === 'equipment' ? 'yes' : 'no'} data-beside={besideView ? 'yes' : 'no'}>
+        {withView && (
+          <div className={cn('flex min-h-0', besideView ? 'order-2 w-[42%] shrink-0 border-l border-border' : 'flex-1')}>
+            <div className="view-panel relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
+              <div ref={stage} className="absolute inset-0" />
+              {shown && <StageTools />}
+              <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
+              <StageNote schedule={schedule} ran={ran} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             </div>
+            {/* The reports follow the date beside the play (0123, point 9). */}
+            {(page === 'play' || page === 'none') && (results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />)}
           </div>
-          {/* The reports follow the date, on show while it plays (0123, point 9). */}
-          {atEquipment ? null : results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />}
-        </div>
-        {results && played && !atEquipment && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
-        {/* Folded to the timeline while it plays, back on pause, as it was left. */}
+        )}
+        {/* Kept while the run is ready, so the date carries from page to page (a row of the output takes it there); on show,
+            its keys and pins and its groups on the ribbon, on Play only. */}
+        {results && played && <Timeline key={results.id} results={results} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} />}
         {schedule && (
-          <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
-            <DockEdge height={atEquipment ? equipmentHeight : dockHeight} onHeight={atEquipment ? setEquipHeight : setDockHeight} />
-            <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: atEquipment ? equipmentHeight : dockHeight }} data-slot="schedule-dock">
-              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} />
+          <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
+            {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
+            <div className={cn('flex min-h-0 flex-col overflow-hidden bg-background', page === 'equipment' ? 'shrink-0 border-t border-border' : 'flex-1')} style={page === 'equipment' ? { height: equipmentHeight } : undefined} data-slot="schedule-page" data-page={page}>
+              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} />
             </div>
           </div>
         )}
       </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The ribbon's tabs (decision 0132, decision 1): a tab a part of the open scenario, each carrying its mark from the check
+ * (a tick, how many to fix, a note) or, for Output, when the run is done; a tab opens its part's page and its own groups.
+ * None is lit while a shared input's page is open.
+ */
+function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | null; results: ScheduleResultsView | null; ran: boolean }) {
+  const focus = useSyncExternalStore(onPicked, focusNow);
+  const check = useSyncExternalStore(onCheck, checkNow);
+  const lines = schedule && check?.id === schedule.id ? check.lines : [];
+  const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
+  return (
+    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
+      {SCHEDULE_TABS.map((t) => {
+        const m = schedule ? tabMark(t.id, lines, results, ran) : { mark: '' as const, words: '', tip: '' };
+        const lit = t.id === on;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={lit}
+            disabled={!schedule}
+            title={m.tip ? `${t.tip}\n\n${m.tip}` : t.tip}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-[0.8rem] whitespace-nowrap outline-none focus-visible:bg-muted/50 disabled:opacity-50',
+              lit ? 'relative top-px border-border bg-background font-semibold text-foreground shadow-[inset_0_2px_0_var(--primary)]' : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => schedule && focusPart(schedule.id, partOfTab(t.id))}
+            data-slot="scenario-tab"
+            data-part={t.id}
+            data-mark={m.mark}
+          >
+            {t.words}
+            {m.words && (
+              <span className={cn('rounded-full px-1.5 text-[10px] leading-4 font-semibold', m.mark === 'fix' ? 'bg-destructive text-white' : m.mark === 'note' ? 'bg-warning/15 text-warning' : m.mark === 'ok' ? 'bg-ok/15 text-ok' : 'bg-muted text-muted-foreground')} data-slot="scenario-tab-mark">
+                {m.words}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -294,7 +358,7 @@ function SideLeft({ children }: { children: ReactNode }) {
 function StageNote({ schedule, ran, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
   const box = 'absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
   if (!schedule) return <div className={box}>No scenarios yet: New under Scenarios on the left makes one.</div>;
-  if (!ran) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up below and Run, and it plays here.</div>;
+  if (!ran) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up on its tabs and Run, and it plays here.</div>;
   if (!results) return null;
   if (hidden.length === 0) return null;
   return (
@@ -309,7 +373,7 @@ function StageNote({ schedule, ran, results, hidden, onShow }: { schedule: Objec
   );
 }
 
-/** The edge between the stage and the dock: dragged to give either more room. */
+/** The edge between the pit and the equipment: dragged to give either more room. */
 function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) => void }) {
   const drag = (e: React.PointerEvent) => {
     const from = e.clientY;
@@ -322,7 +386,7 @@ function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) 
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
-  return <div className="h-1 shrink-0 cursor-row-resize bg-border hover:bg-primary/40" onPointerDown={drag} title="Drag: more room for the view or for the setup" />;
+  return <div className="h-1 shrink-0 cursor-row-resize bg-border hover:bg-primary/40" onPointerDown={drag} title="Drag: more room for the pit or for the equipment" />;
 }
 
 // ---- The timeline -----------------------------------------------------------------------------------------------------
@@ -332,7 +396,7 @@ function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) 
  * each unit's colour with what it digs now (a click shows that unit's solids only). One number a frame goes to the GPU,
  * the time; the words change a few times a second.
  */
-function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: ScheduleResultsView; shown: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null }) {
+function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbonAt }: { results: ScheduleResultsView; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null }) {
   const { viewportNow } = useWorkspace();
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
@@ -406,10 +470,17 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
     lookAt = look;
     setPlayLook({ ...PLAY_LOOKS[look], onlyUnit: only });
   }, [look, only]);
-  // Leaving the side pauses it.
+  // Leaving the side pauses it, and leaving Play.
   useEffect(() => {
-    if (!shown) setRunning(false);
-  }, [shown, setRunning]);
+    if (!shown || !visible) setRunning(false);
+  }, [shown, visible, setRunning]);
+  useEffect(
+    () => () => {
+      running.current = false;
+      onPlaying(false);
+    },
+    [onPlaying],
+  );
 
   // Each frame: the clock on, the time to the GPU, and, following the work, the view slid toward it.
   useEffect(() => {
@@ -450,9 +521,9 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
     };
   }, [fixed, shown, viewportNow, setRunning]);
 
-  // Space plays (a tap: held and dragged, it pans the view); ← → step a period. Only while this side is in front.
+  // Space plays (a tap: held and dragged, it pans the view); ← → step a period. Only while Play is in front.
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || !visible) return;
     let spaceAt = 0;
     let moved = false;
     const down = (e: KeyboardEvent) => {
@@ -484,7 +555,7 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
       window.removeEventListener('keyup', up);
       window.removeEventListener('pointermove', drag);
     };
-  }, [shown, back, on, toggle]);
+  }, [shown, visible, back, on, toggle]);
 
   const periodAt = Math.max(0, after(edges, now.t) - 1);
   const date = new Date(fixed.origin + now.t * 3_600_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -493,20 +564,8 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
   const yearEvery = Math.max(1, Math.ceil(yearEdges.length / 12));
 
   return (
-    <div className="flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5" data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'}>
+    <div className={cn('flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5', !visible && 'hidden')} data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'} data-visible={visible ? 'yes' : 'no'}>
       <div className="flex items-center gap-1">
-        <PanelButton variant="ghost" className="size-7 p-0" title="Back to the start" onClick={() => goTo(0)} data-slot="timeline-start">
-          <SkipBack className="size-4" />
-        </PanelButton>
-        <PanelButton variant="ghost" className="size-7 p-0" title="Back a period (←)" onClick={back} data-slot="timeline-back">
-          <StepBack className="size-4" />
-        </PanelButton>
-        <PanelButton variant="default" className="size-7 p-0" title={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={toggle} data-slot="timeline-play">
-          {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
-        </PanelButton>
-        <PanelButton variant="ghost" className="size-7 p-0" title="On a period (→)" onClick={on} data-slot="timeline-on">
-          <StepForward className="size-4" />
-        </PanelButton>
         <span className="ml-1 w-24 font-semibold tabular-nums" data-slot="timeline-date">
           {date}
         </span>
@@ -523,26 +582,6 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
             ))}
           </div>
         </div>
-        <Select className="h-7 w-52" aria-label="How fast it plays" value={speed} onChange={(e) => setSpeed(e.target.value)} data-slot="timeline-speed">
-          {SPEEDS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </Select>
-        <Select className="h-7 w-28" aria-label="How the schedule looks" title={LOOKS.find((l) => l.id === look)?.tip} value={look} onChange={(e) => setLook(e.target.value as PlayLookName)} data-slot="timeline-look">
-          {LOOKS.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </Select>
-        <PanelButton variant={pins ? 'default' : 'outline'} onClick={() => setPins(!pins)} title="Pins: one over each unit, on the block it digs" data-slot="timeline-pins">
-          <MapPin className="size-3" /> Pins
-        </PanelButton>
-        <PanelButton variant={follow ? 'default' : 'outline'} onClick={() => setFollow(!follow)} title="Follow the work: the view slides to where the units are digging, its angle and distance kept" data-slot="timeline-follow">
-          <Crosshair className="size-3" /> Follow
-        </PanelButton>
         <span className="w-12 text-right tabular-nums text-muted-foreground" title="Frames a second">
           {Math.round(now.fps)} fps
         </span>
@@ -571,7 +610,62 @@ function Timeline({ results, shown, playing, onPlaying, pinsInto }: { results: S
           );
         })}
       </div>
-      {pinsInto && pins && shown && createPortal(<Pins units={results.units} only={only} into={pinsInto} />, pinsInto)}
+      {ribbonAt &&
+        visible &&
+        createPortal(
+          <>
+            <RibbonGroup name="Play" slot="schedule-play-group">
+              <RibbonRow>
+                <RibbonButton icon={<SkipBack />} onClick={() => goTo(0)} title="Back to the start" slot="timeline-start">
+                  Start
+                </RibbonButton>
+                <RibbonButton icon={<StepBack />} onClick={back} title="Back a period (←)" slot="timeline-back">
+                  Back
+                </RibbonButton>
+                <RibbonButton icon={playing ? <Pause /> : <Play />} primary onClick={toggle} title={playing ? 'Pause (Space)' : 'Play (Space)'} slot="timeline-play">
+                  {playing ? 'Pause' : 'Play'}
+                </RibbonButton>
+                <RibbonButton icon={<StepForward />} onClick={on} title="On a period (→)" slot="timeline-on">
+                  Next period
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Look" slot="schedule-look-group">
+              <RibbonRow>
+                <Select className="h-7 w-28 self-center" aria-label="How the schedule looks" title={LOOKS.find((l) => l.id === look)?.tip} value={look} onChange={(e) => setLook(e.target.value as PlayLookName)} data-slot="timeline-look">
+                  {LOOKS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                </Select>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Follow" slot="schedule-follow-group">
+              <RibbonRow>
+                <RibbonButton icon={<MapPin />} pressed={pins} onClick={() => setPins(!pins)} title="Pins: one over each unit, on the block it digs" slot="timeline-pins">
+                  Pins
+                </RibbonButton>
+                <RibbonButton icon={<Crosshair />} pressed={follow} onClick={() => setFollow(!follow)} title="Follow the work: the view slides to where the units are digging, its angle and distance kept" slot="timeline-follow">
+                  Follow
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Speed" slot="schedule-speed-group">
+              <RibbonRow>
+                <Select className="h-7 w-52 self-center" aria-label="How fast it plays" value={speed} onChange={(e) => setSpeed(e.target.value)} data-slot="timeline-speed">
+                  {SPEEDS.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.label}
+                    </option>
+                  ))}
+                </Select>
+              </RibbonRow>
+            </RibbonGroup>
+          </>,
+          ribbonAt,
+        )}
+      {pinsInto && pins && shown && visible && createPortal(<Pins units={results.units} only={only} into={pinsInto} />, pinsInto)}
     </div>
   );
 }

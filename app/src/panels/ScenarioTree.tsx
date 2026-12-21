@@ -1,34 +1,16 @@
-// The Schedule side's tree (decision 0130, S2), as Spry's: Inputs, shared by any scenario that picks them (the deposit,
-// calendars, downtime, parameter tables, starting surfaces; dumps later), each with the scenarios that read it; then
-// Scenarios, each opening out into its parts, a part shown in the dock under the view. A part carries the check's mark
-// for the scenario open: a tick, or how many lines it has to fix. Right-click: New scenario on the head; open, Run,
+// The Schedule side's tree (decision 0130, S2; slimmed by 0132): the Scenarios, then the Inputs, shared by any scenario
+// that picks them (the deposit, calendars, downtime, parameter tables, starting surfaces; dumps later), each with the
+// scenarios that read it. A scenario's parts are the ribbon's tabs (0132), each a page of its own, carrying the check's
+// marks; a scenario picked here keeps the tab open. Right-click: New scenario on the head; open, Run,
 // Copy, Rename and Delete on a scenario. New, Copy, Rename and Delete are also the ribbon's Scenarios group, across the
 // top as on Design (Tim, 20 December); New and Copy open as forms under the head, Copy may swap any input on the way.
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { type CheckLineView, type ObjectSummary, type ScheduleResultsView, scheduleTableState, type ScheduleTreeView, scheduleTree, type TreeInput, type TreeScenario } from '@/bridge';
+import { type ObjectSummary, type ScheduleResultsView, scheduleTableState, type ScheduleTreeView, scheduleTree, type TreeInput, type TreeScenario } from '@/bridge';
 import { type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import {
-  checkNow,
-  focusInput,
-  focusNow,
-  focusPart,
-  isOpened,
-  onCheck,
-  onPicked,
-  openedVersion,
-  PART_WORDS,
-  partOfCheck,
-  pickSchedule,
-  publishTree,
-  SCENARIO_PARTS,
-  type ScenarioPart,
-  scheduleOwnerOf,
-  toggleOpened,
-} from '@/workspace/scheduleSide';
+import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
 
 const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces' };
@@ -66,25 +48,6 @@ function useTree(): ScheduleTreeView | null {
   return tree;
 }
 
-/** The mark a part carries from the check: a tick, how many to fix, or a note that doesn't stop a run. */
-function markOf(lines: readonly CheckLineView[], part: ScenarioPart): { mark: 'ok' | 'fix' | 'note' | ''; words: string; tip: string } {
-  const mine = lines.filter((l) => partOfCheck(l) === part);
-  if (mine.length === 0) return { mark: '', words: '', tip: '' };
-  const fix = mine.filter((l) => !l.ok && l.refuses);
-  const note = mine.filter((l) => !l.ok && !l.refuses);
-  if (fix.length) return { mark: 'fix', words: String(fix.length), tip: fix.map((l) => `${l.title}: ${l.said}`).join('\n') };
-  if (note.length) return { mark: 'note', words: '!', tip: note.map((l) => `${l.title}: ${l.said}`).join('\n') };
-  return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
-}
-
-/** The reporting periods' and fields' marks (0130, S4), from the open scenario's output: what can't be read, or how many fields. */
-function reportMark(results: ScheduleResultsView | null, part: 'periods' | 'fields'): { mark: 'ok' | 'fix' | 'note' | ''; words: string; tip: string } {
-  if (!results) return { mark: '', words: '', tip: '' };
-  if (part === 'periods') return results.reporting_said ? { mark: 'note', words: '!', tip: `${results.reporting_said}; the default used meanwhile` } : { mark: '', words: '', tip: '' };
-  if (results.fields_said.length) return { mark: 'note', words: '!', tip: results.fields_said.join('\n') };
-  return { mark: '', words: results.fields.length ? String(results.fields.length) : '', tip: results.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') };
-}
-
 /** A form the tree shows, asked for by the ribbon or a right-click: a new scenario, a copy of one, or one renamed. */
 export type TreeForm = { kind: 'new' } | { kind: 'copy'; id: string } | { kind: 'rename'; id: string };
 
@@ -92,8 +55,6 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
   const { runRecord, openTool } = useWorkspace();
   const tree = useTree();
   const focus = useSyncExternalStore(onPicked, focusNow);
-  useSyncExternalStore(onPicked, openedVersion);
-  const check = useSyncExternalStore(onCheck, checkNow);
   const making = form?.kind === 'new';
   const copying = form?.kind === 'copy' ? form.id : null;
   const renaming = form?.kind === 'rename' ? form.id : null;
@@ -136,8 +97,8 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? `Renamed ${s.name} as ${name.trim()}`}; one undo puts it back`));
   };
 
-  // An input picked: the deposit and parameter tables open on the Tables side; a calendar or downtime shows in the dock
-  // through a scenario that reads it (the one open, if it does); a surface shows the settings that pick it.
+  // An input picked: the deposit and parameter tables open on the Tables side; a calendar or downtime shows on a page of
+  // its own through a scenario that reads it (the one open, if it does); a surface shows the settings that pick it.
   const openInput = (i: TreeInput) => {
     const through = picked && i.readers.includes(picked.name) ? picked.id : (idOf.get(i.readers[0] ?? '') ?? null);
     if (i.role === 'deposit') {
@@ -179,7 +140,70 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
   return (
     <RightClickMenu menuFor={menuFor}>
       <nav className="flex min-h-0 flex-1 flex-col overflow-auto p-2" aria-label="Inputs and scenarios" data-slot="schedule-list">
-        <div className="flex items-baseline gap-1 px-1 pb-0.5 font-semibold" data-slot="inputs-head">
+        <div className="flex items-center gap-1 px-1 pb-0.5" data-slot="scenarios-head" title="New and Copy are on the ribbon; right-click: New scenario">
+          <span className="flex-1 font-semibold">Scenarios</span>
+        </div>
+        {making && (
+          <NewScheduleForm
+            onMade={(id) => {
+              setMaking(false);
+              focusPart(id, 'settings');
+            }}
+            onCancel={() => setMaking(false)}
+          />
+        )}
+        {copying && scenarioNamed(copying) && <CopyForm key={copying} from={scenarioNamed(copying) as TreeScenario} objects={objects} onDone={() => setCopying(null)} say={say} />}
+        {scenarios.length === 0 && <div className="px-2 text-muted-foreground">None yet.</div>}
+        {scenarios.map((s) => {
+          const lit = s.id === picked?.id;
+          const events = ranOf(objects, s.name);
+          const older = !!events && isOlder(objects, events);
+          return (
+            <div key={s.id} className="flex flex-col" data-scenario-id={s.id}>
+              {renaming === s.id ? (
+                <TextInput
+                  autoFocus
+                  label={`New name for ${s.name}`}
+                  defaultValue={s.name}
+                  className="mx-1"
+                  onBlur={(e) => void rename(s.id, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void rename(s.id, e.currentTarget.value);
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setRenaming(null);
+                    }
+                  }}
+                  data-slot="scenario-rename"
+                />
+              ) : (
+                <div className={cn('flex items-start rounded-md border-l-2 border-transparent hover:bg-accent', lit && focus.kind === 'part' && 'border-primary bg-selection/60')}>
+                  <button type="button" className="flex min-w-0 flex-1 flex-col px-2 py-0.5 text-left" onClick={() => (lit && focus.kind === 'input' ? focusPart(s.id, 'settings') : pickSchedule(s.id))} data-slot="schedule-item" data-name={s.name} data-lit={lit ? 'yes' : 'no'}>
+                    <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
+                    <span className="truncate text-muted-foreground">
+                      {lit && results && end
+                        ? `${results.units.length} units · ${results.tasks.start.length.toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
+                        : events
+                          ? 'run'
+                          : 'not run yet'}
+                    </span>
+                    {lit && tableSaid && (
+                      <span className="truncate text-warning" data-slot="schedule-table-out-of-date" title={tableSaid}>
+                        its table is out of date
+                      </span>
+                    )}
+                    {older && (
+                      <span className="truncate text-warning" data-slot="schedule-older" title="Its table has changed since it ran: Run again to schedule it as it is">
+                        run on an older table
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="mt-3 flex items-baseline gap-1 px-1 pb-0.5 font-semibold" data-slot="inputs-head">
           Inputs <span className="text-[11px] font-normal text-muted-foreground">shared</span>
         </div>
         {ROLES.map((role) => {
@@ -215,97 +239,6 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
           Dumps · later
         </span>
 
-        <div className="mt-2 flex items-center gap-1 px-1 pb-0.5" data-slot="scenarios-head" title="New and Copy are on the ribbon; right-click: New scenario">
-          <span className="flex-1 font-semibold">Scenarios</span>
-        </div>
-        {making && (
-          <NewScheduleForm
-            onMade={(id) => {
-              setMaking(false);
-              focusPart(id, 'settings');
-            }}
-            onCancel={() => setMaking(false)}
-          />
-        )}
-        {copying && scenarioNamed(copying) && <CopyForm key={copying} from={scenarioNamed(copying) as TreeScenario} objects={objects} onDone={() => setCopying(null)} say={say} />}
-        {scenarios.length === 0 && <div className="px-2 text-muted-foreground">None yet.</div>}
-        {scenarios.map((s) => {
-          const lit = s.id === picked?.id;
-          const open = lit || isOpened(s.id);
-          const events = ranOf(objects, s.name);
-          const older = !!events && isOlder(objects, events);
-          const lines = check && check.id === s.id ? check.lines : [];
-          return (
-            <div key={s.id} className="flex flex-col" data-scenario-id={s.id}>
-              {renaming === s.id ? (
-                <TextInput
-                  autoFocus
-                  label={`New name for ${s.name}`}
-                  defaultValue={s.name}
-                  className="mx-1"
-                  onBlur={(e) => void rename(s.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void rename(s.id, e.currentTarget.value);
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setRenaming(null);
-                    }
-                  }}
-                  data-slot="scenario-rename"
-                />
-              ) : (
-                <div className={cn('flex items-start rounded-md hover:bg-accent', lit && focus.kind === 'part' && 'bg-selection/60')}>
-                  <button type="button" className="mt-1 shrink-0 px-0.5 text-muted-foreground" onClick={() => toggleOpened(s.id)} aria-label={open ? `Fold ${s.name}` : `Open out ${s.name}`} data-slot="scenario-fold">
-                    {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                  </button>
-                  <button type="button" className="flex min-w-0 flex-1 flex-col px-1 py-0.5 text-left" onClick={() => pickSchedule(s.id)} data-slot="schedule-item" data-name={s.name} data-lit={lit ? 'yes' : 'no'}>
-                    <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
-                    <span className="truncate text-muted-foreground">
-                      {lit && results && end
-                        ? `${results.units.length} units · ${results.tasks.start.length.toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
-                        : events
-                          ? 'run'
-                          : 'not run yet'}
-                    </span>
-                    {lit && tableSaid && (
-                      <span className="truncate text-warning" data-slot="schedule-table-out-of-date" title={tableSaid}>
-                        its table is out of date
-                      </span>
-                    )}
-                    {older && (
-                      <span className="truncate text-warning" data-slot="schedule-older" title="Its table has changed since it ran: Run again to schedule it as it is">
-                        run on an older table
-                      </span>
-                    )}
-                  </button>
-                </div>
-              )}
-              {open &&
-                SCENARIO_PARTS.map((part) => {
-                  const on = lit && focus.kind === 'part' && focus.part === part;
-                  const m = part === 'results' ? { mark: '' as const, words: s.results === 1 ? '' : s.results ? `${s.results} tables` : 'not run', tip: '' } : part === 'periods' || part === 'fields' ? reportMark(lit ? results : null, part) : markOf(lines, part);
-                  const own = s.parts.find((p) => p.part === part);
-                  const none = !!own && !own.id;
-                  return (
-                    <button
-                      key={part}
-                      type="button"
-                      className={cn('ml-5 flex items-baseline gap-1 rounded px-2 py-0.5 text-left hover:bg-accent', on && 'bg-selection text-primary')}
-                      onClick={() => focusPart(s.id, part)}
-                      title={m.tip || (none ? `${PART_WORDS[part]}: none yet` : PART_WORDS[part])}
-                      data-slot="scenario-part"
-                      data-part={part}
-                      data-scenario={s.name}
-                      data-mark={m.mark}
-                    >
-                      <span className={cn('min-w-0 flex-1 truncate', none && 'text-muted-foreground')}>{PART_WORDS[part]}</span>
-                      <span className={cn('shrink-0 text-[11px]', m.mark === 'fix' ? 'font-semibold text-destructive' : m.mark === 'note' ? 'text-warning' : m.mark === 'ok' ? 'text-ok' : 'text-muted-foreground')}>{none ? 'none' : m.words}</span>
-                    </button>
-                  );
-                })}
-            </div>
-          );
-        })}
       </nav>
     </RightClickMenu>
   );

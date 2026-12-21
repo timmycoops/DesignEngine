@@ -2,7 +2,7 @@ import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, S
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type PathsView, type RecordsReport, recordsPreview, schedulePathMap, schedulePaths, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -71,12 +71,16 @@ export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => 
 
 // ---- The setup page -------------------------------------------------------------------------------------------------
 
-type View = 'setup' | 'results';
+type View = 'setup' | 'results' | 'play';
 
 /** The picked unit's tabs under the pit (0131, decision 11). */
 type UnitTab = 'path' | 'processes' | 'specifications';
-/** What the dock shows, from the tree's pick (0130, S2): a part of the scenario, or a shared calendar or downtime. */
-type Show = Exclude<ScenarioPart, 'results'> | 'calendars' | 'downtime';
+/** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
+type Show = Exclude<ScenarioPart, 'results' | 'play' | 'paths'> | 'calendars' | 'downtime';
+
+/** Reporting's two sheets (0132, decision 6). */
+const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
+const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Reporting periods', fields: 'Reporting fields' };
 
 /** A rates row (its number in the rates table, from 1) or a unit shown on the pit (decision 0123, SS3). */
 type Reach = { ratesRow: number; pathRow?: undefined; unit?: undefined } | { pathRow: number; ratesRow?: undefined; unit?: undefined } | { unit: string; ratesRow?: undefined; pathRow?: undefined };
@@ -147,21 +151,24 @@ type Edit = PathEdit;
  * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null }) {
+export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null, onReach }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null; onReach?: (on: boolean) => void }) {
   const { runRecord, openTool, viewportNow, summary } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
   latest.current = view;
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const focus = useSyncExternalStore(onPicked, focusNow);
-  const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : 'setup';
-  const setTab = (next: View) => focusPart(schedule.id, next === 'results' ? 'results' : lastSetupPart());
-  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' ? 'settings' : focus.part;
+  const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : focus.kind === 'part' && focus.part === 'play' ? 'play' : 'setup';
+  const setTab = (next: View) => focusPart(schedule.id, next === 'setup' ? lastSetupPart() : next);
+  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' || focus.part === 'play' ? 'settings' : focus.part === 'paths' ? 'equipment' : focus.part;
+  // The old Paths part opens Equipment's Across units (decision 0132, decision 8).
+  const acrossAsked = focus.kind === 'part' && focus.part === 'paths';
   const [reach, setReach] = useState<Reach | null>(null);
   const [pick, setPick] = useState<string | null>(null);
+  // The check beside the Scenario page; on the other pages it steps aside until Check asks for it, the tabs' marks saying
+  // what to fix meanwhile (Equipment screen plan, decision 1; 0132).
   const [checkOn, setCheckOn] = useState(true);
-  // On Equipment the check steps aside until Check asks for it (Equipment screen plan, decision 1).
-  const [checkOnEquipment, setCheckOnEquipment] = useState(false);
+  const [checkElsewhere, setCheckElsewhere] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [running, setRunning] = useState(false);
   const [look, setLook] = useState<ResultsLook>(NEW_LOOK);
@@ -216,10 +223,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     say: setSaid,
   };
 
-  // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is.
+  // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is; another page, too.
   useEffect(() => {
     if (quiet) setReach(null);
   }, [quiet]);
+  useEffect(() => setReach(null), [tab, show]);
+  // A page without the view opens the pit beside it while a reach is shown (0132, decision 4).
+  useEffect(() => onReach?.(reach !== null), [reach, onReach]);
   // A row or a unit shown on the pit: asked again as the setup changes, put back as it's let go or the dock goes.
   // The pit's paint on Equipment (S6c) is its own: only a reach shown here is put back here.
   const reachWas = useRef(false);
@@ -315,7 +325,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    setTab('results');
+    // Run from Play keeps playing; from a setup page, its output schedule.
+    if (tab !== 'play') setTab('results');
   };
 
   const addUnit = async (copy: boolean) => {
@@ -360,13 +371,24 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   };
   const others = [...new Set([...units.filter((u) => u.name !== picked?.name).map((u) => u.name), ...units.map((u) => u.cls).filter((c) => c && !same(c, picked?.cls))])];
   const atEquipment = tab === 'setup' && show === 'equipment';
-  const checkShown = atEquipment ? checkOnEquipment : checkOn;
+  const acrossShown = across || acrossAsked;
+  const checkShown = show === 'settings' ? checkOn : checkElsewhere;
+  const toggleCheck = () => {
+    if (tab !== 'setup') return focusPart(view.id, 'settings');
+    if (show === 'settings') setCheckOn(!checkOn);
+    else setCheckElsewhere(!checkElsewhere);
+  };
+  const closeAcross = () => {
+    setAcross(false);
+    if (acrossAsked) focusPart(view.id, 'equipment');
+  };
+  const onReporting = tab === 'setup' && (show === 'periods' || show === 'fields');
 
   const ribbon = (
     <>
-      <RibbonGroup name="Scenario">
+      <RibbonGroup name="Run" slot="schedule-run-group">
         <RibbonRow>
-          <RibbonButton icon={<CircleCheck />} pressed={checkShown} onClick={() => (atEquipment ? setCheckOnEquipment(!checkOnEquipment) : setCheckOn(!checkOn))} title="Show the check beside the setup: what Run needs, and what each part says" slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
+          <RibbonButton icon={<CircleCheck />} pressed={tab === 'setup' && checkShown} onClick={toggleCheck} title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'} slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
             Check
           </RibbonButton>
           <RibbonButton icon={<Play />} primary disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} slot="schedule-run">
@@ -386,13 +408,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             <RibbonButton icon={<UserMinus />} disabled={!picked || picked.row === undefined} onClick={() => void removeUnit()} title="Takes the picked unit out of the equipment table; rates and path lines naming it stay until removed" slot="schedule-remove-unit">
               Remove unit
             </RibbonButton>
-            <RibbonButton icon={<Grid3x3 />} pressed={across} onClick={() => setAcross(!across)} title="Across units: each range a row, each unit a column, the line it is on that unit's path" slot="schedule-across-units">
+            <RibbonButton icon={<Grid3x3 />} pressed={acrossShown} onClick={() => (acrossShown ? closeAcross() : setAcross(true))} title="Across units: each range a row, each unit a column, the line it is on that unit's path" slot="schedule-across-units">
               Across units
             </RibbonButton>
           </RibbonRow>
         </RibbonGroup>
       )}
-      {atEquipment && unitTab === 'path' && !across && (
+      {atEquipment && unitTab === 'path' && !acrossShown && (
         <RibbonGroup name="Path">
           <RibbonRow>
             <RibbonButton icon={<ListPlus />} disabled={!picked || !pathsT} onClick={() => void newLine()} title={picked ? `A line last on ${picked.name}'s path, everywhere until its cells are typed` : 'Pick a unit first'} slot="schedule-new-line">
@@ -424,6 +446,15 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonRow>
         </RibbonGroup>
       )}
+      {onReporting && (
+        <RibbonGroup name="Show" slot="schedule-reporting-group">
+          <RibbonRow>
+            <span className="self-center" data-slot="reporting-sheets" data-on={show}>
+              <Choice value={show as 'periods' | 'fields'} options={REPORTING_SHEETS} labels={REPORTING_WORDS} onChange={(next) => focusPart(view.id, next)} label="Reporting periods or reporting fields" />
+            </span>
+          </RibbonRow>
+        </RibbonGroup>
+      )}
       {tab === 'setup' && show === 'calendars' && (
         <RibbonGroup name="Calendars" slot="schedule-calendars-group">
           <RibbonRow>
@@ -450,6 +481,20 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       )}
     </>
   );
+
+  const portals = (
+    <>
+      {ribbonAt && createPortal(<div className="flex items-stretch" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'setup' ? show : tab}>{ribbon}</div>, ribbonAt)}
+      {saidAt && createPortal(<SaidLine said={said} oneLine inline />, saidAt)}
+    </>
+  );
+  // On Play the page is the view's (0132, decision 4): only the Run group and what was said.
+  if (tab === 'play')
+    return (
+      <div className="hidden" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>
+        {portals}
+      </div>
+    );
 
   const tbl = view.table;
   return (
@@ -485,8 +530,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
         </span>
         <ObjectMenu object={schedule} what="scenario" onDeleted={() => pickSchedule(null)} />
       </div>
-      {ribbonAt && createPortal(<div className="flex items-stretch" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'results' ? 'results' : show}>{ribbon}</div>, ribbonAt)}
-      {saidAt && createPortal(<SaidLine said={said} oneLine inline />, saidAt)}
+      {portals}
       {tab === 'setup' ? (
         <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
@@ -498,7 +542,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           )}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
-            {show === 'equipment' && across && (
+            {show === 'equipment' && acrossShown && (
               <AcrossUnits
                 view={view}
                 units={units}
@@ -506,12 +550,12 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
                   setPick(units.find((u) => same(u.name, who))?.name ?? units.find((u) => same(u.cls, who))?.name ?? null);
                   setUnitTab('path');
                   setPathRow(row);
-                  setAcross(false);
+                  closeAcross();
                 }}
               />
             )}
             {show === 'equipment' &&
-              !across &&
+              !acrossShown &&
               (picked ? (
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
                   <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} labelsInto={overlayAt} />
@@ -522,7 +566,6 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ))}
             {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
             {show === 'rates' && <RatesCard view={view} edit={edit} />}
-            {show === 'paths' && <PathsCard view={view} edit={edit} />}
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} ribbonSlot={calendarsSlot} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
             {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
@@ -897,65 +940,6 @@ function RatesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   return (
     <CardBody title="All rates" line="Every rate side by side: a unit or class, its process, where, and its rate (a number an operating hour, or a field of the table). The first row that fits a block gives the unit's rate there; where it goes, and in what order, is its path.">
       <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])] }} suggest={{ rate: view.table?.numbers.map((f) => f.name) ?? [] }} addLabel="+ Rate" />
-    </CardBody>
-  );
-}
-
-/**
- * The paths (0130 S5): each unit's or class's lines, worked in order, rows sharing a line worked together; a process no
- * row names is open to every unit with a rate for it. Below, what each line takes and what each process leaves on no path,
- * as the check reads it.
- */
-function PathsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
-  const t = view.tables.find((x) => x.part === 'paths');
-  const [paths, setPaths] = useState<PathsView | null>(null);
-  const [why, setWhy] = useState('');
-  useEffect(() => {
-    let live = true;
-    schedulePaths(view.id)
-      .then((v) => live && (setPaths(v), setWhy('')))
-      .catch((e) => live && (setPaths(null), setWhy(String(e))));
-    return () => {
-      live = false;
-    };
-  }, [view]);
-  if (!t) return <Empty words="No paths table: make one in its Settings, or leave it, and each unit digs wherever its rates allow." />;
-  const units = unitsOf(view);
-  const procs = view.tables.find((x) => x.part === 'processes');
-  const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
-  const lineOf = new Map(paths?.lines.map((l) => [l.row, l]) ?? []);
-  return (
-    <CardBody title="Paths" line="Where each unit goes, line by line: a free unit takes the first released task on its earliest line, in the table's order; strip: 30-1 walks the strips the other way. Rows sharing a line are worked together. Advance no makes it wait for the line's next task. A process no row names is open: any unit with a rate digs it anywhere.">
-      <SetupGrid
-        t={t}
-        rows={allRows(t)}
-        edit={edit}
-        choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])], advance: ['', 'yes', 'no'] }}
-        fresh={() => ({ line: String(Math.max(0, ...t.rows.map((r) => Number(cellIn(t, r, 'line')) || 0)) + 1) })}
-        addLabel="+ Line"
-        empty="No paths: each unit digs wherever its rates allow, in the table's order."
-      />
-      {paths && (
-        <div className="mt-2 flex flex-col gap-0.5 text-muted-foreground" data-slot="schedule-paths-said">
-          {t.rows.map((_, r) => {
-            const l = lineOf.get(r + 1);
-            if (!l) return null;
-            return (
-              <div key={r} data-slot="schedule-path-line" data-row={r + 1} data-tasks={l.tasks}>
-                Row {r + 1}, {l.who} line {fmt(l.line, l.line % 1 ? 1 : 0)}: {l.tasks ? `${l.tasks.toLocaleString()} tasks, ${fmt(l.quantity)} ${paths.processes.find((p) => p.process === l.process)?.unit ?? ''}, ${fmt(l.hours)} h` : 'takes nothing'}
-                {l.held_above ? ' (the lines above take all it keeps)' : ''}
-              </div>
-            );
-          })}
-          {paths.processes.map((p) => (
-            <div key={p.process} data-slot="schedule-path-process" data-process={p.process} data-gap={p.gap} data-open={p.open ? 'yes' : 'no'}>
-              {p.process}: {p.open ? 'open, no path names it' : p.gap ? `${p.gap.toLocaleString()} tasks on no path (${fmt(p.gap_quantity)} ${p.unit}): ${p.gap_where}` : 'every task on a path'}
-              {p.shared ? `; ${p.shared.toLocaleString()} shared${p.shared_where ? ` (${p.shared_where})` : ''}` : ''}
-            </div>
-          ))}
-        </div>
-      )}
-      {why && <div className="mt-2 text-muted-foreground">{why}</div>}
     </CardBody>
   );
 }
@@ -1518,7 +1502,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap">
                   {p.id && !p.gone && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
-                    <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, in the dock">
+                    <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
                       Show
                     </TextButton>
                   )}

@@ -1,10 +1,10 @@
 /**
  * The Schedule side's pick (decision 0123): which schedule is in front, kept here rather than in its panel so the Tables
  * side, Find a command and the bench can open one, and the side shown with it. Kept free of React. Since 0130's tree
- * (S2) also what the dock under the view shows (a part of the scenario, or a shared calendar or downtime), which
- * scenarios are opened out, the last tree, and the open scenario's check for the tree's marks.
+ * (S2) also the page shown (a part of the scenario on its ribbon tab, 0132, or a shared calendar or downtime), the last
+ * tree, and the open scenario's check for the tabs' marks.
  */
-import type { CheckLineView, ScheduleTreeView } from '@/bridge';
+import type { CheckLineView, ScheduleResultsView, ScheduleTreeView } from '@/bridge';
 
 let picked: string | null = null;
 const listeners = new Set<() => void>();
@@ -24,7 +24,6 @@ export function pickSchedule(id: string | null): void {
   picked = id;
   // A shared input shown for one scenario goes back to the next one's settings.
   if (focus.kind === 'input') focus = { kind: 'part', part: 'settings' };
-  if (id) opened.add(id);
   tell();
 }
 
@@ -32,11 +31,14 @@ const tell = () => {
   for (const listener of listeners) listener();
 };
 
-/** The parts of a scenario the tree lists and the dock shows (0130, S2; reporting periods and fields and the output, S4). */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results'];
+/**
+ * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
+ * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
+ */
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
-  settings: 'Settings',
+  settings: 'Scenario',
   processes: 'Processes',
   equipment: 'Equipment',
   rates: 'Rates',
@@ -46,9 +48,70 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
   periods: 'Reporting periods',
   fields: 'Reporting fields',
   results: 'Output schedule',
+  play: 'Play',
 };
 
-/** What the dock shows: a part of the scenario picked, or a shared calendar or downtime table read through it. */
+/**
+ * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
+ * Reporting holds the periods and the fields as two sheets; Equipment holds the paths.
+ */
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'play';
+export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
+  { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
+  { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
+  { id: 'equipment', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
+  { id: 'rates', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
+  { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
+  { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields'], tip: 'The reporting periods the output is cut into, and the fields each task carries' },
+  { id: 'output', words: 'Output', parts: ['results'], tip: 'The run\'s output schedule: a row a process on a block, every report cut from it' },
+  { id: 'play', words: 'Play', parts: ['play'], tip: 'The run playing on the pit: the timeline under the view, the reports beside it' },
+];
+/** The tab a part is shown on. */
+export const tabOfPart = (part: ScenarioPart): ScheduleTab => SCHEDULE_TABS.find((t) => t.parts.includes(part))?.id ?? 'scenario';
+
+/** Reporting's sheet last shown, for its tab to go back to. */
+let reportingAt: 'periods' | 'fields' = 'periods';
+/** The part a tab opens: its first, or Reporting's sheet last shown. */
+export const partOfTab = (tab: ScheduleTab): ScenarioPart => (tab === 'reporting' ? reportingAt : (SCHEDULE_TABS.find((t) => t.id === tab)?.parts[0] ?? 'settings'));
+
+/** A tab's mark (decision 0132, decision 1): a tick, how many to fix, a note that doesn't stop a run, or a few words. */
+export interface TabMark {
+  mark: 'ok' | 'fix' | 'note' | '';
+  words: string;
+  tip: string;
+}
+const NO_MARK: TabMark = { mark: '', words: '', tip: '' };
+
+/** The mark a tab carries from the scenario's check, and for Reporting and Output from its run. */
+export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean): TabMark {
+  if (tab === 'play') return NO_MARK;
+  if (tab === 'output') {
+    if (!ran) return { mark: '', words: 'not run', tip: 'Run writes it' };
+    if (!results) return NO_MARK;
+    const end = new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000);
+    return { mark: '', words: end.toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' }), tip: `Done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` };
+  }
+  if (tab === 'reporting') {
+    if (!results) return NO_MARK;
+    const said = [...(results.reporting_said ? [`${results.reporting_said}; the default used meanwhile`] : []), ...results.fields_said];
+    if (said.length) return { mark: 'note', words: '!', tip: said.join('\n') };
+    return { mark: '', words: results.fields.length ? String(results.fields.length) : '', tip: results.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') };
+  }
+  const parts = SCHEDULE_TABS.find((t) => t.id === tab)?.parts ?? [];
+  const mine = lines.filter((l) => {
+    const p = partOfCheck(l);
+    return p !== null && parts.includes(p);
+  });
+  if (mine.length === 0) return NO_MARK;
+  const fix = mine.filter((l) => !l.ok && l.refuses);
+  const note = mine.filter((l) => !l.ok && !l.refuses);
+  if (fix.length) return { mark: 'fix', words: String(fix.length), tip: fix.map((l) => `${l.title}: ${l.said}`).join('\n') };
+  if (note.length) return { mark: 'note', words: '!', tip: note.map((l) => `${l.title}: ${l.said}`).join('\n') };
+  return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
+}
+
+/** What the page shows: a part of the scenario, or a shared calendar or downtime table read through it. */
 export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: 'calendars' | 'downtime'; id: string };
 let focus: Focus = { kind: 'part', part: 'settings' };
 /** The setup part last shown, for the ribbon's Setup tab to go back to from the output schedule. */
@@ -56,31 +119,19 @@ let lastSetup: ScenarioPart = 'settings';
 export const focusNow = (): Focus => focus;
 export const lastSetupPart = (): ScenarioPart => lastSetup;
 
-/** A part of a scenario in the dock, the scenario picked and opened out in the tree. */
+/** A part of a scenario on its tab's page, the scenario picked. */
 export function focusPart(id: string | null, part: ScenarioPart): void {
   picked = id ?? picked;
-  if (picked) opened.add(picked);
   focus = { kind: 'part', part };
-  if (part !== 'results') lastSetup = part;
+  if (part !== 'results' && part !== 'play') lastSetup = part;
+  if (part === 'periods' || part === 'fields') reportingAt = part;
   tell();
 }
 
-/** A shared calendar or downtime table in the dock, read through a scenario that reads it (`through`). */
+/** A shared calendar or downtime table on a page of its own, read through a scenario that reads it (`through`). */
 export function focusInput(role: 'calendars' | 'downtime', id: string, through: string | null): void {
   picked = through ?? picked;
   focus = { kind: 'input', role, id };
-  tell();
-}
-
-/** The scenarios opened out in the tree; the picked one always is. */
-const opened = new Set<string>();
-let openedAt = 0;
-export const openedVersion = (): number => openedAt;
-export const isOpened = (id: string): boolean => opened.has(id);
-export function toggleOpened(id: string): void {
-  if (opened.has(id)) opened.delete(id);
-  else opened.add(id);
-  openedAt++;
   tell();
 }
 
@@ -110,7 +161,7 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
   for (const listener of checkListeners) listener();
 }
 
-/** The tree part a check line marks: the setup's inputs and the table under Settings, the rest under their own part. */
+/** The part a check line marks: the setup's inputs and the table under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
   if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;

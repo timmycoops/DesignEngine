@@ -1,0 +1,55 @@
+// The Schedule side's ribbon tabs (decision 0132): a tab a part, the part each shows, and the mark each carries from the
+// scenario's check and its run. Run with `pnpm test`.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { focusPart, partOfTab, SCHEDULE_TABS, tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
+
+const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, title, said: `${title} said` });
+
+test('a tab a part, in the order the ribbon shows them', () => {
+  assert.deepEqual(
+    SCHEDULE_TABS.map((t) => t.id),
+    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'reporting', 'output', 'play'],
+  );
+});
+
+test('each part shows on its tab: Paths on Equipment, the periods and fields on Reporting', () => {
+  assert.equal(tabOfPart('settings'), 'scenario');
+  assert.equal(tabOfPart('paths'), 'equipment');
+  assert.equal(tabOfPart('equipment'), 'equipment');
+  assert.equal(tabOfPart('periods'), 'reporting');
+  assert.equal(tabOfPart('fields'), 'reporting');
+  assert.equal(tabOfPart('results'), 'output');
+  assert.equal(tabOfPart('play'), 'play');
+});
+
+test('Reporting opens the sheet last shown; every other tab its first part', () => {
+  assert.equal(partOfTab('scenario'), 'settings');
+  assert.equal(partOfTab('equipment'), 'equipment');
+  focusPart(null, 'fields');
+  assert.equal(partOfTab('reporting'), 'fields');
+  focusPart(null, 'periods');
+  assert.equal(partOfTab('reporting'), 'periods');
+});
+
+test("the check's marks: how many to fix, a note, a tick, nothing where the check says nothing", () => {
+  const lines = [line('rates', false), line('rates', false), line('calendars', true), line('table', true), line('paths', false, false), line('equipment', true)];
+  assert.deepEqual(tabMark('rates', lines, null, false), { mark: 'fix', words: '2', tip: 'rates: rates said\nrates: rates said' });
+  // The inputs and the table count on Scenario.
+  assert.equal(tabMark('scenario', lines, null, false).mark, 'ok');
+  // A path line that doesn't stop a run notes Equipment, which holds the paths.
+  assert.deepEqual(tabMark('equipment', lines, null, false), { mark: 'note', words: '!', tip: 'paths: paths said' });
+  assert.deepEqual(tabMark('processes', lines, null, false), { mark: '', words: '', tip: '' });
+  assert.deepEqual(tabMark('play', lines, null, true), { mark: '', words: '', tip: '' });
+});
+
+test('Output says not run, or the month the run is done; Reporting counts its fields or notes what it cannot read', () => {
+  assert.equal(tabMark('output', [], null, false).words, 'not run');
+  // 59 days from 1 January 2027 is 1 March 2027.
+  const results = { start: '2027-01-01', end_hour: 59 * 24, reporting_said: '', fields_said: [], fields: [{ name: 'ash', process: 'Coal dig', rule: 'weighted by tonnes' }] };
+  const done = tabMark('output', [], results, true);
+  assert.equal(done.words, 'Mar 2027');
+  assert.equal(done.tip, 'Done 1 Mar 2027');
+  assert.deepEqual(tabMark('reporting', [], results, true), { mark: '', words: '1', tip: 'ash, by Coal dig: weighted by tonnes' });
+  assert.equal(tabMark('reporting', [], { ...results, reporting_said: 'no periods table' }, true).mark, 'note');
+});
