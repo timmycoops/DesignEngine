@@ -148,7 +148,13 @@ export function ScheduleSidePanel() {
   const column = useRef<HTMLDivElement>(null);
   const [equipHeight, setEquipHeight] = useState<number | null>(null);
   const equipmentHeight = equipHeight ?? Math.max(320, Math.round((column.current?.clientHeight ?? 900) * 0.6));
-  const [said, setSaid] = useState<Said | null>(null);
+  const [said, setSideSaid] = useState<Said | null>(null);
+  // The newest line said wins the ribbon: the side's hushes the page's, the page's clears the side's.
+  const [hush, setHush] = useState(0);
+  const setSaid = (s: Said | null) => {
+    setSideSaid(s);
+    if (s) setHush((h) => h + 1);
+  };
   // The ribbon across the top (0131, decision 11; Tim, 20 December: the buttons in a ribbon as on Design): the open
   // scenario's page puts its groups and what it said there.
   const [ribbonAt, setRibbonAt] = useState<HTMLDivElement | null>(null);
@@ -221,7 +227,7 @@ export function ScheduleSidePanel() {
           <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
             <div className={cn('flex min-h-0 flex-col overflow-hidden bg-background', page === 'equipment' ? 'shrink-0 border-t border-border' : 'flex-1')} style={page === 'equipment' ? { height: equipmentHeight } : undefined} data-slot="schedule-page" data-page={page}>
-              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} />
+              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} hush={hush} onSaid={() => setSideSaid(null)} />
             </div>
           </div>
         )}

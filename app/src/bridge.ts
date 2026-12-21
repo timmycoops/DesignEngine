@@ -1168,8 +1168,8 @@ export interface ReachView {
   leaves: [number, number];
   said: string;
 }
-export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRow?: number; unit?: string }) =>
-  invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, pathRow: ask.pathRow ?? null, unit: ask.unit ?? null });
+export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRow?: number; unit?: string; ruleRow?: number }) =>
+  invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, pathRow: ask.pathRow ?? null, unit: ask.unit ?? null, ruleRow: ask.ruleRow ?? null });
 
 /** A line of a unit's path and what it takes (0130 S5): tasks a line above doesn't, their quantity and hours. */
 export interface PathLineView {

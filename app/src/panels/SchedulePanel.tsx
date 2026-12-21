@@ -1,4 +1,4 @@
-import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, Link2, ListPlus, Play, Plus, RotateCw, Scissors, SquareFunction, Trash2, TriangleAlert, UserMinus, UserPlus, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
@@ -18,6 +18,7 @@ import { nextLine } from './pathLines';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
+import { RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess } from './schedulePages';
 
 /** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
 export const ALL_SCHEDULES = 'all-schedules';
@@ -82,10 +83,15 @@ type Show = Exclude<ScenarioPart, 'results' | 'play' | 'paths'> | 'calendars' | 
 const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
 const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Reporting periods', fields: 'Reporting fields' };
 
-/** A rates row (its number in the rates table, from 1) or a unit shown on the pit (decision 0123, SS3). */
-type Reach = { ratesRow: number; pathRow?: undefined; unit?: undefined } | { pathRow: number; ratesRow?: undefined; unit?: undefined } | { unit: string; ratesRow?: undefined; pathRow?: undefined };
+/** A rates row, a paths row, a dependencies row (each its number in its table, from 1) or a unit shown on the pit
+ * (decision 0123, SS3; 0132, P2). */
+type Reach =
+  | { ratesRow: number; pathRow?: undefined; unit?: undefined; ruleRow?: undefined }
+  | { pathRow: number; ratesRow?: undefined; unit?: undefined; ruleRow?: undefined }
+  | { unit: string; ratesRow?: undefined; pathRow?: undefined; ruleRow?: undefined }
+  | { ruleRow: number; ratesRow?: undefined; pathRow?: undefined; unit?: undefined };
 const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void } | null>(null);
-const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit;
+const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit && a.ruleRow === b.ruleRow;
 
 /** A Show on the pit toggle: lit while its reach is shown. */
 function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: boolean }) {
@@ -93,7 +99,7 @@ function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: b
   if (!r) return null;
   const on = sameReach(r.asked, reach);
   return (
-    <TextButton tone={on ? 'primary' : 'plain'} className={cn(on && 'font-semibold')} title={on ? 'Showing on the pit: click to put the play back' : label} onClick={() => r.ask(on ? null : reach)} data-slot="schedule-show-reach" data-on={on ? 'yes' : 'no'} data-row={reach.ratesRow} data-path-row={reach.pathRow} data-unit={reach.unit}>
+    <TextButton tone={on ? 'primary' : 'plain'} className={cn(on && 'font-semibold')} title={on ? 'Showing on the pit: click to put the play back' : label} onClick={() => r.ask(on ? null : reach)} data-slot="schedule-show-reach" data-on={on ? 'yes' : 'no'} data-row={reach.ratesRow} data-rule-row={reach.ruleRow} data-path-row={reach.pathRow} data-unit={reach.unit}>
       <Eye className="size-3" />
       {row ? '' : on ? ' Shown on the pit' : ' Show on the pit'}
     </TextButton>
@@ -151,7 +157,7 @@ type Edit = PathEdit;
  * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null, onReach }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null; onReach?: (on: boolean) => void }) {
+export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null, onReach, hush = 0, onSaid }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null; onReach?: (on: boolean) => void; hush?: number; onSaid?: () => void }) {
   const { runRecord, openTool, viewportNow, summary } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
@@ -170,6 +176,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [checkOn, setCheckOn] = useState(true);
   const [checkElsewhere, setCheckElsewhere] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
+  // One line said on the ribbon, the newest: the side's own (the tree's) hushes this page's, and this page's the side's.
+  useEffect(() => {
+    if (hush) setSaid(null);
+  }, [hush]);
+  useEffect(() => {
+    if (said) onSaid?.();
+  }, [said]);
   const [running, setRunning] = useState(false);
   const [look, setLook] = useState<ResultsLook>(NEW_LOOK);
   const [unitTab, setUnitTab] = useState<UnitTab>('path');
@@ -180,6 +193,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   // The calendars card's buttons, put in the ribbon's Calendars group as the pit's are in the Path group.
   const [calendarsSlot, setCalendarsSlot] = useState<HTMLElement | null>(null);
+  const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
 
   // Every edit waits for the one before it, so rows written whole never cross.
@@ -246,7 +260,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
         if (!live) return;
         const levelOf = new Map(r.ids.map((id, k) => [id, r.level[k]]));
         const units = unitsOf(view);
-        const unitName = reach.unit ?? (() => {
+        const unitName = reach.ruleRow ? '' : reach.unit ?? (() => {
           const t = view.tables.find((x) => x.part === (reach.pathRow ? 'paths' : 'rates'));
           const row = reach.pathRow ?? reach.ratesRow ?? 0;
           return t ? (t.rows[row - 1]?.[colIndex(t, 'unit')] ?? '') : '';
@@ -396,6 +410,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonButton>
         </RibbonRow>
       </RibbonGroup>
+      {tab === 'setup' && (show === 'processes' || show === 'rates' || show === 'dependencies') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
       {atEquipment && (
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -564,11 +579,11 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ) : (
                 <Empty words="No units yet: New unit makes one." />
               ))}
-            {show === 'processes' && <ProcessesCard view={view} edit={edit} />}
-            {show === 'rates' && <RatesCard view={view} edit={edit} />}
+            {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'calendars' && <CalendarsCard view={view} edit={edit} ribbonSlot={calendarsSlot} />}
             {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
-            {show === 'dependencies' && <DependenciesCard view={view} edit={edit} />}
+            {show === 'dependencies' && <DependenciesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'groups' && <GroupsCard view={view} edit={edit} />}
             {show === 'periods' && <PeriodsCard view={view} edit={edit} />}
             {show === 'fields' && <FieldsCard view={view} edit={edit} />}
@@ -911,36 +926,399 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
 
 // ---- The other cards ---------------------------------------------------------------------------------------------------
 
-function ProcessesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
-  const t = view.tables.find((x) => x.part === 'processes');
-  if (!t) return <Empty words="No processes table: make or pick one in its Settings." />;
-  const fields = view.table?.numbers.map((f) => f.name) ?? [];
-  const rates = view.tables.find((x) => x.part === 'rates');
-  const units = unitsOf(view);
-  const doers = (row: string[]) => {
-    if (!rates) return '';
-    const p = cellIn(t, row, 'process');
-    const who = rates.rows.filter((r) => same(cellIn(rates, r, 'process'), p)).map((r) => cellIn(rates, r, 'unit'));
-    return units.filter((u) => who.some((w) => same(w, u.name) || (u.cls && same(w, u.cls)))).map((u) => u.name).join(', ') || 'none';
-  };
+/** A page's table, the main thing on it, and the card beside it for the row picked and what to fix (0132, decision 3). */
+function PageSplit({ title, line, main, side }: { title: string; line: string; main: ReactNode; side: ReactNode }) {
   return (
-    <CardBody title="Processes" line="The one list every unit picks from, each linked to a number field of the table: a block whose field is zero has no task for it. Equal orders don't wait on each other; digs says a process digs its block; by blast unit makes one task a blast unit (drill, charge, blast), its blocks' quantities summed.">
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ field: ['', ...fields], digs: ['', 'yes', 'no'], by: ['', 'leaf', 'blast unit'], on: ['', 'yes', 'no'] }} fresh={() => ({ order: String(t.rows.length + 1), digs: 'no' })} addLabel="+ Process" extra={{ name: 'units that do it', value: doers }} />
-      {view.table && <div className="mt-2 text-muted-foreground">Number fields of {view.table.name}: {fields.join(' · ') || 'none'}</div>}
-    </CardBody>
+    <div className="flex flex-col gap-2" data-slot="schedule-page-split">
+      <div>
+        <h2 className="text-sm font-bold">{title}</h2>
+        <p className="text-muted-foreground">{line}</p>
+      </div>
+      {/* The side card beside the page, or under it when the page is narrow (the pit beside it, the check open). */}
+      <div className="@container">
+      <div className="flex flex-col items-stretch gap-3 @3xl:flex-row @3xl:items-start">
+        <div className="min-w-0 flex-1" data-slot="schedule-page-main">
+          {main}
+        </div>
+        <aside className="flex w-full shrink-0 flex-col gap-3 rounded-md border border-border p-2 @3xl:w-72" data-slot="schedule-page-side">
+          {side}
+        </aside>
+      </div>
+      </div>
+    </div>
   );
 }
 
-function RatesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function SideCard({ title, slot, children }: { title: ReactNode; slot: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1" data-slot={slot}>
+      <h3 className="font-semibold">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+/** The check's lines for a part that don't pass, as a side card says them. */
+function CheckSays({ view, part }: { view: ScheduleSetupView; part: string }) {
+  const lines = view.check.filter((l) => l.part === part && !l.ok);
+  return (
+    <>
+      {lines.map((l) => (
+        <div key={l.title} className={cn('rounded border px-1.5 py-1', l.refuses ? 'border-destructive/50 text-destructive' : 'border-amber-500/50')} data-slot="schedule-page-check" data-refuses={l.refuses ? 'yes' : 'no'}>
+          <div className="font-medium">{l.title}</div>
+          <div>{l.said}</div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The row picked on a page, kept while the table has it. */
+function usePicked(rows: number, first: number | null = 0): [number | null, (row: number | null) => void] {
+  const [pick, setPick] = useState<number | null>(first);
+  return [pick !== null && pick < rows ? pick : null, setPick];
+}
+
+/**
+ * The Processes page (0132, P2): the one list every unit picks from, each process linked to a number field of the table;
+ * beside it the picked process, what it takes down, the units with a rate for it, its capacity in the first year and the
+ * dependencies it's in. Its ribbon: New process, Link field, Remove, and the table in a tab of its own (CSV in and out).
+ */
+function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+  const t = view.tables.find((x) => x.part === 'processes');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
+  if (!t) return <Empty words="No processes table: make or pick one in its Settings." />;
+  const fields = view.table?.numbers ?? [];
+  const rates = view.tables.find((x) => x.part === 'rates');
+  const units = unitsOf(view);
+  const doers = (process: string) => {
+    if (!rates) return [];
+    const who = rates.rows.filter((r) => same(cellIn(rates, r, 'process'), process)).map((r) => cellIn(rates, r, 'unit'));
+    return units.filter((u) => who.some((w) => same(w, u.name) || (u.cls && same(w, u.cls)))).map((u) => u.name);
+  };
+  const row = picked === null ? null : t.rows[picked];
+  const name = row ? cellIn(t, row, 'process') : '';
+  const field = row ? cellIn(t, row, 'field') : '';
+  const fieldOf = fields.find((f) => same(f.name, field));
+  const deps = view.tables.find((x) => x.part === 'dependencies');
+  const depRows = deps && name ? rulesOfProcess(deps.rows.map((r) => ({ rule: cellIn(deps, r, 'rule'), processes: cellIn(deps, r, 'processes'), on: cellIn(deps, r, 'on') })), name) : [];
+  const capacity = view.capacity.find((c) => same(c.process, name));
+  const fi = colIndex(t, 'field');
+  const add = async () => {
+    if (await edit.write(t, (rows) => [...rows, rowOf(t, { order: String(t.rows.length + 1), digs: 'no' })])) setPick(t.rows.length);
+  };
+  const remove = () => picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const link = (f: string) => picked !== null && fi >= 0 && void edit.write(t, (rows) => rows.map((r, k) => (k === picked ? r.map((w, j) => (j === fi ? f : w)) : r)));
+  return (
+    <>
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonGroup name="Processes" slot="processes-group">
+              <RibbonRow>
+                <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => void add()} title="A process last in the list, its order next, not digging until said" slot="processes-new">
+                  New process
+                </RibbonButton>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild disabled={picked === null || fields.length === 0 || !t.own_rows}>
+                    <span>
+                      <RibbonButton icon={<Link2 />} disabled={picked === null || fields.length === 0 || !t.own_rows} onClick={() => undefined} title={picked === null ? 'Pick a process first' : `The number field of ${view.table?.name ?? 'the table'} the picked process takes down`} slot="processes-link">
+                        Link field…
+                      </RibbonButton>
+                    </span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {fields.map((f) => (
+                      <DropdownMenuItem key={f.name} data-slot="processes-link-to" data-field={f.name} onSelect={() => link(f.name)}>
+                        {f.name}
+                        {f.unit ? ` (${f.unit})` : ''}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={remove} title="Takes the picked process out; rates and rules naming it stay until changed" slot="processes-remove">
+                  Remove
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Table">
+              <RibbonRow>
+                <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => openItem('case', t.id)} title="The processes table in a tab of its own: its grid, a CSV in or out, a formula" slot="processes-open">
+                  Open in a tab
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+          </>,
+          ribbonSlot,
+        )}
+      <PageSplit
+        title="Processes"
+        line="What the scenario does to the reserves: each process takes down a number field of the table, a block whose field is zero has no task for it. Equal orders don't wait on each other; digs says a process digs its block; by blast unit makes one task a blast unit."
+        main={
+          <SetupGrid
+            t={t}
+            rows={allRows(t)}
+            edit={edit}
+            picked={picked}
+            onPick={setPick}
+            choices={{ field: ['', ...fields.map((f) => f.name)], digs: ['', 'yes', 'no'], by: ['', 'leaf', 'blast unit'], on: ['', 'yes', 'no'] }}
+            fresh={() => ({ order: String(t.rows.length + 1), digs: 'no' })}
+            addLabel="+ Process"
+            extra={{ name: 'units that do it', value: (r) => doers(cellIn(t, r, 'process')).join(', ') || 'none' }}
+          />
+        }
+        side={
+          <>
+            {row ? (
+              <SideCard title={name || `Row ${(picked ?? 0) + 1}`} slot="process-picked">
+                <p data-slot="process-field">
+                  {field ? (
+                    <>
+                      Takes down <span className="font-medium">{field}</span>
+                      {fieldOf?.unit ? ` (${fieldOf.unit})` : ''} on {view.table?.name ?? 'the table'}
+                      {!fieldOf && view.table ? <span className="text-destructive">: not a number field of {view.table.name}</span> : null}.
+                    </>
+                  ) : (
+                    <span className="text-destructive">Linked to no field yet: Link field… on the ribbon.</span>
+                  )}
+                </p>
+                <p data-slot="process-units">Units with a rate for it: {doers(name).join(', ') || 'none yet (Rates)'}.</p>
+                {capacity && (
+                  <p data-slot="process-capacity">
+                    First year: {fmt(capacity.work, 0)} h of work at the fastest unit, against {fmt(capacity.hours, 0)} operating h of {capacity.units.join(', ') || 'no unit'}.
+                  </p>
+                )}
+                <div data-slot="process-rules">
+                  Its dependencies:{' '}
+                  {depRows.length === 0
+                    ? 'none'
+                    : depRows.map((d, k) => {
+                        const rule = view.rules.find((x) => x.row === d + 1);
+                        return (
+                          <span key={d}>
+                            {k > 0 && ' · '}
+                            <TextButton onClick={() => focusPart(view.id, 'dependencies')} title="The dependencies page">
+                              {rule?.name ?? cellIn(deps!, deps!.rows[d], 'rule')}
+                            </TextButton>
+                            {rule && !rule.on ? ' (off)' : ''}
+                          </span>
+                        );
+                      })}
+                </div>
+              </SideCard>
+            ) : (
+              <Empty words="Pick a process to see what it takes down and who does it." />
+            )}
+            <CheckSays view={view} part="processes" />
+            <p className="text-muted-foreground">Number fields of {view.table?.name ?? 'the table'}: {fields.map((f) => f.name).join(' · ') || 'none'}</p>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * The Rates page (0132, decision 5): every rate side by side, as a grid of units and classes by processes or a list by
+ * unit or by process; beside it the picked row, Show on the pit, and the rows to fix. The first row that fits a block
+ * gives a unit its rate there. Its ribbon: New rate, Remove, From a parameter; Grid, By unit, By process; Rows to fix.
+ */
+function RatesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const t = view.tables.find((x) => x.part === 'rates');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0, null);
+  const [showAs, setShowAs] = useState<RatesShow>('grid');
+  const [fixOn, setFixOn] = useState(true);
   if (!t) return <Empty words="No rates table: make or pick one in its Settings." />;
   const units = unitsOf(view);
+  const fleet = units.map((u) => ({ name: u.name, cls: u.cls }));
   const procs = view.tables.find((x) => x.part === 'processes');
+  const processNames = procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [];
+  const rateRows = t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), rate: cellIn(t, r, 'rate') }));
+  const toFix = ratesToFix(rateRows, fleet, processNames);
   const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
+  const params = paramColumns(view.params, true);
+  const ri = colIndex(t, 'rate');
+  const add = async (values: Record<string, string> = {}) => {
+    if (await edit.write(t, (rows) => [...rows, rowOf(t, values)])) setPick(t.rows.length);
+  };
+  const setRate = (row: number, w: string) => ri >= 0 && void edit.write(t, (rows) => rows.map((r, k) => (k === row ? r.map((x, j) => (j === ri ? w : x)) : r)));
+  const remove = () => picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const row = picked === null ? null : rateRows[picked];
   return (
-    <CardBody title="All rates" line="Every rate side by side: a unit or class, its process, where, and its rate (a number an operating hour, or a field of the table). The first row that fits a block gives the unit's rate there; where it goes, and in what order, is its path.">
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ unit: ['', ...who], process: ['', ...(procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [])] }} suggest={{ rate: view.table?.numbers.map((f) => f.name) ?? [] }} addLabel="+ Rate" />
-    </CardBody>
+    <>
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonGroup name="Rates" slot="rates-group">
+              <RibbonRow>
+                <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => void add()} title="A rates row last in the table: who, the process, where and the rate typed in it" slot="rates-new">
+                  New rate
+                </RibbonButton>
+                <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={remove} title="Takes the picked rates row out" slot="rates-remove">
+                  Remove
+                </RibbonButton>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild disabled={picked === null || params.length === 0 || !t.own_rows}>
+                    <span>
+                      <RibbonButton icon={<SquareFunction />} disabled={picked === null || params.length === 0 || !t.own_rows} onClick={() => undefined} title={params.length === 0 ? 'No parameter table has a number column' : picked === null ? 'Pick a rates row first' : "The picked row's rate read from a parameter table's column, a block at a time"} slot="rates-from-param">
+                        From a parameter…
+                      </RibbonButton>
+                    </span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {params.map((w) => (
+                      <DropdownMenuItem key={w} data-slot="rates-param" data-param={w} onSelect={() => picked !== null && setRate(picked, w)}>
+                        {w}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Show" slot="rates-show-group">
+              <RibbonRow>
+                <span className="self-center" data-slot="rates-show" data-on={showAs}>
+                  <Choice value={showAs} options={RATES_SHOWS} labels={RATES_SHOW_WORDS} onChange={setShowAs} label="The rates as a grid, or a list by unit or by process" />
+                </span>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Check">
+              <RibbonRow>
+                <RibbonButton icon={<TriangleAlert />} pressed={fixOn} onClick={() => setFixOn(!fixOn)} title="The rows to fix beside the rates: a unit, a process or a rate the setup hasn't" slot="rates-to-fix-toggle">
+                  Rows to fix{toFix.length ? ` (${toFix.length})` : ''}
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+          </>,
+          ribbonSlot,
+        )}
+      <PageSplit
+        title="Rates"
+        line="How fast each unit or class does each process, an operating hour: a number, or a field or a parameter's column. The first row that fits a block gives a unit its rate there, so a unit's own row above its class's wins; paths say where it goes, dependencies when."
+        main={
+          showAs === 'grid' ? (
+            <RatesGrid rows={rateRows} fleet={fleet} processes={processNames} picked={picked} onPick={setPick} onRate={setRate} onAdd={(unit, process) => void add({ unit, process })} editable={t.own_rows} />
+          ) : (
+            <SetupGrid
+              t={t}
+              rows={ratesOrder(rateRows, showAs, fleet, processNames)}
+              edit={edit}
+              picked={picked}
+              onPick={setPick}
+              choices={{ unit: ['', ...who], process: ['', ...processNames] }}
+              suggest={{ rate: [...(view.table?.numbers.map((f) => f.name) ?? []), ...params] }}
+              addLabel="+ Rate"
+            />
+          )
+        }
+        side={
+          <>
+            {row && picked !== null ? (
+              <SideCard title={`Row ${picked + 1}: ${row.unit || '—'}, ${row.process || '—'}`} slot="rate-picked">
+                <p>
+                  Rate: <span className="font-medium tabular-nums">{row.rate || '—'}</span> an operating hour; {row.where.trim() ? `where ${row.where.trim()}` : 'everywhere'}.
+                </p>
+                <ShowReach reach={{ ratesRow: picked + 1 }} label={`The blocks rates row ${picked + 1}'s where covers, on the pit`} />
+              </SideCard>
+            ) : (
+              <Empty words="Pick a rate to see where it holds and show it on the pit." />
+            )}
+            {fixOn && (
+              <SideCard title={`To fix${toFix.length ? ` (${toFix.length})` : ''}`} slot="rates-to-fix">
+                {toFix.length === 0 && <span className="text-muted-foreground">Nothing: every row names a unit or class, a process and a rate.</span>}
+                {toFix.map((f) => (
+                  <TextButton key={`${f.row}-${f.words}`} tone="danger" className="text-left" onClick={() => setPick(f.row)} data-slot="rates-fix-line" data-row={f.row + 1}>
+                    {f.words}
+                  </TextButton>
+                ))}
+                <CheckSays view={view} part="rates" />
+              </SideCard>
+            )}
+          </>
+        }
+      />
+    </>
+  );
+}
+
+/** The rates as a grid (0132, decision 5): a row a unit or class, a column a process, each cell its first row's rate typed in place. */
+function RatesGrid({
+  rows,
+  fleet,
+  processes,
+  picked,
+  onPick,
+  onRate,
+  onAdd,
+  editable,
+}: {
+  rows: { unit: string; process: string; where: string; rate: string }[];
+  fleet: { name: string; cls: string }[];
+  processes: string[];
+  picked: number | null;
+  onPick: (row: number) => void;
+  onRate: (row: number, rate: string) => void;
+  onAdd: (unit: string, process: string) => void;
+  editable: boolean;
+}) {
+  const grid = ratesGrid(rows, fleet, processes);
+  if (grid.who.length === 0 && grid.columns.length === 0) return <Empty words="No units and no processes yet: New unit on Equipment, New process on Processes." />;
+  return (
+    <div className="overflow-x-auto" data-slot="rates-grid" data-who={grid.who.length} data-processes={grid.columns.length}>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b border-border text-muted-foreground">
+            <th className="px-1 py-0.5 text-left font-medium">Unit or class</th>
+            {grid.columns.map((p) => (
+              <th key={p} className="px-1 py-0.5 text-right font-medium whitespace-nowrap">
+                {p}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {grid.who.map((w) => (
+            <tr key={w.name} className="border-b border-border/60" data-slot="rates-grid-row" data-who={w.name} data-kind={w.kind}>
+              <td className={cn('px-1 whitespace-nowrap', w.kind === 'unknown' && 'text-destructive')} title={w.kind === 'unknown' ? 'Not a unit or class of the equipment' : w.kind === 'class' ? 'A class: its rate holds for each unit of it with no row of its own above' : undefined}>
+                {w.name}
+                {w.kind === 'class' ? ' (class)' : w.kind === 'unknown' ? ' ⚠' : ''}
+              </td>
+              {grid.columns.map((p) => {
+                const cell = grid.cell(w.name, p);
+                const first = cell[0];
+                return (
+                  <td key={p} className={cn('px-0.5 text-right', first !== undefined && cell.includes(picked ?? -1) && 'bg-primary/10')} data-slot="rates-cell" data-who={w.name} data-process={p} data-rows={cell.map((r) => r + 1).join(' ')} onClick={first !== undefined ? () => onPick(first) : undefined}>
+                    {first === undefined ? (
+                      editable ? (
+                        <TextButton className="text-muted-foreground" title={`A rates row: ${w.name} on ${p}`} onClick={() => onAdd(w.name, p)} data-slot="rates-cell-add">
+                          +
+                        </TextButton>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )
+                    ) : (
+                      <span className="inline-flex items-center justify-end gap-1">
+                        {editable ? <SetupCell value={rows[first].rate} numeric label={`${w.name}'s rate on ${p}`} onCommit={(r) => onRate(first, r)} /> : <span className="tabular-nums">{rows[first].rate}</span>}
+                        {cell.length > 1 && (
+                          <span className="text-muted-foreground" title={cell.map((r) => `Row ${r + 1}: ${rows[r].rate} ${rows[r].where.trim() ? `where ${rows[r].where.trim()}` : 'everywhere'}`).join('\n')}>
+                            +{cell.length - 1}
+                          </span>
+                        )}
+                        {rows[first].where.trim() && cell.length === 1 && (
+                          <span className="text-muted-foreground" title={`where ${rows[first].where.trim()}`}>
+                            ⌖
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -967,10 +1345,21 @@ const RULES: readonly (readonly [string, string])[] = [
   ['link', 'the first tasks on the leaves to keeps after the last on the leaves from keeps; lag'],
 ];
 
-/** The dependencies (D1): a row a rule, each switched on or off, every rule's links counted from the check. */
-function DependenciesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+/** The rule kinds a dependencies row may be, for the Kinds filter: All and each rule (0132, P2). */
+const RULE_KINDS = ['all', ...RULES.map(([r]) => r)];
+const RULE_KIND_WORDS: Record<string, string> = Object.fromEntries(RULE_KINDS.map((k) => [k, k === 'all' ? 'All' : k[0].toUpperCase() + k.slice(1)]));
+
+/**
+ * The Dependencies page (D1; 0132, P2): a row a rule, each switched on or off, every rule's links counted from the check;
+ * beside it the picked rule, what it does, its links and Show on the pit (strong where it holds a block back, pale on what
+ * that block waits for). Its ribbon: New rule, Copy rule, Remove; the kind shown; Find loops and Show on the pit.
+ */
+function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const { runRecord } = useWorkspace();
+  const reach = useContext(ReachContext);
   const t = view.tables.find((x) => x.part === 'dependencies');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
+  const [kind, setKind] = useState('all');
   const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? `${r.links} units` : `${r.links}`);
   if (!t) {
     const make = async () => {
@@ -995,35 +1384,144 @@ function DependenciesCard({ view, edit }: { view: ScheduleSetupView; edit: Edit 
   const fields = [...(view.table?.words ?? []), ...(view.table?.numbers.map((f) => f.name) ?? [])];
   const procs = view.tables.find((x) => x.part === 'processes');
   const processNames = procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [];
+  const ruleOf = (row: number) => view.rules.find((x) => x.row === row + 1);
   // Each row's rule as the check read it, by its row: rows left blank have none.
   const links = {
     name: 'links',
     value: (row: string[], tt: SetupTableView) => {
-      const r = view.rules.find((x) => x.row === tt.rows.indexOf(row) + 1);
+      const r = ruleOf(tt.rows.indexOf(row));
       return r ? counted(r) : '';
     },
   };
+  const rows = rulesOfKind(t.rows.map((r) => cellIn(t, r, 'rule')), kind);
+  const add = async (rule: string) => {
+    if (await edit.write(t, (rs) => [...rs, rowOf(t, { rule })])) setPick(t.rows.length);
+  };
+  const copy = async () => {
+    if (picked === null) return;
+    if (await edit.write(t, (rs) => [...rs.slice(0, picked + 1), [...rs[picked]], ...rs.slice(picked + 1)])) setPick(picked + 1);
+  };
+  const remove = () => picked !== null && void edit.write(t, (rs) => rs.filter((_, k) => k !== picked));
+  const depLines = view.check.filter((l) => l.part === 'dependencies');
+  const findLoops = () => {
+    const bad = depLines.find((l) => !l.ok);
+    edit.say(bad ? (bad.refuses ? refused(`${bad.title}: ${bad.said}`) : ok(`${bad.title}: ${bad.said}`)) : ok(depLines.length ? `${depLines.map((l) => l.said || l.title).join('; ')}: no loop` : 'The dependencies are checked once the setup before them passes'));
+  };
+  const picking = picked === null ? null : ruleOf(picked);
+  const ruleRow = picked === null ? 0 : picked + 1;
+  const shown = !!reach?.asked?.ruleRow && reach.asked.ruleRow === ruleRow;
+  const canShow = picking !== undefined && picking !== null && view.ready;
+  const words = picked === null ? '' : (RULES.find(([r]) => same(r, cellIn(t, t.rows[picked], 'rule')))?.[1] ?? '');
   return (
-    <CardBody title="Dependencies" line="A row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own (digging for along and across strips); where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task done), or a parameter's column (Area settings › lag_days) read for the waiting task; until is a date or a parameter's column. Links are counted as you edit; a loop is named in the check.">
-      <SetupGrid
-        t={t}
-        rows={allRows(t)}
-        edit={edit}
-        choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'] }}
-        suggest={{ processes: processNames, group: [...groupingsOf(view), ...fields], within: ['order', 'any', ...groupingsOf(view)], horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %', ...paramColumns(view.params, true)], until: paramColumns(view.params, false) }}
-        fresh={() => ({ rule: '' })}
-        addLabel="+ Rule"
-        extra={links}
+    <>
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonGroup name="Rules" slot="rules-group">
+              <RibbonRow>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild disabled={!t.own_rows}>
+                    <span>
+                      <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => undefined} title="A rule last in the table, of the kind picked" slot="rules-new">
+                        New rule…
+                      </RibbonButton>
+                    </span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {RULES.map(([r, w]) => (
+                      <DropdownMenuItem key={r} data-slot="rules-new-kind" data-rule={r} onSelect={() => void add(r)} title={w}>
+                        {r}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <RibbonButton icon={<CopyPlus />} disabled={picked === null || !t.own_rows} onClick={() => void copy()} title="A copy of the picked rule under it, to change what it keeps" slot="rules-copy">
+                  Copy rule
+                </RibbonButton>
+                <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={remove} title="Takes the picked rule out (switch it off instead to keep it)" slot="rules-remove">
+                  Remove
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Kinds">
+              <RibbonRow>
+                <Select className="h-7 self-center" aria-label="The kind of rule shown" value={kind} onChange={(e) => setKind(e.target.value)} data-slot="rules-kind">
+                  {RULE_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {RULE_KIND_WORDS[k]}
+                    </option>
+                  ))}
+                </Select>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Check">
+              <RibbonRow>
+                <RibbonButton icon={<RotateCw />} onClick={findLoops} title="Says whether the rules make a loop, as the check finds it, naming the rules in it" slot="rules-find-loops">
+                  Find loops
+                </RibbonButton>
+                <RibbonButton icon={<Eye />} pressed={shown} disabled={!canShow && !shown} onClick={() => reach?.ask(shown ? null : { ruleRow })} title={canShow ? 'The blocks the picked rule holds back, strong, and those they wait for, pale' : view.ready ? 'Pick a rule first' : 'The check must pass first'} slot="rules-show">
+                  Show on the pit
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+          </>,
+          ribbonSlot,
+        )}
+      <PageSplit
+        title="Dependencies"
+        line="The rules that release a task: a row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own; where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task before), or a parameter's column."
+        main={
+          <SetupGrid
+            t={t}
+            rows={rows}
+            edit={edit}
+            picked={picked}
+            onPick={setPick}
+            choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'] }}
+            suggest={{ processes: processNames, group: [...groupingsOf(view), ...fields], within: ['order', 'any', ...groupingsOf(view)], horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %', ...paramColumns(view.params, true)], until: paramColumns(view.params, false) }}
+            fresh={() => ({ rule: kind === 'all' ? '' : kind })}
+            addLabel="+ Rule"
+            extra={links}
+            empty={kind === 'all' ? undefined : `No ${kind} rule: New rule… makes one.`}
+          />
+        }
+        side={
+          <>
+            {picked !== null ? (
+              <SideCard
+                title={
+                  <>
+                    {picking?.name ?? (cellIn(t, t.rows[picked], 'rule') || `Row ${picked + 1}`)} <small className="font-normal text-muted-foreground">{picking ? (picking.on ? `${counted(picking)} links` : 'off') : 'not read yet'}</small>
+                  </>
+                }
+                slot="rule-picked"
+              >
+                {words && <p>{words}.</p>}
+                <p className="text-muted-foreground">Row {picked + 1}. Each link it makes carries its name, so a task held by it says so in its why.</p>
+                {picking && (
+                  <TextButton tone={shown ? 'primary' : 'plain'} className={cn('self-start', shown && 'font-semibold')} disabled={!canShow && !shown} onClick={() => reach?.ask(shown ? null : { ruleRow })} data-slot="rule-show" data-on={shown ? 'yes' : 'no'}>
+                    <Eye className="size-3" /> {shown ? 'Shown on the pit' : 'Show on the pit'}
+                  </TextButton>
+                )}
+              </SideCard>
+            ) : (
+              <Empty words="Pick a rule to see what it does and show it on the pit." />
+            )}
+            <CheckSays view={view} part="dependencies" />
+            <SideCard title="The rules" slot="schedule-rule-words">
+              <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-muted-foreground">
+                {RULES.map(([r, w]) => [
+                  <span key={`${r}-n`} className="font-medium text-foreground">
+                    {r}
+                  </span>,
+                  <span key={`${r}-w`}>{w}</span>,
+                ])}
+              </div>
+            </SideCard>
+          </>
+        }
       />
-      <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-rule-words">
-        {RULES.map(([r, w]) => [
-          <span key={`${r}-n`} className="font-medium text-foreground">
-            {r}
-          </span>,
-          <span key={`${r}-w`}>{w}</span>,
-        ])}
-      </div>
-    </CardBody>
+    </>
   );
 }
 
@@ -1595,9 +2093,14 @@ function SetupGrid({
   choices = {},
   suggest = {},
   empty,
+  picked,
+  onPick,
 }: {
   t: SetupTableView;
   rows: number[];
+  /** The row picked (from 0), lit; clicking a row picks it (0132, P2: the page's side card says it). */
+  picked?: number | null;
+  onPick?: (row: number) => void;
   hide?: string[];
   edit: Edit;
   fresh?: () => Record<string, string>;
@@ -1631,7 +2134,7 @@ function SetupGrid({
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r} className="border-b border-border/60" data-slot="setup-row" data-row={r}>
+            <tr key={r} className={cn('border-b border-border/60', onPick && 'cursor-pointer', picked === r && 'bg-primary/10')} data-slot="setup-row" data-row={r} data-picked={picked === r ? 'yes' : undefined} onClick={onPick ? () => onPick(r) : undefined}>
               {columns.map((c) => (
                 <td key={c.name} className={cn('px-0.5', c.calculated && 'px-1 text-right text-muted-foreground tabular-nums')} title={c.calculated ? c.formula : undefined}>
                   {c.calculated || !t.own_rows ? (

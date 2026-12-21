@@ -72,6 +72,8 @@ const cellOf = (part: string, row: number, column: string) => {
 };
 /** What the page's last edit said, for a failure's detail. */
 const saidNow = () => q('[data-slot="schedule-ribbon-said"]')?.textContent?.slice(0, 400) ?? '';
+/** A choice's button by its words, clicked. */
+const pickChoice = (slot: string, words: string) => [...(q(`[data-slot="${slot}"]`)?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === words)?.click();
 /** A part of the scenario open, its tab on the ribbon (0132); the calendars through its Scenario page's Edit. */
 const TABS: Record<string, string> = { Processes: 'processes', Units: 'equipment', 'All rates': 'rates', Dependencies: 'dependencies', Groups: 'groups', Settings: 'scenario', Reporting: 'reporting', Output: 'output', Play: 'play' };
 const tabOf = (id: string) => q<HTMLButtonElement>(`[data-slot="scenario-tab"][data-part="${id}"]`);
@@ -213,6 +215,12 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     await wait(300);
   }
   expect('two processes, each linked to its field', rowsIn('processes') === 2 && selectIn('processes', 'field of row 2')?.value === 'Scheduled\\Coal\\tonnes', { rows: rowsIn('processes'), said: saidNow() });
+  // The Processes page (0132, P2): its own ribbon group; the row clicked is picked and said beside: what it takes down.
+  grid('processes')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')?.click();
+  const coalSide = await until(() => (/Takes down Scheduled\\Coal\\tonnes \(t\) on /.test(q('[data-slot="process-field"]')?.textContent ?? '') && q('[data-slot="setup-row"][data-row="1"]')?.dataset.picked === 'yes' ? true : null), 5000);
+  const processButtons = ['processes-new', 'processes-link', 'processes-remove', 'processes-open'].every((k) => q(`[data-slot="schedule-page-buttons"] [data-slot="${k}"]`));
+  expect('Processes page: New process, Link field, Remove, Open in a tab on the ribbon; Coal dig picked, what it takes down said beside', !!coalSide && processButtons, { side: q('[data-slot="process-picked"]')?.textContent?.slice(0, 160), buttons: processButtons });
+  await picture?.('schedule-2b-processes-page');
   await picture?.('schedule-2-processes');
 
   // EX1, a PC5500 counted 2, doing Waste dig at 1,000; LD1 doing Coal dig at 500: New unit, then its card.
@@ -301,6 +309,9 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const depLine = () => q<HTMLElement>('[data-slot="schedule-check-line"][data-part="dependencies"]');
   const loop = await until(() => depLine()?.dataset.ok === 'no' && /make a loop/.test(depLine()?.textContent ?? '') && depLine());
   expect('a link from L back to U: the loop named in the check, Run off', !!loop && /down the stack/.test(loop?.textContent ?? '') && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
+  q<HTMLButtonElement>('[data-slot="rules-find-loops"]')?.click();
+  const loopSaid = await until(() => (/make a loop/.test(saidNow()) ? true : null), 5000);
+  expect('Find loops on the ribbon says the loop, naming its rules', !!loopSaid && /down the stack/.test(saidNow()), saidNow().slice(0, 200));
   await picture?.('schedule-5a-dependencies-loop');
   grid('dependencies')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[3]?.click();
   const fixed = await until(() => rowsIn('dependencies') === 3 && depLine()?.dataset.ok === 'yes');
@@ -367,6 +378,21 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const ready = await until(() => page()?.dataset.ready === 'yes');
   const capacity = [...document.querySelectorAll('[data-slot="schedule-capacity"] .grid > span:first-child, [data-slot="schedule-capacity"] .grid > span')].length;
   expect('the check passes and says capacity for both processes', !!ready && capacity >= 6, { lines: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].map((l) => `${l.dataset.part}:${l.dataset.ok}`) });
+  // Dependencies' Show on the pit (0132, P2): down the stack picked, its 24 L leaves strong and the 24 U leaves they wait
+  // for pale, the pit opened beside the page; the kinds filter shows its rows alone.
+  grid('dependencies')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')?.click();
+  await until(() => /down the stack/.test(q('[data-slot="rule-picked"]')?.textContent ?? ''), 5000);
+  q<HTMLButtonElement>('[data-slot="rules-show"]')?.click();
+  const ruleShown = await until(() => (/dependencies row 2 \(down the stack\): 24 leaves wait by it, on 24 more; 48 solids shown/.test(saidNow()) && q('[data-slot="schedule-column"]')?.getAttribute('data-beside') === 'yes' ? true : null), 10_000);
+  expect("down the stack shown on the pit: 24 leaves held back, on the 24 they wait for, beside the page", !!ruleShown && q('[data-slot="rules-show"]')?.getAttribute('aria-pressed') === 'true', { said: saidNow().slice(0, 200), beside: q('[data-slot="schedule-column"]')?.getAttribute('data-beside') });
+  await picture?.('schedule-5c-dependencies-show');
+  q<HTMLButtonElement>('[data-slot="rules-show"]')?.click();
+  await until(() => (q('[data-slot="schedule-column"]')?.getAttribute('data-beside') !== 'yes' ? true : null), 5000);
+  choose(q<HTMLSelectElement>('[data-slot="rules-kind"]'), 'down the stack');
+  const oneKind = await until(() => (rowsIn('dependencies') === 1 ? true : null), 5000);
+  choose(q<HTMLSelectElement>('[data-slot="rules-kind"]'), 'all');
+  const allKinds = await until(() => (rowsIn('dependencies') === 3 ? true : null), 5000);
+  expect('Kinds: down the stack alone, then all three', !!oneKind && !!allKinds, { rows: rowsIn('dependencies') });
   const ticked = await until(() => (!Object.values(marks()).includes('fix') && marks().processes === 'ok' && marks().scenario === 'ok' ? marks() : null));
   expect('the tabs mark every part ticked or noted, none to fix', !!ticked, marks());
   await picture?.('schedule-5-ready');
@@ -569,7 +595,16 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // the waste is open to it), lights those strips' 16 solids exactly; LD1 itself is first choice on all 48 (the coal); Play puts the play back.
   const stageSaid = saidNow;
   showCard('All rates');
-  (await until(() => q<HTMLButtonElement>('[data-slot="setup-add"][data-part="rates"]')))?.click();
+  // The Rates page (0132, decision 5) opens as a grid: a row a unit, a column a process, each cell its rate; LD1 has none
+  // for Waste dig, so its cell's + makes the row, picked, its rate said to fix beside.
+  const rateGrid = await until(() => (q('[data-slot="rates-grid"]')?.getAttribute('data-processes') === '2' ? q('[data-slot="rates-grid"]') : null));
+  const ex1Waste = q<HTMLInputElement>('[data-slot="rates-cell"][data-who="EX1"][data-process="Waste dig"] input')?.value;
+  expect('Rates page: a grid of the units by the two processes, EX1 1000 on Waste dig, LD1 none', !!rateGrid && ex1Waste === '1000' && !!q('[data-slot="rates-cell"][data-who="LD1"][data-process="Waste dig"] [data-slot="rates-cell-add"]'), { who: rateGrid?.getAttribute('data-who'), ex1Waste });
+  await picture?.('schedule-6f-rates-grid');
+  q<HTMLButtonElement>('[data-slot="rates-cell"][data-who="LD1"][data-process="Waste dig"] [data-slot="rates-cell-add"]')?.click();
+  const fixRate = await until(() => (q('[data-slot="rates-fix-line"][data-row="3"]') && /Row 3: LD1, Waste dig/.test(q('[data-slot="rate-picked"]')?.textContent ?? '') ? true : null), 5000);
+  expect("a cell's + makes LD1's Waste dig row, picked, 'Row 3 has no rate' to fix", !!fixRate && /Row 3 has no rate/.test(q('[data-slot="rates-to-fix"]')?.textContent ?? ''), q('[data-slot="rates-to-fix"]')?.textContent?.slice(0, 160));
+  pickChoice('rates-show', 'By unit');
   await until(() => rowsIn('rates') === 3);
   for (const [col, words, pick] of [
     ['unit', 'LD1', true],
@@ -602,8 +637,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await tap(' ');
   expect('Play lets the reach go and plays', !!reachGone && timeline()?.dataset.playing === 'no', { reach: play.reach.value });
   showCard('All rates');
-  (await until(() => grid('rates')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[2]))?.click();
-  await until(() => rowsIn('rates') === 2);
+  (await until(() => q<HTMLElement>('[data-slot="rates-cell"][data-who="LD1"][data-process="Waste dig"]')))?.click();
+  await until(() => /Row 3: LD1, Waste dig/.test(q('[data-slot="rate-picked"]')?.textContent ?? ''), 5000);
+  q<HTMLButtonElement>('[data-slot="rates-remove"]')?.click();
+  const removedRate = await until(() => (q('[data-slot="rates-cell"][data-who="LD1"][data-process="Waste dig"] [data-slot="rates-cell-add"]') && !q('[data-slot="rate-picked"]') ? true : null), 10_000);
+  expect("a grid cell picks its row, Remove on the ribbon takes it out", !!removedRate);
 
   // The old Paths part opens Equipment's Across units (0132, decision 8); no path lines yet.
   focusPart(pickedSchedule(), 'paths');
