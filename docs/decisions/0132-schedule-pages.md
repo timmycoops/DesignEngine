@@ -73,9 +73,35 @@ reports, their buttons split between the ribbon and the cards.
   buttons and picked process, the rates grid and a cell's `+` with its row to fix, Remove from the grid, Find loops,
   down the stack shown on the pit (24 leaves held back on 24, 48 solids) and the kinds filter.
 
+- **P3** (branch `schedule/pages-p3`): Groups, Reporting and the shared inputs as pages, each its own groups on the ribbon
+  and a card beside it:
+  - **Groups**: New group, Copy, Remove; New ranged parameter (a parameter table filtered on the picked row's grouping, a
+    row a group, its value to type: `Mining group settings`), Parameters… (each parameter table open to edit), Group plan
+    (the blocks in plan under the table, as D2c). Beside it the picked row: how it makes groups, the leaves it puts in a
+    group, its grouping's groups; then the ranged parameters on that grouping and the setup cells naming each.
+  - **Reporting**: Show Periods or Fields, as P1; Periods has New period, Remove and The usual horizon (the engine's
+    default rows: 12-hour shifts to six months, days to two years, months to five years, years after), the picked row in
+    words and what the last run was cut into beside it; Fields has Pick fields… (the ticks over the table) and Remove,
+    the picked field's process, how it adds up and its whole-schedule value beside it.
+  - **The inputs' pages** (decision 7): every input in the tree opens a page of its own, through a scenario that reads it,
+    else the one open: the deposit (its levels, rows and fields), a calendars table (its months and rows, Read a CSV and
+    Fill dates), a downtime table (New downtime, Remove, the picked row in words), a parameter table (its filters and
+    columns, the cells of the scenario naming it), the starting surface (Pick in Settings). The crumb says Inputs, no tab
+    is lit, and beside each page the scenarios that read it, each a link to its Settings. Open on Tables (Open to edit for
+    a parameter table) on the Input group. The Settings page's Open reaches every input's page, Edit for calendars and
+    downtime as before. The deposit and parameter tables no longer jump to the Tables side from the tree.
+  Pure parts in `panels/schedulePages.ts` (`rangedParameterCsv`, `freeName`, `cellsNaming`, `paramsOnGrouping`,
+  `USUAL_PERIODS`). Tests: `app/tests/schedulePages.test.mjs` (a ranged parameter's rows and name, the cells naming a
+  table, the tables on a grouping, the usual horizon). The schedule bench: the calendars on their page with the Input
+  group, Groups' groups and Area South's card with Area settings beside it, New ranged parameter making Mining group
+  settings with a row for each of its 4 group names, Area settings and the reserves on their own pages, ash picked on Fields (weighted by
+  tonnes, 15.39 %), The usual horizon's four rows. No engine change.
+
 ## Known limits
 
 - Processes has no productive and non-productive kind yet (the engine has no non-productive process), and its CSV in
   and out are on the table's own tab, opened from the ribbon.
-- Groups, Reporting and the inputs' pages are reworked in P3.
+- A ranged parameter is made with a column named `value`, renamed and typed in the Parameters panel; the tables on a
+  grouping are found by their filters, not by what reads them.
+- The surface's page only names it and its layer; it's picked, and shown, from the scenario's Settings and Design.
 - Each page still has the scenario's head line (its name, what it digs from) over the part.

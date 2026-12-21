@@ -67,10 +67,12 @@ changes the map here first, in its own decision.
   (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
   Run (Check, Run) and the tab's own groups, put there by the open scenario's page through a portal (`ribbonAt`; Play's
   by the timeline, `schedule-ribbon-play`), and what it said at its right (`saidAt`, the side's own `schedule-side-said`
-  beside it): Processes, Rates and Dependencies their own groups on their pages (0132, P2; each page `PageSplit`, its
-  table and a side card for the row picked, the groups portalled into `schedule-page-buttons`), Units and Path on
-  Equipment, Show (Reporting periods or fields) on Reporting, Calendars (Read a CSV, Fill
-  dates, Open in a tab) on a calendar's page, the output's views on Output; no part holds buttons in its card's head.
+  beside it, the newest of the two shown): Processes, Rates, Dependencies, Groups and Reporting's Periods and Fields
+  their own groups on their pages (0132, P2 and P3; each page `PageSplit`, its table and a side card for the row picked,
+  under it when the page is narrow, the groups portalled into `schedule-page-buttons`), Units and Path on Equipment, Show
+  (Reporting periods or fields) on Reporting, the Input group on a shared input's page (`InputPage`: the deposit, a
+  calendars, downtime or parameter table, the surface; the crumb Inputs, no tab lit, the scenarios reading it beside it),
+  the output's views on Output; no part holds buttons in its card's head.
   Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where
   the pit matters (0132, decision 4): on Equipment above the path, on Play filling the page with the timeline under it
   and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show, a dependency rule's Show). The

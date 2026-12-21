@@ -254,8 +254,9 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
 
   // The Site calendar: a row a month filled from February to April, then a CSV read in, one date changed and one added.
   showCard('Calendars');
-  const calendarButtons = await until(() => (q('[data-slot="schedule-calendars-group"] [data-slot="calendars-fill"]') ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-calendars-group"] button[data-ribbon-button]')].map((b) => b.dataset.slot) : null));
-  expect("the calendars' buttons on the ribbon's Calendars group, not on the page", calendarButtons?.join() === 'calendars-csv,calendars-fill,calendars-open' && !q('[data-slot="schedule-page"] [data-slot="calendars-fill"]') && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === '', { calendarButtons });
+  const calendarButtons = await until(() => (q('[data-slot="input-group"] [data-slot="calendars-fill"]') ? [...document.querySelectorAll<HTMLElement>('[data-slot="input-group"] button[data-ribbon-button]')].map((b) => b.dataset.slot) : null));
+  const inputCrumb = q<HTMLElement>('[data-slot="schedule-crumb"]')?.textContent ?? '';
+  expect("the calendars a page of its own (0132, P3): its buttons on the ribbon's Input group, no tab lit, the crumb Inputs, read by Base beside it", calendarButtons?.join() === 'calendars-csv,calendars-fill,input-open' && !q('[data-slot="schedule-page"] [data-slot="calendars-fill"]') && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === '' && /^Inputs › Calendars/.test(inputCrumb) && q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers === '1', { calendarButtons, inputCrumb, readers: q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers });
   (await until(() => q<HTMLButtonElement>('[data-slot="calendars-fill"]')))?.click();
   const fill = await until(() => q('[data-slot="calendars-fill-box"]'));
   await type(fill?.querySelector<HTMLInputElement>('input[aria-label^="The first month"]') ?? null, '2027-02');
@@ -369,7 +370,29 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   choose(await until(() => q<HTMLSelectElement>('[data-slot="groups-colour-by"]')), 'Mining group');
   const byMining = await until(() => q<HTMLElement>('[data-slot="groups-legend"]')?.dataset.groups === '12' && /12 groups over 6 strips/.test(q('[data-slot="groups-legend"]')?.textContent ?? ''));
   expect('the plan coloured by Mining group: 12 groups over 6 strips', !!byMining, q('[data-slot="groups-legend"]')?.textContent);
+  // The Groups page (0132, P3): its own groups on the ribbon; Area South picked says Area's two groups, and Area settings
+  // beside it as a ranged parameter on Area, read by the Mining group row's value.
+  const groupsGroups = [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-page-buttons"] [data-slot$="-group"]')].map((g) => g.dataset.slot);
+  grid('groups')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')?.click();
+  const southSide = await until(() => (q<HTMLElement>('[data-slot="group-grouping"]')?.dataset.groups === '2' && q('[data-slot="groups-ranged-table"][data-name="Area settings"]') ? true : null), 5000);
+  expect('the Groups page: Groups and Ranged parameters on the ribbon; Area South picked, Area 2 groups, Area settings ranged on it and read by groups row 3', groupsGroups.join() === 'groups-group,groups-ranged-group' && !!southSide && /Read by groups row 3 value/.test(q('[data-slot="groups-ranged-table"]')?.textContent ?? ''), { groupsGroups, side: q('[data-slot="schedule-page-side"]')?.textContent?.slice(0, 300) });
   await picture?.('schedule-5b-groups');
+  // New ranged parameter on the Mining group row: a parameter table filtered on Mining group, a row for each of its 12.
+  grid('groups')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="2"]')?.click();
+  await until(() => q('[data-slot="groups-ranged-none"]'), 5000);
+  (await until(() => q<HTMLButtonElement>('[data-slot="groups-new-ranged"]:not(:disabled)'), 5000))?.click();
+  const rangedMade = await until(() => (/Made Mining group settings, filtered on Mining group, a row for each of its 4 group names/.test(saidNow() ?? '') && q('[data-slot="groups-ranged-table"][data-name="Mining group settings"]') ? true : null), 10_000);
+  expect('New ranged parameter: Mining group settings, filtered on Mining group, a row for each of its 4 names (B1-B2, B3-B4 north; B1-B3, B4 south), beside the row', !!rangedMade, saidNow());
+  // Two inputs on pages of their own (0132, decision 7; P3): Area settings, its columns and the cell naming it; and the
+  // reserves, its 48 rows and three fields of numbers; no tab lit, the crumb Inputs.
+  q<HTMLButtonElement>('[data-slot="schedule-input"][data-role="parameters"][data-name="Area settings"]')?.click();
+  const paramPage = await until(() => (q<HTMLElement>('[data-slot="input-parameters"]')?.dataset.columns === '2' && /groups row 3, value: n/.test(q('[data-slot="input-named-by"]')?.textContent ?? '') ? true : null), 5000);
+  expect('Area settings on its own page: filtered on Area, two columns, named by groups row 3; Open to edit on the Input group', !!paramPage && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === '' && /^Inputs › Parameters/.test(q('[data-slot="schedule-crumb"]')?.textContent ?? '') && q('[data-slot="input-group"] [data-slot="input-open"]')?.textContent?.trim() === 'Open to edit', { named: q('[data-slot="input-named-by"]')?.textContent, crumb: q('[data-slot="schedule-crumb"]')?.textContent });
+  await picture?.('schedule-5d-input-parameters');
+  q<HTMLButtonElement>('[data-slot="schedule-input"][data-role="deposit"]')?.click();
+  const depositPage = await until(() => (q<HTMLElement>('[data-slot="input-deposit"]')?.dataset.rows === '48' ? true : null), 5000);
+  expect('the reserves on their own page: 48 rows, three fields of numbers, read by Base; Open on Tables', !!depositPage && document.querySelectorAll('[data-slot="input-field"]').length === 3 && q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers === '1' && q('[data-slot="input-group"] [data-slot="input-open"]')?.textContent?.trim() === 'Open on Tables', { fields: document.querySelectorAll('[data-slot="input-field"]').length, readers: q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers });
+  await picture?.('schedule-5e-input-deposit');
   showCard('Dependencies');
   const lagOffered = await until(() => [...(grid('dependencies')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
   expect("the dependencies' lag offers Area settings › lag_days", !!lagOffered);
@@ -458,6 +481,10 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await until(() => q('[data-slot="reporting-sheets"]'));
   const reportingTab = await until(() => (marks().reporting === '' && tabOf('reporting')?.textContent?.endsWith('1') ? tabOf('reporting')?.textContent : null));
   expect('the Reporting tab counts one reporting field', !!reportingTab, tabOf('reporting')?.textContent);
+  // The Fields sheet's own group on the ribbon; ash picked says how it adds up and the whole schedule's value (0132, P3).
+  grid('fields')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="0"]')?.click();
+  const ashSide = await until(() => q<HTMLElement>('[data-slot="field-rule"]'), 10_000);
+  expect('the Fields group on the ribbon; ash picked: weighted by tonnes, 15.39 % for the whole schedule', !!q('[data-slot="schedule-page-buttons"] [data-slot="fields-group"]') && /weighted by/i.test(ashSide?.textContent ?? '') && Math.abs(Number(ashSide?.dataset.total) - 1_416_000 / 92_000) < 1e-9, { side: ashSide?.textContent, total: ashSide?.dataset.total });
   await picture?.('schedule-6c-reporting-fields');
   // The reports beside the play (0132, decision 4): ash a chart there.
   showCard('Play');
@@ -476,6 +503,13 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   reportingSheet('Reporting periods');
   const periodsCounted = await until(() => q<HTMLElement>('[data-slot="schedule-periods-count"]'));
   expect('Reporting periods: its rows, and how many its last run was cut into', !!periodsCounted && Number(periodsCounted.dataset.periods) > 300, periodsCounted?.dataset.periods);
+  // The Periods sheet's own group: The usual horizon writes the engine's four rows; the first picked reads in words.
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-page-buttons"] [data-slot="periods-usual"]:not(:disabled)'), 5000))?.click();
+  await until(() => rowsIn('periods') === 4 && /usual horizon|rows written/.test(saidNow() ?? ''), 10_000);
+  grid('periods')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="0"]')?.click();
+  const shiftWords = await until(() => q('[data-slot="period-words"]')?.textContent ?? null, 5000);
+  expect('The usual horizon: four rows, the first 12-hour shifts to 6 months after the start', rowsIn('periods') === 4 && shiftWords === '12-hour shifts to 6 months after the start.', { rows: rowsIn('periods'), shiftWords });
+  await picture?.('schedule-6q-reporting-periods');
   showCard('Output');
   await until(() => q('[data-slot="schedule-results"]'));
 
