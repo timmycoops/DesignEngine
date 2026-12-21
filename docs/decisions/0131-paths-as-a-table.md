@@ -77,6 +77,31 @@ Timings, release, the large mine's size (100 strips of 350 blocks, two seams, 14
 line across the strips, a line with 300 blocks taken off by hand, a 2,000-block pick as one line for the coal): a stroke
 of 300 blocks 101 ms, the pick 103 ms, the check 945 ms, the run 1.5 s, the paths view 1.2 s, a unit's order 1.0 s.
 
+### S6b, the equipment window and the ribbon
+
+- **The ribbon across the top of the Schedule side.** The open scenario's buttons are no longer on a ribbon in the dock
+  under the view: Scenario (Check, with how many to fix, and Run), Units (New, Copy, Remove) and Path (New line, Split per
+  strip, Copy path to…, Save as a range) while a unit's Path is open, and its run's output on Results. What an edit said
+  sits at the ribbon's right. Undo stays in the top row with Redo.
+- **The picked unit's tabs.** Under the pit, Equipment shows the units by class on the dock's left and the picked unit
+  beside them, its name and class over three tabs: Path (with its number of lines), Processes (what it does and its rates)
+  and Specifications (arrives, leaves, count, its calendar and its downtime).
+- **The Path tab.** A row a line of the Paths table naming the unit: a cell a level of the scheduled table (the place's
+  words split by level and joined back in the table's order, `*` or empty left out), the process, the named range, other
+  words, the changes by hand (+ and −, cleared with ×, gone nodes counted), the order (along each strip, across the
+  strips, or as written), Advance and what the line takes (tasks and hours, from the paths view). A list turns round with
+  ⇄; a line moves up and down, by its grip or with Alt+↑ and Alt+↓ (the unit's lines numbered 1 to n again); a line copies
+  last on the path, splits a line a strip, or comes out. A cell from a named range is tinted, and typing in it saves the
+  range. The guide to the level cells is folded above the table; the table's named ranges are under it, each with who
+  uses it and Add to the unit. A column an older Paths table hasn't yet (order, add, leave out) is given as it's first
+  written. Rows naming the unit's class are listed under the table, edited on the Paths part.
+- **Tests.** `app/tests/pathLines.test.mjs`: a place split and joined (keys in any case, a range, other words), one cell
+  changed with the rest kept, lists turned round, a unit's lines numbered and moved, the order choices, changes in words.
+  The `--schedule` bench drives it on the six-strip demo: the ribbon's groups at the top and none in the dock; New line
+  takes all 48 waste tasks; `S3, S1-S2` typed takes 24; across the strips written as `block, strip`; Split per strip makes
+  S3, S1 and S2 with 8 each; line 3 up gives S3, S2, S1; line 1 saved as East names it with its strip tinted; Copy path to
+  LD1 gives LD1 three lines; all taken out again, and the run after digs as before.
+
 ## Known limits
 
 - A line split per strip writes a strip that only blocks added by hand put on it as those blocks' words; an added node

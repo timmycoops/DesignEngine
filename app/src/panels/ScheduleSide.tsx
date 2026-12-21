@@ -134,6 +134,10 @@ export function ScheduleSidePanel() {
   const [pinsInto, setPinsInto] = useState<HTMLDivElement | null>(null);
   const [dockHeight, setDockHeight] = useState(320);
   const [said, setSaid] = useState<Said | null>(null);
+  // The ribbon across the top (0131, decision 11; Tim, 20 December: the buttons in a ribbon as on Design): the open
+  // scenario's page puts its groups and what it said there.
+  const [ribbonAt, setRibbonAt] = useState<HTMLDivElement | null>(null);
+  const [saidAt, setSaidAt] = useState<HTMLDivElement | null>(null);
 
   // Run again (SS3): the view and the date stay put, and the side says how the finish moved, once the run's results
   // come back to play.
@@ -153,7 +157,14 @@ export function ScheduleSidePanel() {
   const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
 
   return (
-    <div className="flex h-full min-h-0 text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
+    <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0}>
+      <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
+        <div ref={setRibbonAt} className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
+          {!schedule && <span className="self-center px-2 text-muted-foreground">New under Scenarios on the left makes a scenario; its buttons come here.</span>}
+        </div>
+        <div ref={setSaidAt} className="ml-auto flex max-w-[40%] min-w-0 items-center px-3" data-slot="schedule-ribbon-said" />
+      </div>
+      <div className="flex min-h-0 flex-1">
       <SideLeft>
         <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} />
       </SideLeft>
@@ -177,10 +188,11 @@ export function ScheduleSidePanel() {
           <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
             <DockEdge height={dockHeight} onHeight={setDockHeight} />
             <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: dockHeight }} data-slot="schedule-dock">
-              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} />
+              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} />
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
   );
