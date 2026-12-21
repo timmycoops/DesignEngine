@@ -109,6 +109,7 @@ fn main() {
             commands::schedule_solid_leaves,
             commands::schedule_reach,
             commands::schedule_paths,
+            commands::schedule_path_order,
             commands::schedule_period_trace,
             commands::schedule_pick,
             commands::case_headlines,

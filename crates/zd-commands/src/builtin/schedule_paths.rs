@@ -91,7 +91,8 @@ impl Command for PathsFromRates {
                 .zip(&priorities)
                 .map(|(row, pr)| {
                     let line = distinct.iter().position(|d| d == pr).expect("listed") + 1;
-                    vec![cell(row, "unit"), line.to_string(), cell(row, "process"), cell(row, "where"), String::new()]
+                    let given = [("unit", cell(row, "unit")), ("line", line.to_string()), ("process", cell(row, "process")), ("place", cell(row, "where"))];
+                    path_columns().iter().map(|c| given.iter().find(|(k, _)| k == c).map(|(_, v)| v.clone()).unwrap_or_default()).collect()
                 })
                 .collect()
         } else {
@@ -226,13 +227,26 @@ impl Command for AddToPath {
         let Body::Table(table) = &table_o.body else { unreachable!("a table") };
         let levels = table.level_names();
         let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
-        let places = zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
+        // One line: the range round the pick, the blocks inside it not picked left out (0131); rows of words where the
+        // pick spans two words of a level above the strip.
+        let one = zd_sched::paths::pick_as_line(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
+        let (places, leave) = match one {
+            Some((place, leave)) => (vec![place], leave),
+            None => (zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?, Vec::new()),
+        };
 
         let paths_o = s.paths.and_then(|id| inputs.object(id).ok());
-        let (columns, mut rows) = match paths_o.map(|x| &x.body) {
+        let (mut columns, mut rows) = match paths_o.map(|x| &x.body) {
             Some(Body::Table(t)) => words_table(t),
             _ => (path_columns(), Vec::new()),
         };
+        if !leave.is_empty() && !columns.iter().any(|c| c.eq_ignore_ascii_case("leave out") || c.eq_ignore_ascii_case("leave_out")) {
+            let k = columns.iter().position(|c| c.eq_ignore_ascii_case("advance")).unwrap_or(columns.len());
+            columns.insert(k, "leave out".into());
+            for r in &mut rows {
+                r.insert(k, String::new());
+            }
+        }
         let at = |name: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(name));
         let line = match p.line {
             Some(x) if x.is_finite() => x,
@@ -247,11 +261,12 @@ impl Command for AddToPath {
             _ => "",
         };
         for place in &places {
-            let cells = [("unit", unit.to_string()), ("line", zd_sched::paths::words_of(line)), ("process", process.to_string()), ("place", place.clone()), ("advance", advance.to_string())];
+            let cells = [("unit", unit.to_string()), ("line", zd_sched::paths::words_of(line)), ("process", process.to_string()), ("place", place.clone()), ("leave out", leave.join(", ")), ("leave_out", leave.join(", ")), ("advance", advance.to_string())];
             rows.push(columns.iter().map(|c| cells.iter().find(|(k, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default()).collect());
         }
         let picked = p.blocks.len();
-        let said = format!("{unit}'s line {} for {process} is {}, {} block{}", zd_sched::paths::words_of(line), places.join(" and "), zd_sched::amount(picked as f64), if picked == 1 { "" } else { "s" });
+        let out = if leave.is_empty() { String::new() } else { format!(", {} inside it left out", leave.len()) };
+        let said = format!("{unit}'s line {} for {process} is {}{out}, {} block{}", zd_sched::paths::words_of(line), places.join(" and "), zd_sched::amount(picked as f64), if picked == 1 { "" } else { "s" });
         match paths_o {
             Some(x) => {
                 let Body::Table(t) = &x.body else { return Err(CommandError::Invalid(format!("{}'s paths {} isn't a table", o.name, x.name))) };
@@ -286,6 +301,17 @@ pub struct PathLineView {
     pub line: f64,
     pub process: String,
     pub place: String,
+    /// Its place with each range it names by name, for a person to read (0113).
+    pub place_said: String,
+    /// The levels it walks first, and the nodes taken onto it and left off it by hand, by key (0131).
+    pub order: Vec<String>,
+    pub add: Vec<String>,
+    pub leave_out: Vec<String>,
+    /// The leaves taken on by hand that its place doesn't keep, those its place keeps left off, and the nodes named by
+    /// hand that no leaf of the table is under now.
+    pub added: usize,
+    pub left: usize,
+    pub gone: Vec<String>,
     pub advance: bool,
     /// The tasks it takes (those a line above doesn't), their quantity in the process's unit, and the operating hours
     /// at each unit's rate.
@@ -348,8 +374,24 @@ pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, Stri
         if blocks.is_empty() { String::new() } else { zd_sched::paths::blocks_in_words(&t, &levels, strip, block, &blocks).map(|w| w.join(" and ")).unwrap_or_default() }
     };
     let held: Vec<(usize, usize)> = reach.covered();
-    for r in &reach.rows {
-        let mut line = PathLineView { row: r.row, who: r.who.clone(), line: r.line, process: plan.processes[r.process].name.clone(), place: r.place.clone(), advance: r.advance, ..PathLineView::default() };
+    for (i, r) in reach.rows.iter().enumerate() {
+        let place_said = zd_sched::paths::place_said(&r.place, &t.ranges);
+        let mut line = PathLineView {
+            row: r.row,
+            who: r.who.clone(),
+            line: r.line,
+            process: plan.processes[r.process].name.clone(),
+            place: r.place.clone(),
+            place_said,
+            order: r.order.clone(),
+            add: r.add.clone(),
+            leave_out: r.leave_out.clone(),
+            added: reach.added[i].len(),
+            left: reach.left[i].len(),
+            gone: reach.gone.iter().filter(|g| g.0 == r.row).map(|g| g.1.clone()).collect(),
+            advance: r.advance,
+            ..PathLineView::default()
+        };
         for (u, steps) in reach.steps.iter().enumerate() {
             if !fleet.units[u].is(&r.who) {
                 continue;
@@ -399,4 +441,60 @@ pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, Stri
         });
     }
     Ok(view)
+}
+
+/// A unit's path on the scheduled table's solids (0131, decision 10): each solid its place in the unit's order (from 1,
+/// the first of its tasks the path reaches), the line and paths row that put it there, and whether it was taken on by
+/// hand. Solids the path doesn't reach are left out. Listed in the path's order, so the route runs down the list.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathOrderView {
+    pub unit: String,
+    pub ids: Vec<String>,
+    pub order: Vec<u32>,
+    pub line: Vec<f64>,
+    pub row: Vec<Option<usize>>,
+    pub added: Vec<bool>,
+    /// The tasks on its path, and how many the solids shown hold.
+    pub tasks: usize,
+    pub said: String,
+}
+
+/// A unit's path in its order on the table's solids, as its check reads its setup now. Refused while the check doesn't
+/// pass, naming why, and for a unit the equipment hasn't.
+pub fn schedule_path_order(project: &Project, id: ObjectId, unit: &str) -> Result<PathOrderView, String> {
+    let (o, table_object, t, ready) = checked_setup(project, id)?;
+    let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
+    let u = fleet.units.iter().position(|x| x.name.eq_ignore_ascii_case(unit.trim())).ok_or_else(|| format!("{} has no unit {unit}", o.name))?;
+    // Each leaf's first place on the path: its number, line, paths row and whether it was taken on by hand.
+    type Place = (u32, f64, Option<usize>, bool);
+    let mut first: Vec<Option<Place>> = vec![None; plan.words.len()];
+    let mut n = 0u32;
+    for step in &reach.steps[u] {
+        for (k, &task) in step.tasks.iter().enumerate() {
+            n += 1;
+            let from = step.from[k];
+            let by_hand = from.and_then(|row| reach.rows.iter().position(|r| r.row == row)).is_some_and(|i| reach.added[i].contains(&plan.tasks[task].row));
+            for &(leaf, _) in &plan.tasks[task].parts {
+                first[leaf].get_or_insert((n, step.line, from, by_hand));
+            }
+        }
+    }
+    let mut shown: Vec<(u32, String, f64, Option<usize>, bool)> = Vec::new();
+    for (solid, leaf) in super::schedule_setup::table_solids(project, table_object, &t, plan) {
+        if let Some((k, line, row, by_hand)) = first[leaf] {
+            shown.push((k, solid.to_string(), line, row, by_hand));
+        }
+    }
+    shown.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out = PathOrderView { unit: fleet.units[u].name.clone(), tasks: n as usize, ..PathOrderView::default() };
+    for (k, solid, line, row, by_hand) in shown {
+        out.ids.push(solid);
+        out.order.push(k);
+        out.line.push(line);
+        out.row.push(row);
+        out.added.push(by_hand);
+    }
+    let by_hand = out.added.iter().filter(|&&a| a).count();
+    out.said = format!("{}'s path: {} tasks on {} lines; {} solids shown{}", out.unit, zd_sched::amount(n as f64), reach.steps[u].iter().filter(|s| !s.tasks.is_empty()).count(), out.ids.len(), if by_hand > 0 { format!(", {by_hand} taken on by hand") } else { String::new() });
+    Ok(out)
 }
