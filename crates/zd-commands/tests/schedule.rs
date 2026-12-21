@@ -990,6 +990,19 @@ fn timing_paths_at_the_large_mine_s_size() {
     assert!(zd_commands::builtin::schedule_setup(s.project(), id).unwrap().ready);
     let open_ms = started.elapsed().as_secs_f64() * 1000.0;
     println!("paths at 140,000 tasks, 16 lines: check {check_ms:.0} ms (no paths {open_ms:.0} ms), run {run_ms:.0} ms, paths view {view_ms:.0} ms");
+    // By name (0130, S7): the scenario's tables named for a table script, its output found, and cut into months.
+    let started = std::time::Instant::now();
+    let names = zd_commands::builtin::scenario_table_names(s.project());
+    let names_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(names.iter().any(|(n, _)| n == "Big › Output schedule"), "{names:?}");
+    let started = std::time::Instant::now();
+    assert_eq!(zd_commands::builtin::part_named(s.project(), "big", "output").unwrap().1.rows(), 140_000);
+    let output_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let months = zd_commands::builtin::named_periods(s.project(), "Big", "month").unwrap();
+    let months_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(!months.labels.is_empty());
+    println!("by name at 140,000 tasks: scenario tables named {names_ms:.2} ms, output found {output_ms:.2} ms, cut into months {months_ms:.0} ms");
 }
 
 /// The equipment window's edits at the large mine's size (0131): 100 strips of 350 blocks, two seams, 140,000 tasks. EX1
@@ -1989,4 +2002,96 @@ fn the_pit_by_who_takes_what_shares_and_open_processes() {
     assert!(coal.said.contains("open to every unit with a rate"), "{}", coal.said);
     let e = zd_commands::builtin::schedule_path_map(s.project(), id, Some("Haul")).unwrap_err();
     assert!(e.contains("has no process Haul"), "{e}");
+}
+
+/// A scenario and its parts by name (0130, S7): the case worked out by hand, scenario Base run, then Wet copied from it.
+/// Base found by its name in any case; its rates by `rates` or `Rates`, its reporting periods by their words, its output
+/// by `output`; a part it hasn't, a scenario there isn't and a run not made yet each said. The output cut into months by
+/// name holds the months the Results tab has (35,000 and 65,000 m3 of waste; EX1 35 h in January). A table script reads
+/// `Base › Output schedule` by the scenario's name and the part's, and the AI script brief lists every scenario's tables
+/// so, not by the names the engine gave them.
+#[test]
+fn a_scenario_s_parts_and_its_output_are_found_by_name() {
+    use zd_commands::builtin::{BriefFor, ScriptKind, brief, named_periods, named_scenario, named_scenarios, part_named, scenario_named, scenario_table_names};
+    let mut s = session();
+    let reserves = import(&mut s, "Reserves", &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-30" })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let part = |p: &str| view.tables.iter().find(|t| t.part == p).unwrap().id;
+    let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
+        s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+    };
+    write(&mut s, part("processes"), &["process", "order", "digs", "field", "by", "on"], vec![vec!["Waste dig", "1", "yes", "Scheduled\\Waste\\volume", "", ""], vec!["Coal dig", "2", "yes", "Scheduled\\Coal\\tonnes", "", ""]]);
+    write(&mut s, part("equipment"), &["unit", "class", "calendar", "arrives", "leaves", "count"], vec![vec!["EX1", "", "Site", "", "", ""], vec!["LD1", "", "Site", "", "", ""]]);
+    write(&mut s, part("rates"), &["unit", "process", "where", "rate"], vec![vec!["EX1", "Waste dig", "", "1000"], vec!["LD1", "Coal dig", "", "500"]]);
+    write(&mut s, part("calendars"), &["calendar", "from", "hours", "availability", "utilisation", "count", "note"], vec![vec!["Site", "2027-01-30", "17.5", "", "", "", ""]]);
+
+    // Not run yet: no output, and said so.
+    let base = named_scenario(s.project(), "base", true).unwrap();
+    assert_eq!((base.id, base.output.is_none(), base.ready), (id, true, Some(true)), "{:?}", base.check);
+    assert!(part_named(s.project(), "Base", "output").unwrap_err().contains("Base has no output schedule yet: run it"));
+    assert!(named_periods(s.project(), "Base", "month").unwrap_err().contains("run it"));
+    let parts: Vec<(&str, bool)> = base.parts.iter().map(|p| (p.part.as_str(), p.owned)).collect();
+    assert_eq!(parts[0], ("table", false), "the deposit first, an input");
+    assert!(parts.contains(&("calendars", false)) && parts.contains(&("rates", true)) && parts.contains(&("periods", true)), "{parts:?}");
+    assert_eq!(base.parts.iter().find(|p| p.part == "rates").unwrap().words, "Rates");
+
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+
+    // Parts by their key or the app's words, any case.
+    let (o, t, key) = part_named(s.project(), "BASE", "Rates").unwrap();
+    assert_eq!((key, t.rows(), o.id), ("rates", 2, part("rates")));
+    assert_eq!(part_named(s.project(), "Base", "rates").unwrap().0.id, part("rates"));
+    assert_eq!(part_named(s.project(), "Base", "Reporting periods").unwrap().2, "periods");
+    assert_eq!(part_named(s.project(), "Base", "deposit").unwrap().0.id, reserves);
+    let (output, rows, _) = part_named(s.project(), "Base", "Output schedule").unwrap();
+    assert_eq!(rows.rows(), 20, "a row a unit on a task");
+    assert_eq!(part_named(s.project(), "base", "output").unwrap().0.id, output.id);
+    assert!(part_named(s.project(), "Base", "trucks").unwrap_err().starts_with("Base has no part trucks: its parts are Deposit, Starting surface"));
+    assert_eq!(scenario_named(s.project(), "Dry").unwrap_err(), "the project has no scenario named Dry: it has Base, Wet");
+    assert!(part_named(s.project(), "Wet", "output").unwrap_err().contains("Wet has no output schedule yet"), "a copy isn't run");
+    let wet_rates = part_named(s.project(), "Wet", "rates").unwrap().0.id;
+    assert_ne!(wet_rates, part("rates"), "Wet's rates are its own");
+
+    let all = named_scenarios(s.project());
+    assert_eq!(all.iter().map(|v| (v.name.as_str(), v.output.as_ref().map(|o| o.rows))).collect::<Vec<_>>(), [("Base", Some(20)), ("Wet", None)]);
+    assert!(all.iter().all(|v| v.ready.is_none() && v.check.is_empty()), "a list runs no check");
+
+    // The output cut into periods by name, as the Results tab has them.
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
+    let months = named_periods(s.project(), "Base", "by Month").unwrap();
+    assert_eq!((months.what.as_str(), months.labels.clone()), ("by month", vec!["2027-01".to_string(), "2027-02".to_string()]));
+    let waste = &months.processes["Waste dig"];
+    assert!(waste.unit == "m3" && near(waste.values[0], 35_000.0) && near(waste.values[1], 65_000.0), "{waste:?}");
+    assert!(near(months.processes["Coal dig"].values[1], 37_500.0));
+    assert!(near(months.worked["EX1"][0], 35.0) && near(months.operating["EX1"][1], 85.0));
+    assert_eq!(months.dug, [2, 8]);
+    assert_eq!(named_periods(s.project(), "Base", "years").unwrap().dug, [10]);
+    assert_eq!(named_periods(s.project(), "Base", "reporting").unwrap().labels[0], "2027-01-30 00:00");
+    assert!(named_periods(s.project(), "Base", "fortnight").unwrap_err().contains("say month, quarter, year or reporting"));
+
+    // Each scenario's own tables and output named by the scenario and the part.
+    let names: Vec<String> = scenario_table_names(s.project()).into_iter().map(|(n, _)| n).collect();
+    assert!(names.contains(&"Base › Rates".to_string()) && names.contains(&"Base › Output schedule".to_string()) && names.contains(&"Wet › Rates".to_string()), "{names:?}");
+    assert!(!names.contains(&"Wet › Output schedule".to_string()) && !names.iter().any(|n| n.ends_with("Calendars")), "inputs aren't a scenario's own");
+
+    // A table script reads Base's output by those words: waste by month, 100,000 m3 in all.
+    let script = "def run(t):\n    o = table(\"Base › Output schedule\")\n    return o.where(Process=\"Waste dig\").group([\"Unit\"])\n";
+    let ran = s.run("table.script", json!({ "table": reserves, "source": script, "name": "Waste by unit" })).unwrap();
+    let made = table(&s, created(&ran)[0]);
+    assert_eq!(words(&made, "Unit"), ["EX1"]);
+    assert!(near(numbers(&made, "Done\\Waste dig")[0], 100_000.0) && near(numbers(&made, "Hours")[0], 100.0), "{:?}", made.columns.iter().map(|c| &c.name).collect::<Vec<_>>());
+
+    // The AI script brief: a table script's other tables by the scenario's words, not the engine's names; a part's own
+    // brief says whose part it is.
+    let b = brief(s.project(), &BriefFor { kind: Some(ScriptKind::Table), table: Some(reserves), ..BriefFor::default() }).unwrap();
+    let others = b.lines().find(|l| l.starts_with("Other tables")).unwrap();
+    assert!(others.contains("`Reserves`") && !others.contains("Base"), "{others}");
+    let scenario_line = b.lines().find(|l| l.starts_with("Each scenario's tables")).unwrap();
+    assert!(scenario_line.contains("`Base › Output schedule`") && scenario_line.contains("`Wet › Rates`") && scenario_line.contains("`Start hour`"), "{scenario_line}");
+    let b = brief(s.project(), &BriefFor { kind: Some(ScriptKind::Calculated), table: Some(wet_rates), ..BriefFor::default() }).unwrap();
+    assert!(b.contains("The table `Wet › Rates`, a part of the scenario `Wet` (`table(\"Wet › Rates\")` in a table script): 2 rows."), "{}", b.lines().find(|l| l.starts_with("The table")).unwrap_or_default());
 }

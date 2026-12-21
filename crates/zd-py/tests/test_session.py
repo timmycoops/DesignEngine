@@ -497,6 +497,41 @@ def a_table_is_scheduled():
     assert [o["name"] for o in run["outputs"]] == ["Base output"], run["outputs"]  # one output a scenario (0130, S3)
 
 
+def a_scenario_is_read_by_name():
+    """A scenario and its parts by name (0130, S7): the case `a_table_is_scheduled` works by hand, made a scenario Base
+    and run. Base in any case; its rates by the part's words; its output as a table, a row a unit on a task; the output
+    cut into months; a part it hasn't refused, naming the parts it has."""
+    s = zd.Session()
+    waste, coal = r"Scheduled\Waste\volume", r"Scheduled\Coal\tonnes"
+    csv = f"Strip,Block,Seam,{waste} (m3),{coal} (t)\nS1,B1,U,10000,5000\nS1,B2,U,10000,5000\n"
+    table = s.run("table.import", name="Reserves", csv=csv)["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    processes = s.run("table.import", name="Processes", csv=f"process,field,order\nWaste dig,{waste},1\nCoal dig,{coal},2\n")["outputs"][0]["id"]
+    rates = s.run("table.import", name="Rates", csv="unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendars = s.run("table.import", name="Calendars", csv="calendar,from,hours\nSite,2027-03-01,20\n")["outputs"][0]["id"]
+    equipment = s.run("table.import", name="Equipment", csv="unit,calendar\nEX1,Site\nLD1,Site\n")["outputs"][0]["id"]
+    made = s.run("schedule.new", name="Base", table=table, processes=processes, rates=rates, calendars=calendars, equipment=equipment)
+    scenario = next(o["id"] for o in made["outputs"] if o["name"] == "Base")
+    s.run("schedule.run", schedule=scenario)
+    [base] = s.scenarios()
+    assert base["name"] == "Base" and base["output"]["rows"] == 4, base
+    assert [p["part"] for p in base["parts"]][0] == "table", base["parts"]
+    assert s.scenario("base", check=True)["ready"], "it ran, so its check passes"
+    rates = s.scenario_table("Base", "Rates")
+    assert rates["part"] == "rates" and rates["columns"]["unit"] == ["EX1", "LD1"], rates
+    output = s.output("base")
+    assert output["columns"]["Unit"] == ["EX1", "EX1", "LD1", "LD1"], output["columns"]["Unit"]
+    assert sum(v or 0 for v in output["columns"]["Done\\Waste dig"]) == 20000
+    months = s.output_periods("Base", by="month")
+    assert months["labels"] == ["2027-03"] and months["processes"]["Coal dig"]["values"] == [10000], months
+    assert months["worked"]["EX1"] == [20], months["worked"]
+    try:
+        s.scenario_table("Base", "trucks")
+        raise AssertionError("a part there isn't")
+    except zd.CommandError as e:
+        assert "Base has no part trucks" in str(e), e
+
+
 def a_csv_is_read_through_a_mapping_seen_first():
     """CSV mapping plan, ws3 (0124): the preview guesses strip > block > seam with their nodes and coal adding up; a
     column left out; table.import with the mapping makes the levels, the coal under Imported; without
@@ -540,6 +575,7 @@ def main():
     a_table_schema_is_text_both_ways()
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
+    a_scenario_is_read_by_name()
     a_csv_is_read_through_a_mapping_seen_first()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 

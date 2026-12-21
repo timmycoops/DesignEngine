@@ -617,7 +617,7 @@ impl Command for RunReserves {
         }
         // The table script steps, on the whole table each time: one run again is worked on every row (decision 11).
         // `table("Objects")` in a table step reads the Objects table, worked out only where a step names it (0103, 10).
-        let mut by_name = super::table_script::tables_by_name(inputs.objects());
+        let mut by_name = super::table_script::tables_by_name(inputs.project());
         if prepared.dataflow.steps.iter().filter(|s| s.table.is_some()).filter_map(|s| s.script()).any(crate::objects_own::reads_objects) {
             by_name.push((crate::objects_own::OBJECTS_OWN.to_string(), Arc::new(crate::objects_own::objects_rows(inputs.project()))));
         }

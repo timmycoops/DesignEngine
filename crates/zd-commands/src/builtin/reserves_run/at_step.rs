@@ -972,7 +972,7 @@ impl CaseAtStep {
             row_dataflows: Vec::new(),
         };
         let mut out = super::outcome(prepared, p, ran, stopped, started, "at a step", &setup);
-        let mut by_name = super::super::table_script::tables_by_name(project.objects());
+        let mut by_name = super::super::table_script::tables_by_name(project);
         if prepared.dataflow.steps.iter().filter(|s| s.table.is_some()).filter_map(|s| s.script()).any(crate::objects_own::reads_objects) {
             by_name.push((crate::objects_own::OBJECTS_OWN.to_string(), Arc::new(crate::objects_own::objects_rows(project))));
         }
