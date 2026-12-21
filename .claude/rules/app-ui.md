@@ -60,34 +60,38 @@ changes the map here first, in its own decision.
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
-  Across its top the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design), the open scenario's
-  side's own Scenarios group first (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms
-  shown under the tree's head), then the open scenario's page putting its groups there through a portal (`ribbonAt`)
-  and what it said at its right (`saidAt`): Scenario (Check, Run), Units and Path on Equipment, Calendars (Read a CSV,
-  Fill dates, Open in a tab) on Calendars, its run's output on Results; the dock under the view and the tree's head
-  hold no buttons of their own.
-  Down the left the tree (0130, S2; `ScenarioTree`, read from the engine's `schedule_tree`): **Inputs**,
-  shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with how many scenarios read it, then
-  **Scenarios**, each opening out into Settings, Processes, Equipment, Rates, Dependencies, Groups and Results, each
-  part marked from the open scenario's check (a tick, or how many to fix). A part picked shows in the dock (no inner
-  tab strip: the dock's head says `Base › Equipment`), but for the picked unit on Equipment: its units by class down the
-  dock's left, the unit's Path, Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
+  Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
+  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dependencies, Groups, Reporting, Output, Play,
+  each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
+  the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
+  (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
+  Run (Check, Run) and the tab's own groups, put there by the open scenario's page through a portal (`ribbonAt`; Play's
+  by the timeline, `schedule-ribbon-play`), and what it said at its right (`saidAt`, the side's own `schedule-side-said`
+  beside it): Units and Path on Equipment, Show (Reporting periods or fields) on Reporting, Calendars (Read a CSV, Fill
+  dates, Open in a tab) on a calendar's page, the output's views on Output; no part holds buttons in its card's head.
+  Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where
+  the pit matters (0132, decision 4): on Equipment above the path, on Play filling the page with the timeline under it
+  and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show). The
+  timeline stays mounted while the run is ready, hidden off Play, so the date carries across pages.
+  Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
+  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with
+  how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).
+  Equipment (Paths opens its Across units, 0132 decision 8): its units by class down the page's left, the unit's Path,
+  Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
   tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`), every column on screen, under the pit bar
   that colours the solids by units, lines or order with the route drawn (0131, S6c; `SchedulePit.tsx`,
   `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`; a colour a line as in the table, strips, blocks and
   lines named over the view by `PitLabels`), Named ranges under the units, What the paths cover as bars under the table
-  (`CoverBars`; Equipment screen plan: on Equipment the timeline, reports and check step aside, the dock takes the larger
-  share and the view goes to plan, its camera put back on leaving), Edit on the pit and Line from pick in the Path
+  (`CoverBars`; Equipment screen plan: the equipment takes the larger share and the view goes to plan, its camera put
+  back on leaving), Edit on the pit and Line from pick in the Path
   group, Across units in the Units group; a calendar or downtime is edited through a scenario that reads
   it, the deposit and parameter tables open on Tables. New and Copy open their forms under the Scenarios head, Copy's form swapping any
   input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and
-  results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. In the middle
-  the view itself, lent
-  by Design's view panel while this side is in front (`viewport/viewHome.ts`: `lendView`, `returnView`; never a second
+  results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. The view is
+  lent by Design's view panel while a page shows it (`viewport/viewHome.ts`: `lendView`, `returnView`; never a second
   canvas), the run playing on its table's solids (`viewport/schedulePlay.ts`, nothing written on a solid, put back on
-  leaving); the timeline always under it (`Timeline`: play, back and on a period, the date dragged, speed, Follow the
-  work; Space tapped plays, ← → step); under that the schedule's setup and results (`ScheduleSetup`), folded while it
-  plays. The schedule picked, and the part shown, live in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
+  leaving); the timeline (`Timeline`: back and on a period, the date dragged, the units; Space tapped plays, ← → step;
+  play, the look, pins, Follow and the speed on the ribbon). The schedule picked, and the part shown, live in `workspace/scheduleSide.ts`; `openSchedule(id)` opens it from anywhere, and a
   schedule asked for on Tables (`openItem('schedule', …)`) opens here. The side in front is `workspace/sideNow.ts`.
   One set of design objects: what the side shows is the project's layers, never a copy. SS5: the left is Scenarios |
   Layers, Layers the one tree shown only (`LayersPanel showOnly`: ticks, hide, opacity, colour, filters, zoom, pick; new,
