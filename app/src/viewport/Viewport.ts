@@ -140,6 +140,17 @@ const SURFACE_FARTHER_SLOPE = 1;
 const SURFACE_FARTHER_UNITS = 2;
 
 /** How a drawn surface looks; see `Viewport.setLook`. */
+/**
+ * A row's or a unit's reach on the pit (0123, SS3): solids in `levelOf` strong (2) or pale (1) in `colour`; since 0131's
+ * S6c also solids each in their own colour (`paint`, by units, lines or order) and blocks with nothing to dig dotted.
+ */
+export interface Reach {
+  levelOf: ReadonlyMap<string, number>;
+  colour: number;
+  paint?: ReadonlyMap<string, number>;
+  dotted?: ReadonlySet<string>;
+}
+
 export interface SurfaceLook {
   /** The layer's colour, drawn when not by RL. */
   colour: number;
@@ -191,7 +202,9 @@ export class Viewport {
   /** The layers a schedule is playing on, with their tables (decision 0123). */
   private playing: { group: THREE.Group; table: PlayTable; material: THREE.NodeMaterial; reachOnly?: boolean; reachOn?: boolean }[] = [];
   /** A rates row or a unit shown on the pit (SS3), kept as a run starts or stops playing. */
-  private reachShown: { levelOf: ReadonlyMap<string, number>; colour: number } | null = null;
+  private reachShown: Reach | null = null;
+  /** A unit's route through its path's blocks (0131, S6c), drawn over the solids. */
+  private route: THREE.Group | null = null;
   private playPalette: THREE.DataTexture | null = null;
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
@@ -1107,7 +1120,7 @@ export class Viewport {
    * (2) or pale (1) in `colour`, the rest grey, over whatever plays; none puts the play back. Layers not playing take a
    * table of their own for it. Returns how many solids it shows on layers on show.
    */
-  showReach(reach: { levelOf: ReadonlyMap<string, number>; colour: number } | null): number {
+  showReach(reach: Reach | null): number {
     this.reachShown = reach;
     if (!reach) {
       play.reach.value = 0;
@@ -1138,20 +1151,54 @@ export class Viewport {
       const flags = group.userData.flags as SolidFlags | null | undefined;
       const first = group.children.find((c) => !c.userData.level) as THREE.Mesh | undefined;
       if (!flags || !first || !(first.material instanceof THREE.MeshStandardNodeMaterial)) continue;
-      if (!flags.ids.some((id) => reach.levelOf.has(id))) continue;
+      if (!flags.ids.some((id) => reach.levelOf.has(id) || reach.paint?.has(id) || reach.dotted?.has(id))) continue;
       const table = new PlayTable(flags, [], () => undefined);
       group.userData.playing = true;
       this.playing.push({ group, table, material: first.material, reachOnly: true });
     }
     let shown = 0;
     for (const p of this.playing) {
-      const n = p.table.setReach(reach.levelOf);
+      const n = p.table.setReach(reach.levelOf, reach.paint, reach.dotted);
       // Its shader put on once; a reach asked again only rewrites the numbers.
       if (!p.reachOn) p.table.applyReach(p.material, p.group.userData.flags as SolidFlags);
       p.reachOn = true;
       if (p.group.visible) shown += n;
     }
     return shown;
+  }
+
+  /**
+   * A route through points in the view's coordinates (0131, S6c): a line from block to block in the path's order, a dot
+   * on each and a bigger one where it starts, over the solids; none takes it away.
+   */
+  showRoute(points: readonly THREE.Vector3[] | null, colour = 0x111827): void {
+    if (this.route) {
+      this.overlay.remove(this.route);
+      this.route.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        (m.material as THREE.Material | undefined)?.dispose();
+      });
+      this.route = null;
+    }
+    if (!points || points.length === 0) return;
+    const group = new THREE.Group();
+    group.name = 'route';
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points as THREE.Vector3[]), new THREE.LineBasicNodeMaterial({ color: colour, depthTest: false, transparent: true, opacity: 0.85 }));
+    const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points as THREE.Vector3[]), new THREE.PointsNodeMaterial({ color: colour, size: 5, sizeAttenuation: false, depthTest: false }));
+    const start = new THREE.Points(new THREE.BufferGeometry().setFromPoints([points[0]]), new THREE.PointsNodeMaterial({ color: colour, size: 11, sizeAttenuation: false, depthTest: false }));
+    for (const o of [line, dots, start]) {
+      o.renderOrder = 10;
+      group.add(o);
+    }
+    this.route = group;
+    this.overlay.add(group);
+  }
+
+  /** How many points the route on show has; 0 for none. */
+  get routePoints(): number {
+    const line = this.route?.children[0] as THREE.Line | undefined;
+    return line ? line.geometry.getAttribute('position').count : 0;
   }
 
   get isPlaying(): boolean {

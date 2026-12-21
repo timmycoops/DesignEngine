@@ -1,4 +1,4 @@
-import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, Grid3x3, ListPlus, Play, Plus, Scissors, UserMinus, UserPlus, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
@@ -12,6 +12,7 @@ import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { type PathEdit, unitLines, UnitPath } from './SchedulePath';
+import { AcrossUnits, PitBar } from './SchedulePit';
 import { nextLine } from './pathLines';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -164,6 +165,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [unitTab, setUnitTab] = useState<UnitTab>('path');
   const [pathRow, setPathRow] = useState<number | null>(null);
   const [naming, setNaming] = useState<number | null>(null);
+  const [hoverRow, setHoverRow] = useState<number | null>(null);
+  const [across, setAcross] = useState(false);
+  const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
 
   // Every edit waits for the one before it, so rows written whole never cross.
@@ -212,11 +216,15 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (quiet) setReach(null);
   }, [quiet]);
   // A row or a unit shown on the pit: asked again as the setup changes, put back as it's let go or the dock goes.
+  // The pit's paint on Equipment (S6c) is its own: only a reach shown here is put back here.
+  const reachWas = useRef(false);
   useEffect(() => {
     if (!reach || !view) {
-      viewportNow()?.showReach(null);
+      if (reachWas.current) viewportNow()?.showReach(null);
+      reachWas.current = false;
       return;
     }
+    reachWas.current = true;
     let live = true;
     scheduleReach(view.id, reach)
       .then((r) => {
@@ -333,10 +341,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             <RibbonButton icon={<UserMinus />} disabled={!picked || picked.row === undefined} onClick={() => void removeUnit()} title="Takes the picked unit out of the equipment table; rates and path lines naming it stay until removed" slot="schedule-remove-unit">
               Remove unit
             </RibbonButton>
+            <RibbonButton icon={<Grid3x3 />} pressed={across} onClick={() => setAcross(!across)} title="Across units: each range a row, each unit a column, the line it is on that unit's path" slot="schedule-across-units">
+              Across units
+            </RibbonButton>
           </RibbonRow>
         </RibbonGroup>
       )}
-      {atEquipment && unitTab === 'path' && (
+      {atEquipment && unitTab === 'path' && !across && (
         <RibbonGroup name="Path">
           <RibbonRow>
             <RibbonButton icon={<ListPlus />} disabled={!picked || !pathsT} onClick={() => void newLine()} title={picked ? `A line last on ${picked.name}'s path, everywhere until its cells are typed` : 'Pick a unit first'} slot="schedule-new-line">
@@ -364,6 +375,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             <RibbonButton icon={<BookmarkPlus />} disabled={linePicked === null} onClick={() => setNaming(linePicked)} title="The picked line saved as a named range on the table, the line naming it" slot="schedule-save-range">
               Save as a range
             </RibbonButton>
+            <span ref={setPitSlot} className="contents" data-slot="schedule-pit-buttons" />
           </RibbonRow>
         </RibbonGroup>
       )}
@@ -429,10 +441,24 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           {show === 'equipment' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
+            {show === 'equipment' && across && (
+              <AcrossUnits
+                view={view}
+                units={units}
+                onOpen={(who, row) => {
+                  setPick(units.find((u) => same(u.name, who))?.name ?? units.find((u) => same(u.cls, who))?.name ?? null);
+                  setUnitTab('path');
+                  setPathRow(row);
+                  setAcross(false);
+                }}
+              />
+            )}
             {show === 'equipment' &&
+              !across &&
               (picked ? (
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
-                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} naming={naming} onNaming={setNaming} />
+                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} />
+                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} />
                 </UnitCard>
               ) : (
                 <Empty words="No units yet: New unit makes one." />

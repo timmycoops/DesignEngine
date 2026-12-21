@@ -1,0 +1,321 @@
+// The pit on the Schedule side's Equipment (decision 0131, S6c): the picked unit's paths seen on the view of the table's
+// solids from above, coloured by units, lines or order (Order plays), a hovered or picked line's blocks lit and its route
+// drawn block to block; Edit on the pit, where a click or a box over the solids takes a block on the picked line off it
+// and puts one off it on, a stroke one revision; a pick made into a line; a picked block's why; and Across units.
+import { Pause, Pencil, Play, SquareDashedMousePointer } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import * as THREE from 'three/webgpu';
+import { type PathMapView, type PathOrderView, schedulePathMap, schedulePathOrder, schedulePick, type SchedulePickView, scheduleReach, type ScheduleSetupView } from '@/bridge';
+import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { cn } from 'cn';
+import { useWorkspace } from '@/workspace/context';
+import { PLAY_COLOURS } from '@/viewport/schedulePlay';
+import { type PathEdit, type PathUnit, usePathsView } from './SchedulePath';
+import { acrossUnits, blocksPicked, ON_NO_PATH, paintByLines, paintByOrder, paintByUnits, type PitBy, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
+import { RibbonButton } from './TableRibbon';
+
+type PitShown = PitBy | 'off';
+const SHOWN: readonly PitShown[] = ['off', 'units', 'lines', 'order'];
+const SHOWN_WORDS: Record<PitShown, string> = { off: 'Off', ...PIT_WORDS };
+const SHOWN_TIPS: Record<PitShown, string> = {
+  off: 'The pit as it is',
+  units: 'Each block in the colour of the unit whose path takes it first (charcoal: a task no path takes; dotted: nothing to dig)',
+  lines: "The unit's path, a shade a line, first dark to last pale",
+  order: 'The order the unit digs its blocks, dark first to pale last; Play walks it',
+};
+
+const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** A view read again as the setup changes; null while the check refuses it, with why. */
+function useAsked<T>(ask: (() => Promise<T>) | null, deps: unknown[]): { value: T | null; why: string } {
+  const [state, setState] = useState<{ value: T | null; why: string }>({ value: null, why: '' });
+  useEffect(() => {
+    if (!ask) return setState({ value: null, why: '' });
+    let live = true;
+    ask()
+      .then((value) => live && setState({ value, why: '' }))
+      .catch((e) => live && setState({ value: null, why: String(e) }));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return state;
+}
+
+/**
+ * The pit bar over a unit's Path tab: what colours the pit, the process, Play, and what it says; Edit on the pit and Line
+ * from pick in the ribbon's Path group (`ribbonSlot`). `pathRow` and `hoverRow` count the Paths table's rows from 0.
+ * `paused` while a row or unit is shown from a Show button, or the run plays: the pit is theirs then.
+ */
+export function PitBar({
+  view,
+  unit,
+  edit,
+  pathRow,
+  hoverRow,
+  paused,
+  playing,
+  ribbonSlot,
+  onPathRow,
+}: {
+  view: ScheduleSetupView;
+  unit: PathUnit;
+  edit: PathEdit;
+  pathRow: number | null;
+  hoverRow: number | null;
+  paused: boolean;
+  playing: boolean;
+  ribbonSlot: HTMLElement | null;
+  onPathRow: (row: number | null) => void;
+}) {
+  const { viewportNow, selection, summary, select } = useWorkspace();
+  const [shown, setShown] = useState<PitShown>('lines');
+  const [process, setProcess] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [upTo, setUpTo] = useState<number | null>(null);
+  const [painted, setPainted] = useState(0);
+  const map = useAsked<PathMapView>(() => schedulePathMap(view.id, process), [view, process]);
+  const order = useAsked<PathOrderView>(() => schedulePathOrder(view.id, unit.name), [view, unit.name]);
+  const row1 = pathRow === null ? null : pathRow + 1;
+  const kept = useAsked<Set<string>>(editing && row1 !== null ? () => scheduleReach(view.id, { pathRow: row1 }).then((r) => new Set(r.ids)) : null, [view, editing, row1]);
+  const lit = hoverRow !== null ? hoverRow + 1 : row1;
+  const k = map.value ? map.value.units.findIndex((u) => same(u, unit.name)) : -1;
+  const colour = k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb;
+  const inMap = useMemo(() => new Set(map.value?.ids ?? []), [map.value]);
+  const pickedSolids = selection.filter((id) => inMap.has(id));
+
+  // The pit painted, and the route drawn, as what it shows changes; put back as the bar goes.
+  const origin = summary?.origin ?? [0, 0, 0];
+  useEffect(() => {
+    const viewport = viewportNow();
+    if (!viewport || paused) return;
+    if (playing) {
+      viewport.showReach(null);
+      viewport.showRoute(null);
+      return;
+    }
+    const m = map.value, o = order.value;
+    let paint = null;
+    if (editing && kept.value) {
+      paint = { paint: new Map<string, number>(), levelOf: new Map([...kept.value].map((id) => [id, 2])), dotted: new Set(m ? m.ids.filter((_, i) => !m.task[i]) : []) };
+    } else if (shown === 'units' && m) paint = paintByUnits(m, PLAY_COLOURS);
+    else if (shown === 'lines' && o) paint = paintByLines(o, m, colour, lit);
+    else if (shown === 'order' && o) paint = paintByOrder(o, m, lit, upTo);
+    if (!paint) {
+      viewport.showReach(null);
+      viewport.showRoute(null);
+      setPainted(0);
+      return;
+    }
+    setPainted(viewport.showReach({ ...paint, colour }));
+    const route = o && (editing || shown !== 'units') ? routeOf(o, lit, upTo) : [];
+    const at = new Map(o?.ids.map((id, i) => [id, o.at[i]]) ?? []);
+    const points = route.flatMap((id) => {
+      const p = at.get(id);
+      return p ? [new THREE.Vector3(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2] + 0.5)] : [];
+    });
+    viewport.showRoute(points.length > 1 ? points : null, 0x111827);
+  }, [viewportNow, paused, playing, map.value, order.value, editing, kept.value, shown, colour, lit, upTo, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      viewportNow()?.showReach(null);
+      viewportNow()?.showRoute(null);
+    },
+    [viewportNow],
+  );
+
+  // Order plays: the path walked block by block, those not reached yet pale, the route drawn as far as it's got.
+  const frame = useRef(0);
+  const play = () => {
+    const o = order.value;
+    if (!o || o.order.length === 0) return;
+    if (upTo !== null) {
+      cancelAnimationFrame(frame.current);
+      return setUpTo(null);
+    }
+    const n = Math.max(...o.order);
+    const seconds = Math.min(12, Math.max(3, n / 40));
+    const start = performance.now();
+    const step = (now: number) => {
+      const at = Math.min(n, Math.floor(((now - start) / 1000 / seconds) * n) + 1);
+      setUpTo(at);
+      if (at < n) frame.current = requestAnimationFrame(step);
+      else frame.current = requestAnimationFrame(() => setUpTo(null));
+    };
+    frame.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Edit on the pit: each pick in the view while a line is picked is a stroke, one revision; the pick let go after.
+  const done = useRef('');
+  useEffect(() => {
+    const m = map.value;
+    if (!editing || row1 === null || !m || !kept.value || pickedSolids.length === 0) return;
+    const key = `${row1}:${pickedSolids.join(',')}`;
+    if (done.current === key) return;
+    done.current = key;
+    const { putOn, takeOff } = strokeOn(m, pickedSolids, kept.value);
+    select(null);
+    void edit.run('schedule.path_line_blocks', { schedule: view.id, row: row1, put_on: putOn, take_off: takeOff });
+  }, [editing, row1, map.value, kept.value, pickedSolids.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pathsT = view.tables.find((x) => x.part === 'paths') ?? null;
+  const lineFromPick = async () => {
+    const m = map.value;
+    if (!m) return;
+    const blocks = blocksPicked(m, pickedSolids);
+    if (blocks.length === 0) return;
+    const at = pathsT?.rows.length ?? 0;
+    if (await edit.run('schedule.add_to_path', { schedule: view.id, unit: unit.name, process: m.process, blocks })) {
+      select(null);
+      onPathRow(at);
+    }
+  };
+
+  // A picked block's why: who may dig it, by the line it's on, the first choice and changes by hand named.
+  const one = !editing && pickedSolids.length === 1 ? pickedSolids[0] : null;
+  const why = useAsked<SchedulePickView | null>(one ? () => schedulePick(view.id, one) : null, [view, one]);
+
+  const said = editing
+    ? row1 === null
+      ? 'Edit on the pit: pick a line of the path first'
+      : `Edit on the pit: a click or a box over the blocks takes those on line row ${row1} off it and puts the rest on, one undo each`
+    : shown === 'units'
+      ? (map.value?.said ?? map.why)
+      : shown === 'off'
+        ? ''
+        : `${order.value?.said ?? order.why}${upTo !== null ? ` — playing, ${upTo.toLocaleString()} of ${Math.max(...(order.value?.order ?? [0])).toLocaleString()}` : ''}`;
+  const processes = map.value?.processes ?? [];
+
+  return (
+    <div className="mb-2 flex flex-col gap-1.5" data-slot="pit-bar" data-shown={shown} data-editing={editing ? 'yes' : 'no'} data-painted={painted} data-process={map.value?.process ?? ''} data-up-to={upTo ?? ''}>
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1">
+        <span className="font-semibold">On the pit</span>
+        <span data-slot="pit-shown">
+          <Choice value={shown} options={SHOWN} labels={SHOWN_WORDS} onChange={(v) => (setShown(v), setUpTo(null))} label={SHOWN_TIPS[shown]} />
+        </span>
+        <Select className="h-7 w-32" aria-label="The process the pit and a pick's line are for" value={map.value?.process ?? process ?? ''} onChange={(e) => setProcess(e.target.value)} data-slot="pit-process">
+          {processes.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </Select>
+        {shown === 'order' && (
+          <PanelButton row variant={upTo !== null ? 'default' : 'outline'} disabled={!order.value?.ids.length} onClick={play} title="Walks the path block by block, the route drawn as far as it's got" data-slot="pit-play">
+            {upTo !== null ? <Pause /> : <Play />}
+            {upTo !== null ? 'Stop' : 'Play'}
+          </PanelButton>
+        )}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground" title={said} data-slot="pit-said">
+          {said}
+        </span>
+      </div>
+      {shown === 'units' && map.value && !editing && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-legend">
+          {map.value.units.map((u, i) => (
+            <span key={u} className="inline-flex items-center gap-1">
+              <span className="inline-block size-2.5 rounded-sm" style={{ background: `#${PLAY_COLOURS[i % PLAY_COLOURS.length].toString(16).padStart(6, '0')}` }} />
+              {u}
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block size-2.5 rounded-sm" style={{ background: `#${ON_NO_PATH.toString(16)}` }} />
+            on no path
+          </span>
+          <span>dotted: nothing to dig · a shared block shows its first choice</span>
+        </div>
+      )}
+      {why.value && one && <BlockWhy pick={why.value} />}
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonButton icon={<Pencil />} pressed={editing} disabled={!pathsT} onClick={() => (setEditing(!editing), select(null))} title="With a line picked, a click or a box over the blocks takes those on the line off it and puts the rest on (one undo a stroke)" slot="schedule-edit-on-pit">
+              Edit on the pit
+            </RibbonButton>
+            <RibbonButton icon={<SquareDashedMousePointer />} disabled={editing || !pathsT || pickedSolids.length === 0} onClick={() => void lineFromPick()} title={`The blocks picked on the pit as a line last on ${unit.name}'s path: the range round them, those inside it not picked left out`} slot="schedule-line-from-pick">
+              Line from pick
+            </RibbonButton>
+          </>,
+          ribbonSlot,
+        )}
+    </div>
+  );
+}
+
+/** Who may dig a picked block, by process, each unit by the line it's on, the first choice first. */
+function BlockWhy({ pick }: { pick: SchedulePickView }) {
+  const by = new Map<string, SchedulePickView['diggers']>();
+  for (const d of pick.diggers) by.set(d.process, [...(by.get(d.process) ?? []), d]);
+  return (
+    <div className="rounded-md border border-border px-2 py-1" data-slot="pit-why" data-words={pick.leaf.words.join(' › ')}>
+      <div className="font-semibold">{pick.leaf.words.join(' › ')}</div>
+      {by.size === 0 && <div className="text-muted-foreground">{pick.diggers_note ?? "No unit's path takes it."}</div>}
+      {[...by].map(([process, ds]) => (
+        <div key={process} className="flex flex-wrap gap-x-2" data-slot="pit-why-process" data-process={process}>
+          <span className="text-muted-foreground">{process}:</span>
+          {ds.map((d) => (
+            <span key={`${d.unit}-${d.line}`} className={cn(d.first && 'font-semibold', d.left_out && 'line-through text-muted-foreground')}>
+              {d.unit} {d.path_row === null ? '(open: no path names it)' : `line ${d.line}`}
+              {d.first ? ', first choice' : ''}
+              {d.added ? ', taken on by hand' : ''}
+              {d.left_out ? ', left off by hand' : ''}
+            </span>
+          ))}
+        </div>
+      ))}
+      {pick.diggers_note && by.size > 0 && <div className="text-muted-foreground">{pick.diggers_note}</div>}
+    </div>
+  );
+}
+
+/**
+ * Across units (decision 12): a range a row, a unit a column, each cell the line it's on that unit's path. A cell opens
+ * that unit's path with the line picked.
+ */
+export function AcrossUnits({ view, units, onOpen }: { view: ScheduleSetupView; units: readonly PathUnit[]; onOpen: (unit: string, row: number) => void }) {
+  const { paths, why } = usePathsView(view);
+  if (!paths) return <div className="text-muted-foreground" data-slot="across-units">{why ? `Across units waits for the check: ${why}` : 'Reading the paths…'}</div>;
+  const across = acrossUnits(paths.lines, units.map((u) => u.name));
+  if (across.rows.length === 0) return <div className="text-muted-foreground" data-slot="across-units">No path lines yet: a unit's Path tab writes them.</div>;
+  const isUnit = new Set(units.map((u) => u.name.toLowerCase()));
+  return (
+    <div className="flex flex-col gap-2" data-slot="across-units" data-rows={across.rows.length} data-columns={across.columns.length}>
+      <p className="text-muted-foreground">Each range a row, each unit a column: the line it is on that unit's path. A class's column holds the lines every unit of it shares. Click a line to open it.</p>
+      <div className="overflow-auto">
+        <table className="text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              <th className="px-2 py-1 font-medium">Process</th>
+              <th className="px-2 py-1 font-medium">Range</th>
+              {across.columns.map((c) => (
+                <th key={c} className={cn('px-2 py-1 text-center font-medium', !isUnit.has(c.toLowerCase()) && 'italic')}>
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {across.rows.map((r) => (
+              <tr key={`${r.process}|${r.place}`} className="border-t border-border" data-slot="across-row" data-place={r.place}>
+                <td className="px-2 py-1 text-muted-foreground">{r.process}</td>
+                <td className="px-2 py-1">{r.place}</td>
+                {r.cells.map((cell, c) => (
+                  <td key={across.columns[c]} className="px-2 py-1 text-center" data-slot="across-cell" data-unit={across.columns[c]} data-lines={cell.map((x) => x.line).join(',')}>
+                    {cell.map((x) => (
+                      <TextButton key={x.row} onClick={() => onOpen(across.columns[c], x.row - 1)} title={`Open ${across.columns[c]}'s path at this line`}>
+                        {x.line}
+                      </TextButton>
+                    ))}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

@@ -6,7 +6,7 @@
 // The motion (SS2): a block eases to its share dug and is on screen at least half a second at any speed, so faces advance
 // rather than blink out; once dug, its floor glows in its unit's colour and fades.
 import * as THREE from 'three/webgpu';
-import { abs, attribute, clamp, dot, float, int, ivec2, max, min, mix, positionLocal, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { GLOW_SECONDS, MIN_SECONDS, shownFinish, UnitTasks } from './playMotion';
 import type { SolidFlags } from './solidFlags';
 
@@ -158,7 +158,8 @@ export class PlayTable {
   readonly times: THREE.DataTexture;
   readonly units: THREE.DataTexture;
   readonly axes: THREE.DataTexture;
-  /** Each solid's reach (SS3) in its first number: 2 strong, 1 pale, 0 none. */
+  /** Each solid's reach (SS3) in its first number: 2 strong, 1 pale, 0 none; 3 its own colour in the other three (0131,
+   * S6c), -1 dotted (a block with nothing to dig). */
   readonly reach: THREE.DataTexture;
   private readonly reachData: Float32Array;
   private readonly ids: readonly string[];
@@ -213,18 +214,28 @@ export class PlayTable {
     this.unitTasks = new UnitTasks(all);
   }
 
-  /** Each solid's reach from `levelOf` by id (none for every solid at 0); how many this layer shows. */
-  setReach(levelOf: ReadonlyMap<string, number> | null): number {
+  /**
+   * Each solid's reach from `levelOf` by id (none for every solid at 0), or its own colour from `paint` (0131, S6c), or
+   * dotted where `dotted` has it; how many this layer shows strong, pale or painted.
+   */
+  setReach(levelOf: ReadonlyMap<string, number> | null, paint?: ReadonlyMap<string, number> | null, dotted?: ReadonlySet<string> | null): number {
     this.reachData.fill(0);
     let shown = 0;
-    if (levelOf)
-      this.ids.forEach((id, k) => {
-        const l = levelOf.get(id);
-        if (l) {
-          this.reachData[4 * k] = l;
-          shown++;
-        }
-      });
+    const colour = new THREE.Color();
+    this.ids.forEach((id, k) => {
+      const hex = paint?.get(id);
+      if (hex !== undefined) {
+        colour.setHex(hex);
+        this.reachData.set([3, colour.r, colour.g, colour.b], 4 * k);
+        shown++;
+        return;
+      }
+      const l = levelOf?.get(id);
+      if (l) {
+        this.reachData[4 * k] = l;
+        shown++;
+      } else if (dotted?.has(id)) this.reachData[4 * k] = -1;
+    });
     this.reach.needsUpdate = true;
     return shown;
   }
@@ -382,11 +393,17 @@ export class PlayTable {
     const before = material.userData.beforePlay as { maskNode: THREE.Node | null };
     const solid = attribute('solid', 'float').add(0.5).floor();
     const at = ivec2(int(solid.mod(WIDTH)), int(solid.div(WIDTH).floor()));
-    const level = textureLoad(this.reach, at).x;
-    const strong = step(float(1.5), level);
-    const pale = step(float(0.5), level).mul(float(1).sub(strong));
-    const colour = mix(mix(vec3(0.86, 0.86, 0.86), mix(play.reachColour, vec3(1, 1, 1), float(0.6)), pale), play.reachColour, strong);
-    material.colorNode = varying(colour) as unknown as THREE.Node<'vec3'>;
+    const texel = textureLoad(this.reach, at);
+    const level = texel.x;
+    const strong = step(float(1.5), level).mul(step(level, float(2.5)));
+    const pale = step(float(0.5), level).mul(step(level, float(1.5)));
+    const painted = step(float(2.5), level);
+    const dotted = step(level, float(-0.5));
+    const colour = mix(mix(mix(vec3(0.86, 0.86, 0.86), mix(play.reachColour, vec3(1, 1, 1), float(0.6)), pale), play.reachColour, strong), texel.yzw, painted);
+    // A block with nothing to dig (0131, decision 9): grey, dotted darker every 4 m in plan, worked out where it's drawn.
+    const cell = fract(positionWorld.xy.div(4)).sub(0.5);
+    const dot = float(1).sub(step(float(0.18), length(cell))).mul(dotted);
+    material.colorNode = mix(varying(colour) as unknown as THREE.Node<'vec3'>, vec3(0.55, 0.55, 0.55), dot) as unknown as THREE.Node<'vec3'>;
     material.positionNode = positionLocal.mul(float(1).sub(flags.hidden));
     material.maskNode = before.maskNode;
     material.needsUpdate = true;

@@ -74,7 +74,7 @@ export function unitLines(t: SetupTableView | null, unit: string): UnitLine[] {
 /** The rows a unit's lines hold, in the order the path takes them. */
 const rowsInOrder = (lines: readonly UnitLine[]) => lines.flatMap((l) => l.rows);
 
-export function UnitPath({ view, unit, edit, picked, onPick, naming, onNaming }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit; picked: number | null; onPick: (row: number | null) => void; naming: number | null; onNaming: (row: number | null) => void }) {
+export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, onNaming }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit; picked: number | null; onPick: (row: number | null) => void; onHover?: (row: number | null) => void; naming: number | null; onNaming: (row: number | null) => void }) {
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
   const { paths, why } = usePathsView(view);
   const ranges = useRanges(view);
@@ -129,6 +129,11 @@ export function UnitPath({ view, unit, edit, picked, onPick, naming, onNaming }:
     if (picked === row) onPick(null);
   };
   const onKey = (e: KeyboardEvent, row: number) => {
+    // Esc lets the picked line go (0080), so the pit shows the whole path again.
+    if (e.key === 'Escape' && picked === row && !(e.target as HTMLElement).closest('input, select')) {
+      e.preventDefault();
+      return onPick(null);
+    }
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     e.preventDefault();
     move(row, e.key === 'ArrowUp' ? -1 : 1);
@@ -197,6 +202,9 @@ export function UnitPath({ view, unit, edit, picked, onPick, naming, onNaming }:
                     key={row}
                     className={cn('border-t border-border', picked === row && 'bg-selection', dragging !== null && 'cursor-grabbing')}
                     onClick={() => onPick(row)}
+                    title="Click to pick the line; Esc lets it go"
+                    onMouseEnter={() => onHover?.(row)}
+                    onMouseLeave={() => onHover?.(null)}
                     onKeyDown={(e) => onKey(e, row)}
                     onDragOver={(e) => dragging !== null && e.preventDefault()}
                     onDrop={(e) => drop(e, row)}
@@ -371,6 +379,7 @@ export function UnitPath({ view, unit, edit, picked, onPick, naming, onNaming }:
         Tinted cells come from a named range: changing them changes the range for every path that names it. Of the released tasks on its path, {unit.name} takes the one on its earliest line, then in that line's order; dependencies still decide when a task is released.
       </p>
       <NamedRanges view={view} unit={unit} ranges={ranges} edit={edit} lines={lines} />
+      {paths && <PathCover paths={paths} unit={unit} />}
     </div>
   );
 }
@@ -500,6 +509,42 @@ function NamedRanges({ view, unit, ranges, edit, lines }: { view: ScheduleSetupV
               </div>
             );
           })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * What the paths cover and why (0131, decision 13), from S5's view: each process open to every unit with a rate, or its
+ * shared blocks and blocks on no path; and every line changed by hand, by what it took on and left off.
+ */
+function PathCover({ paths, unit }: { paths: PathsView; unit: PathUnit }) {
+  const changed = paths.lines.filter((l) => l.add.length > 0 || l.leave_out.length > 0 || l.gone.length > 0);
+  return (
+    <section className="border-t border-border pt-2" data-slot="unit-path-cover">
+      <h3 className="font-semibold">What the paths cover</h3>
+      <div className="flex flex-col gap-0.5">
+        {paths.processes.map((p) => (
+          <div key={p.process} data-slot="unit-path-cover-process" data-process={p.process} data-gap={p.gap} data-shared={p.shared} data-open={p.open ? 'yes' : 'no'}>
+            <span className="font-medium">{p.process}</span>
+            <span className="text-muted-foreground">
+              {': '}
+              {p.open
+                ? 'open: no path names it, so every unit with a rate digs it anywhere'
+                : [p.shared ? `${p.shared.toLocaleString()} block${p.shared === 1 ? '' : 's'} on more than one path (${p.shared_where})` : 'no block on two paths', p.gap ? `${p.gap.toLocaleString()} on no path (${p.gap_where}; ${fmt(p.gap_quantity, 0)} ${p.unit})` : 'none on no path'].join('; ')}
+            </span>
+          </div>
+        ))}
+      </div>
+      {changed.length > 0 && (
+        <div className="mt-1 flex flex-col gap-0.5" data-slot="unit-path-cover-changes">
+          <span className="text-muted-foreground">Changed by hand:</span>
+          {changed.map((l) => (
+            <div key={l.row} className={cn(same(l.who, unit.name) && 'font-medium')} data-slot="unit-path-cover-change" data-row={l.row}>
+              {l.who} line {fmt(l.line, l.line % 1 ? 1 : 0)}: {[l.add.length ? `took on ${l.add.map(keyWhere).join(', ')}` : '', l.leave_out.length ? `left off ${l.leave_out.map(keyWhere).join(', ')}` : '', l.gone.length ? `${l.gone.length} no longer in the table` : ''].filter(Boolean).join('; ')}
+            </div>
+          ))}
         </div>
       )}
     </section>

@@ -642,9 +642,83 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="LD1"]')))?.click();
   const pathCopied = await until(() => (q('[data-slot="unit-path"][data-unit="LD1"]')?.getAttribute('data-lines') === '3' ? true : null), 10_000);
   expect('Copy path to LD1: LD1 has the three lines', !!pathCopied, { lines: q('[data-slot="unit-path"]')?.getAttribute('data-lines'), said: saidNow() });
+
+  // The pit (0131, S6c): EX1's three lines (S3 by the range East, S2, S1) coloured by lines, its 24 blocks and the route
+  // through them; by units all 48 with a task, the first choice's colour; by order, and Play walks it; line 2 picked
+  // lights its 8 and draws its route alone. Edit on the pit with line 1 picked: S4 B1 put on (two seams, 10 tasks), S3
+  // B2 taken off (8 again), kept on the line by hand; S4 B1's why says so. Two blocks of S5 picked make a line in the
+  // fewest words (4 tasks). Across units: a range a row, EX1 and LD1 on the same ranges; a cell opens LD1's path at its line.
+  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="EX1"]')))?.click();
+  const bar = () => q<HTMLElement>('[data-slot="pit-bar"]');
+  const pitSaid = () => q('[data-slot="pit-said"]')?.textContent ?? '';
+  const shownAs = (words: string) => [...(q('[data-slot="pit-shown"]')?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === words)?.click();
+  await until(() => q('[data-slot="unit-path"][data-unit="EX1"]'));
+  pathRows().find((r) => r.dataset.picked === 'yes')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => (pathRows().every((r) => r.dataset.picked === 'no') ? true : null));
+  const byLines = await until(() => (bar()?.dataset.shown === 'lines' && bar()?.dataset.painted === '24' && viewport?.routePoints === 24 && /24 solids shown/.test(pitSaid()) ? true : null), 10_000);
+  expect("the pit by EX1's lines: its 24 blocks a shade a line, the route through all 24", !!byLines, { painted: bar()?.dataset.painted, route: viewport?.routePoints, said: pitSaid() });
+  await picture?.('schedule-6h4-pit-lines');
+  shownAs('Units');
+  const byUnits = await until(() => (bar()?.dataset.painted === '48' && /Waste dig: 48 solids with a task/.test(pitSaid()) && viewport?.routePoints === 0 && !!q('[data-slot="pit-legend"]') ? true : null), 10_000);
+  expect("the pit by units: all 48 blocks with a waste task in their first choice's colour, the legend under it", !!byUnits, { painted: bar()?.dataset.painted, said: pitSaid() });
+  await picture?.('schedule-6h5-pit-units');
+  shownAs('Order');
+  (await until(() => q<HTMLButtonElement>('[data-slot="pit-play"]')))?.click();
+  const playingOrder = await until(() => (Number(bar()?.dataset.upTo) > 0 && Number(bar()?.dataset.upTo) < 24 ? Number(bar()?.dataset.upTo) : null), 5000);
+  const played = await until(() => (bar()?.dataset.upTo === '' && viewport?.routePoints === 24 ? true : null), 20_000);
+  expect("the pit by order: Play walks EX1's 24 blocks and ends with the whole route", !!playingOrder && !!played, { midway: playingOrder, route: viewport?.routePoints });
+  await picture?.('schedule-6h6-pit-order');
+  shownAs('Lines');
+  pathRows()[1]?.click();
+  const lit2 = await until(() => (pathRows()[1]?.dataset.picked === 'yes' && viewport?.routePoints === 8 ? true : null), 10_000);
+  expect('line 2 picked: its 8 blocks lit, its route alone', !!lit2, { route: viewport?.routePoints });
+  await picture?.('schedule-6h7-pit-line-route');
+  const solidNamed = new Map((await projectSummary()).objects.map((o) => [o.name, o.id]));
+  if (inView) {
+    pathRows()[0]?.click();
+    await until(() => (pathRows()[0]?.dataset.picked === 'yes' ? true : null));
+    const row0 = () => Number(pathRows()[0]?.dataset.row ?? 0) - 1;
+    inRibbon('schedule-edit-on-pit')?.click();
+    await until(() => (bar()?.dataset.editing === 'yes' && bar()?.dataset.painted === '8' ? true : null), 10_000);
+    inView.pick([solidNamed.get('S4 B1 U') ?? '']);
+    const putOn = await until(() => (takes()[0] === '10' && /S4/.test(cellOf('paths', row0(), 'add')) ? true : null), 10_000);
+    expect('Edit on the pit: S4 B1 clicked goes on line 1 by hand, two seams, 10 tasks', !!putOn, { takes: takes(), add: cellOf('paths', row0(), 'add'), said: saidNow() });
+    await until(() => (bar()?.dataset.painted === '10' ? true : null), 10_000);
+    inView.pick([solidNamed.get('S3 B2 L') ?? '']);
+    const takenOff = await until(() => (takes()[0] === '8' && /S3/.test(cellOf('paths', row0(), 'leave out')) ? true : null), 10_000);
+    expect('Edit on the pit: S3 B2 clicked comes off line 1, left out by hand, 8 tasks again', !!takenOff, { takes: takes(), leave: cellOf('paths', row0(), 'leave out'), said: saidNow() });
+    await picture?.('schedule-6h8-pit-edit');
+    inRibbon('schedule-edit-on-pit')?.click();
+    await until(() => (bar()?.dataset.editing === 'no' ? true : null));
+    inView.pick([solidNamed.get('S4 B1 U') ?? '']);
+    const why = await until(() => {
+      const w = q<HTMLElement>('[data-slot="pit-why"]');
+      return w?.dataset.words === 'S4 › B1 › U' && /EX1 line 1[^,]*, first choice, taken on by hand/.test(w.textContent ?? '') ? w.textContent : null;
+    }, 10_000);
+    expect('S4 B1 picked: its why names EX1 line 1, first choice, taken on by hand', !!why, { why: q('[data-slot="pit-why"]')?.textContent?.slice(0, 200) });
+    const changes = await until(() => (q('[data-slot="unit-path-cover-change"]') ? q('[data-slot="unit-path-cover-changes"]')?.textContent : null), 5000);
+    expect("what the paths cover names line 1's changes by hand", !!changes && /took on/.test(changes) && /left off/.test(changes), { changes: changes?.slice(0, 160) });
+    inView.pick([solidNamed.get('S5 B1 U') ?? '', solidNamed.get('S5 B3 U') ?? '']);
+    await until(() => (!q('[data-slot="pit-why"]') && !inRibbon('schedule-line-from-pick')?.disabled ? true : null));
+    inRibbon('schedule-line-from-pick')?.click();
+    const fromPick = await until(() => (pathRows().length === 4 && takes()[3] === '4' ? true : null), 10_000);
+    expect('Line from pick: S5 B1 and B3 make line 4 in the fewest words, 4 tasks', !!fromPick, { rows: pathRows().length, takes: takes(), said: saidNow() });
+    inView.pick([]);
+  }
+  inRibbon('schedule-across-units')?.click();
+  const acrossShared = await until(() => {
+    const t = q<HTMLElement>('[data-slot="across-units"]');
+    const both = [...document.querySelectorAll<HTMLElement>('[data-slot="across-row"]')].filter((r) => r.querySelector('[data-unit="EX1"]')?.getAttribute('data-lines') && r.querySelector('[data-unit="LD1"]')?.getAttribute('data-lines'));
+    return t && both.length >= 2 ? both.length : null;
+  }, 10_000);
+  expect('Across units: a range a row, EX1 and LD1 on the same ranges', !!acrossShared, { rows: q('[data-slot="across-units"]')?.getAttribute('data-rows'), shared: acrossShared });
+  await picture?.('schedule-6h9-across-units');
+  q<HTMLElement>('[data-slot="across-cell"][data-unit="LD1"] button')?.click();
+  const ld1Opened = await until(() => (q('[data-slot="unit-path"][data-unit="LD1"]') && pathRows().some((r) => r.dataset.picked === 'yes') ? true : null), 10_000);
+  expect("a cell opens LD1's path at its line", !!ld1Opened);
   showCard('Paths');
-  await until(() => (rowsIn('paths') === 6 ? true : null));
-  for (let k = 0; k < 12 && rowsIn('paths') > 0; k++) {
+  await until(() => (rowsIn('paths') === (inView ? 7 : 6) ? true : null));
+  for (let k = 0; k < 14 && rowsIn('paths') > 0; k++) {
     const left = rowsIn('paths');
     (await until(() => grid('paths')?.querySelector<HTMLButtonElement>('[data-slot="setup-row-remove"]')))?.click();
     await until(() => rowsIn('paths') < left);
