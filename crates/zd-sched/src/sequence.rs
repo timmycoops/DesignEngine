@@ -381,7 +381,7 @@ pub(crate) mod tests {
     pub(crate) fn path(row: usize, who: &str, line: f64, process: usize, place: &str, advance: bool) -> PathRow {
         let when = zd_core::filter_from_words(place).unwrap();
         let backwards = if place.contains("30-1") || place.contains("3-1") { vec!["strip".to_string()] } else { Vec::new() };
-        PathRow { row, who: who.into(), line, process, place: place.into(), when, backwards, advance }
+        PathRow { row, who: who.into(), line, process, place: place.into(), when, backwards, advance, ..PathRow::default() }
     }
 
     /// Two strips of three blocks, waste only. EX1's path is strip 1 then everywhere, EX2's strip 2 then everywhere.

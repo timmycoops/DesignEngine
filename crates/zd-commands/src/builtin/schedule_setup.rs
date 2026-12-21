@@ -1242,21 +1242,10 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
     let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
 
     // The table's solids, matched to its leaves by their words, as the play matches them.
-    let levels = zd_core::leaves::levels(&t);
-    let defaults = zd_core::leaves::level_defaults(&t);
-    let case = zd_core::leaves::case_of(&table_object.attributes);
-    let order: Vec<Option<usize>> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
-    let low = |w: &str| w.trim().to_lowercase();
-    let at: std::collections::HashMap<Vec<String>, usize> = plan.words.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k)).collect();
     let mut out = ReachView { leaves, ..ReachView::default() };
-    for solid in project.objects().filter(|o| matches!(o.body, Body::Solid(_))) {
-        if zd_core::leaves::case_of(&solid.attributes) != case {
-            continue;
-        }
-        let words = zd_core::leaves::leaf_of(&levels, &defaults, &solid.attributes);
-        let key: Vec<String> = order.iter().map(|k| k.map(|k| low(&words[k])).unwrap_or_default()).collect();
-        if let Some(&leaf) = at.get(&key).filter(|&&leaf| level[leaf] > 0) {
-            out.ids.push(solid.id.to_string());
+    for (solid, leaf) in table_solids(project, table_object, &t, plan) {
+        if level[leaf] > 0 {
+            out.ids.push(solid.to_string());
             out.level.push(level[leaf]);
         }
     }
@@ -1268,6 +1257,29 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
         format!("{said_of}: {} leaves, {} solids shown", leaves[0], out.ids.len())
     };
     Ok(out)
+}
+
+/// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of another
+/// case or no leaf of the table left out.
+pub(crate) fn table_solids(project: &Project, table_object: &zd_core::Object, t: &Table, plan: &zd_sched::Plan) -> Vec<(ObjectId, usize)> {
+    let levels = zd_core::leaves::levels(t);
+    let defaults = zd_core::leaves::level_defaults(t);
+    let case = zd_core::leaves::case_of(&table_object.attributes);
+    let order: Vec<Option<usize>> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
+    let low = |w: &str| w.trim().to_lowercase();
+    let at: std::collections::HashMap<Vec<String>, usize> = plan.words.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k)).collect();
+    let mut out = Vec::new();
+    for solid in project.objects().filter(|o| matches!(o.body, Body::Solid(_))) {
+        if zd_core::leaves::case_of(&solid.attributes) != case {
+            continue;
+        }
+        let words = zd_core::leaves::leaf_of(&levels, &defaults, &solid.attributes);
+        let key: Vec<String> = order.iter().map(|k| k.map(|k| low(&words[k])).unwrap_or_default()).collect();
+        if let Some(&leaf) = at.get(&key) {
+            out.push((solid.id, leaf));
+        }
+    }
+    out
 }
 
 /// Who may dig a block (decision 0123, SS4; 0130 S5): for each process on the picked solid's leaf, every unit whose path
@@ -1284,6 +1296,9 @@ pub struct DiggerView {
     pub row: usize,
     pub rate: f64,
     pub first: bool,
+    /// Whether the line took it on by hand, or leaves it off by hand, the unit not digging it there (0131).
+    pub added: bool,
+    pub left_out: bool,
 }
 
 /// Who may dig the leaf a solid is, as the schedule's check reads its setup now; none for a solid not in its table.
@@ -1313,7 +1328,15 @@ pub(crate) fn diggers_of(ready: &zd_sched::Prepared, t: &Table, so: &zd_core::Ob
             if out.iter().any(|d| d.process == *process && d.unit == fleet.units[u].name) {
                 continue;
             }
-            out.push(DiggerView { process: process.clone(), unit: fleet.units[u].name.clone(), line, path_row, row: f.row, rate: f.rate, first: Some(line) == best });
+            let added = path_row.and_then(|n| reach.rows.iter().position(|r| r.row == n)).is_some_and(|i| reach.added[i].contains(&task.row));
+            out.push(DiggerView { process: process.clone(), unit: fleet.units[u].name.clone(), line, path_row, row: f.row, rate: f.rate, first: Some(line) == best, added, left_out: false });
+        }
+        // The lines that leave it off by hand, for each unit on them.
+        for (_, r) in reach.rows.iter().enumerate().filter(|(i, r)| r.process == task.process && reach.left[*i].contains(&task.row)) {
+            for (u, unit) in fleet.units.iter().enumerate().filter(|(_, x)| x.is(&r.who)) {
+                let fit = ready.assign.fit(fleet, u, task);
+                out.push(DiggerView { process: process.clone(), unit: unit.name.clone(), line: r.line, path_row: Some(r.row), row: fit.map_or(0, |f| f.row), rate: fit.map_or(0.0, |f| f.rate), first: false, added: false, left_out: true });
+            }
         }
     }
     Some(out)

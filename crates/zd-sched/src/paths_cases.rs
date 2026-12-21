@@ -194,3 +194,104 @@ fn the_check_says_the_gap_the_shared_blocks_and_a_line_held_above() {
     assert_eq!(c.lines.iter().find(|l| l.title == "What the paths cover").unwrap().said, "no paths, so each unit digs wherever its rates allow, in the table's order.");
     assert!(c.ready());
 }
+
+/// A Paths table with the equipment window's columns (0131): a row `(unit, line, process, place, order, add, leave out)`.
+fn paths_by_hand(rows: &[(&str, &str, &str, &str, &str, &str, &str)]) -> Table {
+    let col = |name: &str, k: usize| text(name, &rows.iter().map(|r| [r.0, r.1, r.2, r.3, r.4, r.5, r.6][k]).collect::<Vec<_>>());
+    table(vec![col("unit", 0), col("line", 1), col("process", 2), col("place", 3), col("order", 4), col("add", 5), col("leave out", 6)])
+}
+
+/// One excavator digging waste on its one line: the paths read against the table.
+fn reach_of(t: &Table, rows: &[(&str, &str, &str, &str, &str, &str, &str)]) -> Result<(Plan, Fleet, Reach), String> {
+    let processes = &dig_processes()[..1];
+    let plan = plan_tasks(t, processes).unwrap();
+    let fleet = Fleet { units: vec![unit("EX1", "")], rows: vec![rate(1, "EX1", 0, 1000.0)] };
+    let read = paths_from_table(&paths_by_hand(rows), processes, &[], &fleet)?;
+    let reach = Reach::new(t, &plan, &fleet, &Assign::new(t, &plan, &fleet).unwrap(), read)?;
+    Ok((plan, fleet, reach))
+}
+
+/// EX1's line 1 as its leaves, in the line's order.
+fn line_one(plan: &Plan, reach: &Reach) -> Vec<String> {
+    reach.steps[0][0].tasks.iter().map(|&t| plan.leaf_words(t)).collect()
+}
+
+/// Four strips of one block, waste only (strips wait on nothing). `strip: 3, 1-2` digs strip 3, then 1, then 2, each
+/// U then L, 10 h a leaf: 3 at 0 h, 1 at 20 h, 2 at 40 h. `strip: 4, 2-1` digs 4, 2, 1 and leaves 3 alone.
+#[test]
+fn a_list_is_dug_in_the_order_written() {
+    let t = strip_table(4, 1);
+    let (plan, fleet, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 3, 1-2", "", "", "")]).unwrap();
+    let s = sequence(&plan, &reach, &round_the_clock(&fleet), &Timeline { start: day(2027, 1, 1) });
+    let order: Vec<(String, f64)> = placed(&plan, &fleet, &s.events).into_iter().map(|e| (e.1, e.2)).collect();
+    let hand = [("3 › B1 › U", 0.0), ("3 › B1 › L", 10.0), ("1 › B1 › U", 20.0), ("1 › B1 › L", 30.0), ("2 › B1 › U", 40.0), ("2 › B1 › L", 50.0)];
+    assert_eq!(order, hand.map(|(w, h)| (w.to_string(), h)));
+
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 4, 2-1", "", "", "")]).unwrap();
+    assert_eq!(line_one(&plan, &reach), ["4 › B1 › U", "4 › B1 › L", "2 › B1 › U", "2 › B1 › L", "1 › B1 › U", "1 › B1 › L"]);
+}
+
+/// Two strips of two blocks. `order: block, strip` walks across the strips: B1 on strip 1 then strip 2, then B2 on each,
+/// down the stack in each. The run digs it so too, as a block waits only on the one before it along its own strip.
+#[test]
+fn across_the_strips_walks_a_block_row_over_every_strip_first() {
+    let t = strip_table(2, 2);
+    let (plan, fleet, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "", "block, strip", "", "")]).unwrap();
+    let hand = ["1 › B1 › U", "1 › B1 › L", "2 › B1 › U", "2 › B1 › L", "1 › B2 › U", "1 › B2 › L", "2 › B2 › U", "2 › B2 › L"];
+    assert_eq!(line_one(&plan, &reach), hand);
+    let s = sequence(&plan, &reach, &round_the_clock(&fleet), &Timeline { start: day(2027, 1, 1) });
+    let dug: Vec<String> = s.events.iter().map(|e| plan.leaf_words(e.task)).collect();
+    assert_eq!(dug, hand);
+
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "", "strip, block", "", "")]).unwrap();
+    assert_eq!(line_one(&plan, &reach)[2], "1 › B2 › U", "along each strip is the table's way");
+    let err = reach_of(&t, &[("EX1", "1", "Waste dig", "", "bench", "", "")]).err().unwrap();
+    assert_eq!(err, "paths row 1: order names bench, which isn't a level of the table (Strip, Block, Seam)");
+}
+
+/// Four strips of two blocks. `strip: 1-2` with strip 3's B1 added by hand digs strips 1 and 2, then 3's B1, where it
+/// falls: 10 leaves. Written `strip: 2-1`, the added block comes first, as if the place were `3-1`: 3's B1, then 2, then 1.
+#[test]
+fn a_block_added_by_hand_is_dug_where_it_falls_in_the_line() {
+    let t = strip_table(4, 2);
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 1-2", "", "3 › B1", "")]).unwrap();
+    let line = line_one(&plan, &reach);
+    assert_eq!(line.len(), 10);
+    assert_eq!(&line[8..], ["3 › B1 › U", "3 › B1 › L"]);
+    assert_eq!(reach.added[0].len(), 2, "its two leaves taken on by hand");
+
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 2-1", "", "3_B1 @ 3 › B1", "")]).unwrap();
+    let line = line_one(&plan, &reach);
+    let hand = ["3 › B1 › U", "3 › B1 › L", "2 › B1 › U", "2 › B1 › L", "2 › B2 › U", "2 › B2 › L", "1 › B1 › U", "1 › B1 › L", "1 › B2 › U", "1 › B2 › L"];
+    assert_eq!(line, hand);
+}
+
+/// Two strips of two blocks, the line everywhere. Strip 1's B2 left out by hand is on no path (its 2 leaves); a node no
+/// leaf is under (strip 9) is listed, not refused. Left out wins over added: B2 added and its L left out keeps only U.
+#[test]
+fn a_block_left_out_by_hand_is_not_taken_and_a_gone_one_is_listed() {
+    let t = strip_table(2, 2);
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 2", "", "", "")]).unwrap();
+    assert_eq!(line_one(&plan, &reach).len(), 4);
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "", "", "", "1 › B2, 9 › B1")]).unwrap();
+    assert_eq!(line_one(&plan, &reach).len(), 6);
+    assert_eq!(reach.left[0].len(), 2);
+    assert_eq!(reach.gone, [(1, "9 › B1".to_string())]);
+    let off: Vec<String> = (0..plan.tasks.len()).filter(|&k| reach.holders[k].is_empty()).map(|k| plan.leaf_words(k)).collect();
+    assert_eq!(off, ["1 › B2 › U", "1 › B2 › L"]);
+
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "strip: 2", "", "1 › B2", "1 › B2 › L")]).unwrap();
+    let line = line_one(&plan, &reach);
+    assert_eq!(line.len(), 5);
+    assert!(line.contains(&"1 › B2 › U".to_string()) && !line.contains(&"1 › B2 › L".to_string()));
+}
+
+/// A line naming a range (0113) digs in the order the range's words are written: Box cut is `strip: 2, 1`.
+#[test]
+fn a_line_naming_a_range_digs_in_the_range_s_written_order() {
+    let mut t = strip_table(3, 1);
+    let words = zd_core::filter_from_words("strip: 2, 1").unwrap();
+    t.ranges.push(zd_core::Range { id: zd_core::ObjectId::new(), name: "Box cut".into(), words, nodes: Vec::new() });
+    let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "range: Box cut", "", "", "")]).unwrap();
+    assert_eq!(line_one(&plan, &reach), ["2 › B1 › U", "2 › B1 › L", "1 › B1 › U", "1 › B1 › L"]);
+}

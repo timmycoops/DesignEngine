@@ -1122,6 +1122,9 @@ export interface DiggerView {
   row: number;
   rate: number;
   first: boolean;
+  /** Whether the line took it on by hand, or leaves it off by hand, the unit not digging it there (0131). */
+  added: boolean;
+  left_out: boolean;
 }
 
 /** A picked block in a schedule: its leaf traced, and who may dig it. */
@@ -1176,6 +1179,16 @@ export interface PathLineView {
   line: number;
   process: string;
   place: string;
+  /** Its place with each range it names by name (0113). */
+  place_said: string;
+  /** The levels it walks first, and the nodes taken onto it and left off it by hand, by key (0131). */
+  order: string[];
+  add: string[];
+  leave_out: string[];
+  /** Leaves taken on by hand, leaves left off by hand, and nodes named by hand that the table hasn't now. */
+  added: number;
+  left: number;
+  gone: string[];
   advance: boolean;
   tasks: number;
   quantity: number;
@@ -1200,6 +1213,20 @@ export interface PathsView {
 }
 /** A schedule's paths worked out against its table, as its check reads its setup now; refused while the check doesn't pass. */
 export const schedulePaths = (schedule: string) => invoke<PathsView>('schedule_paths', { schedule });
+
+/** A unit's path on the scheduled table's solids, in its order (0131): each solid's number, line and paths row, and
+ *  whether it was taken on by hand; listed in the path's order, so the route runs down the list. */
+export interface PathOrderView {
+  unit: string;
+  ids: string[];
+  order: number[];
+  line: number[];
+  row: (number | null)[];
+  added: boolean[];
+  tasks: number;
+  said: string;
+}
+export const schedulePathOrder = (schedule: string, unit: string) => invoke<PathOrderView>('schedule_path_order', { schedule, unit });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

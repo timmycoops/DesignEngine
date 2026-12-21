@@ -410,6 +410,17 @@ pub async fn schedule_paths(schedule: ObjectId, state: State<'_, AppState>) -> R
     .await?
 }
 
+/// A unit's path in its order on the scheduled table's solids, for the pit coloured by order and the route (0131).
+#[tauri::command]
+pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathOrderView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_path_order(app.session.project(), schedule, &unit).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// One task of a schedule's event log in words, as the Gantt says it on hover.
 #[tauri::command]
 pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {

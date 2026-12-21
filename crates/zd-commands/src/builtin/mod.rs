@@ -60,6 +60,7 @@ mod table_import;
 mod schedule;
 mod schedule_groups;
 mod schedule_fields;
+mod schedule_path_edits;
 mod schedule_paths;
 mod schedule_results;
 mod schedule_trace;
@@ -131,7 +132,8 @@ pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPr
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_fields::ReportFieldView;
-pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_paths};
+pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SplitPathLine, SplitPathLineParams};
+pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_order, schedule_paths};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};
 pub use schedule_tree::{ScheduleTreeView, TreeInput, TreePart, TreeScenario, schedule_tree};
 pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, OwnParts, OwnPartsParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, owns_too_little, rows_written, schedule_diggers, schedule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
@@ -297,6 +299,10 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, PutInGroup);
     registry.register(Module::Reserves, PathsFromRates);
     registry.register(Module::Reserves, AddToPath);
+    registry.register(Module::Reserves, PathLineBlocks);
+    registry.register(Module::Reserves, SplitPathLine);
+    registry.register(Module::Reserves, CopyPath);
+    registry.register(Module::Reserves, SavePathRange);
     registry.register(Module::Reserves, SetRows);
 }
 

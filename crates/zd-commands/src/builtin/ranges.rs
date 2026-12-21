@@ -29,7 +29,7 @@ fn range_named<'a>(object: &Object, table: &'a Table, item: &str) -> Result<&'a 
 }
 
 /// A name no other range of the table has, case aside: refused where one has.
-fn free_name(object: &Object, table: &Table, name: &str, not: Option<ObjectId>) -> Result<String, CommandError> {
+pub(crate) fn free_name(object: &Object, table: &Table, name: &str, not: Option<ObjectId>) -> Result<String, CommandError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(CommandError::Invalid("a range needs a name".into()));

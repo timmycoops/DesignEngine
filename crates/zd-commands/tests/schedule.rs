@@ -992,6 +992,52 @@ fn timing_paths_at_the_large_mine_s_size() {
     println!("paths at 140,000 tasks, 16 lines: check {check_ms:.0} ms (no paths {open_ms:.0} ms), run {run_ms:.0} ms, paths view {view_ms:.0} ms");
 }
 
+/// The equipment window's edits at the large mine's size (0131): 100 strips of 350 blocks, two seams, 140,000 tasks. EX1
+/// digs its quarter in a list written out of order, EX2 across the strips, EX3 and EX4 as written; a stroke takes 300
+/// blocks off EX3's line by hand, and a ragged pick of 2,000 blocks is one line for LD1 with the rest of its range left
+/// out. Times the stroke, the pick, the check, the run and EX1's path order. Run with `cargo test --release -p
+/// zd-commands --test schedule -- --ignored timing_the_equipment --nocapture`.
+#[test]
+#[ignore]
+fn timing_the_equipment_window_s_edits_at_the_large_mine_s_size() {
+    let mut s = session();
+    let ids = tables(&mut s, &reserves_csv(100, 350, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
+    let equipment = import(&mut s, "Equipment", "unit,class\nEX1,PC\nEX2,PC\nEX3,PC\nEX4,PC\nLD1,Loader\nLD2,Loader\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nPC,Waste dig,1500\nLoader,Coal dig,900\n");
+    let csv = "unit,line,process,place,order\nEX1,1,Waste dig,\"strip: S13-S25, S1-S12\",\nEX2,1,Waste dig,strip: S26-S50,\"block, strip\"\nEX3,1,Waste dig,strip: S51-S75,\nEX4,1,Waste dig,strip: S76-S100,\nPC,2,Waste dig,,\n";
+    let paths = import(&mut s, "Paths", csv);
+    s.run("schedule.new", json!({ "name": "Big", "table": ids.table, "processes": ids.processes, "rates": rates, "paths": paths, "equipment": equipment, "calendars": ids.calendars })).unwrap();
+    let id = named(&s, "Big");
+
+    let off: Vec<Vec<String>> = (0..300).map(|k| vec![format!("S{}", 51 + k % 25), format!("B{}", 1 + k / 25 * 7)]).collect();
+    let started = std::time::Instant::now();
+    s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 3, "take_off": off })).unwrap();
+    let stroke_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let picked: Vec<Vec<String>> = (0..2000).map(|k| vec![format!("S{}", 1 + k / 40), format!("B{}", 1 + k % 40 + (k / 40) % 3)]).collect();
+    let started = std::time::Instant::now();
+    let r = s.run("schedule.add_to_path", json!({ "schedule": id, "unit": "LD1", "process": "Coal dig", "blocks": picked })).unwrap();
+    let pick_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(r.messages[0].contains("left out, 2,000 blocks"), "{}", r.messages[0]);
+    s.run("schedule.add_to_path", json!({ "schedule": id, "unit": "Loader", "process": "Coal dig", "line": 2, "blocks": (1..=100).flat_map(|i| (1..=350).map(move |j| vec![format!("S{i}"), format!("B{j}")])).collect::<Vec<_>>() })).unwrap();
+
+    let started = std::time::Instant::now();
+    let setup = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
+    let check_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(setup.ready, "{:?}", setup.check);
+    let started = std::time::Instant::now();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let run_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(by_name(&s, "Big output").rows(), 140_000);
+    let started = std::time::Instant::now();
+    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(view.lines.iter().find(|l| l.row == 3).unwrap().left, 600, "300 blocks of two seams");
+    let started = std::time::Instant::now();
+    let order = zd_commands::builtin::schedule_path_order(s.project(), id, "EX1").unwrap();
+    let order_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("equipment window at 140,000 tasks: stroke of 300 blocks {stroke_ms:.0} ms, pick of 2,000 blocks as one line {pick_ms:.0} ms, check {check_ms:.0} ms, run {run_ms:.0} ms, paths view {view_ms:.0} ms, EX1's order {order_ms:.0} ms ({})", order.said);
+}
+
 /// The Schedule side plays a run on its table's solids (0123, SS1): two strips of three blocks of seam U, each a box solid
 /// on the blocks layer with its Strip, Block and Seam, and one more block, S9 B1, that the table hasn't. Run, each of the
 /// six is found as the leaf of the same words, S9 B1 isn't listed, and the one layer is named once. Before a run, nothing.
@@ -1793,4 +1839,119 @@ fn timing_the_output_cut_into_periods_at_the_large_mine_s_size() {
         assert!((coal - 70_000.0 * 5_000.0).abs() <= TOLERANCE * coal, "{}: {coal}", p.what);
     }
     println!("with two reporting fields: Results view {fields_ms:.0} ms, {:.1} MB as JSON", bytes as f64 / 1e6);
+}
+
+/// The solid a project names, by name.
+fn solid_named(s: &Session, name: &str) -> ObjectId {
+    s.project().objects().find(|o| o.name == name && matches!(o.body, zd_core::Body::Solid(_))).unwrap().id
+}
+
+/// A line edited on the pit (0131, decisions 5 and 6) on the reach case: EX1's line 1 is `strip: S1`. S2 B1 put on and
+/// S1 B3 taken off in one stroke goes in its add and leave out by key, the place as typed, and the line takes S1 B1, B2
+/// and S2 B1 (3 tasks). Who may dig S1 B3 says EX1's line leaves it off by hand. Putting S1 B3 back and taking S2 B1 off
+/// again clears both. The Paths table, made before the window, gets `add` and `leave out` before `advance`. One undo a
+/// stroke.
+#[test]
+fn a_line_edited_on_the_pit_keeps_its_place_and_its_changes_by_hand() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let paths = reads(&s, id, "paths");
+    let r = s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 1, "put_on": [["S2", "B1"]], "take_off": [["S1", "B3"]] })).unwrap();
+    assert_eq!(r.messages[0], "Pit paths: EX1's line 1: 1 block put on, 1 block taken off; by hand now +1 −1");
+    let t = table(&s, paths);
+    let names: Vec<&str> = t.columns.iter().map(|c| c.name.as_str()).filter(|n| *n != zd_core::INPUT_COLUMN).collect();
+    assert_eq!(names, ["unit", "line", "process", "place", "add", "leave out", "advance"]);
+    assert_eq!(words(&t, "place")[0], "strip: S1");
+    assert_eq!((words(&t, "add")[0].as_str(), words(&t, "leave out")[0].as_str()), ("S2_B1 @ S2 › B1", "S1_B3 @ S1 › B3"));
+    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let ex1 = &view.lines[0];
+    assert_eq!((ex1.tasks, ex1.added, ex1.left), (3, 1, 1), "{ex1:?}");
+    let who = zd_commands::builtin::schedule_diggers(s.project(), id, solid_named(&s, "S1 B3")).unwrap().unwrap();
+    assert!(who.iter().any(|d| d.unit == "EX1" && d.left_out && d.path_row == Some(1)), "{who:?}");
+    let who = zd_commands::builtin::schedule_diggers(s.project(), id, solid_named(&s, "S2 B1")).unwrap().unwrap();
+    assert!(who.iter().any(|d| d.unit == "EX1" && d.added && d.line == 1.0), "{who:?}");
+
+    s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 1, "put_on": [["S1", "B3"]] })).unwrap();
+    let r = s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 1, "take_off": [["S2", "B1"]] })).unwrap();
+    assert!(r.messages[0].ends_with("by hand now +0 −0"), "{}", r.messages[0]);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(words(&table(&s, paths), "leave out")[0], "S1_B3 @ S1 › B3", "one undo a stroke");
+    let e = s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 1, "put_on": [["S9", "B1"]] })).unwrap_err().to_string();
+    assert!(e.contains("has no block S9 › B1"), "{e}");
+    let e = s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 9, "put_on": [["S1", "B1"]] })).unwrap_err().to_string();
+    assert!(e.contains("paths have no row 9"), "{e}");
+}
+
+/// A pick made one line (0131, decision 7): five of the six blocks picked for LD1's coal, all but S1 B2, is the range
+/// round them, `strip: S1, S2; block: B1-B3`, with S1 B2 left out; the line takes the five (5 tasks, 25,000 t).
+#[test]
+fn a_pick_is_one_line_the_range_round_it_with_the_rest_left_out() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let blocks = json!([["S1", "B1"], ["S1", "B3"], ["S2", "B1"], ["S2", "B2"], ["S2", "B3"]]);
+    let r = s.run("schedule.add_to_path", json!({ "schedule": id, "unit": "LD1", "process": "Coal dig", "blocks": blocks })).unwrap();
+    assert_eq!(r.messages[0], "Pit paths: LD1's line 1 for Coal dig is strip: S1, S2; block: B1-B3, 1 inside it left out, 5 blocks");
+    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let ld1 = view.lines.iter().find(|l| l.who == "LD1").unwrap();
+    assert_eq!((ld1.tasks, ld1.quantity, ld1.left), (5, 25_000.0, 1));
+    assert_eq!(ld1.leave_out, ["S1_B2 @ S1 › B2"]);
+}
+
+/// Quick edits (0131, decision 14) on the reach case. The class line 2 (everywhere) split per strip is `strip: S1` on line
+/// 2 and `strip: S2` on line 3; EX1's line 1 keeps one strip already and is refused. EX1's path copied to LD1 comes after
+/// LD1's last line (it has none: line 1). Written `strip: S2, S1`, a split goes S2 first.
+#[test]
+fn a_line_split_per_strip_and_a_path_copied() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let paths = reads(&s, id, "paths");
+    let r = s.run("schedule.split_path_line", json!({ "schedule": id, "row": 3 })).unwrap();
+    assert_eq!(r.messages[0], "Pit paths: PC's line 2 split into 2 lines, a strip each (S1, S2), lines 2 to 3");
+    let t = table(&s, paths);
+    assert_eq!(words(&t, "place"), ["strip: S1", "strip: S2", "strip: S1", "strip: S2"]);
+    assert_eq!(numbers(&t, "line"), [1.0, 1.0, 2.0, 3.0]);
+    let e = s.run("schedule.split_path_line", json!({ "schedule": id, "row": 1 })).unwrap_err().to_string();
+    assert!(e.contains("EX1's line 1 keeps one strip already, S1"), "{e}");
+    let r = s.run("schedule.copy_path", json!({ "schedule": id, "from": "EX1", "to": "LD1" })).unwrap();
+    assert_eq!(r.messages[0], "Pit paths: EX1's path copied to LD1: 1 row from line 1");
+    assert_eq!(words(&table(&s, paths), "unit").last().unwrap(), "LD1");
+
+    s.undo().unwrap();
+    s.undo().unwrap();
+    let rows = json!([["EX1", "1", "Waste dig", "strip: S1", ""], ["EX2", "1", "Waste dig", "strip: S2", ""], ["PC", "2", "Waste dig", "strip: S2, S1", ""]]);
+    s.run("table.set_rows", json!({ "table": paths, "columns": ["unit", "line", "process", "place", "advance"], "rows": rows })).unwrap();
+    s.run("schedule.split_path_line", json!({ "schedule": id, "row": 3 })).unwrap();
+    assert_eq!(&words(&table(&s, paths), "place")[2..], ["strip: S2", "strip: S1"]);
+}
+
+/// A line saved as a range (0131, decision 8): EX1's line 1 saved as North puts North on the scheduled table and the line
+/// names it by id, read back by name; the line takes what it did (S1's three blocks). A name taken is refused.
+#[test]
+fn a_line_saved_as_a_named_range_names_it() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let r = s.run("schedule.save_path_range", json!({ "schedule": id, "row": 1, "name": "North" })).unwrap();
+    assert!(r.messages[0].starts_with("Pit paths: EX1's line 1 names North now, saved on "), "{}", r.messages[0]);
+    assert!(r.messages[0].ends_with(": strip: S1, 3 leaves"), "{}", r.messages[0]);
+    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    assert_eq!((view.lines[0].place_said.as_str(), view.lines[0].tasks), ("range: North", 3));
+    assert!(view.lines[0].place.starts_with("range: ") && view.lines[0].place != "range: North", "kept by id");
+    let e = s.run("schedule.save_path_range", json!({ "schedule": id, "row": 2, "name": "north" })).unwrap_err().to_string();
+    assert!(e.contains("has a range north already"), "{e}");
+}
+
+/// A unit's path on the pit (0131, decision 10): EX1 digs S1's three blocks on line 1, then S2's on line 2 (the class
+/// line), so its solids show 1 to 6 in that order, rows 1 then 3.
+#[test]
+fn a_unit_s_path_is_numbered_on_the_solids_in_its_order() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let v = zd_commands::builtin::schedule_path_order(s.project(), id, "EX1").unwrap();
+    let names: Vec<String> = v.ids.iter().map(|i| s.project().objects().find(|o| o.id.to_string() == *i).unwrap().name.clone()).collect();
+    assert_eq!(names, ["S1 B1", "S1 B2", "S1 B3", "S2 B1", "S2 B2", "S2 B3"]);
+    assert_eq!(v.order, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(v.row, [Some(1), Some(1), Some(1), Some(3), Some(3), Some(3)]);
+    assert_eq!(v.said, "EX1's path: 6 tasks on 2 lines; 6 solids shown");
+    assert!(zd_commands::builtin::schedule_path_order(s.project(), id, "EX9").unwrap_err().contains("has no unit EX9"));
 }
