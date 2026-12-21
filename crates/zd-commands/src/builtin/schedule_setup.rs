@@ -1239,22 +1239,85 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
         }
         (None, None, None) => return Err("name a paths row, a rates row or a unit to show".into()),
     };
-    let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
-
-    // The table's solids, matched to its leaves by their words, as the play matches them.
-    let mut out = ReachView { leaves, ..ReachView::default() };
-    for (solid, leaf) in table_solids(project, table_object, &t, plan) {
-        if level[leaf] > 0 {
-            out.ids.push(solid.to_string());
-            out.level.push(level[leaf]);
-        }
-    }
+    let mut out = reach_on_solids(project, table_object, &t, plan, &level);
+    let leaves = out.leaves;
     out.said = if unit.is_some() && rates_row.is_none() && path_row.is_none() {
         format!("{said_of}: first choice on {} leaves, after another unit on {}; {} solids shown", leaves[0], leaves[1], out.ids.len())
     } else if path_row.is_some() {
         format!("{said_of}: takes {} leaves, {} more a line above took; {} solids shown", leaves[0], leaves[1], out.ids.len())
     } else {
         format!("{said_of}: {} leaves, {} solids shown", leaves[0], out.ids.len())
+    };
+    Ok(out)
+}
+
+/// The table's solids at each leaf's level (2 strong, 1 pale, 0 not shown), matched to its leaves by their words as the
+/// play matches them, and the leaves at each level; the words are the caller's.
+fn reach_on_solids(project: &Project, table_object: &zd_core::Object, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
+    let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
+    let mut out = ReachView { leaves, ..ReachView::default() };
+    for (solid, leaf) in table_solids(project, table_object, t, plan) {
+        if level[leaf] > 0 {
+            out.ids.push(solid.to_string());
+            out.level.push(level[leaf]);
+        }
+    }
+    out
+}
+
+/// Where a dependencies row holds (decision 0132, P2): its row in the dependencies table, from 1, as the schedule's check
+/// reads its setup now. Strong on the leaves whose tasks wait by the rule (held, for a hold; done by blast unit, for the
+/// blast unit rule), pale on the leaves they wait for. A rule switched off, or linking nothing, shows nothing and says so.
+/// Refused while the check doesn't pass, naming why, and for a row the dependencies table hasn't.
+pub fn schedule_rule_reach(project: &Project, id: ObjectId, row: usize) -> Result<ReachView, String> {
+    use zd_sched::RuleKind;
+    let (o, table_object, t, ready) = checked_setup(project, id)?;
+    let plan = &ready.plan;
+    let i = plan.rules.iter().position(|r| r.row == Some(row)).ok_or_else(|| format!("{}'s dependencies have no rule on row {row}", o.name))?;
+    let rule = &plan.rules[i];
+    let named = format!("dependencies row {row} ({})", rule.name);
+    let mut level = vec![0u8; plan.words.len()];
+    if !rule.on {
+        let mut out = reach_on_solids(project, table_object, &t, plan, &level);
+        out.said = format!("{named} is switched off: it holds nothing back");
+        return Ok(out);
+    }
+    let mut mark = |task: &zd_sched::Task, l: u8| {
+        for &(leaf, _) in &task.parts {
+            level[leaf] = level[leaf].max(l);
+        }
+    };
+    match rule.kind {
+        RuleKind::Hold => {
+            for (task, _) in plan.tasks.iter().zip(&plan.held).filter(|(_, h)| h.is_some_and(|(_, r)| r == i)) {
+                mark(task, 2);
+            }
+        }
+        RuleKind::BlastUnit => {
+            for task in plan.tasks.iter().filter(|x| x.parts.len() > 1 || plan.processes[x.process].by_blast_unit) {
+                mark(task, 2);
+            }
+        }
+        _ => {
+            for task in &plan.tasks {
+                if task.waits_on.iter().any(|w| w.rule == i) {
+                    mark(task, 2);
+                }
+            }
+            for task in &plan.tasks {
+                for w in task.waits_on.iter().filter(|w| w.rule == i) {
+                    mark(&plan.tasks[w.on], 1);
+                }
+            }
+        }
+    }
+    let mut out = reach_on_solids(project, table_object, &t, plan, &level);
+    let [held, waited] = out.leaves;
+    out.said = match rule.kind {
+        _ if held == 0 => format!("{named} links nothing on {}", table_object.name),
+        RuleKind::Hold => format!("{named}: holds {held} leaves back; {} solids shown", out.ids.len()),
+        RuleKind::BlastUnit => format!("{named}: {held} leaves blasted with others; {} solids shown", out.ids.len()),
+        _ => format!("{named}: {held} leaves wait by it, on {waited} more; {} solids shown", out.ids.len()),
     };
     Ok(out)
 }

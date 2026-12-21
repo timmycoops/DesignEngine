@@ -67,11 +67,13 @@ changes the map here first, in its own decision.
   (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
   Run (Check, Run) and the tab's own groups, put there by the open scenario's page through a portal (`ribbonAt`; Play's
   by the timeline, `schedule-ribbon-play`), and what it said at its right (`saidAt`, the side's own `schedule-side-said`
-  beside it): Units and Path on Equipment, Show (Reporting periods or fields) on Reporting, Calendars (Read a CSV, Fill
+  beside it): Processes, Rates and Dependencies their own groups on their pages (0132, P2; each page `PageSplit`, its
+  table and a side card for the row picked, the groups portalled into `schedule-page-buttons`), Units and Path on
+  Equipment, Show (Reporting periods or fields) on Reporting, Calendars (Read a CSV, Fill
   dates, Open in a tab) on a calendar's page, the output's views on Output; no part holds buttons in its card's head.
   Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where
   the pit matters (0132, decision 4): on Equipment above the path, on Play filling the page with the timeline under it
-  and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show). The
+  and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show, a dependency rule's Show). The
   timeline stays mounted while the run is ready, hidden off Play, so the date carries across pages.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
   **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with

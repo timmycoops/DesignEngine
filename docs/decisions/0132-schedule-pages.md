@@ -31,7 +31,7 @@ reports, their buttons split between the ribbon and the cards.
    (a rates row's Show). The reports follow the date on Play. Run from Play keeps playing; from another page it opens
    the output.
 5. **Rates a page of its own**, as well as the unit's Processes tab on Equipment, which stays a shortcut to the same rows.
-   The grid by unit and process comes in P2.
+   It shows as a grid of units and classes by processes, or a list by unit or by process, with the rows to fix beside.
 6. **Reporting one page**, with Reporting periods and Reporting fields as its two sheets.
 7. **The tree keeps the scenarios and the shared inputs.** A scenario's parts leave the tree for the tabs; a scenario
    picked keeps the tab open. An input picked opens its own page, its own buttons on the ribbon, still edited for every
@@ -50,8 +50,32 @@ reports, their buttons split between the ribbon and the cards.
   The schedule bench goes by tab: the tabs and their marks, Scenarios and Run first, no view on a setup page, Play's
   groups and the page hidden while it plays, the pit beside the rates page on Show, Paths to Across units.
 
+- **P2** (branch `schedule/pages-p2`): Processes, Rates and Dependencies as pages, each its table with a card beside it
+  for the row picked and what the check says (`PageSplit`), and its own groups on the ribbon:
+  - **Processes**: New process, Link field (the picked process to a number field of the table), Remove, and Open in a
+    tab (the table's own tab, for a CSV in or out). Beside it the picked process: what it takes down and its unit, the
+    units with a rate for it, its capacity in the first year, and the dependencies it's in.
+  - **Rates**: New rate, Remove, From a parameter (the picked row's rate a parameter table's column); Grid, By unit, By
+    process; Rows to fix. The grid has a row a unit, then each class, then anyone the fleet hasn't (flagged), a column a
+    process; each cell its first row's rate typed in place, `+n` where more rows name the pair (each with its where),
+    `+` to make the row. Beside it the picked row (Show on the pit) and the rows to fix: a unit or class the equipment
+    hasn't, a process the processes haven't, no rate (`panels/schedulePages.ts`: `ratesGrid`, `ratesToFix`,
+    `ratesOrder`).
+  - **Dependencies**: New rule (of a kind), Copy rule, Remove; the kind shown; Find loops (says what the check finds)
+    and Show on the pit. Beside it the picked rule, what it does and its links, and the rules' words.
+  - **Show on the pit for a rule** (engine: `schedule_rule_reach` in `zd-commands`): strong on the leaves whose tasks
+    wait by the rule (held, for a hold; done by blast unit, for the blast unit rule), pale on the leaves they wait for;
+    a rule switched off or linking nothing shows nothing and says so. The pit opens beside the page, as a rates row's.
+  Tests: `a_dependencies_row_is_shown_on_the_blocks_it_holds_back_and_those_they_wait_for` (two strips of three blocks
+  worked by hand: along the strip four leaves strong and two pale, a hold on B3 both B3s, down the stack with one seam
+  nothing, switched off nothing, a missing row refused); `app/tests/schedulePages.test.mjs` (the grid's rows, columns
+  and cells, the rows to fix, the orders, the kinds and a process's rules). The schedule bench: the Processes page's
+  buttons and picked process, the rates grid and a cell's `+` with its row to fix, Remove from the grid, Find loops,
+  down the stack shown on the pit (24 leaves held back on 24, 48 solids) and the kinds filter.
+
 ## Known limits
 
-- Processes, Rates and Dependencies keep their cards' layout on their new pages until P2 (Rates' grid, Dependencies'
-  Show on the pit); Groups, Reporting and the inputs' pages are reworked in P3.
+- Processes has no productive and non-productive kind yet (the engine has no non-productive process), and its CSV in
+  and out are on the table's own tab, opened from the ribbon.
+- Groups, Reporting and the inputs' pages are reworked in P3.
 - Each page still has the scenario's head line (its name, what it digs from) over the part.

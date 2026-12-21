@@ -1202,6 +1202,38 @@ fn a_rates_row_a_paths_row_and_a_unit_are_shown_on_the_blocks_they_reach() {
     assert!(reach(&s, None, None).is_err());
 }
 
+/// A dependencies row shown on the pit (0132, P2), on the reach case's two strips of three blocks of seam U, against the
+/// links worked out by hand. Along the strip (row 3) holds B2 and B3 of each strip back, on B1 and B2: four leaves strong,
+/// the two B1s pale. Down the stack (row 2) links nothing with one seam. A hold on B3 (row 4) holds both B3s. Switched
+/// off, along the strip shows nothing; a row the table hasn't is refused by name.
+#[test]
+fn a_dependencies_row_is_shown_on_the_blocks_it_holds_back_and_those_they_wait_for() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let deps = zd_commands::builtin::schedule_setup(s.project(), id).unwrap().parts.iter().find(|p| p.part == "dependencies").unwrap().id.unwrap();
+    let rule = |s: &Session, row: usize| zd_commands::builtin::schedule_rule_reach(s.project(), id, row);
+
+    let along = rule(&s, 3).unwrap();
+    assert_eq!(reached(&s, &along), [("S1 B1", 1), ("S1 B2", 2), ("S1 B3", 2), ("S2 B1", 1), ("S2 B2", 2), ("S2 B3", 2)].map(|(n, l)| (n.to_string(), l)));
+    assert_eq!(along.leaves, [4, 2]);
+    assert_eq!(along.said, "dependencies row 3 (along the strip): 4 leaves wait by it, on 2 more; 6 solids shown");
+    let stack = rule(&s, 2).unwrap();
+    assert!(stack.ids.is_empty());
+    assert_eq!(stack.said, "dependencies row 2 (down the stack) links nothing on Reserves");
+
+    let columns: Vec<String> = table(&s, deps).columns.iter().map(|c| c.name.clone()).collect();
+    let row_of = |cells: &[(&str, &str)]| -> Vec<String> { columns.iter().map(|c| cells.iter().find(|(k, _)| k == c).map_or("", |x| x.1).to_string()).collect() };
+    let rows = [row_of(&[("rule", "process order")]), row_of(&[("rule", "down the stack")]), row_of(&[("rule", "along the strip"), ("on", "no")]), row_of(&[("rule", "hold"), ("where", "block: B3"), ("until", "2027-03-01")])];
+    s.run("table.set_rows", json!({ "table": deps, "columns": columns, "rows": rows })).unwrap();
+    let hold = rule(&s, 4).unwrap();
+    assert_eq!(reached(&s, &hold), [("S1 B3", 2), ("S2 B3", 2)].map(|(n, l)| (n.to_string(), l)));
+    assert_eq!(hold.said, "dependencies row 4 (hold): holds 2 leaves back; 2 solids shown");
+    let off = rule(&s, 3).unwrap();
+    assert!(off.ids.is_empty());
+    assert_eq!(off.said, "dependencies row 3 (along the strip) is switched off: it holds nothing back");
+    assert_eq!(rule(&s, 9).unwrap_err(), "Base's dependencies have no rule on row 9");
+}
+
 /// The Tables part (0123, SS3): a starting surface picked (a table refused there), kept by a copy; a run records the
 /// table's revision, so an edit to the table after it is said by the check (never refused) until it runs again; and a
 /// copy pointed at another table runs on that table's leaves only, the original's results as they were.

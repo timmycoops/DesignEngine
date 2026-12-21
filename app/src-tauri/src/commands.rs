@@ -387,14 +387,19 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
     .await?
 }
 
-/// Where a rates row reaches, a paths row puts its unit or a unit may dig, on the scheduled table's solids (decision
-/// 0123, SS3; 0130 S5).
+/// Where a rates row reaches, a paths row puts its unit, a unit may dig or a dependencies row holds, on the scheduled
+/// table's solids (decision 0123, SS3; 0130 S5; 0132 P2).
 #[tauri::command]
-pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
+pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<String>, rule_row: Option<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ReachView, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_reach(app.session.project(), schedule, rates_row, path_row, unit.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        let project = app.session.project();
+        match rule_row {
+            Some(row) => zd_commands::builtin::schedule_rule_reach(project, schedule, row),
+            None => zd_commands::builtin::schedule_reach(project, schedule, rates_row, path_row, unit.as_deref()),
+        }
+        .map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
