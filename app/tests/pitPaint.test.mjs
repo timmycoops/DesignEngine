@@ -2,7 +2,7 @@
 // nothing to dig dotted, a stroke's blocks on and off a line, the route, and Across units. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acrossUnits, blocksPicked, lineShade, ON_NO_PATH, orderRamp, paintByLines, paintByOrder, paintByUnits, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
+import { acrossUnits, blocksPicked, coverBars, LINE_COLOURS, lineColour, lineLabels, lineShade, ON_NO_PATH, orderRamp, paintByLines, paintByOrder, paintByUnits, pitLabels, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
 
 // Two strips of two blocks, two seams each (U over L): solids a..h. S2 B2's L has nothing to dig (no task).
 const MAP = {
@@ -44,14 +44,20 @@ test('by units: the first choice colours a block, shared ones counted, no path r
 
 const ORDER = { ids: ['c', 'a', 'e', 'f'], order: [1, 2, 3, 4], line: [1, 1, 2, 2], row: [1, 1, 3, 3] };
 
-test('by lines: a line a shade, another row paler while one is lit; by order dark first, pale after the play', () => {
-  const lines = paintByLines(ORDER, MAP, 0x000000, null);
-  assert.equal(lines.paint.get('c'), 0x000000);
-  assert.equal(lines.paint.get('f'), lineShade(0, 1, 2));
+test('by lines: each line its own colour, as the table has it; another row paler while one is lit; by order dark first, pale after the play', () => {
+  // The unit's lines are 1, 2 and 3 on its table: line 2's colour is the second whether line 1 digs anything or not.
+  const lines = paintByLines(ORDER, MAP, [1, 2, 3], null);
+  assert.equal(lines.paint.get('c'), lineColour(0));
+  assert.equal(lines.paint.get('f'), lineColour(1));
+  assert.notEqual(lineColour(0), lineColour(1));
   assert.deepEqual([...lines.dotted], ['h']);
-  const lit = paintByLines(ORDER, MAP, 0x000000, 3);
-  assert.equal(lit.paint.get('c'), towardWhite(0, 0.75));
-  assert.equal(lit.paint.get('e'), lineShade(0, 1, 2));
+  const onlyTwo = paintByLines({ ...ORDER, ids: ['e', 'f'], order: [1, 2], line: [2, 2], row: [3, 3] }, MAP, [1, 2, 3], null);
+  assert.equal(onlyTwo.paint.get('e'), lineColour(1), 'line 2 keeps its colour with line 1 digging nothing');
+  // With no table lines, the path's own in order.
+  assert.equal(paintByLines(ORDER, MAP, [], null).paint.get('f'), lineColour(1));
+  const lit = paintByLines(ORDER, MAP, [1, 2, 3], 3);
+  assert.equal(lit.paint.get('c'), towardWhite(lineColour(0), 0.75));
+  assert.equal(lit.paint.get('e'), lineColour(1));
   const order = paintByOrder(ORDER, MAP, null);
   assert.equal(order.paint.get('c'), orderRamp(0));
   assert.equal(order.paint.get('f'), orderRamp(1));
@@ -88,4 +94,68 @@ test('across units: a range a row by process, a unit a column, the class a line 
   const s1 = a.rows[1].cells.map((c) => c.map((x) => x.line).join(','));
   assert.deepEqual(s1, ['1', '3', '', '']);
   assert.deepEqual(a.rows[3].cells[3], [{ line: 2, row: 3 }]);
+});
+
+test('line colours: eight told apart, a ninth line the first again', () => {
+  assert.equal(new Set(LINE_COLOURS).size, 8);
+  assert.equal(lineColour(8), lineColour(0));
+  assert.equal(lineColour(-1), lineColour(7));
+});
+
+// A pit of three strips (S1, S2, S10: S10 sorts last) running north, blocks B1..B3 10 m apart going south, strips 20 m
+// apart going east; two seams a block, one over the other.
+const PLACES = (() => {
+  const ids = [], words = [], at = [];
+  ['S1', 'S2', 'S10'].forEach((s, i) =>
+    ['B1', 'B2', 'B3'].forEach((b, j) =>
+      ['U', 'L'].forEach((seam, k) => {
+        ids.push(`${s}${b}${seam}`);
+        words.push(['Pit A', s, b, seam]);
+        at.push([1000 + 20 * i, 5000 - 10 * j, 100 - 5 * k]);
+      }),
+    ),
+  );
+  return { ids, words, to_block: 3, at };
+})();
+
+test('strips named beyond their first block, blocks beside the first strip, the spacing a block apart', () => {
+  const { labels, spacing } = pitLabels(PLACES);
+  assert.equal(spacing, 10);
+  const strips = labels.filter((l) => l.kind === 'strip');
+  assert.deepEqual(strips.map((l) => l.text), ['S1', 'S2', 'S10'], 'strips in natural order');
+  // North of B1 (away from B2), 0.85 of a block on, at the top of the block's solids.
+  assert.deepEqual(strips[0].at.map((v) => Math.round(v * 10) / 10), [1000, 5008.5, 100]);
+  assert.deepEqual(strips.map((l) => l.step), [0, 1, 2]);
+  const blocks = labels.filter((l) => l.kind === 'block');
+  assert.deepEqual(blocks.map((l) => l.text), ['B1', 'B2', 'B3']);
+  // West of S1 (away from S2), 0.8 of the 15 m cap (1.5 blocks) since the strips are 20 m apart.
+  assert.deepEqual(blocks[1].at.map((v) => Math.round(v * 10) / 10), [988, 4990, 100]);
+  // A table with no strip level: no names, the spacing still worked out.
+  const flat = pitLabels({ ids: ['a', 'b'], words: [['B1'], ['B2']], to_block: 1, at: [[0, 0, 0], [0, 7, 0]] });
+  assert.deepEqual(flat, { labels: [], spacing: 7 });
+  assert.deepEqual(pitLabels({ ids: [], words: [], to_block: 2, at: [] }), { labels: [], spacing: 0 });
+});
+
+test('a block on the path named by its line or its place in the order, once though its seams lie one over another', () => {
+  const order = { ids: ['x', 'y', 'z'], order: [1, 2, 3], line: [1, 1.5, 2], row: [1, 2, 3], at: [[0, 0, 10], [0, 0, 5], [10, 0, 10]] };
+  assert.deepEqual(lineLabels(order, 'lines').map((l) => l.text), ['1', '2']);
+  assert.deepEqual(lineLabels(order, 'order').map((l) => [l.text, l.step]), [['1', 0], ['3', 1]]);
+});
+
+test('what the paths cover as bars: each unit with tasks on a process, shared and on no path, the longest bar', () => {
+  const bars = coverBars({
+    units: [
+      { unit: 'EX1', process: 'Waste dig', tasks: 69, hours: 1442 },
+      { unit: 'EX2', process: 'Waste dig', tasks: 133, hours: 4251 },
+      { unit: 'DZ1', process: 'waste dig', tasks: 0, hours: 0 },
+      { unit: 'LD1', process: 'Coal dig', tasks: 20, hours: 300 },
+    ],
+    processes: [
+      { process: 'Waste dig', open: false, shared: 123, gap: 0 },
+      { process: 'Coal dig', open: true, shared: 0, gap: 0 },
+    ],
+  });
+  assert.deepEqual(bars.map((b) => [b.process, b.units.map((u) => u.unit), b.most]), [['Waste dig', ['EX1', 'EX2'], 133], ['Coal dig', ['LD1'], 20]]);
+  assert.equal(bars[0].shared, 123);
+  assert.equal(bars[1].open, true);
 });

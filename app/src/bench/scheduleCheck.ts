@@ -560,7 +560,9 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const unitShown = await until(() => (/LD1: first choice on 48 leaves, after another unit on 0; 48 solids shown/.test(stageSaid()) ? true : null));
   expect('Show LD1 on the pit: first choice on all 48 (the coal)', !!unitShown && play.reach.value === 1, stageSaid().match(/LD1:[^;]*;[^;]*/)?.[0]);
   await picture?.('schedule-6h-reach-unit');
-  q<HTMLButtonElement>('[data-slot="timeline-play"]')?.click();
+  // The timeline steps aside on Equipment (Equipment screen plan, decision 1): played from another part, the reach kept.
+  showCard('Processes');
+  (await until(() => q<HTMLButtonElement>('[data-slot="timeline-play"]')))?.click();
   const reachGone = await until(() => (play.reach.value === 0 ? true : null), 3000);
   await tap(' ');
   expect('Play puts the play back over the reach', !!reachGone && timeline()?.dataset.playing === 'no', { reach: play.reach.value });
@@ -597,6 +599,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // the three lines. Every row taken out again on the Paths part, so the run below digs as before.
   // The setup as the engine has it, read every 200 ms while these steps run, for what a cell wrote.
   const reading = setInterval(() => void scheduleSetup(pickedSchedule() ?? '').then((v) => (setupNow = v)).catch(() => undefined), 200);
+  const planBefore = viewport?.planView ?? null;
   showCard('Units');
   (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="EX1"]')))?.click();
   const ex1 = () => q('[data-slot="schedule-unit-card"][data-unit="EX1"]');
@@ -665,6 +668,35 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const byLines = await until(() => (bar()?.dataset.shown === 'lines' && bar()?.dataset.painted === '24' && viewport?.routePoints === 24 && /24 solids shown/.test(pitSaid()) ? true : null), 10_000);
   expect("the pit by EX1's lines: its 24 blocks a shade a line, the route through all 24", !!byLines, { painted: bar()?.dataset.painted, route: viewport?.routePoints, said: pitSaid() });
   await picture?.('schedule-6h4-pit-lines');
+  // The Equipment screen as the prototype (Equipment screen plan): the page the equipment's, the pit in plan with its
+  // strips, blocks and lines named, a colour a line as in the table, every path column on screen, the coverage as bars.
+  const column = q<HTMLElement>('[data-slot="schedule-column"]');
+  expect('on Equipment the page is the equipment\'s: no timeline, reports or check beside it, the dock the larger share', column?.dataset.equipment === 'yes' && !q('[data-slot="schedule-timeline"]') && !q('[data-slot="schedule-reports"]') && !q('[data-slot="schedule-check"]') && (q<HTMLElement>('[data-slot="schedule-dock"]')?.clientHeight ?? 0) > (q<HTMLElement>('[data-slot="schedule-stage"]')?.clientHeight ?? 0), {
+    equipment: column?.dataset.equipment,
+    timeline: !!q('[data-slot="schedule-timeline"]'),
+    reports: !!q('[data-slot="schedule-reports"]'),
+    check: !!q('[data-slot="schedule-check"]'),
+    dock: q<HTMLElement>('[data-slot="schedule-dock"]')?.clientHeight,
+    stage: q<HTMLElement>('[data-slot="schedule-stage"]')?.clientHeight,
+  });
+  expect('the pit in plan from above on Equipment', viewport?.planView === true, { plan: viewport?.planView, before: planBefore });
+  const labelsBox = () => q<HTMLElement>('[data-slot="pit-labels"]');
+  const labelled = await until(() => (labelsBox()?.dataset.strips === '6' && Number(labelsBox()?.dataset.blocks) > 0 && Number(labelsBox()?.dataset.lines) > 0 && labelsBox()?.dataset.on === labelsBox()?.dataset.labels ? true : null), 10_000);
+  expect("strips and blocks named on the pit, each of EX1's blocks by its line, every name on screen", !!labelled, { ...labelsBox()?.dataset });
+  const chips = pathRows().map((r) => r.querySelector<HTMLElement>('[data-slot="unit-path-line"]')?.dataset.colour ?? '');
+  const keys = [...document.querySelectorAll<HTMLElement>('[data-slot="pit-line-key"]')].map((k) => k.dataset.colour ?? '');
+  expect('a colour a line, the same in the table and the legend', chips.length === 3 && new Set(chips).size === 3 && keys.join() === chips.join(), { chips, keys });
+  const tableBox = q<HTMLElement>('[data-slot="unit-path-table"]')?.parentElement;
+  expect('every path column on screen without scrolling sideways', !!tableBox && tableBox.scrollWidth <= tableBox.clientWidth + 1, { scroll: tableBox?.scrollWidth, width: tableBox?.clientWidth, window: [innerWidth, innerHeight] });
+  const coverShown = await until(() => (q<HTMLElement>('[data-slot="cover-bar"][data-unit="EX1"]')?.dataset.tasks === '24' && q('[data-slot="cover-bar-shared"]') && q('[data-slot="cover-bar-gap"]') ? true : null), 10_000);
+  expect('what the paths cover as bars: EX1 24 tasks, Shared and On no path', !!coverShown, { bars: [...document.querySelectorAll<HTMLElement>('[data-slot="cover-bar"]')].map((b) => `${b.dataset.unit}:${b.dataset.tasks}`), shared: q<HTMLElement>('[data-slot="cover-bar-shared"]')?.dataset.blocks, gap: q<HTMLElement>('[data-slot="cover-bar-gap"]')?.dataset.blocks });
+  q<HTMLButtonElement>('[data-slot="cover-bar"][data-unit="EX1"]')?.click();
+  const barShown = await until(() => (play.reach.value === 1 && q<HTMLElement>('[data-slot="cover-bar"][data-unit="EX1"]')?.dataset.on === 'yes' && /EX1: first choice on/.test(stageSaid()) ? true : null), 10_000);
+  q<HTMLButtonElement>('[data-slot="cover-bar"][data-unit="EX1"]')?.click();
+  const barGone = await until(() => (play.reach.value === 0 ? true : null), 5000);
+  expect("EX1's bar clicked shows its blocks on the pit, again shows all", !!barShown && !!barGone, { said: stageSaid().match(/EX1:[^;]*/)?.[0] });
+  const ranges = q<HTMLElement>('[data-slot="schedule-equipment-left"] [data-slot="unit-path-ranges"]');
+  expect('Named ranges down the left under the units, East among them', !!ranges && !!ranges.querySelector('[data-range="East"]') && !q('[data-slot="unit-path"] [data-slot="unit-path-ranges"]'), { ranges: ranges?.dataset.ranges });
   shownAs('Units');
   const byUnits = await until(() => (bar()?.dataset.painted === '48' && /Waste dig: 48 solids with a task/.test(pitSaid()) && viewport?.routePoints === 0 && !!q('[data-slot="pit-legend"]') ? true : null), 10_000);
   expect("the pit by units: all 48 blocks with a waste task in their first choice's colour, the legend under it", !!byUnits, { painted: bar()?.dataset.painted, said: pitSaid() });
@@ -724,6 +756,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const ld1Opened = await until(() => (q('[data-slot="unit-path"][data-unit="LD1"]') && pathRows().some((r) => r.dataset.picked === 'yes') ? true : null), 10_000);
   expect("a cell opens LD1's path at its line", !!ld1Opened);
   showCard('Paths');
+  const putBack = await until(() => (viewport?.planView === planBefore ? true : null), 5000);
+  expect('leaving Equipment puts the camera back as it was', !!putBack, { plan: viewport?.planView, before: planBefore });
   await until(() => (rowsIn('paths') === (inView ? 7 : 6) ? true : null));
   for (let k = 0; k < 14 && rowsIn('paths') > 0; k++) {
     const left = rowsIn('paths');

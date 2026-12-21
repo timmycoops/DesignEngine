@@ -148,8 +148,38 @@ the unit buttons; this moves the rest:
 The `--schedule` bench checks the Scenarios group before any scenario (only New on, nothing on the tree's head) and the
 calendars' buttons on the ribbon and none in the dock.
 
+### After the ribbon, the Equipment screen as the prototype
+
+Tim, 21 December, after #417: "Nothing in the prototype is in the app?" The parts were there, fitted into the Schedule
+side's layout: the equipment in the bottom third under the view, the timeline and the reports, the check beside it, the
+path table scrolling sideways, the pit at an angle with its lines all shades of one red and nothing named on it. The
+Build Plan's "Equipment screen plan" (agreed the same day, "Yes") puts it as the prototype has it; the engine is
+unchanged.
+
+- On Equipment the page is the equipment's: the timeline, the reports and the check step aside (Check on the ribbon
+  brings the check back), the dock takes 60 % of the height, its edge still dragged (`ScheduleSide`, `atEquipment`).
+- The view goes to plan from above, framed on the scheduled table's solids, and leaving Equipment or the side puts the
+  camera back as it was (the view's `cameraPose` and `setCameraPose`).
+- Strips named beyond their first block and blocks beside the first strip of each pit, each block on the picked unit's
+  path by its line or its place in the order (`pitLabels`, `lineLabels` in `pitPaint.ts`; `PitLabels` over the view).
+  Line names go below 16 px a block, strip and block names thin out below 22 px, and more than 1,500 line names are
+  left off, so the large mine stays smooth.
+- Each line its own colour from eight told apart (`LINE_COLOURS`), the same in the path table's line numbers, a legend
+  in the pit bar; a line keeps its colour by its place among the unit's lines in the table, whether the lines above
+  dig anything or not.
+- Units by class and then Named ranges down the left (`NamedRanges` moved out of the Path tab); the path table's columns
+  narrowed so every one is on screen at 1600 px wide.
+- What the paths cover as bars under the path table (`CoverBars`, `coverBars`): a bar a unit with its tasks and
+  operating hours, Shared hatched, On no path; a unit's bar clicked shows its blocks on the pit, again to show all.
+
+Tests: `tests/pitPaint.test.mjs` (a line's colour kept when the line above digs nothing; three strips named in natural
+order 0.85 of a block beyond B1 and blocks 0.8 of 1.5 blocks west of S1; seams named once; bars a process), bench
+`--schedule` checks for the page, plan view and the camera put back, labels, colours, columns and bars, pictures laid
+beside the prototype.
+
 ## Known limits
 
+- The Equipment screen's Named ranges have no Show on the pit yet: the engine has no query for a range's blocks.
 - A line split per strip writes a strip that only blocks added by hand put on it as those blocks' words; an added node
   finer than a block (a seam) there is refused.
 - Rows sharing a line stay with the first strip of a line split.

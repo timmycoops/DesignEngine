@@ -2,7 +2,7 @@ import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, S
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type PathsView, type RecordsReport, recordsPreview, schedulePaths, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type PathsView, type RecordsReport, recordsPreview, schedulePathMap, schedulePaths, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -11,8 +11,9 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
-import { type PathEdit, unitLines, UnitPath } from './SchedulePath';
+import { NamedRanges, type PathEdit, unitLines, UnitPath, usePathsView } from './SchedulePath';
 import { AcrossUnits, PitBar } from './SchedulePit';
+import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -146,8 +147,8 @@ type Edit = PathEdit;
  * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null }) {
-  const { runRecord, openTool, viewportNow } = useWorkspace();
+export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null }) {
+  const { runRecord, openTool, viewportNow, summary } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
   latest.current = view;
@@ -159,6 +160,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [reach, setReach] = useState<Reach | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [checkOn, setCheckOn] = useState(true);
+  // On Equipment the check steps aside until Check asks for it (Equipment screen plan, decision 1).
+  const [checkOnEquipment, setCheckOnEquipment] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [running, setRunning] = useState(false);
   const [look, setLook] = useState<ResultsLook>(NEW_LOOK);
@@ -257,6 +260,45 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (view) publishCheck(view.id, view.check);
   }, [view]);
 
+  // Equipment opens with the pit in plan from above, north up, framed on the scheduled table's solids; leaving it, or the
+  // side, puts the camera back as it was (Equipment screen plan, decision 2).
+  const onEquipment = tab === 'setup' && show === 'equipment' && !quiet;
+  const origin = useRef<readonly number[]>([0, 0, 0]);
+  origin.current = summary?.origin ?? [0, 0, 0];
+  const viewId = view?.id ?? null;
+  useEffect(() => {
+    const viewport = viewportNow();
+    if (!onEquipment || !viewId || !viewport) return;
+    const pose = viewport.cameraPose();
+    viewport.setPlanView(true);
+    let live = true;
+    schedulePathMap(viewId, null)
+      .then((m) => {
+        if (!live || m.at.length === 0) return;
+        const o = origin.current;
+        const min: [number, number, number] = [Infinity, Infinity, Infinity];
+        const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+        for (const p of m.at)
+          for (let i = 0; i < 3; i++) {
+            min[i] = Math.min(min[i], p[i] - o[i]);
+            max[i] = Math.max(max[i], p[i] - o[i]);
+          }
+        // The places are the blocks' middles: room round them for the outer blocks and the strips' and blocks' names.
+        const pad = Math.max(pitLabels(m).spacing, (max[0] - min[0] + max[1] - min[1]) * 0.02);
+        for (const i of [0, 1]) {
+          min[i] -= pad;
+          max[i] += pad;
+        }
+        // Framed once the page has its new shape (the dock grown, the reports gone), so the plan fits the view as it is.
+        requestAnimationFrame(() => requestAnimationFrame(() => live && viewport.frameBox(min, max)));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      viewportNow()?.setCameraPose(pose);
+    };
+  }, [onEquipment, viewId, viewportNow]);
+
   if (error && !view) return <div className="p-3 text-destructive">{error}</div>;
   if (!view) return <div className="p-3 text-muted-foreground">Reading the schedule…</div>;
 
@@ -318,12 +360,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   };
   const others = [...new Set([...units.filter((u) => u.name !== picked?.name).map((u) => u.name), ...units.map((u) => u.cls).filter((c) => c && !same(c, picked?.cls))])];
   const atEquipment = tab === 'setup' && show === 'equipment';
+  const checkShown = atEquipment ? checkOnEquipment : checkOn;
 
   const ribbon = (
     <>
       <RibbonGroup name="Scenario">
         <RibbonRow>
-          <RibbonButton icon={<CircleCheck />} pressed={checkOn} onClick={() => setCheckOn(!checkOn)} title="Show the check beside the setup: what Run needs, and what each part says" slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
+          <RibbonButton icon={<CircleCheck />} pressed={checkShown} onClick={() => (atEquipment ? setCheckOnEquipment(!checkOnEquipment) : setCheckOn(!checkOn))} title="Show the check beside the setup: what Run needs, and what each part says" slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
             Check
           </RibbonButton>
           <RibbonButton icon={<Play />} primary disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} slot="schedule-run">
@@ -447,7 +490,12 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       {tab === 'setup' ? (
         <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
-          {show === 'equipment' && <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />}
+          {show === 'equipment' && (
+            <div className="flex w-56 shrink-0 flex-col gap-2 overflow-auto" data-slot="schedule-equipment-left">
+              <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />
+              {picked && <NamedRanges view={view} unit={picked} edit={edit} />}
+            </div>
+          )}
           <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
             {show === 'equipment' && across && (
@@ -466,8 +514,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               !across &&
               (picked ? (
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
-                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} />
-                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} />
+                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} labelsInto={overlayAt} />
+                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} cover={<CoverBars view={view} units={units} />} />
                 </UnitCard>
               ) : (
                 <Empty words="No units yet: New unit makes one." />
@@ -482,7 +530,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'periods' && <PeriodsCard view={view} edit={edit} />}
             {show === 'fields' && <FieldsCard view={view} edit={edit} />}
           </div>
-          {checkOn && <CheckColumn view={view} />}
+          {checkShown && <CheckColumn view={view} />}
         </div>
         </ReachContext.Provider>
       ) : (
@@ -525,6 +573,75 @@ function unitsOf(view: ScheduleSetupView): UnitOf[] {
   return names.map((name) => ({ name, cls: '', calendar: firstCalendar(view) ?? '', count: '' }));
 }
 
+/**
+ * What the paths cover as bars under the path table (Equipment screen plan, decision 7): a process a block, a bar a unit
+ * (its tasks and operating hours on its path), Shared hatched and On no path; a unit's bar clicked shows its blocks on the
+ * pit, again to show all.
+ */
+function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }) {
+  const { paths } = usePathsView(view);
+  const r = useContext(ReachContext);
+  if (!paths) return null;
+  const bars = coverBars(paths).filter((b) => !b.open);
+  if (bars.length === 0) return null;
+  const colourOf = (unit: string) => {
+    const k = units.findIndex((u) => same(u.name, unit));
+    return `#${(k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x64748b).toString(16).padStart(6, '0')}`;
+  };
+  const bar = (share: number, background: string) => (
+    <span className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
+      <span className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${Math.round(Math.min(1, share) * 1000) / 10}%`, background }} />
+    </span>
+  );
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-border p-2" data-slot="cover-bars">
+      {bars.map((b) => (
+        <div key={b.process} className="flex flex-col gap-0.5" data-slot="cover-bars-process" data-process={b.process} data-units={b.units.length}>
+          <div>
+            <span className="font-semibold">What the paths cover: {b.process}</span>
+            <span className="text-muted-foreground"> · {b.units.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on the paths</span>
+          </div>
+          {b.units.map((u) => {
+            const on = r?.asked?.unit !== undefined && same(r.asked.unit, u.unit);
+            return (
+              <button
+                key={u.unit}
+                type="button"
+                className={cn('grid grid-cols-[5rem_1fr_9rem] items-center gap-2 rounded px-1 text-left hover:bg-accent', on && 'bg-selection')}
+                onClick={() => r?.ask(on ? null : { unit: u.unit })}
+                title={on ? 'Showing on the pit: click to show all' : `Show ${u.unit}'s blocks on the pit`}
+                data-slot="cover-bar"
+                data-unit={u.unit}
+                data-tasks={u.tasks}
+                data-on={on ? 'yes' : 'no'}
+              >
+                <span className="inline-flex items-center gap-1 truncate">
+                  <span className="size-2 shrink-0 rounded-full" style={{ background: colourOf(u.unit) }} />
+                  {u.unit}
+                </span>
+                {bar(u.tasks / b.most, colourOf(u.unit))}
+                <span className="text-right text-muted-foreground tabular-nums">
+                  {u.tasks.toLocaleString()} · {fmt(u.hours, 0)} h
+                </span>
+              </button>
+            );
+          })}
+          <div className="grid grid-cols-[5rem_1fr_9rem] items-center gap-2 px-1" data-slot="cover-bar-shared" data-blocks={b.shared}>
+            <span>Shared</span>
+            {bar(b.shared / b.most, 'repeating-linear-gradient(135deg, #94a3b8 0 3px, #e2e8f0 3px 6px)')}
+            <span className="text-right text-muted-foreground tabular-nums">{b.shared ? `${b.shared.toLocaleString()} shared` : 'none'}</span>
+          </div>
+          <div className={cn('grid grid-cols-[5rem_1fr_9rem] items-center gap-2 px-1', b.gap ? 'text-destructive' : 'text-ok')} data-slot="cover-bar-gap" data-blocks={b.gap}>
+            <span>On no path</span>
+            {bar(b.gap / b.most, '#1f2937')}
+            <span className="text-right tabular-nums">{b.gap ? `${b.gap.toLocaleString()} on no path` : 'none'}</span>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: string | null; view: ScheduleSetupView; onPick: (name: string) => void }) {
   const classes = [...new Set(units.map((u) => u.cls))];
   const hours = new Map(view.unit_hours.map((h) => [h.unit, h.hours]));
@@ -532,7 +649,7 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
   const paths = view.tables.find((t) => t.part === 'paths') ?? null;
   const procs = (u: UnitOf) => (rates ? [...new Set(rates.rows.filter((r) => same(r[colIndex(rates, 'unit')], u.name) || (u.cls && same(r[colIndex(rates, 'unit')], u.cls))).map((r) => r[colIndex(rates, 'process')]))] : []);
   return (
-    <nav className="flex w-52 shrink-0 flex-col gap-0.5 overflow-auto" aria-label="The units" data-slot="schedule-units">
+    <nav className="flex shrink-0 flex-col gap-0.5" aria-label="The units" data-slot="schedule-units">
       {classes.map((k) => (
         <div key={k || '-'} className="flex flex-col gap-0.5">
           <div className="mt-1 px-2 text-[10px] tracking-wide text-muted-foreground uppercase">{k || 'No class'}</div>

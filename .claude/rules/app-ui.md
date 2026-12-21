@@ -72,9 +72,12 @@ changes the map here first, in its own decision.
   part marked from the open scenario's check (a tick, or how many to fix). A part picked shows in the dock (no inner
   tab strip: the dock's head says `Base › Equipment`), but for the picked unit on Equipment: its units by class down the
   dock's left, the unit's Path, Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
-  tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`) under the pit bar
+  tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`), every column on screen, under the pit bar
   that colours the solids by units, lines or order with the route drawn (0131, S6c; `SchedulePit.tsx`,
-  `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`), Edit on the pit and Line from pick in the Path
+  `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`; a colour a line as in the table, strips, blocks and
+  lines named over the view by `PitLabels`), Named ranges under the units, What the paths cover as bars under the table
+  (`CoverBars`; Equipment screen plan: on Equipment the timeline, reports and check step aside, the dock takes the larger
+  share and the view goes to plan, its camera put back on leaving), Edit on the pit and Line from pick in the Path
   group, Across units in the Units group; a calendar or downtime is edited through a scenario that reads
   it, the deposit and parameter tables open on Tables. New and Copy open their forms under the Scenarios head, Copy's form swapping any
   input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and

@@ -14,7 +14,7 @@ import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { onPicked, pickSchedule, pickedSchedule } from '@/workspace/scheduleSide';
+import { focusNow, onPicked, pickSchedule, pickedSchedule } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { LayersPanel } from './LayersPanel';
@@ -134,6 +134,13 @@ export function ScheduleSidePanel() {
   const [playing, setPlaying] = useState(false);
   const [pinsInto, setPinsInto] = useState<HTMLDivElement | null>(null);
   const [dockHeight, setDockHeight] = useState(320);
+  // On Equipment the page is the equipment's (Equipment screen plan, decision 1): the timeline, the reports and the check
+  // step aside, the pit above and the equipment under it taking the larger share, the edge still dragged.
+  const focus = useSyncExternalStore(onPicked, focusNow);
+  const atEquipment = !!schedule && focus.kind === 'part' && focus.part === 'equipment';
+  const column = useRef<HTMLDivElement>(null);
+  const [equipHeight, setEquipHeight] = useState<number | null>(null);
+  const equipmentHeight = equipHeight ?? Math.max(320, Math.round((column.current?.clientHeight ?? 900) * 0.6));
   const [said, setSaid] = useState<Said | null>(null);
   // The ribbon across the top (0131, decision 11; Tim, 20 December: the buttons in a ribbon as on Design): the open
   // scenario's page puts its groups and what it said there.
@@ -175,7 +182,7 @@ export function ScheduleSidePanel() {
       <SideLeft>
         <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
       </SideLeft>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={column} className="flex min-w-0 flex-1 flex-col" data-slot="schedule-column" data-equipment={atEquipment ? 'yes' : 'no'}>
         <div className="flex min-h-0 flex-1">
           <div className="view-panel relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
             <div ref={stage} className="absolute inset-0" />
@@ -187,15 +194,15 @@ export function ScheduleSidePanel() {
             </div>
           </div>
           {/* The reports follow the date, on show while it plays (0123, point 9). */}
-          {results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />}
+          {atEquipment ? null : results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />}
         </div>
-        {results && played && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
+        {results && played && !atEquipment && <Timeline key={results.id} results={results} shown={shown} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} />}
         {/* Folded to the timeline while it plays, back on pause, as it was left. */}
         {schedule && (
           <div className={cn('flex min-h-0 shrink-0 flex-col', playing && 'hidden')} data-slot="schedule-dock-wrap">
-            <DockEdge height={dockHeight} onHeight={setDockHeight} />
-            <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: dockHeight }} data-slot="schedule-dock">
-              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} />
+            <DockEdge height={atEquipment ? equipmentHeight : dockHeight} onHeight={atEquipment ? setEquipHeight : setDockHeight} />
+            <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-background" style={{ height: atEquipment ? equipmentHeight : dockHeight }} data-slot="schedule-dock">
+              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} />
             </div>
           </div>
         )}

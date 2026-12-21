@@ -55,6 +55,16 @@ export const FIELD_OF_VIEW_DEFAULT = 6;
 export const FIELD_OF_VIEW_MIN = 2;
 export const FIELD_OF_VIEW_MAX = 60;
 const FIELD_OF_VIEW_KEY = 'zd.view.fieldOfView';
+/** Where the camera is (`cameraPose`), in plan or out of it, to be put back by `setCameraPose`. */
+export interface CameraPose {
+  plan: boolean;
+  target: THREE.Vector3;
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  half: number;
+  zoom: number;
+}
+
 /** How far from straight down the view starts when it tilts out of plan (radians): just past where a turn stops. */
 const TILT_FROM_PLAN = 0.011;
 /** How far off the 3D view frames the scene, in scene radii, at 45 degrees; other fields of view scale it. */
@@ -635,6 +645,39 @@ export class Viewport {
     if (on === this.plan) return;
     this.switchPlan(on);
     this.onPlanChange?.(on);
+  }
+
+  /**
+   * Where the camera is, to put it back after a page that looks from above (the Equipment screen opens in plan, and
+   * leaving it puts the view back as it was).
+   */
+  cameraPose(): CameraPose {
+    return {
+      plan: this.plan,
+      target: this.controls.target.clone(),
+      position: this.perspective.position.clone(),
+      direction: this.savedDirection.clone(),
+      half: (this.orthographic.top - this.orthographic.bottom) / 2,
+      zoom: this.orthographic.zoom,
+    };
+  }
+
+  /** Puts the camera back where `cameraPose` found it, in plan or out of it; nothing while a section is open. */
+  setCameraPose(pose: CameraPose): void {
+    if (this.sectioned) return;
+    const was = this.plan;
+    this.controls.target.copy(pose.target);
+    this.perspective.position.copy(pose.position);
+    this.savedDirection.copy(pose.direction);
+    if (pose.plan) {
+      this.setPlanHalfHeight(pose.half);
+      this.orthographic.zoom = pose.zoom;
+      this.orthographic.updateProjectionMatrix();
+      this.placePlanCamera(pose.target);
+    }
+    this.plan = pose.plan;
+    this.controls.update();
+    if (was !== pose.plan) this.onPlanChange?.(pose.plan);
   }
 
   /**

@@ -11,8 +11,8 @@ import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
-import { type PathEdit, type PathUnit, usePathsView } from './SchedulePath';
-import { acrossUnits, blocksPicked, ON_NO_PATH, paintByLines, paintByOrder, paintByUnits, type PitBy, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
+import { type PathEdit, type PathUnit, unitLines, usePathsView } from './SchedulePath';
+import { acrossUnits, blocksPicked, hexOf, lineColour, lineLabels, ON_NO_PATH, paintByLines, paintByOrder, paintByUnits, type PitBy, type PitLabel, pitLabels, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
 import { RibbonButton } from './TableRibbon';
 
 type PitShown = PitBy | 'off';
@@ -21,7 +21,7 @@ const SHOWN_WORDS: Record<PitShown, string> = { off: 'Off', ...PIT_WORDS };
 const SHOWN_TIPS: Record<PitShown, string> = {
   off: 'The pit as it is',
   units: 'Each block in the colour of the unit whose path takes it first (charcoal: a task no path takes; dotted: nothing to dig)',
-  lines: "The unit's path, a shade a line, first dark to last pale",
+  lines: "The unit's path, each line its own colour as in the table, each block named by its line",
   order: 'The order the unit digs its blocks, dark first to pale last; Play walks it',
 };
 
@@ -59,6 +59,7 @@ export function PitBar({
   playing,
   ribbonSlot,
   onPathRow,
+  labelsInto = null,
 }: {
   view: ScheduleSetupView;
   unit: PathUnit;
@@ -69,6 +70,8 @@ export function PitBar({
   playing: boolean;
   ribbonSlot: HTMLElement | null;
   onPathRow: (row: number | null) => void;
+  /** Over the view, where the strips', blocks' and lines' names go (Equipment screen plan, decision 3). */
+  labelsInto?: HTMLElement | null;
 }) {
   const { viewportNow, selection, summary, select } = useWorkspace();
   const [shown, setShown] = useState<PitShown>('lines');
@@ -83,6 +86,9 @@ export function PitBar({
   const lit = hoverRow !== null ? hoverRow + 1 : row1;
   const k = map.value ? map.value.units.findIndex((u) => same(u, unit.name)) : -1;
   const colour = k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb;
+  // The unit's line numbers as its paths table has them, so a line is one colour on the pit and in the table.
+  const pathsTable = view.tables.find((x) => x.part === 'paths') ?? null;
+  const tableLines = useMemo(() => unitLines(pathsTable, unit.name).map((l) => l.line), [pathsTable, unit.name]);
   const inMap = useMemo(() => new Set(map.value?.ids ?? []), [map.value]);
   const pickedSolids = selection.filter((id) => inMap.has(id));
 
@@ -101,7 +107,7 @@ export function PitBar({
     if (editing && kept.value) {
       paint = { paint: new Map<string, number>(), levelOf: new Map([...kept.value].map((id) => [id, 2])), dotted: new Set(m ? m.ids.filter((_, i) => !m.task[i]) : []) };
     } else if (shown === 'units' && m) paint = paintByUnits(m, PLAY_COLOURS);
-    else if (shown === 'lines' && o) paint = paintByLines(o, m, colour, lit);
+    else if (shown === 'lines' && o) paint = paintByLines(o, m, tableLines, lit);
     else if (shown === 'order' && o) paint = paintByOrder(o, m, lit, upTo);
     if (!paint) {
       viewport.showReach(null);
@@ -117,7 +123,7 @@ export function PitBar({
       return p ? [new THREE.Vector3(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2] + 0.5)] : [];
     });
     viewport.showRoute(points.length > 1 ? points : null, 0x111827);
-  }, [viewportNow, paused, playing, map.value, order.value, editing, kept.value, shown, colour, lit, upTo, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewportNow, paused, playing, map.value, order.value, editing, kept.value, shown, colour, tableLines, lit, upTo, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
       viewportNow()?.showReach(null);
@@ -125,6 +131,13 @@ export function PitBar({
     },
     [viewportNow],
   );
+
+  // The strips and blocks named on the pit, and each block on the path by its line or its place in the order.
+  const places = useMemo(() => (map.value ? pitLabels(map.value) : { labels: [], spacing: 0 }), [map.value]);
+  const labels = useMemo<PitLabel[]>(() => {
+    const own = order.value && !paused && !playing && (shown === 'lines' || shown === 'order') ? lineLabels(order.value, shown) : [];
+    return [...places.labels, ...own];
+  }, [places, order.value, shown, paused, playing]);
 
   // Order plays: the path walked block by block, those not reached yet pale, the route drawn as far as it's got.
   const frame = useRef(0);
@@ -228,7 +241,21 @@ export function PitBar({
           <span>dotted: nothing to dig · a shared block shows its first choice</span>
         </div>
       )}
+      {shown === 'lines' && !editing && tableLines.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={tableLines.length}>
+          {tableLines.map((l, i) => (
+            <span key={l} className="inline-flex items-center gap-1" data-slot="pit-line-key" data-colour={hexOf(lineColour(i))}>
+              <span className="inline-flex min-w-4 justify-center rounded px-1 text-[10px] font-semibold text-white" style={{ background: hexOf(lineColour(i)) }}>
+                {Number.isInteger(l) ? l : l.toFixed(1)}
+              </span>
+              line {Number.isInteger(l) ? l : l.toFixed(1)}
+            </span>
+          ))}
+          <span>grey: not on {unit.name}'s path · dotted: nothing to dig</span>
+        </div>
+      )}
       {why.value && one && <BlockWhy pick={why.value} />}
+      {labelsInto && createPortal(<PitLabels labels={labels} spacing={places.spacing} origin={origin} />, labelsInto)}
       {ribbonSlot &&
         createPortal(
           <>
@@ -241,6 +268,80 @@ export function PitBar({
           </>,
           ribbonSlot,
         )}
+    </div>
+  );
+}
+
+/** More line names than this on the screen at once and they're left off: the colours say it at that scale. */
+const MOST_LINE_LABELS = 1500;
+
+/**
+ * The strips', blocks' and lines' names over the view (Equipment screen plan, decision 3), placed each frame as the
+ * camera moves. A block smaller than 16 px on screen drops the line names; smaller than 22 px, the strips' and blocks'
+ * thin out evenly, so names never pile up and the large mine stays smooth.
+ */
+function PitLabels({ labels, spacing, origin }: { labels: readonly PitLabel[]; spacing: number; origin: readonly number[] }) {
+  const { viewportNow } = useWorkspace();
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+  const points = useMemo(() => labels.map((l) => new THREE.Vector3(l.at[0] - origin[0], l.at[1] - origin[1], l.at[2] - origin[2] + 0.5)), [labels, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lineCount = labels.filter((l) => l.kind === 'line').length;
+  useEffect(() => {
+    const viewport = viewportNow();
+    const host = box.current;
+    if (!viewport || !host) return;
+    const hook = () => {
+      const rect = host.getBoundingClientRect();
+      const px = points.length && spacing > 0 ? spacing / Math.max(viewport.pixelSize(points[0]), 1e-9) : 0;
+      const lines = px >= 16 && lineCount <= MOST_LINE_LABELS;
+      const every = px >= 22 ? 1 : Math.ceil(22 / Math.max(px, 0.5));
+      let on = 0;
+      labels.forEach((l, i) => {
+        const el = refs.current[i];
+        if (!el) return;
+        const wanted = l.kind === 'line' ? lines : l.step % every === 0;
+        const where = wanted ? viewport.clientOf(points[i]) : null;
+        const [x, y] = where ? [where.x - rect.left, where.y - rect.top] : [0, 0];
+        if (!where || where.off || x < -20 || y < -20 || x > rect.width + 20 || y > rect.height + 20) {
+          if (el.style.display !== 'none') el.style.display = 'none';
+          return;
+        }
+        on++;
+        el.style.display = '';
+        el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      });
+      host.dataset.on = String(on);
+      host.dataset.blockPx = String(Math.round(px));
+    };
+    viewport.beforeRender.add(hook);
+    return () => {
+      viewport.beforeRender.delete(hook);
+    };
+  }, [viewportNow, labels, points, spacing, lineCount]);
+  return (
+    <div ref={box} className="absolute inset-0" data-slot="pit-labels" data-labels={labels.length} data-strips={labels.filter((l) => l.kind === 'strip').length} data-blocks={labels.filter((l) => l.kind === 'block').length} data-lines={lineCount}>
+      {labels.map((l, i) => (
+        <div
+          key={`${l.kind}-${i}`}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          className="absolute left-0 top-0"
+          style={{ display: 'none' }}
+          data-slot="pit-label"
+          data-kind={l.kind}
+          data-text={l.text}
+        >
+          <span
+            className={cn(
+              'block -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] leading-none font-semibold',
+              l.kind === 'line' ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.9),0_0_1px_rgba(0,0,0,0.9)]' : 'rounded bg-background/80 px-1 py-0.5 text-foreground shadow-sm',
+            )}
+          >
+            {l.text}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

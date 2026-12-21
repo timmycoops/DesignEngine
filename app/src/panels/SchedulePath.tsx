@@ -4,13 +4,14 @@
 // typing; Tab moves on; a row drags by its grip or moves with Alt+↑ and Alt+↓. A short guide to how the cells read sits
 // above, the table's named ranges under it. Every edit is one revision of the Paths table, one undo.
 import { ArrowDown, ArrowUp, Copy, GripVertical, Scissors, X } from 'lucide-react';
-import { type DragEvent, type KeyboardEvent, useEffect, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import { type PathLineView, type PathsView, type RangeView, schedulePaths, type ScheduleSetupView, type SetupTableView, tableRanges } from '@/bridge';
 import { CellInput, Check, IconButton, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { focusPart } from '@/workspace/scheduleSide';
 import { fmt } from './format';
 import { changesWords, keyWhere, linesOf, moveLine, nextLine, orderChoices, placeWithCell, splitPlace, turnedRound, type UnitLine } from './pathLines';
+import { hexOf, lineColour } from './pitPaint';
 
 /** How a card writes: rows whole (with any columns the table hasn't yet, after its own), or a command run. */
 export interface PathEdit {
@@ -74,7 +75,7 @@ export function unitLines(t: SetupTableView | null, unit: string): UnitLine[] {
 /** The rows a unit's lines hold, in the order the path takes them. */
 const rowsInOrder = (lines: readonly UnitLine[]) => lines.flatMap((l) => l.rows);
 
-export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, onNaming }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit; picked: number | null; onPick: (row: number | null) => void; onHover?: (row: number | null) => void; naming: number | null; onNaming: (row: number | null) => void }) {
+export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, onNaming, cover }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit; picked: number | null; onPick: (row: number | null) => void; onHover?: (row: number | null) => void; naming: number | null; onNaming: (row: number | null) => void; cover?: ReactNode }) {
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
   const { paths, why } = usePathsView(view);
   const ranges = useRanges(view);
@@ -162,13 +163,13 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                 <th className="w-5" />
                 <th className="w-8 px-1">#</th>
                 {levels.map((l) => (
-                  <th key={l} className="min-w-20 px-1">
+                  <th key={l} className="min-w-14 px-1">
                     {l}
                   </th>
                 ))}
                 <th className="px-1">Process</th>
-                <th className="min-w-28 px-1">Named range</th>
-                <th className="min-w-24 px-1" title="Fields and groupings, in the filter's words: area: North; thickness: < 2">
+                <th className="px-1">Named range</th>
+                <th className="min-w-20 px-1" title="Fields and groupings, in the filter's words: area: North; thickness: < 2">
                   Other words
                 </th>
                 <th className="px-1" title="Blocks put on the line (+) and left off it (−) by hand, kept by node key">
@@ -191,7 +192,6 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                 const cells = splitPlace(place, levels);
                 const range = ranges.find((x) => x.id === cells.range || same(x.name, cells.range)) ?? null;
                 const said = lineOf.get(row);
-                const shade = n < 2 ? 0 : k / (n - 1);
                 const advance = cellIn(t, r, 'advance');
                 const add = cellIn(t, r, 'add');
                 const leave = cellIn(t, r, 'leave out');
@@ -220,8 +220,10 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                     </td>
                     <td className="px-1">
                       <span
-                        className="inline-flex min-w-5 justify-center rounded px-1 font-semibold text-primary-foreground"
-                        style={{ background: `color-mix(in srgb, var(--primary) ${Math.round(100 - shade * 55)}%, white)` }}
+                        className="inline-flex min-w-5 justify-center rounded px-1 font-semibold text-white"
+                        style={{ background: hexOf(lineColour(k)) }}
+                        data-slot="unit-path-line"
+                        data-colour={hexOf(lineColour(k))}
                         title={firstOfLine ? `Line ${fmt(line.line, line.line % 1 ? 1 : 0)}: the path takes its released tasks before those of the lines under it` : 'Worked together with the row above, as one line'}
                       >
                         {Number.isFinite(line.line) ? fmt(line.line, line.line % 1 ? 1 : 0) : '?'}
@@ -263,7 +265,7 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                       );
                     })}
                     <td className="px-0.5">
-                      <Select className="h-6 w-28" aria-label={`Process of line ${line.line}`} value={cellIn(t, r, 'process')} onChange={(e) => void setCells(row, { process: e.target.value })}>
+                      <Select className="h-6 w-24" aria-label={`Process of line ${line.line}`} value={cellIn(t, r, 'process')} onChange={(e) => void setCells(row, { process: e.target.value })}>
                         {[...new Set([cellIn(t, r, 'process'), ...processes])].map((p) => (
                           <option key={p || '-'} value={p}>
                             {p || '—'}
@@ -282,7 +284,7 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                         />
                       ) : (
                         <Select
-                          className="h-6 w-32"
+                          className="h-6 w-28"
                           aria-label={`Named range of line ${line.line}`}
                           value={range?.id ?? cells.range}
                           onChange={(e) => {
@@ -323,7 +325,7 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                       )}
                     </td>
                     <td className="px-0.5">
-                      <Select className="h-6 w-36" aria-label={`Order of line ${line.line}`} value={orderChoices(levels, cellIn(t, r, 'order')).find((o) => o.value.replace(/\s/g, '') === cellIn(t, r, 'order').toLowerCase().replace(/\s/g, ''))?.value ?? cellIn(t, r, 'order')} onChange={(e) => void setCells(row, { order: e.target.value })} data-slot="unit-path-order">
+                      <Select className="h-6 w-32" aria-label={`Order of line ${line.line}`} value={orderChoices(levels, cellIn(t, r, 'order')).find((o) => o.value.replace(/\s/g, '') === cellIn(t, r, 'order').toLowerCase().replace(/\s/g, ''))?.value ?? cellIn(t, r, 'order')} onChange={(e) => void setCells(row, { order: e.target.value })} data-slot="unit-path-order">
                         {orderChoices(levels, cellIn(t, r, 'order')).map((o) => (
                           <option key={o.value || '-'} value={o.value}>
                             {o.label}
@@ -378,7 +380,7 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
       <p className="text-muted-foreground">
         Tinted cells come from a named range: changing them changes the range for every path that names it. Of the released tasks on its path, {unit.name} takes the one on its earliest line, then in that line's order; dependencies still decide when a task is released.
       </p>
-      <NamedRanges view={view} unit={unit} ranges={ranges} edit={edit} lines={lines} />
+      {cover}
       {paths && <PathCover paths={paths} unit={unit} />}
     </div>
   );
@@ -464,9 +466,14 @@ function RangeGuide({ levels }: { levels: readonly string[] }) {
   );
 }
 
-/** The scheduled table's named ranges: what each holds, who uses it, and a line naming it added to the unit's path. */
-function NamedRanges({ view, unit, ranges, edit, lines }: { view: ScheduleSetupView; unit: PathUnit; ranges: RangeView[]; edit: PathEdit; lines: UnitLine[] }) {
+/**
+ * The table's named ranges down the Equipment screen's left under the units (Equipment screen plan, decision 5): each
+ * with what it says, the paths using it, and Add to the picked unit (a line naming it, last on its path).
+ */
+export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit }) {
+  const ranges = useRanges(view);
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
+  const lines = unitLines(t, unit.name);
   if (!view.table) return null;
   const usersOf = (r: RangeView) => {
     if (!t) return [];
@@ -487,29 +494,27 @@ function NamedRanges({ view, unit, ranges, edit, lines }: { view: ScheduleSetupV
     void edit.write(t, (rows) => [...rows, row]);
   };
   return (
-    <section className="border-t border-border pt-2" data-slot="unit-path-ranges">
-      <h3 className="font-semibold">Named ranges on {view.table.name}</h3>
-      <p className="mb-1 text-muted-foreground">A saved range of reserves records several paths share. It keeps the rule, not a list, so it follows the table: change it once and every path naming it follows. Save a line as one from its Named range cell.</p>
+    <section className="flex flex-col gap-1 border-t border-border pt-2" data-slot="unit-path-ranges" data-ranges={ranges.length}>
+      <h3 className="px-2 font-semibold">Named ranges</h3>
+      <p className="px-2 text-[11px] text-muted-foreground">A saved range of reserves records several paths share. It keeps the rule, not a list, so it follows the table: change it once and every path naming it follows. Save a line as one from its Named range cell.</p>
       {ranges.length === 0 ? (
-        <div className="text-muted-foreground">None yet.</div>
+        <div className="px-2 text-muted-foreground">None on {view.table.name} yet.</div>
       ) : (
-        <div className="flex flex-col divide-y divide-border/60">
-          {ranges.map((r) => {
-            const users = usersOf(r);
-            return (
-              <div key={r.id} className="flex flex-wrap items-baseline gap-x-3 py-1" data-slot="unit-path-range-item" data-range={r.name}>
-                <span className="font-semibold">{r.name}</span>
-                <span className="text-muted-foreground">{r.said}</span>
-                <span className="text-muted-foreground">{users.length ? `used by ${users.join(', ')}` : 'not used by a path yet'}</span>
-                <span className="ml-auto">
-                  <TextButton disabled={!t} onClick={() => add(r)} title={`A line naming ${r.name}, last on ${unit.name}'s path`} data-slot="unit-path-range-add">
-                    Add to {unit.name}
-                  </TextButton>
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        ranges.map((r) => {
+          const users = usersOf(r);
+          return (
+            <div key={r.id} className="flex flex-col gap-0.5 rounded-md border border-border px-2 py-1" data-slot="unit-path-range-item" data-range={r.name}>
+              <span className="font-semibold">{r.name}</span>
+              <span className="text-[11px] text-muted-foreground">{r.said}</span>
+              <span className="text-[11px] text-muted-foreground">{users.length ? `Used by ${users.join(', ')}` : 'Not used by a path yet'}</span>
+              <span>
+                <TextButton disabled={!t} onClick={() => add(r)} title={`A line naming ${r.name}, last on ${unit.name}'s path`} data-slot="unit-path-range-add">
+                  Add to {unit.name}
+                </TextButton>
+              </span>
+            </div>
+          );
+        })
       )}
     </section>
   );
