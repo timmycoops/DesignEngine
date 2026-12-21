@@ -995,7 +995,7 @@ fn timing_paths_at_the_large_mine_s_size() {
 /// The equipment window's edits at the large mine's size (0131): 100 strips of 350 blocks, two seams, 140,000 tasks. EX1
 /// digs its quarter in a list written out of order, EX2 across the strips, EX3 and EX4 as written; a stroke takes 300
 /// blocks off EX3's line by hand, and a ragged pick of 2,000 blocks is one line for LD1 with the rest of its range left
-/// out. Times the stroke, the pick, the check, the run and EX1's path order. Run with `cargo test --release -p
+/// out. Times the stroke, the pick, the check, the run, EX1's path order and the pit by units (S6c). Run with `cargo test --release -p
 /// zd-commands --test schedule -- --ignored timing_the_equipment --nocapture`.
 #[test]
 #[ignore]
@@ -1035,7 +1035,10 @@ fn timing_the_equipment_window_s_edits_at_the_large_mine_s_size() {
     let started = std::time::Instant::now();
     let order = zd_commands::builtin::schedule_path_order(s.project(), id, "EX1").unwrap();
     let order_ms = started.elapsed().as_secs_f64() * 1000.0;
-    println!("equipment window at 140,000 tasks: stroke of 300 blocks {stroke_ms:.0} ms, pick of 2,000 blocks as one line {pick_ms:.0} ms, check {check_ms:.0} ms, run {run_ms:.0} ms, paths view {view_ms:.0} ms, EX1's order {order_ms:.0} ms ({})", order.said);
+    let started = std::time::Instant::now();
+    let map = zd_commands::builtin::schedule_path_map(s.project(), id, None).unwrap();
+    let map_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("equipment window at 140,000 tasks: stroke of 300 blocks {stroke_ms:.0} ms, pick of 2,000 blocks as one line {pick_ms:.0} ms, check {check_ms:.0} ms, run {run_ms:.0} ms, paths view {view_ms:.0} ms, EX1's order {order_ms:.0} ms ({}), the pit by units {map_ms:.0} ms ({})", order.said, map.said);
 }
 
 /// The Schedule side plays a run on its table's solids (0123, SS1): two strips of three blocks of seam U, each a box solid
@@ -1953,5 +1956,37 @@ fn a_unit_s_path_is_numbered_on_the_solids_in_its_order() {
     assert_eq!(v.order, [1, 2, 3, 4, 5, 6]);
     assert_eq!(v.row, [Some(1), Some(1), Some(1), Some(3), Some(3), Some(3)]);
     assert_eq!(v.said, "EX1's path: 6 tasks on 2 lines; 6 solids shown");
+    // The route runs over each solid's top middle: S1 B1 is x 0-100, y 0-50, up to RL 10; S2 B3 x 200-300, y 50-100.
+    assert_eq!((v.at[0], v.at[5]), ([50.0, 25.0, 10.0], [250.0, 75.0, 10.0]));
     assert!(zd_commands::builtin::schedule_path_order(s.project(), id, "EX9").unwrap_err().contains("has no unit EX9"));
+}
+
+/// Who takes what on the pit (0131, S6c, decision 10), against the paths worked out by hand: for Waste dig, EX1's line 1
+/// keeps S1 and the class line (PC, line 2) keeps all six for EX1 and EX2, so every block is shared by both, none on no
+/// path, the first choice listed first: EX1 on S1, EX2 on S2. Coal dig no paths row names, so it's open: LD1, the only unit with a coal rate, takes all six. Each solid
+/// carries its words and its top middle. A process the schedule hasn't is refused by name.
+#[test]
+fn the_pit_by_who_takes_what_shares_and_open_processes() {
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let waste = zd_commands::builtin::schedule_path_map(s.project(), id, None).unwrap();
+    assert_eq!((waste.process.as_str(), waste.open), ("Waste dig", false));
+    assert_eq!(waste.units, ["EX1", "EX2", "LD1"]);
+    assert_eq!(waste.ids.len(), 6);
+    assert!(waste.task.iter().all(|&t| t));
+    // First choice first: EX1 on S1 (its line 1, EX2's line 2), EX2 on S2.
+    let name = |i: &String| s.project().objects().find(|o| o.id.to_string() == *i).unwrap().name.clone();
+    for (i, t) in waste.ids.iter().zip(&waste.takers) {
+        assert_eq!(t, if name(i).starts_with("S1") { &[0, 1] } else { &[1, 0] }, "{}", name(i));
+    }
+    assert_eq!(waste.said, "Waste dig: 6 solids with a task; 6 shared, 0 on no path");
+    let k = waste.ids.iter().position(|i| s.project().objects().find(|o| o.id.to_string() == *i).unwrap().name == "S2 B3").unwrap();
+    assert_eq!((&waste.words[k][..], waste.to_block), (&["S2".to_string(), "B3".into(), "U".into()][..], 2));
+    assert_eq!(waste.at[k], [250.0, 75.0, 10.0]);
+    let coal = zd_commands::builtin::schedule_path_map(s.project(), id, Some("coal DIG")).unwrap();
+    assert_eq!((coal.process.as_str(), coal.open), ("Coal dig", true));
+    assert!(coal.takers.iter().all(|t| t == &[2]), "{:?}", coal.takers);
+    assert!(coal.said.contains("open to every unit with a rate"), "{}", coal.said);
+    let e = zd_commands::builtin::schedule_path_map(s.project(), id, Some("Haul")).unwrap_err();
+    assert!(e.contains("has no process Haul"), "{e}");
 }

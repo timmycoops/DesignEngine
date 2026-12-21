@@ -69,7 +69,10 @@ changes the map here first, in its own decision.
   part marked from the open scenario's check (a tick, or how many to fix). A part picked shows in the dock (no inner
   tab strip: the dock's head says `Base › Equipment`), but for the picked unit on Equipment: its units by class down the
   dock's left, the unit's Path, Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
-  tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`); a calendar or downtime is edited through a scenario that reads
+  tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`) under the pit bar
+  that colours the solids by units, lines or order with the route drawn (0131, S6c; `SchedulePit.tsx`,
+  `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`), Edit on the pit and Line from pick in the Path
+  group, Across units in the Units group; a calendar or downtime is edited through a scenario that reads
   it, the deposit and parameter tables open on Tables. New and Copy under the Scenarios head, Copy's form swapping any
   input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and
   results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. In the middle

@@ -102,8 +102,43 @@ of 300 blocks 101 ms, the pick 103 ms, the check 945 ms, the run 1.5 s, the path
   S3, S1 and S2 with 8 each; line 3 up gives S3, S2, S1; line 1 saved as East names it with its strip tinted; Copy path to
   LD1 gives LD1 three lines; all taken out again, and the run after digs as before.
 
+### S6c, the pit
+
+- **On the pit.** Over the picked unit's Path tab a bar says what colours the table's solids, the view from above
+  (decision 10): **Units**, each block in the colour of the unit whose path takes it first (a block on two paths in its
+  first choice's, counted; a block with a task no path takes charcoal), for the process picked; **Lines**, the unit's path a
+  shade a line, first dark to last pale as the line numbers in the table are; **Order**, dark first to pale last, and
+  Play walks it block by block. Off puts the pit back. Blocks with nothing to dig are dotted grey (decision 9), the dots
+  worked out where they're drawn, nothing written on a solid. A line hovered or picked in the table lights its blocks, the
+  others paler, and the route is drawn through its blocks' top middles in the order dug; with none lit, the whole path.
+  A Show button on Rates or Paths, or the run playing, takes the pit while it's on.
+- **Edit on the pit** (decision 6), in the ribbon's Path group: with a line picked, a click or a box over the blocks
+  takes each block on the line off it and puts each one off it on (`schedule.path_line_blocks`), a stroke one revision;
+  the line's blocks are lit strong while it's on. A block is its words down to the block level, so a click on either
+  seam takes the block.
+- **Line from pick** (decision 7): the blocks picked made a line last on the unit's path for the process picked
+  (`schedule.add_to_path`), the range round them and those inside it not picked left out.
+- **A block's why**: a block picked says, for each process, every unit whose path takes it by the line it's on, the
+  first choice first, and whether a line took it on or leaves it off by hand.
+- **What the paths cover** (decision 13), under the path table: each process open, or its shared blocks and blocks on no
+  path with where; every line changed by hand with what it took on and left off.
+- **Across units** (decision 12), in the ribbon's Units group: a range a row (by process), a unit a column, then any
+  class a line names, each cell the line it is on that unit's path; a cell opens that unit's path with the line picked.
+- **The engine.** `schedule_path_map`: every solid of the scheduled table with its leaf's words, how many name its block,
+  whether it has a task for a process and the units whose paths take it, first choice first, and its top middle; the
+  order view gives each solid's top middle too, for the route.
+- **Tests.** Engine: the pit by who takes what on the reach case (every block shared by EX1 and EX2, the first choice
+  first, the coal open to LD1; a process not had refused), the route's points on the solids' top middles. App:
+  `app/tests/pitPaint.test.mjs` (colours by units, lines and order, dotted blocks, the route, a stroke's blocks on and
+  off, Across units). The `--schedule` bench, pictures 6h4 to 6h9: EX1's lines light its 24 blocks with a 24-point route;
+  by units all 48; Play walks the order to the end; line 2 picked lights its 8; Edit on the pit puts S4 B1 on line 1
+  (10 tasks) and takes S3 B2 off (8); S4 B1's why says taken on by hand; the changes named under the table; two S5 blocks
+  make line 4 (`strip: S5; block: B1, B3`, 4 tasks); Across units has EX1 and LD1 on the same ranges and a cell opens LD1's path.
+
 ## Known limits
 
 - A line split per strip writes a strip that only blocks added by hand put on it as those blocks' words; an added node
   finer than a block (a seam) there is refused.
 - Rows sharing a line stay with the first strip of a line split.
+- The route joins blocks' top middles in a straight line; it is the order dug, not a haul road.
+- The pit is painted while a unit's Path tab is open; another tab, Across units or another part puts it back.

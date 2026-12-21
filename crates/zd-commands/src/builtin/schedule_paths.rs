@@ -2,6 +2,7 @@
 //! into path lines (run on open for a schedule made before paths, and on asking), `schedule.add_to_path` writes picked
 //! blocks as a line of a unit's path, and [`schedule_paths`] says what each line, unit and process covers.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -454,9 +455,100 @@ pub struct PathOrderView {
     pub line: Vec<f64>,
     pub row: Vec<Option<usize>>,
     pub added: Vec<bool>,
+    /// Each solid's place for the route (S6c): the middle of its box in plan, at its top, in mine grid coordinates.
+    pub at: Vec<[f64; 3]>,
     /// The tasks on its path, and how many the solids shown hold.
     pub tasks: usize,
     pub said: String,
+}
+
+/// A solid's place for a route or a label on the pit: the middle of its box in plan, at its top; none for an object that
+/// isn't a solid.
+fn top_middle(project: &Project, id: ObjectId) -> [f64; 3] {
+    let Some(Body::Solid(s)) = project.object(id).map(|o| &o.body) else { return [0.0; 3] };
+    s.mesh().bounds().map(|b| [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, b.max[2]]).unwrap_or([0.0; 3])
+}
+
+/// The pit coloured by who takes what (0131, S6c, decision 10): every solid of the scheduled table, its leaf's words, and
+/// for one process whether its leaf has a task, and which units' paths take that task. A process no paths row names is
+/// open: every unit with a rate takes it anywhere.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathMapView {
+    /// The fleet in its order, and the processes.
+    pub units: Vec<String>,
+    pub processes: Vec<String>,
+    /// The process the map is of, and whether no paths row names it.
+    pub process: String,
+    pub open: bool,
+    pub ids: Vec<String>,
+    /// Each solid's leaf, its words from the table's top level down, and how many of them name its block (the words a
+    /// pick or an edit on the pit gives `schedule.add_to_path` and `schedule.path_line_blocks`).
+    pub words: Vec<Vec<String>>,
+    pub to_block: usize,
+    /// Whether its leaf has a task for the process, and the units (by place in `units`) whose paths take it, by the line
+    /// they take it on, the first choice first.
+    pub task: Vec<bool>,
+    pub takers: Vec<Vec<u16>>,
+    /// Its place for a route or a label: the middle of its box in plan, at its top.
+    pub at: Vec<[f64; 3]>,
+    pub said: String,
+}
+
+/// The pit by who takes what for a process (the first process when none is named), as the check reads the setup now.
+/// Refused while the check doesn't pass, and for a process the schedule hasn't.
+pub fn schedule_path_map(project: &Project, id: ObjectId, process: Option<&str>) -> Result<PathMapView, String> {
+    let (o, table_object, t, ready) = checked_setup(project, id)?;
+    let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
+    let names: Vec<String> = plan.processes.iter().map(|p| p.name.clone()).collect();
+    let p = match process.map(str::trim).filter(|w| !w.is_empty()) {
+        Some(w) => names.iter().position(|n| n.eq_ignore_ascii_case(w)).ok_or_else(|| format!("{} has no process {w}", o.name))?,
+        None => 0,
+    };
+    // Each leaf's takers by the line they take it on (a unit once, at its first line), the first choice first.
+    let (mut task, mut by_line) = (vec![false; plan.words.len()], vec![Vec::<(f64, u16)>::new(); plan.words.len()]);
+    for (k, tk) in plan.tasks.iter().enumerate() {
+        if tk.process != p {
+            continue;
+        }
+        for &(leaf, _) in &tk.parts {
+            task[leaf] = true;
+            by_line[leaf].extend(reach.holders[k].iter().map(|&(u, step, _)| (reach.steps[u][step].line, u as u16)));
+        }
+    }
+    let takers: Vec<Vec<u16>> = by_line
+        .into_iter()
+        .map(|mut v| {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let mut seen = BTreeSet::new();
+            v.into_iter().filter(|&(_, u)| seen.insert(u)).map(|(_, u)| u).collect()
+        })
+        .collect();
+    let mut out = PathMapView { units: fleet.units.iter().map(|u| u.name.clone()).collect(), processes: names.clone(), process: names.get(p).cloned().unwrap_or_default(), to_block: plan.block + 1, open: reach.open.get(p).copied().unwrap_or(false), ..PathMapView::default() };
+    let (mut shared, mut none, mut solids) = (0usize, 0usize, 0usize);
+    for (solid, leaf) in super::schedule_setup::table_solids(project, table_object, &t, plan) {
+        out.ids.push(solid.to_string());
+        out.words.push(plan.words[leaf].clone());
+        out.task.push(task[leaf]);
+        out.takers.push(takers[leaf].clone());
+        out.at.push(top_middle(project, solid));
+        if task[leaf] {
+            solids += 1;
+            match takers[leaf].len() {
+                0 => none += 1,
+                1 => {}
+                _ => shared += 1,
+            }
+        }
+    }
+    out.said = format!(
+        "{}: {} solids with a task{}; {} shared, {} on no path",
+        out.process,
+        zd_sched::amount(solids as f64),
+        if out.open { ", open to every unit with a rate (no path names it)" } else { "" },
+        zd_sched::amount(shared as f64),
+        zd_sched::amount(none as f64)
+    );
+    Ok(out)
 }
 
 /// A unit's path in its order on the table's solids, as its check reads its setup now. Refused while the check doesn't
@@ -479,20 +571,23 @@ pub fn schedule_path_order(project: &Project, id: ObjectId, unit: &str) -> Resul
             }
         }
     }
-    let mut shown: Vec<(u32, String, f64, Option<usize>, bool)> = Vec::new();
+    // A solid shown: its place on the path, id, line, paths row, whether by hand, and its top middle.
+    type Shown = (u32, String, f64, Option<usize>, bool, [f64; 3]);
+    let mut shown: Vec<Shown> = Vec::new();
     for (solid, leaf) in super::schedule_setup::table_solids(project, table_object, &t, plan) {
         if let Some((k, line, row, by_hand)) = first[leaf] {
-            shown.push((k, solid.to_string(), line, row, by_hand));
+            shown.push((k, solid.to_string(), line, row, by_hand, top_middle(project, solid)));
         }
     }
     shown.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut out = PathOrderView { unit: fleet.units[u].name.clone(), tasks: n as usize, ..PathOrderView::default() };
-    for (k, solid, line, row, by_hand) in shown {
+    for (k, solid, line, row, by_hand, at) in shown {
         out.ids.push(solid);
         out.order.push(k);
         out.line.push(line);
         out.row.push(row);
         out.added.push(by_hand);
+        out.at.push(at);
     }
     let by_hand = out.added.iter().filter(|&&a| a).count();
     out.said = format!("{}'s path: {} tasks on {} lines; {} solids shown{}", out.unit, zd_sched::amount(n as f64), reach.steps[u].iter().filter(|s| !s.tasks.is_empty()).count(), out.ids.len(), if by_hand > 0 { format!(", {by_hand} taken on by hand") } else { String::new() });

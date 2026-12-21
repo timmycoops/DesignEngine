@@ -1223,9 +1223,28 @@ export interface PathOrderView {
   line: number[];
   row: (number | null)[];
   added: boolean[];
+  /** Each solid's place for the route: the middle of its box in plan, at its top, in mine grid coordinates (S6c). */
+  at: Vec3[];
   tasks: number;
   said: string;
 }
+/** The pit by who takes what for a process (0131, S6c): every solid of the scheduled table, its leaf's words (the first
+ *  `to_block` name its block), whether it has a task for the process, and the units whose paths take it, the first choice
+ *  first. A process no paths row names is open. */
+export interface PathMapView {
+  units: string[];
+  processes: string[];
+  process: string;
+  open: boolean;
+  ids: string[];
+  words: string[][];
+  to_block: number;
+  task: boolean[];
+  takers: number[][];
+  at: Vec3[];
+  said: string;
+}
+export const schedulePathMap = (schedule: string, process: string | null) => invoke<PathMapView>('schedule_path_map', { schedule, process });
 export const schedulePathOrder = (schedule: string, unit: string) => invoke<PathOrderView>('schedule_path_order', { schedule, unit });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
