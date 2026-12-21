@@ -393,6 +393,49 @@ impl PySession {
         to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// Every scenario of the project (decision 0130, S7), each its `id`, `name`, `parts` (its inputs, then its own tables,
+    /// each `part`, `words`, `id`, `name`, `rows`, `owned`) and its `output` (none until it's run). No check is run.
+    fn scenarios(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        to_py(py, &json!(zd_commands::builtin::named_scenarios(self.inner.project())))
+    }
+
+    /// One scenario by its name (any case) or id, as `scenarios` lists it; with `check`, its check as the setup page has
+    /// it: `ready` and each `check` line (`part`, `title`, `ok`, `refuses`, `said`).
+    #[pyo3(signature = (scenario, check=false))]
+    fn scenario(&self, py: Python<'_>, scenario: &str, check: bool) -> PyResult<Py<PyAny>> {
+        let v = zd_commands::builtin::named_scenario(self.inner.project(), scenario, check).map_err(CommandError::new_err)?;
+        to_py(py, &json!(v))
+    }
+
+    /// A scenario's part as a table, by the scenario's name and the part's: `rates`, `Paths`, `Reporting periods`,
+    /// `output`, or an input it reads (`deposit`, `calendars`, `downtime`). The table as `object` gives it, with its
+    /// `part`, `id` and `name`.
+    fn scenario_table(&self, py: Python<'_>, scenario: &str, part: &str) -> PyResult<Py<PyAny>> {
+        let (o, t, key) = zd_commands::builtin::part_named(self.inner.project(), scenario, part).map_err(CommandError::new_err)?;
+        let mut v = table_json(t);
+        if let Value::Object(fields) = &mut v {
+            fields.insert("part".into(), json!(key));
+            fields.insert("id".into(), json!(o.id));
+            fields.insert("name".into(), json!(o.name));
+        }
+        to_py(py, &v)
+    }
+
+    /// A scenario's output schedule as a table (0130, S3): a row a unit on a task, its levels, process, unit, quantity,
+    /// hours, rate, start and finish, path line and why. `scenario_table(scenario, "output")`.
+    fn output(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        self.scenario_table(py, scenario, "output")
+    }
+
+    /// A scenario's output cut into periods, `by` month, quarter, year or reporting (its reporting periods), as By period
+    /// shows it: `labels`, `from`, `to`, each process's work (`processes[name]` with `unit` and `values`), each unit's
+    /// hours `worked` and `operating`, each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`.
+    #[pyo3(signature = (scenario, by="reporting"))]
+    fn output_periods(&self, py: Python<'_>, scenario: &str, by: &str) -> PyResult<Py<PyAny>> {
+        let v = zd_commands::builtin::named_periods(self.inner.project(), scenario, by).map_err(CommandError::new_err)?;
+        to_py(py, &json!(v))
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

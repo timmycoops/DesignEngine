@@ -261,7 +261,13 @@ pub fn brief(project: &Project, b: &BriefFor) -> Result<String, CommandError> {
         (_, _, Some(id)) => {
             let o = project.object(id).ok_or(CommandError::MissingObject(id))?;
             let Body::Table(t) = &o.body else { return Err(CommandError::Invalid(format!("{} isn't a table", o.name))) };
-            out.push(format!("The table `{}`: {} rows. A name with a folder is read in brackets, `row[\"Insitu\\\\Coal\\\\volume\"]`.", o.name, t.rows()));
+            let scenario_names = super::schedule_named::scenario_table_names(project);
+            let called = scenario_names.iter().find(|(_, i)| *i == id).map(|(n, _)| n.clone());
+            let what = match &called {
+                Some(n) => format!("The table `{n}`, a part of the scenario `{}` (`table(\"{n}\")` in a table script)", n.split(super::schedule_named::PART_JOIN).next().unwrap_or_default()),
+                None => format!("The table `{}`", o.name),
+            };
+            out.push(format!("{what}: {} rows. A name with a folder is read in brackets, `row[\"Insitu\\\\Coal\\\\volume\"]`.", t.rows()));
             column_lines(t, b.words, &mut out);
             if let Some(setup) = &t.setup() {
                 dataflow_parameters = match &setup.tables {
@@ -276,9 +282,16 @@ pub fn brief(project: &Project, b: &BriefFor) -> Result<String, CommandError> {
         _ => out.push("Nothing of the project's but its parameter tables and scripts, below.".into()),
     }
     if kind == ScriptKind::Table {
-        let others: Vec<String> = project.objects().filter(|o| matches!(&o.body, Body::Table(t) if !t.objects)).map(|o| format!("`{}`", o.name)).collect();
+        // A scenario's own tables and output are read by the scenario's name and the part's (0130, S7), not the names the
+        // engine gave them.
+        let scenario_names = super::schedule_named::scenario_table_names(project);
+        let others: Vec<String> = project.objects().filter(|o| matches!(&o.body, Body::Table(t) if !t.objects) && !scenario_names.iter().any(|(_, i)| *i == o.id)).map(|o| format!("`{}`", o.name)).collect();
         out.push(String::new());
         out.push(format!("Other tables `table(\"name\")` reads: `Objects`{}{}.", if others.is_empty() { "" } else { ", " }, others.join(", ")));
+        if !scenario_names.is_empty() {
+            let listed: Vec<String> = scenario_names.iter().map(|(n, _)| format!("`{n}`")).collect();
+            out.push(format!("Each scenario's tables, read by the scenario's name and the part's: {}. An output schedule is a row a unit on a task: `Unit`, `Process` and its levels, `Done\\\\<process>` a process, what it did on that process's rows only, `Hours`, `Rate`, `Start` and `Finish` (words) with `Start hour` and `Finish hour` (hours from the scenario's start), and `Why`.", listed.join(", ")));
+        }
     }
     out.push(String::new());
 

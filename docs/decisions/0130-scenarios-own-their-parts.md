@@ -268,6 +268,36 @@ two loaders on the open coal: the check in 940 ms (711 ms with no paths rows), t
 paths view in 1,075 ms. Putting blocks in the fewest words was quadratic in the blocks (81 s for the view at first);
 it now matches them by hash.
 
+### S7, by name
+
+A scenario and its parts are found by name, for Python, table scripts and the AI script brief, so nothing leans on the
+names the engine gave the tables (`Base rates`, `Base output`).
+
+- **A scenario** by its name, any case, or its id; one there isn't is refused naming those there are ("the project has
+  no scenario named Dry: it has Base, Wet").
+- **A part** by its key (`rates`, `periods`, `output`) or the app's words for it (`Rates`, `Reporting periods`,
+  `Output schedule`), any case; the inputs it reads too (`deposit`, `calendars`, `downtime`). A part it hasn't yet, a
+  run not made yet and words that name no part are each said, the last listing its parts.
+- **Python**: `scenarios()` lists each scenario with its inputs, its own parts (rows, owned or shared) and its output,
+  no check run; `scenario(name, check=True)` adds its check as the setup page has it; `scenario_table(name, part)` gives
+  a part as a table, as `object` gives any table; `output(name)` the output schedule, a row a unit on a task; and
+  `output_periods(name, by="month")` the output cut into months, quarters, years or its reporting periods, each
+  process's work, each unit's hours and each reporting field keyed by name. Edits still go through `run`.
+- **Table scripts** read a scenario's own tables and its output as `table("Base › Rates")` and
+  `table("Base › Output schedule")`, beside the names the engine gave them; inputs keep their own names.
+- **Copy for AI**: a table script's brief lists the project's tables without the scenarios' own, then each scenario's
+  tables by those words with what an output schedule's columns are (`Unit`, `Process`, its levels, `Done\<process>`,
+  `Hours`, `Rate`, `Start` and `Finish` with their hours, `Why`); a brief on a part (a calculated column on Wet's rates)
+  says it is "a part of the scenario `Wet`" and how a table script reads it.
+
+Tests: the case worked out by hand, Base run and Wet copied: Base found as `base` and `BASE`, its rates by `rates` and
+`Rates`, its output 20 rows, Wet's rates its own and Wet not run; the months by name 35,000 and 65,000 m3 of waste and
+EX1 35 h in January, as the Results tab has them (to 1e-6); a table script on `Base › Output schedule` gives EX1's
+100,000 m3 in 100 h; the brief's lines. In Python, the two-block case: Base's four tasks, its rates, March's 10,000 t of
+coal and EX1's 20 h. At the large mine's size (140,000 tasks, the paths timing test): the scenario's tables named in
+0.02 ms, its output found at once, the output cut into months in 173 ms. Naming them walks the project's objects once a
+scenario, so on a project with its solids each table script run pays a walk of those too.
+
 ## Known limits
 
 - A table a schedule took over from the project when given it (`schedule.new` or `schedule.set`) leaves the Tables list;
@@ -293,3 +323,5 @@ it now matches them by hash.
   block is flagged as a line the lines above cover only when another line keeps its blocks.
 - The tree's check marks are for the scenario open only: the others would each need their check run, which waits until
   it is cheap on the large mine.
+- A scenario's table name in a script has the `›` sign between the scenario and the part, as the tree shows it; a
+  table the planner named so themselves is read first.

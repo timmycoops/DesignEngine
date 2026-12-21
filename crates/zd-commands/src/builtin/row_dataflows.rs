@@ -547,7 +547,7 @@ pub fn row_dataflow_at_step(project: &zd_core::Project, table: ObjectId, dataflo
     let libraries = super::libraries_of(&|id| get(id).ok(), &f.flow.scripts).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
     let named = super::lookups_by_id(&|id| get(id).ok(), &f.flow.lookups, &f.flow.lookup_names).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
     let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named });
-    let by_name = super::table_script::tables_by_name(project.objects());
+    let by_name = super::table_script::tables_by_name(project);
     let on: Vec<&zd_core::DataflowStep> = f.flow.steps.iter().filter(|s| s.on).collect();
     if step > on.len() {
         return Err(CommandError::Invalid(format!("{} runs {} steps, not {step}", f.name, on.len())));

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{Attributes, Body, Change, ColumnKind, ColumnValues, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Table};
+use zd_core::{Attributes, Body, Change, ColumnKind, ColumnValues, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Project, Table};
 use zd_script::{Libraries, ScriptValue, TableInput, TableRan, TableScript, Values};
 
 use crate::{Code, Command, CommandError, CommandSpec, Field, FieldType, Inputs, Note, Outcome};
@@ -124,15 +124,23 @@ pub(crate) fn table_parameters(tables: &[Arc<ParameterTable>]) -> Values {
 }
 
 /// The project's tables a script may read by name, with their ids, the first of a name kept.
-fn project_tables<'a>(objects: impl Iterator<Item = &'a Arc<Object>>) -> Vec<(String, ObjectId, Arc<Table>)> {
+fn project_tables(project: &Project) -> Vec<(String, ObjectId, Arc<Table>)> {
     let mut out: Vec<(String, ObjectId, Arc<Table>)> = Vec::new();
-    for o in objects {
+    for o in project.objects() {
         // The Objects table's own holds only its calculated columns: `table("Objects")` reads the Objects table itself.
         if let Body::Table(t) = &o.body
             && !t.objects
             && !out.iter().any(|(n, _, _)| *n == o.name)
         {
             out.push((o.name.clone(), o.id, t.clone()));
+        }
+    }
+    // A scenario's own tables and its output by the scenario's name and the part's words too, `Base › Rates` (0130, S7).
+    for (name, id) in super::schedule_named::scenario_table_names(project) {
+        if let Some(Body::Table(t)) = project.object(id).map(|o| &o.body)
+            && !out.iter().any(|(n, _, _)| *n == name)
+        {
+            out.push((name, id, t.clone()));
         }
     }
     out
@@ -238,7 +246,7 @@ impl Command for RunTableScript {
             };
             parameter_tables.push(t.clone());
         }
-        let mut tables = project_tables(inputs.objects());
+        let mut tables = project_tables(inputs.project());
         let reads_objects = crate::objects_own::reads_objects(&source);
         if reads_objects && !p.objects {
             tables.retain(|(n, _, _)| n != crate::objects_own::OBJECTS_OWN);
@@ -384,8 +392,8 @@ pub(crate) fn run_table_steps(out: &mut Outcome, steps: &[(String, Arc<TableScri
 }
 
 /// The project's tables as a dataflow's table script reads them by name.
-pub(crate) fn tables_by_name<'a>(objects: impl Iterator<Item = &'a Arc<Object>>) -> Vec<(String, Arc<Table>)> {
-    project_tables(objects).into_iter().map(|(n, _, t)| (n, t)).collect()
+pub(crate) fn tables_by_name(project: &Project) -> Vec<(String, Arc<Table>)> {
+    project_tables(project).into_iter().map(|(n, _, t)| (n, t)).collect()
 }
 
 /// A script as edited, checked as a table script where it defines `run` (the app's editors): its problems, each on its
