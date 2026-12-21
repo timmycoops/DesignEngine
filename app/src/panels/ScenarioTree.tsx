@@ -9,7 +9,6 @@ import { type ObjectSummary, type ScheduleResultsView, scheduleTableState, type 
 import { type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
 
@@ -52,7 +51,7 @@ function useTree(): ScheduleTreeView | null {
 export type TreeForm = { kind: 'new' } | { kind: 'copy'; id: string } | { kind: 'rename'; id: string };
 
 export function ScenarioTree({ picked, objects, results, say, form, onForm }: { picked: ObjectSummary | null; objects: readonly ObjectSummary[]; results: ScheduleResultsView | null; say: (said: Said | null) => void; form: TreeForm | null; onForm: (form: TreeForm | null) => void }) {
-  const { runRecord, openTool } = useWorkspace();
+  const { runRecord } = useWorkspace();
   const tree = useTree();
   const focus = useSyncExternalStore(onPicked, focusNow);
   const making = form?.kind === 'new';
@@ -97,20 +96,10 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? `Renamed ${s.name} as ${name.trim()}`}; one undo puts it back`));
   };
 
-  // An input picked: the deposit and parameter tables open on the Tables side; a calendar or downtime shows on a page of
-  // its own through a scenario that reads it (the one open, if it does); a surface shows the settings that pick it.
+  // An input picked opens a page of its own (0132, decision 7; P3), read through a scenario that reads it (the one open,
+  // if it does), else through the one open: a parameter table no scenario names yet still shows.
   const openInput = (i: TreeInput) => {
     const through = picked && i.readers.includes(picked.name) ? picked.id : (idOf.get(i.readers[0] ?? '') ?? null);
-    if (i.role === 'deposit') {
-      openItem('case', i.id);
-      return openTool('case');
-    }
-    if (i.role === 'parameters') {
-      openItem('dataflows', i.id);
-      return openTool('dataflows');
-    }
-    if (i.role === 'surface') return through && focusPart(through, 'settings');
-    if (!through) return say(refused(`No scenario reads ${i.name} yet: pick it in a scenario's Settings`));
     focusInput(i.role, i.id, through);
   };
 

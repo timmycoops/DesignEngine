@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess } from '../src/panels/schedulePages.ts';
+import { cellsNaming, freeName, paramsOnGrouping, rangedParameterCsv, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from '../src/panels/schedulePages.ts';
 
 const fleet = [
   { name: 'EX1', cls: 'PC' },
@@ -60,4 +60,34 @@ test('the rules of a kind, and the rules a process is in', () => {
   ];
   assert.deepEqual(rulesOfProcess(deps, 'Coal dig'), [0, 2]);
   assert.deepEqual(rulesOfProcess(deps, 'Waste dig'), [0, 1]);
+});
+
+test('a ranged parameter for a grouping: filtered on it, a row a group once, a name not taken', () => {
+  assert.equal(rangedParameterCsv('Area', ['North', 'South', 'north', '']), 'when Area,value\nNorth,\nSouth,\n');
+  assert.equal(rangedParameterCsv('Mining group', ['B1-B5', 'B6, B7'], 'lag_days'), 'when Mining group,lag_days\nB1-B5,\n"B6, B7",\n');
+  assert.equal(freeName('Area settings', ['Haul', 'area settings', 'Area settings 2']), 'Area settings 3');
+  assert.equal(freeName('Blast group settings', ['Area settings']), 'Blast group settings');
+});
+
+test('the setup cells naming a parameter table, and the tables filtered on a grouping', () => {
+  const tables = [
+    { part: 'dependencies', columns: ['rule', 'lag'], rows: [['along the strip', 'Area settings › lag_days'], ['down the stack', '2 d']] },
+    { part: 'groups', columns: ['grouping', 'how', 'value'], rows: [['Mining group', 'every', 'area settings > n']] },
+    { part: 'rates', columns: ['unit', 'rate'], rows: [['EX1', 'Haul › rate']] },
+  ];
+  assert.deepEqual(cellsNaming(tables, 'Area settings'), [
+    { part: 'dependencies', row: 1, column: 'lag', reads: 'lag_days' },
+    { part: 'groups', row: 1, column: 'value', reads: 'n' },
+  ]);
+  const params = [
+    { name: 'Area settings', filters: ['Area'] },
+    { name: 'Haul', filters: ['strip'] },
+    { name: 'Both', filters: ['area', 'seam'] },
+  ];
+  assert.deepEqual(paramsOnGrouping(params, 'AREA').map((p) => p.name), ['Area settings', 'Both']);
+  assert.deepEqual(paramsOnGrouping(params, ' '), []);
+});
+
+test('the usual horizon is the engine default: shifts, days, months, years', () => {
+  assert.deepEqual(USUAL_PERIODS.map((p) => [p.period, p.length, p.to]), [['shift', '12', '6 months'], ['day', '', '2 years'], ['month', '', '5 years'], ['year', '', '']]);
 });

@@ -111,8 +111,10 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
   return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
 }
 
-/** What the page shows: a part of the scenario, or a shared calendar or downtime table read through it. */
-export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: 'calendars' | 'downtime'; id: string };
+/** A shared input's role, as the tree lists it (0130, S2): each opens a page of its own (0132, decision 7; P3). */
+export type InputRole = 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface';
+/** What the page shows: a part of the scenario, or a shared input on a page of its own, read through a scenario. */
+export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: InputRole; id: string };
 let focus: Focus = { kind: 'part', part: 'settings' };
 /** The setup part last shown, for the ribbon's Setup tab to go back to from the output schedule. */
 let lastSetup: ScenarioPart = 'settings';
@@ -128,8 +130,8 @@ export function focusPart(id: string | null, part: ScenarioPart): void {
   tell();
 }
 
-/** A shared calendar or downtime table on a page of its own, read through a scenario that reads it (`through`). */
-export function focusInput(role: 'calendars' | 'downtime', id: string, through: string | null): void {
+/** A shared input on a page of its own, read through a scenario that reads it (`through`), else the one open. */
+export function focusInput(role: InputRole, id: string, through: string | null): void {
   picked = through ?? picked;
   focus = { kind: 'input', role, id };
   tell();

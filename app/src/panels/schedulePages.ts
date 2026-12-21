@@ -97,3 +97,71 @@ export function rulesOfProcess(rows: { rule: string; processes: string; on: stri
     return named.length === 0 || named.some((w) => same(w, process)) ? [i] : [];
   });
 }
+
+// ---- P3: groups, reporting and the inputs' pages ---------------------------------------------------------------------
+
+/** A CSV cell, quoted where it holds a comma, a quote or a line break. */
+const csvCell = (w: string) => (/[",\r\n]/.test(w) ? `"${w.replace(/"/g, '""')}"` : w);
+
+/**
+ * A new ranged parameter for a grouping (0122, decision 8; 0132, P3): a parameter table filtered on the grouping, a row a
+ * group with its value left to type, read by any setup cell that names its column (`Area settings › value`).
+ */
+export function rangedParameterCsv(grouping: string, groups: string[], column = 'value'): string {
+  const seen = new Set<string>();
+  const rows = groups.filter((g) => g.trim() && !seen.has(g.toLowerCase()) && seen.add(g.toLowerCase()));
+  return [`when ${csvCell(grouping)},${csvCell(column)}`, ...rows.map((g) => `${csvCell(g)},`)].join('\n') + '\n';
+}
+
+/** A name not yet taken, case aside: the base, else the base with 2, 3 and on after it. */
+export function freeName(base: string, taken: string[]): string {
+  const has = (n: string) => taken.some((t) => same(t, n));
+  if (!has(base)) return base;
+  for (let n = 2; ; n += 1) if (!has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+/** A setup table as the pages read it: its part, its column names and its rows as words. */
+export interface PartRows {
+  part: string;
+  columns: string[];
+  rows: string[][];
+}
+
+/** Each setup cell naming a parameter table's column (`Area settings › lag_days`, `>` read as `›`): its part, row from 1, column and the column it reads. */
+export function cellsNaming(tables: PartRows[], param: string): { part: string; row: number; column: string; reads: string }[] {
+  const out: { part: string; row: number; column: string; reads: string }[] = [];
+  const at = param.trim().toLowerCase();
+  for (const t of tables)
+    t.rows.forEach((r, i) =>
+      r.forEach((w, c) => {
+        const m = /^\s*(.+?)\s*[›>]\s*(.+?)\s*$/.exec(w ?? '');
+        if (m && m[1].toLowerCase() === at) out.push({ part: t.part, row: i + 1, column: t.columns[c] ?? '', reads: m[2] });
+      }),
+    );
+  return out;
+}
+
+/** The parameter tables a grouping's values may come from: those filtered on it, case aside. */
+export function paramsOnGrouping<T extends { name: string; filters: string[] }>(params: T[], grouping: string): T[] {
+  return grouping.trim() ? params.filter((p) => p.filters.some((f) => same(f, grouping))) : [];
+}
+
+/**
+ * The usual horizon for the reporting periods (the engine's default, zd-sched `periods.rs`): 12-hour shifts to six months,
+ * days to two years, months to five years, years after.
+ */
+export const USUAL_PERIODS: readonly { period: string; length: string; to: string }[] = [
+  { period: 'shift', length: '12', to: '6 months' },
+  { period: 'day', length: '', to: '2 years' },
+  { period: 'month', length: '', to: '5 years' },
+  { period: 'year', length: '', to: '' },
+];
+
+/** A shared input's role in words, for its page's crumb. */
+export const INPUT_WORDS: Record<'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface', string> = {
+  deposit: 'Deposit',
+  calendars: 'Calendars',
+  downtime: 'Downtime',
+  parameters: 'Parameters',
+  surface: 'Surface',
+};

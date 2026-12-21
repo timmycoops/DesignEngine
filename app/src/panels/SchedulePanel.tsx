@@ -8,7 +8,7 @@ import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Sa
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
+import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { NamedRanges, type PathEdit, unitLines, UnitPath, usePathsView } from './SchedulePath';
@@ -18,7 +18,7 @@ import { nextLine } from './pathLines';
 import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
-import { RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess } from './schedulePages';
+import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
 
 /** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
 export const ALL_SCHEDULES = 'all-schedules';
@@ -77,7 +77,9 @@ type View = 'setup' | 'results' | 'play';
 /** The picked unit's tabs under the pit (0131, decision 11). */
 type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
-type Show = Exclude<ScenarioPart, 'results' | 'play' | 'paths'> | 'calendars' | 'downtime';
+type Show = Exclude<ScenarioPart, 'results' | 'play' | 'paths'> | InputRole;
+/** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dependencies', 'groups', 'periods', 'fields'];
 
 /** Reporting's two sheets (0132, decision 6). */
 const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
@@ -191,8 +193,6 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [across, setAcross] = useState(false);
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
-  // The calendars card's buttons, put in the ribbon's Calendars group as the pit's are in the Path group.
-  const [calendarsSlot, setCalendarsSlot] = useState<HTMLElement | null>(null);
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
 
@@ -410,7 +410,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonButton>
         </RibbonRow>
       </RibbonGroup>
-      {tab === 'setup' && (show === 'processes' || show === 'rates' || show === 'dependencies') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
+      {tab === 'setup' && (PAGE_GROUPS.includes(show) || focus.kind === 'input') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
       {atEquipment && (
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -470,13 +470,6 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonRow>
         </RibbonGroup>
       )}
-      {tab === 'setup' && show === 'calendars' && (
-        <RibbonGroup name="Calendars" slot="schedule-calendars-group">
-          <RibbonRow>
-            <span ref={setCalendarsSlot} className="contents" data-slot="schedule-calendars-buttons" />
-          </RibbonRow>
-        </RibbonGroup>
-      )}
       {tab === 'results' && results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
       {tab === 'results' && (
         <RibbonGroup name="Its run's output">
@@ -516,13 +509,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     <div className="flex min-h-0 flex-1 flex-col" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>
       <div className="flex shrink-0 flex-wrap items-baseline gap-2 px-3 py-1.5">
         <span className="text-sm font-bold" data-slot="schedule-crumb" data-show={tab === 'results' ? 'results' : show}>
-          {view.name}
+          {focus.kind === 'input' ? 'Inputs' : view.name}
           <span className="font-normal text-muted-foreground">
             {' › '}
-            {tab === 'results' ? 'Output schedule' : focus.kind === 'input' ? `${focus.role === 'calendars' ? 'Calendars' : 'Downtime'}, shared` : PART_WORDS[show as ScenarioPart]}
+            {tab === 'results' ? 'Output schedule' : focus.kind === 'input' ? `${INPUT_WORDS[focus.role]}, shared by every scenario that reads it` : PART_WORDS[show as ScenarioPart]}
           </span>
         </span>
-        <span className="text-muted-foreground">
+        <span className={cn('text-muted-foreground', focus.kind === 'input' && 'hidden')}>
           {tbl ? (
             <>
               digs from{' '}
@@ -581,14 +574,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ))}
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'calendars' && <CalendarsCard view={view} edit={edit} ribbonSlot={calendarsSlot} />}
-            {show === 'downtime' && <DowntimeCard view={view} edit={edit} />}
+            {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} />}
             {show === 'dependencies' && <DependenciesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'groups' && <GroupsCard view={view} edit={edit} />}
-            {show === 'periods' && <PeriodsCard view={view} edit={edit} />}
-            {show === 'fields' && <FieldsCard view={view} edit={edit} />}
+            {show === 'groups' && <GroupsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
           </div>
-          {checkShown && <CheckColumn view={view} />}
+          {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}
         </div>
         </ReachContext.Provider>
       ) : (
@@ -1322,15 +1314,16 @@ function RatesGrid({
   );
 }
 
-function DowntimeCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function DowntimeCard({ view, edit, picked = null, onPick }: { view: ScheduleSetupView; edit: Edit; picked?: number | null; onPick?: (row: number) => void }) {
   const t = view.tables.find((x) => x.part === 'downtime');
   if (!t) return <Empty words="No downtime table: make or pick one in its Settings." />;
   const units = unitsOf(view);
   const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name)])];
   return (
-    <CardBody title="Downtime" line="Each row to a calendar (every unit on it), a class or a unit, from and to a day (both in), hours lost a day or empty for the whole day.">
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ who: ['', ...who] }} addLabel="+ Downtime" />
-    </CardBody>
+    <div className="flex flex-col gap-1" data-slot="downtime-body">
+      <p className="text-muted-foreground">Each row to a calendar (every unit on it), a class or a unit, from and to a day (both in), hours lost a day or empty for the whole day.</p>
+      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ who: ['', ...who] }} addLabel="+ Downtime" picked={picked} onPick={onPick} />
+    </div>
   );
 }
 
@@ -1541,17 +1534,25 @@ const HOWS: readonly (readonly [string, string])[] = [
 ];
 
 /**
- * The groups (0122, D2c): the schedule's Groups table, a row a way of making groups, each row's leaves counted; under
- * it the plan, coloured by a grouping, where blocks picked go in a group. Rows read top down within a grouping, the
- * first that fits a leaf winning; a leaf no row fits is its own block's group.
+ * The Groups page (0122, D2c; 0132, P3): the schedule's Groups table, a row a way of making groups, each row's leaves
+ * counted, and the plan of the blocks coloured by grouping under it; beside it the picked row, its grouping's groups and
+ * the ranged parameters filtered on it. Its ribbon: New group, Copy, Remove; New ranged parameter, Parameters…, Group plan.
  */
-function GroupsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const { runRecord, summary } = useWorkspace();
   const t = view.tables.find((x) => x.part === 'groups');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
+  const [planOn, setPlanOn] = useState(true);
   const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
   const { plan, error } = useGroupsPlan(view.id, changed);
   const line =
-    'A grouping is a column every task carries in this schedule only (Area, Mining group, Blast group), read by the dependencies as a level is. Within a grouping the first row that fits a leaf wins; a leaf no row fits is its own block’s group. The reserves table is never changed.';
+    'A grouping is a column every task carries in this scenario only (Area, Mining group, Blast group), read by the dependencies, the rates and the parameters as a level is. Within a grouping the first row that fits a leaf wins; a leaf no row fits is its own block’s group. The reserves table is never changed.';
+  const objects = summary?.objects ?? [];
+  const paramObjects = objects.filter((o) => o.kind === 'parameter_table');
+  const openParam = (name: string) => {
+    const at = paramObjects.find((o) => same(o.name, name));
+    if (at) openItem('dataflows', at.id);
+  };
   if (!t) {
     const make = async () => {
       const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'groups' });
@@ -1559,15 +1560,15 @@ function GroupsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
     };
     return (
       <CardBody title="Groups" line={line}>
-        <span className="text-muted-foreground">This schedule has no groups table, so each block is its own group.</span>
-        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty groups table, picked as this schedule's (one undo)" data-slot="schedule-make-groups">
+        <span className="text-muted-foreground">This scenario has no groups table, so each block is its own group.</span>
+        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty groups table, this scenario's own (one undo)" data-slot="schedule-make-groups">
           <Plus className="size-3" /> Make a groups table
         </PanelButton>
         {view.table && <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />}
       </CardBody>
     );
   }
-  const strings = (summary?.objects ?? []).filter((o) => o.kind === 'string').map((o) => o.name);
+  const strings = objects.filter((o) => o.kind === 'string').map((o) => o.name);
   const layers = (summary?.layers ?? []).map((l) => l.name);
   const fields = [...(view.table?.words ?? []), ...(view.table?.numbers.map((f) => f.name) ?? [])];
   const counted = {
@@ -1577,75 +1578,270 @@ function GroupsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
       return n === undefined ? '' : n.toLocaleString();
     },
   };
+  const row = picked === null ? null : t.rows[picked];
+  const grouping = row ? cellIn(t, row, 'grouping').trim() : '';
+  const how = row ? cellIn(t, row, 'how').trim() : '';
+  const made = plan?.groupings.find((g) => same(g.name, grouping)) ?? null;
+  const ranged = paramsOnGrouping(view.params, grouping);
+  const parts: PartRows[] = view.tables.map((x) => ({ part: x.part, columns: x.columns.map((c) => c.name), rows: x.rows }));
+  const add = async () => {
+    if (await edit.write(t, (rows) => [...rows, rowOf(t, { how: 'range' })])) setPick(t.rows.length);
+  };
+  const copy = async () => {
+    if (picked === null) return;
+    if (await edit.write(t, (rows) => [...rows.slice(0, picked + 1), [...rows[picked]], ...rows.slice(picked + 1)])) setPick(picked + 1);
+  };
+  const remove = () => picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const newRanged = async () => {
+    if (!made) return;
+    const name = freeName(`${made.name} settings`, paramObjects.map((o) => o.name));
+    const outcome = await runRecord('parameters.save', { name, csv: rangedParameterCsv(made.name, made.groups) });
+    if (outcome.error) return edit.say(refused(outcome.error));
+    edit.say(ok(`Made ${name}, filtered on ${made.name}, a row for each of its ${made.groups.length} group names: type its values and rename its column, then name it in a setup cell (${name} › value); one undo puts it back`));
+  };
   return (
-    <CardBody title="Groups" line={line}>
-      <SetupGrid
-        t={t}
-        rows={allRows(t)}
-        edit={edit}
-        choices={{ how: ['', ...HOWS.map(([h]) => h)] }}
-        suggest={{ grouping: [...new Set([...groupingsOf(view), 'Area', 'Mining group', 'Blast group'])], value: [...paramColumns(view.params, true), ...strings, ...layers, ...fields], order: paramColumns(view.params, true) }}
-        fresh={() => ({ how: 'range' })}
-        addLabel="+ Row"
-        extra={counted}
+    <>
+      {ribbonSlot &&
+        createPortal(
+          <>
+            <RibbonGroup name="Groups" slot="groups-group">
+              <RibbonRow>
+                <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => void add()} title="A row last in the table, made by a range until said" slot="groups-new">
+                  New group
+                </RibbonButton>
+                <RibbonButton icon={<CopyPlus />} disabled={picked === null || !t.own_rows} onClick={() => void copy()} title="A copy of the picked row under it, to change" slot="groups-copy">
+                  Copy
+                </RibbonButton>
+                <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={remove} title="Takes the picked row out; rules naming its grouping read each block as its own group" slot="groups-remove">
+                  Remove
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="Ranged parameters" slot="groups-ranged-group">
+              <RibbonRow>
+                <RibbonButton icon={<SquareFunction />} disabled={!made || made.groups.length === 0} onClick={() => void newRanged()} title={made ? `A parameter table filtered on ${made.name}, a row for each of its groups, a value to type for each` : 'Pick a row whose grouping has groups first'} slot="groups-new-ranged">
+                  New ranged parameter
+                </RibbonButton>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild disabled={view.params.length === 0}>
+                    <span>
+                      <RibbonButton icon={<SquareArrowOutUpRight />} disabled={view.params.length === 0} onClick={() => undefined} title={view.params.length ? 'A parameter table of the project, open to edit' : 'No parameter tables in the project yet'} slot="groups-params">
+                        Parameters…
+                      </RibbonButton>
+                    </span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {view.params.map((p) => (
+                      <DropdownMenuItem key={p.name} data-slot="groups-param" data-name={p.name} onSelect={() => openParam(p.name)}>
+                        {p.name}
+                        {p.filters.length ? ` (by ${p.filters.join(', ')})` : ''}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <RibbonButton icon={<Grid3x3 />} pressed={planOn} onClick={() => setPlanOn(!planOn)} title="The blocks in plan, coloured by a grouping; a box dragged picks blocks to put in a group" slot="groups-plan-toggle">
+                  Group plan
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+          </>,
+          ribbonSlot,
+        )}
+      <PageSplit
+        title="Groups"
+        line={line}
+        main={
+          <>
+            <SetupGrid
+              t={t}
+              rows={allRows(t)}
+              edit={edit}
+              picked={picked}
+              onPick={setPick}
+              choices={{ how: ['', ...HOWS.map(([h]) => h)] }}
+              suggest={{ grouping: [...new Set([...groupingsOf(view), 'Area', 'Mining group', 'Blast group'])], value: [...paramColumns(view.params, true), ...strings, ...layers, ...fields], order: paramColumns(view.params, true) }}
+              fresh={() => ({ how: 'range' })}
+              addLabel="+ Row"
+              extra={counted}
+            />
+            {planOn && view.table && (
+              <div className="mt-3" data-slot="groups-plan-wrap">
+                <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />
+              </div>
+            )}
+          </>
+        }
+        side={
+          <>
+            {row ? (
+              <SideCard title={grouping ? `${grouping}${cellIn(t, row, 'group').trim() ? `: ${cellIn(t, row, 'group').trim()}` : ''}` : `Row ${(picked ?? 0) + 1}`} slot="group-picked">
+                <p data-slot="group-how">
+                  {how ? (
+                    <>
+                      <span className="font-medium">{how}</span>: {HOWS.find(([h]) => same(h, how))?.[1] ?? 'not a way the table knows'}
+                    </>
+                  ) : (
+                    <span className="text-destructive">No how yet: range, inside, every, length, split lines or field.</span>
+                  )}
+                </p>
+                <p data-slot="group-leaves">{plan ? `This row puts ${(plan.row_leaves[picked ?? 0] ?? 0).toLocaleString()} leaves in a group.` : 'Counting its leaves…'}</p>
+                {made && (
+                  <p data-slot="group-grouping" data-groups={made.groups.length}>
+                    {made.name}: {made.counts[0].toLocaleString()} group{made.counts[0] === 1 ? '' : 's'} on {made.counts[1].toLocaleString()} leaves
+                    {made.counts[2] ? `, ${made.counts[2].toLocaleString()} left to their block` : ''}
+                    {made.groups.length && made.groups.length <= 12 ? ` (${made.groups.join(', ')})` : ''}.
+                  </p>
+                )}
+              </SideCard>
+            ) : (
+              <Empty words="Pick a row to see what it makes." />
+            )}
+            <SideCard title="Ranged parameters" slot="groups-ranged">
+              {!grouping ? (
+                <span className="text-muted-foreground">A parameter table filtered on a grouping gives each group its own value: a lag, an every count, an order.</span>
+              ) : ranged.length === 0 ? (
+                <span className="text-muted-foreground" data-slot="groups-ranged-none">
+                  No parameter table is filtered on {grouping} yet{made ? ': New ranged parameter makes one, a row a group.' : '.'}
+                </span>
+              ) : (
+                ranged.map((p) => {
+                  const by = cellsNaming(parts, p.name);
+                  return (
+                    <div key={p.name} data-slot="groups-ranged-table" data-name={p.name}>
+                      <TextButton onClick={() => openParam(p.name)} title="Open it to edit" className="font-medium">
+                        {p.name}
+                      </TextButton>{' '}
+                      by {p.filters.join(', ')}: {p.columns.map((c) => c.name).join(', ') || 'no columns'}.{' '}
+                      <span className="text-muted-foreground">{by.length ? `Read by ${by.map((c) => `${c.part} row ${c.row} ${c.column}`).join(', ')}.` : 'No setup cell names it yet.'}</span>
+                    </div>
+                  );
+                })
+              )}
+            </SideCard>
+            <CheckSays view={view} part="groups" />
+            <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-muted-foreground" data-slot="schedule-how-words">
+              {HOWS.map(([h, w]) => [
+                <span key={`${h}-n`} className="font-medium text-foreground">
+                  {h}
+                </span>,
+                <span key={`${h}-w`}>{w}</span>,
+              ])}
+              <span className="font-medium text-foreground">where, order</span>
+              <span>where keeps a row to some leaves (seam: U), and may name a grouping made above it (Area: North); order is a number or a parameter’s column, else block order.</span>
+            </div>
+          </>
+        }
       />
-      <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-how-words">
-        {HOWS.map(([h, w]) => [
-          <span key={`${h}-n`} className="font-medium text-foreground">
-            {h}
-          </span>,
-          <span key={`${h}-w`}>{w}</span>,
-        ])}
-        <span className="font-medium text-foreground">where, order</span>
-        <span>where keeps a row to some leaves (seam: U), and may name a grouping made above it (Area: North); order is a number or a parameter’s column, else block order.</span>
-      </div>
-      {view.table && <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />}
-    </CardBody>
+    </>
   );
 }
 
 const GRAINS = ['shift', 'day', 'week', 'month', 'quarter', 'year'];
 
+/** A reporting periods row in words, for the side card: `12-hour shifts to 6 months after the start`. */
+function periodWords(period: string, length: string, to: string): string {
+  const p = period.trim().toLowerCase();
+  const n = length.trim();
+  const what = p === 'shift' ? `${n || '12'}-hour shifts` : p === 'day' || p === 'week' ? `${n && n !== '1' ? `${n}-${p} ` : ''}${p}s` : p ? `${p}s` : 'no grain yet';
+  const till = to.trim() ? (/^\d{4}-/.test(to.trim()) ? `to ${to.trim()}` : `to ${to.trim()} after the start`) : 'to the end';
+  return `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${till}`;
+}
+
 /**
- * The reporting periods (0130, S3 and S4): the periods the output is cut into when shown beside months, quarters and
- * years, a row a grain and how far it runs; the last runs to the end. A row that can't be read is said, the default used
- * meanwhile.
+ * The reporting periods (0130, S3 and S4; 0132, P3 a sheet of the Reporting page): the periods the output is cut into
+ * when shown beside months, quarters and years, a row a grain and how far it runs; the last runs to the end. Beside them
+ * the picked row in words and what its last run was cut into, or the row that can't be read, the default used meanwhile.
+ * Its ribbon: New period, Remove, The usual horizon.
  */
-function PeriodsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function PeriodsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const { runRecord } = useWorkspace();
   const t = view.tables.find((x) => x.part === 'periods');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   const results = useResultsView(view.id);
   const reporting = results.view?.periods.find((p) => p.what === 'reporting');
   const line =
     "The periods the output schedule is cut into when shown, beside months, quarters and years: a row a grain (shift, day, week, month, quarter, year), its length (a shift's hours, 6, 8, 12 or 24, changing at 6 am; days or weeks a period) and how far it runs (a date, or a time after the start: 6 months, 2 years). The last runs to the end. A task across an edge is shared by its unit's operating hours either side.";
-  if (!t) {
-    const make = async () => {
-      const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'periods' });
-      edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
-    };
-    return (
-      <CardBody title="Reporting periods" line={line}>
-        <span className="text-muted-foreground">This scenario has no reporting periods table, so it reads the default: 12-hour shifts to six months, days to two years, months to five years, years after.</span>
-        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes a reporting periods table with the default rows, this scenario's own (one undo)" data-slot="schedule-make-periods">
-          <Plus className="size-3" /> Make a reporting periods table
-        </PanelButton>
-      </CardBody>
+  const make = async () => {
+    const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'periods' });
+    edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
+  };
+  const add = async () => {
+    if (!t) return;
+    if (await edit.write(t, (rows) => [...rows, rowOf(t, { period: 'month' })])) setPick(t.rows.length);
+  };
+  const remove = () => t && picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const usualRows = t ? USUAL_PERIODS.map((u) => rowOf(t, u)) : [];
+  const isUsual = !!t && t.rows.length === usualRows.length && t.rows.every((r, i) => t.columns.every((c, j) => c.calculated || (r[j] ?? '').trim().toLowerCase() === (usualRows[i][j] ?? '').toLowerCase()));
+  const usual = () => {
+    if (!t) return void make();
+    if (isUsual) return edit.say(ok('Its rows are the usual horizon already: 12-hour shifts to six months, days to two years, months to five years, years after'));
+    void edit.write(t, () => usualRows);
+  };
+  const ribbon =
+    ribbonSlot &&
+    createPortal(
+      <RibbonGroup name="Periods" slot="periods-group">
+        <RibbonRow>
+          <RibbonButton icon={<Plus />} disabled={!t?.own_rows} onClick={() => void add()} title="A row last in the table, months until said" slot="periods-new">
+            New period
+          </RibbonButton>
+          <RibbonButton icon={<Trash2 />} disabled={picked === null || !t?.own_rows} onClick={remove} title="Takes the picked row out; the row before it then runs on" slot="periods-remove">
+            Remove
+          </RibbonButton>
+          <RibbonButton icon={<RotateCw />} disabled={!!t && !t.own_rows} onClick={usual} title="The usual horizon in place of the rows: 12-hour shifts to six months, days to two years, months to five years, years after (one undo)" slot="periods-usual">
+            The usual horizon
+          </RibbonButton>
+        </RibbonRow>
+      </RibbonGroup>,
+      ribbonSlot,
     );
-  }
+  if (!t)
+    return (
+      <>
+        {ribbon}
+        <CardBody title="Reporting periods" line={line}>
+          <span className="text-muted-foreground">This scenario has no reporting periods table, so it reads the default: 12-hour shifts to six months, days to two years, months to five years, years after.</span>
+          <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes a reporting periods table with the default rows, this scenario's own (one undo)" data-slot="schedule-make-periods">
+            <Plus className="size-3" /> Make a reporting periods table
+          </PanelButton>
+        </CardBody>
+      </>
+    );
+  const row = picked === null ? null : t.rows[picked];
   return (
-    <CardBody title="Reporting periods" line={line}>
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ period: ['', ...GRAINS] }} suggest={{ length: ['12', '8', '6', '24', '2'], to: ['6 months', '1 year', '2 years', '5 years'] }} fresh={() => ({ period: 'month' })} addLabel="+ Row" />
-      {results.view?.reporting_said && (
-        <div className="mt-2 text-warning" data-slot="schedule-periods-said">
-          {results.view.reporting_said}: the default is used meanwhile.
-        </div>
-      )}
-      {reporting && !results.view?.reporting_said && (
-        <div className="mt-2 text-muted-foreground" data-slot="schedule-periods-count" data-periods={reporting.labels.length}>
-          Its last run cut into {reporting.labels.length.toLocaleString()} reporting periods, {reporting.labels[0]} to {reporting.labels[reporting.labels.length - 1]}.
-        </div>
-      )}
-    </CardBody>
+    <>
+      {ribbon}
+      <PageSplit
+        title="Reporting periods"
+        line={line}
+        main={<SetupGrid t={t} rows={allRows(t)} edit={edit} picked={picked} onPick={setPick} choices={{ period: ['', ...GRAINS] }} suggest={{ length: ['12', '8', '6', '24', '2'], to: ['6 months', '1 year', '2 years', '5 years'] }} fresh={() => ({ period: 'month' })} addLabel="+ Row" />}
+        side={
+          <>
+            {row ? (
+              <SideCard title={`Row ${(picked ?? 0) + 1}`} slot="period-picked">
+                <p data-slot="period-words">{periodWords(cellIn(t, row, 'period'), cellIn(t, row, 'length'), cellIn(t, row, 'to'))}.</p>
+              </SideCard>
+            ) : (
+              <Empty words="Pick a row to read it in words." />
+            )}
+            <SideCard title="Its last run" slot="periods-run">
+              {results.view?.reporting_said ? (
+                <div className="text-warning" data-slot="schedule-periods-said">
+                  {results.view.reporting_said}: the default is used meanwhile.
+                </div>
+              ) : reporting ? (
+                <div data-slot="schedule-periods-count" data-periods={reporting.labels.length}>
+                  Cut into {reporting.labels.length.toLocaleString()} reporting periods, {reporting.labels[0]} to {reporting.labels[reporting.labels.length - 1]}.
+                </div>
+              ) : (
+                <span className="text-muted-foreground">Not run yet: Run cuts its output into these.</span>
+              )}
+            </SideCard>
+            <CheckSays view={view} part="periods" />
+          </>
+        }
+      />
+    </>
   );
 }
 
@@ -1653,29 +1849,51 @@ function PeriodsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
 const folderOf = (field: string) => (field.includes('\\') ? field.slice(0, field.lastIndexOf('\\')).toLowerCase() : '');
 
 /**
- * The reporting fields (0130, S4): fields of the table it digs from, each carried by a process's tasks in proportion to
- * what each dug of its leaf, beyond each process's quantity and the strip ratio. Ticked from the table's fields of numbers
- * (the process guessed from the folder the field shares with a process's own), or written in the grid. Worked out when
- * the output is shown, so no run is needed.
+ * The reporting fields (0130, S4; 0132, P3 a sheet of the Reporting page): fields of the table it digs from, each carried
+ * by a process's tasks in proportion to what each dug of its leaf, beyond each process's quantity and the strip ratio.
+ * Ticked from the table's fields of numbers (the process guessed from the folder the field shares with a process's own),
+ * or written in the grid; beside them the picked field, its process, how it adds up and its whole-schedule value. Worked
+ * out when the output is shown, so no run is needed. Its ribbon: Pick fields…, Remove.
  */
-function FieldsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
+function FieldsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const { runRecord } = useWorkspace();
   const t = view.tables.find((x) => x.part === 'fields');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
+  const [picksOn, setPicksOn] = useState(true);
   const results = useResultsView(view.id);
   const line =
     "Each process's quantity and the strip ratio are always reported. Add any other field of the table it digs from (ash, CV, ROM t, product t): each task of the process named carries it in proportion to what the task dug of its block, and a period's value is made by the field's own rule: tonnes added, a quality weighted by its tonnes, a ratio worked out again from its sums, never an average. Worked out as the output is shown, from the table as it is: no run needed.";
+  const remove = () => t && picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const ribbon =
+    ribbonSlot &&
+    createPortal(
+      <RibbonGroup name="Fields" slot="fields-group">
+        <RibbonRow>
+          <RibbonButton icon={<ListPlus />} pressed={!!t && picksOn} disabled={!t} onClick={() => setPicksOn(!picksOn)} title="The table's fields of numbers, each ticked to report it" slot="fields-pick">
+            Pick fields…
+          </RibbonButton>
+          <RibbonButton icon={<Trash2 />} disabled={picked === null || !t?.own_rows} onClick={remove} title="Stops reporting the picked field" slot="fields-remove">
+            Remove
+          </RibbonButton>
+        </RibbonRow>
+      </RibbonGroup>,
+      ribbonSlot,
+    );
   if (!t) {
     const make = async () => {
       const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'fields' });
       edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
     };
     return (
-      <CardBody title="Reporting fields" line={line}>
-        <span className="text-muted-foreground">This scenario has no reporting fields table, so it reports each process's quantity and the strip ratio.</span>
-        <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty reporting fields table, this scenario's own (one undo)" data-slot="schedule-make-fields">
-          <Plus className="size-3" /> Make a reporting fields table
-        </PanelButton>
-      </CardBody>
+      <>
+        {ribbon}
+        <CardBody title="Reporting fields" line={line}>
+          <span className="text-muted-foreground">This scenario has no reporting fields table, so it reports each process's quantity and the strip ratio.</span>
+          <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes an empty reporting fields table, this scenario's own (one undo)" data-slot="schedule-make-fields">
+            <Plus className="size-3" /> Make a reporting fields table
+          </PanelButton>
+        </CardBody>
+      </>
     );
   }
   const procs = view.tables.find((x) => x.part === 'processes');
@@ -1684,36 +1902,258 @@ function FieldsCard({ view, edit }: { view: ScheduleSetupView; edit: Edit }) {
   const numbers = (view.table?.numbers ?? []).filter((f) => !digs.has(f.name.toLowerCase()));
   const fi = colIndex(t, 'field');
   const pi = colIndex(t, 'process');
-  const rowOf = (name: string) => t.rows.findIndex((r) => same(r[fi], name));
+  const rowOfField = (name: string) => t.rows.findIndex((r) => same(r[fi], name));
   const guess = (field: string) => processes.find((p) => folderOf(p.field) && folderOf(p.field) === folderOf(field))?.name ?? processes[processes.length - 1]?.name ?? '';
   const tick = (field: string, on: boolean) =>
     void edit.write(t, (rows) => (on ? [...rows, t.columns.map((_, i) => (i === fi ? field : i === pi ? guess(field) : ''))] : rows.filter((r) => !same(r[fi], field))));
   const shown = results.view?.fields ?? [];
+  const row = picked === null ? null : t.rows[picked];
+  const field = row ? (row[fi] ?? '').trim() : '';
+  const got = shown.find((x) => same(x.field, field));
   return (
-    <CardBody title="Reporting fields" line={line}>
-      <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-x-3 gap-y-0.5" data-slot="schedule-field-picks">
-        {numbers.length === 0 && <span className="text-muted-foreground">{view.table ? `${view.table.name} has no other fields of numbers.` : 'Pick the table it digs from in its Settings first.'}</span>}
-        {numbers.map((f) => {
-          const at = rowOf(f.name);
-          const by = at >= 0 ? t.rows[at][pi] : '';
-          const got = shown.find((x) => same(x.field, f.name));
-          return (
-            <Check key={f.name} className="min-w-0 whitespace-nowrap" title={f.name} checked={at >= 0} onChange={(on) => tick(f.name, on)} label={at >= 0 ? `${f.name}, carried by ${by}: untick to stop reporting it` : `Report ${f.name}, carried by ${guess(f.name)}`} slot="schedule-field-pick">
-              <span className="min-w-0 truncate">{f.name}</span>
-              {f.unit && <span className="text-muted-foreground">{f.unit}</span>}
-              {at >= 0 && <span className="text-muted-foreground">· {by}</span>}
-              {got?.total != null && <span className="text-muted-foreground tabular-nums">· {fmt(got.total, Math.abs(got.total) < 100 ? 2 : 0)}</span>}
-            </Check>
-          );
-        })}
-      </div>
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} suggest={{ field: (view.table?.numbers ?? []).map((f) => f.name), process: processes.map((p) => p.name) }} fresh={() => ({ process: processes[processes.length - 1]?.name ?? '' })} addLabel="+ Field" empty="None added: tick a field above, or + Field." />
-      {(results.view?.fields_said ?? []).map((w) => (
-        <div key={w} className="mt-1 text-warning" data-slot="schedule-fields-said">
-          {w}
+    <>
+      {ribbon}
+      <PageSplit
+        title="Reporting fields"
+        line={line}
+        main={
+          <>
+            {picksOn && (
+              <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-x-3 gap-y-0.5" data-slot="schedule-field-picks">
+                {numbers.length === 0 && <span className="text-muted-foreground">{view.table ? `${view.table.name} has no other fields of numbers.` : 'Pick the table it digs from in its Settings first.'}</span>}
+                {numbers.map((f) => {
+                  const at = rowOfField(f.name);
+                  const by = at >= 0 ? t.rows[at][pi] : '';
+                  const total = shown.find((x) => same(x.field, f.name));
+                  return (
+                    <Check key={f.name} className="min-w-0 whitespace-nowrap" title={f.name} checked={at >= 0} onChange={(on) => tick(f.name, on)} label={at >= 0 ? `${f.name}, carried by ${by}: untick to stop reporting it` : `Report ${f.name}, carried by ${guess(f.name)}`} slot="schedule-field-pick">
+                      <span className="min-w-0 truncate">{f.name}</span>
+                      {f.unit && <span className="text-muted-foreground">{f.unit}</span>}
+                      {at >= 0 && <span className="text-muted-foreground">· {by}</span>}
+                      {total?.total != null && <span className="text-muted-foreground tabular-nums">· {fmt(total.total, Math.abs(total.total) < 100 ? 2 : 0)}</span>}
+                    </Check>
+                  );
+                })}
+              </div>
+            )}
+            <SetupGrid t={t} rows={allRows(t)} edit={edit} picked={picked} onPick={setPick} suggest={{ field: (view.table?.numbers ?? []).map((f) => f.name), process: processes.map((p) => p.name) }} fresh={() => ({ process: processes[processes.length - 1]?.name ?? '' })} addLabel="+ Field" empty="None added: tick a field above, or + Field." />
+          </>
+        }
+        side={
+          <>
+            {row ? (
+              <SideCard title={field || `Row ${(picked ?? 0) + 1}`} slot="field-picked">
+                <p data-slot="field-carried">Carried by {(row[pi] ?? '').trim() || <span className="text-destructive">no process yet</span>}.</p>
+                {got ? (
+                  <p data-slot="field-rule" data-total={got.total ?? ''}>
+                    {got.rule[0]?.toUpperCase()}
+                    {got.rule.slice(1)}
+                    {got.total != null ? `; the whole schedule ${fmt(got.total, Math.abs(got.total) < 100 ? 2 : 0)}${got.unit ? ` ${got.unit}` : ''}` : ''}.
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">{results.view ? 'Not read: see what to fix below.' : 'Its value shows once the scenario is run.'}</p>
+                )}
+              </SideCard>
+            ) : (
+              <Empty words="Pick a field to see how it adds up." />
+            )}
+            {(results.view?.fields_said ?? []).map((w) => (
+              <div key={w} className="text-warning" data-slot="schedule-fields-said">
+                {w}
+              </div>
+            ))}
+            <CheckSays view={view} part="fields" />
+          </>
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * A shared input on a page of its own (0132, decision 7; P3): the deposit it digs from, a calendars or downtime table, a
+ * parameter table, or the starting surface, picked in the tree. No scenario tab is lit; the crumb says Inputs. Its rows
+ * are edited for every scenario that reads it, and beside them the scenarios that do. Its ribbon: the Input group, its
+ * own buttons and Open on Tables.
+ */
+function InputPage({ view, edit, role, id, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; role: InputRole; id: string; ribbonSlot: HTMLElement | null }) {
+  const { summary, openTool } = useWorkspace();
+  const tree = useSyncExternalStore(onTree, treeNow);
+  const [inner, setInner] = useState<HTMLElement | null>(null);
+  const objects = summary?.objects ?? [];
+  const object = objects.find((o) => o.id === id) ?? null;
+  const input = tree?.inputs.find((i) => i.id === id) ?? null;
+  const name = input?.name ?? object?.name ?? 'an input';
+  const readers = input?.readers ?? [];
+  const scenarioId = (n: string) => tree?.scenarios.find((x) => x.name === n)?.id ?? null;
+  const t = role === 'calendars' || role === 'downtime' ? (view.tables.find((x) => x.part === role && x.id === id) ?? view.tables.find((x) => x.part === role) ?? null) : null;
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0, null);
+  const open = () => {
+    if (role === 'parameters') {
+      openItem('dataflows', id);
+      return openTool('dataflows');
+    }
+    openItem('case', id);
+    openTool('case');
+  };
+  const ribbon =
+    ribbonSlot &&
+    createPortal(
+      <RibbonGroup name="Input" slot="input-group">
+        <RibbonRow>
+          {role === 'calendars' && <span ref={setInner} className="contents" data-slot="schedule-calendars-buttons" />}
+          {role === 'downtime' && t && (
+            <>
+              <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => void edit.write(t, (rows) => [...rows, t.columns.map(() => '')]).then((done) => done && setPick(t.rows.length))} title="A downtime row last in the table, to fill in" slot="downtime-new">
+                New downtime
+              </RibbonButton>
+              <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={() => picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked))} title="Takes the picked row out" slot="downtime-remove">
+                Remove
+              </RibbonButton>
+            </>
+          )}
+          {role === 'surface' ? (
+            <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => focusPart(view.id, 'settings')} title="The scenario's Settings, where its starting surface is picked" slot="input-open">
+              Pick in Settings
+            </RibbonButton>
+          ) : (
+            <RibbonButton icon={<SquareArrowOutUpRight />} disabled={!object} onClick={open} title={role === 'parameters' ? 'The parameter table, open to edit its rows' : 'The table on the Tables side: its grid, its columns, a CSV in or out, a formula'} slot="input-open">
+              {role === 'parameters' ? 'Open to edit' : 'Open on Tables'}
+            </RibbonButton>
+          )}
+        </RibbonRow>
+      </RibbonGroup>,
+      ribbonSlot,
+    );
+  const LINES: Record<InputRole, string> = {
+    deposit: 'The table a scenario digs: a leaf a task, its levels the places, its fields what each process takes down, its solids what plays on the pit.',
+    calendars: 'The hours each unit works: a row a calendar a date, each holding to the next date of its calendar.',
+    downtime: 'Days lost: a row to a calendar, a class or a unit, from and to a day.',
+    parameters: 'Numbers a setup cell may read by name (Area settings › lag_days), the first row whose filters fit a leaf giving it.',
+    surface: 'The ground the pit starts from: the topography or the last survey.',
+  };
+  const deposit = role === 'deposit' && view.table && view.table.id === id ? view.table : null;
+  const param = role === 'parameters' ? (view.params.find((p) => same(p.name, name)) ?? null) : null;
+  const naming = param ? cellsNaming(view.tables.map((x) => ({ part: x.part, columns: x.columns.map((c) => c.name), rows: x.rows })), param.name) : [];
+  const main =
+    role === 'calendars' ? (
+      <CalendarsCard view={view} edit={edit} ribbonSlot={inner} />
+    ) : role === 'downtime' ? (
+      <DowntimeCard view={view} edit={edit} picked={picked} onPick={setPick} />
+    ) : role === 'deposit' ? (
+      deposit ? (
+        <div className="flex flex-col gap-2" data-slot="input-deposit" data-rows={deposit.rows}>
+          <p>
+            {deposit.levels.join(' › ') || 'No levels'} · {deposit.rows.toLocaleString()} rows · {deposit.numbers.length} fields of numbers · {deposit.words.length} of words
+          </p>
+          <table className="w-full max-w-xl text-xs">
+            <thead>
+              <tr className="border-b border-border text-left text-muted-foreground">
+                <th className="py-1 pr-3 font-medium">Field of numbers</th>
+                <th className="py-1 pr-3 font-medium">Unit</th>
+                <th className="py-1 font-medium">Calculated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {deposit.numbers.map((f) => (
+                <tr key={f.name} className="border-b border-border" data-slot="input-field">
+                  <td className="py-1 pr-3">{f.name}</td>
+                  <td className="py-1 pr-3">{f.unit}</td>
+                  <td className="py-1">{f.calculated ? 'yes' : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {deposit.words.length > 0 && <p className="text-muted-foreground">Fields of words: {deposit.words.join(' · ')}</p>}
+          {deposit.not_ready.map((w) => (
+            <p key={w} className="text-warning">
+              {w}
+            </p>
+          ))}
         </div>
-      ))}
-    </CardBody>
+      ) : (
+        <Empty words={`${name} isn't read by ${view.name}: Open on Tables shows its grid.`} />
+      )
+    ) : role === 'parameters' ? (
+      param ? (
+        <div className="flex flex-col gap-2" data-slot="input-parameters" data-columns={param.columns.length}>
+          <p>Filtered on {param.filters.join(', ') || 'nothing: its first row gives every leaf its values'}.</p>
+          <table className="w-full max-w-xl text-xs">
+            <thead>
+              <tr className="border-b border-border text-left text-muted-foreground">
+                <th className="py-1 pr-3 font-medium">Column</th>
+                <th className="py-1 pr-3 font-medium">Unit</th>
+                <th className="py-1 font-medium">Read as</th>
+              </tr>
+            </thead>
+            <tbody>
+              {param.columns.map((c) => (
+                <tr key={c.name} className="border-b border-border" data-slot="input-param-column">
+                  <td className="py-1 pr-3">{c.name}</td>
+                  <td className="py-1 pr-3">{c.unit}</td>
+                  <td className="py-1 text-muted-foreground">{c.numbers ? `${param.name} › ${c.name}` : 'words'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty words={`${name}: its columns show once it holds a row.`} />
+      )
+    ) : (
+      <div className="flex flex-col gap-1" data-slot="input-surface">
+        <p>
+          {object ? `${object.name}, on ${summary?.layers.find((l) => l.id === object.layer)?.name ?? 'its layer'}.` : `${name}, deleted since.`}
+        </p>
+      </div>
+    );
+  return (
+    <>
+      {ribbon}
+      <PageSplit
+        title={name}
+        line={LINES[role]}
+        main={main}
+        side={
+          <>
+            <SideCard title="Read by" slot="input-readers">
+              <p data-slot="input-read-by" data-readers={readers.length}>
+                {readers.length === 0
+                  ? role === 'parameters'
+                    ? 'No scenario names it yet.'
+                    : 'No scenario reads it yet: pick it in a scenario’s Settings.'
+                  : readers.map((r, k) => {
+                      const sid = scenarioId(r);
+                      return (
+                        <span key={r}>
+                          {k > 0 && ', '}
+                          <TextButton onClick={() => sid && focusPart(sid, 'settings')} title={`${r}'s Settings`}>
+                            {r}
+                          </TextButton>
+                        </span>
+                      );
+                    })}
+              </p>
+              {readers.length > 1 && <p className="text-muted-foreground">A change here marks each of them out of date.</p>}
+            </SideCard>
+            {param && (
+              <SideCard title={`Named in ${view.name}`} slot="input-named-by">
+                {naming.length === 0 ? <span className="text-muted-foreground">No setup cell of {view.name} names it.</span> : naming.map((c) => <div key={`${c.part}:${c.row}:${c.column}`}>{`${c.part} row ${c.row}, ${c.column}: ${c.reads}`}</div>)}
+              </SideCard>
+            )}
+            {role === 'downtime' && t && picked !== null && (
+              <SideCard title={`Row ${picked + 1}`} slot="downtime-picked">
+                <p>
+                  {cellIn(t, t.rows[picked], 'who') || 'No one yet'}: {cellIn(t, t.rows[picked], 'from') || '?'} to {cellIn(t, t.rows[picked], 'to') || '?'}
+                  {cellIn(t, t.rows[picked], 'hours') ? `, ${cellIn(t, t.rows[picked], 'hours')} h a day` : ', the whole day'}.
+                </p>
+              </SideCard>
+            )}
+            <CheckSays view={view} part={role === 'deposit' ? 'table' : role} />
+          </>
+        }
+      />
+    </>
   );
 }
 
@@ -1729,7 +2169,8 @@ function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
     .sort((a, b) => (t.rows[a][colIndex(t, 'calendar')] + t.rows[a][colIndex(t, 'from')]).localeCompare(t.rows[b][colIndex(t, 'calendar')] + t.rows[b][colIndex(t, 'from')]));
   const users = (c: string) => unitsOf(view).filter((u) => same(u.calendar, c)).map((u) => u.name);
   return (
-    <CardBody title={t.name} line={`${t.rows.length} rows, ${names.length} calendar${names.length === 1 ? '' : 's'}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}>
+    <div className="flex flex-col gap-1" data-slot="calendars-body">
+      <p className="text-muted-foreground">{`${t.rows.length} rows, ${names.length} calendar${names.length === 1 ? '' : 's'}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}</p>
       {ribbonSlot &&
         createPortal(
           <>
@@ -1738,9 +2179,6 @@ function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
             </RibbonButton>
             <RibbonButton icon={<CalendarPlus />} pressed={box === 'fill'} onClick={() => setBox(box === 'fill' ? null : 'fill')} title="A row on the first of each month for a calendar, each a copy of its last row, to edit" slot="calendars-fill">
               Fill dates…
-            </RibbonButton>
-            <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => openItem('case', t.id)} title="The calendars table in a tab of its own: its grid, its columns, a formula" slot="calendars-open">
-              Open in a tab
             </RibbonButton>
           </>,
           ribbonSlot,
@@ -1754,8 +2192,8 @@ function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
       {box === 'fill' && <FillDates t={t} names={names} first={only === 'All' ? (names[0] ?? '') : only} edit={edit} onDone={() => setBox(null)} />}
       <MonthStrips t={t} names={shown} />
       <SetupGrid t={t} rows={rows} edit={edit} fresh={() => lastRowOf(t, only === 'All' ? (names[0] ?? '') : only, {})} addLabel="+ From a date" extra={operatingDay} />
-      <div className="mt-2 text-muted-foreground">Used by: {names.map((c) => `${c} → ${users(c).join(', ') || 'no unit'}`).join(' · ')}</div>
-    </CardBody>
+      <div className="mt-2 text-muted-foreground" data-slot="calendars-used-by">Used by: {names.map((c) => `${c} → ${users(c).join(', ') || 'no unit'}`).join(' · ')}</div>
+    </div>
   );
 }
 
@@ -1920,7 +2358,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   const input = (p: string, label: string, list: readonly { id: string; name: string }[], line: string, none: string) => {
     const at = part(p);
     const others = alsoRead(at?.id ?? null);
-    const editable = (p === 'calendars' || p === 'downtime') && at?.id && !at.gone;
+    const editable = ROLE[p] !== undefined && at?.id && !at.gone;
     return (
       <tr className="border-b border-border" data-slot="schedule-tables-row" data-part={p} data-picked={at?.name ?? ''} data-role={ROLE[p]} data-shared={others.length}>
         <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">{label}</td>
@@ -1938,8 +2376,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
         <td className="py-1.5 pr-3 whitespace-nowrap" data-slot="schedule-shared-with">
           {at?.id && !at.gone ? (others.length ? <span title={`A change to it marks ${others.join(', ')} out of date too`}>shared with {others.join(', ')}</span> : <span className="text-muted-foreground">read by it alone</span>) : null}
           {editable && (
-            <TextButton className="ml-2" onClick={() => focusInput(p as 'calendars' | 'downtime', at.id as string, view.id)} title={`Its rows, edited here: ${others.length ? `${others.join(', ')} read${others.length === 1 ? 's' : ''} them too` : 'only this scenario reads them'}`} data-slot="schedule-input-edit">
-              Edit
+            <TextButton className="ml-2" onClick={() => focusInput(ROLE[p], at.id as string, view.id)} title={`Its own page${p === 'calendars' || p === 'downtime' ? ', its rows edited there' : ''}: ${others.length ? `${others.join(', ')} read${others.length === 1 ? 's' : ''} it too` : 'only this scenario reads it'}`} data-slot="schedule-input-edit">
+              {p === 'calendars' || p === 'downtime' ? 'Edit' : 'Open'}
             </TextButton>
           )}
         </td>
