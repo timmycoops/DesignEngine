@@ -40,8 +40,16 @@ export function towardWhite(hex: number, share: number): number {
   return (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }
 
-/** A line's shade, as the path table's line numbers have it: the first line the colour itself, the last 55 % white. */
+/** A line's shade: the first line the colour itself, the last 55 % white (the order's play pales blocks this way). */
 export const lineShade = (colour: number, k: number, n: number): number => towardWhite(colour, n < 2 ? 0 : (0.55 * k) / (n - 1));
+
+/**
+ * A line's own colour (Equipment screen plan, decision 4): eight that colour-blind eyes tell apart, the path table's line
+ * numbers in the same, so a line is found on the pit at a glance; a ninth line takes the first's again.
+ */
+export const LINE_COLOURS: readonly number[] = [0x2563eb, 0xea580c, 0x16a34a, 0xc026d3, 0x0891b2, 0xca8a04, 0x7c3aed, 0xdc2626];
+export const lineColour = (k: number): number => LINE_COLOURS[((k % LINE_COLOURS.length) + LINE_COLOURS.length) % LINE_COLOURS.length];
+export const hexOf = (colour: number): string => `#${colour.toString(16).padStart(6, '0')}`;
 
 /** Early dark blue through teal to late pale gold: where a solid falls in a path's order, from 0 (first) to 1 (last). */
 export function orderRamp(t: number): number {
@@ -80,15 +88,17 @@ export function paintByUnits(map: PitMap, colours: readonly number[], only: numb
 }
 
 /**
- * The pit by a unit's lines: each block on its path in its line's shade, the rest grey; with a row lit (from 1), the
- * other rows' blocks paler, so the lit row's stand out. Blocks with nothing to dig dotted.
+ * The pit by a unit's lines: each block on its path in its line's own colour (`lines` the unit's line numbers, its
+ * table's, so a line is the same colour on the pit and in the table; with none, the path's own), the rest grey; with a
+ * row lit (from 1), the other rows' blocks paler, so the lit row's stand out. Blocks with nothing to dig dotted.
  */
-export function paintByLines(order: PitOrder, map: PitMap | null, colour: number, lit: number | null): Paint {
+export function paintByLines(order: PitOrder, map: PitMap | null, lines: readonly number[], lit: number | null): Paint {
   const out = empty();
-  const lines = [...new Set(order.line)].sort((a, b) => a - b);
+  const known = lines.length ? [...lines] : [...new Set(order.line)].sort((a, b) => a - b);
   order.ids.forEach((id, k) => {
-    const shade = lineShade(colour, lines.indexOf(order.line[k]), lines.length);
-    out.paint.set(id, lit !== null && order.row[k] !== lit ? towardWhite(shade, 0.75) : shade);
+    const at = known.indexOf(order.line[k]);
+    const colour = lineColour(at < 0 ? known.length : at);
+    out.paint.set(id, lit !== null && order.row[k] !== lit ? towardWhite(colour, 0.75) : colour);
   });
   dotNoTask(out, map);
   return out;
@@ -189,4 +199,148 @@ export function acrossUnits(lines: readonly AcrossLine[], units: readonly string
   }
   rows.sort((a, b) => (low(a.process) < low(b.process) ? -1 : low(a.process) > low(b.process) ? 1 : 0));
   return { columns, rows };
+}
+
+/** A name on the pit (Equipment screen plan, decision 3): a strip's, a block's, or a block's line or place in the order. */
+export interface PitLabel {
+  text: string;
+  /** Mine grid coordinates: in plan where it stands, at the top of what it names. */
+  at: readonly [number, number, number];
+  kind: 'strip' | 'block' | 'line';
+  /** Its place among labels of its kind in its pit, so labels thin out evenly when blocks are small on screen. */
+  step: number;
+}
+
+/** The pit's solids with their places, as `schedule_path_map` gives them (only what's read here). */
+export interface PitPlaces {
+  ids: readonly string[];
+  words: readonly (readonly string[])[];
+  to_block: number;
+  at: readonly (readonly number[])[];
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const natural = (a: string, b: string) => collator.compare(a, b);
+
+interface BlockAt {
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** From `a` away from `b`, a unit vector in plan; `fallback` where they're on top of each other. */
+function away(a: BlockAt, b: BlockAt | undefined, fallback: [number, number]): [number, number, number] {
+  if (!b) return [...fallback, 0];
+  const [dx, dy] = [a.x - b.x, a.y - b.y];
+  const d = Math.hypot(dx, dy);
+  return d > 1e-9 ? [dx / d, dy / d, d] : [...fallback, 0];
+}
+
+/**
+ * Strips and blocks named on the pit: each strip's name beyond its first block (the block that sorts first), away from
+ * its second; each block's name beside the strip that sorts first in its pit, away from the next strip, as a plan's
+ * margins have them; `spacing` the usual distance between blocks along a strip, to say how big a block is on screen.
+ * The levels above a strip name its pit, each pit labelled on its own; a table with no strip level names no strip.
+ */
+export function pitLabels(map: PitPlaces): { labels: PitLabel[]; spacing: number } {
+  const tb = map.to_block;
+  if (tb < 1 || map.ids.length === 0) return { labels: [], spacing: 0 };
+  // Each block's middle in plan and the top of its solids, by pit and strip.
+  const blocks = new Map<string, { pit: string; strip: string; sum: [number, number, number]; z: number; name: string }>();
+  map.ids.forEach((_, k) => {
+    const w = map.words[k];
+    const p = map.at[k];
+    if (!w || !p || w.length < tb) return;
+    const key = w.slice(0, tb).join('\u0001');
+    const b = blocks.get(key) ?? { pit: w.slice(0, Math.max(0, tb - 2)).join('\u0001'), strip: tb >= 2 ? w[tb - 2] : '', sum: [0, 0, 0], z: -Infinity, name: w[tb - 1] };
+    b.sum[0] += p[0];
+    b.sum[1] += p[1];
+    b.sum[2] += 1;
+    b.z = Math.max(b.z, p[2]);
+    blocks.set(key, b);
+  });
+  const pits = new Map<string, Map<string, BlockAt[]>>();
+  for (const b of blocks.values()) {
+    const strips = pits.get(b.pit) ?? new Map<string, BlockAt[]>();
+    const list = strips.get(b.strip) ?? [];
+    list.push({ name: b.name, x: b.sum[0] / b.sum[2], y: b.sum[1] / b.sum[2], z: b.z });
+    strips.set(b.strip, list);
+    pits.set(b.pit, strips);
+  }
+  // The usual distance between blocks along a strip.
+  const gaps: number[] = [];
+  for (const strips of pits.values())
+    for (const list of strips.values()) {
+      list.sort((a, b) => natural(a.name, b.name));
+      for (let i = 1; i < list.length; i++) gaps.push(Math.hypot(list[i].x - list[i - 1].x, list[i].y - list[i - 1].y));
+    }
+  gaps.sort((a, b) => a - b);
+  const spacing = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+  const labels: PitLabel[] = [];
+  if (tb < 2) return { labels, spacing };
+  for (const strips of pits.values()) {
+    const names = [...strips.keys()].sort(natural);
+    names.forEach((strip, step) => {
+      const list = strips.get(strip) ?? [];
+      const [first, second] = list;
+      if (!first) return;
+      const [dx, dy, d] = away(first, second, [0, 1]);
+      const by = (d || spacing || 10) * 0.85;
+      labels.push({ text: strip, at: [first.x + dx * by, first.y + dy * by, first.z], kind: 'strip', step });
+    });
+    const [s0, s1] = names.map((n) => strips.get(n) ?? []);
+    (s0 ?? []).forEach((b, step) => {
+      const partner = s1?.find((o) => natural(o.name, b.name) === 0) ?? s1?.reduce<BlockAt | undefined>((best, o) => (!best || Math.hypot(o.x - b.x, o.y - b.y) < Math.hypot(best.x - b.x, best.y - b.y) ? o : best), undefined);
+      const [dx, dy, d] = away(b, partner, [-1, 0]);
+      const by = Math.min(d || spacing || 10, (spacing || d || 10) * 1.5) * 0.8;
+      labels.push({ text: b.name, at: [b.x + dx * by, b.y + dy * by, b.z], kind: 'block', step });
+    });
+  }
+  return { labels, spacing };
+}
+
+/**
+ * Each block on a unit's path named by its line (`lines`) or its place in the order (`order`); a block whose solids lie
+ * one over another (seams) named once, by its first.
+ */
+export function lineLabels(order: PitOrder & { at: readonly (readonly number[])[] }, by: 'lines' | 'order'): PitLabel[] {
+  const seen = new Set<string>();
+  const out: PitLabel[] = [];
+  order.ids.forEach((_, k) => {
+    const p = order.at[k];
+    if (!p) return;
+    const key = `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const n = by === 'lines' ? order.line[k] : order.order[k];
+    out.push({ text: Number.isInteger(n) ? String(n) : n.toFixed(1), at: [p[0], p[1], p[2]], kind: 'line', step: out.length });
+  });
+  return out;
+}
+
+/** What the paths cover of a process as bars (Equipment screen plan, decision 7): only what's read here. */
+export interface CoverOf {
+  units: readonly { unit: string; process: string; tasks: number; hours: number }[];
+  processes: readonly { process: string; open: boolean; shared: number; gap: number }[];
+}
+
+/** A process's bars: each unit's tasks and hours on its path, those shared, those on no path, and the longest bar. */
+export interface CoverBars {
+  process: string;
+  open: boolean;
+  units: { unit: string; tasks: number; hours: number }[];
+  shared: number;
+  gap: number;
+  most: number;
+}
+
+/** The bars a process, in the processes' order, each unit in the order the paths view lists it. */
+export function coverBars(cover: CoverOf): CoverBars[] {
+  const low = (w: string) => w.trim().toLowerCase();
+  return cover.processes.map((p) => {
+    const units = cover.units.filter((u) => low(u.process) === low(p.process) && u.tasks > 0).map((u) => ({ unit: u.unit, tasks: u.tasks, hours: u.hours }));
+    const most = Math.max(1, p.shared, p.gap, ...units.map((u) => u.tasks));
+    return { process: p.process, open: p.open, units, shared: p.shared, gap: p.gap, most };
+  });
 }
