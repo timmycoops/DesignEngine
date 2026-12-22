@@ -300,9 +300,13 @@ export function pitLabels(map: PitPlaces): { labels: PitLabel[]; spacing: number
   return { labels, spacing };
 }
 
+/** More line names than this at once and they're left off: the colours say it at that scale. */
+export const MOST_LINE_LABELS = 1500;
+
 /**
  * Each block on a unit's path named by its line (`lines`) or its place in the order (`order`); a block whose solids lie
- * one over another (seams) named once, by its first.
+ * one over another (seams) named once, by its first. None where there'd be more than `MOST_LINE_LABELS`: a path over a
+ * large mine names 70,000, and making them only to hide them held the page up for 15 s each time the side was shown.
  */
 export function lineLabels(order: PitOrder & { at: readonly (readonly number[])[] }, by: 'lines' | 'order'): PitLabel[] {
   const seen = new Set<string>();
@@ -313,10 +317,11 @@ export function lineLabels(order: PitOrder & { at: readonly (readonly number[])[
     const key = `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
     if (seen.has(key)) return;
     seen.add(key);
+    if (seen.size > MOST_LINE_LABELS) return;
     const n = by === 'lines' ? order.line[k] : order.order[k];
     out.push({ text: Number.isInteger(n) ? String(n) : n.toFixed(1), at: [p[0], p[1], p[2]], kind: 'line', step: out.length });
   });
-  return out;
+  return seen.size > MOST_LINE_LABELS ? [] : out;
 }
 
 /** What the paths cover of a process as bars (Equipment screen plan, decision 7): only what's read here. */

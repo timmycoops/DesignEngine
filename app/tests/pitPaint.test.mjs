@@ -2,7 +2,7 @@
 // nothing to dig dotted, a stroke's blocks on and off a line, the route, and Across units. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acrossUnits, blocksPicked, coverBars, LINE_COLOURS, lineColour, lineLabels, lineShade, ON_NO_PATH, orderRamp, paintByLines, paintByOrder, paintByUnits, pitLabels, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
+import { acrossUnits, blocksPicked, coverBars, LINE_COLOURS, lineColour, lineLabels, lineShade, MOST_LINE_LABELS, ON_NO_PATH, orderRamp, paintByLines, paintByOrder, paintByUnits, pitLabels, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
 
 // Two strips of two blocks, two seams each (U over L): solids a..h. S2 B2's L has nothing to dig (no task).
 const MAP = {
@@ -140,6 +140,15 @@ test('a block on the path named by its line or its place in the order, once thou
   const order = { ids: ['x', 'y', 'z'], order: [1, 2, 3], line: [1, 1.5, 2], row: [1, 2, 3], at: [[0, 0, 10], [0, 0, 5], [10, 0, 10]] };
   assert.deepEqual(lineLabels(order, 'lines').map((l) => l.text), ['1', '2']);
   assert.deepEqual(lineLabels(order, 'order').map((l) => [l.text, l.step]), [['1', 0], ['3', 1]]);
+});
+
+test('a path over more blocks than can be named has none of them named', () => {
+  const path = (n) => {
+    const each = Array.from({ length: n }, (_, k) => k);
+    return { ids: each.map(String), order: each, line: each.map(() => 1), row: each.map(() => 1), at: each.map((k) => [k * 10, 0, 0]) };
+  };
+  assert.equal(lineLabels(path(MOST_LINE_LABELS), 'lines').length, MOST_LINE_LABELS);
+  assert.deepEqual(lineLabels(path(MOST_LINE_LABELS + 1), 'lines'), []);
 });
 
 test('what the paths cover as bars: each unit with tasks on a process, shared and on no path, the longest bar', () => {
