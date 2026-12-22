@@ -103,6 +103,10 @@ changes the map here first, in its own decision.
   (`ViewBar drawing={false}`); what's picked shows its Properties shown only (`PickedProperties showOnly`), a schedule's
   block its card with Properties folded under it, and **Edit in Design** goes there with the pick and the camera kept.
   Nothing is edited on this side.
+- **Panels out of sight wait** (0133, PP1; `workspace/WhileShown.tsx`): Design's panels, the Tables side's tabs and the
+  Schedule side's tree and page follow the project only while their side is in front (`OnDesign`, `OnTables`,
+  `WhileShown`), then read it once when next shown. Work that must go on out of sight (the view lent, the run readied,
+  the dock keeping its tabs) sits outside them.
 - **Both at once, by the pop-out** (0109): the switch reads Design · Tables, with no Both (taken out on Tim's word, 28
   Nov). To see the table work and the design together, the Tables side pops out into a window of its own, from the
   ribbon's button beside the switch or its list's head (dockview's pop-out into an app window the shell makes,

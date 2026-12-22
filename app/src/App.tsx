@@ -456,6 +456,7 @@ export default function App() {
     const first = sync.count === 0;
     return sync.apply(next).then(async (loaded) => {
       if (loaded > 0 && first) viewport.fitView();
+      if (loaded > 0) viewport.reachAgain();
       // Only what's on show is indexed for snapping, after every change, so a layer shown later is indexed then (a 1 m
       // lidar in about 3 s on four cores) and nothing hidden holds the cores while the view makes its coarser versions.
       // The status bar says so when it takes more than a moment.

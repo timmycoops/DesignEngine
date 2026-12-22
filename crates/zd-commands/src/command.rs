@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zd_core::{Body, Change, Layer, LayerId, Object, ObjectId, ObjectKind, ObjectRef, Polyline, Project, Solid, Surface};
 
+use crate::builtin::SetupCache;
 use crate::control::RunControl;
 use crate::{Code, CommandError, CommandSpec, Note};
 
@@ -60,11 +61,22 @@ pub struct Inputs<'a> {
     /// What it read, in order, and the same as a set: a run over 43,000 solids reads 43,000 of them.
     read: Mutex<(Vec<ObjectRef>, HashSet<ObjectRef>)>,
     control: Arc<RunControl>,
+    setups: Arc<SetupCache>,
 }
 
 impl<'a> Inputs<'a> {
     pub(crate) fn new(project: &'a Project, control: Arc<RunControl>) -> Self {
-        Inputs { project, read: Mutex::new((Vec::new(), HashSet::new())), control }
+        Inputs { project, read: Mutex::new((Vec::new(), HashSet::new())), control, setups: Arc::default() }
+    }
+
+    /// With what the session keeps of its schedules' checks, for the run to use and add to.
+    pub(crate) fn with_setups(self, setups: Arc<SetupCache>) -> Self {
+        Inputs { setups, ..self }
+    }
+
+    /// What's kept of the schedules' checks: the session's, or its own where it was given none.
+    pub(crate) fn setups(&self) -> &SetupCache {
+        &self.setups
     }
 
     /// Inputs for a run no one can cancel or watch, as in a test of a command's own.

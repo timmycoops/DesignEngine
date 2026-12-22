@@ -6,6 +6,7 @@ import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
 import { useLook } from '@/workspace/useLook';
+import { OnTables } from '@/workspace/WhileShown';
 import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tabsNow, tableViewOf } from '@/workspace/tablesSide';
 import { PortalRoot } from '@/design-system/portalRoot';
 import { useCases } from './CasesBar';
@@ -66,7 +67,19 @@ function WindowButton() {
   );
 }
 
-const dockComponents = { home: HomeTab, table: TableTab };
+/** The tabs follow the project only while the side is in sight; the dock round them always does, as it keeps the tabs. */
+const dockComponents = {
+  home: () => (
+    <OnTables>
+      <HomeTab />
+    </OnTables>
+  ),
+  table: (props: IDockviewPanelProps<{ table: string }>) => (
+    <OnTables>
+      <TableTab {...props} />
+    </OnTables>
+  ),
+};
 const dockTabs = { fixed: (props: IDockviewPanelHeaderProps) => <DockviewDefaultTab {...props} hideClose /> };
 const addHome = (api: DockviewApi) => api.addPanel({ id: HOME_TAB, component: 'home', tabComponent: 'fixed', title: 'Tables' });
 

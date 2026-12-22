@@ -18,6 +18,7 @@ import { useWorkspace } from '@/workspace/context';
 import { checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { WhileShown } from '@/workspace/WhileShown';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
@@ -85,6 +86,7 @@ export function ScheduleSidePanel() {
   // A part's page opens the pit beside it while a row or a unit is shown on it (a rates row's Show).
   const [reachOn, setReachOn] = useState(false);
   const besideView = page === 'part' && reachOn;
+  const withReports = page === 'play' || page === 'none';
   const withView = page === 'equipment' || page === 'play' || page === 'none' || besideView;
 
   // The view: lent to the stage while this side is in front on a page that shows it, back to Design otherwise.
@@ -130,7 +132,8 @@ export function ScheduleSidePanel() {
   if (playedResults && base.current?.of !== playedResults) base.current = { of: playedResults, key: partsKey };
   const [reread, setReread] = useState<{ of: ScheduleResultsView; key: string; view: ScheduleResultsView } | null>(null);
   useEffect(() => {
-    if (!playedResults || !base.current || partsKey === base.current.key) return;
+    // Off Play the reports aren't on show, so they wait: read again once as Play opens, not after every edit to a path.
+    if (!withReports || !playedResults || !base.current || partsKey === base.current.key) return;
     let live = true;
     void scheduleResults(playedResults.id)
       .then((v) => live && v && setReread({ of: playedResults, key: partsKey, view: v }))
@@ -138,7 +141,7 @@ export function ScheduleSidePanel() {
     return () => {
       live = false;
     };
-  }, [partsKey, playedResults]);
+  }, [partsKey, playedResults, withReports]);
   const results = playedResults && reread?.of === playedResults && partsKey !== base.current?.key ? reread.view : playedResults;
 
   const [playing, setPlaying] = useState(false);
@@ -204,9 +207,12 @@ export function ScheduleSidePanel() {
         </div>
       </div>
       <div className="flex min-h-0 flex-1">
-      <SideLeft>
-        <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
-      </SideLeft>
+      {/* The tree and the scenario's page follow the project only while the side is in front; what lends the view and plays always does. */}
+      <WhileShown shown={shown}>
+        <SideLeft>
+          <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
+        </SideLeft>
+      </WhileShown>
       <div ref={column} className={cn('flex min-w-0 flex-1', besideView ? 'flex-row' : 'flex-col')} data-slot="schedule-column" data-equipment={page === 'equipment' ? 'yes' : 'no'} data-beside={besideView ? 'yes' : 'no'}>
         {withView && (
           <div className={cn('flex min-h-0', besideView ? 'order-2 w-[42%] shrink-0 border-l border-border' : 'flex-1')}>
@@ -217,7 +223,7 @@ export function ScheduleSidePanel() {
               <StageNote schedule={schedule} ran={ran} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             </div>
             {/* The reports follow the date beside the play (0123, point 9). */}
-            {(page === 'play' || page === 'none') && (results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />)}
+            {withReports && (results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />)}
           </div>
         )}
         {/* Kept while the run is ready, so the date carries from page to page (a row of the output takes it there); on show,
@@ -227,7 +233,9 @@ export function ScheduleSidePanel() {
           <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
             <div className={cn('flex min-h-0 flex-col overflow-hidden bg-background', page === 'equipment' ? 'shrink-0 border-t border-border' : 'flex-1')} style={page === 'equipment' ? { height: equipmentHeight } : undefined} data-slot="schedule-page" data-page={page}>
-              <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} hush={hush} onSaid={() => setSideSaid(null)} />
+              <WhileShown shown={shown}>
+                <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} hush={hush} onSaid={() => setSideSaid(null)} />
+              </WhileShown>
             </div>
           </div>
         )}

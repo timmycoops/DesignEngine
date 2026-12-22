@@ -977,7 +977,7 @@ fn timing_paths_at_the_large_mine_s_size() {
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
     let run_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = std::time::Instant::now();
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     let view_ms = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(view.lines.len(), 16);
     let waste = view.processes.iter().find(|p| p.process == "Waste dig").unwrap();
@@ -1042,16 +1042,23 @@ fn timing_the_equipment_window_s_edits_at_the_large_mine_s_size() {
     let run_ms = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(by_name(&s, "Big output").rows(), 140_000);
     let started = std::time::Instant::now();
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     let view_ms = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(view.lines.iter().find(|l| l.row == 3).unwrap().left, 600, "300 blocks of two seams");
     let started = std::time::Instant::now();
-    let order = zd_commands::builtin::schedule_path_order(s.project(), id, "EX1").unwrap();
+    let order = zd_commands::builtin::schedule_path_order(s.setups(), s.project(), id, "EX1").unwrap();
     let order_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = std::time::Instant::now();
-    let map = zd_commands::builtin::schedule_path_map(s.project(), id, None).unwrap();
+    let map = zd_commands::builtin::schedule_path_map(s.setups(), s.project(), id, None).unwrap();
     let map_ms = started.elapsed().as_secs_f64() * 1000.0;
-    println!("equipment window at 140,000 tasks: stroke of 300 blocks {stroke_ms:.0} ms, pick of 2,000 blocks as one line {pick_ms:.0} ms, check {check_ms:.0} ms, run {run_ms:.0} ms, paths view {view_ms:.0} ms, EX1's order {order_ms:.0} ms ({}), the pit by units {map_ms:.0} ms ({})", order.said, map.said);
+    // Another edit to the paths, then the page read again: the tasks aren't made a second time (0133, PP1).
+    let made = s.setups().made();
+    s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 3, "take_off": [["S60", "B200"]] })).unwrap();
+    let started = std::time::Instant::now();
+    zd_commands::builtin::schedule_setup_logged(s.setups(), s.project(), s.log(), id).unwrap();
+    let again_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(s.setups().made(), made);
+    println!("equipment window at 140,000 tasks: stroke of 300 blocks {stroke_ms:.0} ms, pick of 2,000 blocks as one line {pick_ms:.0} ms, check {check_ms:.0} ms, run {run_ms:.0} ms, paths view {view_ms:.0} ms, EX1's order {order_ms:.0} ms ({}), the pit by units {map_ms:.0} ms ({}), the setup page after another edit {again_ms:.0} ms", order.said, map.said);
 }
 
 /// The Schedule side plays a run on its table's solids (0123, SS1): two strips of three blocks of seam U, each a box solid
@@ -1171,8 +1178,8 @@ fn reached(s: &Session, view: &zd_commands::builtin::ReachView) -> Vec<(String, 
 fn a_rates_row_a_paths_row_and_a_unit_are_shown_on_the_blocks_they_reach() {
     let mut s = session();
     let id = reach_case(&mut s);
-    let reach = |s: &Session, row: Option<usize>, unit: Option<&str>| zd_commands::builtin::schedule_reach(s.project(), id, row, None, unit);
-    let path = |s: &Session, row: usize| zd_commands::builtin::schedule_reach(s.project(), id, None, Some(row), None);
+    let reach = |s: &Session, row: Option<usize>, unit: Option<&str>| zd_commands::builtin::schedule_reach(s.setups(), s.project(), id, row, None, unit);
+    let path = |s: &Session, row: usize| zd_commands::builtin::schedule_reach(s.setups(), s.project(), id, None, Some(row), None);
     let s1 = vec![("S1 B1".to_string(), 2u8), ("S1 B2".into(), 2), ("S1 B3".into(), 2)];
     let row1 = reach(&s, Some(1), None).unwrap();
     assert_eq!(reached(&s, &row1), s1);
@@ -1211,7 +1218,7 @@ fn a_dependencies_row_is_shown_on_the_blocks_it_holds_back_and_those_they_wait_f
     let mut s = session();
     let id = reach_case(&mut s);
     let deps = zd_commands::builtin::schedule_setup(s.project(), id).unwrap().parts.iter().find(|p| p.part == "dependencies").unwrap().id.unwrap();
-    let rule = |s: &Session, row: usize| zd_commands::builtin::schedule_rule_reach(s.project(), id, row);
+    let rule = |s: &Session, row: usize| zd_commands::builtin::schedule_rule_reach(s.setups(), s.project(), id, row);
 
     let along = rule(&s, 3).unwrap();
     assert_eq!(reached(&s, &along), [("S1 B1", 1), ("S1 B2", 2), ("S1 B3", 2), ("S2 B1", 1), ("S2 B2", 2), ("S2 B3", 2)].map(|(n, l)| (n.to_string(), l)));
@@ -1338,7 +1345,7 @@ Site,2027-01-30,17.5
     assert_eq!(figures, [("Waste dig".to_string(), 10_000.0, 10_000.0, 1), ("Coal dig".to_string(), 5_000.0, 5_000.0, 1)]);
     assert_eq!(leaf.processes[0].tasks[0].unit, "EX1");
     assert!(leaf.checks.iter().all(|c| c.ok), "{:?}", leaf.checks);
-    let diggers = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().expect("in the table");
+    let diggers = zd_commands::builtin::schedule_diggers(s.setups(), s.project(), id, solid).unwrap().expect("in the table");
     let who: Vec<(String, String, usize, bool)> = diggers.iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
     assert_eq!(who, [("Waste dig".to_string(), "EX1".to_string(), 1, true), ("Coal dig".to_string(), "LD1".to_string(), 2, true)]);
 }
@@ -1350,9 +1357,9 @@ fn who_may_dig_a_block_lists_each_unit_by_path_line_first_choice_marked() {
     let mut s = session();
     let id = reach_case(&mut s);
     let solid = s.project().objects().find(|o| o.name == "S2 B1").unwrap().id;
-    let who: Vec<(String, String, usize, bool)> = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
+    let who: Vec<(String, String, usize, bool)> = zd_commands::builtin::schedule_diggers(s.setups(), s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.process.clone(), d.unit.clone(), d.row, d.first)).collect();
     assert_eq!(who, [("Waste dig".to_string(), "EX2".to_string(), 2, true), ("Waste dig".to_string(), "EX1".to_string(), 3, false), ("Coal dig".to_string(), "LD1".to_string(), 4, true)]);
-    let lines: Vec<(f64, Option<usize>)> = zd_commands::builtin::schedule_diggers(s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.line, d.path_row)).collect();
+    let lines: Vec<(f64, Option<usize>)> = zd_commands::builtin::schedule_diggers(s.setups(), s.project(), id, solid).unwrap().unwrap().iter().map(|d| (d.line, d.path_row)).collect();
     assert_eq!(lines, [(1.0, Some(2)), (2.0, Some(3)), (1.0, None)]);
 }
 
@@ -1364,13 +1371,13 @@ fn a_schedule_names_the_table_it_scheduled_once_that_is_deleted() {
     use zd_commands::builtin::{schedule_groups, schedule_setup_logged};
     let mut s = session();
     let id = reach_case(&mut s);
-    let part = |s: &Session, p: &str| schedule_setup_logged(s.project(), s.log(), id).unwrap().parts.into_iter().find(|x| x.part == p).unwrap();
+    let part = |s: &Session, p: &str| schedule_setup_logged(s.setups(), s.project(), s.log(), id).unwrap().parts.into_iter().find(|x| x.part == p).unwrap();
     let table = part(&s, "table");
     let (table, name) = (table.id.unwrap(), table.name.unwrap());
     s.run("object.delete", json!({ "object": table })).unwrap();
 
     let says = |s: &Session, gone: &str| {
-        let page = schedule_setup_logged(s.project(), s.log(), id).unwrap();
+        let page = schedule_setup_logged(s.setups(), s.project(), s.log(), id).unwrap();
         let part = page.parts.iter().find(|p| p.part == "table").unwrap();
         assert_eq!((part.name.as_deref(), part.gone), (Some(name.as_str()), true));
         assert!(!page.ready);
@@ -1398,7 +1405,7 @@ fn a_schedule_names_the_table_it_scheduled_once_that_is_deleted() {
 fn a_schedule_names_the_parameter_table_its_column_lost() {
     let mut s = session();
     let id = reach_case(&mut s);
-    let page = |s: &Session| zd_commands::builtin::schedule_setup_logged(s.project(), s.log(), id).unwrap();
+    let page = |s: &Session| zd_commands::builtin::schedule_setup_logged(s.setups(), s.project(), s.log(), id).unwrap();
     let rates = page(&s).parts.into_iter().find(|p| p.part == "rates").unwrap().id.unwrap();
     let factors = created(&s.run("parameters.save", json!({ "name": "Wet factors", "csv": "when unit,wet\n,0.9\n" })).unwrap())[0];
     let column = json!({ "name": "wet rate", "script": "def formula(row, p):\n    row[\"wet rate\"] = row.rate * p.wet\n", "rule": { "by": "sum" }, "parameters": [factors] });
@@ -1587,7 +1594,7 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
     let base = named(&s, "Base");
     s.run("schedule.copy", json!({ "schedule": base, "name": "Wet season", "calendars": wet })).unwrap();
 
-    let tree = zd_commands::builtin::schedule_tree(s.project());
+    let tree = zd_commands::builtin::schedule_tree(s.setups(), s.project());
     let names: Vec<&str> = tree.scenarios.iter().map(|x| x.name.as_str()).collect();
     assert_eq!(names, ["Base", "Wet season"]);
     let parts: Vec<(&str, Option<&str>, bool)> = tree.scenarios[0].parts.iter().map(|p| (p.part.as_str(), p.name.as_deref(), p.owned)).collect();
@@ -1816,7 +1823,7 @@ fn making_paths_from_rates_says_the_tasks_a_better_later_row_moves() {
 fn blocks_picked_are_added_to_a_path_and_the_paths_view_says_what_each_line_takes() {
     let mut s = session();
     let id = reach_case(&mut s);
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     assert_eq!(view.lines.len(), 3);
     assert_eq!((view.lines[0].who.as_str(), view.lines[0].tasks, view.lines[0].quantity), ("EX1", 3, 30_000.0));
     assert!((view.lines[0].hours - 25.0).abs() <= 1e-9, "30,000 BCM at 1,200 an hour: {}", view.lines[0].hours);
@@ -1829,7 +1836,7 @@ fn blocks_picked_are_added_to_a_path_and_the_paths_view_says_what_each_line_take
 
     let r = s.run("schedule.add_to_path", json!({ "schedule": id, "unit": "LD1", "process": "Coal dig", "blocks": [["S1", "B2"], ["S1", "B3"]] })).unwrap();
     assert_eq!(r.messages[0], "Pit paths: LD1's line 1 for Coal dig is strip: S1; block: B2, B3, 2 blocks");
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     let ld1 = view.lines.iter().find(|l| l.who == "LD1").unwrap();
     assert_eq!((ld1.tasks, ld1.quantity, ld1.hours), (2, 10_000.0, 20.0));
     let coal = view.processes.iter().find(|p| p.process == "Coal dig").unwrap();
@@ -1838,7 +1845,7 @@ fn blocks_picked_are_added_to_a_path_and_the_paths_view_says_what_each_line_take
     let gap = check.iter().find(|l| l.said.contains("on no path")).expect("the gap said");
     assert!(gap.refuses, "{gap:?}");
     s.undo().unwrap();
-    assert!(zd_commands::builtin::schedule_paths(s.project(), id).unwrap().processes.iter().find(|p| p.process == "Coal dig").unwrap().open);
+    assert!(zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap().processes.iter().find(|p| p.process == "Coal dig").unwrap().open);
 }
 
 /// Timing at the large mine's size (0125: 140,220 tasks): 100 strips of 350 blocks, two seams, 140,000 tasks. The run
@@ -1911,12 +1918,12 @@ fn a_line_edited_on_the_pit_keeps_its_place_and_its_changes_by_hand() {
     assert_eq!(names, ["unit", "line", "process", "place", "add", "leave out", "advance"]);
     assert_eq!(words(&t, "place")[0], "strip: S1");
     assert_eq!((words(&t, "add")[0].as_str(), words(&t, "leave out")[0].as_str()), ("S2_B1 @ S2 › B1", "S1_B3 @ S1 › B3"));
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     let ex1 = &view.lines[0];
     assert_eq!((ex1.tasks, ex1.added, ex1.left), (3, 1, 1), "{ex1:?}");
-    let who = zd_commands::builtin::schedule_diggers(s.project(), id, solid_named(&s, "S1 B3")).unwrap().unwrap();
+    let who = zd_commands::builtin::schedule_diggers(s.setups(), s.project(), id, solid_named(&s, "S1 B3")).unwrap().unwrap();
     assert!(who.iter().any(|d| d.unit == "EX1" && d.left_out && d.path_row == Some(1)), "{who:?}");
-    let who = zd_commands::builtin::schedule_diggers(s.project(), id, solid_named(&s, "S2 B1")).unwrap().unwrap();
+    let who = zd_commands::builtin::schedule_diggers(s.setups(), s.project(), id, solid_named(&s, "S2 B1")).unwrap().unwrap();
     assert!(who.iter().any(|d| d.unit == "EX1" && d.added && d.line == 1.0), "{who:?}");
 
     s.run("schedule.path_line_blocks", json!({ "schedule": id, "row": 1, "put_on": [["S1", "B3"]] })).unwrap();
@@ -1940,7 +1947,7 @@ fn a_pick_is_one_line_the_range_round_it_with_the_rest_left_out() {
     let blocks = json!([["S1", "B1"], ["S1", "B3"], ["S2", "B1"], ["S2", "B2"], ["S2", "B3"]]);
     let r = s.run("schedule.add_to_path", json!({ "schedule": id, "unit": "LD1", "process": "Coal dig", "blocks": blocks })).unwrap();
     assert_eq!(r.messages[0], "Pit paths: LD1's line 1 for Coal dig is strip: S1, S2; block: B1-B3, 1 inside it left out, 5 blocks");
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     let ld1 = view.lines.iter().find(|l| l.who == "LD1").unwrap();
     assert_eq!((ld1.tasks, ld1.quantity, ld1.left), (5, 25_000.0, 1));
     assert_eq!(ld1.leave_out, ["S1_B2 @ S1 › B2"]);
@@ -1982,7 +1989,7 @@ fn a_line_saved_as_a_named_range_names_it() {
     let r = s.run("schedule.save_path_range", json!({ "schedule": id, "row": 1, "name": "North" })).unwrap();
     assert!(r.messages[0].starts_with("Pit paths: EX1's line 1 names North now, saved on "), "{}", r.messages[0]);
     assert!(r.messages[0].ends_with(": strip: S1, 3 leaves"), "{}", r.messages[0]);
-    let view = zd_commands::builtin::schedule_paths(s.project(), id).unwrap();
+    let view = zd_commands::builtin::schedule_paths(s.setups(), s.project(), id).unwrap();
     assert_eq!((view.lines[0].place_said.as_str(), view.lines[0].tasks), ("range: North", 3));
     assert!(view.lines[0].place.starts_with("range: ") && view.lines[0].place != "range: North", "kept by id");
     let e = s.run("schedule.save_path_range", json!({ "schedule": id, "row": 2, "name": "north" })).unwrap_err().to_string();
@@ -1995,7 +2002,7 @@ fn a_line_saved_as_a_named_range_names_it() {
 fn a_unit_s_path_is_numbered_on_the_solids_in_its_order() {
     let mut s = session();
     let id = reach_case(&mut s);
-    let v = zd_commands::builtin::schedule_path_order(s.project(), id, "EX1").unwrap();
+    let v = zd_commands::builtin::schedule_path_order(s.setups(), s.project(), id, "EX1").unwrap();
     let names: Vec<String> = v.ids.iter().map(|i| s.project().objects().find(|o| o.id.to_string() == *i).unwrap().name.clone()).collect();
     assert_eq!(names, ["S1 B1", "S1 B2", "S1 B3", "S2 B1", "S2 B2", "S2 B3"]);
     assert_eq!(v.order, [1, 2, 3, 4, 5, 6]);
@@ -2003,7 +2010,7 @@ fn a_unit_s_path_is_numbered_on_the_solids_in_its_order() {
     assert_eq!(v.said, "EX1's path: 6 tasks on 2 lines; 6 solids shown");
     // The route runs over each solid's top middle: S1 B1 is x 0-100, y 0-50, up to RL 10; S2 B3 x 200-300, y 50-100.
     assert_eq!((v.at[0], v.at[5]), ([50.0, 25.0, 10.0], [250.0, 75.0, 10.0]));
-    assert!(zd_commands::builtin::schedule_path_order(s.project(), id, "EX9").unwrap_err().contains("has no unit EX9"));
+    assert!(zd_commands::builtin::schedule_path_order(s.setups(), s.project(), id, "EX9").unwrap_err().contains("has no unit EX9"));
 }
 
 /// Who takes what on the pit (0131, S6c, decision 10), against the paths worked out by hand: for Waste dig, EX1's line 1
@@ -2014,7 +2021,7 @@ fn a_unit_s_path_is_numbered_on_the_solids_in_its_order() {
 fn the_pit_by_who_takes_what_shares_and_open_processes() {
     let mut s = session();
     let id = reach_case(&mut s);
-    let waste = zd_commands::builtin::schedule_path_map(s.project(), id, None).unwrap();
+    let waste = zd_commands::builtin::schedule_path_map(s.setups(), s.project(), id, None).unwrap();
     assert_eq!((waste.process.as_str(), waste.open), ("Waste dig", false));
     assert_eq!(waste.units, ["EX1", "EX2", "LD1"]);
     assert_eq!(waste.ids.len(), 6);
@@ -2028,11 +2035,11 @@ fn the_pit_by_who_takes_what_shares_and_open_processes() {
     let k = waste.ids.iter().position(|i| s.project().objects().find(|o| o.id.to_string() == *i).unwrap().name == "S2 B3").unwrap();
     assert_eq!((&waste.words[k][..], waste.to_block), (&["S2".to_string(), "B3".into(), "U".into()][..], 2));
     assert_eq!(waste.at[k], [250.0, 75.0, 10.0]);
-    let coal = zd_commands::builtin::schedule_path_map(s.project(), id, Some("coal DIG")).unwrap();
+    let coal = zd_commands::builtin::schedule_path_map(s.setups(), s.project(), id, Some("coal DIG")).unwrap();
     assert_eq!((coal.process.as_str(), coal.open), ("Coal dig", true));
     assert!(coal.takers.iter().all(|t| t == &[2]), "{:?}", coal.takers);
     assert!(coal.said.contains("open to every unit with a rate"), "{}", coal.said);
-    let e = zd_commands::builtin::schedule_path_map(s.project(), id, Some("Haul")).unwrap_err();
+    let e = zd_commands::builtin::schedule_path_map(s.setups(), s.project(), id, Some("Haul")).unwrap_err();
     assert!(e.contains("has no process Haul"), "{e}");
 }
 
@@ -2126,4 +2133,115 @@ fn a_scenario_s_parts_and_its_output_are_found_by_name() {
     assert!(scenario_line.contains("`Base › Output schedule`") && scenario_line.contains("`Wet › Rates`") && scenario_line.contains("`Start hour`"), "{scenario_line}");
     let b = brief(s.project(), &BriefFor { kind: Some(ScriptKind::Calculated), table: Some(wet_rates), ..BriefFor::default() }).unwrap();
     assert!(b.contains("The table `Wet › Rates`, a part of the scenario `Wet` (`table(\"Wet › Rates\")` in a table script): 2 rows."), "{}", b.lines().find(|l| l.starts_with("The table")).unwrap_or_default());
+}
+
+/// Every view of a schedule from what the session keeps, against the same view made afresh.
+fn kept_as_fresh(s: &Session, id: ObjectId, after: &str) {
+    use zd_commands::builtin::{SetupCache, schedule_path_map, schedule_path_order, schedule_paths, schedule_reach, schedule_rule_reach, schedule_setup_logged};
+    let views = |held: &SetupCache| -> Vec<Result<serde_json::Value, String>> {
+        let json = |v: Result<serde_json::Value, serde_json::Error>| v.unwrap();
+        vec![
+            schedule_setup_logged(held, s.project(), s.log(), id).map(|v| json(serde_json::to_value(v))),
+            schedule_paths(held, s.project(), id).map(|v| json(serde_json::to_value(v))),
+            schedule_path_map(held, s.project(), id, None).map(|v| json(serde_json::to_value(v))),
+            schedule_path_order(held, s.project(), id, "EX1").map(|v| json(serde_json::to_value(v))),
+            schedule_reach(held, s.project(), id, None, Some(1), None).map(|v| json(serde_json::to_value(v))),
+            schedule_rule_reach(held, s.project(), id, 2).map(|v| json(serde_json::to_value(v))),
+        ]
+    };
+    // Twice from what's kept: once as it's made or found, once found again.
+    let fresh: Vec<_> = (0..6).map(|k| views(&SetupCache::default())[k].clone()).collect();
+    assert_eq!(views(s.setups()), fresh, "after {after}");
+    assert_eq!(views(s.setups()), fresh, "asked again after {after}");
+}
+
+/// What a session keeps of a schedule's check never outlives what it was made from: on a pit whose setup reads a polygon
+/// (Area North), a lag from a parameter table and a rate from a calculated column with a lookup, every view from what's
+/// kept is the view made afresh, after each kind of change a check reads. An edit to the paths, undone or not, makes the
+/// tasks no second time; one to anything else a check reads does. A revision number that comes round again (an edit
+/// undone, then another made) isn't taken for the first. A run records the same inputs whether it found the setup kept
+/// or made it.
+#[test]
+fn a_setup_kept_is_the_setup_made_afresh_whatever_changes() {
+    let mut s = session();
+    let table = import(&mut s, "Reserves", &reserves_csv(4, 3, &["U"], 10_000.0, 5_000.0));
+    s.run("table.levels", json!({ "table": table, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
+    s.run("parameters.save", json!({ "name": "Dig rates", "csv": "when Strip,bcm_per_hour\nS1-S2,1000\nS3-S4,500\n" })).unwrap();
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "when Area,lag_days (days)\nNorth,2\nSouth,4\n" })).unwrap();
+    let dig = "def formula(row):\n    row.dig = lookup(\"Dig rates\", \"bcm_per_hour\", strip=row.Strip)\n";
+    s.run("table.calculate", json!({ "table": table, "column": { "name": "dig", "unit": "BCM/h", "script": dig, "rule": { "by": "same", "total": "largest" } } })).unwrap();
+    for i in 1..=4 {
+        for j in 1..=3 {
+            let (x, y) = (100.0 * (j - 1) as f64, 50.0 * (i - 1) as f64);
+            leaf_solid(&mut s, &format!("S{i}"), &format!("B{j}"), (x, x + 100.0), (y, y + 50.0));
+        }
+    }
+    s.run("string.create", json!({ "name": "Pit A north", "layer": "areas", "closed": true, "points": [[-10.0, -10.0, 0.0], [310.0, -10.0, 0.0], [310.0, 100.0, 0.0], [-10.0, 100.0, 0.0]] })).unwrap();
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\nCoal dig,Scheduled\\Coal\\tonnes,2,yes\n");
+    let rates = import(&mut s, "Rates", "unit,process,where,rate\nEX1,Waste dig,,dig\nEX2,Waste dig,,900\nLD1,Coal dig,,500\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    let equipment = import(&mut s, "Equipment", "unit,class,calendar\nEX1,PC,Site\nEX2,PC,Site\nLD1,,Site\n");
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,inside,Pit A north\nArea,South,range,\n");
+    let deps = import(&mut s, "Dependencies", "rule,within,lag\nprocess order,,\nalong the strip,,\nacross strips,Area,Area settings › lag_days\n");
+    let paths = import(&mut s, "Paths", "unit,line,process,place\nEX1,1,Waste dig,strip: S1\nEX2,1,Waste dig,strip: S2\nEX1,2,Waste dig,\n");
+    s.run("schedule.new", json!({ "name": "Kept", "table": table, "processes": processes, "rates": rates, "calendars": calendars, "equipment": equipment, "groups": groups, "dependencies": deps, "paths": paths })).unwrap();
+    let id = named(&s, "Kept");
+    let (table, rates, deps) = (reads(&s, id, "table"), reads(&s, id, "rates"), reads(&s, id, "dependencies"));
+    let (paths, groups) = (reads(&s, id, "paths"), reads(&s, id, "groups"));
+    assert!(zd_commands::builtin::schedule_setup(s.project(), id).unwrap().ready, "{:?}", zd_commands::builtin::schedule_setup(s.project(), id).unwrap().check);
+
+    // The first run makes the tasks, the second finds them: both record what they read, formulas' lookups too.
+    let read = |r: &RunRecord| r.inputs.iter().map(|o| o.id).collect::<std::collections::BTreeSet<_>>();
+    let first = s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert_eq!(s.setups().made(), 1);
+    assert!(read(&first).contains(&named(&s, "Dig rates")), "a lookup's table is an input");
+    let second = s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert_eq!(s.setups().made(), 1, "found, not made again");
+    assert!(read(&second).is_superset(&read(&first)));
+    kept_as_fresh(&s, id, "two runs");
+    assert_eq!(s.setups().made(), 1, "a run writes nothing the check reads");
+
+    let path_rows = |place: &str| json!({ "table": paths, "columns": ["unit", "line", "process", "place"], "rows": [["EX2", "1", "Waste dig", place], ["EX1", "1", "Waste dig", ""]] });
+    s.run("table.set_rows", path_rows("strip: S3")).unwrap();
+    kept_as_fresh(&s, id, "an edit to the paths");
+    s.undo().unwrap();
+    kept_as_fresh(&s, id, "that edit undone");
+    // The same revision number as the edit undone, with other rows in it.
+    s.run("table.set_rows", path_rows("strip: S4")).unwrap();
+    kept_as_fresh(&s, id, "another edit at the revision undone");
+    s.run("table.set_rows", path_rows("strp: 9")).unwrap();
+    kept_as_fresh(&s, id, "a place that names no column");
+    s.undo().unwrap();
+    kept_as_fresh(&s, id, "it undone");
+    assert_eq!(s.setups().made(), 1, "no edit to the paths makes the tasks again");
+
+    // Everything else a check reads, a change at a time. Each makes the tasks again.
+    let polygon = named(&s, "Pit A north");
+    let block = named(&s, "S3 B1");
+    let changes: Vec<(&str, &str, serde_json::Value)> = vec![
+        ("a rate", "table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "where", "rate"], "rows": [["EX1", "Waste dig", "", "dig"], ["EX2", "Waste dig", "strip: S1-S3", "700"], ["LD1", "Coal dig", "", "500"]] })),
+        ("the lookup a calculated column reads", "parameters.save", json!({ "name": "Dig rates", "table": named(&s, "Dig rates"), "csv": "when Strip,bcm_per_hour\nS1-S2,1100\nS3-S4,450\n" })),
+        ("the lag's parameter table", "parameters.save", json!({ "name": "Area settings", "table": named(&s, "Area settings"), "csv": "when Area,lag_days (days)\nNorth,1\nSouth,9\n" })),
+        ("the calculated column's formula", "table.calculate", json!({ "table": table, "column": { "name": "dig", "unit": "BCM/h", "script": dig.replace("row.dig = ", "row.dig = 2 * "), "rule": { "by": "same", "total": "largest" } } })),
+        ("a dependency", "table.set_rows", json!({ "table": deps, "columns": ["rule", "within", "lag"], "rows": [["process order", "", ""], ["across strips", "Area", "Area settings › lag_days"]] })),
+        ("the polygon renamed, so the groups name nothing", "object.rename", json!({ "object": polygon, "name": "Pit A south" })),
+        ("the groups", "table.set_rows", json!({ "table": groups, "columns": ["grouping", "group", "how", "value"], "rows": [["Area", "North", "inside", "Pit A south"], ["Area", "South", "range", ""]] })),
+        ("a block moved out of the polygon's side", "object.transform", json!({ "objects": [named(&s, "S2 B1")], "transform": { "kind": "move", "by": [0.0, 500.0, 0.0] } })),
+    ];
+    for (what, command, params) in changes {
+        let made = s.setups().made();
+        s.run(command, params).unwrap_or_else(|e| panic!("{what}: {e}"));
+        kept_as_fresh(&s, id, what);
+        assert!(s.setups().made() > made, "{what} makes the tasks again");
+        s.undo().unwrap();
+        kept_as_fresh(&s, id, &format!("{what}, undone"));
+        s.redo().unwrap();
+        kept_as_fresh(&s, id, &format!("{what}, done again"));
+    }
+
+    // Solids are read for the pit's views: one renamed to another block's words, then gone.
+    s.run("object.set_attributes", json!({ "cells": [{ "object": block, "attribute": "Block", "value": "B9" }] })).unwrap();
+    kept_as_fresh(&s, id, "a solid off its leaf");
+    s.run("object.delete", json!({ "object": block })).unwrap();
+    kept_as_fresh(&s, id, "a solid deleted");
 }

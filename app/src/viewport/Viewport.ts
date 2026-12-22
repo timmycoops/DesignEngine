@@ -1158,6 +1158,16 @@ export class Viewport {
     if (keepReach && this.reachShown) this.showReach(this.reachShown);
   }
 
+  /** Shows the reach on show again, for solids loaded since: a big mine's tiles still arrive after the pit is painted. */
+  reachAgain(): void {
+    if (!this.reachShown) return;
+    // A tile drawn again took its place: the table the old one had for the reach goes with it.
+    const gone = this.playing.filter((p) => p.reachOnly && !this.surfaces.includes(p.group));
+    for (const { table } of gone) table.dispose();
+    this.playing = this.playing.filter((p) => !gone.includes(p));
+    this.showReach(this.reachShown);
+  }
+
   /**
    * Shows a rates row's or a unit's reach on the pit (decision 0123, SS3): every solid whole, those in `levelOf` strong
    * (2) or pale (1) in `colour`, the rest grey, over whatever plays; none puts the play back. Layers not playing take a

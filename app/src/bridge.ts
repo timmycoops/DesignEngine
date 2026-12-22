@@ -893,6 +893,9 @@ export interface CheckLineView {
 
 /** A schedule's setup page: its parts, its tables, the check before a run, capacity, and the tables its last run wrote. */
 export interface ScheduleSetupView {
+  /** The project's generation as it was read, and how long its run log was: alike in both, the same view. */
+  generation: number;
+  logged: number;
   id: string;
   name: string;
   layer: string;

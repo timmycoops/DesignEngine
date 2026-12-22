@@ -272,7 +272,11 @@ pub async fn tables_list(state: State<'_, AppState>) -> Result<Vec<zd_commands::
 #[tauri::command]
 pub async fn schedule_tree(state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleTreeView, String> {
     let app = state.app.clone();
-    blocking(move || zd_commands::builtin::schedule_tree(app.lock().session.project())).await
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_tree(app.session.setups(), app.session.project())
+    })
+    .await
 }
 
 /// A schedule's setup page (decision 0120, workstream 2): its tables' rows, the scheduled table's fields, and the check
@@ -282,7 +286,7 @@ pub async fn schedule_setup(schedule: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_setup_logged(app.session.project(), app.session.log(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        zd_commands::builtin::schedule_setup_logged(app.session.setups(), app.session.project(), app.session.log(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -342,7 +346,7 @@ pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usi
     blocking(move || {
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
-        traces.period_trace(session.project(), schedule, &what, period, &process).map_err(|e| session.why_no_schedule_view(schedule, e))
+        traces.period_trace(session.setups(), session.project(), schedule, &what, period, &process).map_err(|e| session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -357,7 +361,7 @@ pub async fn schedule_pick(schedule: ObjectId, solid: ObjectId, state: State<'_,
         let AppInner { session, traces, .. } = &mut *app;
         let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid).map_err(|e| session.why_no_schedule_view(schedule, e))? else { return Ok(None) };
         // Who may dig it reads the setup as it stands, which may not pass its check now: said, not refused.
-        let (diggers, diggers_note) = match traces.diggers(session.project(), schedule, solid) {
+        let (diggers, diggers_note) = match traces.diggers(session.setups(), session.project(), schedule, solid) {
             Ok(d) => (d.unwrap_or_default(), None),
             Err(e) => (Vec::new(), Some(session.why_no_schedule_view(schedule, e))),
         };
@@ -394,10 +398,10 @@ pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, path_r
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        let project = app.session.project();
+        let (setups, project) = (app.session.setups(), app.session.project());
         match rule_row {
-            Some(row) => zd_commands::builtin::schedule_rule_reach(project, schedule, row),
-            None => zd_commands::builtin::schedule_reach(project, schedule, rates_row, path_row, unit.as_deref()),
+            Some(row) => zd_commands::builtin::schedule_rule_reach(setups, project, schedule, row),
+            None => zd_commands::builtin::schedule_reach(setups, project, schedule, rates_row, path_row, unit.as_deref()),
         }
         .map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
@@ -410,7 +414,7 @@ pub async fn schedule_paths(schedule: ObjectId, state: State<'_, AppState>) -> R
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_paths(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        zd_commands::builtin::schedule_paths(app.session.setups(), app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -421,7 +425,7 @@ pub async fn schedule_path_map(schedule: ObjectId, process: Option<String>, stat
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_path_map(app.session.project(), schedule, process.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        zd_commands::builtin::schedule_path_map(app.session.setups(), app.session.project(), schedule, process.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -432,7 +436,7 @@ pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
-        zd_commands::builtin::schedule_path_order(app.session.project(), schedule, &unit).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        zd_commands::builtin::schedule_path_order(app.session.setups(), app.session.project(), schedule, &unit).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }

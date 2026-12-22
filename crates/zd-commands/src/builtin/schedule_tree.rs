@@ -6,6 +6,7 @@ use serde::Serialize;
 use zd_core::recipe::owner_of;
 use zd_core::{Body, ColumnValues, ObjectId, Project, is_owned_part};
 
+use super::schedule_held::SetupCache;
 use super::schedule_results::result_tables;
 use super::schedule_setup::part_of;
 
@@ -65,10 +66,12 @@ const TREE_PARTS: [(&str, Option<&str>); 12] = [
 const ROLES: [&str; 5] = ["deposit", "calendars", "downtime", "parameters", "surface"];
 
 /// The Schedule side's tree (0130, S2).
-pub fn schedule_tree(project: &Project) -> ScheduleTreeView {
+pub fn schedule_tree(held: &SetupCache, project: &Project) -> ScheduleTreeView {
+    // Schedules, tables and parameter tables: none of them a solid.
+    let rest = held.rest(project);
     let mut scenarios = Vec::new();
     let mut inputs: Vec<TreeInput> = Vec::new();
-    for o in project.objects() {
+    for o in rest.iter() {
         let Body::Schedule(s) = &o.body else { continue };
         let mut parts = Vec::new();
         for (part, role) in TREE_PARTS {
@@ -81,18 +84,18 @@ pub fn schedule_tree(project: &Project) -> ScheduleTreeView {
                 None => inputs.push(TreeInput { role: role.into(), id: found.id, name: found.name.clone(), readers: vec![o.name.clone()] }),
             }
         }
-        scenarios.push(TreeScenario { id: o.id, name: o.name.clone(), parts, results: result_tables(project, &o.name).len() });
+        scenarios.push(TreeScenario { id: o.id, name: o.name.clone(), parts, results: result_tables(rest.iter(), &o.name).len() });
     }
     // The parameter tables no reserves table owns: any scenario's setup cell may name one (`Area settings › lag_days`),
     // or a calculated column look one up; read by those whose own tables do.
-    for o in project.objects() {
+    for o in rest.iter() {
         if !matches!(o.body, Body::ParameterTable(_)) || owner_of(&o.attributes).is_some() {
             continue;
         }
-        let readers = project
-            .objects()
+        let readers = rest
+            .iter()
             .filter(|s| matches!(s.body, Body::Schedule(_)))
-            .filter(|s| project.objects().any(|t| owner_of(&t.attributes) == Some(s.id) && names_parameter_table(&t.body, o.id, &o.name)))
+            .filter(|s| rest.iter().any(|t| owner_of(&t.attributes) == Some(s.id) && names_parameter_table(&t.body, o.id, &o.name)))
             .map(|s| s.name.clone())
             .collect();
         inputs.push(TreeInput { role: "parameters".into(), id: o.id, name: o.name.clone(), readers });

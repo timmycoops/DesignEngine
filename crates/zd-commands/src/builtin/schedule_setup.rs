@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use zd_core::recipe::{OWNER, owner_of};
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, Object, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn, is_owned_part};
 
-use super::schedule::{Given, SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, structure_not_ready, work_out};
+use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER};
+use super::schedule_held::{ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
@@ -130,7 +131,7 @@ impl Command for BringUpResults {
                 let mut attributes = t.attributes.clone();
                 attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), AttrValue::Text(OUTPUT_TABLE.into()));
                 // Its units' clocks as the setup gives them now, if it checks: periods split by operating hours.
-                match checked_setup(inputs.project(), o.id) {
+                match checked_setup(inputs.setups(), inputs.project(), o.id) {
                     Ok((_, _, _, ready)) => {
                         let names: Vec<String> = ready.fleet.units.iter().map(|u| u.name.clone()).collect();
                         attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), AttrValue::Text(zd_sched::clocks_words(&names, &ready.clocks)));
@@ -902,6 +903,10 @@ pub struct UnitHoursView {
 /// What the schedule's setup page shows (0120, workstream 2), worked out whenever shown.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScheduleSetupView {
+    /// The project's generation as it was read and how long the run log was: two views of a schedule alike in both are
+    /// the same view, so what's asked again of an unchanged project needn't be shown again.
+    pub generation: u64,
+    pub logged: usize,
     pub id: ObjectId,
     pub name: String,
     pub layer: String,
@@ -969,12 +974,13 @@ fn check_line(part: &str, title: &str, ok: bool, said: String) -> CheckLineView 
 
 /// The setup page's view of a schedule, without its run log.
 pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupView, String> {
-    setup_page(project, &[], id)
+    setup_page(&SetupCache::default(), project, &[], id)
 }
 
-fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
+fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
+    let rest = held.rest(project);
     let table_named = |id: ObjectId| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((o.name.clone(), t.clone())) } else { None });
 
     // A part deleted since it was picked, by the name it had last.
@@ -1021,7 +1027,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
             rows: t.rows(),
             numbers: t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| ScheduledField { name: c.name.clone(), unit: c.unit.clone(), calculated: false }).chain(calculated).collect(),
             words: t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Text(_)) && !levels.contains(&c.name) && c.name != INPUT_COLUMN).map(|c| c.name.clone()).collect(),
-            not_ready: structure_not_ready(t),
+            not_ready: held.not_ready(t),
             levels,
         }
     });
@@ -1046,14 +1052,11 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
         let (e, d, k, g, pa) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
-        let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
-        let params = super::schedule::params_for(project.objects().map(|o| &**o));
-        let given = Given { table: &t, processes: &p, rates: &r, paths: pa.as_deref(), equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
-        match work_out(given, project) {
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+        match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
-                let c = zd_sched::check(w.tables(given));
+                let c = &w.check;
                 for l in &c.lines {
                     let said = if !l.ok && !w.said.is_empty() { format!("{} ({})", l.said, w.said.join("; ")) } else { l.said.clone() };
                     check.push(CheckLineView { part: l.part.word().into(), title: l.title.into(), ok: l.ok, refuses: l.refuses, said });
@@ -1064,7 +1067,7 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
             }
         }
     }
-    let results = super::schedule_results::result_tables(project, &o.name);
+    let results = super::schedule_results::result_tables(rest.iter(), &o.name);
     // A run on an older table (0123, SS3): said, never refused, so an edit to the table doesn't stop the next run.
     if let (Some((ran_table, ran)), Some(table_object)) = (results.first().and_then(|r| project.object(r.id)).and_then(|r| ran_on(&r.attributes)), s.table.and_then(|t| project.object(t))) {
         let now = table_object.revision;
@@ -1081,8 +1084,8 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         }
     }
     let ready = check.iter().all(|l| l.ok || !l.refuses);
-    let mut params: Vec<ParamTableView> = project
-        .objects()
+    let mut params: Vec<ParamTableView> = rest
+        .iter()
         .filter_map(|o| match &o.body {
             Body::ParameterTable(t) => Some(ParamTableView {
                 name: o.name.clone(),
@@ -1093,13 +1096,13 @@ fn setup_page(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Resul
         })
         .collect();
     params.sort_by_key(|a| a.name.to_lowercase());
-    Ok(ScheduleSetupView { id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
+    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of
 /// date, its solids or what else it read changed since the table last ran, said in the check and never refused.
-pub fn schedule_setup_logged(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
-    let mut view = setup_page(project, log, id)?;
+pub fn schedule_setup_logged(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
+    let mut view = setup_page(held, project, log, id)?;
     if let Some(said) = schedule_table_state(project, log, id) {
         view.check.push(CheckLineView { part: "table".into(), title: "The table is up to date".into(), ok: false, refuses: false, said });
     }
@@ -1159,13 +1162,16 @@ pub struct ReachView {
 
 /// A schedule's setup checked as a run checks it, for what reads the setup without running (the reach, who may dig a
 /// block): its table object and table, and what a run would use. Refused while the check doesn't pass, naming why.
-pub(crate) fn checked_setup(project: &Project, id: ObjectId) -> Result<(&zd_core::Object, &zd_core::Object, Arc<Table>, zd_sched::Prepared), String> {
-    checked_setup_with(project, id, None)
+pub(crate) fn checked_setup<'a>(held: &SetupCache, project: &'a Project, id: ObjectId) -> Result<CheckedSetup<'a>, String> {
+    checked_setup_with(held, project, id, None)
 }
+
+/// A schedule, the table it schedules (its object, then the table), and its setup checked.
+pub(crate) type CheckedSetup<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, ReadySetup);
 
 /// A schedule's setup checked with its rates and paths given in place of its own (`(rates, paths)`): what making paths
 /// from rates compares the old order with.
-pub(crate) fn checked_setup_with<'a>(project: &'a Project, id: ObjectId, instead: Option<(&Table, Option<&Table>)>) -> Result<(&'a zd_core::Object, &'a zd_core::Object, Arc<Table>, zd_sched::Prepared), String> {
+pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedSetup<'a>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
@@ -1174,26 +1180,19 @@ pub(crate) fn checked_setup_with<'a>(project: &'a Project, id: ObjectId, instead
     let (p, r, c) = (need(s.processes, "processes table")?, need(s.rates, "rates table")?, need(s.calendars, "calendars table")?);
     let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
-    let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
-    let places = super::schedule::places_for(project.objects().map(|o| &**o), &layer_of, table_object, &t, g.as_deref());
-    let params = super::schedule::params_for(project.objects().map(|o| &**o));
-    let (rates, paths) = match instead {
-        Some((r2, p2)) => (r2, p2),
-        None => (&*r, pa.as_deref()),
-    };
-    let given = Given { table: &t, processes: &p, rates, paths, equipment: e.as_deref(), calendars: &c, downtime: d.as_deref(), dependencies: k.as_deref(), groups: g.as_deref(), places: places.as_ref(), params: Some(&params) };
-    let worked = work_out(given, project).map_err(|e| e.replace("{table}", &table_object.name))?;
-    let check = zd_sched::check(worked.tables(given));
-    let refusal = check.refusal();
-    let ready = check.prepared.ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
+    let (rates, paths) = instead.unwrap_or((r, pa));
+    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+    let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
+    let refusal = checked.check.refusal();
+    let ready = ReadySetup::of(checked).ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
     Ok((o, table_object, t, ready))
 }
 
 /// Where a rates row reaches (its row number in the rates table, from 1), where a paths row puts its unit (its row in
 /// the Paths table, 0130 S5) or where a unit may dig (by name), as the schedule's check reads its setup now. Refused while
 /// the check doesn't pass, naming why.
-pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
-    let (o, table_object, t, ready) = checked_setup(project, id)?;
+pub fn schedule_reach(held: &SetupCache, project: &Project, id: ObjectId, rates_row: Option<usize>, path_row: Option<usize>, unit: Option<&str>) -> Result<ReachView, String> {
+    let (o, table_object, t, ready) = checked_setup(held, project, id)?;
     let (plan, fleet, assign, reach) = (&ready.plan, &ready.fleet, &ready.assign, &ready.reach);
 
     // Each of the table's leaves (a row a leaf): 0, 1 or 2.
@@ -1239,7 +1238,7 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
         }
         (None, None, None) => return Err("name a paths row, a rates row or a unit to show".into()),
     };
-    let mut out = reach_on_solids(project, table_object, &t, plan, &level);
+    let mut out = reach_on_solids(held, project, table_object, &t, plan, &level);
     let leaves = out.leaves;
     out.said = if unit.is_some() && rates_row.is_none() && path_row.is_none() {
         format!("{said_of}: first choice on {} leaves, after another unit on {}; {} solids shown", leaves[0], leaves[1], out.ids.len())
@@ -1253,13 +1252,13 @@ pub fn schedule_reach(project: &Project, id: ObjectId, rates_row: Option<usize>,
 
 /// The table's solids at each leaf's level (2 strong, 1 pale, 0 not shown), matched to its leaves by their words as the
 /// play matches them, and the leaves at each level; the words are the caller's.
-fn reach_on_solids(project: &Project, table_object: &zd_core::Object, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
+fn reach_on_solids(held: &SetupCache, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
     let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
     let mut out = ReachView { leaves, ..ReachView::default() };
-    for (solid, leaf) in table_solids(project, table_object, t, plan) {
-        if level[leaf] > 0 {
-            out.ids.push(solid.to_string());
-            out.level.push(level[leaf]);
+    for solid in held.solid_leaves(project, table_object, t, plan).iter() {
+        if level[solid.leaf] > 0 {
+            out.ids.push(solid.id.clone());
+            out.level.push(level[solid.leaf]);
         }
     }
     out
@@ -1269,16 +1268,16 @@ fn reach_on_solids(project: &Project, table_object: &zd_core::Object, t: &Table,
 /// reads its setup now. Strong on the leaves whose tasks wait by the rule (held, for a hold; done by blast unit, for the
 /// blast unit rule), pale on the leaves they wait for. A rule switched off, or linking nothing, shows nothing and says so.
 /// Refused while the check doesn't pass, naming why, and for a row the dependencies table hasn't.
-pub fn schedule_rule_reach(project: &Project, id: ObjectId, row: usize) -> Result<ReachView, String> {
+pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, row: usize) -> Result<ReachView, String> {
     use zd_sched::RuleKind;
-    let (o, table_object, t, ready) = checked_setup(project, id)?;
+    let (o, table_object, t, ready) = checked_setup(held, project, id)?;
     let plan = &ready.plan;
     let i = plan.rules.iter().position(|r| r.row == Some(row)).ok_or_else(|| format!("{}'s dependencies have no rule on row {row}", o.name))?;
     let rule = &plan.rules[i];
     let named = format!("dependencies row {row} ({})", rule.name);
     let mut level = vec![0u8; plan.words.len()];
     if !rule.on {
-        let mut out = reach_on_solids(project, table_object, &t, plan, &level);
+        let mut out = reach_on_solids(held, project, table_object, &t, plan, &level);
         out.said = format!("{named} is switched off: it holds nothing back");
         return Ok(out);
     }
@@ -1311,13 +1310,13 @@ pub fn schedule_rule_reach(project: &Project, id: ObjectId, row: usize) -> Resul
             }
         }
     }
-    let mut out = reach_on_solids(project, table_object, &t, plan, &level);
-    let [held, waited] = out.leaves;
+    let mut out = reach_on_solids(held, project, table_object, &t, plan, &level);
+    let [waiting, waited] = out.leaves;
     out.said = match rule.kind {
-        _ if held == 0 => format!("{named} links nothing on {}", table_object.name),
-        RuleKind::Hold => format!("{named}: holds {held} leaves back; {} solids shown", out.ids.len()),
-        RuleKind::BlastUnit => format!("{named}: {held} leaves blasted with others; {} solids shown", out.ids.len()),
-        _ => format!("{named}: {held} leaves wait by it, on {waited} more; {} solids shown", out.ids.len()),
+        _ if waiting == 0 => format!("{named} links nothing on {}", table_object.name),
+        RuleKind::Hold => format!("{named}: holds {waiting} leaves back; {} solids shown", out.ids.len()),
+        RuleKind::BlastUnit => format!("{named}: {waiting} leaves blasted with others; {} solids shown", out.ids.len()),
+        _ => format!("{named}: {waiting} leaves wait by it, on {waited} more; {} solids shown", out.ids.len()),
     };
     Ok(out)
 }
@@ -1365,8 +1364,8 @@ pub struct DiggerView {
 }
 
 /// Who may dig the leaf a solid is, as the schedule's check reads its setup now; none for a solid not in its table.
-pub fn schedule_diggers(project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
-    let (_, _, t, ready) = checked_setup(project, id)?;
+pub fn schedule_diggers(held: &SetupCache, project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
+    let (_, _, t, ready) = checked_setup(held, project, id)?;
     let so = project.object(solid).ok_or_else(|| format!("no object {solid}"))?;
     Ok(diggers_of(&ready, &t, so))
 }

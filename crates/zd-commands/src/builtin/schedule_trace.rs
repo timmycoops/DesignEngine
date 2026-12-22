@@ -20,6 +20,7 @@ use serde::Serialize;
 use zd_core::{Body, ColumnValues, Object, ObjectId, Project, Table};
 
 use super::schedule_results::{ScheduleResultsView, schedule_results};
+use super::schedule_held::SetupCache;
 use super::schedule_setup::{DiggerView, checked_setup, diggers_of};
 
 /// A task on a leaf.
@@ -352,12 +353,6 @@ impl Log {
     }
 }
 
-/// The schedule's setup checked as a run checks it.
-struct Setup {
-    table: Arc<Table>,
-    ready: zd_sched::Prepared,
-}
-
 /// What a schedule's traces read, for one generation of the project, each read when first asked for.
 struct Held {
     schedule: ObjectId,
@@ -366,7 +361,6 @@ struct Held {
     sch: Option<Arc<Scheduled>>,
     log: Option<Arc<Log>>,
     solids: Option<Arc<HashMap<Vec<String>, Vec<ObjectId>>>>,
-    setup: Option<Result<Arc<Setup>, String>>,
 }
 
 /// A run as read for a trace: its results, the table it schedules and its event log.
@@ -383,7 +377,7 @@ impl TraceCache {
     fn held(&mut self, project: &Project, id: ObjectId) -> &mut Held {
         let generation = project.generation();
         if !self.held.as_ref().is_some_and(|h| h.schedule == id && h.generation == generation) {
-            self.held = Some(Held { schedule: id, generation, view: None, sch: None, log: None, solids: None, setup: None });
+            self.held = Some(Held { schedule: id, generation, view: None, sch: None, log: None, solids: None });
         }
         self.held.as_mut().expect("just set")
     }
@@ -414,19 +408,11 @@ impl TraceCache {
         h.solids.get_or_insert_with(|| Arc::new(sch.solids_by_leaf(project))).clone()
     }
 
-    fn setup(&mut self, project: &Project, id: ObjectId) -> Result<Arc<Setup>, String> {
-        let h = self.held(project, id);
-        if h.setup.is_none() {
-            h.setup = Some(checked_setup(project, id).map(|(_, _, table, ready)| Arc::new(Setup { table, ready })));
-        }
-        h.setup.clone().expect("set")
-    }
-
     /// Who may dig the leaf a solid is, as the schedule's check reads its setup now; none for a solid not in its table.
-    pub fn diggers(&mut self, project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
-        let setup = self.setup(project, id)?;
+    pub fn diggers(&self, setups: &SetupCache, project: &Project, id: ObjectId, solid: ObjectId) -> Result<Option<Vec<DiggerView>>, String> {
+        let (_, _, table, ready) = checked_setup(setups, project, id)?;
         let so = project.object(solid).ok_or_else(|| format!("no object {solid}"))?;
-        Ok(diggers_of(&setup.ready, &setup.table, so))
+        Ok(diggers_of(&ready, &table, so))
     }
 
     /// A picked solid's leaf in the schedule's table, and what the run did on it; none before a run or for a solid not
@@ -496,7 +482,7 @@ impl TraceCache {
     /// it: from the log's operating start and finish against the period's edges in operating hours (the running sum of
     /// the period table's operating hours), or, for a run from before SS4, from the clocks of the setup as it stands.
     #[allow(clippy::too_many_arguments)]
-    fn shares(&mut self, project: &Project, id: ObjectId, view: &ScheduleResultsView, log: &Log, pk: usize, period: usize, process: &str) -> Result<Vec<f64>, String> {
+    fn shares(&self, setups: &SetupCache, project: &Project, id: ObjectId, view: &ScheduleResultsView, log: &Log, pk: usize, period: usize, process: &str) -> Result<Vec<f64>, String> {
         let pv = &view.periods[pk];
         let last = period + 1 == pv.labels.len();
         let (from_h, to_h) = (pv.edges[period], if last { f64::INFINITY } else { pv.edges[period + 1] });
@@ -520,15 +506,15 @@ impl TraceCache {
                 })
                 .collect());
         }
-        let setup = self.setup(project, id)?;
-        let unit_at: HashMap<&str, usize> = setup.ready.fleet.units.iter().enumerate().map(|(k, u)| (u.name.as_str(), k)).collect();
+        let (_, _, _, ready) = checked_setup(setups, project, id)?;
+        let unit_at: HashMap<&str, usize> = ready.fleet.units.iter().enumerate().map(|(k, u)| (u.name.as_str(), k)).collect();
         Ok((0..log.rows())
             .map(|r| {
                 if log.process[r] != process {
                     return 0.0;
                 }
                 let (a, b) = (log.start_h[r], log.finish_h[r]);
-                match unit_at.get(log.unit[r].as_str()).map(|&u| &setup.ready.clocks[u]) {
+                match unit_at.get(log.unit[r].as_str()).map(|&u| &ready.clocks[u]) {
                     Some(clock) => {
                         let span = clock.op_at(b) - clock.op_at(a);
                         let (x, y) = (a.max(from_h), b.min(to_h));
@@ -547,7 +533,7 @@ impl TraceCache {
     }
 
     /// A period's figure for a process traced down: the tasks in it, each leaf, its rows in the table and its solids.
-    pub fn period_trace(&mut self, project: &Project, id: ObjectId, what: &str, period: usize, process: &str) -> Result<PeriodTraceView, String> {
+    pub fn period_trace(&mut self, setups: &SetupCache, project: &Project, id: ObjectId, what: &str, period: usize, process: &str) -> Result<PeriodTraceView, String> {
         let started = std::time::Instant::now();
         let (view, sch, log) = self.run(project, id)?.ok_or("the schedule hasn't been run")?;
         let pk = view.periods.iter().position(|p| p.what == what).ok_or_else(|| format!("no table {what}"))?;
@@ -558,7 +544,7 @@ impl TraceCache {
         }
         let in_period_table = pv.done[process_at][period];
         let (unit, done) = log.done.get(process).cloned().unwrap_or_default();
-        let shares = self.shares(project, id, &view, &log, pk, period, process)?;
+        let shares = self.shares(setups, project, id, &view, &log, pk, period, process)?;
         let mut tasks: Vec<TraceTaskView> = (0..log.rows()).filter(|&r| shares[r] > 0.0).map(|r| log.task(r, done[r] * shares[r])).collect();
         tasks.sort_by(|a, b| a.start_hour.total_cmp(&b.start_hour));
         let tasks_sum: f64 = tasks.iter().map(|t| t.in_period).sum();
@@ -673,7 +659,7 @@ pub fn schedule_leaf_trace(project: &Project, id: ObjectId, solid: ObjectId) -> 
 
 /// A period's figure for a process traced down, read afresh (the app keeps a [`TraceCache`]).
 pub fn schedule_period_trace(project: &Project, id: ObjectId, what: &str, period: usize, process: &str) -> Result<PeriodTraceView, String> {
-    TraceCache::default().period_trace(project, id, what, period, process)
+    TraceCache::default().period_trace(&SetupCache::default(), project, id, what, period, process)
 }
 
 #[cfg(test)]

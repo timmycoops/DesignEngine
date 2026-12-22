@@ -50,7 +50,7 @@ pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
 pub use sequence::{Event, Release, Sequenced, Why, sequence};
-pub use setup::{Capacity, Check, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
+pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, Prepared, RuleLinks, SetupTables, amount, check};
 pub use paths::{PathRow, Reach, Step, paths_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
 pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_setup, plan_tasks_with};

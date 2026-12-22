@@ -120,12 +120,15 @@ const RESULT_TIPS: Record<string, string> = {
 function useSetupView(id: string): { view: ScheduleSetupView | null; error: string | null; reload: () => Promise<ScheduleSetupView | null> } {
   const { summary } = useWorkspace();
   const [view, setView] = useState<ScheduleSetupView | null>(null);
+  // Read after an edit and again as the project's list changes, mostly the same view: the one shown is kept then, so
+  // nothing that hangs on it is asked twice.
+  const show = (v: ScheduleSetupView) => setView((was) => (was && was.id === v.id && was.generation === v.generation && was.logged === v.logged ? was : v));
   const [error, setError] = useState<string | null>(null);
   const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
   useEffect(() => {
     let live = true;
     scheduleSetup(id)
-      .then((v) => live && (setView(v), setError(null)))
+      .then((v) => live && (show(v), setError(null)))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
@@ -134,7 +137,7 @@ function useSetupView(id: string): { view: ScheduleSetupView | null; error: stri
   const reload = async () => {
     try {
       const v = await scheduleSetup(id);
-      setView(v);
+      show(v);
       return v;
     } catch (e) {
       setError(String(e));

@@ -20,6 +20,7 @@ use zd_sched::calendar::when;
 use zd_sched::periods::event_log;
 use zd_sched::{SetupTables, amount};
 
+use super::schedule_held::SetupParts;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The layer a schedule's tables go on unless another is named.
@@ -168,26 +169,26 @@ pub(crate) fn params_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Obje
 }
 
 /// Whether a Groups table has a row placed in plan (inside a string, split by lines).
-fn groups_in_plan(groups: &Table) -> bool {
+pub(crate) fn groups_in_plan(groups: &Table) -> bool {
     groups.columns.iter().filter(|c| c.name.eq_ignore_ascii_case("how")).any(|c| match &c.values {
         zd_core::ColumnValues::Text(v) => v.iter().flatten().any(|w| matches!(w.trim().to_ascii_lowercase().as_str(), "inside" | "split lines" | "split")),
         _ => false,
     })
 }
 
-/// Where the scheduled table's leaves are in plan, from their solids (each leaf's solids' extent together), and the
-/// project's strings, for a Groups table with a row placed in plan; none otherwise, so a schedule without one reads no
-/// solid.
-pub(crate) fn places_for<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, layer_of: &dyn Fn(&zd_core::Object) -> String, table_object: &zd_core::Object, table: &Table, groups: Option<&Table>) -> Option<zd_sched::Places> {
-    if !groups.is_some_and(groups_in_plan) {
-        return None;
-    }
-    Some(places_always(objects, layer_of, table_object, table))
+/// The project's strings in plan, for groups made inside a string or split by lines.
+pub(crate) fn plan_strings<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, layer_of: &dyn Fn(&zd_core::Object) -> String) -> Vec<zd_sched::PlanString> {
+    objects
+        .into_iter()
+        .filter_map(|o| match &o.body {
+            Body::String(p) => Some(zd_sched::PlanString { name: o.name.clone(), layer: layer_of(o), closed: p.closed, points: p.vertices.iter().map(|v| [v[0], v[1]]).collect() }),
+            _ => None,
+        })
+        .collect()
 }
 
-/// Where the scheduled table's leaves are in plan and the project's strings, whatever the Groups table asks: each leaf's
-/// solids' extent together, none for a leaf with no solid (the Groups card's plan, 0122 D2c).
-pub(crate) fn places_always<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, layer_of: &dyn Fn(&zd_core::Object) -> String, table_object: &zd_core::Object, table: &Table) -> zd_sched::Places {
+/// Where the scheduled table's leaves are in plan: each leaf's solids' extent together, none for a leaf with no solid.
+pub(crate) fn leaf_extents<'a>(objects: impl IntoIterator<Item = &'a zd_core::Object>, table_object: &zd_core::Object, table: &Table) -> Vec<Option<[f64; 4]>> {
     let level_names = zd_core::leaves::levels(table);
     let words = table.level_words();
     let mut row_of: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
@@ -197,31 +198,25 @@ pub(crate) fn places_always<'a>(objects: impl IntoIterator<Item = &'a zd_core::O
     }
     let leaves = zd_core::leaves::TableLeaves::new(table, &table_object.attributes, &std::collections::BTreeMap::new());
     let mut extents: Vec<Option<[f64; 4]>> = vec![None; table.rows()];
-    let mut strings = Vec::new();
     for o in objects {
-        match &o.body {
-            Body::Solid(s) => {
-                let Some(r) = leaves.leaf(&o.attributes).and_then(|l| row_of.get(&l).copied()) else { continue };
-                let Some(b) = s.mesh().bounds() else { continue };
-                extents[r] = Some(match extents[r] {
-                    None => [b.min[0], b.min[1], b.max[0], b.max[1]],
-                    Some(e) => [e[0].min(b.min[0]), e[1].min(b.min[1]), e[2].max(b.max[0]), e[3].max(b.max[1])],
-                });
-            }
-            Body::String(p) => strings.push(zd_sched::PlanString { name: o.name.clone(), layer: layer_of(o), closed: p.closed, points: p.vertices.iter().map(|v| [v[0], v[1]]).collect() }),
-            _ => {}
-        }
+        let Body::Solid(s) = &o.body else { continue };
+        let Some(r) = leaves.leaf(&o.attributes).and_then(|l| row_of.get(&l).copied()) else { continue };
+        let Some(b) = s.mesh().bounds() else { continue };
+        extents[r] = Some(match extents[r] {
+            None => [b.min[0], b.min[1], b.max[0], b.max[1]],
+            Some(e) => [e[0].min(b.min[0]), e[1].min(b.min[1]), e[2].max(b.max[0]), e[3].max(b.max[1])],
+        });
     }
-    zd_sched::Places { extents, strings }
+    extents
 }
 
 /// The tables with their calculated columns worked out, where any are: each setup table's every one, the scheduled
 /// table's those the setup names. What a formula stopped on in the scheduled table is said.
 pub(crate) struct Worked {
-    table: Option<Table>,
+    pub table: Option<Table>,
     processes: Option<Table>,
     rates: Option<Table>,
-    paths: Option<Table>,
+    pub paths: Option<Table>,
     equipment: Option<Table>,
     calendars: Option<Table>,
     downtime: Option<Table>,
@@ -253,6 +248,13 @@ impl Worked {
 /// nothing refused, not read as an empty cell; then those of the scheduled table the setup names (a process's field, a
 /// rate's field, a `where`) on every leaf. A refusal names the scheduled table as `{table}`.
 pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
+    let mut w = work_out_setup(g, lookup)?;
+    (w.table, w.said) = work_out_table(g.table, &columns_named(g, &w), lookup)?;
+    Ok(w)
+}
+
+/// The setup tables' part of [`work_out`], the scheduled table left as it is.
+pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
     let own = |t: &Table, what: &str| -> Result<Option<Table>, String> {
         let cant = |e: String| format!("a calculated column of the {what} table can't be worked out. {e}");
         let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, lookup).map_err(cant)?;
@@ -261,7 +263,7 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         }
         Ok(worked)
     };
-    let mut w = Worked {
+    Ok(Worked {
         table: None,
         processes: own(g.processes, "processes")?,
         rates: own(g.rates, "rates")?,
@@ -272,7 +274,11 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         dependencies: g.dependencies.map(|t| own(t, "dependencies")).transpose()?.flatten(),
         groups: g.groups.map(|t| own(t, "groups")).transpose()?.flatten(),
         said: Vec::new(),
-    };
+    })
+}
+
+/// The scheduled table's calculated columns a setup names, lower case, from its tables worked out.
+pub(crate) fn columns_named(g: Given<'_>, w: &Worked) -> std::collections::BTreeSet<String> {
     let mut setup = vec![w.processes.as_ref().unwrap_or(g.processes), w.rates.as_ref().unwrap_or(g.rates)];
     if let Some(d) = w.paths.as_ref().or(g.paths) {
         setup.push(d);
@@ -284,14 +290,16 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
         setup.push(d);
     }
     let named = names_in_setup(&setup, g.params);
-    let (table, said) = crate::table_calc::with_worked_out(g.table, &|n| named.contains(&n.to_lowercase()), lookup)
-        .map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))?;
-    w.table = table;
-    w.said = said;
-    Ok(w)
+    g.table.calculated.iter().map(|c| c.name.to_lowercase()).filter(|n| named.contains(n)).collect()
 }
 
-fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a zd_core::Object, &'a Table), CommandError> {
+/// The scheduled table's part of [`work_out`]: the table with those columns worked out (none where it has none of them),
+/// and what a formula stopped on.
+pub(crate) fn work_out_table(table: &Table, named: &std::collections::BTreeSet<String>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<(Option<Table>, Vec<String>), String> {
+    crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), lookup).map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))
+}
+
+fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a Arc<zd_core::Object>, &'a Arc<Table>), CommandError> {
     let object = inputs.object(id)?;
     match &object.body {
         Body::Table(t) => Ok((object, t)),
@@ -384,23 +392,31 @@ impl Command for RunSchedule {
         let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
         let groups = picked.groups.map(|id| table_of(inputs, id, "groups table").map(|(_, t)| t)).transpose()?;
 
-        let not_ready = structure_not_ready(table);
+        let not_ready = inputs.setups().not_ready(table);
         if !not_ready.is_empty() {
             return Err(CommandError::Invalid(format!("{} isn't ready for a schedule. {}", table_object.name, not_ready.join(". "))));
         }
 
         let started = std::time::Instant::now();
-        let places = places_for(inputs.objects().map(|o| &**o), &|o| inputs.layer_name(o), table_object, table, groups);
-        let params = params_for(inputs.objects().map(|o| &**o));
-        let given = Given { table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, places: places.as_ref(), params: Some(&params) };
-        let worked = work_out(given, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
-        let calc_said = worked.said.clone();
-        let check = zd_sched::check(worked.tables(given));
+        let parts = SetupParts {
+            table: table.clone(),
+            processes: processes.clone(),
+            rates: rates.clone(),
+            paths: paths.cloned(),
+            equipment: equipment.cloned(),
+            calendars: calendars.clone(),
+            downtime: downtime.cloned(),
+            dependencies: dependencies.cloned(),
+            groups: groups.cloned(),
+        };
+        let checked = inputs.setups().check(inputs.project(), table_object, &parts, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
+        let calc_said = checked.said.clone();
+        let check = &checked.check;
         if !check.ready() {
             let stops = if calc_said.is_empty() { String::new() } else { format!(" ({})", calc_said.join("; ")) };
             return Err(CommandError::Invalid(format!("{name} can't run until its setup is checked. {}{stops}", check.refusal())));
         }
-        let ready = check.prepared.expect("a check that passes prepares the run");
+        let ready = check.prepared.as_ref().expect("a check that passes prepares the run");
         let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
         let done = zd_sched::sequence(plan, &ready.reach, clocks, line);
         let events = &done.events;
