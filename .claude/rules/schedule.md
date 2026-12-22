@@ -14,6 +14,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has
   it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
   (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.
+  A row with only a note digs nothing: the pad's note after a path's last line. The pad writes `schedule.set_path`, and
+  keeps a unit's line numbers where its class has lines too, as the two are dug by number.
 - **Sorts** (`zd_sched::sorts`) are a part of the scenario, as its groups are: a name and what it goes by. A name can't be
   a level's, a field's, a grouping's and a sort's at once.
 - **A new owned part** goes in `Schedule`, `OWNED_PARTS` and `parts()` (`zd-core/src/schedule.rs`), `SETUP_PARTS`,

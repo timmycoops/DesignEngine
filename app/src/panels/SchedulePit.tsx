@@ -3,7 +3,7 @@
 // drawn block to block; Edit on the pit, where a click or a box over the solids takes a block on the picked line off it
 // and puts one off it on, a stroke one revision; a pick made into a line; a picked block's why; and Across units.
 import { Pause, Pencil, Play, SquareDashedMousePointer } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three/webgpu';
 import { type PathMapView, type PathOrderView, schedulePathMap, schedulePathOrder, schedulePick, type SchedulePickView, scheduleReach, type ScheduleSetupView } from '@/bridge';
@@ -11,6 +11,7 @@ import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
+import type { PathPadHandle } from './PathPad';
 import { type PathEdit, type PathUnit, unitLines, usePathsView } from './SchedulePath';
 import { acrossUnits, blocksPicked, hexOf, lineColour, lineLabels, ON_NO_PATH, paintByLines, paintByOrder, paintByUnits, type PitBy, type PitLabel, pitLabels, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
 import { RibbonButton } from './TableRibbon';
@@ -59,6 +60,8 @@ export function PitBar({
   playing,
   ribbonSlot,
   onPathRow,
+  wholeLine = false,
+  pad,
   labelsInto = null,
 }: {
   view: ScheduleSetupView;
@@ -70,6 +73,10 @@ export function PitBar({
   playing: boolean;
   ribbonSlot: HTMLElement | null;
   onPathRow: (row: number | null) => void;
+  /** A row lights every row of its line, as the text shows them: one line. */
+  wholeLine?: boolean;
+  /** The path pad, while it's shown: a pick made a line goes there. */
+  pad?: RefObject<PathPadHandle | null>;
   /** Over the view, where the strips', blocks' and lines' names go (Equipment screen plan, decision 3). */
   labelsInto?: HTMLElement | null;
 }) {
@@ -82,13 +89,19 @@ export function PitBar({
   const map = useAsked<PathMapView>(() => schedulePathMap(view.id, process), [view, process]);
   const order = useAsked<PathOrderView>(() => schedulePathOrder(view.id, unit.name), [view, unit.name]);
   const row1 = pathRow === null ? null : pathRow + 1;
-  const kept = useAsked<Set<string>>(editing && row1 !== null ? () => scheduleReach(view.id, { pathRow: row1 }).then((r) => new Set(r.ids)) : null, [view, editing, row1]);
-  const lit = hoverRow !== null ? hoverRow + 1 : row1;
   const k = map.value ? map.value.units.findIndex((u) => same(u, unit.name)) : -1;
   const colour = k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb;
   // The unit's line numbers as its paths table has them, so a line is one colour on the pit and in the table.
   const pathsTable = view.tables.find((x) => x.part === 'paths') ?? null;
-  const tableLines = useMemo(() => unitLines(pathsTable, unit.name).map((l) => l.line), [pathsTable, unit.name]);
+  const itsLines = useMemo(() => unitLines(pathsTable, unit.name), [pathsTable, unit.name]);
+  const tableLines = useMemo(() => itsLines.map((l) => l.line), [itsLines]);
+  const rowsLit = (row: number | null) => (row === null ? null : ((wholeLine && itsLines.find((l) => l.rows.includes(row))?.rows) || [row]).map((r) => r + 1));
+  const hoverLit = rowsLit(hoverRow), pickLit = rowsLit(pathRow);
+  const litKey = (hoverLit ?? pickLit)?.join() ?? '';
+  const lit = useMemo(() => (litKey ? litKey.split(',').map(Number) : null), [litKey]);
+  // Each solid the picked line takes, by the row of it that does.
+  const pickKey = pickLit?.join() ?? '';
+  const kept = useAsked<Map<string, number>>(editing && pickLit ? () => Promise.all(pickLit.map((row) => scheduleReach(view.id, { pathRow: row }).then((r) => r.ids.map((id) => [id, row] as const)))).then((all) => new Map(all.flat().reverse())) : null, [view, editing, pickKey]);
   const inMap = useMemo(() => new Set(map.value?.ids ?? []), [map.value]);
   const pickedSolids = selection.filter((id) => inMap.has(id));
 
@@ -105,7 +118,7 @@ export function PitBar({
     const m = map.value, o = order.value;
     let paint = null;
     if (editing && kept.value) {
-      paint = { paint: new Map<string, number>(), levelOf: new Map([...kept.value].map((id) => [id, 2])), dotted: new Set(m ? m.ids.filter((_, i) => !m.task[i]) : []) };
+      paint = { paint: new Map<string, number>(), levelOf: new Map([...kept.value.keys()].map((id) => [id, 2])), dotted: new Set(m ? m.ids.filter((_, i) => !m.task[i]) : []) };
     } else if (shown === 'units' && m) paint = paintByUnits(m, PLAY_COLOURS);
     else if (shown === 'lines' && o) paint = paintByLines(o, m, tableLines, lit);
     else if (shown === 'order' && o) paint = paintByOrder(o, m, lit, upTo);
@@ -169,9 +182,16 @@ export function PitBar({
     const key = `${row1}:${pickedSolids.join(',')}`;
     if (done.current === key) return;
     done.current = key;
-    const { putOn, takeOff } = strokeOn(m, pickedSolids, kept.value);
     select(null);
-    void edit.run('schedule.path_line_blocks', { schedule: view.id, row: row1, put_on: putOn, take_off: takeOff });
+    // Blocks come off the row of the line that takes them, and go on the one picked.
+    const { putOn, takeOff } = strokeOn(m, pickedSolids, new Set(kept.value.keys()));
+    const rowOf = new Map(m.ids.flatMap((id, i) => (kept.value!.has(id) ? [[m.words[i].slice(0, m.to_block).join('\u0001'), kept.value!.get(id)!] as const] : [])));
+    const off = new Map<number, string[][]>();
+    for (const b of takeOff) {
+      const row = rowOf.get(b.join('\u0001')) ?? row1;
+      off.set(row, [...(off.get(row) ?? []), b]);
+    }
+    for (const row of new Set([...(putOn.length ? [row1] : []), ...off.keys()])) void edit.run('schedule.path_line_blocks', { schedule: view.id, row, put_on: row === row1 ? putOn : [], take_off: off.get(row) ?? [] });
   }, [editing, row1, map.value, kept.value, pickedSolids.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pathsT = view.tables.find((x) => x.part === 'paths') ?? null;
@@ -180,6 +200,10 @@ export function PitBar({
     if (!m) return;
     const blocks = blocksPicked(m, pickedSolids);
     if (blocks.length === 0) return;
+    if (pad?.current) {
+      select(null);
+      return pad.current.putBlocks(blocks, m.process);
+    }
     const at = pathsT?.rows.length ?? 0;
     if (await edit.run('schedule.add_to_path', { schedule: view.id, unit: unit.name, process: m.process, blocks })) {
       select(null);
@@ -224,6 +248,7 @@ export function PitBar({
         )}
         <span className="min-w-0 flex-1 truncate text-muted-foreground" title={said} data-slot="pit-said">
           {said}
+          {shown === 'lines' && !editing && wholeLine && ` · grey: not on ${unit.name}'s path · dotted: nothing to dig`}
         </span>
       </div>
       {shown === 'units' && map.value && !editing && (
@@ -241,7 +266,7 @@ export function PitBar({
           <span>dotted: nothing to dig · a shared block shows its first choice</span>
         </div>
       )}
-      {shown === 'lines' && !editing && tableLines.length > 0 && (
+      {shown === 'lines' && !editing && !wholeLine && tableLines.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={tableLines.length}>
           {tableLines.map((l, i) => (
             <span key={l} className="inline-flex items-center gap-1" data-slot="pit-line-key" data-colour={hexOf(lineColour(i))}>
@@ -262,7 +287,7 @@ export function PitBar({
             <RibbonButton icon={<Pencil />} pressed={editing} disabled={!pathsT} onClick={() => (setEditing(!editing), select(null))} title="With a line picked, a click or a box over the blocks takes those on the line off it and puts the rest on (one undo a stroke)" slot="schedule-edit-on-pit">
               Edit on the pit
             </RibbonButton>
-            <RibbonButton icon={<SquareDashedMousePointer />} disabled={editing || !pathsT || pickedSolids.length === 0} onClick={() => void lineFromPick()} title={`The blocks picked on the pit as a line last on ${unit.name}'s path: the range round them, those inside it not picked left out`} slot="schedule-line-from-pick">
+            <RibbonButton icon={<SquareDashedMousePointer />} disabled={editing || !pathsT || pickedSolids.length === 0} onClick={() => void lineFromPick()} title={wholeLine ? "The blocks picked on the pit as a line under the cursor's, in the order picked" : `The blocks picked on the pit as a line last on ${unit.name}'s path: the range round them, those inside it not picked left out`} slot="schedule-line-from-pick">
               Line from pick
             </RibbonButton>
           </>,

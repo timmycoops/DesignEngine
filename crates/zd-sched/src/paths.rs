@@ -223,13 +223,15 @@ pub fn paths_from_table(table: &Table, sorts: &[Sort], processes: &[Process], of
     let (who, lines, procs, places, advance) = (col("unit"), col("line"), col("process"), col("place"), col("advance"));
     let (orders, adds) = (col("order"), col("add"));
     let leaves = optional(table, "leave out").or_else(|| optional(table, "leave_out")).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
-    let (groups, groups_by, stays, claims, picks, labels) = (col("group"), col("groups by"), col("stay"), col("claim"), col("pick"), col("label"));
+    let (groups, groups_by, stays, claims, picks) = (col("group"), col("groups by"), col("stay"), col("claim"), col("pick"));
+    let (labels, notes) = (col("label"), col("note"));
     let mut out = Vec::new();
     for r in 0..table.rows() {
         let row = r + 1;
         let what = format!("paths row {row}");
-        // A note or a label with nothing else on its row says nothing to dig: a note after a path's last line is one.
-        if [&who, &lines, &procs, &places, &orders, &adds, &leaves, &advance, &groups, &groups_by, &stays, &claims, &picks].iter().all(|c| c[r].is_empty()) {
+        // A row that says nothing to dig: a blank one, one with only a label, or a unit's note after its path's last line.
+        let nothing = [&procs, &places, &orders, &adds, &leaves, &advance, &groups, &groups_by, &stays, &claims, &picks].iter().all(|c| c[r].is_empty());
+        if nothing && (who[r].is_empty() && lines[r].is_empty() || !notes[r].is_empty()) {
             continue;
         }
         if who[r].is_empty() {

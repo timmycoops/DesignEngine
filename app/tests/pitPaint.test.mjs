@@ -58,6 +58,11 @@ test('by lines: each line its own colour, as the table has it; another row paler
   const lit = paintByLines(ORDER, MAP, [1, 2, 3], 3);
   assert.equal(lit.paint.get('c'), towardWhite(lineColour(0), 0.75));
   assert.equal(lit.paint.get('e'), lineColour(1));
+  // A line of two rows lit whole (0133), its route through both.
+  const both = { ...ORDER, row: [1, 2, 3, 3] };
+  const whole = paintByLines(both, MAP, [1, 2, 3], [1, 2]);
+  assert.deepEqual(['c', 'a', 'e'].map((id) => whole.paint.get(id)), [lineColour(0), lineColour(0), towardWhite(lineColour(1), 0.75)]);
+  assert.deepEqual(routeOf(both, [1, 2]), ['c', 'a']);
   const order = paintByOrder(ORDER, MAP, null);
   assert.equal(order.paint.get('c'), orderRamp(0));
   assert.equal(order.paint.get('f'), orderRamp(1));

@@ -1,0 +1,435 @@
+// `--path-pad <project.zdp>`: the path pad driven as a planner would (decision 0133, PP3), on the synthetic demo's second
+// unit: its path read as text; a line filtered from the choices alone; mistakes put right in a click; lines moved, copied
+// and made notes; notes kept in the table; the path following an undo; a change made elsewhere while typing; what's typed
+// written as the unit is left; picks and the ribbon; the table a click away; and each example. Prints the synthetic
+// project's own words. `--path-pad time:<project.zdp>`: how long an edit takes to be written, run and lit, on any project:
+// counts and timings only; `hold:<project.zdp>`, opened there and left a while for a debugger to type in. With `--pictures <folder>`, the window at each stage.
+import { EditorView } from '@codemirror/view';
+import type { DockviewApi } from 'dockview-react';
+import { openProject, type ProjectSummary, runCommand, schedulePathMap, schedulePaths, schedulePathWords, scheduleSetup, scheduleLineFields, undo, writePicture } from '../bridge';
+import type { Viewport } from '../viewport/Viewport';
+import { showPanel } from '../workspace/Workspace';
+import { pickSchedule } from '../workspace/scheduleSide';
+import { windowPicture } from './windowPicture';
+
+type Show = (summary: ProjectSummary) => Promise<void> | undefined;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const all = <T extends Element = HTMLElement>(selector: string) => [...document.querySelectorAll<T>(selector)];
+async function until<T>(get: () => T | null | undefined | false, ms = 8_000): Promise<T | null> {
+  for (const from = performance.now(); performance.now() - from < ms; ) {
+    const got = get();
+    if (got) return got;
+    await wait(20);
+  }
+  return null;
+}
+/** Longer than the pad waits after typing before it writes. */
+const PAUSE = 1_100;
+
+const pad = () => q('[data-slot="path-pad"]');
+const state = () => pad()?.dataset.state ?? '';
+const editor = () => EditorView.findFromDOM(q('[data-slot="path-pad-text"]')!)!;
+const text = () => editor().state.doc.toString();
+const guide = () => q('[data-slot="path-pad-guide"]')?.textContent ?? '';
+const choices = () => all('.cm-tooltip-autocomplete li').map((d) => [d.querySelector('.cm-completionLabel')?.textContent ?? '', d.querySelector('.cm-completionDetail')?.textContent ?? '']);
+/** What's said after each line. */
+const said = () => all('[data-slot="path-pad-text"] .cm-line').map((l) => l.querySelector('[data-slot="path-pad-said"]')?.textContent ?? '');
+const written = (ms = 8_000) => until(() => state() === 'written', ms);
+const button = (within: string, says: RegExp) => all<HTMLButtonElement>(`${within} button`).find((x) => says.test(x.textContent ?? ''));
+const click = (within: string, says: RegExp) => {
+  const b = button(within, says);
+  b?.click();
+  return !!b && !b.disabled;
+};
+/** The text set whole, as pasting over it does; the cursor at the end, or the end of a line (from 0). */
+const put = (words: string, row?: number) => {
+  const v = editor();
+  const doc = v.state.toText(words);
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor: row === undefined ? doc.length : doc.line(row + 1).to }, userEvent: 'input.paste' });
+  v.focus();
+};
+
+export async function checkPathPad(viewport: Viewport, asked: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, pick: (ids: string[]) => void, pictures: boolean) {
+  const timing = asked.startsWith('time:'), holding = asked.startsWith('hold:');
+  const results: Record<string, unknown> = {};
+  const failures: string[] = [];
+  const expect = (what: string, ok: boolean, detail?: unknown) => {
+    results[what] = detail === undefined ? ok : { ok, detail };
+    if (!ok) failures.push(what);
+    console.log(`${Math.round(performance.now() / 100) / 10} s ${ok ? 'ok' : 'NO'} ${what}${ok ? '' : ` ${JSON.stringify(detail)}`}`);
+    log(`path pad: ${what}: ${ok ? 'yes' : 'NO'}${detail === undefined ? '' : ` (${JSON.stringify(detail)})`}`);
+    if (failures.length > 2) throw new Stopped();
+  };
+  const picture = async (name: string) => {
+    if (!pictures) return;
+    await wait(600);
+    log(`path pad: ${await writePicture(`path-pad-${name}`, await windowPicture(viewport))}`);
+  };
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+  showPanel(api, 'layers');
+  const project = await openProject(asked.replace(/^(time|hold):/, ''));
+  await show(project);
+  const id = project.objects.find((o) => o.kind === 'schedule')!.id;
+  showPanel(api, 'schedule');
+  pickSchedule(id);
+  (await until(() => q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="equipment"]'), timing ? 60_000 : 10_000))?.click();
+  const opened = performance.now();
+  const shown = await until(() => pad() && q('[data-slot="path-pad-text"] .cm-content'), timing ? 60_000 : 10_000);
+  expect('a unit opens on its path as text', !!shown);
+  if (!shown) return { ...results, failures };
+  results.pad_ms = Math.round(performance.now() - opened);
+  if (holding) return wait(300_000);
+  try {
+    if (timing) await times(viewport, id, results, expect, log, picture);
+    else await driven(viewport, id, results, expect, show, pick, picture);
+  } catch (e) {
+    if (!(e instanceof Stopped)) throw e;
+  }
+  results.failures = failures;
+  return results;
+}
+
+/** Three steps wrong and the rest only wait on them: said, not driven on. */
+class Stopped extends Error {}
+
+type Expect = (what: string, ok: boolean, detail?: unknown) => void;
+
+/** How long an edit takes on a real load, each to where the planner sees it done. */
+async function times(viewport: Viewport, id: string, results: Record<string, unknown>, expect: Expect, log: (line: string) => void, picture: (name: string) => Promise<void>) {
+  const asking = performance.now();
+  const { levels, words } = await schedulePathWords(id);
+  results.words_ms = Math.round(performance.now() - asking);
+  let top = 0;
+  while (top < levels.length - 1 && words[top].length <= 1) top++;
+  const strips = words[top], blocks = words[top + 1] ?? [];
+  results.strips = strips.length;
+  results.blocks = blocks.length;
+  // The page quiet for a while, the pit drawn and indexed for snapping, so what's timed is the edit.
+  const since = performance.now();
+  let last = since;
+  const busy = new PerformanceObserver(() => (last = performance.now()));
+  busy.observe({ entryTypes: ['longtask'] });
+  await until(() => performance.now() - last > 12_000, 240_000);
+  busy.disconnect();
+  results.settled_s = Math.round((performance.now() - since) / 1000);
+
+  // A letter typed to its line read and drawn.
+  put('*');
+  await until(() => state() !== 'typing', 60_000);
+  const letters: number[] = [];
+  for (const c of ' where ') {
+    const from = performance.now();
+    document.execCommand('insertText', false, c);
+    await new Promise((done) => requestAnimationFrame(done));
+    letters.push(Math.round(performance.now() - from));
+  }
+  results.letter_ms = letters;
+  const fields = await until(() => (choices().length ? choices() : null), 30_000);
+  expect('the fields are offered', !!fields);
+
+  const pair = (k: number) => (strips[k + 1] ? `${strips[k]}, ${strips[k + 1]}` : strips[k]);
+  const lines = ['# typed by the bench', `${pair(0)} / *`, 'advance off', ...Array.from({ length: Math.min(4, Math.ceil((strips.length - 2) / 2)) }, (_, k) => `${pair(2 + 2 * k)} / ${blocks.length > 1 ? `${blocks[blocks.length - 1]}-${blocks[0]}` : '*'}`), 'advance on', '* / *'];
+  const counted = () => said().filter((s) => / tasks?/.test(s)).length;
+  const timed = async (name: string, words: string[], says: () => boolean, still = 5_000) => {
+    // From an app at rest: what a run or a write is followed by read and drawn.
+    await wait(still);
+    const from = performance.now();
+    put(words.join('\n'));
+    const typing = await until(() => state() !== 'written', 5_000);
+    const done = await until(() => state() === 'written' && !q('.cm-path-pale') && says(), 300_000);
+    const ms = Math.round(performance.now() - from);
+    results[name] = ms;
+    log(`path pad: ${name} ${ms} ms`);
+    expect(`${name.replace(/_ms$/, '').replace(/_/g, ' ')}`, !!typing && !!done, { state: state() });
+  };
+  await timed('typed_to_written_ms', lines, () => counted() >= 2);
+  await picture('t1-written');
+
+  // The cursor on another line to it lit on the pit.
+  const v = editor();
+  const was = viewport.routePoints;
+  const lit = performance.now();
+  v.dispatch({ selection: { anchor: v.state.doc.line(4).to } });
+  expect('the line under the cursor is lit', !!(await until(() => viewport.routePoints !== was && viewport.routePoints > 0, 5_000)));
+  await viewport.nextFrame();
+  results.cursor_to_lit_ms = Math.round(performance.now() - lit);
+
+  q<HTMLElement>('[data-slot="path-pad"] [aria-label="Run after each change"]')?.click();
+  await wait(100);
+  await timed('written_and_run_ms', lines.map((l) => (l === 'advance off' ? 'advance on' : l)), () => counted() >= 2);
+  const strip = levels[top].toLowerCase();
+  const grouped = () => said().some((s) => new RegExp(`${strips.length} ${strip}s: `).test(s));
+  await timed('stay_and_claim_run_ms', [`group ${strip}, stay, claim`, '* / *'], grouped);
+  await picture('t2-stay');
+  const numbers = ((await scheduleSetup(id)).table?.numbers ?? []).map((n) => n.name);
+  const waste = numbers.find((n) => /waste/i.test(n)), coal = numbers.find((n) => /coal|rom/i.test(n) && n !== waste);
+  if (waste && coal) await timed('groups_by_run_ms', [`group ${strip}, stay 48h`, `groups by ${waste} / ${coal} ↑`, '* / *'], grouped);
+  await timed('nearest_run_ms', [`group ${strip}, stay`, 'pick nearest', `${strips[strips.length - 1]}-${strips[0]} / *`], grouped);
+  await timed('straight_after_a_run_ms', ['* / *'], () => counted() === 1, 500);
+  if (waste) {
+    await wait(5_000);
+    const from = performance.now();
+    await scheduleLineFields(id, (await schedulePaths(id)).processes[0].process, '', waste);
+    results.fields_ms = Math.round(performance.now() - from);
+  }
+}
+
+async function driven(viewport: Viewport, id: string, results: Record<string, unknown>, expect: Expect, show: Show, pick: (ids: string[]) => void, picture: (name: string) => Promise<void>) {
+  const type = async (s: string) => {
+    for (const c of s) {
+      if (c === '\n') await key('Enter');
+      else document.execCommand('insertText', false, c);
+      await wait(12);
+    }
+    await wait(80);
+  };
+  const key = async (k: string, more: KeyboardEventInit = {}) => {
+    const at = document.activeElement?.closest('.cm-editor') ? editor().contentDOM : document.body;
+    at.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k === ' ' ? 'Space' : k, keyCode: { Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40, Tab: 9, ' ': 32, '/': 191, d: 68 }[k] ?? 0, bubbles: true, cancelable: true, ...more } as KeyboardEventInit));
+    await wait(120);
+  };
+  const open = async (unit: string) => {
+    q<HTMLElement>(`[data-slot="schedule-unit"][data-unit="${unit}"]`)?.click();
+    return until(() => q(`[data-slot="unit-path-tab"][data-unit="${unit}"] [data-slot="path-pad-text"] .cm-content`));
+  };
+  const table = async () => (await scheduleSetup(id)).tables.find((x) => x.part === 'paths')!;
+  const mine = async (unit = 'EX2') => {
+    const t = await table();
+    return t.rows.filter((r) => r[0] === unit).map((r) => Object.fromEntries(t.columns.map((c, i) => [c.name, r[i] ?? '']).filter(([, w]) => w)));
+  };
+  const act = (says: RegExp) => click('[data-slot="path-pad-guide"]', says);
+  const start = async (words: string, row?: number) => {
+    put(words, row);
+    await wait(100);
+    await written();
+  };
+
+  expect('EX2 opens on its path as text', !!(await open('EX2')));
+  results.read = text();
+  const tasksOf = async () => (await schedulePaths(id)).lines.filter((l) => l.who === 'EX2').map((l) => l.tasks);
+  const first = await tasksOf();
+  await picture('1-read');
+
+  // The text and the table are the same rows.
+  click('[data-slot="unit-path-shown"]', /^Table$/);
+  const shownRows = await until(() => (all('[data-slot="unit-path-row"]').length ? all('[data-slot="unit-path-row"]') : null));
+  expect('the table a click away has its rows', shownRows?.length === (await mine()).length, { rows: shownRows?.length });
+  await picture('2-table');
+  click('[data-slot="unit-path-shown"]', /^Text$/);
+  await until(() => q('[data-slot="path-pad-text"] .cm-content'));
+  expect('and back, the text as it was', text() === results.read && state() === 'written', { state: state() });
+
+  // Filtered from the choices alone: the button, a field, a comparison, a number.
+  put('process Waste dig\n');
+  await wait(100);
+  expect('an empty line offers a start', act(/Only some, by value/));
+  const fields = await until(() => (choices().some(([, d]) => / to /.test(d)) ? choices() : null));
+  expect('the fields come with their range on these tasks', !!fields, fields);
+  await picture('3-fields');
+  for (let k = 0; k < (fields?.findIndex(([f]) => f === 'waste_bcm') ?? 0); k++) await key('ArrowDown');
+  await key('Enter');
+  const ops = await until(() => (choices()[0]?.[0] === 'over' ? choices() : null));
+  expect('then the comparisons', ops?.map(([v]) => v).join() === 'over,under,between', ops);
+  await key('Enter');
+  const numbers = await until(() => (choices().some(([, d]) => /keeps/.test(d)) ? choices() : null));
+  expect('then numbers with the tasks each keeps', !!numbers, numbers);
+  await picture('4-numbers');
+  await key('ArrowDown');
+  await key('Enter');
+  await wait(100);
+  await written();
+  const keeps = numbers?.[1]?.[1].match(/keeps ([\d,]+)/)?.[1].replace(/,/g, '');
+  expect('the count offered is the count the line takes', String((await tasksOf())[0]) === keeps, { offered: numbers?.[1], takes: await tasksOf(), text: text() });
+  await picture('5-filtered');
+  await type(' and volume under 300000');
+  expect('a number typed says what it keeps', !!(await until(() => /volume under 300,000 keeps [\d,]+ of [\d,]+ tasks/.test(guide()), 5_000)), guide());
+
+  // Enter on a finished word goes on; it never takes a choice nobody chose.
+  put('');
+  await type('1\n2 / B3\n');
+  expect('Enter after a finished line starts the next', text() === '1\n2 / B3\n', { text: text() });
+  await type('pro');
+  await key('Tab');
+  await until(() => choices().some(([v]) => v === 'Waste dig'), 5_000);
+  await key('Enter');
+  expect('a choice taken with Tab lists the next, taken with Enter', text().endsWith('\nprocess Waste dig'), { text: text(), choices: choices().slice(0, 3) });
+
+  // Mistakes, each put right with a click.
+  put('');
+  await type('claim 2 / b3');
+  await key('Escape');
+  expect('claim at the front of a line is put right in a click', /claim goes on a line of its own/.test(guide()) && act(/Put "group strip, stay, claim" above it/), guide());
+  await wait(100);
+  expect('and a block short of its nought or capital', state() !== 'errors' || act(/^Change /), { text: text(), guide: guide() });
+  await wait(100);
+  await written();
+  expect('both written', (await mine())[0]?.claim === 'yes' && /^group strip, stay, claim\n2 \/ b0?3$/i.test(text()), { text: text(), rows: await mine() });
+  const kept = await mine();
+  await type('\n2 / nowhere');
+  await wait(PAUSE);
+  expect('a mistake is said on its line and nothing is written', state() === 'errors' && /nowhere isn't a/.test(said()[2]) && JSON.stringify(await mine()) === JSON.stringify(kept), { said: said()[2] });
+  await picture('6-mistake');
+
+  // Left with a mistake in it: here when the unit is opened again, and still not written.
+  await open('EX1');
+  await open('EX2');
+  expect('what was not written is still here after another unit', /2 \/ nowhere$/.test(text()) && state() === 'errors', { text: text() });
+
+  // Notes, kept with the line under them and after the last.
+  await start('# start in the west\n1\n\n# then the rest\n*\n# ask the surveyor');
+  const noted = await mine();
+  expect('notes are written on their lines, the last on a row of its own', noted.length === 3 && noted[0].note === 'start in the west' && noted[1].note === 'then the rest' && noted[2].note === 'ask the surveyor' && !noted[2].place, noted);
+  expect('and the check still passes', (await scheduleSetup(id)).ready && (await tasksOf()).length === 2, { tasks: await tasksOf() });
+  await open('EX1');
+  await open('EX2');
+  expect('the text comes back as it was laid out', text() === '# start in the west\n1\n\n# then the rest\n*\n# ask the surveyor', { text: text() });
+  await picture('7-notes');
+
+  // Moved, copied and made a note from the keys; a line goes with its notes and its blocks by hand.
+  await start('# with two\n2 / B1-B3\n  - 2 / B2\n1', 1);
+  await key('ArrowDown', { altKey: true });
+  await written();
+  expect('Alt+down moves a line with its note and its block by hand', text() === '1\n# with two\n2 / B1-B3\n  - 2 / B2', { text: text() });
+  const byHand = await mine();
+  expect('the block left off is kept by its key', / @ .*2 › B2$/.test(byHand[1]?.['leave out'] ?? ''), byHand[1]);
+  put(text(), 0);
+  await key('d', { ctrlKey: true });
+  await key('/', { ctrlKey: true });
+  expect('Ctrl+D copies it, Ctrl+/ makes the copy a note', text().startsWith('1\n# 1\n# with two'), { text: text() });
+  await written();
+
+  // The app's undo takes the write back, and the pad follows.
+  const before = text();
+  await start('1\n3');
+  await show(await undo());
+  expect('an undo in the app brings the text before it', !!(await until(() => text() === before || /# with two/.test(text()))) && !!(await written()), { text: text() });
+
+  // The path changed elsewhere while a line here isn't finished: asked, then the change taken.
+  await start('1-3');
+  await type('\n2 where ');
+  await key('Escape');
+  const row = (await table()).rows.findIndex((r) => r[0] === 'EX2') + 1;
+  const split = await runCommand('schedule.split_path_line', { schedule: id, row });
+  await show(split.summary);
+  expect('a change made elsewhere while typing asks which to keep', !!(await until(() => state() === 'crossed')), { state: state() });
+  await picture('8-crossed');
+  click('[data-slot="path-pad-crossed"]', /Show the changed path/);
+  await written();
+  expect('the changed path shown: a line a strip', /\n1\n2\n3$/.test(`\n${text()}`) && (await mine()).length === 3, { text: text() });
+
+  // Left before the pause is up: written all the same.
+  put('2');
+  await wait(50);
+  await open('EX1');
+  expect('a line typed is written as the unit is left', !!(await until(() => state() === 'written')) && !!(await (async () => {
+    for (let k = 0; k < 40; k++) {
+      const rows = await mine();
+      if (rows.length === 1 && rows[0].place === 'strip: 2') return true;
+      await wait(100);
+    }
+    return false;
+  })()), await mine());
+  await open('EX2');
+
+  // The cursor's line lit on the solids, both its rows; Esc lets it go.
+  await start('process Waste dig\n1; 3\n*', 1);
+  const map = await schedulePathMap(id, 'Waste dig');
+  const lines = (await schedulePaths(id)).lines.filter((l) => l.who === 'EX2');
+  // The route has a point into each block and one out of it.
+  const lit = await until(() => viewport.routePoints === 2 * (lines[0].tasks + lines[1].tasks), 5_000);
+  expect("the cursor's line is lit whole, both its places", !!lit, { route: viewport.routePoints, tasks: lines.map((l) => l.tasks) });
+  await picture('9-lit');
+  await key('Escape');
+  await key('Escape');
+  expect('Esc lets the line go: the whole path again', !!(await until(() => viewport.routePoints === 2 * lines.reduce((a, l) => a + l.tasks, 0), 5_000)), { route: viewport.routePoints });
+
+  // Solids picked, made a line under the cursor's from the ribbon.
+  const ribbon = (slot: string) => q<HTMLButtonElement>(`[data-slot="schedule-ribbon"] [data-slot="${slot}"]`);
+  await start('process Waste dig\n1', 1);
+  const some = map.ids.filter((_, i) => map.task[i]).slice(-3);
+  pick(some);
+  await until(() => !ribbon('schedule-line-from-pick')?.disabled, 5_000);
+  ribbon('schedule-line-from-pick')?.click();
+  await wait(100);
+  expect('picked solids are a line under the cursor', text().split('\n').length === 3 && !!(await written()) && (await mine()).length >= 2, { text: text() });
+  pick([]);
+  ribbon('schedule-new-line')?.click();
+  expect('New line on the ribbon starts one, its choices listed', !!(await until(() => choices().some(([v]) => v === '*'))) && text().endsWith('\n'), { text: text(), choices: choices().slice(0, 4) });
+  await picture('10-new-line');
+  await key('Escape');
+
+  // Edit on the pit: a block clicked goes on the picked line, and the text says so.
+  await start('process Waste dig\n1', 1);
+  await wait(300);
+  ribbon('schedule-edit-on-pit')?.click();
+  await until(() => q('[data-slot="pit-bar"]')?.dataset.editing === 'yes');
+  await wait(500);
+  pick([some[0]]);
+  expect('Edit on the pit puts the block on the line, said as text', !!(await until(() => /\n {2}\+ /.test(text()))) && !!(await written()), { text: text() });
+  await picture('11-on-pit');
+  ribbon('schedule-edit-on-pit')?.click();
+
+  // The line saved as a named range: the text names it.
+  await start(text().split('\n').slice(0, 2).join('\n'), 1);
+  await wait(300);
+  ribbon('schedule-save-range')?.click();
+  const box = await until(() => q<HTMLInputElement>('[data-slot="path-pad-naming"] input'));
+  if (box) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'West end');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(60);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+  expect('a line saved as a named range is written by its name', !!(await until(() => /\nrange: West end$/.test(text()))) && !!(await written()), { text: text(), state: state() });
+
+  // Group, stay, pick and a label, written and read back.
+  const full = 'process Waste dig\ngroup strip, stay 2 days, claim\ngroups by waste_bcm ↓\npick nearest\nlabel Main\nadvance off\n*';
+  await start(full);
+  const cells = (await mine())[0];
+  expect('every set line is written', cells?.group?.toLowerCase() === 'strip' && cells?.stay === '2 days' && cells?.claim === 'yes' && cells?.['groups by'] === 'waste_bcm ↓' && cells?.pick === 'nearest' && cells?.label === 'Main' && cells?.advance === 'no', cells);
+  expect('the line says its strips in the order it takes them', !!(await until(() => /\d+ strips: /.test(said()[6] ?? ''), 5_000)), { said: said()[6] });
+  await picture('12-groups');
+
+  // A line under * takes nothing: moved above it in a click.
+  await start('*\n2 / B3');
+  expect('a line the one above takes whole says so', !!(await until(() => /Move it above line 1/.test(guide()), 5_000)), guide());
+  act(/Move it above line 1/);
+  await written();
+  expect('and moves above it', text() === '2 / B3\n*', { text: text() });
+
+  // The examples, each used, written and taking something.
+  const examples = async () => {
+    if (!q('[data-slot="path-pad-example-list"]')) q<HTMLElement>('[data-slot="path-pad-examples"]')?.click();
+    return until(() => (/ over [\d,]+/.test(q('[data-slot="path-pad-example-list"]')?.textContent ?? '') ? all('[data-slot="path-pad-example"]') : null));
+  };
+  const count = (await examples())?.length ?? 0;
+  expect('the examples are listed with a number of this table', count === 8, { count });
+  await picture('13-examples');
+  const used: { text: string; takes: number[]; ok: boolean }[] = [];
+  for (let k = 0; k < count; k++) {
+    (await examples())?.[k]?.click();
+    await wait(100);
+    const done = await written();
+    const takes = await tasksOf();
+    used.push({ text: text(), takes, ok: !!done && takes.length > 0 && takes.every((n) => n > 0) });
+  }
+  expect('every example is written and every line of it takes tasks', used.length === 8 && used.every((u) => u.ok), used);
+
+  // Its class given a line: shown under the pad, and the unit's own lines keep numbers of their own beside it.
+  const forClass = await runCommand('schedule.set_path', { schedule: id, unit: 'Excavator', lines: [{ process: 'Waste dig', place: 'strip: 6' }] });
+  await show(forClass.summary);
+  expect("the class's line is shown under the pad", !!(await until(() => /6/.test(q('[data-slot="path-pad-class"]')?.textContent ?? ''))), q('[data-slot="path-pad-class"]')?.textContent);
+  await start('process Waste dig\n1\n2');
+  const own = (await mine()).map((r) => r.line), klass = (await mine('Excavator')).map((r) => r.line);
+  expect("the unit's lines and its class's have numbers of their own", own.length === 2 && klass.length === 1 && !own.includes(klass[0]), { own, klass });
+  await picture('14-class');
+  await show(await undo());
+  await show(await undo());
+  await until(() => !q('[data-slot="path-pad-class"]'));
+
+  // Its first path again, the same rows.
+  await start(results.read as string);
+  expect('its first path typed back takes what it did', JSON.stringify(await tasksOf()) === JSON.stringify(first), { was: first, now: await tasksOf() });
+}

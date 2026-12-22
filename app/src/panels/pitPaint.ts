@@ -87,18 +87,23 @@ export function paintByUnits(map: PitMap, colours: readonly number[], only: numb
   return out;
 }
 
+/** The paths rows lit (from 1): one, a line's several, or none, which lights them all. */
+type Lit = number | readonly number[] | null;
+const isLit = (lit: Lit, row: number | null) => lit === null || (typeof lit === 'number' ? row === lit : row !== null && lit.includes(row));
+
 /**
  * The pit by a unit's lines: each block on its path in its line's own colour (`lines` the unit's line numbers, its
  * table's, so a line is the same colour on the pit and in the table; with none, the path's own), the rest grey; with a
- * row lit (from 1), the other rows' blocks paler, so the lit row's stand out. Blocks with nothing to dig dotted.
+ * row or a line's rows lit (from 1), the other rows' blocks paler, so the lit ones stand out. Blocks with nothing to dig
+ * dotted.
  */
-export function paintByLines(order: PitOrder, map: PitMap | null, lines: readonly number[], lit: number | null): Paint {
+export function paintByLines(order: PitOrder, map: PitMap | null, lines: readonly number[], lit: Lit): Paint {
   const out = empty();
   const known = lines.length ? [...lines] : [...new Set(order.line)].sort((a, b) => a - b);
   order.ids.forEach((id, k) => {
     const at = known.indexOf(order.line[k]);
     const colour = lineColour(at < 0 ? known.length : at);
-    out.paint.set(id, lit !== null && order.row[k] !== lit ? towardWhite(colour, 0.75) : colour);
+    out.paint.set(id, !isLit(lit, order.row[k]) ? towardWhite(colour, 0.75) : colour);
   });
   dotNoTask(out, map);
   return out;
@@ -108,13 +113,13 @@ export function paintByLines(order: PitOrder, map: PitMap | null, lines: readonl
  * The pit by a unit's order: each block on its path by where it falls, dark first to pale last; while it plays, those
  * after `upTo` pale (in the reach's colour, the unit's). A lit row's blocks alone in colour.
  */
-export function paintByOrder(order: PitOrder, map: PitMap | null, lit: number | null, upTo: number | null = null): Paint {
+export function paintByOrder(order: PitOrder, map: PitMap | null, lit: Lit, upTo: number | null = null): Paint {
   const out = empty();
   const n = order.order.length ? Math.max(...order.order) : 0;
   order.ids.forEach((id, k) => {
     const at = order.order[k];
     if (upTo !== null && at > upTo) return void out.levelOf.set(id, 1);
-    if (lit !== null && order.row[k] !== lit) return void out.levelOf.set(id, 1);
+    if (!isLit(lit, order.row[k])) return void out.levelOf.set(id, 1);
     out.paint.set(id, orderRamp(n < 2 ? 0 : (at - 1) / (n - 1)));
   });
   dotNoTask(out, map);
@@ -129,8 +134,8 @@ function dotNoTask(out: Paint, map: PitMap | null): void {
 }
 
 /** The route's solids, in its order: a lit row's alone, or the whole path; while it plays, up to `upTo`. */
-export function routeOf(order: PitOrder, lit: number | null, upTo: number | null = null): string[] {
-  return order.ids.filter((_, k) => (lit === null || order.row[k] === lit) && (upTo === null || order.order[k] <= upTo));
+export function routeOf(order: PitOrder, lit: Lit, upTo: number | null = null): string[] {
+  return order.ids.filter((_, k) => isLit(lit, order.row[k]) && (upTo === null || order.order[k] <= upTo));
 }
 
 /** The blocks picked solids are, each its words down to its block, once each in the order picked; solids not of the

@@ -1,16 +1,17 @@
-// The equipment window's Path tab (decision 0131, S6b): a unit's path as a table typed in like a spreadsheet, a row a
-// line under the pit. A cell a level of the scheduled table (its words split from the line's place and joined back), the
+// The equipment window's Path tab: a unit's path under the pit as text (the pad, decision 0133), or a click away as the
+// table it's stored in (decision 0131, S6b), typed in like a spreadsheet, a row a line. A cell a level of the scheduled table (its words split from the line's place and joined back), the
 // process, the named range, any other words, the changes by hand, the order, Advance and what the line takes. Cells take
 // typing; Tab moves on; a row drags by its grip or moves with Alt+↑ and Alt+↓. A short guide to how the cells read sits
 // above, the table's named ranges under it. Every edit is one revision of the Paths table, one undo.
 import { ArrowDown, ArrowUp, Copy, GripVertical, Scissors, X } from 'lucide-react';
-import { type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react';
 import { type PathLineView, type PathsView, type RangeView, schedulePaths, type ScheduleSetupView, type SetupTableView, tableRanges } from '@/bridge';
-import { CellInput, Check, IconButton, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
+import { CellInput, Check, Choice, IconButton, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { focusPart } from '@/workspace/scheduleSide';
 import { fmt } from './format';
 import { changesWords, keyWhere, linesOf, moveLine, nextLine, orderChoices, placeWithCell, splitPlace, turnedRound, type UnitLine } from './pathLines';
+import { PathPad, type PathPadHandle } from './PathPad';
 import { hexOf, lineColour } from './pitPaint';
 
 /** How a card writes: rows whole (with any columns the table hasn't yet, after its own), or a command run. */
@@ -33,12 +34,20 @@ const cellIn = (t: SetupTableView, row: string[] | undefined, name: string) => {
   return i < 0 || !row ? '' : (row[i] ?? '');
 };
 
+/** The last paths view asked for: every part of the page showing it asks as the setup changes, the engine once. */
+let pathsHeld: { of: string; asked: Promise<PathsView> } | null = null;
+function askPaths(view: ScheduleSetupView): Promise<PathsView> {
+  const of = `${view.id}|${view.generation}|${view.logged}`;
+  if (pathsHeld?.of !== of) pathsHeld = { of, asked: schedulePaths(view.id) };
+  return pathsHeld.asked;
+}
+
 /** What the paths view says, read again as the setup changes; null while the check refuses, with why. */
 export function usePathsView(view: ScheduleSetupView): { paths: PathsView | null; why: string } {
   const [state, setState] = useState<{ paths: PathsView | null; why: string }>({ paths: null, why: '' });
   useEffect(() => {
     let live = true;
-    schedulePaths(view.id)
+    askPaths(view)
       .then((v) => live && setState({ paths: v, why: '' }))
       .catch((e) => live && setState({ paths: null, why: String(e) }));
     return () => {
@@ -48,9 +57,12 @@ export function usePathsView(view: ScheduleSetupView): { paths: PathsView | null
   return state;
 }
 
-/** The scheduled table's ranges (0113), read again as the setup changes. */
-export function useRanges(view: ScheduleSetupView): RangeView[] {
-  const [ranges, setRanges] = useState<RangeView[]>([]);
+const NO_RANGES: RangeView[] = [];
+/** The scheduled table's ranges (0113), read again as the setup changes; none until they're read. */
+export const useRanges = (view: ScheduleSetupView): RangeView[] => useRangesRead(view) ?? NO_RANGES;
+/** The same, null until they're read. */
+function useRangesRead(view: ScheduleSetupView): RangeView[] | null {
+  const [ranges, setRanges] = useState<RangeView[] | null>(null);
   const table = view.table?.id ?? null;
   useEffect(() => {
     if (!table) return setRanges([]);
@@ -65,39 +77,112 @@ export function useRanges(view: ScheduleSetupView): RangeView[] {
   return ranges;
 }
 
-/** A unit's lines: the rows naming it in the Paths table, in line order. */
-export function unitLines(t: SetupTableView | null, unit: string): UnitLine[] {
+/** A unit's lines: the rows naming it in the Paths table, in line order. A row with only a note (one after the path's last
+ *  line, 0133) is none, unless `notes`. */
+export function unitLines(t: SetupTableView | null, unit: string, notes = false): UnitLine[] {
   if (!t) return [];
   const ui = colIndex(t, 'unit');
-  return linesOf(t.rows.map((r, row) => ({ row, line: cellIn(t, r, 'line'), who: r[ui] ?? '' })).filter((r) => same(r.who, unit)));
+  const says = t.columns.map((c, i) => (['unit', 'line', 'note', 'advance'].some((n) => same(n, c.name)) || c.calculated ? -1 : i)).filter((i) => i >= 0);
+  const digs = (r: string[]) => notes || !cellIn(t, r, 'note').trim() || says.some((i) => r[i]?.trim());
+  return linesOf(t.rows.map((r, row) => ({ row, line: cellIn(t, r, 'line'), who: r[ui] ?? '', digs: digs(r) })).filter((r) => same(r.who, unit) && r.digs));
 }
 
 /** The rows a unit's lines hold, in the order the path takes them. */
 const rowsInOrder = (lines: readonly UnitLine[]) => lines.flatMap((l) => l.rows);
 
-export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, onNaming, cover }: { view: ScheduleSetupView; unit: PathUnit; edit: PathEdit; picked: number | null; onPick: (row: number | null) => void; onHover?: (row: number | null) => void; naming: number | null; onNaming: (row: number | null) => void; cover?: ReactNode }) {
+/** How the Path tab shows a path: as text, or as the table it's stored in. Kept from unit to unit. */
+export type PathShown = 'text' | 'table';
+const SHOWN: readonly PathShown[] = ['text', 'table'];
+const SHOWN_WORDS: Record<PathShown, string> = { text: 'Text', table: 'Table' };
+
+interface UnitPathProps {
+  view: ScheduleSetupView;
+  unit: PathUnit;
+  edit: PathEdit;
+  picked: number | null;
+  onPick: (row: number | null) => void;
+  onHover?: (row: number | null) => void;
+  naming: number | null;
+  onNaming: (row: number | null) => void;
+}
+
+/** A unit's Path tab under the pit bar: its path as text or as its table, then what the paths cover. */
+export function UnitPath({ cover, shown, onShown, pad, ...props }: UnitPathProps & { cover?: ReactNode; shown: PathShown; onShown: (shown: PathShown) => void; pad?: RefObject<PathPadHandle | null> }) {
+  const { view, unit, edit, picked, onPick, onHover, naming, onNaming } = props;
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
   const { paths, why } = usePathsView(view);
-  const ranges = useRanges(view);
+  const ranges = useRangesRead(view);
+  const lines = useMemo(() => unitLines(t, unit.name, true), [t, unit.name]);
+  const byClass = useMemo(() => (unit.cls && !same(unit.cls, unit.name) ? unitLines(t, unit.cls) : []), [t, unit.cls, unit.name]);
+  if (!t) return <NoPaths view={view} unit={unit} />;
+  const choice = (
+    <span data-slot="unit-path-shown">
+      <Choice value={shown} options={SHOWN} labels={SHOWN_WORDS} onChange={onShown} label="The path as lines of text, or as the table it's stored in" />
+    </span>
+  );
+  return (
+    <div className="flex flex-col gap-2" data-slot="unit-path-tab" data-shown={shown} data-unit={unit.name}>
+      {shown === 'table' && choice}
+      {shown === 'text' && naming !== null && (
+        <span className="flex items-center gap-2" data-slot="path-pad-naming">
+          <span className="text-muted-foreground">Save the line as a named range:</span>
+          <NameRange
+            onSave={(name) => {
+              onNaming(null);
+              void edit.run('schedule.save_path_range', { schedule: view.id, row: naming + 1, name });
+            }}
+            onCancel={() => onNaming(null)}
+          />
+        </span>
+      )}
+      {shown === 'text' ? (
+        <PathPad view={view} unit={unit} edit={edit} table={t} lines={lines} byClass={byClass} ranges={ranges} paths={paths} why={why} picked={picked} onPick={onPick} onHover={onHover} onTable={() => onShown('table')} shownAs={choice} handle={pad} />
+      ) : (
+        <PathTable {...props} t={t} paths={paths} why={why} ranges={ranges ?? NO_RANGES} />
+      )}
+      {cover}
+      {paths && <PathCover paths={paths} unit={unit} />}
+    </div>
+  );
+}
+
+function NoPaths({ view, unit }: { view: ScheduleSetupView; unit: PathUnit }) {
+  return (
+    <div className="flex flex-col gap-2 text-muted-foreground" data-slot="unit-path" data-unit={unit.name}>
+      <span>No paths table: each unit digs wherever its rates allow, in the table's order.</span>
+      <span>
+        <TextButton onClick={() => focusPart(view.id, 'settings')}>Make or pick one in its Settings</TextButton>
+      </span>
+    </div>
+  );
+}
+
+/** What the pad writes on a row beside its place, order and changes: its groups, stay, claim, pick and label. */
+function padWords(t: SetupTableView, r: string[]): string {
+  const cell = (c: string) => cellIn(t, r, c).trim();
+  const yes = (c: string) => cell(c) && !/^(no|n|false|0)$/i.test(cell(c));
+  return [
+    cell('group') && `group ${cell('group')}${yes('stay') ? `, stay${/^(yes|y|true)$/i.test(cell('stay')) ? '' : ` ${cell('stay')}`}` : ''}${yes('claim') ? ', claim' : ''}`,
+    cell('groups by') && `groups by ${cell('groups by')}`,
+    cell('pick') && `pick ${cell('pick')}`,
+    cell('label') && `label ${cell('label')}`,
+    ...cell('note').split('\n').filter(Boolean).map((n) => `# ${n}`),
+  ].filter(Boolean).join('\n');
+}
+
+function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming, t, paths, why, ranges }: UnitPathProps & { t: SetupTableView; paths: PathsView | null; why: string; ranges: RangeView[] }) {
   const [dragging, setDragging] = useState<number | null>(null);
   const levels = view.table?.levels ?? [];
   const procs = view.tables.find((x) => x.part === 'processes');
   const processes = procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [];
 
-  if (!t)
-    return (
-      <div className="flex flex-col gap-2 text-muted-foreground" data-slot="unit-path" data-unit={unit.name}>
-        <span>No paths table: each unit digs wherever its rates allow, in the table's order.</span>
-        <span>
-          <TextButton onClick={() => focusPart(view.id, 'settings')}>Make or pick one in its Settings</TextButton>
-        </span>
-      </div>
-    );
-
   const lines = unitLines(t, unit.name);
   const order = rowsInOrder(lines);
   const lineOf = new Map<number, PathLineView>(paths?.lines.map((l) => [l.row - 1, l]) ?? []);
   const byClass = unit.cls ? unitLines(t, unit.cls) : [];
+  const saysMore = order.some((row) => padWords(t, t.rows[row]));
+  // The notes after the path's last line, on rows of their own.
+  const after = unitLines(t, unit.name, true).flatMap((l) => l.rows).filter((row) => !order.includes(row)).flatMap((row) => cellIn(t, t.rows[row], 'note').split('\n'));
 
   /** A row's cells set by column name, any column the table hasn't yet given after its own. */
   const setCells = (row: number, values: Record<string, string>) => {
@@ -179,6 +264,11 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                 <th className="px-1" title="When the next block isn't released, take the next released one on the path and come back">
                   Advance
                 </th>
+                {saysMore && (
+                  <th className="px-1" title="Its groups, stay, claim, pick, label and note, as the text says them: change them there">
+                    As text
+                  </th>
+                )}
                 <th className="px-1">Takes</th>
                 <th className="w-28" />
               </tr>
@@ -336,6 +426,11 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
                     <td className="px-1 text-center">
                       <Check checked={!same(advance, 'no')} onChange={(yes) => void setCells(row, { advance: yes ? 'yes' : 'no' })} label={`Line ${line.line} may advance: when its next block isn't released, take the next released one and come back`} />
                     </td>
+                    {saysMore && (
+                      <td className="max-w-56 truncate px-1 text-muted-foreground" title={padWords(t, r)} data-slot="unit-path-more">
+                        {padWords(t, r).split('\n').join(' · ') || '—'}
+                      </td>
+                    )}
                     <td className="px-1 whitespace-nowrap" data-slot="unit-path-takes" data-tasks={said?.tasks ?? ''}>
                       {said ? (
                         <span className={cn(!said.tasks && 'text-warning')} title={said.tasks ? `${said.tasks.toLocaleString()} tasks, ${fmt(said.quantity)} ${paths?.processes.find((p) => p.process === said.process)?.unit ?? ''}, ${fmt(said.hours)} operating hours` : undefined}>
@@ -369,6 +464,11 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
           </table>
         </div>
       )}
+      {after.map((words, i) => (
+        <div key={i} className="italic text-muted-foreground" data-slot="unit-path-after">
+          {words ? `# ${words}` : ' '}
+        </div>
+      ))}
       {byClass.length > 0 && (
         <div className="text-muted-foreground" data-slot="unit-path-class">
           By its class {unit.cls}:{' '}
@@ -380,8 +480,6 @@ export function UnitPath({ view, unit, edit, picked, onPick, onHover, naming, on
       <p className="text-muted-foreground">
         Tinted cells come from a named range: changing them changes the range for every path that names it. Of the released tasks on its path, {unit.name} takes the one on its earliest line, then in that line's order; dependencies still decide when a task is released.
       </p>
-      {cover}
-      {paths && <PathCover paths={paths} unit={unit} />}
     </div>
   );
 }

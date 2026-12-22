@@ -11,7 +11,8 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
-import { NamedRanges, type PathEdit, unitLines, UnitPath, usePathsView } from './SchedulePath';
+import type { PathPadHandle } from './PathPad';
+import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePathsView } from './SchedulePath';
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
@@ -194,6 +195,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [pathRow, setPathRow] = useState<number | null>(null);
   const [naming, setNaming] = useState<number | null>(null);
   const [hoverRow, setHoverRow] = useState<number | null>(null);
+  const [pathShown, setPathShown] = useState<PathShown>('text');
+  const pad = useRef<PathPadHandle | null>(null);
   const [across, setAcross] = useState(false);
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
@@ -380,6 +383,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const newLine = async () => {
     if (!pathsT) return setSaid(refused(`${view.name} has no paths table: make or pick one in its Settings`));
     if (!picked) return;
+    // The pad starts it as text, its choices listed.
+    if (pad.current) return pad.current.newLine();
     const rates = part('rates');
     const last = lines.at(-1);
     const rated = rates ? rates.rows.filter((r) => same(cellIn(rates, r, 'unit'), picked.name) || (picked.cls && same(cellIn(rates, r, 'unit'), picked.cls))).map((r) => cellIn(rates, r, 'process')) : [];
@@ -435,7 +440,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       {atEquipment && unitTab === 'path' && !acrossShown && (
         <RibbonGroup name="Path">
           <RibbonRow>
-            <RibbonButton icon={<ListPlus />} disabled={!picked || !pathsT} onClick={() => void newLine()} title={picked ? `A line last on ${picked.name}'s path, everywhere until its cells are typed` : 'Pick a unit first'} slot="schedule-new-line">
+            <RibbonButton icon={<ListPlus />} disabled={!picked || !pathsT} onClick={() => void newLine()} title={picked ? `A line last on ${picked.name}'s path, for where it digs next` : 'Pick a unit first'} slot="schedule-new-line">
               New line
             </RibbonButton>
             <RibbonButton icon={<Scissors />} disabled={linePicked === null} onClick={() => linePicked !== null && void edit.run('schedule.split_path_line', { schedule: view.id, row: linePicked + 1 })} title={`The picked line split into a line a ${(view.table?.levels[0] ?? 'strip').toLowerCase()}, in its order, the lines under it moved down`} slot="schedule-split-line">
@@ -569,8 +574,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               !acrossShown &&
               (picked ? (
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
-                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} labelsInto={overlayAt} />
-                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} cover={<CoverBars view={view} units={units} />} />
+                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} wholeLine={pathShown === 'text'} pad={pad} labelsInto={overlayAt} />
+                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} shown={pathShown} onShown={setPathShown} pad={pad} cover={<CoverBars view={view} units={units} />} />
                 </UnitCard>
               ) : (
                 <Empty words="No units yet: New unit makes one." />

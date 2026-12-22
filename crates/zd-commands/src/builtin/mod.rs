@@ -64,6 +64,7 @@ mod schedule_named;
 mod schedule_names;
 mod schedule_fields;
 mod schedule_path_edits;
+mod schedule_path_pad;
 mod schedule_paths;
 mod schedule_results;
 mod schedule_trace;
@@ -137,8 +138,9 @@ pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupPa
 pub use schedule_fields::ReportFieldView;
 pub use schedule_held::SetupCache;
 pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SetPath, SetPathParams, SplitPathLine, SplitPathLineParams};
+pub use schedule_path_pad::{LineFieldView, LineFieldsView, PathWordsView, schedule_line_fields, schedule_path_words};
 pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathMapView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_map, schedule_path_order, schedule_paths};
-pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};
+pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
 pub use schedule_names::{DeleteGrouping, DeleteGroupingParams, DeleteSort, DeleteSortParams, SaveGrouping, SaveGroupingParams, SaveSort, SaveSortParams};
 pub use schedule_tree::{ScheduleTreeView, TreeInput, TreePart, TreeScenario, schedule_tree};

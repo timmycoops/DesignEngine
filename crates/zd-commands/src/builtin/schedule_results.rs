@@ -424,7 +424,11 @@ pub struct SolidLeavesView {
 /// The run's leaves found on the scheduled table's solids, matched by the words a solid's attributes give the levels, as
 /// the view colours any table's solids (case-blind, a level's default for a solid without it). Empty with no run.
 pub fn schedule_solid_leaves(project: &Project, id: ObjectId) -> Result<SolidLeavesView, String> {
-    let Some(view) = schedule_results(project, id)? else { return Ok(SolidLeavesView::default()) };
+    schedule_results(project, id)?.map_or_else(|| Ok(SolidLeavesView::default()), |view| solid_leaves_of(project, id, &view))
+}
+
+/// As [`schedule_solid_leaves`], by results already read.
+pub fn solid_leaves_of(project: &Project, id: ObjectId, view: &ScheduleResultsView) -> Result<SolidLeavesView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let t = s.table.and_then(|t| project.object(t)).ok_or_else(|| format!("{} has no table picked", o.name))?;

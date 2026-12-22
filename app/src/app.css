@@ -75,6 +75,11 @@
     --strip: oklch(0.955 0.005 250);
     --faint-foreground: oklch(0.6 0.01 250);
     --view-background: #e8ecf1;
+    /* A path as text (0133): its set words, what follows them, and a place's levels down from the strip. */
+    --path-word: oklch(0.48 0.18 305);
+    --path-option: oklch(0.52 0.09 180);
+    --path-top: oklch(0.48 0.14 255);
+    --path-block: oklch(0.52 0.12 65);
     --radius: 0.5rem;
 }
 
@@ -108,6 +113,10 @@
     --coal: oklch(0.14 0.005 250);
     --waste: oklch(0.42 0.04 60);
     --strip: oklch(0.17 0.015 250);
+    --path-word: oklch(0.78 0.13 305);
+    --path-option: oklch(0.8 0.1 180);
+    --path-top: oklch(0.79 0.11 250);
+    --path-block: oklch(0.81 0.12 75);
     --faint-foreground: oklch(0.55 0.012 250);
     --view-background: #161e29;
     --radius: 0.5rem;
@@ -273,3 +282,11 @@
   height: 100%;
   pointer-events: none;
 }
+
+/* A path as text (0133), in the pad and in its examples. */
+.path-word { color: var(--path-word); font-weight: 600; }
+.path-option, .path-leaf, .path-field { color: var(--path-option); }
+.path-top { color: var(--path-top); font-weight: 600; }
+.path-block { color: var(--path-block); font-weight: 600; }
+.path-note { color: var(--muted-foreground); font-style: italic; }
+.path-mark { color: var(--faint-foreground); }

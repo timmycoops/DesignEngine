@@ -210,6 +210,13 @@ struct KeptLeaves {
     leaves: Arc<Vec<SolidLeaf>>,
 }
 
+/// A table with every calculated column worked out, and what their formulas read.
+struct KeptWorked {
+    table: Arc<Table>,
+    read: LookedUp,
+    worked: Arc<Table>,
+}
+
 struct KeptPlaces {
     solids: Arc<Vec<Seen>>,
     table: Seen,
@@ -223,6 +230,7 @@ struct Held {
     survey: Option<Survey>,
     leaves: Option<Arc<KeptLeaves>>,
     places: Option<Arc<KeptPlaces>>,
+    worked: Option<Arc<KeptWorked>>,
     not_ready: Option<(Arc<Table>, Vec<String>)>,
     /// How many bases have been made.
     made: usize,
@@ -401,6 +409,22 @@ impl SetupCache {
         );
         lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: plan.levels.clone(), leaves: leaves.clone() }));
         leaves
+    }
+
+    /// The table with every calculated column worked out, kept for the table last asked about: on a large mine's rows it
+    /// takes most of a second, and a line's filter asks at each choice. As it's written where one can't be worked out.
+    pub(crate) fn worked_out(&self, table: &Arc<Table>, lookup: ParameterLookup<'_>) -> Arc<Table> {
+        if table.calculated.is_empty() {
+            return table.clone();
+        }
+        let last = lock(&self.held).worked.clone();
+        if let Some(k) = last.filter(|k| Arc::ptr_eq(&k.table, table) && same_read(&k.read, &read_again(&k.read, lookup))) {
+            return k.worked.clone();
+        }
+        let noting = Noting::new(lookup);
+        let worked = crate::table_calc::with_worked_out(table, &|_| true, &noting).ok().and_then(|(w, _)| w).map_or_else(|| table.clone(), Arc::new);
+        lock(&self.held).worked = Some(Arc::new(KeptWorked { table: table.clone(), read: noting.read.into_inner(), worked: worked.clone() }));
+        worked
     }
 
     /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.
