@@ -696,6 +696,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   (await until(() => q<HTMLButtonElement>('[data-slot="schedule-unit"][data-unit="EX1"]')))?.click();
   const ex1 = () => q('[data-slot="schedule-unit-card"][data-unit="EX1"]');
   (await until(() => ex1()?.querySelector<HTMLButtonElement>('[data-unit-tab="path"]')))?.click();
+  // The path opens as text (0133); its table, a click away, is what these steps drive.
+  [...((await until(() => q('[data-slot="unit-path-shown"]')))?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Table')?.click();
   const pathOf = () => q<HTMLElement>('[data-slot="unit-path"]');
   const pathRows = () => [...document.querySelectorAll<HTMLElement>('[data-slot="unit-path-row"]')];
   const levelIn = (row: HTMLElement | undefined, level: string) => row?.querySelector<HTMLInputElement>(`input[data-slot="unit-path-level"][data-level="${level}"]`) ?? null;

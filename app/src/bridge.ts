@@ -1197,6 +1197,12 @@ export interface PathLineView {
   quantity: number;
   hours: number;
   held_above: boolean;
+  /** What its tasks are in groups by (0133), how many, and the first few in the order they're dug. */
+  group: string;
+  groups: number;
+  first_groups: string[];
+  /** What its stays came to in the last run, a unit each: clock hours waited, the groups left early and those given up. */
+  stays: { row: number; unit: string; waited: number; left: string[]; broken: string[] }[];
 }
 /** What the paths cover of a process: open to every unit when no row names it, shared blocks, blocks on no path. */
 export interface PathProcessView {
@@ -1249,6 +1255,22 @@ export interface PathMapView {
 }
 export const schedulePathMap = (schedule: string, process: string | null) => invoke<PathMapView>('schedule_path_map', { schedule, process });
 export const schedulePathOrder = (schedule: string, unit: string) => invoke<PathOrderView>('schedule_path_order', { schedule, unit });
+/** The scheduled table's words as a path line names them (0133): each level's, once each in the table's order, and each
+ *  block by its words' places in them. Read whether or not the check passes. */
+export interface PathWordsView {
+  levels: string[];
+  words: string[][];
+  blocks: number[][];
+}
+export const schedulePathWords = (schedule: string) => invoke<PathWordsView>('schedule_path_words', { schedule });
+/** What a line's tasks can be filtered by, for a process at a place: each field they differ in with its range or its words
+ *  (each with how many tasks), and the asked field's values, low first. */
+export interface LineFieldsView {
+  tasks: number;
+  fields: { name: string; unit: string; range: [number, number] | null; words: [string, number][] }[];
+  values: number[];
+}
+export const scheduleLineFields = (schedule: string, process: string, place: string, field: string | null) => invoke<LineFieldsView>('schedule_line_fields', { schedule, process, place, field });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });
@@ -2999,6 +3021,8 @@ export interface BenchConfig {
   schedule: string | null;
   /** With `--play <project.zdp>`, its schedule played on the Schedule side: ready, frames playing, a year scrubbed (0123, SS2). */
   play: string | null;
+  /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
+  path_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

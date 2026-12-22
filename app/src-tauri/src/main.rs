@@ -111,6 +111,8 @@ fn main() {
             commands::schedule_paths,
             commands::schedule_path_map,
             commands::schedule_path_order,
+            commands::schedule_path_words,
+            commands::schedule_line_fields,
             commands::schedule_period_trace,
             commands::schedule_pick,
             commands::case_headlines,

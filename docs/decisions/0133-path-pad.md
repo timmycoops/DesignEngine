@@ -139,3 +139,54 @@ PP3 the pad; PP4 sorts, groups and the task list. A PR each.
   words, as opened, after a path edit, after an undo and another edit, and after a run: 85 views on the demo, 77 on the
   bench's project and 85 on the large mine. Tests: `stay_cases.rs`, `paths_cases.rs` and `sorts.rs` in `zd-sched`,
   `tests/schedule_paths.rs` in `zd-commands`, each case worked by hand, and the Python session test.
+
+- **PP3, the pad** (branch `schedule/path-pad`). A unit's Path tab opens on its path as text; **Text | Table** puts the
+  table it's stored in a click away.
+  - **The text is the table's rows.** `panels/pathText.ts`, pure and tested, reads rows to text and text back to the same
+    rows, notes included. Blank lines and the way a place is written are kept while the app is open; everything else is in the
+    table. A note after the last line has a row of its own, which digs nothing.
+  - **A path the text can't say** (a row the check refuses in a way no words here can put) says so and points to the table;
+    it's never written over.
+  - **Written on a pause** of 0.7 s once every line reads, as one `schedule.set_path`, one undo; and as the unit is left. A
+    line that doesn't read yet is said on it, nothing is written, and it's still there when the unit is opened again. A
+    line half typed is unfinished, not a mistake.
+  - **It follows the table**: an undo, a stroke on the pit, Split per strip, Copy path to. Only where something here isn't
+    written and the table's path changed as well does it ask which to keep. A blank line or another way to write the same
+    path is not something unwritten.
+  - **The pad leads.** The row over the text says what the cursor's line does or lacks, with a button for each thing it can
+    do about it: start a line, filter it by a value, order it, put a mistake right, move a line above the one that takes
+    all its tasks. The choices list as it's typed: this table's own fields with their range on the tasks the line has, the
+    comparisons, and numbers with how many tasks each keeps, which is the count the line then takes. Enter goes to a new
+    line when the line reads as it is, and takes a choice when it doesn't or one was moved to; Tab always takes it.
+  - **Examples**: eight paths in the table's own strips, blocks and fields, one click each, one undo.
+  - **The pit**: the cursor's line is lit whole, all its rows, with its route; the mouse over a line lights it too; Esc lets
+    it go. Line from pick, New line and Edit on the pit work on the text. A line saved as a named range is written by name.
+  - **A unit keeps its line numbers where its class has lines**, as the two are dug by number; else its lines are numbered
+    from 1. The class's lines are shown under the pad, read-only.
+  - Read by the pad from the engine: `schedule_path_words` (each level's words, in the table's order) and
+    `schedule_line_fields` (the fields a line's tasks differ in, their range, and for one its values).
+
+  The large mine (140,000 tasks), the release app, seconds, each from an app at rest:
+
+  | | The spike | PP3 |
+  |---|---|---|
+  | An edit typed to written, three goes | 2.6 | 2.7, 2.7, 2.9 |
+  | Written and run | 3.5 | 3.5 |
+  | `stay, claim`, written and run | 4.1 | 3.4 |
+  | `groups by` one value over another, written and run | 5.9 | 3.3 |
+  | `pick nearest`, written and run | 6.0 | 3.4 |
+  | The cursor on a line to lit on the pit | 0.17 | 0.2 to 0.3 |
+
+  The spike timed the cursor to the next frame, PP3 to the route drawn, so the last row isn't like for like. A letter takes
+  some 25 ms. The fields to filter by come in 1.5 s the first time after the table changes, then 0.3 s.
+
+  An edit typed within a second of a run takes 5.8 s, as the run's results are read first. Two things held it, and
+  every other view, longer: the play asked again which solids each row is, 3 s with the project held, now read off the
+  session (0060) by the results already read; and each choice of a field worked out every calculated column again, 0.8 s, now
+  kept with the check until the table or a parameter table its formulas read changes (`SetupCache::worked_out`).
+
+  Driven in the app by `--path-pad`, which types, picks and undoes as a planner would, and timed by `--path-pad time:`. The
+  round trip is tested on 4,000 made-up paths (`tests/pathText.test.mjs`).
+
+  Set beside the prototype: the same lines, chips, rail and words after each. The pad is under the pit, as the Equipment page
+  has it (0132), not beside it; and the dates a line is dug come with PP4's tasks in order.

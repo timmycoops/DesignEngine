@@ -2,7 +2,7 @@
 //! deleted, and what the groups a unit stays in came to in a run. Every case is worked out by hand.
 
 use serde_json::json;
-use zd_commands::builtin::{schedule_paths, schedule_setup};
+use zd_commands::builtin::{schedule_line_fields, schedule_path_words, schedule_paths, schedule_setup};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -204,6 +204,77 @@ fn a_unit_s_path_is_written_whole() {
     let r = set(&mut s, "EX1", json!([])).unwrap();
     assert_eq!(r.messages[0], "Base paths: EX1 has no path now: its 2 lines taken away");
     assert_eq!(col(&s, "unit"), ["LD1"]);
+}
+
+/// A note under a unit's last line is kept on a row of its own with the unit and the next line's number, as the pad writes
+/// it, and says nothing to dig: the path's one line has every task (2 strips of 2 seams), and the schedule runs. The
+/// table's words read whatever the check says: S1 and S2, B1, U and L, and the two blocks.
+#[test]
+fn a_note_after_a_path_s_last_line_digs_nothing() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\nprocess order\n");
+    let set = |s: &mut Session, lines: serde_json::Value| s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": lines })).unwrap();
+    set(&mut s, json!([{ "process": "Waste dig", "note": "All of it" }, { "note": "Then the ramp\nask the surveyor" }]));
+    assert_eq!((part(&s, id, "paths", "line"), part(&s, id, "paths", "note")), (vec!["1".into(), "2".into()], vec!["All of it".into(), "Then the ramp\nask the surveyor".to_string()]));
+    let view = schedule_paths(s.setups(), s.project(), id).unwrap();
+    assert_eq!(view.lines.iter().map(|l| (l.row, l.tasks)).collect::<Vec<_>>(), [(1, 4)]);
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1").len(), 4);
+
+    set(&mut s, json!([{ "process": "Haul" }]));
+    assert!(schedule_paths(s.setups(), s.project(), id).unwrap_err().contains("\"Haul\" isn't a process"));
+    let w = schedule_path_words(s.project(), id).unwrap();
+    assert_eq!(w.levels, ["Strip", "Block", "Seam"]);
+    assert_eq!(w.words, [vec!["S1", "S2"], vec!["B1"], vec!["U", "L"]]);
+    assert_eq!(w.blocks, [vec![0, 0], vec![1, 0]]);
+}
+
+/// What a line can be filtered by, worked by hand: strips S1 and S2 of two blocks, seams U and L, waste 10,000 BCM
+/// everywhere, `ash` 8 to 1 down the table with the third blank. The waste is the same on every task, so it isn't
+/// offered, nor is a level. The values are only those of the line's own tasks, low first, exact: strip S2 under 4 has
+/// three, 1, 2 and 3.
+#[test]
+fn a_line_is_filtered_by_the_fields_its_tasks_differ_in() {
+    let mut s = session();
+    let ash = |i: usize| ["8", "7", "", "5", "4", "3", "2", "1"][i].to_string();
+    let id = pit(&mut s, 2, 2, Some(("ash", &ash)), "rule\nprocess order\n");
+    let rows = json!([{ "group": "Poor", "how": "range", "value": "ash: >4" }, { "group": "Good", "how": "range" }]);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Quality", "rows": rows })).unwrap();
+    let ask = |place: &str, field: Option<&str>| schedule_line_fields(s.setups(), s.project(), id, "waste DIG", place, field).unwrap();
+    let all = ask("", Some("ASH"));
+    assert_eq!((all.tasks, all.values.clone()), (8, vec![1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 8.0]), "the blank has no value");
+    assert_eq!(all.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["ash", "Quality"]);
+    assert_eq!(all.fields[0].range, Some([1.0, 8.0]));
+    assert_eq!(all.fields[1].words, [("Poor".to_string(), 3), ("Good".to_string(), 5)]);
+
+    let some = ask("strip: S2; ash: <4", Some("ash"));
+    assert_eq!((some.tasks, some.fields.len(), some.values.clone()), (3, 1, vec![1.0, 2.0, 3.0]), "all three are Good");
+    assert!(schedule_line_fields(s.setups(), s.project(), id, "Haul", "", None).unwrap_err().contains("has no process Haul"));
+}
+
+/// A calculated column is offered to a filter as its formula has it now: kept between one choice and the next, and worked
+/// out again once the parameter it reads or its own formula changes. By hand: S1 costs 10 and S2 20, then 30 and 20, then
+/// twice that.
+#[test]
+fn a_calculated_field_offered_to_a_filter_follows_its_parameter_and_its_formula() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\nprocess order\n");
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let table = sc.table.unwrap();
+    let range = |s: &Session| schedule_line_fields(s.setups(), s.project(), id, "Waste dig", "", None).unwrap().fields.iter().find(|f| f.name == "cost").and_then(|f| f.range);
+    let costs = s.run("parameters.save", json!({ "name": "Costs", "csv": "when strip,cost\nS1,10\nS2,20\n" })).unwrap().outputs[0].id;
+    let formula = |s: &mut Session, by: &str| {
+        let script = format!("def formula(row):\n    row.cost = {by} * lookup(\"Costs\", \"cost\", strip=row.Strip)\n");
+        s.run("table.calculate", json!({ "table": table, "column": { "name": "cost", "script": script, "rule": { "by": "sum" } } })).unwrap();
+    };
+    formula(&mut s, "1");
+    assert_eq!((range(&s), range(&s)), (Some([10.0, 20.0]), Some([10.0, 20.0])));
+    s.run("parameters.save", json!({ "table": costs, "name": "Costs", "csv": "when strip,cost\nS1,30\nS2,20\n" })).unwrap();
+    assert_eq!(range(&s), Some([20.0, 30.0]), "the parameter changed");
+    formula(&mut s, "2");
+    assert_eq!(range(&s), Some([40.0, 60.0]), "the formula changed");
+    s.undo().unwrap();
+    assert_eq!(range(&s), Some([20.0, 30.0]), "and undone");
 }
 
 /// A line in groups by a value, split into a line a strip, walks the strips as it did: S2's ash is the higher, so ash

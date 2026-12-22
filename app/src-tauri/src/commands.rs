@@ -385,8 +385,15 @@ pub struct PickView {
 pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SolidLeavesView, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock();
-        zd_commands::builtin::schedule_solid_leaves(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+        // Read off the session: on a large mine it takes seconds, and an edit made meanwhile would wait for it.
+        let (project, results) = {
+            let mut app = app.lock();
+            let AppInner { session, traces, .. } = &mut *app;
+            live(session, schedule)?;
+            (session.shared_project(), traces.results(session.project(), schedule)?)
+        };
+        let Some(results) = results else { return Ok(Default::default()) };
+        zd_commands::builtin::solid_leaves_of(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -437,6 +444,28 @@ pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<
     blocking(move || {
         let app = app.lock();
         zd_commands::builtin::schedule_path_order(app.session.setups(), app.session.project(), schedule, &unit).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// The scheduled table's words as a path line names them (0133), whether or not the check passes.
+#[tauri::command]
+pub async fn schedule_path_words(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathWordsView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_path_words(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// What a path line can be filtered by, and one field's values on its tasks (0133).
+#[tauri::command]
+pub async fn schedule_line_fields(schedule: ObjectId, process: String, place: String, field: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::LineFieldsView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_line_fields(app.session.setups(), app.session.project(), schedule, &process, &place, field.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -2917,6 +2946,8 @@ pub struct BenchConfig {
     take_in_again: Option<String>,
     /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
     csv_mapping: Option<String>,
+    /// With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3).
+    path_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
@@ -2990,6 +3021,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
+        path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),

@@ -82,13 +82,15 @@ changes the map here first, in its own decision.
   how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).
   Equipment (Paths opens its Across units, 0132 decision 8): its units by class down the page's left, the unit's Path,
   Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
-  tab its lines as a table typed in like a spreadsheet (`SchedulePath.tsx`, `panels/pathLines.ts`), every column on screen, under the pit bar
+  tab its path as text, the pad (0133, PP3; `PathPad.tsx`, its CodeMirror editor `pathEditor.ts`, the text to the Paths
+  table's rows and back `pathText.ts`, pure and tested), the table it's stored in a click away (`PathTable` in
+  `SchedulePath.tsx`, `panels/pathLines.ts`), typed in like a spreadsheet, every column on screen; both under the pit bar
   that colours the solids by units, lines or order with the route drawn (0131, S6c; `SchedulePit.tsx`,
   `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`; a colour a line as in the table, strips, blocks and
   lines named over the view by `PitLabels`), Named ranges under the units, What the paths cover as bars under the table
   (`CoverBars`; Equipment screen plan: the equipment takes the larger share and the view goes to plan, its camera put
   back on leaving), Edit on the pit and Line from pick in the Path
-  group, Across units in the Units group; a calendar or downtime is edited through a scenario that reads
+  group (New line and Line from pick go to the pad while it's shown, by its `PathPadHandle`), Across units in the Units group; a calendar or downtime is edited through a scenario that reads
   it, the deposit and parameter tables open on Tables. New and Copy open their forms under the Scenarios head, Copy's form swapping any
   input on the way (`schedule.copy`); right-click a scenario for its settings, Run, Copy…, Rename (its own tables and
   results follow it) and Delete (with its own tables). The app says scenario; the engine keeps `schedule`. The view is
