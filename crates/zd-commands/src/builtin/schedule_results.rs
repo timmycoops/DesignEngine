@@ -15,15 +15,15 @@ use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCH
 use super::schedule_setup::ResultTableView;
 
 /// The tables a schedule's run wrote: its output, and any a run before S3 wrote (events, by month, by quarter, by
-/// year, by leaf) not yet brought up.
-pub(crate) fn result_tables(project: &Project, schedule: &str) -> Vec<ResultTableView> {
+/// year, by leaf) not yet brought up. `objects` are the project's, its solids left out or not.
+pub(crate) fn result_tables<'a>(objects: impl IntoIterator<Item = &'a std::sync::Arc<zd_core::Object>>, schedule: &str) -> Vec<ResultTableView> {
     let text = |a: &Attributes, key: &str| match a.get(key) {
         Some(AttrValue::Text(t)) => Some(t.clone()),
         _ => None,
     };
     let order: Vec<&str> = std::iter::once(OUTPUT_TABLE).chain(OLDER_RESULT_TABLES).collect();
-    let mut results: Vec<ResultTableView> = project
-        .objects()
+    let mut results: Vec<ResultTableView> = objects
+        .into_iter()
         .filter(|r| matches!(r.body, Body::Table(_)) && text(&r.attributes, SCHEDULE_ATTRIBUTE).as_deref() == Some(schedule))
         .filter_map(|r| text(&r.attributes, SCHEDULE_TABLE_ATTRIBUTE).map(|what| ResultTableView { what, id: r.id, name: r.name.clone() }))
         .collect();
@@ -186,7 +186,7 @@ fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Opt
 
 /// A schedule's output: a run's from S3 on, else the event log a run before it wrote, not yet brought up.
 pub(crate) fn output_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a zd_core::Object, &'a Table)> {
-    let results = result_tables(project, schedule);
+    let results = result_tables(project.objects(), schedule);
     [OUTPUT_TABLE, "events"].iter().find_map(|what| {
         let r = results.iter().find(|r| r.what == *what)?;
         let o = project.object(r.id)?;
@@ -212,8 +212,8 @@ fn first_day(log: &Table) -> Option<chrono::NaiveDate> {
 fn unit_clocks(project: &Project, id: ObjectId, output: &zd_core::Object, units: &[String]) -> Vec<Option<UnitClock>> {
     let kept: Vec<(String, UnitClock)> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
         Some(AttrValue::Text(w)) => zd_sched::clocks_from_words(w),
-        _ => match super::schedule_setup::checked_setup(project, id) {
-            Ok((_, _, _, ready)) => ready.fleet.units.iter().map(|u| u.name.clone()).zip(ready.clocks).collect(),
+        _ => match super::schedule_setup::checked_setup(&super::schedule_held::SetupCache::default(), project, id) {
+            Ok((_, _, _, ready)) => ready.fleet.units.iter().map(|u| u.name.clone()).zip(ready.clocks.iter().cloned()).collect(),
             Err(_) => Vec::new(),
         },
     };
@@ -239,7 +239,7 @@ fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>
 pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<ScheduleResultsView>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(_) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
-    let results = result_tables(project, &o.name);
+    let results = result_tables(project.objects(), &o.name);
     let Some((output, log)) = output_of(project, &o.name) else { return Ok(None) };
 
     // Units in the fleet's order, as the run kept their clocks; any only in the log after.

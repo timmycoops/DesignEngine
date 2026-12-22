@@ -8,7 +8,7 @@ use serde_json::Value;
 use zd_core::{AppliedChange, Body, Change, Colouring, Contours, Dataflow, LayerId, ObjectId, ObjectRef, Project, RunId, same_path};
 use zd_io::{FolderLink, ProjectStore, SavedFile, Snapshot, ZdpStore};
 
-use crate::builtin::{ModelLinks, check_solids_made, seam_links};
+use crate::builtin::{ModelLinks, SetupCache, check_solids_made, seam_links};
 use crate::command::Inputs;
 use crate::control::RunControl;
 use crate::{Code, CommandError, Note, Registry};
@@ -121,6 +121,8 @@ pub struct Session {
     /// What opening converted (Table model, decision 10): a line a table saved before, said on its own (Fields and levels
     /// in the app plan, decision 6).
     converted: Vec<String>,
+    /// What checks of its schedules made, for the next to use where nothing they read has changed.
+    setups: Arc<SetupCache>,
 }
 
 /// A save taken from a session in an instant, to write while the session carries on (decision 0058): the project as
@@ -150,6 +152,7 @@ pub struct RunJob {
     control: Arc<RunControl>,
     clock: Instant,
     record: RunRecord,
+    setups: Arc<SetupCache>,
 }
 
 /// What a run did, to hand to [`Session::end_run`]: its record so far and the changes it asks for. It holds nothing
@@ -184,14 +187,14 @@ impl RunJob {
     /// Runs the command on the project as it was taken. A panic anywhere in it, the geometry included, refuses the run:
     /// commands only read the project, and nothing is applied until they're done (the review of 10 November).
     pub fn run(self) -> RunDone {
-        let RunJob { registry, project, generation, control, clock, mut record } = self;
+        let RunJob { registry, project, generation, control, clock, mut record, setups } = self;
         let made = (|| {
             let command = registry.get(&record.command).ok_or_else(|| CommandError::UnknownCommand(record.command.clone()))?;
             // A module the licence doesn't cover refuses the run before it reads anything (decision 0098).
             if let Some(module) = registry.module_of(&record.command).filter(|m| !crate::modules::is_on(*m)) {
                 return Err(CommandError::NotLicensed { command: record.command.clone(), module });
             }
-            let inputs = Inputs::new(&project, control.clone());
+            let inputs = Inputs::new(&project, control.clone()).with_setups(setups);
             // In place or as new (decision 0091): the command reads its own parameters; `result` is the session's.
             let (own, result) = take_result(&record.params)?;
             let guarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -267,7 +270,7 @@ fn zdp_path(path: &Path) -> PathBuf {
 
 impl Session {
     pub fn new(registry: Registry) -> Self {
-        Session { project: Arc::new(Project::new()), registry: Arc::new(registry), log: Vec::new(), store: None, saved_log_len: 0, open_notes: Vec::new(), converted: Vec::new() }
+        Session { project: Arc::new(Project::new()), registry: Arc::new(registry), log: Vec::new(), store: None, saved_log_len: 0, open_notes: Vec::new(), converted: Vec::new(), setups: Arc::default() }
     }
 
     /// A new project with the engine's own commands.
@@ -300,7 +303,7 @@ impl Session {
         log.push(LogEntry::Opened { path: path.display().to_string(), at_unix_ms: now_ms() });
         // An old folder hasn't been saved as a file yet; a file just read has nothing new to save.
         let saved_log_len = if store.is_some() { log.len() } else { 0 };
-        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: Vec::new(), converted };
+        let mut session = Session { project: Arc::new(project), registry: Arc::new(registry), log, store, saved_log_len, open_notes: Vec::new(), converted, setups: Arc::default() };
         session.relink_beside(&links, path);
         session.rename_older_fields();
         session.own_older_recipes();
@@ -585,6 +588,11 @@ impl Session {
         &self.project
     }
 
+    /// What's kept of its schedules' checks, for the views of them.
+    pub fn setups(&self) -> &SetupCache {
+        &self.setups
+    }
+
     /// The project as it stands, shared and not copied, to read off the session while it carries on (decision 0060).
     pub fn shared_project(&self) -> Arc<Project> {
         self.project.clone()
@@ -659,6 +667,7 @@ impl Session {
     /// cancelling it through [`RunJob::control`], then hand what it did to [`Session::end_run`].
     pub fn begin_run(&self, command: &str, params: Value) -> RunJob {
         RunJob {
+            setups: self.setups.clone(),
             registry: self.registry.clone(),
             project: self.project.clone(),
             generation: self.project.generation(),

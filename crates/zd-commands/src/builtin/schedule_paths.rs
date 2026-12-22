@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, INPUT_COLUMN, ObjectId, ObjectKind, Project, Table};
 
 use super::schedule::SCHEDULES_LAYER;
+use super::schedule_held::SetupCache;
 use super::schedule_setup::{SETUP_PARTS, checked_setup, checked_setup_with, owned_by, rows_written, setup_table, table_object, words_of};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -104,8 +105,9 @@ impl Command for PathsFromRates {
         // the first that fits, which gave the task its priority before.
         let mut differ = String::new();
         if distinct.len() > 1 {
-            let stripped = without_priority(rates);
-            match checked_setup_with(inputs.project(), o.id, Some((&stripped, None))) {
+            // These rates are none of the project's, so they're checked apart from what the session keeps.
+            let stripped = Arc::new(without_priority(rates));
+            match checked_setup_with(&SetupCache::default(), inputs.project(), o.id, Some((stripped, None))) {
                 Ok((_, _, _, ready)) => {
                     let (plan, fleet, assign) = (&ready.plan, &ready.fleet, &ready.assign);
                     let mut count = 0usize;
@@ -356,8 +358,8 @@ pub struct PathsView {
 }
 
 /// What a schedule's paths cover, as its check reads its setup now. Refused while the check doesn't pass, naming why.
-pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, String> {
-    let (_, _, t, ready) = checked_setup(project, id)?;
+pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Result<PathsView, String> {
+    let (_, _, t, ready) = checked_setup(held, project, id)?;
     let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
     let mut view = PathsView::default();
     let where_of = |tasks: &[usize]| -> String {
@@ -374,7 +376,7 @@ pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, Stri
         }
         if blocks.is_empty() { String::new() } else { zd_sched::paths::blocks_in_words(&t, &levels, strip, block, &blocks).map(|w| w.join(" and ")).unwrap_or_default() }
     };
-    let held: Vec<(usize, usize)> = reach.covered();
+    let covered: Vec<(usize, usize)> = reach.covered();
     for (i, r) in reach.rows.iter().enumerate() {
         let place_said = zd_sched::paths::place_said(&r.place, &t.ranges);
         let mut line = PathLineView {
@@ -399,7 +401,7 @@ pub fn schedule_paths(project: &Project, id: ObjectId) -> Result<PathsView, Stri
             }
             line.units.push(fleet.units[u].name.clone());
             for (s, step) in steps.iter().enumerate() {
-                if held.contains(&(u, s)) && step.rows.contains(&r.row) {
+                if covered.contains(&(u, s)) && step.rows.contains(&r.row) {
                     line.held_above = true;
                 }
                 for (k, &task) in step.tasks.iter().enumerate().filter(|(k, _)| step.from[*k] == Some(r.row)) {
@@ -464,7 +466,7 @@ pub struct PathOrderView {
 
 /// A solid's place for a route or a label on the pit: the middle of its box in plan, at its top; none for an object that
 /// isn't a solid.
-fn top_middle(project: &Project, id: ObjectId) -> [f64; 3] {
+pub(crate) fn top_middle(project: &Project, id: ObjectId) -> [f64; 3] {
     let Some(Body::Solid(s)) = project.object(id).map(|o| &o.body) else { return [0.0; 3] };
     s.mesh().bounds().map(|b| [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, b.max[2]]).unwrap_or([0.0; 3])
 }
@@ -496,8 +498,8 @@ pub struct PathMapView {
 
 /// The pit by who takes what for a process (the first process when none is named), as the check reads the setup now.
 /// Refused while the check doesn't pass, and for a process the schedule hasn't.
-pub fn schedule_path_map(project: &Project, id: ObjectId, process: Option<&str>) -> Result<PathMapView, String> {
-    let (o, table_object, t, ready) = checked_setup(project, id)?;
+pub fn schedule_path_map(held: &SetupCache, project: &Project, id: ObjectId, process: Option<&str>) -> Result<PathMapView, String> {
+    let (o, table_object, t, ready) = checked_setup(held, project, id)?;
     let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
     let names: Vec<String> = plan.processes.iter().map(|p| p.name.clone()).collect();
     let p = match process.map(str::trim).filter(|w| !w.is_empty()) {
@@ -525,12 +527,13 @@ pub fn schedule_path_map(project: &Project, id: ObjectId, process: Option<&str>)
         .collect();
     let mut out = PathMapView { units: fleet.units.iter().map(|u| u.name.clone()).collect(), processes: names.clone(), process: names.get(p).cloned().unwrap_or_default(), to_block: plan.block + 1, open: reach.open.get(p).copied().unwrap_or(false), ..PathMapView::default() };
     let (mut shared, mut none, mut solids) = (0usize, 0usize, 0usize);
-    for (solid, leaf) in super::schedule_setup::table_solids(project, table_object, &t, plan) {
-        out.ids.push(solid.to_string());
+    for solid in held.solid_leaves(project, table_object, &t, plan).iter() {
+        let leaf = solid.leaf;
+        out.ids.push(solid.id.clone());
         out.words.push(plan.words[leaf].clone());
         out.task.push(task[leaf]);
         out.takers.push(takers[leaf].clone());
-        out.at.push(top_middle(project, solid));
+        out.at.push(solid.top);
         if task[leaf] {
             solids += 1;
             match takers[leaf].len() {
@@ -553,8 +556,8 @@ pub fn schedule_path_map(project: &Project, id: ObjectId, process: Option<&str>)
 
 /// A unit's path in its order on the table's solids, as its check reads its setup now. Refused while the check doesn't
 /// pass, naming why, and for a unit the equipment hasn't.
-pub fn schedule_path_order(project: &Project, id: ObjectId, unit: &str) -> Result<PathOrderView, String> {
-    let (o, table_object, t, ready) = checked_setup(project, id)?;
+pub fn schedule_path_order(held: &SetupCache, project: &Project, id: ObjectId, unit: &str) -> Result<PathOrderView, String> {
+    let (o, table_object, t, ready) = checked_setup(held, project, id)?;
     let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
     let u = fleet.units.iter().position(|x| x.name.eq_ignore_ascii_case(unit.trim())).ok_or_else(|| format!("{} has no unit {unit}", o.name))?;
     // Each leaf's first place on the path: its number, line, paths row and whether it was taken on by hand.
@@ -574,9 +577,9 @@ pub fn schedule_path_order(project: &Project, id: ObjectId, unit: &str) -> Resul
     // A solid shown: its place on the path, id, line, paths row, whether by hand, and its top middle.
     type Shown = (u32, String, f64, Option<usize>, bool, [f64; 3]);
     let mut shown: Vec<Shown> = Vec::new();
-    for (solid, leaf) in super::schedule_setup::table_solids(project, table_object, &t, plan) {
-        if let Some((k, line, row, by_hand)) = first[leaf] {
-            shown.push((k, solid.to_string(), line, row, by_hand, top_middle(project, solid)));
+    for solid in held.solid_leaves(project, table_object, &t, plan).iter() {
+        if let Some((k, line, row, by_hand)) = first[solid.leaf] {
+            shown.push((k, solid.id.clone(), line, row, by_hand, solid.top));
         }
     }
     shown.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));

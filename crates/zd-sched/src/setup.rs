@@ -2,13 +2,15 @@
 //! the scheduled table and says, a line a part, what's wrong in a planner's words; a run is refused while a line that
 //! refuses fails. What it read, it hands to the run, so a run and its check never read the setup two ways.
 
+use std::sync::Arc;
+
 use chrono::NaiveDate;
 use zd_core::{ColumnValues, Table};
 
 use crate::assign::Assign;
 use crate::paths::{self, Reach};
 use crate::calendar::{Downtime, Timeline, UnitClock};
-use crate::inputs::{self, Fleet, Process};
+use crate::inputs::{self, Calendars, Fleet, Process};
 use crate::deps::{default_rules, rules_from_table};
 use crate::groups::{self, Groups, Places};
 use crate::params::Params;
@@ -74,12 +76,13 @@ pub struct CheckLine {
     pub said: String,
 }
 
-/// What the check read, ready for a run.
+/// What the check read, ready for a run. The tasks, the fleet and the rates are shared with the [`CheckBase`] they came
+/// from: on a large mine they are most of what a check makes.
 #[derive(Debug, Clone)]
 pub struct Prepared {
-    pub plan: Plan,
-    pub fleet: Fleet,
-    pub assign: Assign,
+    pub plan: Arc<Plan>,
+    pub fleet: Arc<Fleet>,
+    pub assign: Arc<Assign>,
     /// Each unit's path worked out: what it may dig and in what order.
     pub reach: Reach,
     pub line: Timeline,
@@ -257,211 +260,244 @@ fn paths_said(plan: &Plan, fleet: &Fleet, reach: &Reach, table: &Table) -> Strin
     out.join(" ")
 }
 
+const LINKED: &str = "Every process is linked to a field";
+const CALENDARS: &str = "Calendars and downtime read";
+const FLEET: &str = "Every unit has a calendar; every rates row names a unit or class";
+const TASKS: &str = "Every task has a unit that may do it";
+const PATHS: &str = "What the paths cover";
+const DEPS: &str = "Dependencies link the tasks, with no loop";
+const GROUPS: &str = "Groups made";
+const IDLE: &str = "Units no row gives a task";
+const CAPACITY: &str = "Capacity, the first year";
+
 /// The check before a run.
 pub fn check(s: SetupTables<'_>) -> Check {
-    const LINKED: &str = "Every process is linked to a field";
-    const CALENDARS: &str = "Calendars and downtime read";
-    const FLEET: &str = "Every unit has a calendar; every rates row names a unit or class";
-    const TASKS: &str = "Every task has a unit that may do it";
-    const PATHS: &str = "What the paths cover";
-    const DEPS: &str = "Dependencies link the tasks, with no loop";
-    const GROUPS: &str = "Groups made";
-    const IDLE: &str = "Units no row gives a task";
-    const CAPACITY: &str = "Capacity, the first year";
+    CheckBase::new(s).check(s.table, s.paths)
+}
 
-    let mut lines = Vec::new();
-    let processes = inputs::processes_from_table(s.processes).and_then(|all| linked(s.table, &all));
-    let calendars = inputs::calendars_from_table(s.calendars);
-    let downtime = s.downtime.map_or(Ok(Vec::new()), inputs::downtime_from_table);
-    lines.push(line(Part::Processes, LINKED, processes.as_ref().map(|p| p.2.clone()).map_err(Clone::clone)));
+/// The part of the check that doesn't read the paths: the processes, fleet, calendars and groups, the tasks and their
+/// links, and the rates against them. Kept, an edit to a path is checked again without making any of it again.
+#[derive(Debug, Clone)]
+pub struct CheckBase {
+    /// The check's lines before the paths are read.
+    lines: Vec<CheckLine>,
+    processes: Result<(Vec<Process>, Vec<String>, String), String>,
+    calendars: Result<Calendars, String>,
+    downtime: Result<Vec<Downtime>, String>,
+    fleet: Result<Arc<Fleet>, (Part, String)>,
+    /// The table with its groupings on it as levels; none where it has none.
+    with_groups: Option<Table>,
+    plan: Result<Arc<Plan>, (Part, String)>,
+    /// None where the plan or the fleet stops it.
+    assign: Result<Option<Arc<Assign>>, (Part, String)>,
+}
 
-    // The fleet needs the processes and the calendars.
-    let fleet: Result<Fleet, (Part, String)> = match (&processes, &calendars) {
-        (Ok((worked, off, _)), Ok(cals)) => {
-            let equipment = match s.equipment.map(|t| inputs::equipment_from_table(t, cals)) {
-                Some(Err(e)) => Err((Part::Equipment, e)),
-                Some(Ok(units)) => Ok(Some(units)),
-                None => Ok(None),
-            };
-            equipment.and_then(|units| inputs::fleet_from_table(s.rates, worked, off, units, cals).map_err(|e| (Part::Rates, e)))
+impl CheckBase {
+    /// Everything of a check but its paths, which `s` may give and are left unread.
+    pub fn new(s: SetupTables<'_>) -> CheckBase {
+        let mut lines = Vec::new();
+        let processes = inputs::processes_from_table(s.processes).and_then(|all| linked(s.table, &all));
+        let calendars = inputs::calendars_from_table(s.calendars);
+        let downtime = s.downtime.map_or(Ok(Vec::new()), inputs::downtime_from_table);
+        lines.push(line(Part::Processes, LINKED, processes.as_ref().map(|p| p.2.clone()).map_err(Clone::clone)));
+
+        // The fleet needs the processes and the calendars.
+        let fleet: Result<Arc<Fleet>, (Part, String)> = match (&processes, &calendars) {
+            (Ok((worked, off, _)), Ok(cals)) => {
+                let equipment = match s.equipment.map(|t| inputs::equipment_from_table(t, cals)) {
+                    Some(Err(e)) => Err((Part::Equipment, e)),
+                    Some(Ok(units)) => Ok(Some(units)),
+                    None => Ok(None),
+                };
+                equipment.and_then(|units| inputs::fleet_from_table(s.rates, worked, off, units, cals).map(Arc::new).map_err(|e| (Part::Rates, e)))
+            }
+            _ => Err((Part::Rates, String::new())),
+        };
+
+        // Calendars and downtime: read, and every downtime row naming a calendar, class or unit.
+        let cal_line = match (&calendars, &downtime) {
+            (Err(e), _) => Err((Part::Calendars, e.clone())),
+            (_, Err(e)) => Err((Part::Downtime, e.clone())),
+            (Ok(cals), Ok(down)) => {
+                let stray: Vec<String> = match &fleet {
+                    Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !f.units.iter().any(|u| u.is(&d.who))).map(|d| d.who.clone()).collect(),
+                    Err(_) => Vec::new(),
+                };
+                if stray.is_empty() {
+                    let names: Vec<String> = cals.list.iter().map(|c| if c.name.is_empty() { "one".to_string() } else { c.name.clone() }).collect();
+                    Ok(format!("{} calendar{} ({}); {} downtime row{}.", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", "), down.len(), if down.len() == 1 { "" } else { "s" }))
+                } else {
+                    Err((Part::Downtime, format!("downtime names {}, no calendar, class or unit.", and(&stray))))
+                }
+            }
+        };
+        lines.push(match cal_line {
+            Ok(said) => line(Part::Calendars, CALENDARS, Ok(said)),
+            Err((part, e)) => line(part, CALENDARS, Err(e)),
+        });
+
+        // The groups, worked out before the tasks are linked.
+        let no_places = Places::default();
+        let no_params = Params::default();
+        let grouped: Result<Groups, String> = match s.groups {
+            None => Ok(Groups::default()),
+            Some(t) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out_with(s.table, &rows, s.places.unwrap_or(&no_places), s.params.unwrap_or(&no_params))),
+        };
+        if s.groups.is_some() {
+            lines.push(match &grouped {
+                Ok(g) if g.list.is_empty() => line(Part::Groups, GROUPS, Ok("no rows, so each block is its own group.".into())),
+                Ok(g) => line(Part::Groups, GROUPS, Ok(format!("{}.", g.said(s.table)))),
+                Err(e) => line(Part::Groups, GROUPS, Err(e.clone())),
+            });
         }
-        _ => Err((Part::Rates, String::new())),
-    };
+        let with_groups = grouped.as_ref().ok().filter(|g| !g.list.is_empty()).map(|g| g.on(s.table));
+        let table = with_groups.as_ref().unwrap_or(s.table);
 
-    // Calendars and downtime: read, and every downtime row naming a calendar, class or unit.
-    let cal_line = match (&calendars, &downtime) {
-        (Err(e), _) => Err((Part::Calendars, e.clone())),
-        (_, Err(e)) => Err((Part::Downtime, e.clone())),
-        (Ok(cals), Ok(down)) => {
-            let stray: Vec<String> = match &fleet {
-                Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !f.units.iter().any(|u| u.is(&d.who))).map(|d| d.who.clone()).collect(),
-                Err(_) => Vec::new(),
-            };
-            if stray.is_empty() {
-                let names: Vec<String> = cals.list.iter().map(|c| if c.name.is_empty() { "one".to_string() } else { c.name.clone() }).collect();
-                Ok(format!("{} calendar{} ({}); {} downtime row{}.", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", "), down.len(), if down.len() == 1 { "" } else { "s" }))
-            } else {
-                Err((Part::Downtime, format!("downtime names {}, no calendar, class or unit.", and(&stray))))
+        // The plan and the assignment.
+        let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
+        let plan = match (&processes, &rules, &grouped) {
+            (Ok(_), _, Err(_)) => Err((Part::Groups, String::new())),
+            (Ok((worked, ..)), Ok(rules), Ok(g)) => plan_tasks_setup(s.table, worked, rules, g, s.params.unwrap_or(&no_params)).map(Arc::new).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
+            (Ok(_), Err(e), _) => Err((Part::Dependencies, e.clone())),
+            (Err(_), ..) => Err((Part::Processes, String::new())),
+        };
+        lines.push(match &plan {
+            Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.", plan.links_said()))),
+            Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.", plan.links_said()))),
+            Err((Part::Dependencies, e)) => line(Part::Dependencies, DEPS, Err(e.clone())),
+            Err(_) => waits(Part::Dependencies, DEPS),
+        });
+        let assign = match (&plan, &fleet) {
+            (Ok(plan), Ok(fleet)) => Assign::new(table, plan, fleet).map(|a| Some(Arc::new(a))).map_err(|e| (Part::Rates, e)),
+            _ => Ok(None),
+        };
+        lines.push(match (&fleet, &assign) {
+            (Err((_, e)), _) if e.is_empty() => waits(Part::Rates, FLEET),
+            (Err((part, e)), _) => line(*part, FLEET, Err(e.clone())),
+            (_, Err((part, e))) => line(*part, FLEET, Err(e.clone())),
+            (Ok(f), Ok(_)) => {
+                let cals: std::collections::BTreeSet<String> = f.units.iter().map(|u| u.calendar.to_lowercase()).collect();
+                let counted: Vec<String> = f.units.iter().filter(|u| u.count != 1.0).map(|u| format!("{} ×{}", u.name, u.count)).collect();
+                let counted = if counted.is_empty() { String::new() } else { format!(" ({})", counted.join(", ")) };
+                let (n, c) = (f.units.len(), cals.len());
+                line(Part::Equipment, FLEET, Ok(format!("{n} unit{}{counted} on {c} calendar{}; {} rates rows.", if n == 1 { "" } else { "s" }, if c == 1 { "" } else { "s" }, f.rows.len())))
+            }
+        });
+
+        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, plan, assign }
+    }
+
+    /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
+    /// `scheduled` is the table the base was made from.
+    pub fn check(&self, scheduled: &Table, paths: Option<&Table>) -> Check {
+        let CheckBase { processes, calendars, downtime, fleet, plan, .. } = self;
+        let mut lines = self.lines.clone();
+        let table = self.with_groups.as_ref().unwrap_or(scheduled);
+
+        // The paths, read once the fleet and the plan are.
+        let reach: Result<Option<Reach>, String> = match (processes, plan, fleet, &self.assign) {
+            (Ok((worked, off, _)), Ok(plan), Ok(fleet), Ok(Some(assign))) => match paths {
+                None => Ok(Some(Reach::everywhere(table, plan, fleet, assign))),
+                Some(t) => paths::paths_from_table(t, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map(Some),
+            },
+            _ => Ok(None),
+        };
+        if let Err(e) = &reach {
+            lines.push(line(Part::Paths, PATHS, Err(e.clone())));
+        }
+
+        let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(Some(reach)), Ok(cals), Ok(down)) = (plan, fleet, &self.assign, reach, calendars, downtime) else {
+            // A plan the table can't give is said on the tasks line; the rest wait.
+            match plan {
+                Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
+                _ => lines.push(waits(Part::Rates, TASKS)),
+            }
+            return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
+        };
+        if plan.tasks.is_empty() {
+            lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
+            return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
+        }
+
+        // Every task with a unit whose path reaches it, and each task's fastest rate there.
+        let units = fleet.units.len();
+        let mut best = vec![0.0f64; plan.tasks.len()];
+        let mut gives = vec![false; units];
+        let mut on = vec![vec![false; plan.processes.len()]; units];
+        for (t, task) in plan.tasks.iter().enumerate() {
+            for &(u, s, k) in &reach.holders[t] {
+                best[t] = best[t].max(reach.steps[u][s].fits[k].rate);
+                gives[u] = true;
+                on[u][task.process] = true;
             }
         }
-    };
-    lines.push(match cal_line {
-        Ok(said) => line(Part::Calendars, CALENDARS, Ok(said)),
-        Err((part, e)) => line(part, CALENDARS, Err(e)),
-    });
-
-    // The groups, worked out before the tasks are linked.
-    let no_places = Places::default();
-    let no_params = Params::default();
-    let grouped: Result<Groups, String> = match s.groups {
-        None => Ok(Groups::default()),
-        Some(t) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out_with(s.table, &rows, s.places.unwrap_or(&no_places), s.params.unwrap_or(&no_params))),
-    };
-    if s.groups.is_some() {
-        lines.push(match &grouped {
-            Ok(g) if g.list.is_empty() => line(Part::Groups, GROUPS, Ok("no rows, so each block is its own group.".into())),
-            Ok(g) => line(Part::Groups, GROUPS, Ok(format!("{}.", g.said(s.table)))),
-            Err(e) => line(Part::Groups, GROUPS, Err(e.clone())),
-        });
-    }
-    let with_groups = grouped.as_ref().ok().filter(|g| !g.list.is_empty()).map(|g| g.on(s.table));
-    let table = with_groups.as_ref().unwrap_or(s.table);
-
-    // The plan and the assignment.
-    let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
-    let plan = match (&processes, &rules, &grouped) {
-        (Ok(_), _, Err(_)) => Err((Part::Groups, String::new())),
-        (Ok((worked, ..)), Ok(rules), Ok(g)) => plan_tasks_setup(s.table, worked, rules, g, s.params.unwrap_or(&no_params)).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
-        (Ok(_), Err(e), _) => Err((Part::Dependencies, e.clone())),
-        (Err(_), ..) => Err((Part::Processes, String::new())),
-    };
-    lines.push(match &plan {
-        Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.", plan.links_said()))),
-        Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.", plan.links_said()))),
-        Err((Part::Dependencies, e)) => line(Part::Dependencies, DEPS, Err(e.clone())),
-        Err(_) => waits(Part::Dependencies, DEPS),
-    });
-    let assign = match (&plan, &fleet) {
-        (Ok(plan), Ok(fleet)) => Assign::new(table, plan, fleet).map(Some).map_err(|e| (Part::Rates, e)),
-        _ => Ok(None),
-    };
-    lines.push(match (&fleet, &assign) {
-        (Err((_, e)), _) if e.is_empty() => waits(Part::Rates, FLEET),
-        (Err((part, e)), _) => line(*part, FLEET, Err(e.clone())),
-        (_, Err((part, e))) => line(*part, FLEET, Err(e.clone())),
-        (Ok(f), Ok(_)) => {
-            let cals: std::collections::BTreeSet<String> = f.units.iter().map(|u| u.calendar.to_lowercase()).collect();
-            let counted: Vec<String> = f.units.iter().filter(|u| u.count != 1.0).map(|u| format!("{} ×{}", u.name, u.count)).collect();
-            let counted = if counted.is_empty() { String::new() } else { format!(" ({})", counted.join(", ")) };
-            let (n, c) = (f.units.len(), cals.len());
-            line(Part::Equipment, FLEET, Ok(format!("{n} unit{}{counted} on {c} calendar{}; {} rates rows.", if n == 1 { "" } else { "s" }, if c == 1 { "" } else { "s" }, f.rows.len())))
+        let mut orphans = Vec::new();
+        for (p, process) in plan.processes.iter().enumerate() {
+            let none: Vec<usize> = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] <= 0.0).collect();
+            let Some(&first) = none.first() else { continue };
+            let leaf = plan.task_words(first);
+            let leaf = leaf.split_once(" on ").map_or(leaf.clone(), |(_, l)| l.to_string());
+            let n = none.len();
+            let tasks = format!("{} task{}", amount(n as f64), if n == 1 { "" } else { "s" });
+            // On a process with paths, a task a unit has a rate for but no path reaches is on no path: said where.
+            let rated = none.iter().any(|&t| (0..units).any(|u| assign.fit(fleet, u, &plan.tasks[t]).is_some()));
+            if reach.open[p] || !rated {
+                orphans.push(format!("{}: {tasks} no unit may do, first {leaf}.", process.name));
+            } else {
+                let quantity: f64 = none.iter().map(|&t| plan.tasks[t].quantity).sum();
+                orphans.push(format!("{}: {tasks} on no path ({}{}): {}.", process.name, amount(quantity), unit_words(plan, p), where_tasks(scheduled, plan, &none).unwrap_or(format!("first {leaf}"))));
+            }
         }
-    });
-
-    // The paths, read once the fleet and the plan are.
-    let reach: Result<Option<Reach>, String> = match (&processes, &plan, &fleet, &assign) {
-        (Ok((worked, off, _)), Ok(plan), Ok(fleet), Ok(Some(assign))) => match s.paths {
-            None => Ok(Some(Reach::everywhere(table, plan, fleet, assign))),
-            Some(t) => paths::paths_from_table(t, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map(Some),
-        },
-        _ => Ok(None),
-    };
-    if let Err(e) = &reach {
-        lines.push(line(Part::Paths, PATHS, Err(e.clone())));
-    }
-
-    let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(Some(reach)), Ok(cals), Ok(down)) = (plan.as_ref(), fleet.as_ref(), assign, reach, calendars.as_ref(), downtime.as_ref()) else {
-        // A plan the table can't give is said on the tasks line; the rest wait.
-        match &plan {
-            Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
-            _ => lines.push(waits(Part::Rates, TASKS)),
-        }
-        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok()) };
-    };
-    if plan.tasks.is_empty() {
-        lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
-        return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
-    }
-
-    // Every task with a unit whose path reaches it, and each task's fastest rate there.
-    let units = fleet.units.len();
-    let mut best = vec![0.0f64; plan.tasks.len()];
-    let mut gives = vec![false; units];
-    let mut on = vec![vec![false; plan.processes.len()]; units];
-    for (t, task) in plan.tasks.iter().enumerate() {
-        for &(u, s, k) in &reach.holders[t] {
-            best[t] = best[t].max(reach.steps[u][s].fits[k].rate);
-            gives[u] = true;
-            on[u][task.process] = true;
-        }
-    }
-    let mut orphans = Vec::new();
-    for (p, process) in plan.processes.iter().enumerate() {
-        let none: Vec<usize> = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] <= 0.0).collect();
-        let Some(&first) = none.first() else { continue };
-        let leaf = plan.task_words(first);
-        let leaf = leaf.split_once(" on ").map_or(leaf.clone(), |(_, l)| l.to_string());
-        let n = none.len();
-        let tasks = format!("{} task{}", amount(n as f64), if n == 1 { "" } else { "s" });
-        // On a process with paths, a task a unit has a rate for but no path reaches is on no path: said where.
-        let rated = none.iter().any(|&t| (0..units).any(|u| assign.fit(fleet, u, &plan.tasks[t]).is_some()));
-        if reach.open[p] || !rated {
-            orphans.push(format!("{}: {tasks} no unit may do, first {leaf}.", process.name));
+        lines.push(if orphans.is_empty() {
+            line(Part::Rates, TASKS, Ok(format!("{} tasks, each with a unit that may do it.", amount(plan.tasks.len() as f64))))
         } else {
-            let quantity: f64 = none.iter().map(|&t| plan.tasks[t].quantity).sum();
-            orphans.push(format!("{}: {tasks} on no path ({}{}): {}.", process.name, amount(quantity), unit_words(plan, p), where_tasks(s.table, plan, &none).unwrap_or(format!("first {leaf}"))));
-        }
-    }
-    lines.push(if orphans.is_empty() {
-        line(Part::Rates, TASKS, Ok(format!("{} tasks, each with a unit that may do it.", amount(plan.tasks.len() as f64))))
-    } else {
-        line(Part::Rates, TASKS, Err(orphans.join(" ")))
-    });
-
-    lines.push(CheckLine { part: Part::Paths, title: PATHS, ok: true, refuses: false, said: paths_said(plan, fleet, &reach, s.table) });
-
-    let idle: Vec<String> = (0..units).filter(|&u| !gives[u]).map(|u| fleet.units[u].name.clone()).collect();
-    lines.push(CheckLine {
-        part: Part::Rates,
-        title: IDLE,
-        ok: true,
-        refuses: false,
-        said: if idle.is_empty() { "every unit has work it may do.".into() } else { format!("{} would never work: no task on {} path has a rate for {}.", and(&idle), if idle.len() == 1 { "its" } else { "their" }, if idle.len() == 1 { "it" } else { "them" }) },
-    });
-
-    // Each unit's clock from the schedule's start: the earliest first day of the calendars its units use.
-    let start: NaiveDate = fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar");
-    let clocks: Vec<UnitClock> = fleet.units.iter().map(|u| UnitClock::new(start, cals.named(&u.calendar).expect("read with its calendar"), &own(down, u), u.arrives, u.leaves, u.count)).collect();
-
-    // Capacity: each process's hours of work at the fastest unit that may do each task, against its units' operating
-    // hours in the first year.
-    let year = 24.0 * 365.0;
-    let mut cap = Vec::new();
-    let mut capacity = Vec::new();
-    let mut shared = false;
-    for (p, process) in plan.processes.iter().enumerate() {
-        let work: f64 = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] > 0.0).map(|t| plan.tasks[t].quantity / best[t]).sum();
-        let who: Vec<usize> = (0..units).filter(|&u| on[u][p]).collect();
-        shared |= who.iter().any(|&u| on[u].iter().filter(|x| **x).count() > 1);
-        let hours: f64 = who.iter().map(|&u| clocks[u].op_at(year)).sum();
-        let names: Vec<String> = who.iter().map(|&u| fleet.units[u].name.clone()).collect();
-        capacity.push(Capacity { process: process.name.clone(), work, units: names.clone(), hours });
-        cap.push(if who.is_empty() {
-            format!("{}: {} h of work and no unit.", process.name, amount(work))
-        } else {
-            format!("{}: {} h of work; {} give{} {} h in the first year.", process.name, amount(work), and(&names), if names.len() == 1 { "s" } else { "" }, amount(hours))
+            line(Part::Rates, TASKS, Err(orphans.join(" ")))
         });
-    }
-    if shared {
-        cap.push("A unit on two processes is counted in each.".into());
-    }
-    lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
-    let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign, reach, line: Timeline { start }, clocks: Vec::new() };
-    let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
-    let prepared = Prepared { clocks, ..prepared };
-    let rules = rule_links(Some(&prepared.plan));
-    Check { lines, prepared: Some(prepared), capacity, unit_hours, rules }
+        lines.push(CheckLine { part: Part::Paths, title: PATHS, ok: true, refuses: false, said: paths_said(plan, fleet, &reach, scheduled) });
+
+        let idle: Vec<String> = (0..units).filter(|&u| !gives[u]).map(|u| fleet.units[u].name.clone()).collect();
+        lines.push(CheckLine {
+            part: Part::Rates,
+            title: IDLE,
+            ok: true,
+            refuses: false,
+            said: if idle.is_empty() { "every unit has work it may do.".into() } else { format!("{} would never work: no task on {} path has a rate for {}.", and(&idle), if idle.len() == 1 { "its" } else { "their" }, if idle.len() == 1 { "it" } else { "them" }) },
+        });
+
+        // Each unit's clock from the schedule's start: the earliest first day of the calendars its units use.
+        let start: NaiveDate = fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar");
+        let clocks: Vec<UnitClock> = fleet.units.iter().map(|u| UnitClock::new(start, cals.named(&u.calendar).expect("read with its calendar"), &own(down, u), u.arrives, u.leaves, u.count)).collect();
+
+        // Capacity: each process's hours of work at the fastest unit that may do each task, against its units' operating
+        // hours in the first year.
+        let year = 24.0 * 365.0;
+        let mut cap = Vec::new();
+        let mut capacity = Vec::new();
+        let mut shared = false;
+        for (p, process) in plan.processes.iter().enumerate() {
+            let work: f64 = (0..plan.tasks.len()).filter(|&t| plan.tasks[t].process == p && best[t] > 0.0).map(|t| plan.tasks[t].quantity / best[t]).sum();
+            let who: Vec<usize> = (0..units).filter(|&u| on[u][p]).collect();
+            shared |= who.iter().any(|&u| on[u].iter().filter(|x| **x).count() > 1);
+            let hours: f64 = who.iter().map(|&u| clocks[u].op_at(year)).sum();
+            let names: Vec<String> = who.iter().map(|&u| fleet.units[u].name.clone()).collect();
+            capacity.push(Capacity { process: process.name.clone(), work, units: names.clone(), hours });
+            cap.push(if who.is_empty() {
+                format!("{}: {} h of work and no unit.", process.name, amount(work))
+            } else {
+                format!("{}: {} h of work; {} give{} {} h in the first year.", process.name, amount(work), and(&names), if names.len() == 1 { "s" } else { "" }, amount(hours))
+            });
+        }
+        if shared {
+            cap.push("A unit on two processes is counted in each.".into());
+        }
+        lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
+
+        let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
+        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks };
+        let rules = rule_links(Some(&prepared.plan));
+        Check { lines, prepared: Some(prepared), capacity, unit_hours, rules }
+    }
 }
 
 #[cfg(test)]

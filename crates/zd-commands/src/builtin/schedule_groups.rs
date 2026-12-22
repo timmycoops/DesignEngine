@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, INPUT_COLUMN, ObjectId, Project, Table};
 
-use super::schedule::{Given, SCHEDULES_LAYER, params_for, places_always, work_out};
+use super::schedule::{Given, SCHEDULES_LAYER, leaf_extents, params_for, plan_strings, work_out};
 use super::schedule_setup::{SETUP_PARTS, rows_written, setup_table, table_object, words_of};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -91,7 +91,8 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
     }
 
     let layer_of = |o: &zd_core::Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
-    let places = places_always(project.objects().map(|o| &**o), &layer_of, &table_object, &table);
+    let all = || project.objects().map(|o| &**o);
+    let places = zd_sched::Places { extents: leaf_extents(all(), &table_object, &table), strings: plan_strings(all(), &layer_of) };
     let mut extents: Vec<Option<[f64; 4]>> = vec![None; blocks.len()];
     for (r, e) in places.extents.iter().enumerate() {
         let Some(e) = e else { continue };

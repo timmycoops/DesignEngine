@@ -59,6 +59,7 @@ mod table_fields;
 mod table_import;
 mod schedule;
 mod schedule_groups;
+mod schedule_held;
 mod schedule_named;
 mod schedule_fields;
 mod schedule_path_edits;
@@ -133,6 +134,7 @@ pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPr
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_fields::ReportFieldView;
+pub use schedule_held::SetupCache;
 pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SplitPathLine, SplitPathLineParams};
 pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathMapView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_map, schedule_path_order, schedule_paths};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};

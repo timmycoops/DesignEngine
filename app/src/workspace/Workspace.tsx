@@ -35,9 +35,13 @@ import { TablesSidePanel } from '@/panels/TablesSidePanel';
 import { ScheduleSidePanel } from '@/panels/ScheduleSide';
 import { setScheduleShower } from './scheduleSide';
 import { setSideNow } from './sideNow';
+import { OnDesign } from './WhileShown';
 import { type Dock, isItem, type PanelId, PANELS, panelSide, TOOL_DOCK_WIDTH } from './panels';
 import { openItem, poppedNow, type Section, setPopped, setPopper } from './tablesSide';
 import type { Side } from '@/tools';
+
+/** The Tables and Schedule sides' own panels. */
+const OWN_PANELS: readonly string[] = ['tables', 'schedule'];
 
 /** What each panel draws. A panel in the list with nothing to draw doesn't compile. */
 const components: Record<PanelId | 'viewport' | (typeof RETIRED)[number], () => ReactNode> = {
@@ -72,6 +76,22 @@ const components: Record<PanelId | 'viewport' | (typeof RETIRED)[number], () => 
   licence: LicencePanel,
   viewcontrols: ViewControlsPanel,
 };
+
+/**
+ * The panels as the dock draws them: Design's follow the project only while Design is in front. The view is drawn on
+ * every side, and the other sides' own panels see to what of theirs is in sight.
+ */
+const drawn = Object.fromEntries(
+  Object.entries(components).map(([id, Panel]) => {
+    if (id === 'viewport' || OWN_PANELS.includes(id)) return [id, Panel];
+    const OnDesignOnly = () => (
+      <OnDesign>
+        <Panel />
+      </OnDesign>
+    );
+    return [id, OnDesignOnly];
+  }),
+) as typeof components;
 
 /**
  * Tabs a layout saved before may hold that the app no longer has: the Objects table, now Objects in the Tables tab
@@ -840,7 +860,7 @@ export function Workspace({
           {strip('top')}
           <div ref={room} className="min-h-0 flex-1">
             <DockviewReact
-              components={components}
+              components={drawn}
               tabComponents={tabComponents}
               rightHeaderActionsComponent={GroupActions}
               onReady={ready}

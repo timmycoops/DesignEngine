@@ -537,7 +537,7 @@ fn a_solid_of_a_scheduled_table_moved_since_it_ran_is_said_in_the_schedule_s_che
     s.run("object.transform", json!({ "objects": [block], "transform": { "kind": "move", "by": [1.0, 0.0, 0.0] } })).unwrap();
     let said = zd_commands::builtin::schedule_table_state(s.project(), s.log(), schedule);
     assert_eq!(said.as_deref(), Some(format!("{table_name} is out of date: 1 block changed since it ran. Run it on the Tables side, then Run again to schedule it as it is.").as_str()));
-    let view = zd_commands::builtin::schedule_setup_logged(s.project(), s.log(), schedule).unwrap();
+    let view = zd_commands::builtin::schedule_setup_logged(s.setups(), s.project(), s.log(), schedule).unwrap();
     let line = view.check.iter().find(|l| l.title == "The table is up to date").expect("said in the check");
     assert!(!line.ok && !line.refuses, "said, never refused");
     assert!(zd_commands::builtin::schedule_setup(s.project(), schedule).unwrap().check.iter().all(|l| l.title != "The table is up to date"), "the page without the log says nothing of it");

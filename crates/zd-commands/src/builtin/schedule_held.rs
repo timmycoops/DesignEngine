@@ -1,0 +1,388 @@
+//! What a schedule's check made of its setup, kept so the next view asks for it instead of making it again.
+//!
+//! A check works out the scheduled table's calculated columns, makes its tasks and links them, and reads the rates
+//! against them; on a mine of 140,000 leaves that is over a second, and an edit to a unit's path changes none of it. So
+//! the part that doesn't read the paths is kept ([`zd_sched::CheckBase`]) with the last paths checked on it, and beside
+//! it which leaf each of the project's solids is.
+//!
+//! What's kept is used only where everything it was made from is the very object the project holds now: its tables, the
+//! parameter tables, each object its formulas read, the solids. They're compared by identity and not by revision, as a
+//! revision number comes round again after an undo. A setup whose formulas can't be worked out is never kept.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+use zd_core::{Body, Object, ObjectId, Project, Table};
+use zd_sched::{Check, CheckBase, Params, Places, Plan, Prepared};
+
+use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
+use crate::table_calc::{ParameterLookup, ReadById};
+
+/// How many setups are kept: two scenarios looked at in turn.
+const KEPT: usize = 2;
+
+/// The tables a schedule reads, held.
+#[derive(Clone)]
+pub(crate) struct SetupParts {
+    pub table: Arc<Table>,
+    pub processes: Arc<Table>,
+    pub rates: Arc<Table>,
+    pub paths: Option<Arc<Table>>,
+    pub equipment: Option<Arc<Table>>,
+    pub calendars: Arc<Table>,
+    pub downtime: Option<Arc<Table>>,
+    pub dependencies: Option<Arc<Table>>,
+    pub groups: Option<Arc<Table>>,
+}
+
+impl SetupParts {
+    fn given<'a>(&'a self, places: Option<&'a Places>, params: &'a Params) -> Given<'a> {
+        Given {
+            table: &self.table,
+            processes: &self.processes,
+            rates: &self.rates,
+            paths: self.paths.as_deref(),
+            equipment: self.equipment.as_deref(),
+            calendars: &self.calendars,
+            downtime: self.downtime.as_deref(),
+            dependencies: self.dependencies.as_deref(),
+            groups: self.groups.as_deref(),
+            places,
+            params: Some(params),
+        }
+    }
+
+    /// Whether every table but the paths is the very table of another setup.
+    fn same_but_paths(&self, o: &SetupParts) -> bool {
+        Arc::ptr_eq(&self.table, &o.table)
+            && Arc::ptr_eq(&self.processes, &o.processes)
+            && Arc::ptr_eq(&self.rates, &o.rates)
+            && Arc::ptr_eq(&self.calendars, &o.calendars)
+            && same_table(&self.equipment, &o.equipment)
+            && same_table(&self.downtime, &o.downtime)
+            && same_table(&self.dependencies, &o.dependencies)
+            && same_table(&self.groups, &o.groups)
+    }
+}
+
+fn same_table(a: &Option<Arc<Table>>, b: &Option<Arc<Table>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether two sets of parameter tables are the same tables under the same names.
+fn same_params(a: &Params, b: &Params) -> bool {
+    a.tables.len() == b.tables.len() && a.tables.iter().zip(&b.tables).all(|((n, t), (m, u))| n == m && Arc::ptr_eq(t, u))
+}
+
+/// An object as it was read. Held weakly, so what's kept holds no old geometry; while it's held, no other object can
+/// have its address.
+type Seen = Weak<Object>;
+
+fn still(seen: &Seen, now: &Arc<Object>) -> bool {
+    std::ptr::eq(seen.as_ptr(), Arc::as_ptr(now))
+}
+
+/// Everything formulas looked up, in the order asked, and what each was then (none where there was no such object).
+type LookedUp = Vec<(ObjectId, Option<Seen>)>;
+
+fn same_read(a: &LookedUp, b: &LookedUp) -> bool {
+    let same = |x: &Option<Seen>, y: &Option<Seen>| match (x, y) {
+        (Some(x), Some(y)) => x.ptr_eq(y),
+        (None, None) => true,
+        _ => false,
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|((i, x), (j, y))| i == j && same(x, y))
+}
+
+/// The same things looked up again. Asked through the reader given, so a run that uses what was kept still records what
+/// it read.
+fn read_again(read: &LookedUp, lookup: ParameterLookup<'_>) -> LookedUp {
+    read.iter().map(|&(id, _)| (id, lookup.held(id).as_ref().map(Arc::downgrade))).collect()
+}
+
+/// Reads for formulas, noting each object they ask for.
+struct Noting<'a> {
+    from: ParameterLookup<'a>,
+    read: RefCell<LookedUp>,
+}
+
+impl<'a> Noting<'a> {
+    fn new(from: ParameterLookup<'a>) -> Noting<'a> {
+        Noting { from, read: RefCell::default() }
+    }
+}
+
+impl ReadById for Noting<'_> {
+    fn held(&self, id: ObjectId) -> Option<Arc<Object>> {
+        let found = self.from.held(id);
+        self.read.borrow_mut().push((id, found.as_ref().map(Arc::downgrade)));
+        found
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.from.last_name(id)
+    }
+}
+
+/// A setup checked: the check, and what a formula stopped on in the scheduled table.
+pub(crate) struct Checked {
+    pub check: Check,
+    pub said: Vec<String>,
+}
+
+/// A setup whose check passes, read as what a run would use.
+#[derive(Clone)]
+pub(crate) struct ReadySetup(Arc<Checked>);
+
+impl ReadySetup {
+    /// None where the check refuses.
+    pub fn of(checked: Arc<Checked>) -> Option<ReadySetup> {
+        checked.check.prepared.is_some().then_some(ReadySetup(checked))
+    }
+}
+
+impl Deref for ReadySetup {
+    type Target = Prepared;
+
+    fn deref(&self) -> &Prepared {
+        self.0.check.prepared.as_ref().expect("made only of a check that passes")
+    }
+}
+
+/// Paths and the check they gave.
+type PathsChecked = (Option<Arc<Table>>, Arc<Checked>);
+
+/// A setup's base with everything it was made from.
+struct Base {
+    /// Its tables, the paths left out.
+    parts: SetupParts,
+    params: Arc<Params>,
+    places: Option<Arc<Places>>,
+    /// The scheduled table's calculated columns the setup names.
+    named: BTreeSet<String>,
+    /// What the setup tables' formulas read, and the scheduled table's.
+    setup_read: LookedUp,
+    table_read: LookedUp,
+    /// The scheduled table with those columns worked out, where it has any.
+    worked: Option<Table>,
+    said: Vec<String>,
+    base: CheckBase,
+    /// The paths last checked on it.
+    checked: Mutex<Option<PathsChecked>>,
+}
+
+/// What of the project a check reads besides its tables, for one generation of it.
+#[derive(Clone)]
+struct Survey {
+    generation: u64,
+    params: Arc<Params>,
+    /// Every solid, in the project's order: the same list for as long as the solids are the same.
+    solids: Arc<Vec<Seen>>,
+    /// Everything else, in the project's order: a few dozen objects on a mine of 280,000 solids.
+    rest: Arc<Vec<Arc<Object>>>,
+}
+
+/// A solid of the scheduled table: the leaf it is, and the middle of its box in plan, at its top.
+pub(crate) struct SolidLeaf {
+    pub id: String,
+    pub leaf: usize,
+    pub top: [f64; 3],
+}
+
+struct KeptLeaves {
+    solids: Arc<Vec<Seen>>,
+    table: Seen,
+    levels: Vec<String>,
+    leaves: Arc<Vec<SolidLeaf>>,
+}
+
+struct KeptPlaces {
+    solids: Arc<Vec<Seen>>,
+    table: Seen,
+    places: Arc<Places>,
+}
+
+#[derive(Default)]
+struct Held {
+    /// The last used first.
+    bases: Vec<Arc<Base>>,
+    survey: Option<Survey>,
+    leaves: Option<Arc<KeptLeaves>>,
+    places: Option<Arc<KeptPlaces>>,
+    not_ready: Option<(Arc<Table>, Vec<String>)>,
+    /// How many bases have been made.
+    made: usize,
+}
+
+/// What checks of a project's schedules made, kept until what they read changes. A session holds one, shared with the
+/// runs it starts; the views take it, and an empty one makes everything afresh.
+#[derive(Default)]
+pub struct SetupCache {
+    held: Mutex<Held>,
+}
+
+/// Nothing is worked out under a lock, so one a panic left holds what it did before.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl SetupCache {
+    /// How many times a schedule's tasks have been made: an edit to a path adds none.
+    pub fn made(&self) -> usize {
+        lock(&self.held).made
+    }
+
+    /// The project's objects looked over once a generation: its solids, and what isn't one.
+    fn survey(&self, project: &Project) -> Survey {
+        let generation = project.generation();
+        let last = lock(&self.held).survey.clone();
+        if let Some(s) = last.as_ref().filter(|s| s.generation == generation) {
+            return s.clone();
+        }
+        let then: &[Seen] = last.as_ref().map_or(&[], |s| &s.solids);
+        let (mut rest, mut solids, mut same) = (Vec::new(), 0usize, true);
+        for o in project.objects() {
+            if matches!(o.body, Body::Solid(_)) {
+                same &= then.get(solids).is_some_and(|s| still(s, o));
+                solids += 1;
+            } else {
+                rest.push(o.clone());
+            }
+        }
+        same &= solids == then.len();
+        let params = params_for(rest.iter().map(|o| &**o));
+        let next = Survey {
+            generation,
+            params: match &last {
+                Some(s) if same_params(&s.params, &params) => s.params.clone(),
+                _ => Arc::new(params),
+            },
+            solids: match &last {
+                Some(s) if same => s.solids.clone(),
+                _ => Arc::new(project.objects().filter(|o| matches!(o.body, Body::Solid(_))).map(Arc::downgrade).collect()),
+            },
+            rest: Arc::new(rest),
+        };
+        lock(&self.held).survey = Some(next.clone());
+        next
+    }
+
+    /// Every object of the project that isn't a solid, in its order: its tables, schedules, parameters and strings.
+    pub(crate) fn rest(&self, project: &Project) -> Arc<Vec<Arc<Object>>> {
+        self.survey(project).rest
+    }
+
+    /// Where the leaves are in plan and the project's strings, for a Groups table that asks.
+    fn places(&self, project: &Project, survey: &Survey, table_object: &Arc<Object>, table: &Table) -> Arc<Places> {
+        let layer_of = |o: &Object| project.layer(o.layer).map(|l| l.name.clone()).unwrap_or_default();
+        let strings = plan_strings(survey.rest.iter().map(|o| &**o), &layer_of);
+        let last = lock(&self.held).places.clone();
+        let extents = match last.as_ref().filter(|p| Arc::ptr_eq(&p.solids, &survey.solids) && still(&p.table, table_object)) {
+            Some(p) if p.places.strings == strings => return p.places.clone(),
+            Some(p) => p.places.extents.clone(),
+            None => leaf_extents(project.objects().map(|o| &**o), table_object, table),
+        };
+        let places = Arc::new(Places { extents, strings });
+        lock(&self.held).places = Some(Arc::new(KeptPlaces { solids: survey.solids.clone(), table: Arc::downgrade(table_object), places: places.clone() }));
+        places
+    }
+
+    /// A setup checked as a run checks it: what was kept of it where that still holds, the rest made. Refused where a
+    /// formula can't be worked out, naming the scheduled table as `{table}`.
+    pub(crate) fn check(&self, project: &Project, table_object: &Arc<Object>, parts: &SetupParts, lookup: ParameterLookup<'_>) -> Result<Arc<Checked>, String> {
+        let survey = self.survey(project);
+        let places = parts.groups.as_deref().is_some_and(groups_in_plan).then(|| self.places(project, &survey, table_object, &parts.table));
+        let given = parts.given(places.as_deref(), &survey.params);
+
+        // The setup tables are small, so their calculated columns are worked out each time: a base hangs on what they read.
+        let noting = Noting::new(lookup);
+        let mut worked = work_out_setup(given, &noting)?;
+        let setup_read = noting.read.into_inner();
+        let named = columns_named(given, &worked);
+
+        let bases = lock(&self.held).bases.clone();
+        let kept = bases.into_iter().find(|b| {
+            b.parts.same_but_paths(parts)
+                && b.named == named
+                && same_params(&b.params, &survey.params)
+                && b.places == places
+                && same_read(&b.setup_read, &setup_read)
+                && same_read(&b.table_read, &read_again(&b.table_read, lookup))
+        });
+        let base = match kept {
+            Some(b) => b,
+            None => {
+                let noting = Noting::new(lookup);
+                let (table, said) = work_out_table(&parts.table, &named, &noting)?;
+                worked.table = table;
+                let base = CheckBase::new(worked.tables(given));
+                lock(&self.held).made += 1;
+                Arc::new(Base {
+                    parts: SetupParts { paths: None, ..parts.clone() },
+                    params: survey.params.clone(),
+                    places: places.clone(),
+                    named,
+                    setup_read,
+                    table_read: noting.read.into_inner(),
+                    worked: worked.table.take(),
+                    said,
+                    base,
+                    checked: Mutex::default(),
+                })
+            }
+        };
+        {
+            let mut held = lock(&self.held);
+            held.bases.retain(|b| !Arc::ptr_eq(b, &base));
+            held.bases.insert(0, base.clone());
+            held.bases.truncate(KEPT);
+        }
+
+        if let Some((paths, checked)) = &*lock(&base.checked)
+            && same_table(paths, &parts.paths)
+        {
+            return Ok(checked.clone());
+        }
+        let paths = worked.paths.as_ref().or(parts.paths.as_deref());
+        let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), paths);
+        let checked = Arc::new(Checked { check, said: base.said.clone() });
+        *lock(&base.checked) = Some((parts.paths.clone(), checked.clone()));
+        Ok(checked)
+    }
+
+    /// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of
+    /// another case or no leaf of the table left out.
+    pub(crate) fn solid_leaves(&self, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &Plan) -> Arc<Vec<SolidLeaf>> {
+        let survey = self.survey(project);
+        let last = lock(&self.held).leaves.clone();
+        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == plan.levels) {
+            return l.leaves.clone();
+        }
+        let leaves: Arc<Vec<SolidLeaf>> = Arc::new(
+            super::schedule_setup::table_solids(project, table_object, t, plan)
+                .into_iter()
+                .map(|(id, leaf)| SolidLeaf { id: id.to_string(), leaf, top: super::schedule_paths::top_middle(project, id) })
+                .collect(),
+        );
+        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: plan.levels.clone(), leaves: leaves.clone() }));
+        leaves
+    }
+
+    /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.
+    pub(crate) fn not_ready(&self, table: &Arc<Table>) -> Vec<String> {
+        if let Some((t, said)) = &lock(&self.held).not_ready
+            && Arc::ptr_eq(t, table)
+        {
+            return said.clone();
+        }
+        let said = structure_not_ready(table);
+        lock(&self.held).not_ready = Some((table.clone(), said.clone()));
+        said
+    }
+}

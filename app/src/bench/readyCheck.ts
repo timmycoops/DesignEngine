@@ -25,7 +25,8 @@ async function until<T>(get: () => T | null | undefined | false, ms = 30_000): P
   return null;
 }
 
-const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
+/** On the Tables side first: Design's own copy of the table, out of sight, stays as it was left and comes sooner in the page. */
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector('[data-tool-panel="tables-side"]')?.querySelector<T>(sel) ?? document.querySelector<T>(sel);
 const cell = (id: string) => q(`[data-slot="tables-row"][data-id="${id}"] [data-slot="tables-row-schedule"]`);
 const line = (name: string) => q(`[data-slot="build-ready"] [data-slot="build-ready-line"][data-line="${name}"]`);
 const lines = () => [...document.querySelectorAll<HTMLElement>('[data-slot="build-ready-line"]')];
@@ -131,7 +132,9 @@ export async function checkReady(path: string, log: (line: string) => void, show
   await show((await runCommand('table.fields', { table: base.id, fields: [{ name: coal, no_basis: true }] })).summary);
   const coalFix = await until(() => fixOf('coal_and_waste'), 15_000);
   expect('without a basis on its coal tonnes, the coal and waste line has Fields…', coalFix?.textContent === 'Fields…', { said: line('coal_and_waste')?.textContent });
-  coalFix?.click();
+  // Its lines are read again as the table changes: the button is taken once they have settled.
+  await wait(800);
+  fixOf('coal_and_waste')?.click();
   const fieldRow = await until(() => q(`[data-slot="table-sheet"] [data-slot="fields-list"] [data-field="${CSS.escape(coal)}"]`), 10_000);
   expect('Fields… opens the Fields sheet on the coal tonnes field', !!fieldRow && sheetOpen() === 'fields', { shown: document.querySelectorAll('[data-slot="fields-list"] [data-field]').length });
   await picture?.('ready-6-fields');
@@ -212,6 +215,8 @@ async function checkEmpty(table: string, expect: (what: string, ok: boolean, det
   expect('a table opens on its Home tab, whatever tab the last one was on', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab === 'home', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab);
   expect('a new table opens with no sheet beside it', !q(`[data-slot="table-sheet"][data-table="${table}"]`));
   q(`${panel} [data-slot="table-bar"] [data-ribbon-tab="setup"]`)?.click();
+  // The ribbon is drawn afresh a moment after its tab opens: the button is taken once it has settled.
+  await wait(400);
   (await until(() => q(`${panel} [data-slot="open-fields"]`), 5_000))?.click();
   const none = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-slot="fields-none"]'), 15_000);
   expect('Fields on it says there are no fields yet', /^No fields yet/.test(none?.textContent ?? ''), none?.textContent);
