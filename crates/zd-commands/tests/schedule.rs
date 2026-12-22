@@ -410,11 +410,11 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
-    assert_eq!(created(&r).len(), 11, "the schedule and its ten tables");
+    assert_eq!(created(&r).len(), 12, "the schedule and its eleven tables");
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base groups", "Base periods", "Base fields", ""], "its tables, and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base groups", "Base sorts", "Base periods", "Base fields", ""], "its tables, and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -1115,7 +1115,7 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     let objects = s.project().objects().count();
 
     let r = s.run("schedule.copy", json!({ "schedule": base, "name": "Faster" })).unwrap();
-    assert_eq!(created(&r).len(), 9, "its eight own parts and the schedule; the calendar and downtime shared");
+    assert_eq!(created(&r).len(), 10, "its nine own parts and the schedule; the calendar and downtime shared");
     let copy = s.project().objects().find(|o| o.name == "Faster").unwrap().id;
     let setup = |s: &Session, id| zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let part = |v: &zd_commands::builtin::ScheduleSetupView, p: &str| v.parts.iter().find(|x| x.part == p).unwrap().clone();
@@ -1452,7 +1452,7 @@ fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_de
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
     let r = s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
-    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, paths, dependencies, groups, periods, fields tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
+    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, paths, dependencies, groups, sorts, periods, fields tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
     let base = named(&s, "Base");
     // No equipment table: the rates name the units (as the hand-worked strip).
     s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
@@ -1487,8 +1487,8 @@ fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_de
 
     let objects = s.project().objects().count();
     let r = s.run("object.delete", json!({ "object": base })).unwrap();
-    assert!(r.messages.iter().any(|m| m == "Base: its 8 own tables deleted with it"), "{:?}", r.messages);
-    assert_eq!(s.project().objects().count(), objects - 9);
+    assert!(r.messages.iter().any(|m| m == "Base: its 9 own tables deleted with it"), "{:?}", r.messages);
+    assert_eq!(s.project().objects().count(), objects - 10);
     assert!(s.project().object(ids.processes).is_none() && s.project().object(results[0]).is_none());
     assert!(s.project().object(ids.calendars).is_some(), "the calendar Second reads stays");
     s.undo().unwrap();
@@ -1559,8 +1559,8 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     let mut opened = Session::open(&path).unwrap();
     let ms = started.elapsed().as_secs_f64() * 1e3;
     let said = opened.converted().join("\n");
-    assert!(said.contains("Base: its processes, rates, paths, dependencies, groups, periods, fields tables its own; the 1 table its runs wrote its own, as the project opened"), "{said}");
-    assert!(said.contains("Second: its rates, paths, equipment, dependencies, groups, periods, fields tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
+    assert!(said.contains("Base: its processes, rates, paths, dependencies, groups, sorts, periods, fields tables its own; the 1 table its runs wrote its own, as the project opened"), "{said}");
+    assert!(said.contains("Second: its rates, paths, equipment, dependencies, groups, sorts, periods, fields tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
     assert_eq!(owner(&opened, ids.processes), Some(base));
     let seconds = reads(&opened, second, "processes");
     assert_ne!(seconds, ids.processes);
@@ -1611,6 +1611,7 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
             ("paths", Some("Base paths"), true),
             ("dependencies", Some("Deps"), true),
             ("groups", Some("Base groups"), true),
+            ("sorts", Some("Base sorts"), true),
             ("periods", Some("Base periods"), true),
             ("fields", Some("Base fields"), true),
         ]
@@ -1645,7 +1646,7 @@ fn a_scenario_renamed_takes_its_parts_and_results_with_it() {
     let e = s.run("object.rename", json!({ "object": base, "name": "calendars" })).unwrap_err().to_string();
     assert!(e.contains("there's already something called calendars"), "{e}");
     let r = s.run("object.rename", json!({ "object": base, "name": "Wet season" })).unwrap();
-    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 6 own tables with it", "paths, dependencies, groups, periods, fields and its output; Processes and Rates keep their names");
+    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 7 own tables with it", "paths, dependencies, groups, sorts, periods, fields and its output; Processes and Rates keep their names");
     assert!(s.project().objects().any(|o| o.name == "Wet season dependencies") && s.project().objects().any(|o| o.name == "Wet season output"));
     assert!(s.project().objects().any(|o| o.name == "Processes"), "a part not named for it keeps its name");
     let results = zd_commands::builtin::schedule_setup(s.project(), base).unwrap().results;
@@ -1978,6 +1979,18 @@ fn a_line_split_per_strip_and_a_path_copied() {
     s.run("table.set_rows", json!({ "table": paths, "columns": ["unit", "line", "process", "place", "advance"], "rows": rows })).unwrap();
     s.run("schedule.split_path_line", json!({ "schedule": id, "row": 3 })).unwrap();
     assert_eq!(&words(&table(&s, paths), "place")[2..], ["strip: S2", "strip: S1"]);
+
+    // A line that stays in its groups (0133): each line it's split into stays and is labelled as it was, and so is a
+    // copy. Its note stays with the first of them.
+    let columns = ["unit", "line", "process", "place", "group", "stay", "label", "note"];
+    s.run("table.set_rows", json!({ "table": paths, "columns": ["unit", "line", "process", "place", "advance", "group", "stay", "label", "note"], "rows": [["PC", "1", "Waste dig", "strip: S1, S2", "", "Block", "48 h", "Main", "North first"]] })).unwrap();
+    s.run("schedule.split_path_line", json!({ "schedule": id, "row": 1 })).unwrap();
+    s.run("schedule.copy_path", json!({ "schedule": id, "from": "PC", "to": "EX1" })).unwrap();
+    let t = table(&s, paths);
+    let row = |r: usize| columns.map(|c| if c == "line" { String::new() } else { words(&t, c)[r].clone() });
+    let hand = |unit: &str, strip: &str, note: &str| [unit, "", "Waste dig", strip, "Block", "48 h", "Main", note].map(String::from);
+    let first = "North first";
+    assert_eq!((0..4).map(row).collect::<Vec<_>>(), [hand("PC", "strip: S1", first), hand("PC", "strip: S2", ""), hand("EX1", "strip: S1", first), hand("EX1", "strip: S2", "")]);
 }
 
 /// A line saved as a range (0131, decision 8): EX1's line 1 saved as North puts North on the scheduled table and the line
@@ -2213,7 +2226,20 @@ fn a_setup_kept_is_the_setup_made_afresh_whatever_changes() {
     kept_as_fresh(&s, id, "a place that names no column");
     s.undo().unwrap();
     kept_as_fresh(&s, id, "it undone");
-    assert_eq!(s.setups().made(), 1, "no edit to the paths makes the tasks again");
+    // The same for a path in groups that stays, picks by a value or by the nearest block, and goes by a sort (0133).
+    let staying = |order: &str, pick: &str| json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "order": order, "group": "strip", "stay": "yes", "pick": pick, "label": "Main" }] });
+    s.run("schedule.set_path", staying("", "lowest Scheduled\\Coal\\tonnes")).unwrap();
+    kept_as_fresh(&s, id, "a path that stays and picks the lowest");
+    s.run("schedule.set_path", staying("", "nearest")).unwrap();
+    kept_as_fresh(&s, id, "one that picks the nearest");
+    s.run("schedule.save_sort", json!({ "schedule": id, "name": "Back", "by": "strip down" })).unwrap();
+    s.run("schedule.set_path", staying("Back", "")).unwrap();
+    kept_as_fresh(&s, id, "one that goes by a sort");
+    s.run("schedule.save_sort", json!({ "schedule": id, "name": "Back", "by": "block, strip down" })).unwrap();
+    kept_as_fresh(&s, id, "that sort changed");
+    s.undo().unwrap();
+    kept_as_fresh(&s, id, "it undone");
+    assert_eq!(s.setups().made(), 1, "no edit to the paths or their sorts makes the tasks again");
 
     // Everything else a check reads, a change at a time. Each makes the tasks again.
     let polygon = named(&s, "Pit A north");

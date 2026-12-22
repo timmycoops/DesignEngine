@@ -10,7 +10,7 @@ use zd_core::{Body, Change, INPUT_COLUMN, ObjectId, ObjectKind, Project, Table};
 
 use super::schedule::SCHEDULES_LAYER;
 use super::schedule_held::SetupCache;
-use super::schedule_setup::{SETUP_PARTS, checked_setup, checked_setup_with, owned_by, rows_written, setup_table, table_object, words_of};
+use super::schedule_setup::{SETUP_PARTS, checked_setup, checked_setup_with, owned_by, part_rows_written, setup_table, table_object, words_of};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The columns a Paths table is written with, as words.
@@ -273,7 +273,7 @@ impl Command for AddToPath {
         match paths_o {
             Some(x) => {
                 let Body::Table(t) = &x.body else { return Err(CommandError::Invalid(format!("{}'s paths {} isn't a table", o.name, x.name))) };
-                let next = rows_written(t, &columns, &rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", x.name)))?;
+                let next = part_rows_written("paths", t, &columns, &rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", x.name)))?;
                 Ok(Outcome::new(vec![Change::revise_body(x, Body::Table(Arc::new(next)))]).message(format!("{}: {said}", x.name)))
             }
             None => {
@@ -323,6 +323,12 @@ pub struct PathLineView {
     pub hours: f64,
     /// Whether the lines above it on a unit's path take everything its place keeps.
     pub held_above: bool,
+    /// What its tasks are in groups by (0133), how many, and the first few in the order they're dug.
+    pub group: String,
+    pub groups: usize,
+    pub first_groups: Vec<String>,
+    /// What its stays came to in the last run, a unit each; empty where no unit waited.
+    pub stays: Vec<super::schedule::RowStays>,
 }
 
 /// What a unit's path takes of a process.
@@ -359,7 +365,7 @@ pub struct PathsView {
 
 /// What a schedule's paths cover, as its check reads its setup now. Refused while the check doesn't pass, naming why.
 pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Result<PathsView, String> {
-    let (_, _, t, ready) = checked_setup(held, project, id)?;
+    let (o, _, t, ready) = checked_setup(held, project, id)?;
     let (plan, fleet, reach) = (&ready.plan, &ready.fleet, &ready.reach);
     let mut view = PathsView::default();
     let where_of = |tasks: &[usize]| -> String {
@@ -377,6 +383,15 @@ pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Res
         if blocks.is_empty() { String::new() } else { zd_sched::paths::blocks_in_words(&t, &levels, strip, block, &blocks).map(|w| w.join(" and ")).unwrap_or_default() }
     };
     let covered: Vec<(usize, usize)> = reach.covered();
+    let ran: Vec<super::schedule::RowStays> = super::schedule_results::result_tables(held.rest(project).iter(), &o.name)
+        .into_iter()
+        .find(|r| r.what == super::schedule::OUTPUT_TABLE)
+        .and_then(|r| project.object(r.id))
+        .and_then(|out| match out.attributes.get(super::schedule::PATH_STAYS_ATTRIBUTE) {
+            Some(zd_core::AttrValue::Text(w)) => serde_json::from_str(w).ok(),
+            _ => None,
+        })
+        .unwrap_or_default();
     for (i, r) in reach.rows.iter().enumerate() {
         let place_said = zd_sched::paths::place_said(&r.place, &t.ranges);
         let mut line = PathLineView {
@@ -386,13 +401,15 @@ pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Res
             process: plan.processes[r.process].name.clone(),
             place: r.place.clone(),
             place_said,
-            order: r.order.clone(),
+            order: r.order_written.clone(),
             add: r.add.clone(),
             leave_out: r.leave_out.clone(),
             added: reach.added[i].len(),
             left: reach.left[i].len(),
             gone: reach.gone.iter().filter(|g| g.0 == r.row).map(|g| g.1.clone()).collect(),
             advance: r.advance,
+            group: r.group.clone(),
+            stays: ran.iter().filter(|s| s.row == r.row).cloned().collect(),
             ..PathLineView::default()
         };
         for (u, steps) in reach.steps.iter().enumerate() {
@@ -403,6 +420,11 @@ pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Res
             for (s, step) in steps.iter().enumerate() {
                 if covered.contains(&(u, s)) && step.rows.contains(&r.row) {
                     line.held_above = true;
+                }
+                if step.rows.contains(&r.row) && line.groups == 0 {
+                    let named = || step.pieces.iter().filter(|p| !p.name.is_empty());
+                    line.groups = named().count();
+                    line.first_groups = named().take(4).map(|p| p.name.clone()).collect();
                 }
                 for (k, &task) in step.tasks.iter().enumerate().filter(|(k, _)| step.from[*k] == Some(r.row)) {
                     line.tasks += 1;

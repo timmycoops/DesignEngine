@@ -9,6 +9,7 @@ use zd_core::{ColumnValues, Table};
 
 use crate::assign::Assign;
 use crate::paths::{self, Reach};
+use crate::sorts;
 use crate::calendar::{Downtime, Timeline, UnitClock};
 use crate::inputs::{self, Calendars, Fleet, Process};
 use crate::deps::{default_rules, rules_from_table};
@@ -24,6 +25,8 @@ pub struct SetupTables<'a> {
     pub rates: &'a Table,
     /// The equipment paths (0130 S5), if any: with none, every unit digs wherever its rates allow, in the table's order.
     pub paths: Option<&'a Table>,
+    /// The planner's own sorts (0133), if any, which a path line's `order` may name.
+    pub sorts: Option<&'a Table>,
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
@@ -44,6 +47,7 @@ pub enum Part {
     Equipment,
     Rates,
     Paths,
+    Sorts,
     Calendars,
     Downtime,
     Dependencies,
@@ -57,6 +61,7 @@ impl Part {
             Part::Equipment => "equipment",
             Part::Rates => "rates",
             Part::Paths => "paths",
+            Part::Sorts => "sorts",
             Part::Calendars => "calendars",
             Part::Downtime => "downtime",
             Part::Dependencies => "dependencies",
@@ -265,14 +270,27 @@ const CALENDARS: &str = "Calendars and downtime read";
 const FLEET: &str = "Every unit has a calendar; every rates row names a unit or class";
 const TASKS: &str = "Every task has a unit that may do it";
 const PATHS: &str = "What the paths cover";
+const SORTS: &str = "The sorts read";
 const DEPS: &str = "Dependencies link the tasks, with no loop";
 const GROUPS: &str = "Groups made";
 const IDLE: &str = "Units no row gives a task";
 const CAPACITY: &str = "Capacity, the first year";
 
-/// The check before a run.
+/// Where each row of the scheduled table is in plan, asked for once its tasks are made.
+pub type Centres<'a> = dyn Fn(&Plan) -> Vec<Option<[f64; 2]>> + 'a;
+
+/// What of a setup is read on a [`CheckBase`]: the paths and the sorts they name, and where the scheduled table's rows
+/// are in plan (the middle of each one's solids, none for one with no solid), asked only when a line picks the nearest.
+#[derive(Clone, Copy, Default)]
+pub struct PathTables<'a> {
+    pub paths: Option<&'a Table>,
+    pub sorts: Option<&'a Table>,
+    pub centres: Option<&'a Centres<'a>>,
+}
+
+/// The check before a run, with no solids to say where its blocks are: a line that picks the nearest is refused.
 pub fn check(s: SetupTables<'_>) -> Check {
-    CheckBase::new(s).check(s.table, s.paths)
+    CheckBase::new(s).check(s.table, PathTables { paths: s.paths, sorts: s.sorts, centres: None })
 }
 
 /// The part of the check that doesn't read the paths: the processes, fleet, calendars and groups, the tasks and their
@@ -293,7 +311,7 @@ pub struct CheckBase {
 }
 
 impl CheckBase {
-    /// Everything of a check but its paths, which `s` may give and are left unread.
+    /// Everything of a check but its paths and sorts, which `s` may give and are left unread.
     pub fn new(s: SetupTables<'_>) -> CheckBase {
         let mut lines = Vec::new();
         let processes = inputs::processes_from_table(s.processes).and_then(|all| linked(s.table, &all));
@@ -389,21 +407,34 @@ impl CheckBase {
 
     /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
     /// `scheduled` is the table the base was made from.
-    pub fn check(&self, scheduled: &Table, paths: Option<&Table>) -> Check {
+    pub fn check(&self, scheduled: &Table, given: PathTables<'_>) -> Check {
         let CheckBase { processes, calendars, downtime, fleet, plan, .. } = self;
         let mut lines = self.lines.clone();
         let table = self.with_groups.as_ref().unwrap_or(scheduled);
 
         // The paths, read once the fleet and the plan are.
-        let reach: Result<Option<Reach>, String> = match (processes, plan, fleet, &self.assign) {
-            (Ok((worked, off, _)), Ok(plan), Ok(fleet), Ok(Some(assign))) => match paths {
+        let reach: Result<Option<Reach>, (Part, String)> = match (processes, plan, fleet, &self.assign) {
+            (Ok((worked, off, _)), Ok(plan), Ok(fleet), Ok(Some(assign))) => match given.paths {
                 None => Ok(Some(Reach::everywhere(table, plan, fleet, assign))),
-                Some(t) => paths::paths_from_table(t, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map(Some),
+                Some(t) => given
+                    .sorts
+                    .map_or_else(|| Ok(Vec::new()), |s| sorts::sorts_from_table(s).and_then(|all| sorts::named_apart(all, table)))
+                    .map_err(|e| (Part::Sorts, e))
+                    .and_then(|sorts| paths::paths_from_table(t, &sorts, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map_err(|e| (Part::Paths, e)))
+                    .and_then(|mut reach| {
+                        if reach.picks_nearest() {
+                            reach.centres = given.centres.map(|of| of(plan)).unwrap_or_default();
+                            if reach.centres.iter().all(Option::is_none) {
+                                return Err((Part::Paths, "pick nearest needs the blocks' places in plan, and none of the table's blocks has a solid in the project".to_string()));
+                            }
+                        }
+                        Ok(Some(reach))
+                    }),
             },
             _ => Ok(None),
         };
-        if let Err(e) = &reach {
-            lines.push(line(Part::Paths, PATHS, Err(e.clone())));
+        if let Err((part, e)) = &reach {
+            lines.push(line(*part, if *part == Part::Sorts { SORTS } else { PATHS }, Err(e.clone())));
         }
 
         let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(Some(reach)), Ok(cals), Ok(down)) = (plan, fleet, &self.assign, reach, calendars, downtime) else {
@@ -544,7 +575,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -567,16 +598,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

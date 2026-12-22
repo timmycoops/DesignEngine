@@ -2,8 +2,9 @@
 //! `schedule.path_line_blocks` puts blocks on a line and takes them off it by hand (a click or a stroke on the pit),
 //! `schedule.split_path_line` makes a line a line a strip, `schedule.copy_path` copies a unit's path to another, and
 //! `schedule.save_path_range` saves a line's place as a range of the scheduled table (0113), the line naming it.
+//! `schedule.set_path` writes a unit's whole path at once, as the path pad does (decision 0133).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use zd_core::{Body, Change, Object, ObjectId, ObjectKind, Schedule, Table};
 use zd_sched::PathRow;
 
 use super::schedule::SCHEDULES_LAYER;
-use super::schedule_setup::{SETUP_PARTS, owned_by, rows_written, setup_table, table_object, words_of};
+use super::schedule_setup::{SETUP_PARTS, owned_by, part_rows_written, setup_table, table_object, words_of};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// A schedule's paths as words to edit: its Paths table's columns and rows (an empty one with every column where it has
@@ -120,7 +121,7 @@ impl<'a> PathLines<'a> {
         match self.paths_o {
             Some(x) => {
                 let Body::Table(t) = &x.body else { unreachable!("read as a table") };
-                let mut next = rows_written(t, &self.columns, &self.rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", x.name)))?;
+                let mut next = part_rows_written("paths", t, &self.columns, &self.rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", x.name)))?;
                 // Columns in the order written, a column put in before `advance` where it was put.
                 let place = |name: &str| self.columns.iter().position(|c| c.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);
                 next.columns.sort_by_key(|c| place(&c.name));
@@ -304,7 +305,22 @@ impl Command for SplitPathLine {
             let said = if strips.is_empty() { "keeps no strip".to_string() } else { format!("keeps one strip already, {}", strips[0]) };
             return Err(CommandError::Invalid(format!("{} {said}", lines.said(r))));
         }
-        let strips = zd_sched::paths::in_line_order(table, &row, &levels[strip], &strips);
+        let mut strips = zd_sched::paths::in_line_order(table, &row, &levels[strip], &strips);
+        // A line ordered by values walks its strips in the order its tasks come (0133), read from the setup as it stands.
+        let by_values = !lines.cell(r, "groups by").is_empty() || row.order.iter().any(|o| !levels.iter().any(|l| l.eq_ignore_ascii_case(&zd_sched::paths::directed(o).0)));
+        if by_values {
+            let (_, _, _, ready) = super::schedule_setup::checked_setup(inputs.setups(), inputs.project(), p.schedule).map_err(CommandError::Invalid)?;
+            let mut walked: Vec<String> = Vec::new();
+            for step in ready.reach.steps.iter().flatten().filter(|s| s.rows.contains(&p.row)) {
+                for (&t, _) in step.tasks.iter().zip(&step.from).filter(|(_, from)| **from == Some(p.row)) {
+                    let w = &words[strip][ready.plan.tasks[t].row];
+                    if !walked.contains(w) {
+                        walked.push(w.clone());
+                    }
+                }
+            }
+            strips.sort_by_key(|w| walked.iter().position(|x| x == w).unwrap_or(usize::MAX));
+        }
         let nodes = zd_sched::paths::Nodes::of(table);
         let in_strip = |key: &str, w: &str| nodes.under(key).iter().all(|&i| words[strip][i].eq_ignore_ascii_case(w));
         let strip_key = row.when.keys().find(|k| k.eq_ignore_ascii_case(&levels[strip])).cloned().unwrap_or_else(|| levels[strip].to_lowercase());
@@ -342,12 +358,14 @@ impl Command for SplitPathLine {
             }
         }
         let (process, order, advance) = (lines.cell(r, "process").to_string(), lines.cell(r, "order").to_string(), lines.cell(r, "advance").to_string());
+        // What else the line says of itself (its group, stay, pick, label) each of them says too; its note stays with the first.
+        let rest: Vec<(&str, String)> = zd_sched::paths::LINE_COLUMNS.iter().map(|&c| (c, lines.cell(r, c).to_string())).collect();
         let n = pieces.len();
         let new_rows: Vec<Vec<String>> = pieces
             .into_iter()
             .enumerate()
             .map(|(k, (place, adds, leaves))| {
-                lines.row_of(&[
+                let own = [
                     ("unit", who.clone()),
                     ("line", zd_sched::paths::words_of(line + k as f64)),
                     ("process", process.clone()),
@@ -356,11 +374,111 @@ impl Command for SplitPathLine {
                     ("add", adds.join(", ")),
                     ("leave out", leaves.join(", ")),
                     ("advance", advance.clone()),
-                ])
+                ];
+                let kept = rest.iter().filter(|(c, _)| k == 0 || *c != "note").cloned();
+                lines.row_of(&own.into_iter().chain(kept).collect::<Vec<_>>())
             })
             .collect();
         let said = format!("{} split into {} lines, a strip each ({}), lines {} to {}", lines.said(r), n, strips.join(", "), zd_sched::paths::words_of(line), zd_sched::paths::words_of(line + more));
         lines.rows.splice(r..=r, new_rows);
+        lines.written(inputs, said, Vec::new())
+    }
+}
+
+/// `schedule.set_path` (0133, decision 11): a unit's (or a class's) whole path written at once, in place of the lines it
+/// had, the other units' as they were: how the path pad saves its text, and how a script writes a path. A line is its
+/// cells by the Paths table's column names; one with no `line` is the next after the one before it. One undo.
+pub struct SetPath;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetPathParams {
+    pub schedule: ObjectId,
+    /// The unit or class, as its rows name it.
+    pub unit: String,
+    /// Its lines top to bottom; none leaves it with no path.
+    #[serde(deserialize_with = "cells_as_words")]
+    pub lines: Vec<BTreeMap<String, String>>,
+}
+
+/// Rows given as cells by name, each a word, a number, a yes or no, or nothing, as a script writes them (`stay=True`,
+/// `line=2`); kept as the words a setup table holds.
+pub(crate) fn cells_as_words<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BTreeMap<String, String>>, D::Error> {
+    use serde_json::Value;
+    let word = |(k, v): (String, Value)| {
+        let w = match v {
+            Value::Null => String::new(),
+            Value::String(w) => w,
+            Value::Bool(on) => if on { "yes" } else { "no" }.to_string(),
+            Value::Number(x) => x.as_f64().filter(|x| x.fract() == 0.0 && x.abs() < 1e15).map_or_else(|| x.to_string(), |x| format!("{x:.0}")),
+            other => return Err(serde::de::Error::custom(format!("{k} is {other}: a word, a number, or yes or no"))),
+        };
+        Ok((k, w))
+    };
+    Vec::<BTreeMap<String, Value>>::deserialize(d)?.into_iter().map(|row| row.into_iter().map(word).collect()).collect()
+}
+
+impl Command for SetPath {
+    type Params = SetPathParams;
+    const NAME: &'static str = "schedule.set_path";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Write a unit's whole path at once, in place of the lines it had; the other units' paths stay as they are",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![
+                Field::new("unit", FieldType::Text, "The unit or class"),
+                Field::new("lines", FieldType::Text, "Its lines top to bottom, each its cells by name: process, place, order, add, leave out, advance, group, groups by, stay, claim, pick, label, note, and line where two share one"),
+            ],
+            outputs: vec![Field::object("paths", ObjectKind::Table, "The Paths table, the unit's lines written")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let unit = p.unit.trim();
+        if unit.is_empty() {
+            return Err(CommandError::Invalid("name the unit or class the path is for".into()));
+        }
+        let mut lines = PathLines::read(inputs, p.schedule)?;
+        let own: Vec<usize> = (0..lines.rows.len()).filter(|&r| lines.cell(r, "unit").eq_ignore_ascii_case(unit)).collect();
+        let known: Vec<String> = path_columns().into_iter().chain(zd_sched::paths::LINE_COLUMNS.map(str::to_string)).chain(lines.columns.iter().cloned()).collect();
+        let mut last = 0.0;
+        let mut new_rows = Vec::with_capacity(p.lines.len());
+        for (i, given) in p.lines.iter().enumerate() {
+            let bad = |e: String| CommandError::Invalid(format!("{unit}'s line {}: {e}", i + 1));
+            let mut cells: Vec<(&str, String)> = Vec::with_capacity(given.len() + 2);
+            for (name, value) in given {
+                let column = known.iter().find(|c| c.eq_ignore_ascii_case(name) || (name == "leave_out" && *c == "leave out")).ok_or_else(|| bad(format!("{name} isn't a column of the paths")))?;
+                match column.as_str() {
+                    "unit" if !value.trim().eq_ignore_ascii_case(unit) => return Err(bad(format!("it's {}'s", value.trim()))),
+                    "unit" | "line" => {}
+                    c => cells.push((c, value.trim().to_string())),
+                }
+            }
+            last = match given.iter().find(|(k, v)| k.eq_ignore_ascii_case("line") && !v.trim().is_empty()) {
+                Some((_, l)) => l.trim().parse::<f64>().ok().filter(|l| l.is_finite()).ok_or_else(|| bad(format!("its number is {l:?}")))?,
+                None => f64::floor(last) + 1.0,
+            };
+            cells.push(("unit", unit.to_string()));
+            cells.push(("line", zd_sched::paths::words_of(last)));
+            new_rows.push(cells);
+        }
+        // Every column a line uses is in the table before any row is made, so each row is as wide as the last.
+        for cells in &new_rows {
+            lines.row_of(cells);
+        }
+        let made: Vec<Vec<String>> = new_rows.iter().map(|cells| lines.row_of(cells)).collect();
+        let first = own.first().copied().unwrap_or(lines.rows.len());
+        let said = match (made.len(), own.len()) {
+            (0, 0) => return Err(CommandError::Invalid(format!("{unit} has no path to take away"))),
+            (0, n) => format!("{unit} has no path now: its {} taken away", so_many(n, "line")),
+            (n, 0) => format!("{unit}'s path written, {}", so_many(n, "line")),
+            (n, m) => format!("{unit}'s path written, {} in place of {m}", so_many(n, "line")),
+        };
+        let mut row = 0;
+        lines.rows.retain(|_| (!own.contains(&row), row += 1).0);
+        lines.rows.splice(first..first, made);
         lines.written(inputs, said, Vec::new())
     }
 }

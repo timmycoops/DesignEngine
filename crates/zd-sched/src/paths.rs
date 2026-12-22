@@ -20,18 +20,40 @@
 //! a range keeps picked nodes, 0113) taken onto the line and left off it by hand, a comma list: the place stays as typed.
 //! An added block is dug where it falls in the line's order, as if the place took it in. A node no leaf of the table is
 //! under now is kept and listed, never dropped.
+//!
+//! The path pad (decision 0133) adds seven more, each optional: a table is given one when a line first uses it, and a path
+//! using none of them runs as it did without them. They're a whole line's, so rows
+//! sharing a line say them on its first row, and the others alike or not at all:
+//! - `group`: the line's tasks in pieces, by a level (a strip is one with what's above it), a grouping or a field.
+//! - `groups by`: the pieces' order, a field's total over the piece by its own rule (`rom_t down`), or one field's sum
+//!   over another's (`waste / rom_t up`); empty is the order the line is written in.
+//! - `stay`: yes, and a unit that starts a piece stays in it until it's mined out, waiting there while nothing in it is
+//!   released; a time (`48 h`, `2 days`), and it leaves after waiting that long. Where units staying would wait on each
+//!   other for ever, the first of them in the equipment gives up its stay, and the run says so.
+//! - `claim`: yes, and while a unit stays in a piece no other unit takes that line's tasks in it.
+//! - `pick`: which released task it takes, `first` in the line's order, the `nearest` to the last it dug, or the `lowest`
+//!   or `highest` of a field.
+//! - `label`: a name for the line, carried into the output.
+//! - `note`: the planner's own words on the line, kept and never read.
+//!
+//! `order` may name fields too, and each of its names a direction: `strip, ash up`. It may also name one field over another
+//! (`waste / rom_t up`), a grouping or a column of words (its groups in the order the Groups table writes them, its words
+//! in the order first met), and a sort of the planner's own ([`crate::sorts`]), which every line naming it reads.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use zd_core::leaves::rows_fitting;
-use zd_core::{AttrValue, Table};
+use zd_core::{AttrValue, ColumnValues, FieldRule, SameTotal, Table};
 
 use crate::assign::{Assign, Fit};
-use crate::inputs::{Fleet, Process, optional, words, yes};
+use crate::inputs::{Fleet, Process, optional, words, words_or_empty, yes};
+use crate::sorts::Sort;
 use crate::tasks::Plan;
 
 /// The columns a new Paths table is made with.
 pub const COLUMNS: [&str; 8] = ["unit", "line#", "process", "place", "order", "add", "leave out", "advance"];
+/// The columns a Paths table is given when a line first uses them (0133), in the order they're put in.
+pub const LINE_COLUMNS: [&str; 7] = ["group", "groups by", "stay", "claim", "pick", "label", "note"];
 
 /// A row of the Paths table.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -51,25 +73,163 @@ pub struct PathRow {
     pub backwards: Vec<String>,
     /// The levels it walks first, as named in its `order`; the rest follow in the table's order.
     pub order: Vec<String>,
+    /// Its `order` as written, sorts by their names.
+    pub order_written: Vec<String>,
+    /// The sort each of `order` was written out from; none for one the line names itself.
+    pub order_from: Vec<Option<String>>,
     /// The nodes taken onto it and left off it by hand, by key or by their words top down (`4 › B03`).
     pub add: Vec<String>,
     pub leave_out: Vec<String>,
     pub advance: bool,
+    /// What its tasks are in pieces by, and the pieces' order; none is no pieces, and the order written.
+    pub group: String,
+    pub groups_by: Option<GroupsBy>,
+    /// How long a unit waits in a piece before it leaves it unfinished: endless for one it stays in until mined out.
+    pub stay: Option<f64>,
+    pub claim: bool,
+    pub pick: Pick,
+    pub label: String,
+}
+
+impl PathRow {
+    /// What another row of the same line says of the line that isn't what this one, its first, says; a row saying nothing
+    /// goes by the first's.
+    fn differs_on_the_line(&self, other: &PathRow) -> Option<&'static str> {
+        [
+            ("group", !other.group.is_empty() && !other.group.eq_ignore_ascii_case(&self.group)),
+            ("groups by", other.groups_by.is_some() && other.groups_by != self.groups_by),
+            ("stay", other.stay.is_some() && other.stay != self.stay),
+            ("claim", other.claim && !self.claim),
+            ("pick", other.pick != Pick::First && other.pick != self.pick),
+            ("label", !other.label.is_empty() && other.label != self.label),
+        ]
+        .into_iter()
+        .find_map(|(what, differs)| differs.then_some(what))
+    }
+}
+
+/// Which of the released tasks a unit takes from a line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Pick {
+    /// The first in the line's order.
+    #[default]
+    First,
+    /// The nearest in plan to the last it dug.
+    Nearest,
+    Lowest(String),
+    Highest(String),
+}
+
+/// The order pieces are dug in: a field's total over each, or one field's sum over another's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupsBy {
+    pub of: String,
+    pub per: Option<String>,
+    pub down: bool,
+}
+
+/// A name and its direction, as `order` and `groups by` write them: `ash up`, `cv ↓`; up where none is given.
+pub fn directed(words: &str) -> (String, bool) {
+    let w = words.trim();
+    for (end, down) in [("↓", true), ("↑", false), (" down", true), (" up", false)] {
+        if w.len() >= end.len() && w.is_char_boundary(w.len() - end.len()) && w[w.len() - end.len()..].eq_ignore_ascii_case(end) {
+            return (w[..w.len() - end.len()].trim().to_string(), down);
+        }
+    }
+    (w.to_string(), false)
+}
+
+/// A stay as a line writes it: empty or no is none, yes is until it's mined out, else a time it waits (`48`, `48 h`,
+/// `2 days`) in clock hours. None for anything else.
+fn stay_from(word: &str) -> Option<Option<f64>> {
+    let w = word.trim().to_ascii_lowercase();
+    if let Some(on) = yes(&w).filter(|_| w.parse::<f64>().is_err()) {
+        return Some((on && !w.is_empty()).then_some(f64::INFINITY));
+    }
+    let at = w.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(w.len());
+    let hours = match w[at..].trim() {
+        "" | "h" | "hr" | "hrs" | "hour" | "hours" => 1.0,
+        "d" | "day" | "days" => 24.0,
+        _ => return None,
+    };
+    w[..at].parse::<f64>().ok().map(|x| x * hours).filter(|h| *h > 0.0 && h.is_finite()).map(Some)
+}
+
+fn pick_from(word: &str) -> Option<Pick> {
+    let w = word.trim();
+    let low = w.to_ascii_lowercase();
+    match low.as_str() {
+        "" | "first" => Some(Pick::First),
+        "nearest" => Some(Pick::Nearest),
+        _ => {
+            let field = |n: usize| Some(w[n..].trim().to_string()).filter(|f| !f.is_empty());
+            if low.starts_with("lowest ") { field(7).map(Pick::Lowest) } else if low.starts_with("highest ") { field(8).map(Pick::Highest) } else { None }
+        }
+    }
+}
+
+/// An `order`'s names with each sort it names written out, every way round turned where the sort is walked `down`; and
+/// the sort each came from.
+pub fn sorts_written_out(order: Vec<String>, sorts: &[Sort]) -> (Vec<String>, Vec<Option<String>>) {
+    let mut out = (Vec::new(), Vec::new());
+    for item in order {
+        let (name, back) = directed(&item);
+        match sorts.iter().find(|s| s.name.eq_ignore_ascii_case(&name)) {
+            None => {
+                out.0.push(item);
+                out.1.push(None);
+            }
+            Some(s) => {
+                for by in &s.by {
+                    let (n, down) = directed(by);
+                    out.0.push(if back { format!("{n} {}", if down { "up" } else { "down" }) } else { by.clone() });
+                    out.1.push(Some(s.name.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every field a Paths table names in its `order`, `group`, `groups by` and `pick` and a Sorts table in its `by`, as
+/// typed: those of the scheduled table's calculated columns they read are worked out before a run.
+pub fn fields_named(paths: Option<&Table>, sorts: Option<&Table>) -> Vec<String> {
+    let of = |table: Option<&Table>, name: &str| table.and_then(|t| optional(t, name)).map(words).unwrap_or_default();
+    let col = |name: &str| of(paths, name);
+    let mut out: Vec<String> = Vec::new();
+    for item in col("order").iter().chain(&of(sorts, "by")).flat_map(|o| list_items(o)) {
+        let (names, _) = directed(&item);
+        out.extend(names.split(" / ").map(|n| n.trim().to_string()));
+    }
+    out.extend(col("group"));
+    for w in col("groups by") {
+        let (names, _) = directed(&w);
+        out.extend(names.split(" / ").map(|n| n.trim().to_string()));
+    }
+    for w in col("pick") {
+        if let Some(Pick::Lowest(f) | Pick::Highest(f)) = pick_from(&w) {
+            out.push(f);
+        }
+    }
+    out.retain(|n| !n.is_empty());
+    out
 }
 
 /// The Paths table read: a row a line, blank rows passed over, rows of a process switched off left out. A row naming
 /// no unit or class of the fleet, a process the schedule hasn't, a line that isn't a number, or an advance that isn't
-/// yes or no is refused, naming the row.
-pub fn paths_from_table(table: &Table, processes: &[Process], off: &[String], fleet: &Fleet) -> Result<Vec<PathRow>, String> {
-    let col = |name: &str| optional(table, name).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
+/// yes or no is refused, naming the row. An `order` naming one of the `sorts` goes by what that sort does.
+pub fn paths_from_table(table: &Table, sorts: &[Sort], processes: &[Process], off: &[String], fleet: &Fleet) -> Result<Vec<PathRow>, String> {
+    let col = |name: &str| words_or_empty(table, name);
     let (who, lines, procs, places, advance) = (col("unit"), col("line"), col("process"), col("place"), col("advance"));
     let (orders, adds) = (col("order"), col("add"));
     let leaves = optional(table, "leave out").or_else(|| optional(table, "leave_out")).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
+    let (groups, groups_by, stays, claims, picks, labels) = (col("group"), col("groups by"), col("stay"), col("claim"), col("pick"), col("label"));
     let mut out = Vec::new();
     for r in 0..table.rows() {
         let row = r + 1;
         let what = format!("paths row {row}");
-        if [&who, &lines, &procs, &places, &orders, &adds, &leaves, &advance].iter().all(|c| c[r].is_empty()) {
+        // A note or a label with nothing else on its row says nothing to dig: a note after a path's last line is one.
+        if [&who, &lines, &procs, &places, &orders, &adds, &leaves, &advance, &groups, &groups_by, &stays, &claims, &picks].iter().all(|c| c[r].is_empty()) {
             continue;
         }
         if who[r].is_empty() {
@@ -90,9 +250,30 @@ pub fn paths_from_table(table: &Table, processes: &[Process], off: &[String], fl
         let advance = yes(&advance[r]).ok_or_else(|| format!("{what}: advance is {:?}, yes or no", advance[r]))?;
         let when = zd_core::filter_from_words(&places[r]).map_err(|e| format!("{what}: place {e}"))?;
         let backwards = when.iter().filter(|(_, list)| list.split(',').any(|item| written_backwards(item.trim()))).map(|(k, _)| k.clone()).collect();
-        let order = list_items(&orders[r]);
+        let order_written = list_items(&orders[r]);
+        let (order, order_from) = sorts_written_out(order_written.clone(), sorts);
         let (add, leave_out) = (list_items(&adds[r]), list_items(&leaves[r]));
-        out.push(PathRow { row, who: who[r].clone(), line, process, place: places[r].trim().to_string(), when, backwards, order, add, leave_out, advance });
+        let group = groups[r].trim().to_string();
+        let by = Some(groups_by[r].trim()).filter(|w| !w.is_empty()).map(|w| {
+            let (names, down) = directed(w);
+            // A field's own name may hold a slash or a backslash: only one set off by spaces divides.
+            match names.split_once(" / ") {
+                Some((of, per)) => GroupsBy { of: of.trim().into(), per: Some(per.trim().into()), down },
+                None => GroupsBy { of: names, per: None, down },
+            }
+        });
+        let stay = stay_from(&stays[r]).ok_or_else(|| format!("{what}: stay is {:?}, yes, no or how long it waits before it leaves, like 48 h or 2 days", stays[r]))?;
+        let claim = !claims[r].is_empty() && yes(&claims[r]).ok_or_else(|| format!("{what}: claim is {:?}, yes or no", claims[r]))?;
+        let pick = pick_from(&picks[r]).ok_or_else(|| format!("{what}: pick is {:?}: first, nearest, lowest and a field, or highest and a field", picks[r]))?;
+        for (has, name) in [(by.is_some(), "groups by"), (stay.is_some(), "stay")] {
+            if has && group.is_empty() {
+                return Err(format!("{what}: {name} needs a group: what it {}", if name == "stay" { "stays in, like strip" } else { "puts in order, like strip" }));
+            }
+        }
+        if claim && stay.is_none() {
+            return Err(format!("{what}: claim needs stay: it's what keeps the unit in the group it claims"));
+        }
+        out.push(PathRow { row, who: who[r].clone(), line, process, place: places[r].trim().to_string(), when, backwards, order, order_written, order_from, add, leave_out, advance, group, groups_by: by, stay, claim, pick, label: labels[r].trim().to_string() });
     }
     Ok(out)
 }
@@ -105,10 +286,81 @@ fn list_items(list: &str) -> Vec<String> {
 /// How a paths row walks the levels: the levels in the order walked, and for each level whose list it writes, each word's
 /// place along it.
 struct RowWay {
-    walk: Vec<usize>,
+    walk: Vec<Walk>,
     levels: Vec<Option<LevelWay>>,
     /// Whether the way differs from the table's: a list written out of order, or a level walked first out of turn.
     reorders: bool,
+}
+
+/// One thing a line is walked by: a level, or a field's values by their place among them (a leaf with none last), high
+/// first or low.
+enum Walk {
+    Level { at: usize, down: bool },
+    Field { place: Vec<i64> },
+}
+
+/// A field's values as whole numbers in order, by the table's row: low first or high, those with none last.
+fn places_of(values: &[Option<f64>], down: bool) -> Vec<i64> {
+    let mut sorted: Vec<f64> = values.iter().flatten().copied().filter(|x| x.is_finite()).collect();
+    sorted.sort_by(f64::total_cmp);
+    sorted.dedup();
+    let last = sorted.len() as i64;
+    values
+        .iter()
+        .map(|x| match x.filter(|x| x.is_finite()) {
+            None => last,
+            Some(x) => {
+                let k = sorted.partition_point(|s| *s < x) as i64;
+                if down { last - 1 - k } else { k }
+            }
+        })
+        .collect()
+}
+
+/// A number column of the table by name, case aside.
+fn numbers_of<'a>(table: &'a Table, name: &str) -> Option<&'a Vec<Option<f64>>> {
+    match &optional(table, name)?.values {
+        ColumnValues::Number(v) => Some(v),
+        ColumnValues::Text(_) => None,
+    }
+}
+
+/// What an `order` names besides a level, as each of the table's rows' value: a number field, one field over another, or
+/// a column of words by its place in order (a grouping's groups as the Groups table writes them, any other's words as
+/// first met). None for a name the table hasn't.
+pub fn order_values(table: &Table, plan: &Plan, name: &str) -> Option<Vec<Option<f64>>> {
+    if let Some(v) = numbers_of(table, name) {
+        return Some(v.clone());
+    }
+    if let Some(g) = plan.groups.named(name) {
+        // A group's own order where it has one, else the row that made it; then made groups as first met.
+        let mut met: HashMap<&str, usize> = HashMap::new();
+        let mut keys: Vec<Option<(f64, usize)>> = Vec::with_capacity(g.words.len());
+        for (i, w) in g.words.iter().enumerate() {
+            let n = met.len();
+            let at = *met.entry(w).or_insert(n);
+            keys.push(g.from[i].map(|row| (g.order[i].unwrap_or(row as f64), if g.made[i] { at } else { 0 })));
+        }
+        let mut sorted: Vec<(f64, usize)> = keys.iter().flatten().copied().collect();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        sorted.dedup();
+        return Some(keys.iter().map(|k| k.map(|k| sorted.partition_point(|s| s.0.total_cmp(&k.0).then(s.1.cmp(&k.1)).is_lt()) as f64)).collect());
+    }
+    if let Some(ColumnValues::Text(v)) = optional(table, name).map(|c| &c.values) {
+        let mut met: HashMap<String, usize> = HashMap::new();
+        return Some(
+            v.iter()
+                .map(|w| {
+                    let w = w.as_deref().map(str::trim).filter(|w| !w.is_empty())?.to_lowercase();
+                    let n = met.len();
+                    Some(*met.entry(w).or_insert(n) as f64)
+                })
+                .collect(),
+        );
+    }
+    let (of, per) = name.split_once(" / ")?;
+    let (of, per) = (numbers_of(table, of.trim())?, numbers_of(table, per.trim())?);
+    Some(of.iter().zip(per).map(|(a, b)| Some((*a)? / (*b)?).filter(|x| x.is_finite())).collect())
 }
 
 impl RowWay {
@@ -125,14 +377,22 @@ impl RowWay {
                 LevelWay::new(list, &words)
             })
             .collect();
-        let mut walk: Vec<usize> = r.order.iter().filter_map(|n| plan.levels.iter().position(|l| l.eq_ignore_ascii_case(n))).collect();
-        walk.dedup();
-        for lv in 0..plan.levels.len() {
-            if !walk.contains(&lv) {
-                walk.push(lv);
+        let mut walk: Vec<Walk> = Vec::new();
+        let walked = |walk: &[Walk], lv: usize| walk.iter().any(|w| matches!(w, Walk::Level { at, .. } if *at == lv));
+        for item in &r.order {
+            let (name, down) = directed(item);
+            match plan.levels.iter().position(|l| l.eq_ignore_ascii_case(&name)) {
+                Some(at) if !walked(&walk, at) => walk.push(Walk::Level { at, down }),
+                Some(_) => {}
+                None => walk.extend(order_values(table, plan, &name).map(|v| Walk::Field { place: places_of(&v, down) })),
             }
         }
-        let out_of_turn = walk.iter().enumerate().any(|(i, &lv)| i != lv);
+        for at in 0..plan.levels.len() {
+            if !walked(&walk, at) {
+                walk.push(Walk::Level { at, down: false });
+            }
+        }
+        let out_of_turn = walk.iter().enumerate().any(|(i, w)| !matches!(w, Walk::Level { at, down: false } if *at == i));
         let reorders = out_of_turn || levels.iter().flatten().any(|l| l.reordered);
         RowWay { walk, levels, reorders }
     }
@@ -350,8 +610,19 @@ fn written_backwards(item: &str) -> bool {
     }
 }
 
-/// A line of a unit's path, worked out: its tasks in the order the unit goes after them.
+/// A piece of a line: its tasks that share a strip, a grouping's group or a field's word, one run of the line's order.
 #[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    /// Its word, `3`; empty for tasks no row of the line put on it (an open process's), which are never stayed in.
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+    /// What the pieces were put in order by, where they were.
+    pub total: Option<f64>,
+}
+
+/// A line of a unit's path, worked out: its tasks in the order the unit goes after them.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
     pub line: f64,
     /// Its rows in the Paths table, from 1; none for the open processes' tasks alone.
@@ -365,6 +636,15 @@ pub struct Step {
     pub from: Vec<Option<usize>>,
     /// Tasks its rows keep that a line above took first.
     pub above: usize,
+    /// Its pieces in the order they're dug, none where it has no group, and each task's piece.
+    pub pieces: Vec<Piece>,
+    pub piece_of: Vec<usize>,
+    pub stay: Option<f64>,
+    pub claim: bool,
+    pub pick: Pick,
+    /// What `pick` weighs, by the task's place in the line, for the lowest or highest of a field.
+    pub weighs: Vec<f64>,
+    pub label: String,
 }
 
 /// Every unit's path worked out against the scheduled table: for each unit its lines in order, each task once, at the
@@ -387,6 +667,8 @@ pub struct Reach {
     pub gone: Vec<(usize, String)>,
     /// The rows read.
     pub rows: Vec<PathRow>,
+    /// The middle in plan of each of the table's rows' solids, where a line picks the nearest.
+    pub centres: Vec<Option<[f64; 2]>>,
 }
 
 impl Reach {
@@ -400,8 +682,31 @@ impl Reach {
             if let Some(key) = r.when.keys().find(|k| !k.eq_ignore_ascii_case("range") && find(k).is_none()) {
                 return Err(format!("paths row {}: place names {key}, which the table hasn't", r.row));
             }
-            if let Some(name) = r.order.iter().find(|n| !plan.levels.iter().any(|l| l.eq_ignore_ascii_case(n))) {
-                return Err(format!("paths row {}: order names {name}, which isn't a level of the table ({})", r.row, plan.levels.join(", ")));
+            let number = |name: &str| numbers_of(table, name).is_some();
+            let orders = |name: &str| find(name).is_some() || name.split_once(" / ").is_some_and(|(a, b)| number(a.trim()) && number(b.trim()));
+            if let Some((k, name)) = r.order.iter().map(|n| directed(n).0).enumerate().find(|(_, n)| !plan.levels.iter().any(|l| l.eq_ignore_ascii_case(n)) && !orders(n)) {
+                let levels = plan.levels.join(", ");
+                return Err(match r.order_from.get(k).and_then(Option::as_ref) {
+                    Some(sort) => format!("paths row {}: its sort {sort} goes by {name}, which isn't a level of the table ({levels}), a field or a grouping", r.row),
+                    None => format!("paths row {}: order names {name}, which isn't a level of the table ({levels}), a field, a grouping or a sort of yours", r.row),
+                });
+            }
+            if !r.group.is_empty() && find(&r.group).is_none() {
+                return Err(format!("paths row {}: group names {}, which isn't a level ({}), a grouping or a field of the table", r.row, r.group, plan.levels.join(", ")));
+            }
+            if let Some(by) = &r.groups_by {
+                if let Some(name) = std::iter::once(&by.of).chain(&by.per).find(|n| !number(n)) {
+                    return Err(format!("paths row {}: groups by names {name}, which isn't a number field of the table", r.row));
+                }
+                let rule = optional(table, &by.of).and_then(|c| c.rule.as_ref());
+                if by.per.is_none() && !rule.is_some_and(|r| !matches!(r, FieldRule::FromInputs | FieldRule::Same(SameTotal::Nothing | SameTotal::Words))) {
+                    return Err(format!("paths row {}: groups by {}: the field has no rule to total a piece by. Write it as one field over another, like waste / coal", r.row, by.of));
+                }
+            }
+            if let Pick::Lowest(f) | Pick::Highest(f) = &r.pick
+                && !number(f)
+            {
+                return Err(format!("paths row {}: pick names {f}, which isn't a number field of the table", r.row));
             }
             let mut keep = vec![false; table.rows()];
             for i in rows_fitting(table, &r.when) {
@@ -451,9 +756,11 @@ impl Reach {
             .collect();
 
         // Each row's way along each level, and the levels in the table's order for tasks no row put on a line.
-        let table_walk: Vec<usize> = (0..plan.levels.len()).collect();
+        let table_walk: Vec<Walk> = (0..plan.levels.len()).map(|at| Walk::Level { at, down: false }).collect();
+        let level_words = table.level_words();
         let ways: Vec<RowWay> = rows.iter().map(|r| RowWay::new(table, plan, &rank_of_word, r)).collect();
 
+        let mut gathered: HashMap<String, Gathered> = HashMap::new();
         let units = fleet.units.len();
         let mut steps: Vec<Vec<Step>> = Vec::with_capacity(units);
         let mut holders: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); plan.tasks.len()];
@@ -469,7 +776,7 @@ impl Reach {
                 .iter()
                 .map(|&line| {
                     let on: Vec<usize> = mine.iter().copied().filter(|&i| rows[i].line == line).collect();
-                    Step { line, rows: on.iter().map(|&i| rows[i].row).collect(), advance: on.iter().all(|&i| rows[i].advance), tasks: Vec::new(), fits: Vec::new(), from: Vec::new(), above: 0 }
+                    Step { line, rows: on.iter().map(|&i| rows[i].row).collect(), advance: on.iter().all(|&i| rows[i].advance), ..Step::default() }
                 })
                 .collect();
             for (t, task) in plan.tasks.iter().enumerate() {
@@ -506,13 +813,21 @@ impl Reach {
                     let way = from.and_then(|n| rows.iter().position(|r| r.row == n)).map(|i| &ways[i]);
                     let walk = way.map(|w| w.walk.as_slice()).unwrap_or(&table_walk);
                     let mut k = Vec::with_capacity(walk.len() * 2 + 1);
-                    for &lv in walk {
+                    for w in walk {
+                        let (lv, down) = match w {
+                            Walk::Field { place } => {
+                                k.push(place[row]);
+                                continue;
+                            }
+                            Walk::Level { at, down } => (*at, *down),
+                        };
                         let word = plan.words[row][lv].to_lowercase();
                         let at = rank_of_word[lv].get(&word).copied().unwrap_or(0) as i64;
-                        match way.and_then(|w| w.levels[lv].as_ref()) {
-                            Some(level) => k.extend(level.place_of(&word, at)),
-                            None => k.extend([at * 4 + 2, 0]),
-                        }
+                        let place = match way.and_then(|w| w.levels[lv].as_ref()) {
+                            Some(level) => level.place_of(&word, at),
+                            None => [at * 4 + 2, 0],
+                        };
+                        k.extend(if down { place.map(|x| -x) } else { place });
                     }
                     k.push(plan.tasks[t].rank as i64);
                     k
@@ -523,6 +838,18 @@ impl Reach {
                 step.fits = order.iter().map(|&j| step.fits[j]).collect();
                 step.from = order.iter().map(|&j| step.from[j]).collect();
             }
+            for step in own.iter_mut() {
+                let on: Vec<usize> = mine.iter().copied().filter(|&i| rows[i].line == step.line).collect();
+                let Some(&first) = on.first() else { continue };
+                for &other in &on[1..] {
+                    if let Some(what) = rows[first].differs_on_the_line(&rows[other]) {
+                        return Err(format!("paths row {}: its {what} isn't row {}'s, which shares line {} of {}. Give them the same, or leave row {}'s empty", rows[other].row, rows[first].row, words_of(step.line), fleet.units[u].name, rows[other].row));
+                    }
+                }
+                let group = &rows[first].group;
+                let gathered = (!group.is_empty()).then(|| &*gathered.entry(group.to_lowercase()).or_insert_with(|| Gathered::new(table, plan, &level_words, group)));
+                in_pieces(step, table, plan, gathered, &rows[first], on.iter().any(|&i| ways[i].reorders), &|row| on.iter().any(|&i| keeps[i][row]));
+            }
             for (s, step) in own.iter().enumerate() {
                 for (k, &t) in step.tasks.iter().enumerate() {
                     holders[t].push((u, s, k));
@@ -530,7 +857,25 @@ impl Reach {
             }
             steps.push(own);
         }
-        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows })
+        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new() })
+    }
+
+    /// Whether a line picks the nearest, so it needs the blocks' places in plan.
+    pub fn picks_nearest(&self) -> bool {
+        self.steps.iter().flatten().any(|s| s.pick == Pick::Nearest)
+    }
+
+    /// The piece a unit dug a task in, by name; none on a line with no pieces.
+    pub fn piece_of(&self, unit: usize, task: usize) -> Option<&str> {
+        let &(_, s, k) = self.holders[task].iter().find(|h| h.0 == unit)?;
+        let step = &self.steps[unit][s];
+        step.piece_of.get(k).map(|&p| step.pieces[p].name.as_str()).filter(|n| !n.is_empty())
+    }
+
+    /// The label of the line a unit dug a task on.
+    pub fn label_of(&self, unit: usize, task: usize) -> Option<&str> {
+        let &(_, s, _) = self.holders[task].iter().find(|h| h.0 == unit)?;
+        Some(self.steps[unit][s].label.as_str()).filter(|l| !l.is_empty())
     }
 
     /// No paths: every unit with a rate for a task may dig it, in the table's order.
@@ -576,6 +921,121 @@ impl Reach {
     }
 }
 
+/// The table's rows gathered by a level, a grouping or a field: which group each row is in, and the groups' names. Made
+/// once for a check, however many lines gather by it.
+struct Gathered {
+    of: Vec<usize>,
+    names: Vec<String>,
+}
+
+impl Gathered {
+    fn new(table: &Table, plan: &Plan, level_words: &[Vec<String>], group: &str) -> Gathered {
+        let level = plan.levels.iter().position(|l| l.eq_ignore_ascii_case(group));
+        let mut names: Vec<String> = Vec::new();
+        let of = match level {
+            // A level's group is its word with the words above it: strip 3 of one pit isn't strip 3 of another.
+            Some(lv) => {
+                let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
+                let same = |a: usize, b: usize| level_words[..=lv].iter().all(|w| w[a] == w[b]);
+                let mut of: Vec<usize> = Vec::with_capacity(table.rows());
+                for row in 0..table.rows() {
+                    // A row is mostly in the group of the row before.
+                    let g = if row > 0 && same(row, row - 1) {
+                        of[row - 1]
+                    } else {
+                        *at.entry(level_words[..=lv].iter().map(|w| w[row].as_str()).collect()).or_insert_with(|| {
+                            names.push(level_words[lv][row].clone());
+                            names.len() - 1
+                        })
+                    };
+                    of.push(g);
+                }
+                of
+            }
+            None => {
+                let mut at: HashMap<String, usize> = HashMap::new();
+                optional(table, group)
+                    .map(words)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|cell| {
+                        *at.entry(cell).or_insert_with_key(|cell| {
+                            names.push(if cell.is_empty() { "(none)".to_string() } else { cell.clone() });
+                            names.len() - 1
+                        })
+                    })
+                    .collect()
+            }
+        };
+        Gathered { of, names }
+    }
+}
+
+/// A line's stay, claim, pick and label from its first row, and its tasks in pieces: each piece one run of the line, its
+/// tasks in the order they were, the pieces in the order first met or by their totals over the leaves the line keeps. A
+/// grouping's come in the order the Groups table writes them, unless the line has an order of its own (`ordered`).
+fn in_pieces(step: &mut Step, table: &Table, plan: &Plan, gathered: Option<&Gathered>, r: &PathRow, ordered: bool, keeps: &dyn Fn(usize) -> bool) {
+    (step.stay, step.claim, step.pick, step.label) = (r.stay, r.claim, r.pick.clone(), r.label.clone());
+    if let Some(gathered) = gathered {
+        // Each group's piece on this line, and last the piece of the tasks no row put on it.
+        let mut at: Vec<Option<usize>> = vec![None; gathered.names.len() + 1];
+        let mut names: Vec<String> = Vec::new();
+        let mut mine: Vec<Vec<usize>> = Vec::new();
+        for (k, &t) in step.tasks.iter().enumerate() {
+            let row = plan.tasks[t].row;
+            // A task no row of the line put on it keeps out of its pieces.
+            let by_hand = step.from[k].is_some();
+            let group = if by_hand { gathered.of[row] } else { gathered.names.len() };
+            let p = *at[group].get_or_insert_with(|| {
+                names.push(gathered.names.get(group).cloned().unwrap_or_default());
+                mine.push(Vec::new());
+                names.len() - 1
+            });
+            mine[p].push(k);
+        }
+        let mut totals: Vec<Option<f64>> = vec![None; names.len()];
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        if let Some(by) = &r.groups_by {
+            let mut leaves: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
+            for row in (0..table.rows()).filter(|&row| keeps(row)) {
+                if let Some(p) = at[gathered.of[row]] {
+                    leaves[p].push(row);
+                }
+            }
+            let sum = |name: &str, rows: &[usize]| numbers_of(table, name).map(|v| rows.iter().filter_map(|&i| v[i]).sum::<f64>()).unwrap_or(0.0);
+            for (p, rows) in leaves.iter().enumerate() {
+                totals[p] = match &by.per {
+                    Some(per) => Some(sum(per, rows)).filter(|x| *x != 0.0).map(|per| sum(&by.of, rows) / per),
+                    None => optional(table, &by.of).zip(numbers_of(table, &by.of)).and_then(|(c, v)| zd_core::table_model::total(table, &c.name, c.rule.as_ref()?, v, rows)),
+                };
+            }
+            order = places_of(&totals, by.down).into_iter().enumerate().map(|(p, place)| (place, p)).collect::<BTreeSet<_>>().into_iter().map(|(_, p)| p).collect();
+        } else if !ordered && !plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&r.group)) && plan.groups.named(&r.group).is_some() {
+            let place = order_values(table, plan, &r.group).unwrap_or_default();
+            order.sort_by(|&a, &b| {
+                let of = |p: usize| place.get(plan.tasks[step.tasks[mine[p][0]]].row).copied().flatten().unwrap_or(f64::INFINITY);
+                of(a).total_cmp(&of(b))
+            });
+        }
+        let mut walk: Vec<usize> = Vec::with_capacity(step.tasks.len());
+        for (n, &p) in order.iter().enumerate() {
+            step.pieces.push(Piece { name: names[p].clone(), start: walk.len(), end: walk.len() + mine[p].len(), total: totals[p] });
+            walk.extend(&mine[p]);
+            step.piece_of.resize(walk.len(), n);
+        }
+        step.tasks = walk.iter().map(|&k| step.tasks[k]).collect();
+        step.fits = walk.iter().map(|&k| step.fits[k]).collect();
+        step.from = walk.iter().map(|&k| step.from[k]).collect();
+    }
+    // The lowest weighs its field as it is, the highest the other way round; a leaf with no value comes last.
+    if let Pick::Lowest(f) | Pick::Highest(f) = &step.pick
+        && let Some(v) = numbers_of(table, f)
+    {
+        let way = if matches!(step.pick, Pick::Highest(_)) { -1.0 } else { 1.0 };
+        step.weighs = step.tasks.iter().map(|&t| v[plan.tasks[t].row].filter(|x| x.is_finite()).map_or(f64::INFINITY, |x| x * way)).collect();
+    }
+}
+
 /// The filter words that keep exactly the picked blocks' leaves: the picked blocks of each strip as a short list, strips
 /// whose lists are the same together, a level above the strip said only where the table has more than one word on it.
 /// Read back, the words must fit exactly the picked leaves; where a short list would keep another block (a block named
@@ -584,18 +1044,28 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
     let words = table.level_words();
     let rows = table.rows();
     let key = |r: usize| (0..=block).map(|k| words[k][r].as_str()).collect::<Vec<_>>();
-    // Every block in the table's order, so a short list keeps the table's order.
+    // Every block in the table's order, so a short list keeps the table's order, and each row's block by its place there:
+    // what's asked of a block is asked once, not on each of its leaves. A row is mostly in the block of the row before.
     let mut order: Vec<Vec<&str>> = Vec::new();
-    let mut seen: std::collections::HashSet<Vec<&str>> = std::collections::HashSet::new();
+    let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
+    let mut block_of: Vec<usize> = Vec::with_capacity(rows);
+    let mut first_row: Vec<usize> = Vec::new();
     for r in 0..rows {
-        let k = key(r);
-        if seen.insert(k.clone()) {
-            order.push(k);
+        if r > 0 && (0..=block).all(|k| words[k][r] == words[k][r - 1]) {
+            block_of.push(block_of[r - 1]);
+            continue;
         }
+        let k = key(r);
+        block_of.push(*at.entry(k.clone()).or_insert_with(|| {
+            order.push(k);
+            first_row.push(r);
+            order.len() - 1
+        }));
     }
     // Blocks matched case ignored, by hash: a pick of every block on the large mine is 70,000 of them.
     let lower = |k: &[&str]| k.iter().map(|w| w.to_lowercase()).collect::<Vec<_>>();
-    let seen_lc: std::collections::HashSet<Vec<String>> = order.iter().map(|k| lower(k)).collect();
+    let order_lc: Vec<Vec<String>> = order.iter().map(|k| lower(k)).collect();
+    let seen_lc: std::collections::HashSet<&Vec<String>> = order_lc.iter().collect();
     let mut wanted: std::collections::HashSet<Vec<String>> = std::collections::HashSet::new();
     for b in picked {
         let b: Vec<&str> = b.iter().map(|w| w.trim()).collect();
@@ -608,7 +1078,7 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
         }
         wanted.insert(lc);
     }
-    let is_picked = |k: &[&str]| wanted.contains(&lower(k));
+    let picked: Vec<bool> = order_lc.iter().map(|k| wanted.contains(k)).collect();
     let many = |k: usize| (0..rows).map(|r| words[k][r].as_str()).collect::<std::collections::HashSet<_>>().len() > 1;
     let say_level: Vec<bool> = (0..strip).map(many).collect();
     let name = |k: usize| levels[k].to_lowercase();
@@ -616,7 +1086,7 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
     // The picked blocks of each strip, in order; then strips sharing their blocks (and what's above them) together.
     let mut by_strip: Vec<(Vec<&str>, Vec<String>)> = Vec::new();
     let mut strip_at: std::collections::HashMap<Vec<&str>, usize> = std::collections::HashMap::new();
-    for k in order.iter().filter(|k| is_picked(k)) {
+    for (k, _) in order.iter().zip(&picked).filter(|(_, picked)| **picked) {
         let strip_key = k[..=strip].to_vec();
         let at = *strip_at.entry(strip_key.clone()).or_insert_with(|| {
             by_strip.push((strip_key, Vec::new()));
@@ -644,18 +1114,29 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
             })
             .collect()
     };
-    let leaves_of = |rows_words: &[String]| -> Result<std::collections::BTreeSet<usize>, String> {
-        let mut out = std::collections::BTreeSet::new();
+    // The words name the levels down to the block and no more, so they're read back on a row a block: a strip's words
+    // tried on every leaf of a large mine, a strip at a time, is most of a second. Where a level's name would find
+    // another column of the table, they're read back on the table itself, as a run reads them.
+    let column = |name: &str| table.column(name).or_else(|| table.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
+    let own = (0..=block).all(|k| matches!((column(&name(k)), table.column(&levels[k])), (Some(a), Some(b)) if std::ptr::eq(a, b)));
+    let blocks = Table {
+        columns: (0..=block).map(|k| zd_core::TableColumn::text(&levels[k], first_row.iter().map(|&r| Some(words[k][r].clone())).collect())).collect(),
+        ..Table::default()
+    };
+    let (read_on, want) = if own { (&blocks, picked.clone()) } else { (table, block_of.iter().map(|&b| picked[b]).collect()) };
+    let kept_by = |rows_words: &[String]| -> Result<Vec<bool>, String> {
+        let mut out = vec![false; want.len()];
         for w in rows_words {
             let when: BTreeMap<String, String> = zd_core::filter_from_words(w)?;
-            out.extend(zd_core::leaves::rows_fitting(table, &when));
+            for r in rows_fitting(read_on, &when) {
+                out[r] = true;
+            }
         }
         Ok(out)
     };
-    let want: std::collections::BTreeSet<usize> = (0..rows).filter(|&r| is_picked(&key(r))).collect();
     for short in [true, false] {
         let rows_words = written(short);
-        if leaves_of(&rows_words)? == want {
+        if kept_by(&rows_words)? == want {
             return Ok(rows_words);
         }
     }
@@ -765,6 +1246,16 @@ pub fn path_column(reach: &Reach, events: &[crate::sequence::Event]) -> zd_core:
         None => format!("paths row {row}"),
     };
     zd_core::TableColumn::text("Path", events.iter().map(|e| e.line.map(said)).collect())
+}
+
+/// The output's Path group and Path label columns, where a line has a group or a label: the piece a unit was in (strip 3,
+/// a group of the planner's own) and the line's label as it dug each task. A schedule using neither has neither column.
+pub fn piece_columns(reach: &Reach, events: &[crate::sequence::Event]) -> Vec<zd_core::TableColumn> {
+    let column = |name: &str, of: &dyn Fn(&crate::sequence::Event) -> Option<String>| {
+        let cells: Vec<Option<String>> = events.iter().map(of).collect();
+        cells.iter().any(Option::is_some).then(|| zd_core::TableColumn::text(name, cells))
+    };
+    [column("Path group", &|e| reach.piece_of(e.unit, e.task).map(str::to_string)), column("Path label", &|e| reach.label_of(e.unit, e.task).map(str::to_string))].into_iter().flatten().collect()
 }
 
 /// The why of each task put on a path line, its line named first (`path line 2; released at the start`), so the output

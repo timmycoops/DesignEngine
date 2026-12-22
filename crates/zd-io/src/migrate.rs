@@ -22,7 +22,7 @@ pub(crate) mod one_rule;
 mod setup_from_the_log;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 6;
+pub const ZDP_VERSION: u32 = 7;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -61,6 +61,11 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 5,
         what: "A reserves table holds its setup (decision 0129): one a run made before tables had setups is given the settings of that run, from the run log, its blocks named one by one.",
         rewrite: Some(setup_from_the_log::setup_from_the_log),
+    },
+    Migration {
+        from: 6,
+        what: "A scenario has its own sorts, and a path line may say its groups, their order, a stay, a claim, a pick, a label and a note (decision 0133): an older build would drop the sorts and dig as if the rest weren't there.",
+        rewrite: None,
     },
 ];
 

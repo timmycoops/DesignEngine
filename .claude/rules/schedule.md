@@ -1,0 +1,28 @@
+---
+paths:
+  - "crates/zd-sched/**"
+  - "crates/zd-commands/src/builtin/schedule*.rs"
+  - "crates/zd-commands/tests/schedule*.rs"
+---
+
+# Scheduling engine
+
+`zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
+scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths).
+
+- **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
+- **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has
+  it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
+  (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.
+- **Sorts** (`zd_sched::sorts`) are a part of the scenario, as its groups are: a name and what it goes by. A name can't be
+  a level's, a field's, a grouping's and a sort's at once.
+- **A new owned part** goes in `Schedule`, `OWNED_PARTS` and `parts()` (`zd-core/src/schedule.rs`), `SETUP_PARTS`,
+  `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, and the app's
+  `OWNED_PARTS`; and it moves the file version (`exchange.md`).
+- **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
+  follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
+  there). One in use is not deleted.
+- **What a check keeps** (`SetupCache`, `schedule_held.rs`) is compared by identity, never by revision, which comes round
+  again after an undo. Paths and sorts are checked on it without making the tasks again; anything new a check reads is
+  either in `SetupParts` or compared there. `kept_as_fresh` in `tests/schedule.rs` holds every view against one made
+  afresh.

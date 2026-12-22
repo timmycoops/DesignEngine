@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, INPUT_COLUMN, ObjectId, Project, Table};
 
 use super::schedule::{Given, SCHEDULES_LAYER, leaf_extents, params_for, plan_strings, work_out};
-use super::schedule_setup::{SETUP_PARTS, rows_written, setup_table, table_object, words_of};
+use super::schedule_setup::{SETUP_PARTS, owned_by, part_rows_written, setup_table, table_object, words_of};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// A string a Groups row names (inside it, split by it), in plan.
@@ -118,6 +118,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         processes: p.as_deref().unwrap_or(&empty),
         rates: r.as_deref().unwrap_or(&empty),
         paths: None,
+        sorts: None,
         equipment: e.as_deref(),
         calendars: c.as_deref().unwrap_or(&empty),
         downtime: d.as_deref(),
@@ -279,7 +280,7 @@ impl Command for PutInGroup {
                 }
                 let new_rows: Vec<Vec<String>> = added.iter().map(|cells| all_columns.iter().map(|c| cells.iter().find(|(k, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default()).collect()).collect();
                 rows.splice(at..at, new_rows);
-                let next = rows_written(t, &all_columns, &rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", g.name)))?;
+                let next = part_rows_written("groups", t, &all_columns, &rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", g.name)))?;
                 let said = format!("{}: {grouping} {group} is {said_rows}, {blocks_said} (row {}, ahead of the grouping's other rows, so it wins there)", g.name, at + 1);
                 Ok(Outcome::new(vec![Change::revise_body(g, Body::Table(Arc::new(next)))]).message(said))
             }
@@ -295,7 +296,7 @@ impl Command for PutInGroup {
                 let mut next = (**s).clone();
                 next.groups = Some(id);
                 let changes = vec![
-                    Change::CreateAs { id, name: name.clone(), layer, attributes: Default::default(), body: Body::Table(Arc::new(setup_table(columns, &rows))) },
+                    Change::CreateAs { id, name: name.clone(), layer, attributes: owned_by(o.id, Default::default()), body: Body::Table(Arc::new(setup_table(columns, &rows))) },
                     Change::revise_body(o, Body::Schedule(Arc::new(next))),
                 ];
                 Ok(Outcome::new(changes).message(format!("{}: made {name}; {grouping} {group} is {said_rows}, {blocks_said}", o.name)))
