@@ -214,7 +214,11 @@ pub struct PutInGroupParams {
     /// The group the blocks go in (North).
     pub group: String,
     /// The blocks, each its words from the table's top level down to its block level.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<Vec<String>>,
+    /// Or the horizons picked (0133), each its words down to the table's last level: only those of a block go in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaves: Vec<Vec<String>>,
 }
 
 impl Command for PutInGroup {
@@ -229,7 +233,8 @@ impl Command for PutInGroup {
             params: vec![
                 Field::new("grouping", FieldType::Text, "The grouping (Area, Mining group)"),
                 Field::new("group", FieldType::Text, "The group they go in"),
-                Field::new("blocks", FieldType::Text, "The blocks, each its words down to its block level"),
+                Field::new("blocks", FieldType::Text, "The blocks, each its words down to its block level; empty where horizons are given"),
+                Field::new("leaves", FieldType::Text, "Or horizons, each its words down to the last level: only those of a block go in"),
             ],
             outputs: vec![Field::object("groups", zd_core::ObjectKind::Table, "The Groups table, a row added")],
         }
@@ -244,7 +249,10 @@ impl Command for PutInGroup {
         if grouping.is_empty() || group.is_empty() {
             return Err(CommandError::Invalid("name the grouping and the group the blocks go in".into()));
         }
-        if p.blocks.is_empty() {
+        if !p.blocks.is_empty() && !p.leaves.is_empty() {
+            return Err(CommandError::Invalid("give the blocks or the horizons, not both".into()));
+        }
+        if p.blocks.is_empty() && p.leaves.is_empty() {
             return Err(CommandError::Invalid("pick the blocks to put in the group".into()));
         }
         let table_id = s.table.ok_or_else(|| CommandError::Invalid(format!("{} has no table picked", o.name)))?;
@@ -255,12 +263,13 @@ impl Command for PutInGroup {
             return Err(CommandError::Invalid(format!("{grouping} is a level of {}: name the grouping something else", table_o.name)));
         }
         let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
-        let ranges = zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
+        let written = if p.leaves.is_empty() { zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks) } else { zd_sched::paths::leaves_in_words(table, &levels, strip, block, &p.leaves) };
+        let ranges = written.map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
 
         // The rows go ahead of the grouping's first row, so they win there; at the end for a new grouping.
         let added: Vec<Vec<(&str, String)>> = ranges.iter().map(|w| vec![("grouping", grouping.to_string()), ("group", group.to_string()), ("how", "range".to_string()), ("value", w.clone())]).collect();
-        let picked = p.blocks.len();
-        let blocks_said = format!("{} block{}", amount(picked), if picked == 1 { "" } else { "s" });
+        let (picked, one) = if p.leaves.is_empty() { (p.blocks.len(), "block") } else { (p.leaves.len(), "piece") };
+        let blocks_said = format!("{} {one}{}", amount(picked), if picked == 1 { "" } else { "s" });
         let said_rows = ranges.join(" and ");
         match s.groups.and_then(|id| inputs.object(id).ok()) {
             Some(g) => {

@@ -233,3 +233,24 @@ fn timing_parameters_at_the_large_mine_s_size() {
     let linked = started.elapsed().as_secs_f64() * 1000.0;
     println!("{} leaves, {} tasks; {}; groups in {grouped:.0} ms, linked in {linked:.0} ms", t.rows(), pl.tasks.len(), g.said(&t));
 }
+
+/// A grouping set from a parameter: `Digging › panel` gives strip 1 East and strip 2's L West, so its U and strip 3 go on
+/// to the row below, Rest; with no row below they're left to their block.
+#[test]
+fn a_parameter_s_words_name_the_groups() {
+    let t = strip_table(3, 1);
+    let row = |when: &[(&str, &str)], panel: &str| ParameterRow { when: when.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), values: [("panel".to_string(), zd_core::ParamValue::Text(panel.into()))].into() };
+    let p = Params::new(vec![(
+        "Digging".into(),
+        Arc::new(ParameterTable { filters: vec!["Strip".into(), "Seam".into()], columns: vec![ValueColumn::text("panel")], rows: vec![row(&[("Strip", "1")], "East"), row(&[("Strip", "2"), ("Seam", "L")], "West")] }),
+    )]);
+    let of = |rows: &[GroupRow]| work_out_with(&t, rows, &Places::default(), &p).unwrap().list[0].clone();
+    let g = of(&group_rows(&[("grouping", &["Panel", "Panel"]), ("group", &["", "Rest"]), ("how", &["parameter", "range"]), ("value", &["Digging › panel", ""])]));
+    assert_eq!(g.words, ["East", "East", "Rest", "West", "Rest", "Rest"]);
+    let g = of(&group_rows(&[("grouping", &["Panel"]), ("how", &["parameter"]), ("value", &["Digging › panel"])]));
+    assert_eq!((g.words[2].as_str(), g.from[2], g.from[0]), ("B1", None, Some(1)));
+    let bad = group_rows_from_table(&table(vec![text("grouping", &["Panel"]), text("how", &["parameter"]), text("value", &["panel"])])).unwrap_err();
+    assert!(bad.contains("parameter needs a parameter's column"), "{bad}");
+    let gone = work_out_with(&t, &group_rows(&[("grouping", &["Panel"]), ("how", &["parameter"]), ("value", &["Digging › shift"])]), &Places::default(), &p).unwrap_err();
+    assert_eq!(gone, "groups row 1: Digging has no column shift (it has panel)");
+}

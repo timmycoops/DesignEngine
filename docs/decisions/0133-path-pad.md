@@ -190,3 +190,29 @@ PP3 the pad; PP4 sorts, groups and the task list. A PR each.
 
   Set beside the prototype: the same lines, chips, rail and words after each. The pad is under the pit, as the Equipment page
   has it (0132), not beside it; and the dates a line is dug come with PP4's tasks in order.
+
+- **Groups by several names, on the pit, and from a parameter** (branch `schedule/path-groups`; Tim, 22 December: control
+  every level a group and a claim are held to, and group easily by a group of your own, set on the solids or from a
+  parameter). No file changes.
+  - **`group` takes several names**, set off by strokes as a place is: `strip / horizon`, `strip / bench / seam`,
+    `Mining group / horizon`, levels, groupings and fields mixed. A piece is the tasks alike in every name, named by them
+    (`1 / U`), so a claim can hold one horizon of a strip and leave the rest of the strip to another unit. The order of the
+    names makes no difference to which tasks go together. A level at or above the block brings the levels above it, as it
+    did; one below the block does so only on its own. An unknown name, or one there twice, is refused naming it.
+  - **The pieces' order** without `groups by` is as first met on the line; with a grouping named, by each name in turn up to
+    the last grouping, a grouping in its own order.
+  - **Put in group on the pit** (Equipment): the solids picked go in a group, only those horizons or their whole blocks, and
+    the pit shows a grouping's groups in colour. It writes a range row, as on the Groups page (`schedule.put_in_group`,
+    its `leaves`), read back against the table before it's kept.
+  - **`how: parameter`** on the Groups page: each leaf's group is the word a parameter table's column gives it, so the
+    groups are changed in the parameter table. A leaf it has no word for goes on to the grouping's next row.
+  - **In the pad**: the names listed after each stroke, a button that splits a strip's group by its horizon, Group by…,
+    and an example of two units in one strip.
+  - Dependencies' `group` still takes one name: they have work of their own to come.
+
+  Two like excavators on one strip of four blocks and two horizons, 10 h a task, worked by hand. Claiming by strip, one
+  digs it all in 80 h and the other never starts. Claiming by strip and horizon, the second digs the lower horizon a block
+  behind the first, and the strip is done in 50 h. On the large mine a line grouped by strip and horizon is written and run
+  in 3.4 s, by strip alone in 3.2 s. Tests:
+  `stay_cases.rs`, `params_cases.rs`, `tests/schedule.rs`, `tests/schedule_paths.rs`, `pathText.test.mjs`,
+  `pitPaint.test.mjs`, and `--path-pad`.

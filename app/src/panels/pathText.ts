@@ -106,6 +106,8 @@ export interface TextCtx {
   wordFields?: string[];
   /** What a `group` may name besides a level or a field: the groupings, and the table's columns of words. */
   groupings?: string[];
+  /** Those of the groupings the planner made, on the Groups page or the pit; the rest are the table's columns of words. */
+  own?: string[];
   /** The planner's own sorts: a name, and what each goes by. */
   sorts?: { name: string; by: string }[];
   /** The process a path starts on before any `process` line. */
@@ -180,14 +182,31 @@ function orderSays(named: readonly string[], ctx: TextCtx): string {
   return own ? `${directed(named[0]).down ? 'the other way round from ' : ''}${items(own.by).join(', then ')}` : `in order of ${named.join(', then ')}`;
 }
 
+/** What a `group` line gathers by, as the table names them: a level, a grouping or a field, or several set off by strokes
+ *  (`strip / horizon`), a name with a stroke of its own found whole. */
+function groupItems(words: string, ctx: TextCtx): string[] {
+  const all = [...ctx.levels, ...(ctx.groupings ?? []), ...ctx.fields];
+  const find = (w: string) => all.find((g) => same(g, w));
+  const spaced = words.split(' / '), whole = find(words);
+  const named = whole ? [words] : spaced.every((w) => find(w)) ? spaced : words.split('/');
+  if (named.length > 1 && !named[named.length - 1].trim()) throw new Unfinished('another level, group or field to split it by');
+  const out = named.map((w) => {
+    const g = find(w);
+    if (!g) throw new Mistake(`${w.trim() || '(nothing)'} isn't a level, a grouping or a field: ${[...ctx.slash, ...(ctx.groupings ?? [])].join(', ')}, or none`);
+    return g;
+  });
+  const twice = out.find((g, i) => out.indexOf(g) !== i);
+  if (twice) throw new Mistake(`${twice.toLowerCase()} is there twice`);
+  return out;
+}
+
 /** What a set line sets, from its word, and what it says; null for a line that isn't one of these. */
 function readSet(word: string, t: string, set: Sets, ctx: TextCtx): { set: Sets; says: string } | null {
   const rest = t.slice(word.length).trim();
   if (word === 'group') {
     const [name, ...options] = rest.split(',').map((w) => w.trim());
     if (/^none$/i.test(name) && !options.length) return { set: { ...set, group: '', by: '', stay: '', claim: '' }, says: 'the lines below are not in groups' };
-    const group = [...ctx.levels, ...(ctx.groupings ?? []), ...ctx.fields].find((g) => same(g, name));
-    if (!group) throw new Mistake(`${name || '(nothing)'} isn't a level, a grouping or a field: ${[...ctx.slash, ...(ctx.groupings ?? [])].join(', ')}, or none`);
+    const group = groupItems(name, ctx).join(' / ');
     let stay = '', claim = '';
     for (const o of options.filter(Boolean)) {
       const time = o.match(/^stay\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|d|days?)?$/i);
@@ -802,7 +821,7 @@ const SET_NEXT: Record<string, string> = {
   process: 'a process',
   advance: 'on or off',
   order: 'a sort of yours, a level or a field',
-  group: 'a group of yours, or a level like strip',
+  group: 'a group of yours, or a level like strip, or several: strip / horizon',
   groups: 'by a field',
   'groups by': 'a field, then ↑ or ↓',
   pick: 'first, nearest, or lowest and a field',
@@ -1054,7 +1073,17 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
   if ((typed = after(/^\s*order\s+(.*)$/i)) !== null)
     return pick(last(typed, /,\s*/), [...(ctx.sorts ?? []).map((s) => it(s.name, `your sort: ${s.by}`)), ...(ctx.groupings ?? []).map((g) => it(g, 'its groups in their order')), ...ctx.slash.map((l) => it(l, 'walk this level first')), it('as table', "the table's order"), ...ctx.fields.flatMap((f) => [it(`${f} ↓`, 'highest first'), it(`${f} ↑`, 'lowest first')])], true);
   if ((typed = after(/^\s*group\s+.*,\s*(.*)$/i)) !== null) return pick(typed, [it('stay', "stay until it's mined out"), it('stay 48h', 'or leave after waiting 48 h'), it('claim', 'keep other units out')]);
-  if ((typed = after(/^\s*group\s+(.*)$/i)) !== null) return pick(typed, [...(ctx.groupings ?? []).map((g) => it(g, 'your group')), ...ctx.slash.map((l) => it(l, 'a level')), it('none', 'no groups'), ...ctx.fields.map((f) => it(f, 'a field'))], true);
+  if ((typed = after(/^\s*group\s+(.*)$/i)) !== null) {
+    const parts = typed.split('/'), word = last(typed, /\//), first = parts.length === 1;
+    const used = parts.slice(0, -1).map((p) => p.trim());
+    const left = [...(ctx.groupings ?? []).map((g) => it(g, ctx.own?.includes(g) ? 'your group' : 'a field')), ...ctx.slash.map((l) => it(l, 'a level')), ...(first ? [it('none', 'no groups')] : []), ...ctx.fields.map((f) => it(f, 'a field'))].filter((c) => !used.some((u) => same(u, c.v)));
+    // A name in full: split by another, or what the unit does there.
+    if (!same(word, 'none') && left.some((c) => same(c.v, word)) && (asked || /\s$/.test(word))) {
+      const next = [it('/ ', 'split by another: a level, your group, a field'), it(', stay', "stay until it's mined out"), it(', stay, claim', 'and keep other units out')];
+      return /\s$/.test(word) ? { from: line.length, items: next } : { from: line.length, items: next.map((c) => (c.v === '/ ' ? { ...c, v: ' / ' } : c)) };
+    }
+    return pick(word, left, true);
+  }
   if ((typed = after(/^\s*groups\s+by\s+.*\s\/\s+(.*)$/i)) !== null) return pick(typed, fields('least first', 'most first'), true);
   if ((typed = after(/^\s*groups\s+by\s+(.*)$/i)) !== null) return pick(typed, [...fields('least first', 'most first'), ...ctx.fields.map((f) => it(`${f} / `, 'over another field'))], true);
   if ((typed = after(/^\s*groups\s+(.*)$/i)) !== null) return pick(typed, [it('by ', "a field's total over each group"), it('as written', 'the order written')]);
@@ -1097,6 +1126,10 @@ export function examplesFor(ctx: TextCtx, field: string | null, cut: number | nu
     { title: `Finish each ${one} before moving on`, look: `It never starts a new ${one} with work left in the last.`, lines: [`group ${one}, stay`, '*'] },
     { title: `Finish each ${one}, and keep other units out`, look: `Give it to two units: they are never in one ${one} together.`, lines: [`group ${one}, stay, claim`, '*'] },
   ];
+  const low = ctx.slash.length > 2 ? ctx.slash[ctx.slash.length - 1].toLowerCase() : null;
+  if (low) out.push({ title: `Two units in one ${one}, a ${low} each`, look: `Give it to two units: the second takes the ${one}'s next ${low} once some of it is released.`, lines: [`group ${one} / ${low}, stay, claim`, '*'] });
+  const own = ctx.own?.[0];
+  if (own) out.push({ title: `Finish each ${own} first`, look: `Your own groups, set on the Groups page or on the pit, in their own order.`, lines: [`group ${own}, stay`, '*'] });
   if (tops.length > 2) out.push({ title: `Some ${one}s first, then the rest`, look: `${tops[0]} and ${tops[1]} are gone before it touches ${tops[2]}. Particular lines go above *.`, lines: [`${tops[0]}, ${tops[1]}`, '*'] });
   if (blocks.length > 1 && numbered(blocks[0]) && numbered(blocks[blocks.length - 1])) out.push({ title: 'Start from the far end', look: `Each ${one} runs ${blocks[blocks.length - 1]} back to ${blocks[0]}.`, lines: [`* / ${blocks[blocks.length - 1]}-${blocks[0]}`] });
   if (field) {

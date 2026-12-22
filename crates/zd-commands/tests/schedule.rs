@@ -895,6 +895,12 @@ fn blocks_picked_on_the_plan_are_put_in_a_group_in_the_fewest_words() {
     let r = put(&mut s, "Steps", &[["S1", "B1"], ["S2", "B2"]]).unwrap();
     assert!(r.messages[0].contains("Area Steps is strip: S1; block: B1 and strip: S2; block: B2, 2 blocks"), "{}", r.messages[0]);
     assert_eq!(words(&by_name(&s, "Groups"), "group")[..2], ["Steps", "Steps"]);
+    // Only the horizons picked, where they're not all of a block's.
+    let r = s.run("schedule.put_in_group", json!({ "schedule": schedule, "grouping": "Area", "group": "Lower", "leaves": [["S1", "B1", "U"], ["S1", "B2", "U"]] })).unwrap();
+    assert!(r.messages[0].contains("Area Lower is strip: S1; block: B1, B2, 2 pieces"), "a block of one seam is picked whole: {}", r.messages[0]);
+    s.undo().unwrap();
+    let e = s.run("schedule.put_in_group", json!({ "schedule": schedule, "grouping": "Area", "group": "Lower", "leaves": [["S1", "B1", "U"]], "blocks": [["S1", "B1"]] })).unwrap_err().to_string();
+    assert!(e.contains("the blocks or the horizons, not both"), "{e}");
     let e = put(&mut s, "Nowhere", &[["S9", "B1"]]).unwrap_err().to_string();
     assert!(e.contains("Reserves: it has no block S9 › B1"), "{e}");
     let e = s.run("schedule.put_in_group", json!({ "schedule": schedule, "grouping": "Strip", "group": "X", "blocks": [["S1", "B1"]] })).unwrap_err().to_string();

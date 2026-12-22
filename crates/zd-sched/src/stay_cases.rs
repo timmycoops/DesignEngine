@@ -121,6 +121,77 @@ fn a_claim_keeps_other_units_out_of_the_piece() {
     assert_eq!(dug(&plan, &s, 1), ["2 B1 U 0", "2 B1 L 10", "2 B2 U 20", "2 B2 L 30"]);
 }
 
+/// A strip of four blocks, two excavators alike on all of it, both staying and claiming. By strip EX1 digs it alone, done at
+/// 80 h. By strip and seam EX1 has the upper, 0 to 40 h, and EX2 the lower, each block's released as its upper is dug, 10 to
+/// 50 h.
+#[test]
+fn a_claim_on_a_strip_s_seam_lets_another_unit_onto_its_other_seam() {
+    let t = strip_table(1, 4);
+    let (plan, fleet) = (waste(&t), fleet(&[("EX1", 1000.0), ("EX2", 1000.0)]));
+    let both = |group: &str| ["EX1", "EX2"].map(|u| format!("unit={u}; line=1; group={group}; stay=yes; claim=yes"));
+    let of = |rows: [String; 2]| run(&t, &plan, &fleet, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let s = of(both("strip"));
+    assert_eq!((dug(&plan, &s, 0).len(), dug(&plan, &s, 1).len()), (8, 0));
+    for group in ["strip / seam", "Seam/Strip"] {
+        let s = of(both(group));
+        assert_eq!(dug(&plan, &s, 0), ["1 B1 U 0", "1 B2 U 10", "1 B3 U 20", "1 B4 U 30"]);
+        assert_eq!(dug(&plan, &s, 1), ["1 B1 L 10", "1 B2 L 20", "1 B3 L 30", "1 B4 L 40"]);
+    }
+}
+
+/// What a group of several names makes: a strip or a block is one with what's above it, a seam that of every block, a
+/// field its word; a name with a stroke in it is found whole. A grouping's groups come in their own order, what's beside
+/// them as first met.
+#[test]
+fn a_group_is_the_tasks_alike_in_every_name() {
+    let mut t = strip_table(2, 2);
+    t.columns.push(TableColumn::text("t/h", (0..8).map(|r| Some(["fast", "slow"][(r / 2) % 2].to_string())).collect()));
+    let made = |t: &Table, plan: &Plan, group: &str| -> Vec<(String, usize)> {
+        let fleet = fleet(&[("EX1", 1000.0)]);
+        reach_of(t, plan, &fleet, &[&format!("unit=EX1; line=1; group={group}")]).unwrap().steps[0][0].pieces.iter().map(|p| (p.name.clone(), p.end - p.start)).collect()
+    };
+    let names = |v: Vec<(String, usize)>| v.into_iter().map(|p| p.0).collect::<Vec<_>>();
+    let plan = waste(&t);
+    let each = |v: &[&str], n: usize| v.iter().map(|w| (w.to_string(), n)).collect::<Vec<_>>();
+    assert_eq!(made(&t, &plan, "strip / seam"), each(&["1 / U", "1 / L", "2 / U", "2 / L"], 2));
+    assert_eq!(made(&t, &plan, "block / seam").len(), 8);
+    assert_eq!(made(&t, &plan, "seam").len(), 8);
+    assert_eq!(made(&t, &plan, "strip / t/h"), each(&["1 / fast", "1 / slow", "2 / fast", "2 / slow"], 2));
+    let fleet_1 = fleet(&[("EX1", 1000.0)]);
+    let why = |group: &str| reach_of(&t, &plan, &fleet_1, &[&format!("unit=EX1; line=1; group={group}")]).unwrap_err();
+    assert_eq!(why("strip / Panel"), "paths row 1: group names Panel, which isn't a level (Strip, Block, Seam), a grouping or a field of the table");
+    assert_eq!(why("strip / Strip"), "paths row 1: group names Strip twice");
+    assert!(why("strip /").contains("nothing between its strokes"));
+
+    // Two pits with a strip 1 each: a strip and seam is one pit's.
+    let mut pits = strip_table(2, 2);
+    pits.columns[0] = TableColumn::text("Strip", vec![Some("1".into()); 8]);
+    pits.columns.insert(0, TableColumn::text("Pit", (0..8).map(|r| Some(["A", "B"][r / 4].to_string())).collect()));
+    pits.levels.insert(0, zd_core::TableLevel::new("Pit"));
+    assert_eq!(made(&pits, &waste(&pits), "strip / seam"), each(&["1 / U", "1 / L", "1 / U", "1 / L"], 2));
+
+    // South, strip 2, is first by its order.
+    let rows = crate::groups::group_rows_from_table(&table(vec![text("grouping", &["Area", "Area"]), text("group", &["North", "South"]), text("how", &["range", "range"]), text("value", &["strip: 1", ""]), text("order", &["2", "1"])])).unwrap();
+    let groups = crate::groups::work_out(&t, &rows, &Default::default()).unwrap();
+    let on = groups.on(&t);
+    let plan = crate::tasks::plan_tasks_grouped(&t, &dig_processes()[..1], &[], &groups).unwrap();
+    assert_eq!(names(made(&on, &plan, "Area / seam")), ["South / U", "South / L", "North / U", "North / L"]);
+    assert_eq!(names(made(&on, &plan, "seam / Area")), ["U / South", "U / North", "L / South", "L / North"]);
+    assert_eq!(names(made(&on, &plan, "Area")), ["South", "North"]);
+}
+
+/// Picked horizons in the fewest words that keep only them: B1 whole; B2 and B3 their U; then one leaf the table hasn't.
+#[test]
+fn picked_horizons_are_said_in_words() {
+    let t = strip_table(2, 3);
+    let levels = t.level_names();
+    let said = |picked: &[&str]| crate::paths::leaves_in_words(&t, &levels, 0, 1, &picked.iter().map(|p| p.split(' ').map(String::from).collect()).collect::<Vec<_>>());
+    assert_eq!(said(&["1 B1 U", "1 B1 L", "1 B2 U", "1 B3 U"]).unwrap(), ["strip: 1; block: B1", "strip: 1; block: B2, B3; seam: U"]);
+    assert_eq!(said(&["1 B1 l", "2 B1 L"]).unwrap(), ["strip: 1, 2; block: B1; seam: L"]);
+    assert_eq!(said(&["1 B9 U"]).unwrap_err(), "it has no 1 › b9 › u");
+    assert!(said(&["1 B1"]).unwrap_err().contains("named by its 3 words"));
+}
+
 /// Four strips of one block, a Zone on each leaf. EX1 stays in zone N, strip 1's U and strip 2's L; EX2 in zone S, strip
 /// 3's U and strip 4's L. Strip 2's L waits for its U, on EX2's next line; strip 4's for its U, on EX1's: at 10 h each
 /// waits for the other for ever. EX1's stay is broken, first in the units; it digs strip 4's U 10 to 20 h, which lets EX2

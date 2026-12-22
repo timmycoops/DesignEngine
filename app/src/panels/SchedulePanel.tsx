@@ -1539,6 +1539,7 @@ const HOWS: readonly (readonly [string, string])[] = [
   ['length', 'blocks added along the strip until their length reaches the value: a field and the length (Length: 250)'],
   ['split lines', 'strings crossing the strips: a group ends where a line passes between two blocks'],
   ['field', 'the word in a field of the table, calculated columns too'],
+  ['parameter', 'the word a parameter’s column gives each leaf (Area settings › group), so the groups are set in the parameter table'],
 ];
 
 /**
@@ -1667,7 +1668,7 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
               picked={picked}
               onPick={setPick}
               choices={{ how: ['', ...HOWS.map(([h]) => h)] }}
-              suggest={{ grouping: [...new Set([...groupingsOf(view), 'Area', 'Mining group', 'Blast group'])], value: [...paramColumns(view.params, true), ...strings, ...layers, ...fields], order: paramColumns(view.params, true) }}
+              suggest={{ grouping: [...new Set([...groupingsOf(view), 'Area', 'Mining group', 'Blast group'])], value: [...paramColumns(view.params, false), ...strings, ...layers, ...fields], order: paramColumns(view.params, true) }}
               fresh={() => ({ how: 'range' })}
               addLabel="+ Row"
               extra={counted}
@@ -1689,7 +1690,7 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                       <span className="font-medium">{how}</span>: {HOWS.find(([h]) => same(h, how))?.[1] ?? 'not a way the table knows'}
                     </>
                   ) : (
-                    <span className="text-destructive">No how yet: range, inside, every, length, split lines or field.</span>
+                    <span className="text-destructive">No how yet: range, inside, every, length, split lines, field or parameter.</span>
                   )}
                 </p>
                 <p data-slot="group-leaves">{plan ? `This row puts ${(plan.row_leaves[picked ?? 0] ?? 0).toLocaleString()} leaves in a group.` : 'Counting its leaves…'}</p>

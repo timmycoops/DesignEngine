@@ -40,6 +40,7 @@ reports. A value that differs by area (a lag, a group size, a hold date) had to 
    - `length`: blocks added in order until their length reaches the value (`Length: 250`, a field and the length).
    - `split lines`: strings crossing the strips; a group ends where a line passes between two blocks' centres.
    - `field`: the leaf's word in a field of the table, calculated columns included.
+   - `parameter` (added with 0133): the word a parameter table's column gives the leaf, `Area settings › group`.
    - `formula`: `def group(row, p):` gives the group's word, checked on save and traced like any formula.
 
    Made groups (every, length, split lines) are named by their first and last block, `B01-B05`, or the block alone
@@ -175,7 +176,8 @@ every 5; no solids): the plan's view worked out in 548 ms, 6.1 MB as JSON, again
   before.
 - A block's centre is the middle of its solids' extent in plan, not its centroid: an L-shaped block could fall the
   wrong side of a polygon that cuts close to it.
-- Put in group picks on the Groups card's plan only, not yet in the 3D view or the task table; a pick is said as range
+- Put in group picks on the Groups card's plan and, since 0133's groups by several names, on the pit; not yet in the
+  task table. A pick is said as range
   rows, never yet saved as a named range on the table (decision 6's second half).
 - The plan draws a block as its solids' extent, a rectangle in plan: blocks of a strip at an angle overlap at their
   corners, and a box picks what its rectangle touches.

@@ -3,9 +3,9 @@
 // row and a unit a column. Pure, so the tests run it without the view.
 
 /** What colours the pit: who takes each block, the picked unit's lines, or the order it digs them in. */
-export type PitBy = 'units' | 'lines' | 'order';
-export const PIT_BY: readonly PitBy[] = ['units', 'lines', 'order'];
-export const PIT_WORDS: Record<PitBy, string> = { units: 'Units', lines: 'Lines', order: 'Order' };
+export type PitBy = 'units' | 'lines' | 'order' | 'groups';
+export const PIT_BY: readonly PitBy[] = ['units', 'lines', 'order', 'groups'];
+export const PIT_WORDS: Record<PitBy, string> = { units: 'Units', lines: 'Lines', order: 'Order', groups: 'Groups' };
 
 /** The pit by who takes what, as `schedule_path_map` gives it (only what's read here). */
 export interface PitMap {
@@ -124,6 +124,45 @@ export function paintByOrder(order: PitOrder, map: PitMap | null, lit: Lit, upTo
   });
   dotNoTask(out, map);
   return out;
+}
+
+/** The groups as the Groups page works them out (only what's read here): the blocks' words, each leaf's block and what's
+ *  below it, and a grouping's group and row for each leaf. */
+export interface PitGroups {
+  blocks: string[][];
+  leaf_block: number[];
+  horizons: string[];
+  leaf_horizon: number[];
+}
+
+/**
+ * The pit by a grouping of the planner's: each solid in its group's colour (`leaf`, a colour a leaf, -1 where no row of
+ * the Groups table fits it), those in no group pale.
+ */
+export function paintByGroups(map: PitMap, groups: PitGroups, leaf: readonly number[], colours: readonly number[]): Paint & { left: number } {
+  const key = (block: readonly string[], below: string) => `${block.join('\u0001')}\u0002${below}`;
+  const at = new Map<string, number>();
+  groups.leaf_block.forEach((b, l) => at.set(key(groups.blocks[b], groups.horizons[groups.leaf_horizon[l]]), l));
+  const out = { ...empty(), left: 0 };
+  map.ids.forEach((id, k) => {
+    const l = at.get(key(map.words[k].slice(0, map.to_block), map.words[k].slice(map.to_block).filter(Boolean).join(' › ')));
+    const colour = l === undefined ? -1 : leaf[l];
+    if (colour >= 0) return void out.paint.set(id, colours[colour % colours.length]);
+    out.left++;
+    out.paint.set(id, 0xd4d4d8);
+  });
+  return out;
+}
+
+/** The picked solids' words down to the table's last level, once each in the order picked: a horizon a solid. */
+export function leavesPicked(map: PitMap, picked: readonly string[]): string[][] {
+  const at = new Map(map.ids.map((id, k) => [id, k]));
+  const out = new Map<string, string[]>();
+  for (const id of picked) {
+    const k = at.get(id);
+    if (k !== undefined) out.set(map.words[k].join('\u0001').toLowerCase(), [...map.words[k]]);
+  }
+  return [...out.values()];
 }
 
 function dotNoTask(out: Paint, map: PitMap | null): void {

@@ -108,6 +108,8 @@ enum Naming {
     List,
     /// The whole cell.
     Whole,
+    /// Names set off by strokes, or one alone: `strip / Mining group`.
+    Strokes,
 }
 
 impl Naming {
@@ -134,6 +136,7 @@ impl Naming {
         };
         match self {
             Naming::Whole => put(cell, cell.trim().eq_ignore_ascii_case(old)),
+            Naming::Strokes => put(cell, cell.trim().eq_ignore_ascii_case(old)).or_else(|| each('/', &|item| put(item, item.trim().eq_ignore_ascii_case(old)))),
             Naming::List => each(',', &|item| put(item, item.trim().eq_ignore_ascii_case(old))),
             Naming::Order => each(',', &|item| put(item, directed(item).0.eq_ignore_ascii_case(old))),
             Naming::Filter => each(';', &|item| put(item, item.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(old)))),
@@ -146,7 +149,7 @@ impl Naming {
 const GROUPING_NAMED_IN: [(&str, &str, Naming); 13] = [
     ("paths", "place", Naming::Filter),
     ("paths", "order", Naming::Order),
-    ("paths", "group", Naming::Whole),
+    ("paths", "group", Naming::Strokes),
     ("sorts", "by", Naming::Order),
     ("rates", "where", Naming::Filter),
     ("dependencies", "where", Naming::Filter),
@@ -473,7 +476,7 @@ impl Command for SaveGrouping {
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![
                 Field::new("name", FieldType::Text, "Its name"),
-                Field::new("rows", FieldType::Text, "Its rows top down, each group, how (range, inside, every, length, split lines, field), value, where, order; left out, as they were"),
+                Field::new("rows", FieldType::Text, "Its rows top down, each group, how (range, inside, every, length, split lines, field, parameter), value, where, order; left out, as they were"),
                 Field::new("was", FieldType::Text, "The name of the grouping changed, where it gets another"),
             ],
             outputs: vec![Field::object("groups", ObjectKind::Table, "The Groups table")],

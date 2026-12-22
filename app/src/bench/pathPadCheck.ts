@@ -163,6 +163,8 @@ async function times(viewport: Viewport, id: string, results: Record<string, unk
   const grouped = () => said().some((s) => new RegExp(`${strips.length} ${strip}s: `).test(s));
   await timed('stay_and_claim_run_ms', [`group ${strip}, stay, claim`, '* / *'], grouped);
   await picture('t2-stay');
+  const low = levels[levels.length - 1].toLowerCase();
+  await timed('strip_and_horizon_run_ms', [`group ${strip} / ${low}, stay, claim`, '* / *'], () => said().some((s) => new RegExp(`\\d ${strip} / ${low} groups: `).test(s)));
   const numbers = ((await scheduleSetup(id)).table?.numbers ?? []).map((n) => n.name);
   const waste = numbers.find((n) => /waste/i.test(n)), coal = numbers.find((n) => /coal|rom/i.test(n) && n !== waste);
   if (waste && coal) await timed('groups_by_run_ms', [`group ${strip}, stay 48h`, `groups by ${waste} / ${coal} ↑`, '* / *'], grouped);
@@ -392,6 +394,48 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
   expect('the line says its strips in the order it takes them', !!(await until(() => /\d+ strips: /.test(said()[6] ?? ''), 5_000)), { said: said()[6] });
   await picture('12-groups');
 
+  // A strip and horizon together: the choices lead to it, a button splits a strip's group by it, and it's written so.
+  const { levels } = await schedulePathWords(id);
+  const low = levels.length > map.to_block ? levels[levels.length - 1].toLowerCase() : null;
+  if (low) {
+    await start('process Waste dig\ngroup strip, stay, claim\n*');
+    expect('a button splits the strip by its horizon', act(new RegExp(`Split by ${low} too`)) && !!(await until(() => new RegExp(`^group strip / ${low}, stay, claim$`, 'm').test(text()))) && !!(await written()), { text: text(), guide: guide() });
+    const both = (await mine())[0];
+    expect('written as both', both?.group?.toLowerCase() === `strip / ${low}`, both);
+    expect('its groups are said by both names', !!(await until(() => new RegExp(`\\d+ strip / ${low} groups: \\S+ / \\S+`).test(said()[2] ?? ''), 5_000)), { said: said()[2] });
+    await picture('15-strip-horizon');
+  }
+
+  // Solids put in a group of the planner's on the pit, seen in its colour, and a line grouped by it.
+  const fill = (slot: string, n: number, w: string) => {
+    const at = document.querySelectorAll<HTMLInputElement>(`[data-slot="${slot}"] input:not([type="checkbox"])`)[n];
+    if (!at) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(at, w);
+    at.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  // A piece of the table may have several solids: all of them take its group.
+  const wordsOf = (id: string) => map.words[map.ids.indexOf(id)].join('|');
+  const top = map.words[0][map.words[0].length - 1], few = map.ids.filter((_, i) => map.task[i] && map.words[i][map.words[i].length - 1] === top).slice(0, 10);
+  const pieces = new Set(few.map(wordsOf)), alike = map.ids.filter((x) => pieces.has(wordsOf(x))).length;
+  ribbon('schedule-put-in-group')?.click();
+  await until(() => q('[data-slot="pit-put"]'));
+  pick(few);
+  await until(() => q('[data-slot="pit-put"]')?.dataset.picked === String(few.length), 5_000);
+  fill('pit-put', 0, 'Dig group');
+  fill('pit-put', 1, 'East end');
+  await wait(100);
+  await picture('16-put-in-group');
+  q<HTMLButtonElement>('[data-slot="pit-put-go"]')?.click();
+  const shownGroups = await until(() => q('[data-slot="pit-groups-legend"]')?.dataset.groups === '1' && q('[data-slot="pit-groups-legend"]'), 10_000);
+  expect('the picked solids are in the group, in its colour on the pit, and no others', !!shownGroups && Number(q('[data-slot="pit-groups-legend"]')?.dataset.left) === map.ids.length - alike, { legend: q('[data-slot="pit-groups-legend"]')?.outerHTML?.slice(0, 200), solids: map.ids.length, picked: few.length });
+  await wait(300);
+  await picture('17-groups-on-pit');
+  await start('process Waste dig\ngroup Dig group, stay\n*');
+  expect('a line groups by it', !!(await until(() => /dig groups: .*East end/.test(said()[2] ?? ''), 8_000)), { said: said()[2], state: state() });
+  ribbon('schedule-put-in-group')?.click();
+  await show(await undo());
+  await show(await undo());
+
   // A line under * takes nothing: moved above it in a click.
   await start('*\n2 / B3');
   expect('a line the one above takes whole says so', !!(await until(() => /Move it above line 1/.test(guide()), 5_000)), guide());
@@ -405,7 +449,7 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
     return until(() => (/ over [\d,]+/.test(q('[data-slot="path-pad-example-list"]')?.textContent ?? '') ? all('[data-slot="path-pad-example"]') : null));
   };
   const count = (await examples())?.length ?? 0;
-  expect('the examples are listed with a number of this table', count === 8, { count });
+  expect('the examples are listed with a number of this table', count === 9, { count });
   await picture('13-examples');
   const used: { text: string; takes: number[]; ok: boolean }[] = [];
   for (let k = 0; k < count; k++) {
@@ -415,7 +459,7 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
     const takes = await tasksOf();
     used.push({ text: text(), takes, ok: !!done && takes.length > 0 && takes.every((n) => n > 0) });
   }
-  expect('every example is written and every line of it takes tasks', used.length === 8 && used.every((u) => u.ok), used);
+  expect('every example is written and every line of it takes tasks', used.length === 9 && used.every((u) => u.ok), used);
 
   // Its class given a line: shown under the pad, and the unit's own lines keep numbers of their own beside it.
   const forClass = await runCommand('schedule.set_path', { schedule: id, unit: 'Excavator', lines: [{ process: 'Waste dig', place: 'strip: 6' }] });

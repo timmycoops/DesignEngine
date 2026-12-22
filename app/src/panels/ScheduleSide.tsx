@@ -197,7 +197,8 @@ export function ScheduleSidePanel() {
           </div>
           <div ref={setPlayRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-play" />
         </div>
-        <div className="ml-auto flex max-w-[40%] min-w-0 items-center gap-3 px-3">
+        {/* What was said gives way to the buttons, whole on hover. */}
+        <div className="ml-auto flex max-w-[40%] min-w-0 shrink-[1000] items-center gap-3 px-3">
           {said && (
             <div className="min-w-0" data-slot="schedule-side-said">
               <SaidLine said={said} oneLine inline />
