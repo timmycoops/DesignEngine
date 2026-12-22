@@ -2,7 +2,7 @@
 // nothing to dig dotted, a stroke's blocks on and off a line, the route, and Across units. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acrossUnits, blocksPicked, coverBars, LINE_COLOURS, lineColour, lineLabels, lineShade, MOST_LINE_LABELS, ON_NO_PATH, orderRamp, paintByLines, paintByOrder, paintByUnits, pitLabels, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
+import { acrossUnits, blocksPicked, coverBars, leavesPicked, LINE_COLOURS, lineColour, lineLabels, lineShade, MOST_LINE_LABELS, ON_NO_PATH, orderRamp, paintByGroups, paintByLines, paintByOrder, paintByUnits, pitLabels, routeOf, strokeOn, towardWhite } from '../src/panels/pitPaint.ts';
 
 // Two strips of two blocks, two seams each (U over L): solids a..h. S2 B2's L has nothing to dig (no task).
 const MAP = {
@@ -17,6 +17,23 @@ const MAP = {
   takers: [[0, 1], [0], [0], [0], [1, 0], [1], [], []],
 };
 const COLOURS = [0xff0000, 0x00ff00, 0x0000ff];
+
+test('the pit by a grouping: each solid in the colour of its leaf, those in no group pale and counted', () => {
+  // The Groups view lists its leaves in another order than the solids: L before U.
+  const groups = {
+    blocks: [['S1', 'B1'], ['S1', 'B2'], ['S2', 'B1'], ['S2', 'B2']],
+    leaf_block: [0, 0, 1, 1, 2, 2, 3, 3],
+    horizons: ['L', 'U'],
+    leaf_horizon: [0, 1, 0, 1, 0, 1, 0, 1],
+  };
+  const out = paintByGroups(MAP, groups, [1, 0, 1, 0, 2, 0, -1, -1], COLOURS);
+  assert.deepEqual([...out.paint].map(([id, c]) => [id, c]), [['a', 0xff0000], ['b', 0x00ff00], ['c', 0xff0000], ['d', 0x00ff00], ['e', 0xff0000], ['f', 0x0000ff], ['g', 0xd4d4d8], ['h', 0xd4d4d8]]);
+  assert.equal(out.left, 2);
+});
+
+test('picked solids are their horizons, once each, those not of the table left out', () => {
+  assert.deepEqual(leavesPicked(MAP, ['c', 'a', 'x', 'c']), [['S1', 'B2', 'U'], ['S1', 'B1', 'U']]);
+});
 
 test('colours mix toward white, a line shaded by its place, the order ramp from dark to pale', () => {
   assert.equal(towardWhite(0x000000, 0.5), 0x808080);

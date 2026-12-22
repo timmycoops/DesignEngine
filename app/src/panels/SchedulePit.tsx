@@ -2,30 +2,33 @@
 // solids from above, coloured by units, lines or order (Order plays), a hovered or picked line's blocks lit and its route
 // drawn block to block; Edit on the pit, where a click or a box over the solids takes a block on the picked line off it
 // and puts one off it on, a stroke one revision; a pick made into a line; a picked block's why; and Across units.
-import { Pause, Pencil, Play, SquareDashedMousePointer } from 'lucide-react';
+import { FolderInput, Pause, Pencil, Play, SquareDashedMousePointer } from 'lucide-react';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three/webgpu';
-import { type PathMapView, type PathOrderView, schedulePathMap, schedulePathOrder, schedulePick, type SchedulePickView, scheduleReach, type ScheduleSetupView } from '@/bridge';
-import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { type PathMapView, type PathOrderView, scheduleGroups, type ScheduleGroupsView, schedulePathMap, schedulePathOrder, schedulePick, type SchedulePickView, scheduleReach, type ScheduleSetupView } from '@/bridge';
+import { Check, Choice, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import type { PathPadHandle } from './PathPad';
 import { type PathEdit, type PathUnit, unitLines, usePathsView } from './SchedulePath';
-import { acrossUnits, blocksPicked, hexOf, lineColour, lineLabels, ON_NO_PATH, paintByLines, paintByOrder, paintByUnits, type PitBy, type PitLabel, pitLabels, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
+import { colouring } from './scheduleGroups';
+import { acrossUnits, blocksPicked, hexOf, leavesPicked, lineColour, lineLabels, ON_NO_PATH, paintByGroups, paintByLines, paintByOrder, paintByUnits, type PitBy, type PitLabel, pitLabels, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
 import { RibbonButton } from './TableRibbon';
 
 type PitShown = PitBy | 'off';
-const SHOWN: readonly PitShown[] = ['off', 'units', 'lines', 'order'];
+const SHOWN: readonly PitShown[] = ['off', 'units', 'lines', 'order', 'groups'];
 const SHOWN_WORDS: Record<PitShown, string> = { off: 'Off', ...PIT_WORDS };
 const SHOWN_TIPS: Record<PitShown, string> = {
   off: 'The pit as it is',
   units: 'Each block in the colour of the unit whose path takes it first (charcoal: a task no path takes; dotted: nothing to dig)',
   lines: "The unit's path, each line its own colour as in the table, each block named by its line",
   order: 'The order the unit digs its blocks, dark first to pale last; Play walks it',
+  groups: 'Your own groups, a colour each; pick solids and Put in group to change them',
 };
 
+const groupCell = (t: ScheduleSetupView['tables'][number] | null, row: string[], column: string) => row[t?.columns.findIndex((c) => c.name.toLowerCase() === column) ?? -1]?.trim() ?? '';
 const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** A view read again as the setup changes; null while the check refuses it, with why. */
@@ -88,6 +91,16 @@ export function PitBar({
   const [painted, setPainted] = useState(0);
   const map = useAsked<PathMapView>(() => schedulePathMap(view.id, process), [view, process]);
   const order = useAsked<PathOrderView>(() => schedulePathOrder(view.id, unit.name), [view, unit.name]);
+  // Your own groups: which grouping the pit shows, and the solids picked going into one.
+  const [grouping, setGrouping] = useState('');
+  const [group, setGroup] = useState('');
+  const [whole, setWhole] = useState(false);
+  const [putting, setPutting] = useState(false);
+  const groups = useAsked<ScheduleGroupsView>(shown === 'groups' ? () => scheduleGroups(view.id) : null, [view, shown === 'groups']);
+  const groupsTable = view.tables.find((x) => x.part === 'groups') ?? null;
+  const groupings = useMemo(() => [...new Set((groupsTable?.rows ?? []).map((r) => groupCell(groupsTable, r, 'grouping')).filter(Boolean))], [groupsTable]);
+  const groupingNow = grouping.trim() || groupings[0] || '';
+  const inGrouping = [...new Set((groupsTable?.rows ?? []).filter((r) => same(groupCell(groupsTable, r, 'grouping'), groupingNow)).map((r) => groupCell(groupsTable, r, 'group')).filter(Boolean))];
   const row1 = pathRow === null ? null : pathRow + 1;
   const k = map.value ? map.value.units.findIndex((u) => same(u, unit.name)) : -1;
   const colour = k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb;
@@ -102,6 +115,12 @@ export function PitBar({
   // Each solid the picked line takes, by the row of it that does.
   const pickKey = pickLit?.join() ?? '';
   const kept = useAsked<Map<string, number>>(editing && pickLit ? () => Promise.all(pickLit.map((row) => scheduleReach(view.id, { pathRow: row }).then((r) => r.ids.map((id) => [id, row] as const)))).then((all) => new Map(all.flat().reverse())) : null, [view, editing, pickKey]);
+  const byGroup = useMemo(() => {
+    const m = map.value, g = groups.value, named = g?.groupings.find((x) => same(x.name, groupingNow));
+    if (!m || !g || !named) return null;
+    const colours = colouring(g, named);
+    return { colours, paint: paintByGroups(m, g, colours.leaf, PLAY_COLOURS) };
+  }, [map.value, groups.value, groupingNow]);
   const inMap = useMemo(() => new Set(map.value?.ids ?? []), [map.value]);
   const pickedSolids = selection.filter((id) => inMap.has(id));
 
@@ -122,6 +141,7 @@ export function PitBar({
     } else if (shown === 'units' && m) paint = paintByUnits(m, PLAY_COLOURS);
     else if (shown === 'lines' && o) paint = paintByLines(o, m, tableLines, lit);
     else if (shown === 'order' && o) paint = paintByOrder(o, m, lit, upTo);
+    else if (shown === 'groups') paint = byGroup?.paint ?? null;
     if (!paint) {
       viewport.showReach(null);
       viewport.showRoute(null);
@@ -129,14 +149,14 @@ export function PitBar({
       return;
     }
     setPainted(viewport.showReach({ ...paint, colour }));
-    const route = o && (editing || shown !== 'units') ? routeOf(o, lit, upTo) : [];
+    const route = o && (editing || (shown !== 'units' && shown !== 'groups')) ? routeOf(o, lit, upTo) : [];
     const at = new Map(o?.ids.map((id, i) => [id, o.at[i]]) ?? []);
     const points = route.flatMap((id) => {
       const p = at.get(id);
       return p ? [new THREE.Vector3(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2] + 0.5)] : [];
     });
     viewport.showRoute(points.length > 1 ? points : null, 0x111827);
-  }, [viewportNow, paused, playing, map.value, order.value, editing, kept.value, shown, colour, tableLines, lit, upTo, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewportNow, paused, playing, map.value, order.value, editing, kept.value, shown, colour, tableLines, lit, upTo, byGroup, origin[0], origin[1], origin[2]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
       viewportNow()?.showReach(null);
@@ -211,6 +231,18 @@ export function PitBar({
     }
   };
 
+  // The solids picked put in a group of the planner's: those horizons, or their whole blocks.
+  const putPicked = async () => {
+    const m = map.value;
+    if (!m || !group.trim() || !groupingNow) return;
+    const what = whole ? { blocks: blocksPicked(m, pickedSolids) } : { leaves: leavesPicked(m, pickedSolids) };
+    if (await edit.run('schedule.put_in_group', { schedule: view.id, grouping: groupingNow, group: group.trim(), ...what })) {
+      select(null);
+      setGrouping(groupingNow);
+      setShown('groups');
+    }
+  };
+
   // A picked block's why: who may dig it, by the line it's on, the first choice and changes by hand named.
   const one = !editing && pickedSolids.length === 1 ? pickedSolids[0] : null;
   const why = useAsked<SchedulePickView | null>(one ? () => schedulePick(view.id, one) : null, [view, one]);
@@ -221,7 +253,11 @@ export function PitBar({
       : `Edit on the pit: a click or a box over the blocks takes those on line row ${row1} off it and puts the rest on, one undo each`
     : shown === 'units'
       ? (map.value?.said ?? map.why)
-      : shown === 'off'
+      : shown === 'groups'
+        ? byGroup
+          ? `${groupingNow}: ${byGroup.colours.said}`
+          : (groups.value?.refused ?? groups.why) || (groupings.length ? '' : 'No groups yet: pick solids on the pit, then Put in group')
+        : shown === 'off'
         ? ''
         : `${order.value?.said ?? order.why}${upTo !== null ? ` — playing, ${upTo.toLocaleString()} of ${Math.max(...(order.value?.order ?? [0])).toLocaleString()}` : ''}`;
   const processes = map.value?.processes ?? [];
@@ -240,6 +276,16 @@ export function PitBar({
             </option>
           ))}
         </Select>
+        {shown === 'groups' && groupings.length > 0 && (
+          <Select className="h-7 w-32" aria-label="The groups the pit shows" value={groupings.find((g) => same(g, groupingNow)) ?? ''} onChange={(e) => setGrouping(e.target.value)} data-slot="pit-grouping">
+            {!groupings.some((g) => same(g, groupingNow)) && <option value="">{groupingNow}</option>}
+            {groupings.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </Select>
+        )}
         {shown === 'order' && (
           <PanelButton row variant={upTo !== null ? 'default' : 'outline'} disabled={!order.value?.ids.length} onClick={play} title="Walks the path block by block, the route drawn as far as it's got" data-slot="pit-play">
             {upTo !== null ? <Pause /> : <Play />}
@@ -251,6 +297,41 @@ export function PitBar({
           {shown === 'lines' && !editing && wholeLine && ` · grey: not on ${unit.name}'s path · dotted: nothing to dig`}
         </span>
       </div>
+      {!editing && putting && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-selection/40 px-2 py-1" data-slot="pit-put" data-picked={pickedSolids.length}>
+          <span className="font-medium">{pickedSolids.length ? `${pickedSolids.length.toLocaleString()} solid${pickedSolids.length === 1 ? '' : 's'} picked` : 'Pick solids on the pit'}</span>
+          <span className="text-muted-foreground">into</span>
+          <TextInput size="sm" className="w-32" label="The grouping: one you have, or a new name" placeholder={groupingNow || 'Area'} value={grouping} onChange={setGrouping} list="pit-groupings" />
+          <datalist id="pit-groupings">
+            {groupings.map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+          <TextInput size="sm" className="w-32" label="The group they go in: one it has, or a new name" placeholder={inGrouping[0] ?? 'North'} value={group} onChange={setGroup} list="pit-groups" />
+          <datalist id="pit-groups">
+            {inGrouping.map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+          <Check checked={whole} onChange={setWhole} label="Every horizon of the blocks picked, not only the solids picked" slot="pit-put-whole">
+            Whole blocks
+          </Check>
+          <PanelButton row variant="default" disabled={!pickedSolids.length || !group.trim() || !groupingNow} onClick={() => void putPicked()} title="Writes a row in this scenario's Groups table, ahead of the grouping's others so it wins (one undo)" data-slot="pit-put-go">
+            <FolderInput /> Put in group
+          </PanelButton>
+        </div>
+      )}
+      {shown === 'groups' && byGroup && !editing && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-groups-legend" data-groups={byGroup.colours.legend.length} data-left={byGroup.paint.left}>
+          {byGroup.colours.legend.slice(0, 16).map((g) => (
+            <span key={g.name} className="inline-flex items-center gap-1">
+              <span className="inline-block size-2.5 rounded-sm" style={{ background: hexOf(PLAY_COLOURS[g.colour % PLAY_COLOURS.length]) }} />
+              {g.name}
+            </span>
+          ))}
+          {byGroup.paint.left > 0 && <span>pale: in no group, so its own block</span>}
+        </div>
+      )}
       {shown === 'units' && map.value && !editing && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-legend">
           {map.value.units.map((u, i) => (
@@ -289,6 +370,9 @@ export function PitBar({
             </RibbonButton>
             <RibbonButton icon={<SquareDashedMousePointer />} disabled={editing || !pathsT || pickedSolids.length === 0} onClick={() => void lineFromPick()} title={wholeLine ? "The blocks picked on the pit as a line under the cursor's, in the order picked" : `The blocks picked on the pit as a line last on ${unit.name}'s path: the range round them, those inside it not picked left out`} slot="schedule-line-from-pick">
               Line from pick
+            </RibbonButton>
+            <RibbonButton icon={<FolderInput />} pressed={putting} disabled={editing || !map.value} onClick={() => setPutting(!putting)} title="The solids picked on the pit put in a group of your own, which a line groups by, like group Area or group Area / horizon" slot="schedule-put-in-group">
+              Put in group
             </RibbonButton>
           </>,
           ribbonSlot,

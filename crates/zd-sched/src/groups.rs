@@ -18,6 +18,8 @@
 //! - **split lines**: blocks along the strip, a group ending where a string the value names (or a layer's strings)
 //!   passes between two blocks' centres.
 //! - **field**: the leaf's word in the field the value names.
+//! - **parameter**: the word a parameter's column gives the leaf, `Area settings › group`: its first row that fits, a table
+//!   filtered on any level, field or grouping made above. A leaf no row of it fits goes on to the grouping's next row.
 //!
 //! Every, length and split lines make their groups, named by their first and last block (`B01-B05`). A grouping is then
 //! a column of words on the table the rules read, so `group`, `within`, `where`, `from` and `to` take it as a level.
@@ -28,7 +30,7 @@ use zd_core::leaves::rows_fitting;
 use zd_core::{ColumnValues, Table, TableColumn, table_model::is_seam_level};
 
 use crate::inputs::{optional, words};
-use crate::params::{Num, ParamRead, Params};
+use crate::params::{Num, ParamRead, ParamRef, Params};
 use crate::tasks::strip_and_block;
 
 /// The columns a new Groups table is made with.
@@ -45,10 +47,12 @@ pub enum How {
     Length { field: String, length: Num },
     Split(Vec<String>),
     Field(String),
+    /// A parameter's column whose words name the groups.
+    Parameter(ParamRef),
 }
 
 impl How {
-    pub const WORDS: [&'static str; 6] = ["range", "inside", "every", "length", "split lines", "field"];
+    pub const WORDS: [&'static str; 7] = ["range", "inside", "every", "length", "split lines", "field", "parameter"];
 
     /// Whether the row makes its groups (named by their blocks) rather than naming one.
     pub fn makes(&self) -> bool {
@@ -117,9 +121,10 @@ pub fn group_rows_from_table(table: &Table) -> Result<Vec<GroupRow>, String> {
             }
             "field" if v.is_empty() => return Err(say("field needs the field's name in value".into())),
             "field" => How::Field(v.to_string()),
+            "parameter" => How::Parameter(ParamRef::read(v).ok_or_else(|| say(format!("parameter needs a parameter's column in value, like Area settings › group, not {v:?}")))?),
             other => return Err(say(format!("how is {other:?}: {}", How::WORDS.join(", ")))),
         };
-        if !how.makes() && !matches!(how, How::Field(_)) && group[r].is_empty() {
+        if !how.makes() && !matches!(how, How::Field(_) | How::Parameter(_)) && group[r].is_empty() {
             return Err(say(format!("name the group its {} makes", how_word(&how))));
         }
         let order = match order[r].trim() {
@@ -139,6 +144,7 @@ fn how_word(how: &How) -> &'static str {
         How::Length { .. } => "length",
         How::Split(_) => "split lines",
         How::Field(_) => "field",
+        How::Parameter(_) => "parameter",
     }
 }
 
@@ -464,6 +470,9 @@ fn row_params(r: &GroupRow) -> Vec<&crate::params::ParamRef> {
     if let How::Every(Num::Param(p)) | How::Length { length: Num::Param(p), .. } = &r.how {
         out.push(p);
     }
+    if let How::Parameter(p) = &r.how {
+        out.push(p);
+    }
     if let Some(Num::Param(p)) = &r.order {
         out.push(p);
     }
@@ -507,6 +516,16 @@ fn work_row(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, params:
             let took: Vec<usize> = (0..n).filter(|&l| open(g, l) && !w[l].is_empty()).collect();
             for leaf in took {
                 set(g, leaf, w[leaf].clone());
+            }
+        }
+        How::Parameter(p) => {
+            let read = params.read(table, p).map_err(|e| format!("groups row {}: {e}", r.row))?;
+            let took: Vec<usize> = (0..n).filter(|&l| open(g, l) && read.at(l).is_some()).collect();
+            for leaf in took {
+                let (word, _) = read.word(leaf, || shape.leaf_said(leaf)).map_err(|e| format!("groups row {}: {e}", r.row))?;
+                if !word.trim().is_empty() {
+                    set(g, leaf, word.trim().to_string());
+                }
             }
         }
         How::Inside(name) => {

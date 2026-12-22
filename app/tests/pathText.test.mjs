@@ -24,6 +24,7 @@ const CTX = {
   fields: ['ash', 'cv', 'coal_t', 'Scheduled\\Waste\\volume'],
   wordFields: ['seam', 'material'],
   groupings: ['Size'],
+  own: ['Size'],
   sorts: [{ name: 'Big first', by: 'Size, coal_t ↓' }],
   firstProcess: 'Waste dig',
 };
@@ -210,6 +211,14 @@ test('a group line starts its groups as written, and what it needs is said', () 
   assert.match(lineErr('group strip\ngroups by grade ↑'), /grade isn't a number field/);
   assert.match(lineErr('pick closest'), /pick first, nearest, lowest and a field/);
   assert.equal(textToRows('group size, stay\n1', CTX).rows[0].group, 'Size');
+  const several = textToRows('group size/HORIZON, stay, claim\n1', CTX);
+  assert.equal(several.rows[0].group, 'Size / Horizon');
+  assert.equal(several.lines[0].says, "stays in each size / horizon until it's mined out, others kept out");
+  assert.match(rowsToText(several.rows, CTX), /^group Size \/ Horizon, stay, claim\n1$/m);
+  assert.equal(textToRows('group t/h / strip\n1', { ...CTX, fields: ['t/h'] }).rows[0].group, 't/h / Strip', 'a name with a stroke in it');
+  assert.match(lineErr('group strip / panel'), /^panel isn't a level/);
+  assert.match(lineErr('group strip / Strip'), /strip is there twice/);
+  assert.equal(textToRows('group strip /\n1', CTX).lines[0].kind, 'part');
 });
 
 test("an order names a sort of the planner's own, a grouping, or a field over another", () => {
@@ -278,7 +287,7 @@ test('a line half typed says what comes next, is no mistake, and is not written'
   assert.equal(next('process Wa'), 'a process: Waste dig, Coal');
   assert.equal(next('range: Bo'), 'a named range');
   assert.equal(next('gro'), 'group');
-  assert.equal(next('group'), 'a group of yours, or a level like strip');
+  assert.equal(next('group'), 'a group of yours, or a level like strip, or several: strip / horizon');
 });
 
 test("rows the text can't say are found, never written over", () => {
@@ -306,7 +315,7 @@ test('thousands of paths, made up from a seed, read to text and back to the same
     const rows = [];
     const lines = 1 + rnd(5);
     for (let l = 1; l <= lines; l++) {
-      const group = one(['', '', 'Strip', 'Size', 'ash']);
+      const group = one(['', '', 'Strip', 'Size', 'ash', 'Strip / Horizon', 'Size / Block']);
       const stay = group ? one(['', 'yes', '48 h', '2 days']) : '';
       const whole = { process: one(CTX.processes), order: one(['', '', 'Block', 'Big first ↓', 'Size, ash ↑']), advance: one(['yes', 'yes', 'no']), group, by: group && rnd(3) === 0 ? one(['coal_t ↓', 'ash / cv ↑']) : '', stay, claim: stay && rnd(2) ? 'yes' : '', pick: one(['', '', 'nearest', 'lowest ash']), label: one(['', '', 'Box cut', '12']) };
       for (let r = 0; r <= (rnd(4) ? 0 : 1 + rnd(2)); r++) rows.push({ ...row(l, place()), ...whole, add: nodes(), leave: nodes(), note: rnd(6) ? '' : one(['Ask Kim', 'first\nsecond', 'a\n\nb']) });
@@ -410,6 +419,9 @@ test('what may come next on a place and on a set line', () => {
   assert.deepEqual(at('gro'), ['group ', 'groups by ']);
   assert.deepEqual(at('range: e'), ['Box cut', 'East end'].filter((r) => r.toLowerCase().includes('e')));
   assert.deepEqual(at('group strip, '), ['stay', 'stay 48h', 'claim']);
+  assert.deepEqual(at('group strip '), ['/ ', ', stay', ', stay, claim']);
+  assert.deepEqual(at('group strip / ho'), ['Horizon']);
+  assert.ok(!at('group strip / ').includes('Strip') && !at('group strip / ').includes('none') && at('group strip / ')[0] === 'Size');
   assert.equal(at('order ')[0], 'Big first');
   assert.deepEqual(choicesAt('order Block, big', CTX, false), { from: 13, items: [{ v: 'Big first', d: 'your sort: Size, coal_t ↓' }] });
   assert.deepEqual(at('order Big first'), []);
@@ -425,12 +437,12 @@ test('a line whose tasks are all taken above can go above the first line set the
 
 test('every example reads, in the words of the table', () => {
   const all = examplesFor(CTX, 'coal_t', 20_000);
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 10);
   for (const e of all) {
     const r = textToRows(e.lines.join('\n'), CTX);
     assert.equal(r.errors + r.parts, 0, `${e.title}: ${JSON.stringify(r.lines)}`);
   }
-  assert.equal(examplesFor({ ...CTX, slash: ['Strip'], shown: new Map() }, null, null).length, 3);
+  assert.equal(examplesFor({ ...CTX, slash: ['Strip'], own: [], shown: new Map() }, null, null).length, 3);
 });
 
 test('each stretch of a line is coloured for what it is', () => {

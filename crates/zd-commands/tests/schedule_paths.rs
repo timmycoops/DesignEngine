@@ -301,7 +301,7 @@ fn a_grouping_renamed_is_followed_everywhere_and_one_in_use_is_not_deleted() {
     s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Area", "rows": [{ "group": "North", "how": "range", "value": "strip: S1-S2" }, { "group": "South", "how": "range" }] })).unwrap();
     s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Stage", "rows": [{ "group": "One", "how": "range", "value": "Area: North; block: B1" }, { "group": "Two", "how": "range" }] })).unwrap();
     s.run("schedule.save_sort", json!({ "schedule": id, "name": "Back", "by": "Area down, strip" })).unwrap();
-    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "area: North; block: B1", "order": "Back" }, { "process": "Waste dig", "order": "Area ↓, strip", "group": "Area" }] })).unwrap();
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "area: North; block: B1", "order": "Back" }, { "process": "Waste dig", "order": "Area ↓, strip", "group": "Strip / Area" }] })).unwrap();
     let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
     let rates = sc.rates.unwrap();
     s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "where", "rate"], "rows": [["EX1", "Waste dig", "Area: North", "1000"], ["EX1", "Waste dig", "", "900"], ["LD1", "Coal dig", "", "500"]] })).unwrap();
@@ -329,7 +329,7 @@ fn a_grouping_renamed_is_followed_everywhere_and_one_in_use_is_not_deleted() {
     let hand: Vec<Vec<&str>> = vec![
         vec!["Zone: North; block: B1", ""],
         vec!["Back", "Zone ↓, strip"],
-        vec!["", "Zone"],
+        vec!["", "Strip / Zone"],
         vec!["Zone down, strip"],
         vec!["Zone: North", "", ""],
         vec!["", "Zone: North"],

@@ -79,7 +79,7 @@ function usePathCtx(view: ScheduleSetupView, unit: PathUnit, ranges: RangeView[]
     const rated = cells(part('rates'), 'process');
     const mine = cells(part('rates'), 'unit').findIndex((u, i) => (same(u, unit.name) || same(u, unit.cls)) && processes.some((p) => same(p, rated[i])));
     const firstProcess = processes.find((p) => same(p, rated[mine])) ?? processes[0] ?? '';
-    return { ...places, ranges: ranges.map((r) => ({ id: r.id, name: r.name })), processes, fields: (view.table?.numbers ?? []).map((n) => n.name), wordFields: [...plain, ...own], groupings: [...own, ...plain], sorts, firstProcess };
+    return { ...places, ranges: ranges.map((r) => ({ id: r.id, name: r.name })), processes, fields: (view.table?.numbers ?? []).map((n) => n.name), wordFields: [...plain, ...own], groupings: [...own, ...plain], own, sorts, firstProcess };
   }, [places, ranges, view, unit.name, unit.cls]);
 }
 
@@ -126,7 +126,7 @@ function takenSaid(views: readonly PathLineView[], unitOf: (process: string) => 
   const bits = [`${fmt(tasks, 0)} task${tasks === 1 ? '' : 's'}`, `${fmt(sum((v) => v.quantity))} ${unitOf(views[0].process)}`.trim(), `${fmt(sum((v) => v.hours), 0)} h`];
   if (above) bits.push('some taken by a line above');
   const cut = views.find((v) => v.groups > 0);
-  if (cut) bits.push(`${fmt(cut.groups, 0)} ${cut.group.toLowerCase()}${cut.groups === 1 ? '' : 's'}: ${cut.first_groups.join(', ')}${cut.groups > cut.first_groups.length ? '…' : ''}`);
+  if (cut) bits.push(`${fmt(cut.groups, 0)} ${cut.group.toLowerCase()}${cut.group.includes(' / ') ? ' group' : ''}${cut.groups === 1 ? '' : 's'}: ${cut.first_groups.join(', ')}${cut.groups > cut.first_groups.length ? '…' : ''}`);
   const out: LineSaid[] = [{ words: bits.join(' · '), tone: 'count', title: 'What it takes: its tasks, their quantity and the operating hours they take' }];
   const stays = views.flatMap((v) => v.stays);
   const waited = stays.reduce((a, s) => a + s.waited, 0), broken = stays.flatMap((s) => s.broken), left = stays.flatMap((s) => s.left);
@@ -560,6 +560,10 @@ function Pad({
     const group = read.lines.slice(0, at.row).map((l, i) => l.kind === 'set' && /^\s*group\s/i.test(textLines[i])).lastIndexOf(true);
     if (!row0?.stay) acts.push({ says: `Finish each ${one} first`, tip: `Stays in a ${one} until it's mined out (group ${one}, stay)`, run: () => above(`group ${one}, stay`) });
     else if (!/^y/i.test(row0.claim) && group >= 0) acts.push({ says: 'Keep other units out', tip: `No other unit digs in the ${row0.group.toLowerCase()} it is in (claim)`, run: () => put(group, at.row, [`${textLines[group].trimEnd()}, claim`, ...textLines.slice(group + 1, at.row + 1)], at.row) });
+    // Held to a strip: its horizons apart, so two units can work the one strip.
+    const low = ctx.slash.length > 2 ? ctx.slash[ctx.slash.length - 1] : null;
+    if (low && row0?.stay && group >= 0 && same(row0.group, ctx.slash[0])) acts.push({ says: `Split by ${low.toLowerCase()} too`, tip: `group ${one} / ${low.toLowerCase()}: two units can work one ${one}, a ${low.toLowerCase()} each`, run: () => put(group, at.row, [textLines[group].replace(/^(\s*group\s+[^,]*?)\s*(,|$)/i, `$1 / ${low.toLowerCase()}$2`), ...textLines.slice(group + 1, at.row + 1)], at.row) });
+    if (!row0?.stay) acts.push({ says: 'Group by…', tip: 'A level, a group of your own or a field, or several: strip / horizon', run: () => above('group ', true) });
     if (!row0?.order) acts.push({ says: 'Order by…', tip: 'A sort of your own, a level or a field, highest or lowest first', run: () => above('order ', true) });
     return { says: taken ? 'The lines above take every task here, so this one digs nothing.' : typing && filtering?.stage === 'number' ? typing : 'This line:', acts, bad: taken };
   }

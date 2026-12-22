@@ -24,7 +24,9 @@
 //! The path pad (decision 0133) adds seven more, each optional: a table is given one when a line first uses it, and a path
 //! using none of them runs as it did without them. They're a whole line's, so rows
 //! sharing a line say them on its first row, and the others alike or not at all:
-//! - `group`: the line's tasks in pieces, by a level (a strip is one with what's above it), a grouping or a field.
+//! - `group`: the line's tasks in pieces, by a level (a strip is one with what's above it), a grouping or a field, or by
+//!   several of them written like a place, `strip / horizon` or `Mining group / seam`: a piece is the tasks alike in every
+//!   one, whatever the levels left out ([`group_names`]).
 //! - `groups by`: the pieces' order, a field's total over the piece by its own rule (`rom_t down`), or one field's sum
 //!   over another's (`waste / rom_t up`); empty is the order the line is written in.
 //! - `stay`: yes, and a unit that starts a piece stays in it until it's mined out, waiting there while nothing in it is
@@ -201,7 +203,11 @@ pub fn fields_named(paths: Option<&Table>, sorts: Option<&Table>) -> Vec<String>
         let (names, _) = directed(&item);
         out.extend(names.split(" / ").map(|n| n.trim().to_string()));
     }
-    out.extend(col("group"));
+    for g in col("group") {
+        // A name may have a stroke in it, so it's looked for whole and parted.
+        out.extend(g.split(" / ").chain(g.split('/')).map(|n| n.trim().to_string()));
+        out.push(g);
+    }
     for w in col("groups by") {
         let (names, _) = directed(&w);
         out.extend(names.split(" / ").map(|n| n.trim().to_string()));
@@ -693,8 +699,12 @@ impl Reach {
                     None => format!("paths row {}: order names {name}, which isn't a level of the table ({levels}), a field, a grouping or a sort of yours", r.row),
                 });
             }
-            if !r.group.is_empty() && find(&r.group).is_none() {
-                return Err(format!("paths row {}: group names {}, which isn't a level ({}), a grouping or a field of the table", r.row, r.group, plan.levels.join(", ")));
+            if !r.group.is_empty() {
+                let has = |n: &str| find(n).is_some() || plan.levels.iter().any(|l| l.eq_ignore_ascii_case(n));
+                let names = group_names(&r.group, &has).map_err(|n| format!("paths row {}: group names {n}, which isn't a level ({}), a grouping or a field of the table", r.row, plan.levels.join(", ")))?;
+                if let Some(k) = (1..names.len()).find(|&k| names[..k].iter().any(|n| n.eq_ignore_ascii_case(names[k]))) {
+                    return Err(format!("paths row {}: group names {} twice", r.row, names[k]));
+                }
             }
             if let Some(by) = &r.groups_by {
                 if let Some(name) = std::iter::once(&by.of).chain(&by.per).find(|n| !number(n)) {
@@ -923,53 +933,116 @@ impl Reach {
     }
 }
 
-/// The table's rows gathered by a level, a grouping or a field: which group each row is in, and the groups' names. Made
+/// What a line's `group` names, in the order written: the whole cell where the table has it, else its parts between
+/// strokes, `strip / horizon`. The part the table hasn't is given back where one isn't there.
+pub fn group_names<'a>(group: &'a str, has: &dyn Fn(&str) -> bool) -> Result<Vec<&'a str>, String> {
+    let whole = group.trim();
+    if has(whole) {
+        return Ok(vec![whole]);
+    }
+    // A name with a stroke in it (t/h) stands beside others set off by spaces.
+    let spaced: Vec<&str> = whole.split(" / ").map(str::trim).collect();
+    if spaced.iter().all(|n| has(n)) {
+        return Ok(spaced);
+    }
+    let parts: Vec<&str> = whole.split('/').map(str::trim).collect();
+    match parts.iter().find(|n| !has(n)) {
+        None => Ok(parts),
+        Some(&"") => Err("nothing between its strokes".into()),
+        Some(n) => Err(n.to_string()),
+    }
+}
+
+/// One name of a group: the group each leaf is in by it, and a grouping's own order for the leaf (none for a level or a field).
+type GroupPart = (Vec<usize>, Option<Vec<Option<f64>>>);
+
+/// The table's rows gathered by what a line's `group` names: which group each row is in, and the groups' names. Made
 /// once for a check, however many lines gather by it.
 struct Gathered {
     of: Vec<usize>,
     names: Vec<String>,
+    /// Where a line gathers by a grouping: each name up to the last of them, as written, by the group each row is in and
+    /// (a grouping's) its place in the order the Groups table gives.
+    parts: Vec<GroupPart>,
 }
 
 impl Gathered {
     fn new(table: &Table, plan: &Plan, level_words: &[Vec<String>], group: &str) -> Gathered {
-        let level = plan.levels.iter().position(|l| l.eq_ignore_ascii_case(group));
+        let level = |n: &str| plan.levels.iter().position(|l| l.eq_ignore_ascii_case(n));
+        let has = |n: &str| level(n).is_some() || optional(table, n).is_some();
+        let named = group_names(group, &has).unwrap_or_default();
+        let mut parts: Vec<(Vec<usize>, Vec<String>)> = named
+            .iter()
+            .map(|n| match level(n) {
+                // A strip or a block is one with what's above it. A level below the block is too on its own; beside other
+                // names it's that of every block they keep, as in `strip / horizon` or `Mining group / horizon`.
+                Some(lv) => Gathered::by_level(table, level_words, if lv <= plan.block || named.len() == 1 { 0 } else { lv }, lv),
+                None => Gathered::by_field(table, n),
+            })
+            .collect();
+        let last = named.iter().rposition(|n| level(n).is_none() && plan.groups.named(n).is_some());
+        let place = |k: usize| if level(named[k]).is_none() && plan.groups.named(named[k]).is_some() { order_values(table, plan, named[k]) } else { None };
+        if parts.len() < 2 {
+            let (of, names) = parts.pop().unwrap_or_else(|| (vec![0; table.rows()], vec![String::new()]));
+            let parts = if last.is_some() { vec![(of.clone(), place(0))] } else { Vec::new() };
+            return Gathered { of, names, parts };
+        }
         let mut names: Vec<String> = Vec::new();
-        let of = match level {
-            // A level's group is its word with the words above it: strip 3 of one pit isn't strip 3 of another.
-            Some(lv) => {
-                let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
-                let same = |a: usize, b: usize| level_words[..=lv].iter().all(|w| w[a] == w[b]);
-                let mut of: Vec<usize> = Vec::with_capacity(table.rows());
-                for row in 0..table.rows() {
-                    // A row is mostly in the group of the row before.
-                    let g = if row > 0 && same(row, row - 1) {
-                        of[row - 1]
-                    } else {
-                        *at.entry(level_words[..=lv].iter().map(|w| w[row].as_str()).collect()).or_insert_with(|| {
-                            names.push(level_words[lv][row].clone());
-                            names.len() - 1
-                        })
-                    };
-                    of.push(g);
-                }
-                of
-            }
-            None => {
-                let mut at: HashMap<String, usize> = HashMap::new();
-                optional(table, group)
-                    .map(words)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|cell| {
-                        *at.entry(cell).or_insert_with_key(|cell| {
-                            names.push(if cell.is_empty() { "(none)".to_string() } else { cell.clone() });
-                            names.len() - 1
-                        })
-                    })
-                    .collect()
-            }
-        };
-        Gathered { of, names }
+        let mut at: HashMap<Vec<usize>, usize> = HashMap::new();
+        let mut of: Vec<usize> = Vec::with_capacity(table.rows());
+        for row in 0..table.rows() {
+            let g = if row > 0 && parts.iter().all(|p| p.0[row] == p.0[row - 1]) {
+                of[row - 1]
+            } else {
+                *at.entry(parts.iter().map(|p| p.0[row]).collect()).or_insert_with(|| {
+                    names.push(parts.iter().map(|p| p.1[p.0[row]].as_str()).collect::<Vec<_>>().join(" / "));
+                    names.len() - 1
+                })
+            };
+            of.push(g);
+        }
+        let upto = last.map_or(0, |k| k + 1);
+        let parts = parts.into_iter().take(upto).enumerate().map(|(k, p)| (p.0, place(k))).collect();
+        Gathered { of, names, parts }
+    }
+
+    /// The rows by their words from one level down to another: down to a strip, strip 3 of one pit isn't strip 3 of another.
+    fn by_level(table: &Table, level_words: &[Vec<String>], from: usize, lv: usize) -> (Vec<usize>, Vec<String>) {
+        let mut names: Vec<String> = Vec::new();
+        let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
+        let same = |a: usize, b: usize| level_words[from..=lv].iter().all(|w| w[a] == w[b]);
+        let mut of: Vec<usize> = Vec::with_capacity(table.rows());
+        for row in 0..table.rows() {
+            // A row is mostly in the group of the row before.
+            let g = if row > 0 && same(row, row - 1) {
+                of[row - 1]
+            } else {
+                *at.entry(level_words[from..=lv].iter().map(|w| w[row].as_str()).collect()).or_insert_with(|| {
+                    names.push(level_words[lv][row].clone());
+                    names.len() - 1
+                })
+            };
+            of.push(g);
+        }
+        (of, names)
+    }
+
+    /// The rows by their word in a field or a grouping.
+    fn by_field(table: &Table, name: &str) -> (Vec<usize>, Vec<String>) {
+        let mut names: Vec<String> = Vec::new();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let of = optional(table, name)
+            .map(words)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|cell| {
+                *at.entry(cell).or_insert_with_key(|cell| {
+                    names.push(if cell.is_empty() { "(none)".to_string() } else { cell.clone() });
+                    names.len() - 1
+                })
+            })
+            .collect();
+        (of, names)
     }
 }
 
@@ -1012,12 +1085,26 @@ fn in_pieces(step: &mut Step, table: &Table, plan: &Plan, gathered: Option<&Gath
                 };
             }
             order = places_of(&totals, by.down).into_iter().enumerate().map(|(p, place)| (place, p)).collect::<BTreeSet<_>>().into_iter().map(|(_, p)| p).collect();
-        } else if !ordered && !plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&r.group)) && plan.groups.named(&r.group).is_some() {
-            let place = order_values(table, plan, &r.group).unwrap_or_default();
-            order.sort_by(|&a, &b| {
-                let of = |p: usize| place.get(plan.tasks[step.tasks[mine[p][0]]].row).copied().flatten().unwrap_or(f64::INFINITY);
-                of(a).total_cmp(&of(b))
-            });
+        } else if !ordered && !gathered.parts.is_empty() {
+            // Each name in turn up to the last grouping: a grouping's groups in their own order, a strip's as first met.
+            let row_of = |p: usize| plan.tasks[step.tasks[mine[p][0]]].row;
+            let keys: Vec<Vec<f64>> = {
+                let mut met: Vec<HashMap<usize, usize>> = vec![HashMap::new(); gathered.parts.len()];
+                (0..names.len())
+                    .map(|p| {
+                        let row = row_of(p);
+                        let key = |((of, place), met): (&GroupPart, &mut HashMap<usize, usize>)| match place {
+                            Some(v) => v.get(row).copied().flatten().unwrap_or(f64::INFINITY),
+                            None => {
+                                let n = met.len();
+                                *met.entry(of[row]).or_insert(n) as f64
+                            }
+                        };
+                        gathered.parts.iter().zip(met.iter_mut()).map(key).collect()
+                    })
+                    .collect()
+            };
+            order.sort_by(|&a, &b| keys[a].iter().zip(&keys[b]).map(|(x, y)| x.total_cmp(y)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
         }
         let mut walk: Vec<usize> = Vec::with_capacity(step.tasks.len());
         for (n, &p) in order.iter().enumerate() {
@@ -1037,6 +1124,9 @@ fn in_pieces(step: &mut Step, table: &Table, plan: &Plan, gathered: Option<&Gath
         step.weighs = step.tasks.iter().map(|&t| v[plan.tasks[t].row].filter(|x| x.is_finite()).map_or(f64::INFINITY, |x| x * way)).collect();
     }
 }
+
+/// Rows of words, a row a block or a leaf.
+type WordRows = Vec<Vec<String>>;
 
 /// The filter words that keep exactly the picked blocks' leaves: the picked blocks of each strip as a short list, strips
 /// whose lists are the same together, a level above the strip said only where the table has more than one word on it.
@@ -1143,6 +1233,80 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
         }
     }
     Err("the picked blocks can't be said in words that keep only them (two blocks of one name on a strip?)".into())
+}
+
+/// The filter words that keep exactly the picked leaves, each its words down to the table's last level: a block picked
+/// whole as [`blocks_in_words`] says it, and where only some of a block's horizons are, those named (`strip: 3; block:
+/// B4-B9; horizon: U`), blocks with the same ones picked together. Read back, the words must fit exactly those leaves.
+pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: usize, picked: &[Vec<String>]) -> Result<Vec<String>, String> {
+    let words = table.level_words();
+    let lower = |k: &mut dyn Iterator<Item = &str>| k.map(|w| w.trim().to_lowercase()).collect::<Vec<_>>();
+    let mut wanted: BTreeMap<Vec<String>, bool> = BTreeMap::new();
+    for p in picked {
+        if p.len() != levels.len() {
+            return Err(format!("a horizon is named by its {} words, {}: {} given", levels.len(), levels.join(" › "), p.join(" › ")));
+        }
+        wanted.insert(lower(&mut p.iter().map(String::as_str)), false);
+    }
+    // Each block with a leaf picked: its horizons picked, and whether that's all of them, in the table's order.
+    let mut at: HashMap<Vec<String>, usize> = HashMap::new();
+    let mut blocks: Vec<(Vec<String>, Vec<Vec<String>>, bool)> = Vec::new();
+    let mut want = vec![false; table.rows()];
+    let keys: Vec<Vec<String>> = (0..table.rows()).map(|r| lower(&mut words.iter().map(|w| w[r].as_str()))).collect();
+    let has: BTreeSet<Vec<String>> = wanted.keys().map(|k| k[..=block].to_vec()).collect();
+    for (r, key) in keys.iter().enumerate() {
+        if !has.contains(&key[..=block]) {
+            continue;
+        }
+        let b = *at.entry(key[..=block].to_vec()).or_insert_with(|| {
+            blocks.push(((0..=block).map(|k| words[k][r].clone()).collect(), Vec::new(), true));
+            blocks.len() - 1
+        });
+        match wanted.get_mut(key) {
+            Some(found) => {
+                (*found, want[r]) = (true, true);
+                let below: Vec<String> = (block + 1..levels.len()).map(|k| words[k][r].clone()).collect();
+                if !blocks[b].1.contains(&below) {
+                    blocks[b].1.push(below);
+                }
+            }
+            None => blocks[b].2 = false,
+        }
+    }
+    if let Some((k, _)) = wanted.iter().find(|(_, found)| !**found) {
+        return Err(format!("it has no {}", k.join(" › ")));
+    }
+    // The blocks picked whole together, but for one whose horizons are those picked of others.
+    let some: Vec<Vec<Vec<String>>> = blocks.iter().filter(|b| !b.2).map(|b| b.1.clone()).collect();
+    let mut together: Vec<(Option<WordRows>, WordRows)> = Vec::new();
+    for (words, below, whole) in blocks {
+        let key = if whole && !some.contains(&below) { None } else { Some(below) };
+        match together.iter_mut().find(|t| t.0 == key) {
+            Some(t) => t.1.push(words),
+            None => together.push((key, vec![words])),
+        }
+    }
+    let name = |k: usize| levels[k].to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for (below, blocks) in &together {
+        for range in blocks_in_words(table, levels, strip, block, blocks)? {
+            match below {
+                None => out.push(range),
+                Some(b) if block + 2 == levels.len() => out.push(format!("{range}; {}: {}", name(block + 1), b.iter().map(|w| w[0].as_str()).collect::<Vec<_>>().join(", "))),
+                Some(b) => out.extend(b.iter().map(|w| format!("{range}; {}", w.iter().enumerate().filter(|(_, w)| !w.is_empty()).map(|(k, w)| format!("{}: {w}", name(block + 1 + k))).collect::<Vec<_>>().join("; ")))),
+            }
+        }
+    }
+    let mut kept = vec![false; table.rows()];
+    for w in &out {
+        for r in rows_fitting(table, &zd_core::filter_from_words(w)?) {
+            kept[r] = true;
+        }
+    }
+    if kept != want {
+        return Err("the picked horizons can't be said in words that keep only them (two of one name in a block?)".into());
+    }
+    Ok(out)
 }
 
 /// Picked blocks as one line (decision 0131, 7): the range round them (the picked strips and blocks, each a list in the
