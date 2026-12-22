@@ -25,6 +25,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there). One in use is not deleted.
+- **A path written out** (`schedule_path_tasks`, 0133): a line's tasks, or the whole path's, in the order the unit goes
+  after them, with the dates of the last run. A run keeps a mark of each unit's path (`Reach::path_marks`) and of the
+  rest of its setup (`setup_ran`) on its output, so its dates are said to be out of date by what changed, and are its own
+  again after an undo. Anything new that moves a date goes in one of the two.
 - **What a check keeps** (`SetupCache`, `schedule_held.rs`) is compared by identity, never by revision, which comes round
   again after an undo. Paths and sorts are checked on it without making the tasks again; anything new a check reads is
   either in `SetupParts` or compared there. `kept_as_fresh` in `tests/schedule.rs` holds every view against one made

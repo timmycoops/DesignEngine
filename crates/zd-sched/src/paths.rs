@@ -679,10 +679,45 @@ pub struct Reach {
     pub centres: Vec<Option<[f64; 2]>>,
 }
 
+/// What something came to as 16 hex digits, the same only while it's the same: FNV-1a, a number at a time. It's written
+/// into a run's output, so it can't be a hash that changes from build to build.
+pub struct Mark(u64);
+
+impl Default for Mark {
+    fn default() -> Mark {
+        Mark(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Mark {
+    pub fn add(&mut self, x: u64) {
+        self.0 = (self.0 ^ x).wrapping_mul(0x0100_0000_01b3);
+    }
+
+    /// A word, and where it ends.
+    pub fn word(&mut self, w: &str) {
+        w.bytes().for_each(|b| self.add(b.into()));
+        self.add(0x100);
+    }
+
+    pub fn hex(&self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
 impl Reach {
     /// The paths read against the table (`table` as the rates read it, groupings on it): a place naming a column the
     /// table hasn't is refused, naming the row. A unit reaches a task only where the rates give it a rate.
     pub fn new(table: &Table, plan: &Plan, fleet: &Fleet, assign: &Assign, rows: Vec<PathRow>) -> Result<Reach, String> {
+        Reach::made(table, plan, fleet, assign, rows, None)
+    }
+
+    /// One unit's path alone, every other unit's left with no lines: enough to see an order before it's written.
+    pub fn of_unit(table: &Table, plan: &Plan, fleet: &Fleet, assign: &Assign, rows: Vec<PathRow>, unit: usize) -> Result<Reach, String> {
+        Reach::made(table, plan, fleet, assign, rows, Some(unit))
+    }
+
+    fn made(table: &Table, plan: &Plan, fleet: &Fleet, assign: &Assign, rows: Vec<PathRow>, only: Option<usize>) -> Result<Reach, String> {
         let find = |name: &str| table.column(name).or_else(|| table.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
         let nodes = if rows.iter().any(|r| !r.add.is_empty() || !r.leave_out.is_empty()) { Some(NodeIndex::new(&plan.words)) } else { None };
         let (mut keeps, mut added, mut left, mut gone) = (Vec::with_capacity(rows.len()), Vec::new(), Vec::new(), Vec::new());
@@ -777,6 +812,10 @@ impl Reach {
         let mut steps: Vec<Vec<Step>> = Vec::with_capacity(units);
         let mut holders: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); plan.tasks.len()];
         for u in 0..units {
+            if only.is_some_and(|o| o != u) {
+                steps.push(Vec::new());
+                continue;
+            }
             let mine: Vec<usize> = (0..rows.len()).filter(|&i| fleet.units[u].is(&rows[i].who)).collect();
             let mut lines: Vec<f64> = mine.iter().map(|&i| rows[i].line).collect();
             if open.iter().any(|&o| o) {
@@ -870,6 +909,29 @@ impl Reach {
             steps.push(own);
         }
         Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new() })
+    }
+
+    /// Each unit's path as a mark, 16 hex digits, the same only while the unit would go after the same tasks in the same
+    /// order under the same rules: a run keeps them, so its dates can be told from another path's. What changes neither
+    /// (a line's number, its label, a note) leaves it as it was.
+    pub fn path_marks(&self) -> Vec<String> {
+        let mark = |steps: &[Step]| {
+            let mut h = Mark::default();
+            for s in steps.iter().filter(|s| !s.tasks.is_empty()) {
+                let (pick, field) = match &s.pick {
+                    Pick::First => (0, ""),
+                    Pick::Nearest => (1, ""),
+                    Pick::Lowest(f) => (2, f.as_str()),
+                    Pick::Highest(f) => (3, f.as_str()),
+                };
+                [s.tasks.len() as u64, s.advance as u64, s.stay.map_or(0, |x| x.to_bits() | 1), s.claim as u64, pick].into_iter().for_each(|x| h.add(x));
+                h.word(&field.to_lowercase());
+                s.pieces.iter().for_each(|p| h.add(p.end as u64));
+                s.tasks.iter().for_each(|&t| h.add(t as u64));
+            }
+            h.hex()
+        };
+        self.steps.iter().map(|s| mark(s)).collect()
     }
 
     /// Whether a line picks the nearest, so it needs the blocks' places in plan.

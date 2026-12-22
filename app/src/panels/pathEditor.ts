@@ -36,6 +36,8 @@ export interface PathEditorHooks {
   choices: (before: string, row: number, text: string, asked: boolean) => { from: number; items: Choice[] } | Promise<{ from: number; items: Choice[] }>;
   /** Whether a line reads as it is, so Enter goes to the next. */
   reads: (row: number, text: string) => boolean;
+  /** A sort or a group of the planner's own asked for on a line, with what was typed of its name. */
+  make: (kind: 'sort' | 'group', row: number, from: number, typed: string) => void;
   letGo: () => void;
   move: (by: -1 | 1) => void;
   copy: () => void;
@@ -220,7 +222,7 @@ export function makePathEditor(parent: HTMLElement, text: string, label: string,
     // A new line wants no list until something is typed or it's asked for.
     if (!before.trim() && !c.explicit) return null;
     const { from, items } = await hooks.current.choices(before, line.number - 1, c.state.doc.toString(), c.explicit);
-    return items.length ? { from: line.from + from, filter: false, options: items.map(({ v, d }) => ({ label: v.trim() || v, detail: d, apply: v })) } : null;
+    return items.length ? { from: line.from + from, filter: false, options: items.map(({ v, d, make }) => ({ label: v.trim() || v, detail: d, apply: make ? (v: EditorView) => (closeCompletion(v), hooks.current.make(make, line.number - 1, from, before.slice(from).trim())) : v })) } : null;
   };
   let over: number | null = null;
   const hover = (v: EditorView, row: number | null) => {

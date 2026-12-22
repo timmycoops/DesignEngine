@@ -189,7 +189,7 @@ PP3 the pad; PP4 sorts, groups and the task list. A PR each.
   round trip is tested on 4,000 made-up paths (`tests/pathText.test.mjs`).
 
   Set beside the prototype: the same lines, chips, rail and words after each. The pad is under the pit, as the Equipment page
-  has it (0132), not beside it; and the dates a line is dug come with PP4's tasks in order.
+  has it (0132), not beside it; and the dates a line is dug came with PP4's tasks in order.
 
 - **Groups by several names, on the pit, and from a parameter** (branch `schedule/path-groups`; Tim, 22 December: control
   every level a group and a claim are held to, and group easily by a group of your own, set on the solids or from a
@@ -216,3 +216,49 @@ PP3 the pad; PP4 sorts, groups and the task list. A PR each.
   in 3.4 s, by strip alone in 3.2 s. Tests:
   `stay_cases.rs`, `params_cases.rs`, `tests/schedule.rs`, `tests/schedule_paths.rs`, `pathText.test.mjs`,
   `pitPaint.test.mjs`, and `--path-pad`.
+
+- **PP4, sorts, groups and the task list** (branch `schedule/path-sorts-tasks`). No file changes. Beside the text, one
+  choice of three, kept from unit to unit: **Tasks in order | My sorts and groups | Pad only**.
+  - **Tasks in order** (`schedule_path_tasks`, `PathTasks.tsx`): the cursor's line, or the whole path, in the order the unit
+    goes after its tasks, under its groups (or its strips where it has none), each task with what it was sorted by, its
+    quantity and its hours. A click picks its solids on the pit, a double click goes to them. Every task is counted;
+    400 are listed at first.
+  - **The date each was dug**, once the schedule has run: the day the last run finished it, its start and finish on hover,
+    and which unit where another dug it. A run keeps on its output a mark of every unit's path (its tasks, their order,
+    its groups, stay, claim, pick and advance) and of the rest of the setup. When any of these has changed the dates go
+    grey and the list says which: this unit's path, another's, the table, or a table of the setup. A label, a note or a
+    group no rate or dependency names changes none of them, and an undo puts the dates back. A run from before this has
+    grey dates until it's run again.
+  - **A sort** is a name and what it goes by: a field, one over another, a level or a group, each up or down, then what
+    breaks a tie. It's shown on the cursor's line, its tasks in that order, before it's saved. **A group** is made by cutting
+    a field into bands, or by writing each group as a line of the pad; each says how many tasks it takes as it's typed, and
+    what none takes is offered as the rest.
+  - **From the line**: New sort… and New group… are among the choices after `order` and `group`, and what's made goes on
+    that line. Use puts one over the cursor's line, in place of one of its kind already there.
+  - **Where each is used is said beside it** (`schedule_name_uses`), in the words a delete is refused in. A new name is
+    followed everywhere.
+  - **The Sorts sheet** is beside Groups on the Groups page. A name changed there, or a grouping's where it has one row,
+    is followed too; a check line about a sort now marks that page.
+
+  The large mine (140,000 tasks), the release app, seconds:
+
+  | | Before PP4 | PP4, two goes |
+  |---|---|---|
+  | An edit typed to written | 2.7 | 2.8, 2.8 |
+  | Written and run | 3.8 | 3.6, 3.9 |
+  | `stay, claim`, written and run | 3.2 | 3.3, 3.2 |
+  | A strip and horizon at a time, written and run | 3.4 | 3.4, 3.6 |
+  | `groups by` one value over another, written and run | 3.1 | 3.4, 3.6 |
+  | `pick nearest`, written and run | 3.2 | 3.3, 3.5 |
+  | Typed straight after a run | 5.8 | 5.8, 5.9 |
+  | The whole path, 71,526 tasks, written out | | 0.4 on screen, 0.2 of it asked |
+  | A new sort tried on all of them | | 0.2 |
+  | A grouping of three, its tasks counted | | 0.1 |
+
+  The task list is up in every edit timed after, so the groups' runs take 0.1 to 0.5 more than before. The spike took 0.65
+  to try a sort and 0.9 to count a grouping.
+
+  Each case is worked by hand in `tests/schedule_paths.rs`: a line sorted and grouped, a sort tried then saved the same, a
+  field split 2, 3 and 3, and the dates of a unit that stays (0 to 10 h, 20 to 30, 30 to 40, 50 to 60) before and after
+  the path, another unit's, the table and the calendar change. In the app: `--path-pad`, its PP4 part alone as `own:`, and
+  `pathText.test.mjs`.

@@ -470,6 +470,35 @@ pub async fn schedule_line_fields(schedule: ObjectId, process: String, place: St
     .await?
 }
 
+/// A unit's line, or its whole path, written out task by task, or with an order not saved yet (0133).
+#[tauri::command]
+pub async fn schedule_path_tasks(schedule: ObjectId, unit: String, row: Option<usize>, tried: Option<zd_commands::builtin::TriedOrder>, most: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathTasksView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_path_tasks(app.session.setups(), app.session.project(), schedule, &unit, row, tried.as_ref(), most).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// How many tasks each of these places takes, read top down, and how many none does (0133).
+#[tauri::command]
+pub async fn schedule_split(schedule: ObjectId, process: String, places: Vec<String>, state: State<'_, AppState>) -> Result<(Vec<usize>, usize), String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_split(app.session.setups(), app.session.project(), schedule, &process, &places).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// Every sort and grouping of a schedule and where it's used (0133).
+#[tauri::command]
+pub async fn schedule_name_uses(schedule: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::NameUsesView>, String> {
+    let app = state.app.clone();
+    blocking(move || zd_commands::builtin::schedule_name_uses(app.lock().session.project(), schedule)).await?
+}
+
 /// One task of a schedule's event log in words, as the Gantt says it on hover.
 #[tauri::command]
 pub async fn schedule_task(schedule: ObjectId, index: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::TaskWordsView, String> {

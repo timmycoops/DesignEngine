@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{Body, Change, Object, ObjectId, ObjectKind, ParameterTable, Schedule, Table, TableColumn};
+use zd_core::{Body, Change, Object, ObjectId, ObjectKind, ParameterTable, Project, Schedule, Table, TableColumn};
 use zd_sched::paths::directed;
 use zd_sched::sorts::{name_refused, sorts_from_table};
 
@@ -266,6 +266,15 @@ impl<'a> Setup<'a> {
         out
     }
 
+    /// Where a grouping is used, the parameter tables filtered by it too. Its own rows go with it, so what they name
+    /// doesn't hold it back.
+    fn grouping_uses(&mut self, name: &str) -> Vec<String> {
+        let own = format!("the grouping {name}");
+        let mut uses: Vec<String> = self.uses(&GROUPING_NAMED_IN, name).into_iter().filter(|u| !u.eq_ignore_ascii_case(&own)).collect();
+        uses.extend(self.params.iter().filter(|(_, t, _)| t.filters.iter().any(|f| f.eq_ignore_ascii_case(name))).map(|(t, ..)| format!("the parameter table {}", t.name)));
+        uses
+    }
+
     /// Renames everywhere it's used: how many cells, the paths' own counted by line.
     fn rename(&mut self, at: &[(&str, &str, Naming)], old: &str, new: &str) -> usize {
         let mut n = 0;
@@ -298,6 +307,34 @@ fn few(list: &[String]) -> String {
     let more = list.len().saturating_sub(5);
     let said = list.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
     if more > 0 { format!("{said} and {more} more") } else { said }
+}
+
+/// A sort or a grouping of the scenario's own, and where it's used, in words: what a delete is refused by.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NameUsesView {
+    /// `sort` or `grouping`.
+    pub kind: &'static str,
+    pub name: String,
+    pub uses: Vec<String>,
+}
+
+/// Every sort and grouping of a schedule with where it's used, each kind in its table's order.
+pub fn schedule_name_uses(project: &Project, id: ObjectId) -> Result<Vec<NameUsesView>, String> {
+    let inputs = Inputs::new(project, Default::default());
+    let mut setup = Setup::read(&inputs, id).map_err(|e| e.to_string())?;
+    let mut out: Vec<NameUsesView> = Vec::new();
+    for (part, kind) in [("sorts", "sort"), ("groups", "grouping")] {
+        let p = setup.part(part);
+        let names: Vec<String> = (0..p.rows.len()).map(|r| p.cell(r, kind).to_string()).filter(|n| !n.is_empty()).collect();
+        for name in names {
+            if out.iter().any(|x| x.kind == kind && x.name.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            let uses = if kind == "sort" { setup.uses(&SORT_NAMED_IN, &name) } else { setup.grouping_uses(&name) };
+            out.push(NameUsesView { kind, name, uses });
+        }
+    }
+    Ok(out)
 }
 
 fn followed(n: usize) -> String {
@@ -610,10 +647,7 @@ impl Command for DeleteGrouping {
         let at = setup.part("groups").named("grouping", p.name.trim());
         let Some(&r) = at.first() else { return Err(invalid(format!("{} has no grouping named {}", setup.o.name, p.name.trim()))) };
         let name = setup.part("groups").cell(r, "grouping").to_string();
-        // Its own rows go with it, so what they name doesn't hold it back.
-        let own = format!("the grouping {name}");
-        let mut uses: Vec<String> = setup.uses(&GROUPING_NAMED_IN, &name).into_iter().filter(|u| !u.eq_ignore_ascii_case(&own)).collect();
-        uses.extend(setup.params.iter().filter(|(_, t, _)| t.filters.iter().any(|f| f.eq_ignore_ascii_case(&name))).map(|(t, ..)| format!("the parameter table {}", t.name)));
+        let uses = setup.grouping_uses(&name);
         if !uses.is_empty() {
             return Err(invalid(format!("{name} is in use, so it isn't deleted: {}", few(&uses))));
         }

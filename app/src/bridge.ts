@@ -848,7 +848,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'sorts' | 'periods' | 'fields' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1271,6 +1271,31 @@ export interface LineFieldsView {
   values: number[];
 }
 export const scheduleLineFields = (schedule: string, process: string, place: string, field: string | null) => invoke<LineFieldsView>('schedule_line_fields', { schedule, process, place, field });
+
+/** A unit's line or whole path written out (0133): its tasks in the order the unit goes after them, in runs (a group of
+ *  the line's, or a strip), each with what it was sorted by and when the last run dug it. `stale` says why those dates may
+ *  not be this path's. */
+export interface PathTasksView {
+  tasks: number;
+  quantity: number;
+  hours: number;
+  unit: string;
+  levels: string[];
+  by: [string, string][];
+  runs: { name: string; line: number; start: number; tasks: number; quantity: number; hours: number; total: number | null; dug: number; from: string; to: string }[];
+  rows: { line: number; words: string[]; process: string; quantity: number; hours: number; by: (number | string | null)[]; solids: string[]; dug: { unit: string; start: string; finish: string } | null }[];
+  ran: boolean;
+  dug: number;
+  stale: string | null;
+}
+/** `row` is any row of the line in the Paths table, from 1, none for the whole path; `tried`, an order to see it in before
+ *  that's saved. */
+export const schedulePathTasks = (schedule: string, unit: string, row: number | null, tried: { process: string; order: string } | null, most: number) => invoke<PathTasksView>('schedule_path_tasks', { schedule, unit, row, tried, most });
+/** How many of a process's tasks each place takes, the first that keeps one having it, and how many none does. */
+export const scheduleSplit = (schedule: string, process: string, places: string[]) => invoke<[number[], number]>('schedule_split', { schedule, process, places });
+
+/** Every sort and grouping of a schedule and where it's used, in words: what a delete is refused by. */
+export const scheduleNameUses = (schedule: string) => invoke<{ kind: 'sort' | 'grouping'; name: string; uses: string[] }[]>('schedule_name_uses', { schedule });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

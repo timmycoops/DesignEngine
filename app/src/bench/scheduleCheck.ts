@@ -375,7 +375,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const groupsGroups = [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-page-buttons"] [data-slot$="-group"]')].map((g) => g.dataset.slot);
   grid('groups')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')?.click();
   const southSide = await until(() => (q<HTMLElement>('[data-slot="group-grouping"]')?.dataset.groups === '2' && q('[data-slot="groups-ranged-table"][data-name="Area settings"]') ? true : null), 5000);
-  expect('the Groups page: Groups and Ranged parameters on the ribbon; Area South picked, Area 2 groups, Area settings ranged on it and read by groups row 3', groupsGroups.join() === 'groups-group,groups-ranged-group' && !!southSide && /Read by groups row 3 value/.test(q('[data-slot="groups-ranged-table"]')?.textContent ?? ''), { groupsGroups, side: q('[data-slot="schedule-page-side"]')?.textContent?.slice(0, 300) });
+  expect('the Groups page: Groups and Ranged parameters on the ribbon; Area South picked, Area 2 groups, Area settings ranged on it and read by groups row 3', groupsGroups.join() === 'groups-sheets-group,groups-group,groups-ranged-group' && !!southSide && /Read by groups row 3 value/.test(q('[data-slot="groups-ranged-table"]')?.textContent ?? ''), { groupsGroups, side: q('[data-slot="schedule-page-side"]')?.textContent?.slice(0, 300) });
   await picture?.('schedule-5b-groups');
   // New ranged parameter on the Mining group row: a parameter table filtered on Mining group, a row for each of its 12.
   grid('groups')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="2"]')?.click();

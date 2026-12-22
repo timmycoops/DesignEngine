@@ -406,6 +406,8 @@ export interface LineFields {
 export interface Choice {
   v: string;
   d: string;
+  /** One that makes a sort or a group of the planner's own, for the line, in place of writing words on it. */
+  make?: 'sort' | 'group';
 }
 
 /** A value to read in passing: `537,868`, `17.5`, `0.43`. */
@@ -1070,8 +1072,18 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
   let typed: string | null;
   if ((typed = after(/^\s*process\s+(.*)$/i)) !== null) return pick(typed, ctx.processes.map((p) => it(p, 'a process')));
   if ((typed = after(/^\s*advance\s+(.*)$/i)) !== null) return pick(typed, [it('on', "pass over what isn't released"), it('off', 'wait for the next in order')]);
-  if ((typed = after(/^\s*order\s+(.*)$/i)) !== null)
-    return pick(last(typed, /,\s*/), [...(ctx.sorts ?? []).map((s) => it(s.name, `your sort: ${s.by}`)), ...(ctx.groupings ?? []).map((g) => it(g, 'its groups in their order')), ...ctx.slash.map((l) => it(l, 'walk this level first')), it('as table', "the table's order"), ...ctx.fields.flatMap((f) => [it(`${f} ↓`, 'highest first'), it(`${f} ↑`, 'lowest first')])], true);
+  // One of your own can be made from the line: listed before the fields, and last under a name that's none of these.
+  const orMake = (got: { from: number; items: Choice[] }, typed: string, make: 'sort' | 'group') => {
+    const word = typed.trim(), full = !!word && !got.items.length && got.from === line.length;
+    if (full && !asked) return got;
+    const own: Choice = { v: `New ${make}…`, d: make === 'sort' ? 'what comes first, by a name of yours' : 'tasks under names of yours', make };
+    const at = got.items.findIndex((c) => ctx.fields.some((f) => c.v.startsWith(f)));
+    return { from: got.from, items: word || at < 0 ? [...got.items, own] : [...got.items.slice(0, at), own, ...got.items.slice(at)] };
+  };
+  if ((typed = after(/^\s*order\s+(.*)$/i)) !== null) {
+    const word = last(typed, /,\s*/);
+    return orMake(pick(word, [...(ctx.sorts ?? []).map((s) => it(s.name, `your sort: ${s.by}`)), ...(ctx.groupings ?? []).map((g) => it(g, 'its groups in their order')), ...ctx.slash.map((l) => it(l, 'walk this level first')), it('as table', "the table's order"), ...ctx.fields.flatMap((f) => [it(`${f} ↓`, 'highest first'), it(`${f} ↑`, 'lowest first')])], true), word, 'sort');
+  }
   if ((typed = after(/^\s*group\s+.*,\s*(.*)$/i)) !== null) return pick(typed, [it('stay', "stay until it's mined out"), it('stay 48h', 'or leave after waiting 48 h'), it('claim', 'keep other units out')]);
   if ((typed = after(/^\s*group\s+(.*)$/i)) !== null) {
     const parts = typed.split('/'), word = last(typed, /\//), first = parts.length === 1;
@@ -1082,7 +1094,7 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
       const next = [it('/ ', 'split by another: a level, your group, a field'), it(', stay', "stay until it's mined out"), it(', stay, claim', 'and keep other units out')];
       return /\s$/.test(word) ? { from: line.length, items: next } : { from: line.length, items: next.map((c) => (c.v === '/ ' ? { ...c, v: ' / ' } : c)) };
     }
-    return pick(word, left, true);
+    return orMake(pick(word, left, true), word, 'group');
   }
   if ((typed = after(/^\s*groups\s+by\s+.*\s\/\s+(.*)$/i)) !== null) return pick(typed, fields('least first', 'most first'), true);
   if ((typed = after(/^\s*groups\s+by\s+(.*)$/i)) !== null) return pick(typed, [...fields('least first', 'most first'), ...ctx.fields.map((f) => it(`${f} / `, 'over another field'))], true);
@@ -1106,6 +1118,82 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
   const starts = !mark && seg === 0 && piece.trim() === word.trim() && !/^\s*&/.test(line) && !line.includes(';');
   const sets = [it('process ', 'what the lines below dig'), it('group ', 'finish a strip first, keep others out'), it('groups by ', 'which group first'), it('order ', 'what comes first'), it('pick ', 'which released task it takes'), it('advance ', 'pass over what waits, or wait for it'), it('label ', 'a name in the output'), it('# ', 'a note')];
   return pick(word, [it('*', `every ${level.toLowerCase()}`), ...shown.map((w) => it(w, level.toLowerCase())), ...(starts ? [...(ctx.ranges?.length ? [it('range: ', 'a named range')] : []), it('where ', 'only the tasks with these values'), ...sets] : [])]);
+}
+
+// ---- Sorts and groups of the planner's own -----------------------------------------------------------------------------
+
+/** One thing a sort goes by: a field, one over another, a level or a group, and which way. */
+export interface SortStep {
+  by: string;
+  per: string;
+  down: boolean;
+}
+export function stepsFrom(by: string, ctx: TextCtx): SortStep[] {
+  return items(by).map((w) => {
+    const { name, down } = directed(w);
+    const whole = [...ctx.fields, ...ctx.levels, ...(ctx.groupings ?? [])].find((f) => same(f, name));
+    const [of, per] = whole ? [whole] : name.split(' / ');
+    return { by: of, per: per ?? '', down };
+  });
+}
+/** A sort's steps as the table keeps them, in the table's own words, and why not where it has no such thing. */
+export function stepsTo(steps: readonly SortStep[], ctx: TextCtx): { by: string; why: string | null } {
+  try {
+    return { by: steps.filter((s) => s.by).map((s) => orderItem(`${s.by}${s.per ? ` / ${s.per}` : ''}${s.down ? ' ↓' : ''}`, { ...ctx, sorts: [] })).join(', '), why: null };
+  } catch (e) {
+    return { by: '', why: e instanceof Mistake ? e.why : String(e) };
+  }
+}
+
+/** Why a sort or a grouping can't have a name, or null: a line names it, so it can't read as something else there. */
+export function nameRefused(name: string, was: string | null, ctx: TextCtx): string | null {
+  const n = name.trim();
+  if (!n) return 'Give it a name';
+  if (/[,;:]|\s\/\s/.test(n)) return 'A name has no comma, colon, semicolon or " / " in it: they mean something on a line';
+  if (directed(n).name !== n || /^(as table|as written|none|up|down)$/i.test(n)) return `"${n}" already means something on a line`;
+  if (!/\p{L}/u.test(n)) return 'A name needs a letter in it';
+  if (was !== null && same(n, was)) return null;
+  const taken = (ctx.sorts ?? []).some((s) => same(s.name, n)) ? 'a sort' : [...ctx.levels, ...ctx.fields, ...(ctx.wordFields ?? []), ...(ctx.groupings ?? [])].some((x) => same(x, n)) ? 'a level, a field or a group' : null;
+  return taken && `${n} is ${taken} already`;
+}
+
+/** A group of a grouping as its editor holds it: its name, and which tasks, in the words of a line. */
+export interface GroupLine {
+  group: string;
+  text: string;
+}
+
+/** Which tasks a group's line keeps, as the Groups table has it: a named range by its name. Else why it doesn't read. */
+export function groupPlace(text: string, ctx: TextCtx): { place: string | null; why: string } {
+  if (!text.trim()) return { place: null, why: '' };
+  if (text.includes(';') && !text.includes(':')) return { place: null, why: 'one place a line: give the next a line of its own, with the same name' };
+  try {
+    const place = placeFromText(text.trim(), ctx);
+    return { place: partsOf(place).map(({ key, list }) => `${key}: ${same(key, RANGE_KEY) ? rangeSaid(list, ctx) : list}`).join('; '), why: '' };
+  } catch (e) {
+    return { place: null, why: e instanceof Unfinished ? `next: ${e.next}` : e instanceof Mistake ? e.why : String(e) };
+  }
+}
+
+/** A number short enough for a group's name, with no comma: `150k`, `1.5M`. */
+export const shortNumber = (x: number) => (Math.abs(x) >= 1e6 && Number.isInteger(x / 1e4) ? `${x / 1e6}M` : Math.abs(x) >= 1e4 && Number.isInteger(x / 100) ? `${x / 1e3}k` : String(x));
+
+/** A field cut into bands, a group each. They're read top down, so each says only where it starts (or stops). */
+export function bandsOf(field: string, cuts: readonly number[], highFirst: boolean): GroupLine[] {
+  const up = [...new Set(cuts)].sort((a, b) => a - b);
+  if (!up.length) return [];
+  const end = up[up.length - 1];
+  const between = (i: number) => `${shortNumber(up[i])} to ${shortNumber(up[i + 1])}`;
+  const top = { group: `${shortNumber(end)} and over`, text: `* where ${field} at least ${numberShown(end)}` };
+  const low = { group: `Under ${shortNumber(up[0])}`, text: `* where ${field} under ${numberShown(up[0])}` };
+  const mid = up.slice(0, -1).map((_, i) => i);
+  return highFirst ? [top, ...mid.reverse().map((i) => ({ group: between(i), text: `* where ${field} at least ${numberShown(up[i])}` })), low] : [low, ...mid.map((i) => ({ group: between(i), text: `* where ${field} under ${numberShown(up[i + 1])}` })), top];
+}
+
+/** Numbers typed in a row, spaces, semicolons or commas between: `150,000 300k`; null where one isn't a number. */
+export function numbersTyped(typed: string): number[] | null {
+  const got = typed.split(/\s*;\s*|\s+|,(?!\d{3}(?!\d))/).filter(Boolean).map(numberFrom);
+  return got.every((n) => n !== null) ? (got as number[]) : null;
 }
 
 // ---- Examples ----------------------------------------------------------------------------------------------------------

@@ -1,12 +1,13 @@
 // `--path-pad <project.zdp>`: the path pad driven as a planner would (decision 0133, PP3), on the synthetic demo's second
 // unit: its path read as text; a line filtered from the choices alone; mistakes put right in a click; lines moved, copied
 // and made notes; notes kept in the table; the path following an undo; a change made elsewhere while typing; what's typed
-// written as the unit is left; picks and the ribbon; the table a click away; and each example. Prints the synthetic
+// written as the unit is left; picks and the ribbon; the table a click away; each example; and beside it (PP4) the tasks in
+// order with the dates they were dug, sorts and groups made, renamed and kept while in use, and the Sorts sheet. Prints the synthetic
 // project's own words. `--path-pad time:<project.zdp>`: how long an edit takes to be written, run and lit, on any project:
-// counts and timings only; `hold:<project.zdp>`, opened there and left a while for a debugger to type in. With `--pictures <folder>`, the window at each stage.
+// counts and timings only; `own:`, PP4's part alone; `hold:<project.zdp>`, opened there and left a while for a debugger to type in. With `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, runCommand, schedulePathMap, schedulePaths, schedulePathWords, scheduleSetup, scheduleLineFields, undo, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, runCommand, schedulePathMap, schedulePaths, schedulePathTasks, schedulePathWords, scheduleSetup, scheduleLineFields, scheduleSplit, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
 import { pickSchedule } from '../workspace/scheduleSide';
@@ -51,7 +52,7 @@ const put = (words: string, row?: number) => {
 };
 
 export async function checkPathPad(viewport: Viewport, asked: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, pick: (ids: string[]) => void, pictures: boolean) {
-  const timing = asked.startsWith('time:'), holding = asked.startsWith('hold:');
+  const timing = asked.startsWith('time:'), holding = asked.startsWith('hold:'), onlyOwn = asked.startsWith('own:');
   const results: Record<string, unknown> = {};
   const failures: string[] = [];
   const expect = (what: string, ok: boolean, detail?: unknown) => {
@@ -69,7 +70,7 @@ export async function checkPathPad(viewport: Viewport, asked: string, log: (line
   const api = dock();
   if (!api) return { error: 'no dock' };
   showPanel(api, 'layers');
-  const project = await openProject(asked.replace(/^(time|hold):/, ''));
+  const project = await openProject(asked.replace(/^(time|hold|own):/, ''));
   await show(project);
   const id = project.objects.find((o) => o.kind === 'schedule')!.id;
   showPanel(api, 'schedule');
@@ -83,7 +84,7 @@ export async function checkPathPad(viewport: Viewport, asked: string, log: (line
   if (holding) return wait(300_000);
   try {
     if (timing) await times(viewport, id, results, expect, log, picture);
-    else await driven(viewport, id, results, expect, show, pick, picture);
+    else await driven(viewport, id, results, expect, show, pick, picture, onlyOwn);
   } catch (e) {
     if (!(e instanceof Stopped)) throw e;
   }
@@ -176,9 +177,145 @@ async function times(viewport: Viewport, id: string, results: Record<string, unk
     await scheduleLineFields(id, (await schedulePaths(id)).processes[0].process, '', waste);
     results.fields_ms = Math.round(performance.now() - from);
   }
+  // The whole path written out beside the pad, then what the sort and group editors ask as they're used.
+  await wait(3_000);
+  const process = (await schedulePaths(id)).processes[0].process;
+  const unit = q('[data-slot="unit-path-tab"]')!.dataset.unit!;
+  const ask = async (name: string, get: () => Promise<unknown>) => {
+    const from = performance.now();
+    const got = await get();
+    results[name] = Math.round(performance.now() - from);
+    return got;
+  };
+  const whole = performance.now();
+  click('[data-slot="path-tasks"]', /^Whole path$/);
+  expect('the whole path is written out', !!(await until(() => q('[data-slot="path-tasks"]')?.dataset.of === 'path' && all('[data-slot="path-tasks-row"]').length, 30_000)));
+  results.whole_path_listed_ms = Math.round(performance.now() - whole);
+  results.tasks_listed = Number(q('[data-slot="path-tasks"]')?.dataset.tasks);
+  await picture('t3-whole-path');
+  await ask('whole_path_asked_ms', () => schedulePathTasks(id, unit, null, null, 400));
+  if (waste) {
+    await ask('sort_tried_ms', () => schedulePathTasks(id, unit, null, { process, order: `${waste} ↓` }, 400));
+    await ask('sort_tried_again_ms', () => schedulePathTasks(id, unit, null, { process, order: `${waste} ↑, ${strip}` }, 400));
+    await ask('split_ms', () => scheduleSplit(id, process, [`${waste}: >=100000`, `${waste}: >=50000`, '']));
+  }
 }
 
-async function driven(viewport: Viewport, id: string, results: Record<string, unknown>, expect: Expect, show: Show, pick: (ids: string[]) => void, picture: (name: string) => Promise<void>) {
+async function driven(viewport: Viewport, id: string, results: Record<string, unknown>, expect: Expect, show: Show, pick: (ids: string[]) => void, picture: (name: string) => Promise<void>, onlyOwn = false) {
+  /** PP4: the tasks in order beside the pad, and sorts and groups of the planner's own. */
+  const ownNames = async () => {
+    const list = () => q('[data-slot="path-tasks"]');
+    const listed = () => all('[data-slot="path-tasks-row"]').map((r) => [...r.children].map((c) => c.textContent ?? ''));
+    const heads = () => all('[data-slot="path-tasks"] th').map((h) => h.textContent ?? '');
+    const setIn = (at: HTMLInputElement | HTMLSelectElement | null | undefined, w: string) => {
+      if (!at) return;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(at), 'value')!.set!.call(at, w);
+      at.dispatchEvent(new Event(at instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    const inSide = <T extends Element>(selector: string, n = 0) => document.querySelectorAll<T>(`[data-slot="path-pad-side"] ${selector}`)[n];
+    const number = (w: string) => Number(w.replace(/,/g, ''));
+    const falls = (xs: number[]) => xs.every((x, i) => !i || x <= xs[i - 1]);
+    const side = (says: RegExp) => click('[data-slot="path-pad-side-pick"]', says);
+
+    // The line's tasks in order, the whole path's, and a row that picks its solids.
+    await start('process Waste dig\n1\n*', 1);
+    let takes = await tasksOf();
+    expect("the cursor's line is written out task by task", !!(await until(() => list()?.dataset.tasks === String(takes[0]) && listed().every((r) => r[1] === '1'))), { takes, tasks: list()?.dataset.tasks, first: listed()[0] });
+    click('[data-slot="path-tasks"]', /^Whole path$/);
+    expect('and the whole path, line under line', !!(await until(() => list()?.dataset.tasks === String(takes[0] + takes[1]))), { tasks: list()?.dataset.tasks, takes });
+    await picture('20-whole-path');
+    click('[data-slot="path-tasks"]', /^This line$/);
+    await until(() => list()?.dataset.tasks === String(takes[0]));
+    all('[data-slot="path-tasks-row"]')[2]?.click();
+    expect('a task clicked is picked on the pit', !!(await until(() => all('[data-slot="path-tasks-row"].bg-selection').length === 1)), { lit: all('[data-slot="path-tasks-row"].bg-selection').length });
+    pick([]);
+
+    // Run: each task has the day it was dug. Another path: the dates are the old one's, said and in grey; undone, they're not.
+    await show((await runCommand('schedule.run', { schedule: id })).summary);
+    expect('once run, each task has the day it was dug', !!(await until(() => Number(list()?.dataset.dug) > 0 && !list()?.dataset.stale && /^(EX\d )?\d+ \w+ \d\d$/.test(listed()[0]?.at(-1) ?? ''), 15_000)), { ...list()?.dataset, last: listed()[0]?.at(-1) });
+    await picture('21-dug');
+    await start('process Waste dig\norder strip ↓\n*', 2);
+    expect('the path changed, the dates are said to be the run before it', !!(await until(() => /EX2's path has changed since/.test(list()?.dataset.stale ?? '') && /grey/.test(q('[data-slot="path-tasks-stale"]')?.textContent ?? ''))), { ...list()?.dataset });
+    await picture('22-stale');
+    await show(await undo());
+    expect('undone, they are its own again', !!(await until(() => list()?.dataset.stale === '' && Number(list()?.dataset.dug) > 0)), { ...list()?.dataset });
+
+    // A sort made from the line: the choice, what it goes by, seen before it's saved, then named on the line.
+    await start('process Waste dig\n*');
+    act(/Order by…/);
+    const offered = await until(() => (choices().some(([v]) => v === 'New sort…') ? choices() : null));
+    expect('the order choices offer a new sort before the fields', !!offered, choices());
+    for (let k = 0; k < (offered ?? []).findIndex(([v]) => v === 'New sort…'); k++) await key('ArrowDown');
+    await key('Enter');
+    expect('and open it', !!(await until(() => q('[data-slot="path-sort-editor"]'))) && /\norder \n/.test(text()), { text: text() });
+    setIn(inSide<HTMLSelectElement>('[data-slot="path-sort-step"] select'), 'waste_bcm');
+    const seenSorted = await until(() => list()?.dataset.of === 'waste_bcm ↓' && listed().length > 3 && listed(), 10_000);
+    // What the process takes down is the quantity's own column, before the hours; anything else sorted by has one of its own.
+    const byAt = heads().indexOf('h') - 1;
+    expect("it's seen on the line's tasks before it's saved, highest first", !!seenSorted && falls(seenSorted.map((r) => number(r[byAt]))), { heads: heads(), first: seenSorted?.slice(0, 3) });
+    setIn(inSide<HTMLInputElement>('input'), 'strip');
+    expect('a name the table has is refused as it is typed', !!(await until(() => /strip is a level/.test(q('[data-slot="path-option-why"]')?.textContent ?? ''))), q('[data-slot="path-option-why"]')?.textContent);
+    setIn(inSide<HTMLInputElement>('input'), 'Big first');
+    await picture('23-new-sort');
+    await wait(100);
+    inSide<HTMLButtonElement>('[data-slot="path-option-save"]')?.click();
+    expect('saved, the line it was made from goes by it', !!(await until(() => /\norder Big first\n/.test(text()))) && !!(await written()) && (await mine())[0]?.order === 'Big first', { text: text(), state: state() });
+
+    // Listed with where it's used; renamed, the line follows; in use, it isn't deleted.
+    side(/My sorts/);
+    const item = (name: string) => q(`[data-slot="path-option"][data-name="${name}"]`);
+    const press = (name: string, says: RegExp) => [...(item(name)?.querySelectorAll('button') ?? [])].find((b) => says.test(b.textContent ?? ''))?.click();
+    expect("it's listed with where it's used", !!(await until(() => /used by EX2's line 1/.test(item('Big first')?.textContent ?? ''))), item('Big first')?.textContent);
+    press('Big first', /Delete/);
+    await wait(600);
+    expect('one in use stays', !!item('Big first') && /order Big first/.test(text()));
+    press('Big first', /Edit/);
+    await until(() => q('[data-slot="path-sort-editor"]'));
+    setIn(inSide<HTMLInputElement>('input'), 'Largest first');
+    await wait(100);
+    inSide<HTMLButtonElement>('[data-slot="path-option-save"]')?.click();
+    expect('renamed, the line follows', !!(await until(() => /\norder Largest first\n/.test(text()))) && !!(await written()), { text: text(), state: state() });
+
+    // A group by cutting a field into bands, its tasks counted, put on the line.
+    click('[data-slot="path-options"]', /^New group$/);
+    await until(() => q('[data-slot="path-group-editor"]'));
+    setIn(inSide<HTMLSelectElement>('[data-slot="path-group-bands"] select'), 'waste_bcm');
+    await until(() => (inSide<HTMLInputElement>('[data-slot="path-group-bands"] input')?.value ?? '') !== '');
+    await wait(60);
+    q<HTMLButtonElement>('[data-slot="path-group-cut"]')?.click();
+    const takesOf = () => all('[data-slot="path-group-takes"]').map((x) => number(x.textContent?.replace(/ tasks?/, '') || 'x'));
+    const all4 = (await schedulePathTasks(id, 'EX2', null, { process: 'Waste dig', order: 'waste_bcm ↓' }, 1)).tasks;
+    const bands = await until(() => takesOf().length > 1 && takesOf().every((n) => n > 0) && takesOf());
+    expect('a field cut into bands: each has its tasks counted, every task in one', !!bands && bands.reduce((a, n) => a + n, 0) === all4 && !q('[data-slot="path-group-rest"]'), { bands, all: all4 });
+    setIn(inSide<HTMLInputElement>('input'), 'Size');
+    await picture('24-new-group');
+    await wait(100);
+    inSide<HTMLButtonElement>('[data-slot="path-option-save"]')?.click();
+    await until(() => item('Size'));
+    press('Size', /Use/);
+    expect('used from the list, the line is grouped by it', !!(await until(() => /\ngroup Size\n(order .*\n)?\*$/.test(text()))) && !!(await written()) && !!(await until(() => /\d+ sizes?: .*and over/.test(said().at(-1) ?? ''))), { text: text(), said: said().at(-1) });
+    side(/Tasks in order/);
+    const runs = await until(() => all('[data-slot="path-tasks-run"]').length === bands?.length && all('[data-slot="path-tasks-run"]').map((r) => r.textContent ?? ''));
+    expect('and its tasks are listed under its groups', !!runs && /size .*and over/.test(runs[0]), { runs, order: heads() });
+    await picture('25-grouped');
+
+    // The Sorts sheet: the same sort a row, renamed there and followed on the line.
+    q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="groups"]')?.click();
+    await until(() => q('[data-slot="groups-sheets"]'));
+    click('[data-slot="groups-sheets"]', /^Sorts$/);
+    const name = await until(() => q<HTMLInputElement>('[data-slot="setup-grid"][data-part="sorts"] input'));
+    expect('the Sorts sheet has it, with where it is used', name?.value === 'Largest first' && !!(await until(() => /Used by EX2's line 1/.test(q('[data-slot="sort-used"]')?.textContent ?? ''))), { name: name?.value, used: q('[data-slot="sort-used"]')?.textContent });
+    await picture('26-sorts-sheet');
+    name?.focus();
+    setIn(name, 'Most waste first');
+    await wait(60);
+    name?.blur();
+    await until(() => q<HTMLInputElement>('[data-slot="setup-grid"][data-part="sorts"] input')?.value === 'Most waste first');
+    q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="equipment"]')?.click();
+    expect('renamed there, the line follows', !!(await until(() => pad() && /\norder Most waste first\n/.test(text()))) && !!(await written()), { text: pad() && text() });
+    takes = await tasksOf();
+    expect('and the check still passes', (await scheduleSetup(id)).ready && takes[0] > 0, { takes });
+  };
   const type = async (s: string) => {
     for (const c of s) {
       if (c === '\n') await key('Enter');
@@ -211,6 +348,7 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
   expect('EX2 opens on its path as text', !!(await open('EX2')));
   results.read = text();
   const tasksOf = async () => (await schedulePaths(id)).lines.filter((l) => l.who === 'EX2').map((l) => l.tasks);
+  if (onlyOwn) return ownNames();
   const first = await tasksOf();
   await picture('1-read');
 
@@ -460,6 +598,8 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
     used.push({ text: text(), takes, ok: !!done && takes.length > 0 && takes.every((n) => n > 0) });
   }
   expect('every example is written and every line of it takes tasks', used.length === 9 && used.every((u) => u.ok), used);
+
+  await ownNames();
 
   // Its class given a line: shown under the pad, and the unit's own lines keep numbers of their own beside it.
   const forClass = await runCommand('schedule.set_path', { schedule: id, unit: 'Excavator', lines: [{ process: 'Waste dig', place: 'strip: 6' }] });

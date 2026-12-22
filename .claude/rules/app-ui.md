@@ -84,7 +84,9 @@ changes the map here first, in its own decision.
   Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
   tab its path as text, the pad (0133, PP3; `PathPad.tsx`, its CodeMirror editor `pathEditor.ts`, the text to the Paths
   table's rows and back `pathText.ts`, pure and tested), the table it's stored in a click away (`PathTable` in
-  `SchedulePath.tsx`, `panels/pathLines.ts`), typed in like a spreadsheet, every column on screen; both under the pit bar
+  `SchedulePath.tsx`, `panels/pathLines.ts`), typed in like a spreadsheet, every column on screen; beside the text its
+  tasks in order with the dates they were dug (`PathTasks.tsx`), or the scenario's own sorts and groups
+  (`PathOptions.tsx`; 0133, PP4); both under the pit bar
   that colours the solids by units, lines, order or a grouping's groups with the route drawn (0131, S6c; `SchedulePit.tsx`,
   `panels/pitPaint.ts`, the view's `showReach` paint and `showRoute`; a colour a line as in the table, strips, blocks and
   lines named over the view by `PitLabels`), Named ranges under the units, What the paths cover as bars under the table
