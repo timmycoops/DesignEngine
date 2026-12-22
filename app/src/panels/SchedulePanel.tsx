@@ -11,6 +11,7 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
 import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePathsView } from './SchedulePath';
 import { AcrossUnits, PitBar } from './SchedulePit';
@@ -85,6 +86,11 @@ const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dependencies', 'gro
 /** Reporting's two sheets (0132, decision 6). */
 const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
 const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Reporting periods', fields: 'Reporting fields' };
+
+/** The Groups page's two sheets (0133, decision 7), and the one left open. */
+const GROUPS_SHEETS: readonly ('groups' | 'sorts')[] = ['groups', 'sorts'];
+const GROUPS_WORDS: Record<'groups' | 'sorts', string> = { groups: 'Groups', sorts: 'Sorts' };
+let groupsSheetWas: 'groups' | 'sorts' = 'groups';
 
 /** A rates row, a paths row, a dependencies row (each its number in its table, from 1) or a unit shown on the pit
  * (decision 0123, SS3; 0132, P2). */
@@ -584,7 +590,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} />}
             {show === 'dependencies' && <DependenciesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'groups' && <GroupsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
           </div>
@@ -1542,6 +1548,123 @@ const HOWS: readonly (readonly [string, string])[] = [
   ['parameter', 'the word a parameter’s column gives each leaf (Area settings › group), so the groups are set in the parameter table'],
 ];
 
+/** The Groups page's sheets: the groups and, beside them, the sorts (0133, decision 7). It opens on the sorts where they're
+ *  what the check says to put right. */
+function GroupsSheets(props: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+  const wrong = (part: string) => props.view.check.some((c) => c.part === part && !c.ok);
+  const [sheet, setSheet] = useState(() => (wrong('sorts') && !wrong('groups') ? 'sorts' : groupsSheetWas));
+  return (
+    <>
+      {props.ribbonSlot &&
+        createPortal(
+          <RibbonGroup name="Show" slot="groups-sheets-group">
+            <RibbonRow>
+              <span className="self-center" data-slot="groups-sheets" data-on={sheet}>
+                <Choice
+                  value={sheet}
+                  options={GROUPS_SHEETS}
+                  labels={GROUPS_WORDS}
+                  onChange={(next) => {
+                    groupsSheetWas = next;
+                    setSheet(next);
+                  }}
+                  label="The groups tasks go in, or the sorts a path goes by"
+                />
+              </span>
+            </RibbonRow>
+          </RibbonGroup>,
+          props.ribbonSlot,
+        )}
+      {sheet === 'groups' ? <GroupsPage {...props} /> : <SortsPage {...props} />}
+    </>
+  );
+}
+
+/**
+ * The Sorts sheet (0133, decision 7): the scenario's own sorts, a row a sort, its name and what it goes by, as a path
+ * line's order writes it; beside it the picked sort in words and where it's used. A name changed is followed by every line
+ * that names it, and one in use isn't deleted. The pad makes them too, tried on a line's tasks first.
+ */
+function SortsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+  const t = view.tables.find((x) => x.part === 'sorts');
+  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
+  const uses = useNameUses(view);
+  const line = 'A sort is a name for what comes first and what breaks a tie. A path line names it after order, so it’s changed here once for every line. Each thing it goes by is a level, a group or a number field, or one field over another, with ↑ for lowest first or ↓ for highest first and a comma between.';
+  if (!t)
+    return (
+      <CardBody title="Sorts" line={line}>
+        <span className="text-muted-foreground">This scenario has no sorts of its own yet. New sort beside a unit’s path makes one too, tried on the path’s tasks first.</span>
+        <PanelButton row className="mt-1 self-start" onClick={() => void edit.run('schedule.make_part', { schedule: view.id, part: 'sorts' })} title="Makes an empty sorts table, this scenario's own (one undo)" data-slot="schedule-make-sorts">
+          <Plus className="size-3" /> Make a sorts table
+        </PanelButton>
+      </CardBody>
+    );
+  const nameOf = (r: number) => cellIn(t, t.rows[r], 'sort').trim();
+  const used = picked === null ? null : uses('sort', nameOf(picked));
+  const fields = view.table?.numbers.map((f) => f.name) ?? [];
+  const add = async () => {
+    if (await edit.write(t, (rows) => [...rows, rowOf(t, {})])) setPick(t.rows.length);
+  };
+  const remove = (r: number) => void (nameOf(r) ? edit.run('schedule.delete_sort', { schedule: view.id, name: nameOf(r) }) : edit.write(t, (rows) => rows.filter((_, k) => k !== r)));
+  return (
+    <>
+      {ribbonSlot &&
+        createPortal(
+          <RibbonGroup name="Sorts" slot="sorts-group">
+            <RibbonRow>
+              <RibbonButton icon={<Plus />} disabled={!t.own_rows} onClick={() => void add()} title="A row last in the table: give it a name, then what it goes by" slot="sorts-new">
+                New sort
+              </RibbonButton>
+              <RibbonButton icon={<Trash2 />} disabled={picked === null || !t.own_rows} onClick={() => picked !== null && remove(picked)} title="Takes the picked sort out; one a path line names stays, and says where" slot="sorts-remove">
+                Remove
+              </RibbonButton>
+            </RibbonRow>
+          </RibbonGroup>,
+          ribbonSlot,
+        )}
+      <PageSplit
+        title="Sorts"
+        line={line}
+        main={
+          <SetupGrid
+            t={t}
+            rows={allRows(t)}
+            edit={edit}
+            picked={picked}
+            onPick={setPick}
+            suggest={{ by: [...groupingsOf(view), ...(view.table?.levels ?? []), ...fields.flatMap((f) => [`${f} ↓`, `${f} ↑`])] }}
+            addLabel="+ Row"
+            onRemove={remove}
+            onCell={(r, column, value) => {
+              const name = nameOf(r);
+              // A name or what it goes by goes through the command: the lines follow, and what the table hasn't is refused.
+              if (!name || !value) return false;
+              if (same(column, 'sort')) return void edit.run('schedule.save_sort', { schedule: view.id, name: value, was: name }), true;
+              return same(column, 'by') && (void edit.run('schedule.save_sort', { schedule: view.id, name, by: value }), true);
+            }}
+            empty="None yet: a name, and what it goes by."
+          />
+        }
+        side={
+          <>
+            {picked !== null && nameOf(picked) ? (
+              <SideCard title={nameOf(picked)} slot="sort-picked">
+                <p>{cellIn(t, t.rows[picked], 'by').split(',').map((w) => w.trim()).filter(Boolean).join(', then ') || 'Nothing to go by yet.'}</p>
+                <p className="text-muted-foreground" data-slot="sort-used">
+                  {used && used.length > 3 ? `Used by ${used.join(', ')}` : usedSaid(used).replace(/^./, (c) => c.toUpperCase())}
+                </p>
+              </SideCard>
+            ) : (
+              <Empty words="Pick a sort to see where it's used." />
+            )}
+            <CheckSays view={view} part="sorts" />
+          </>
+        }
+      />
+    </>
+  );
+}
+
 /**
  * The Groups page (0122, D2c; 0132, P3): the schedule's Groups table, a row a way of making groups, each row's leaves
  * counted, and the plan of the blocks coloured by grouping under it; beside it the picked row, its grouping's groups and
@@ -1672,6 +1795,12 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
               fresh={() => ({ how: 'range' })}
               addLabel="+ Row"
               extra={counted}
+              // A grouping's only row given another name renames it everywhere; one of several goes to another grouping.
+              onCell={(r, column, value) => {
+                const was = cellIn(t, t.rows[r], 'grouping').trim();
+                if (!same(column, 'grouping') || !was || !value || groupingsOf(view).some((g) => same(g, value) && !same(g, was)) || t.rows.filter((x) => same(cellIn(t, x, 'grouping'), was)).length > 1) return false;
+                return void edit.run('schedule.save_grouping', { schedule: view.id, name: value, was }), true;
+              }}
             />
             {planOn && view.table && (
               <div className="mt-3" data-slot="groups-plan-wrap">
@@ -2543,9 +2672,14 @@ function SetupGrid({
   empty,
   picked,
   onPick,
+  onCell,
+  onRemove,
 }: {
   t: SetupTableView;
   rows: number[];
+  /** A cell changed or a row taken out some other way than by writing the table's rows; false where it's written. */
+  onCell?: (row: number, column: string, value: string) => boolean;
+  onRemove?: (row: number) => void;
   /** The row picked (from 0), lit; clicking a row picks it (0132, P2: the page's side card says it). */
   picked?: number | null;
   onPick?: (row: number) => void;
@@ -2560,8 +2694,8 @@ function SetupGrid({
 }) {
   const columns = t.columns.map((c, i) => ({ ...c, i })).filter((c) => !hide.some((h) => same(h, c.name)));
   const listId = useMemo(() => `suggest-${Math.random().toString(36).slice(2)}`, []);
-  const set = (row: number, col: number, value: string) => void edit.write(t, (rows) => rows.map((r, k) => (k === row ? r.map((w, j) => (j === col ? value : w)) : r)));
-  const remove = (row: number) => void edit.write(t, (rows) => rows.filter((_, k) => k !== row));
+  const set = (row: number, col: number, value: string) => onCell?.(row, t.columns[col].name, value) || void edit.write(t, (rows) => rows.map((r, k) => (k === row ? r.map((w, j) => (j === col ? value : w)) : r)));
+  const remove = (row: number) => (onRemove ? onRemove(row) : void edit.write(t, (rows) => rows.filter((_, k) => k !== row)));
   const add = () => void edit.write(t, (rows) => [...rows, rowOf(t, fresh?.() ?? {})]);
   return (
     <div className="mt-1 overflow-x-auto" data-slot="setup-grid" data-part={t.part} data-rows={rows.length}>

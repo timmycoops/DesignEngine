@@ -166,8 +166,8 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
 /** The part a check line marks: the setup's inputs and the table under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
   if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
-  // The sorts are what a path line goes by, so what's wrong with one is said where the paths are (0133).
-  if (line.part === 'sorts') return 'paths';
+  // The sorts are a sheet of the Groups page (0133).
+  if (line.part === 'sorts') return 'groups';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;
 }
 

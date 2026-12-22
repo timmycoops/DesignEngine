@@ -47,6 +47,11 @@ pub const SCHEDULED_TABLE_ATTRIBUTE: &str = "scheduled table";
 /// The attribute on the output keeping what the stays on each paths row came to in the run (0133), for the path to say
 /// beside its line.
 pub const PATH_STAYS_ATTRIBUTE: &str = "path stays";
+/// The attribute on the output keeping a mark of each unit's path as the run read it (0133, decision 9), so the dates it
+/// dug are known to be of another path once one changes.
+pub const PATHS_RAN_ATTRIBUTE: &str = "paths ran";
+/// The same for the rest of what the dates hang on: each table of the setup, and the parameter tables it reads.
+pub const SETUP_RAN_ATTRIBUTE: &str = "setup ran";
 
 /// What the stays on a paths row came to in a run: the clock hours its unit waited in its groups, and the groups it left
 /// before they were mined out and those it gave up its stay in, by name.
@@ -528,6 +533,19 @@ impl Command for RunSchedule {
         attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(OUTPUT_TABLE.into()));
         attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
         attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
+        attributes.insert(PATHS_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(super::schedule_path_tasks::paths_ran(&unit_names, &ready.reach)));
+        let setup = zd_core::Schedule {
+            table: Some(picked.table),
+            processes: Some(picked.processes),
+            rates: Some(picked.rates),
+            calendars: Some(picked.calendars),
+            equipment: picked.equipment,
+            downtime: picked.downtime,
+            dependencies: picked.dependencies,
+            groups: picked.groups,
+            ..Default::default()
+        };
+        attributes.insert(SETUP_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(super::schedule_path_tasks::setup_ran(inputs.project(), &setup)));
         let stays = stays_of(ready, &done.waits);
         if !stays.is_empty() {
             attributes.insert(PATH_STAYS_ATTRIBUTE.into(), zd_core::AttrValue::Text(serde_json::to_string(&stays).unwrap_or_default()));

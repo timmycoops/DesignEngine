@@ -15,6 +15,13 @@ export function fmt(value: number, decimals = 0): string {
 /** Mine grid coordinates to the millimetre. */
 export const coord = (value: number) => value.toFixed(3);
 
+const day = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'UTC' });
+/** The day of a schedule's date and time as its output writes it: `2027-01-02 06:00` as `2 Jan 27`. */
+export function dayOf(stamp: string): string {
+  const at = Date.parse(`${stamp.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(at) ? stamp : day.format(at);
+}
+
 export const clock = (unixMs: number) => new Date(unixMs).toLocaleTimeString('en-AU', { hour12: false });
 
 export const kindLabel: Record<ObjectKind, string> = {

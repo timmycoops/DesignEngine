@@ -3,7 +3,7 @@
 // words; mistakes said with what puts them right; what may come next. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cantSay, choicesAt, cutsOf, examplesFor, higherLine, keeps, linesOut, nodesOf, numberFrom, numbersFor, pickedToText, pieceAt, pieceMoved, placeFromText, placeToText, readRows, rowsToText, sameRows, spans, textToRows, tokensOf, whereAt, whereChoices, whereSays } from '../src/panels/pathText.ts';
+import { bandsOf, cantSay, choicesAt, cutsOf, examplesFor, groupPlace, higherLine, keeps, linesOut, nameRefused, nodesOf, numberFrom, numbersFor, numbersTyped, pickedToText, pieceAt, pieceMoved, placeFromText, placeToText, readRows, rowsToText, sameRows, spans, stepsFrom, stepsTo, textToRows, tokensOf, whereAt, whereChoices, whereSays } from '../src/panels/pathText.ts';
 import { linesOf } from '../src/panels/pathLines.ts';
 
 const SHOWN = new Map([
@@ -420,12 +420,49 @@ test('what may come next on a place and on a set line', () => {
   assert.deepEqual(at('range: e'), ['Box cut', 'East end'].filter((r) => r.toLowerCase().includes('e')));
   assert.deepEqual(at('group strip, '), ['stay', 'stay 48h', 'claim']);
   assert.deepEqual(at('group strip '), ['/ ', ', stay', ', stay, claim']);
-  assert.deepEqual(at('group strip / ho'), ['Horizon']);
+  assert.deepEqual(at('group strip / ho'), ['Horizon', 'New group…']);
   assert.ok(!at('group strip / ').includes('Strip') && !at('group strip / ').includes('none') && at('group strip / ')[0] === 'Size');
   assert.equal(at('order ')[0], 'Big first');
-  assert.deepEqual(choicesAt('order Block, big', CTX, false), { from: 13, items: [{ v: 'Big first', d: 'your sort: Size, coal_t ↓' }] });
+  assert.deepEqual(choicesAt('order Block, big', CTX, false), { from: 13, items: [{ v: 'Big first', d: 'your sort: Size, coal_t ↓' }, { v: 'New sort…', d: 'what comes first, by a name of yours', make: 'sort' }] });
+  const all = at('order ');
+  assert.equal(all[all.indexOf('New sort…') + 1], 'ash ↓', 'after your sorts, the groups and the levels, before the fields');
+  assert.deepEqual(at('order thick first'), ['New sort…'], 'a name that is nothing yet can be made');
+  assert.deepEqual(at('group thick'), ['New group…']);
+  assert.deepEqual(at('group Size'), [], 'one that is wants nothing more');
   assert.deepEqual(at('order Big first'), []);
   assert.deepEqual(at('# 2'), []);
+});
+
+test('a sort is steps and back, and a name a line would read as something else is refused', () => {
+  const by = 'Size, Scheduled\\Waste\\volume / coal_t ↓, Strip ↓, ash ↑';
+  const steps = stepsFrom(by, CTX);
+  assert.deepEqual(steps[1], { by: 'Scheduled\\Waste\\volume', per: 'coal_t', down: true });
+  assert.deepEqual(stepsTo(steps, CTX), { by, why: null });
+  assert.match(stepsTo([{ by: 'Big first', per: '', down: false }], CTX).why, /isn't a sort of yours, a level or a field/, 'a sort goes by no other sort');
+  assert.deepEqual(stepsTo([{ by: '', per: '', down: true }], CTX), { by: '', why: null });
+  for (const n of ['', 'a, b', 'a: b', 'a;b', 'strip / block', 'big down', 'Big ↑', 'none', 'As written', '12', 'ash', 'Size', 'seam', 'big FIRST']) assert.ok(nameRefused(n, null, CTX), n);
+  for (const n of ['Thick first', 'North/South', 'Big 1']) assert.equal(nameRefused(n, null, CTX), null, n);
+  assert.equal(nameRefused('BIG first', 'Big first', CTX), null, 'its own name, written another way');
+});
+
+test('a field cut into bands gives each task the one it falls in, and a group reads as a line does', () => {
+  const bands = bandsOf('coal_t', [300_000, 150_000], true);
+  assert.deepEqual(bands.map((b) => b.group), ['300k and over', '150k to 300k', 'Under 150k']);
+  assert.deepEqual(bandsOf('coal_t', [150_000, 300_000], false).map((b) => b.group), ['Under 150k', '150k to 300k', '300k and over']);
+  // Read top down, the first that keeps a value has it: each edge in the band it starts.
+  const first = (list, x) => list.find(({ text }) => { const w = text.match(/(at least|under) ([\d,]+)$/); return w[1] === 'under' ? x < numberFrom(w[2]) : x >= numberFrom(w[2]); }).group;
+  for (const order of [true, false]) {
+    const cut = bandsOf('coal_t', [150_000, 300_000], order);
+    assert.deepEqual([149_999, 150_000, 299_999, 300_000].map((x) => first(cut, x)), ['Under 150k', '150k to 300k', '150k to 300k', '300k and over']);
+    for (const { text } of cut) assert.ok(groupPlace(text, CTX).place, text);
+  }
+  assert.deepEqual(numbersTyped('150,000  300k; 1.5m'), [150_000, 300_000, 1_500_000]);
+  assert.equal(numbersTyped('150 many'), null);
+  assert.deepEqual(groupPlace('1-3 / B01', CTX), { place: 'strip: 1-3; block: B01', why: '' });
+  assert.deepEqual(groupPlace('range: box cut', CTX), { place: 'range: Box cut', why: '' }, 'by its name, as the Groups table has it');
+  assert.match(groupPlace('1; 3', CTX).why, /a line of its own/);
+  assert.match(groupPlace('9', CTX).why, /9 isn't a/);
+  assert.match(groupPlace('* where ash over ', CTX).why, /^next: /);
 });
 
 test('a line whose tasks are all taken above can go above the first line set the same', () => {

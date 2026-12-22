@@ -7,12 +7,14 @@ import { startCompletion } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LineFieldsView, type PathLineView, type PathsView, type RangeView, scheduleLineFields, schedulePathWords, type PathWordsView, type ScheduleSetupView, type SetupTableView } from '@/bridge';
-import { Check, PanelButton, TextButton } from '@/design-system/kit';
+import { Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fmt } from './format';
 import { followTable, goToLine, type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
 import type { UnitLine } from './pathLines';
+import { type Editing, PathOptions } from './PathOptions';
+import { PathTasks } from './PathTasks';
 import { CELLS, cantSay, choicesAt, cutsOf, type Example, examplesFor, higherLine, linesOut, nodesOf, numbersFor, pickedToText, pieceAt, pieceMoved, processAt, readRows, rowsToText, sameRows, type TextCtx, type TextLine, type TextRow, textToRows, tokensOf, type WhereAt, whereAt, whereChoices, whereSays } from './pathText';
 import { hexOf, lineColour } from './pitPaint';
 import type { PathEdit, PathUnit } from './SchedulePath';
@@ -167,6 +169,11 @@ export interface PathPadHandle {
 const left = new Map<string, { text: string; rows: TextRow[] }>();
 /** Whether each change is run, kept from unit to unit. */
 let runEach = false;
+/** What's beside the pad, kept from unit to unit. */
+type Side = 'tasks' | 'mine' | 'off';
+let sideWas: Side = 'tasks';
+const SIDES: readonly Side[] = ['tasks', 'mine', 'off'];
+const SIDE_WORDS: Record<Side, string> = { tasks: 'Tasks in order', mine: 'My sorts and groups', off: 'Pad only' };
 
 type Act = { says: string; tip: string; run: () => void };
 
@@ -376,6 +383,22 @@ function Pad({
       setHeld(true);
     },
     hover: setOver,
+    make: (kind, row, from, typed) => {
+      // Named on the line it was asked from, once it's saved; put over the cursor's line where that has gone.
+      const before = (editor.current?.state.doc.line(row + 1).text ?? '').slice(0, from);
+      setEditing({
+        kind,
+        was: null,
+        called: typed,
+        then: (name) => {
+          const doc = editor.current?.state.doc;
+          const line = doc && row < doc.lines ? doc.line(row + 1).text : '';
+          if (before.trim() && line.startsWith(before)) put(row, row, [before + name], row);
+          else useOption(`${kind === 'sort' ? 'order' : 'group'} ${name}`);
+        },
+      });
+      showSide('mine');
+    },
     reads: (row, all) => ['path', 'set', 'note', 'more'].includes(textToRows(all, ctx).lines[row]?.kind ?? ''),
     letGo: () => {
       setHeld(false);
@@ -485,6 +508,22 @@ function Pad({
     const blank = !textLines[row]?.trim();
     put(row, row, blank ? added : [textLines[row], ...added], row + added.length - (blank ? 1 : 0), ask);
   };
+  /** A set line put over the cursor's path line: in place of one of the same kind set just there, else above its notes. */
+  const useOption = (line: string) => {
+    const word = line.split(' ')[0].toLowerCase();
+    const is = (row: number) => textLines[row]?.trim().toLowerCase().split(/\s+/)[0] === word;
+    let row = at.row;
+    while (row > 0 && !is(row) && ['set', 'part', 'err', 'note'].includes(read.lines[row - 1]?.kind)) row--;
+    if (is(row)) {
+      // What a group's line has after its name (stay, claim) stays.
+      const comma = word === 'group' ? textLines[row].indexOf(',') : -1;
+      return put(row, row, [line + (comma < 0 ? '' : textLines[row].slice(comma))], row);
+    }
+    row = at.row;
+    if (!textLines[row]?.trim()) return put(row, row, [line, ''], row + 1);
+    while (row > 0 && read.lines[row - 1].kind === 'note') row--;
+    put(row, row, [line, textLines[row]], at.row + 1);
+  };
   if (handle) {
     handle.current = {
       newLine: () => {
@@ -585,6 +624,24 @@ function Pad({
     setExamples(null);
   };
 
+  // ---- Beside the pad ----
+
+  const [side, setSide] = useState<Side>(sideWas);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const showSide = (next: Side) => {
+    sideWas = next;
+    setSide(next);
+  };
+  // The path line the cursor is on, or the next one down from a set line or a note, or the last above.
+  const near = (() => {
+    const lines = read.lines;
+    const down = lines.findIndex((l, i) => i >= at.row && !!l.line);
+    return (down >= 0 ? lines[down] : lines.slice(0, at.row).reverse().find((l) => l.line))?.line ?? null;
+  })();
+  // Its row in the table, while the table has as many lines as the text: typing on one keeps its place.
+  const nearRow = near !== null && stored.at.length === new Set(read.lines.flatMap((l) => (l.line ? [l.line] : []))).size ? (stored.at[near - 1]?.[0] ?? null) : null;
+  const nearSets = near === null ? undefined : read.rows.find((r) => r.line === near);
+
   // ---- The page ----
 
   const state = cant ? 'cannot' : crossed ? 'crossed' : read.errors ? 'errors' : read.parts ? 'unfinished' : writing ? 'writing' : refusedText === text && dirty ? 'refused' : dirty ? 'typing' : 'written';
@@ -597,6 +654,9 @@ function Pad({
         <span className="min-w-0 flex-1">
           Read top to bottom. A line says where: <code className="font-mono text-foreground">{ctx.slash.join(' / ')}</code>
           {ctx.top?.length ? `, in ${ctx.top.join(', ')}` : ''}. The first line to name a task has it.
+        </span>
+        <span data-slot="path-pad-side-pick" data-side={side}>
+          <Choice value={side} options={SIDES} labels={SIDE_WORDS} onChange={showSide} label="What's beside the text" />
         </span>
         <PanelButton onClick={showExamples} aria-pressed={!!examples} title="Paths to start from, in this table's own words" data-slot="path-pad-examples">
           Examples
@@ -661,7 +721,23 @@ function Pad({
           </PanelButton>
         ))}
       </div>
-      <div ref={host} className="min-h-0 overflow-hidden rounded-md border border-input bg-card focus-within:border-ring" data-slot="path-pad-text" />
+      <div className="@container">
+        <div className={cn('grid gap-2', side !== 'off' && 'min-h-80 @3xl:grid-cols-[minmax(0,1fr)_minmax(380px,44%)]')}>
+          <div ref={host} className="min-h-0 min-w-0 overflow-hidden rounded-md border border-input bg-card focus-within:border-ring" data-slot="path-pad-text" />
+          {side !== 'off' && (
+            // As tall as the text beside it, scrolled inside; under it where the page is narrow.
+            <div className="relative min-h-80" data-slot="path-pad-side" data-side={side}>
+              <div className="absolute inset-0 flex flex-col">
+                {side === 'tasks' ? (
+                  <PathTasks view={view} unit={unit.name} row={nearRow === null ? null : nearRow + 1} line={near} piece={(nearSets?.group || ctx.slash[0] || '').toLowerCase()} stale={dirty || writing} onRun={() => void edit.run('schedule.run', { schedule: view.id })} />
+                ) : (
+                  <PathOptions view={view} unit={unit.name} ctx={ctx} edit={edit} process={nearSets?.process || process} row={nearRow === null ? null : nearRow + 1} editing={editing} onEditing={setEditing} onUse={useOption} />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="path-pad-status">
         <span className={cn(['errors', 'refused'].includes(state) && 'font-semibold text-destructive', state === 'unfinished' && 'text-warning')}>
           {
