@@ -19,7 +19,7 @@ use super::schedule_held::{ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 10] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 11] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -28,6 +28,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 10] = [
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
     ("groups", &["grouping", "group", "how", "value", "where", "order"]),
+    ("sorts", &zd_sched::sorts::COLUMNS),
     ("periods", &zd_sched::periods::REPORTING_COLUMNS),
     ("fields", &zd_sched::fields::COLUMNS),
 ];
@@ -46,6 +47,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "downtime" => s.downtime,
         "dependencies" => s.dependencies,
         "groups" => s.groups,
+        "sorts" => s.sorts,
         "periods" => s.periods,
         "fields" => s.fields,
         "surface" => s.surface,
@@ -53,7 +55,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
     }
 }
 
-fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), String> {
+pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), String> {
     match part {
         "table" => s.table = id,
         "processes" => s.processes = id,
@@ -64,10 +66,11 @@ fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Result<(), St
         "downtime" => s.downtime = id,
         "dependencies" => s.dependencies = id,
         "groups" => s.groups = id,
+        "sorts" => s.sorts = id,
         "periods" => s.periods = id,
         "fields" => s.fields = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, periods, fields or surface")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, sorts, periods, fields or surface")),
     }
     Ok(())
 }
@@ -283,6 +286,8 @@ pub struct NewScheduleParams {
     pub dependencies: Option<ObjectId>,
     #[serde(default)]
     pub groups: Option<ObjectId>,
+    #[serde(default)]
+    pub sorts: Option<ObjectId>,
     /// The first day of a new calendar, `2027-01-01`; none, a calendar with no rows.
     #[serde(default)]
     pub start: Option<String>,
@@ -345,6 +350,7 @@ impl Command for NewSchedule {
                 "downtime" => p.downtime,
                 "dependencies" => p.dependencies,
                 "groups" => p.groups,
+                "sorts" => p.sorts,
                 _ => None,
             };
             let day = start.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
@@ -573,7 +579,7 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies` or `groups`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups` or `sorts`.
     pub part: String,
 }
 
@@ -586,7 +592,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies or groups")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups or sorts")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -758,13 +764,41 @@ impl Command for SetRows {
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let o = table_object(inputs, p.table)?;
         let Body::Table(t) = &o.body else { unreachable!("a table") };
-        let next = rows_written(t, &p.columns, &p.rows).map_err(|e| CommandError::Invalid(format!("{}: {e}", o.name)))?;
+        // A scenario's own table keeps its columns of words as words.
+        let part = owning_schedule(inputs, o).and_then(|x| match &x.body {
+            Body::Schedule(s) => SETUP_PARTS.iter().map(|(k, _)| *k).find(|k| part_of(s, k) == Some(p.table)),
+            _ => None,
+        });
+        let next = match part {
+            Some(part) => part_rows_written(part, t, &p.columns, &p.rows),
+            None => rows_written(t, &p.columns, &p.rows),
+        }
+        .map_err(|e| CommandError::Invalid(format!("{}: {e}", o.name)))?;
         if next == **t {
             return Err(CommandError::Invalid(format!("{}: nothing changed", o.name)));
         }
         let said = format!("{}: {} row{} written", o.name, p.rows.len(), if p.rows.len() == 1 { "" } else { "s" });
         Ok(Outcome::new(vec![Change::revise_body(o, Body::Table(Arc::new(next)))]).message(said))
     }
+}
+
+/// A setup part's table with its rows replaced ([`rows_written`]), its columns of words kept words whatever is typed in
+/// them first: a label `7`, or a stay left empty, must not make a column that refuses the next line's words.
+pub(crate) fn part_rows_written(part: &str, t: &Table, columns: &[String], rows: &[Vec<String>]) -> Result<Table, String> {
+    let own = SETUP_PARTS.iter().find(|(k, _)| *k == part).map(|(_, c)| *c).unwrap_or_default();
+    let more: &[&str] = if part == "paths" { &zd_sched::paths::LINE_COLUMNS } else { &[] };
+    let holds_words = |name: &str| own.iter().chain(more).any(|c| c.eq_ignore_ascii_case(name));
+    let mut t = t.clone();
+    let n = t.rows();
+    for c in t.columns.iter_mut().filter(|c| holds_words(&c.name) && matches!(c.values, ColumnValues::Number(_))) {
+        c.values = ColumnValues::Text(vec![None; n]);
+    }
+    for name in columns.iter().filter(|c| holds_words(c)) {
+        if !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            t.columns.push(TableColumn::text(name, vec![None; n]).entered());
+        }
+    }
+    rows_written(&t, columns, rows)
 }
 
 /// The table with its rows replaced by `rows`, every written column named in `columns`.
@@ -989,7 +1023,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "groups", "periods", "fields"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "groups", "sorts", "periods", "fields"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1050,9 +1084,9 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         check.push(check_line("schedule", "The table is ready for a schedule", false, table.not_ready.join(". ")));
     } else {
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
-        let (e, d, k, g, pa) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"));
+        let (e, d, k, g, pa, so) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"), get("sorts"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
         match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1181,7 +1215,7 @@ pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id
     let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
     let (rates, paths) = instead.unwrap_or((r, pa));
-    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     let refusal = checked.check.refusal();
     let ready = ReadySetup::of(checked).ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;

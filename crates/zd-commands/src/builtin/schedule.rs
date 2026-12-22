@@ -44,6 +44,74 @@ pub const SCHEDULED_REVISION_ATTRIBUTE: &str = "scheduled revision";
 /// The attribute giving the id of the table a run scheduled: a run on another table than the schedule's now is said too.
 pub const SCHEDULED_TABLE_ATTRIBUTE: &str = "scheduled table";
 
+/// The attribute on the output keeping what the stays on each paths row came to in the run (0133), for the path to say
+/// beside its line.
+pub const PATH_STAYS_ATTRIBUTE: &str = "path stays";
+
+/// What the stays on a paths row came to in a run: the clock hours its unit waited in its groups, and the groups it left
+/// before they were mined out and those it gave up its stay in, by name.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowStays {
+    /// The row in the Paths table, from 1, and the unit.
+    pub row: usize,
+    pub unit: String,
+    pub waited: f64,
+    pub left: Vec<String>,
+    pub broken: Vec<String>,
+}
+
+fn stays_of(ready: &zd_sched::Prepared, waits: &[zd_sched::StayWait]) -> Vec<RowStays> {
+    let mut out: Vec<RowStays> = Vec::new();
+    for w in waits {
+        let step = &ready.reach.steps[w.unit][w.step];
+        let piece = &step.pieces[w.piece];
+        let Some(row) = step.from[piece.start] else { continue };
+        let unit = &ready.fleet.units[w.unit].name;
+        let at = out.iter().position(|r| r.row == row && r.unit == *unit).unwrap_or_else(|| {
+            out.push(RowStays { row, unit: unit.clone(), ..RowStays::default() });
+            out.len() - 1
+        });
+        out[at].waited += w.to - w.from;
+        match w.end {
+            zd_sched::StayEnd::WentOn | zd_sched::StayEnd::MinedOut => {}
+            zd_sched::StayEnd::Left => out[at].left.push(piece.name.clone()),
+            zd_sched::StayEnd::Broken => out[at].broken.push(piece.name.clone()),
+        }
+    }
+    out
+}
+
+/// What a unit's stays came to, for the run's record: how long it waited in all, where it waited longest, the groups it
+/// left before they were mined out, and those it gave up its stay in. None for a unit that never waited.
+fn waits_said(ready: &zd_sched::Prepared, unit: usize, waits: &[zd_sched::StayWait]) -> Option<String> {
+    let mine: Vec<&zd_sched::StayWait> = waits.iter().filter(|w| w.unit == unit).collect();
+    let longest = mine.iter().copied().reduce(|a, b| if b.to - b.from > a.to - a.from { b } else { a })?;
+    let name = |w: &zd_sched::StayWait| ready.reach.steps[unit][w.step].pieces[w.piece].name.clone();
+    let named = |end: zd_sched::StayEnd| {
+        let mut names: Vec<String> = Vec::new();
+        for n in mine.iter().filter(|w| w.end == end).map(|w| name(w)) {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+        names.truncate(5);
+        (!names.is_empty()).then(|| format!("{}{more}", names.join(", ")))
+    };
+    let total: f64 = mine.iter().map(|w| w.to - w.from).sum();
+    let mut said = format!("{}: waited {} clock hours in the groups it stays in", ready.fleet.units[unit].name, amount(total));
+    if total > 0.0 {
+        said.push_str(&format!(", {} time{}, longest {} h in {} from {}", mine.len(), if mine.len() == 1 { "" } else { "s" }, amount(longest.to - longest.from), name(longest), when(ready.line.at(longest.from))));
+    }
+    if let Some(n) = named(zd_sched::StayEnd::Left) {
+        said.push_str(&format!("; left before mined out: {n}"));
+    }
+    if let Some(n) = named(zd_sched::StayEnd::Broken) {
+        said.push_str(&format!("; gave up its stay in {n}, as it and the other units would have waited on each other for ever"));
+    }
+    Some(said)
+}
+
 pub struct RunSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +132,9 @@ pub struct RunScheduleParams {
     /// The equipment paths (0130 S5), if any: where each unit goes and in what order.
     #[serde(default)]
     pub paths: Option<ObjectId>,
+    /// The sorts (0133), if any, that a path line's order may name.
+    #[serde(default)]
+    pub sorts: Option<ObjectId>,
     #[serde(default)]
     pub equipment: Option<ObjectId>,
     #[serde(default, alias = "calendar")]
@@ -91,6 +162,7 @@ struct Picked {
     rates: ObjectId,
     calendars: ObjectId,
     paths: Option<ObjectId>,
+    sorts: Option<ObjectId>,
     equipment: Option<ObjectId>,
     downtime: Option<ObjectId>,
     dependencies: Option<ObjectId>,
@@ -122,6 +194,7 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         rates: needs(of(p.rates, |s| s.rates), "rates table")?,
         calendars: needs(of(p.calendars, |s| s.calendars), "calendars table")?,
         paths: of(p.paths, |s| s.paths),
+        sorts: of(p.sorts, |s| s.sorts),
         equipment: of(p.equipment, |s| s.equipment),
         downtime: of(p.downtime, |s| s.downtime),
         dependencies: of(p.dependencies, |s| s.dependencies),
@@ -144,6 +217,7 @@ pub(crate) struct Given<'a> {
     pub processes: &'a Table,
     pub rates: &'a Table,
     pub paths: Option<&'a Table>,
+    pub sorts: Option<&'a Table>,
     pub equipment: Option<&'a Table>,
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
@@ -217,6 +291,7 @@ pub(crate) struct Worked {
     processes: Option<Table>,
     rates: Option<Table>,
     pub paths: Option<Table>,
+    sorts: Option<Table>,
     equipment: Option<Table>,
     calendars: Option<Table>,
     downtime: Option<Table>,
@@ -232,6 +307,7 @@ impl Worked {
             processes: self.processes.as_ref().unwrap_or(g.processes),
             rates: self.rates.as_ref().unwrap_or(g.rates),
             paths: self.paths.as_ref().or(g.paths),
+            sorts: self.sorts.as_ref().or(g.sorts),
             equipment: self.equipment.as_ref().or(g.equipment),
             calendars: self.calendars.as_ref().unwrap_or(g.calendars),
             downtime: self.downtime.as_ref().or(g.downtime),
@@ -268,6 +344,7 @@ pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterL
         processes: own(g.processes, "processes")?,
         rates: own(g.rates, "rates")?,
         paths: g.paths.map(|t| own(t, "paths")).transpose()?.flatten(),
+        sorts: g.sorts.map(|t| own(t, "sorts")).transpose()?.flatten(),
         equipment: g.equipment.map(|t| own(t, "equipment")).transpose()?.flatten(),
         calendars: own(g.calendars, "calendars")?,
         downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
@@ -289,7 +366,9 @@ pub(crate) fn columns_named(g: Given<'_>, w: &Worked) -> std::collections::BTree
     if let Some(d) = w.groups.as_ref().or(g.groups) {
         setup.push(d);
     }
-    let named = names_in_setup(&setup, g.params);
+    let mut named = names_in_setup(&setup, g.params);
+    // Those a paths row or a sort orders, groups or picks by, set in words of their own (`cv down`, `waste / coal up`).
+    named.extend(zd_sched::paths::fields_named(w.paths.as_ref().or(g.paths), w.sorts.as_ref().or(g.sorts)).iter().map(|n| n.to_lowercase()));
     g.table.calculated.iter().map(|c| c.name.to_lowercase()).filter(|n| named.contains(n)).collect()
 }
 
@@ -358,7 +437,8 @@ impl Command for RunSchedule {
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
                 Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
                 Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field)"),
-                Field::object("paths", ObjectKind::Table, "Paths, if any (0130 S5): unit (or class), line, process, place, advance: where each unit goes and in what order"),
+                Field::object("paths", ObjectKind::Table, "Paths, if any (0130 S5): unit (or class), line, process, place, advance: where each unit goes and in what order; group, groups by, stay, claim, pick, label and note where a line uses them (0133)"),
+                Field::object("sorts", ObjectKind::Table, "Sorts, if any (0133): sort, by: a name a path line's order may use and what it goes by"),
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
@@ -387,6 +467,7 @@ impl Command for RunSchedule {
         let (_, rates) = table_of(inputs, picked.rates, "rates table")?;
         let (_, calendars) = table_of(inputs, picked.calendars, "calendars table")?;
         let paths = picked.paths.map(|id| table_of(inputs, id, "paths table").map(|(_, t)| t)).transpose()?;
+        let sorts = picked.sorts.map(|id| table_of(inputs, id, "sorts table").map(|(_, t)| t)).transpose()?;
         let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
         let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
         let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
@@ -403,6 +484,7 @@ impl Command for RunSchedule {
             processes: processes.clone(),
             rates: rates.clone(),
             paths: paths.cloned(),
+            sorts: sorts.cloned(),
             equipment: equipment.cloned(),
             calendars: calendars.clone(),
             downtime: downtime.cloned(),
@@ -434,6 +516,8 @@ impl Command for RunSchedule {
         output.columns.insert(at, zd_sched::paths::path_column(&ready.reach, events));
         zd_sched::paths::name_path_lines(&ready.reach, events, &mut output);
         output.columns.extend(zd_sched::periods::operating_columns(events, clocks));
+        // The group and label of the line each task was dug on (0133), where a line has either.
+        output.columns.extend(zd_sched::paths::piece_columns(&ready.reach, events));
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
         let unit_names: Vec<String> = fleet.units.iter().map(|u| u.name.clone()).collect();
 
@@ -444,6 +528,10 @@ impl Command for RunSchedule {
         attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(OUTPUT_TABLE.into()));
         attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
         attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
+        let stays = stays_of(ready, &done.waits);
+        if !stays.is_empty() {
+            attributes.insert(PATH_STAYS_ATTRIBUTE.into(), zd_core::AttrValue::Text(serde_json::to_string(&stays).unwrap_or_default()));
+        }
         attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), zd_core::AttrValue::Text(zd_sched::clocks_words(&unit_names, clocks)));
         // A schedule's output is its own (0130, decision 1): out of the Library, deleted with it.
         if let Some(id) = picked.schedule {
@@ -499,6 +587,7 @@ impl Command for RunSchedule {
                 amount(h.operating),
                 amount(worked)
             ));
+            lines.extend(waits_said(ready, u, &done.waits));
         }
         outcome.said(lines);
         Ok(outcome)

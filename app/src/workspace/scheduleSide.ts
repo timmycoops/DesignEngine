@@ -166,6 +166,8 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
 /** The part a check line marks: the setup's inputs and the table under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
   if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
+  // The sorts are what a path line goes by, so what's wrong with one is said where the paths are (0133).
+  if (line.part === 'sorts') return 'paths';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;
 }
 
@@ -181,7 +183,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'groups', 'periods', 'fields'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'groups', 'sorts', 'periods', 'fields'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

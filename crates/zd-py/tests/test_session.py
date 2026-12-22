@@ -525,6 +525,22 @@ def a_scenario_is_read_by_name():
     months = s.output_periods("Base", by="month")
     assert months["labels"] == ["2027-03"] and months["processes"]["Coal dig"]["values"] == [10000], months
     assert months["worked"]["EX1"] == [20], months["worked"]
+    # With no rule along the strip, so the path says which block goes first.
+    rules = s.scenario_table("Base", "Dependencies")
+    names = list(rules["columns"])
+    s.run("table.set_rows", table=rules["id"], columns=names, rows=[[r if n == "rule" else "" for n in names] for r in ["process order", "down the stack"]])
+    # A path written whole, a sort and a grouping of the planner's own, by the commands the app uses (0133): B2 first by
+    # the sort, the output saying the group and label each task was dug on. Numbers and True read as the table's words.
+    s.run("schedule.save_grouping", schedule=scenario, name="Side", rows=[{"group": "East", "how": "range", "value": "block: B2"}, {"group": "West", "how": "range"}])
+    s.run("schedule.save_sort", schedule=scenario, name="East first", by="Side, block")
+    s.run("schedule.set_path", schedule=scenario, unit="EX1", lines=[{"process": "Waste dig", "line": 1, "order": "East first", "group": "Side", "stay": True, "label": "Main", "note": "The east goes first"}])
+    paths = s.scenario_table("Base", "Paths")["columns"]
+    assert paths["stay"] == ["yes"] and paths["line"] == [1] and paths["note"] == ["The east goes first"], paths
+    assert s.scenario_table("Base", "Sorts")["columns"] == {"sort": ["East first"], "by": ["Side, block"]}
+    s.run("schedule.run", schedule=scenario)
+    columns = s.output("Base")["columns"]
+    dug = [(b, g, l) for u, b, g, l in zip(columns["Unit"], columns["Block"], columns["Path group"], columns["Path label"]) if u == "EX1"]
+    assert dug == [("B2", "East", "Main"), ("B1", "West", "Main")], dug
     try:
         s.scenario_table("Base", "trucks")
         raise AssertionError("a part there isn't")

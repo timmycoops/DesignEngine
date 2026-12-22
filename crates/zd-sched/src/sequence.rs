@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, BinaryHeap};
 
 use crate::calendar::{Timeline, UnitClock};
 use crate::deps::Lag;
-use crate::paths::Reach;
+use crate::paths::{Pick as PathPick, Reach};
 use crate::tasks::Plan;
 
 /// What released a task.
@@ -65,12 +65,50 @@ impl Event {
     }
 }
 
-/// The tasks placed, in the order placed, and those left: never released, or no unit able to finish them in its hours.
+/// The tasks placed, in the order placed, and those left: never released, or no unit able to finish them in its hours;
+/// and the waits units made in pieces they stay in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sequenced {
     pub events: Vec<Event>,
     pub undone: Vec<usize>,
+    pub waits: Vec<StayWait>,
 }
+
+/// A unit waiting in a piece it stays in, with nothing there released for it (decision 0133).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StayWait {
+    pub unit: usize,
+    /// The line of its path and the piece, by their places.
+    pub step: usize,
+    pub piece: usize,
+    pub from: f64,
+    pub to: f64,
+    pub end: StayEnd,
+}
+
+/// How a wait in a piece ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StayEnd {
+    /// A task there was released, and it went on.
+    WentOn,
+    /// Another unit took the last task there, so it was free to go.
+    MinedOut,
+    /// It had waited as long as its line lets it, or its hours ended, and it left.
+    Left,
+    /// Nothing would ever have released a task there, every other unit waiting too: the stay was broken.
+    Broken,
+}
+
+/// The piece a unit is staying in, and since when it has waited there.
+#[derive(Debug, Clone, Copy)]
+struct Stay {
+    step: usize,
+    piece: usize,
+    since: Option<f64>,
+}
+
+/// No unit has claimed a task.
+const UNCLAIMED: usize = usize::MAX;
 
 /// A clock hour that orders in a heap, ties by unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +122,8 @@ enum Wake {
     Done,
     /// The unit's hours start again.
     Hours,
+    /// The unit has waited in a piece as long as its line lets it: it looks again.
+    Look,
 }
 
 impl Eq for Due {}
@@ -159,6 +199,23 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
     let mut done = vec![false; tasks.len()];
     let mut now = 0.0;
 
+    // The piece each unit stays in, who has claimed each task, how many tasks each piece has left, the last task each unit
+    // dug, and the waits made.
+    let mut stays: Vec<Option<Stay>> = vec![None; units];
+    let mut claimed: Vec<usize> = vec![UNCLAIMED; tasks.len()];
+    let mut left: Vec<Vec<Vec<usize>>> = reach.steps.iter().map(|st| st.iter().map(|s| s.pieces.iter().map(|p| p.end - p.start).collect()).collect()).collect();
+    let mut last: Vec<Option<usize>> = vec![None; units];
+    let mut waits: Vec<StayWait> = Vec::new();
+    let give_up = |u: usize, stay: Stay, claimed: &mut Vec<usize>| {
+        let step = &reach.steps[u][stay.step];
+        let p = &step.pieces[stay.piece];
+        for &t in &step.tasks[p.start..p.end] {
+            if claimed[t] == u {
+                claimed[t] = UNCLAIMED;
+            }
+        }
+    };
+
     loop {
         for u in 0..units {
             if !ready[u] {
@@ -174,27 +231,119 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                 }
                 None => {
                     ready[u] = false;
+                    if let Some(stay) = stays[u].take() {
+                        if let Some(from) = stay.since.filter(|&from| now > from) {
+                            waits.push(StayWait { unit: u, step: stay.step, piece: stay.piece, from, to: now, end: StayEnd::Left });
+                        }
+                        give_up(u, stay, &mut claimed);
+                    }
                     continue;
+                }
+            }
+            let may = |t: usize, claimed: &[usize]| claimed[t] == UNCLAIMED || claimed[t] == u;
+            // The one a line's pick takes of some released tasks, by their places in it, that the unit can finish.
+            let choose = |s: usize, among: &mut dyn Iterator<Item = usize>| -> Option<Pick> {
+                let step = &reach.steps[u][s];
+                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate);
+                let place = |t: usize| reach.centres.get(tasks[t].row).copied().flatten();
+                let from = last[u].and_then(place);
+                let weigh = |k: usize| -> f64 {
+                    match &step.pick {
+                        PathPick::First => 0.0,
+                        PathPick::Nearest => match (from, place(step.tasks[k])) {
+                            (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]),
+                            // Nowhere to measure from (its first task): the first in the line's order.
+                            (None, _) => 0.0,
+                            (_, None) => f64::INFINITY,
+                        },
+                        PathPick::Lowest(_) | PathPick::Highest(_) => step.weighs[k],
+                    }
+                };
+                if step.pick == PathPick::First {
+                    for k in among {
+                        if let Some(finish) = finish_of(k) {
+                            return Some(Pick { step: s, at: k, finish });
+                        }
+                    }
+                    return None;
+                }
+                let mut some: Vec<(f64, usize)> = among.map(|k| (weigh(k), k)).collect();
+                while let Some(i) = (0..some.len()).min_by(|&a, &b| some[a].0.total_cmp(&some[b].0).then(some[a].1.cmp(&some[b].1))) {
+                    let (_, k) = some.swap_remove(i);
+                    if let Some(finish) = finish_of(k) {
+                        return Some(Pick { step: s, at: k, finish });
+                    }
+                }
+                None
+            };
+
+            // Staying in a piece: its next task, or a wait there until one is released, it's mined out, or the wait is up.
+            let mut pick: Option<Pick> = None;
+            if let Some(stay) = stays[u] {
+                let step = &reach.steps[u][stay.step];
+                let p = &step.pieces[stay.piece];
+                let mut over = left[u][stay.step][stay.piece] == 0;
+                if let Some(from) = stay.since.filter(|&from| over && now > from) {
+                    waits.push(StayWait { unit: u, step: stay.step, piece: stay.piece, from, to: now, end: StayEnd::MinedOut });
+                }
+                if !over {
+                    let here = released[u][stay.step].range(p.start..p.end);
+                    if step.advance {
+                        pick = choose(stay.step, &mut here.clone().copied().filter(|&k| may(step.tasks[k], &claimed)));
+                    } else if let Some(k) = (p.start..p.end).find(|&k| !taken[step.tasks[k]] && may(step.tasks[k], &claimed)).filter(|&k| is_released[step.tasks[k]]) {
+                        pick = choose(stay.step, &mut std::iter::once(k));
+                    }
+                    if pick.is_none() {
+                        // Something is released there that it can't finish or another has claimed: no wait would help.
+                        let stuck = if step.advance { here.clone().next().is_some() } else { false };
+                        let since = *stays[u].as_mut().expect("staying").since.get_or_insert(now);
+                        let most = step.stay.unwrap_or(f64::INFINITY);
+                        if !stuck && now - since < most {
+                            if since == now && most.is_finite() {
+                                due.push(Reverse(Due(now + most, u, Wake::Look)));
+                            }
+                            continue;
+                        }
+                        if now > since {
+                            waits.push(StayWait { unit: u, step: stay.step, piece: stay.piece, from: since, to: now, end: StayEnd::Left });
+                        }
+                        over = true;
+                    }
+                }
+                if over {
+                    stays[u] = None;
+                    give_up(u, stay, &mut claimed);
                 }
             }
             // Along its path: the earliest line with a released task it can finish, the first there; on a line with
             // advance off, the line's next task, or wait for it.
-            let mut pick: Option<Pick> = None;
+            let staying = pick.is_some();
             'lines: for (s, step) in reach.steps[u].iter().enumerate() {
+                if staying {
+                    break;
+                }
                 let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate);
                 if step.advance {
-                    for &k in &released[u][s] {
-                        if let Some(finish) = finish_of(k) {
-                            pick = Some(Pick { step: s, at: k, finish });
-                            break 'lines;
-                        }
+                    let open = || released[u][s].iter().copied().filter(|&k| may(step.tasks[k], &claimed));
+                    pick = if step.pieces.is_empty() || step.pick == PathPick::First {
+                        choose(s, &mut open())
+                    } else {
+                        // Its first piece with a task it can take, then its pick among that piece's.
+                        open().find(|&k| finish_of(k).is_some()).and_then(|k| {
+                            // A piece is one run of its line, so only its own tasks are looked at.
+                            let p = &step.pieces[step.piece_of[k]];
+                            choose(s, &mut released[u][s].range(p.start..p.end).copied().filter(|&j| may(step.tasks[j], &claimed)))
+                        })
+                    };
+                    if pick.is_some() {
+                        break 'lines;
                     }
                 } else {
                     while next[u][s] < step.tasks.len() && taken[step.tasks[next[u][s]]] {
                         next[u][s] += 1;
                     }
                     for (k, &t) in step.tasks.iter().enumerate().skip(next[u][s]) {
-                        if taken[t] {
+                        if taken[t] || !may(t, &claimed) {
                             continue;
                         }
                         if !is_released[t] {
@@ -212,8 +361,33 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
             let step = &reach.steps[u][s];
             let (t, fit) = (step.tasks[k], step.fits[k]);
             taken[t] = true;
+            last[u] = Some(t);
             for &(v, s2, k2) in &reach.holders[t] {
                 released[v][s2].remove(&k2);
+                if let Some(&p) = reach.steps[v][s2].piece_of.get(k2) {
+                    left[v][s2][p] -= 1;
+                }
+            }
+            // A piece started on a line that stays, and claimed where the line claims; a wait in it over.
+            match &mut stays[u] {
+                Some(stay) => {
+                    if let Some(from) = stay.since.take().filter(|&from| now > from) {
+                        waits.push(StayWait { unit: u, step: stay.step, piece: stay.piece, from, to: now, end: StayEnd::WentOn });
+                    }
+                }
+                None if step.stay.is_some() && !step.pieces[step.piece_of[k]].name.is_empty() => {
+                    let piece = step.piece_of[k];
+                    stays[u] = Some(Stay { step: s, piece, since: None });
+                    if step.claim {
+                        let p = &step.pieces[piece];
+                        for &t in &step.tasks[p.start..p.end] {
+                            if !taken[t] && claimed[t] == UNCLAIMED {
+                                claimed[t] = u;
+                            }
+                        }
+                    }
+                }
+                None => {}
             }
             let (at, by) = release[t];
             let why = if now > at { Why::Waited { released: at, by } } else { Why::Released(by) };
@@ -244,7 +418,15 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                 }
             }
         }
-        let Some(Reverse(Due(next, ..))) = due.peek().copied() else { break };
+        let Some(Reverse(Due(next, ..))) = due.peek().copied() else {
+            // Nothing more to come, yet a unit waits in a piece: what it waits for is another unit's, waiting too, or no
+            // one's. The first such stay is broken, and everyone looks again.
+            let Some((u, stay, from)) = (0..units).find_map(|u| stays[u].and_then(|s| s.since.map(|from| (u, s, from)))) else { break };
+            waits.push(StayWait { unit: u, step: stay.step, piece: stay.piece, from, to: now, end: StayEnd::Broken });
+            stays[u] = None;
+            give_up(u, stay, &mut claimed);
+            continue;
+        };
         now = next;
         while let Some(Reverse(Due(at, u, wake))) = due.peek().copied() {
             if at != now {
@@ -254,6 +436,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
             match wake {
                 Wake::Release(s) => free(s, &mut released, &mut is_released),
                 Wake::Hours => ready[u] = true,
+                Wake::Look => {}
                 Wake::Done => {
                     ready[u] = true;
                     let e = working[u].take().expect("a unit done was working");
@@ -264,7 +447,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
     }
 
     let undone = (0..tasks.len()).filter(|&t| !done[t]).collect();
-    Sequenced { events, undone }
+    Sequenced { events, undone, waits }
 }
 
 #[cfg(test)]

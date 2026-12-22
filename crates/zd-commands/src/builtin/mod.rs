@@ -61,6 +61,7 @@ mod schedule;
 mod schedule_groups;
 mod schedule_held;
 mod schedule_named;
+mod schedule_names;
 mod schedule_fields;
 mod schedule_path_edits;
 mod schedule_paths;
@@ -135,10 +136,11 @@ pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_fields::ReportFieldView;
 pub use schedule_held::SetupCache;
-pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SplitPathLine, SplitPathLineParams};
+pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SetPath, SetPathParams, SplitPathLine, SplitPathLineParams};
 pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathMapView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_map, schedule_path_order, schedule_paths};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
+pub use schedule_names::{DeleteGrouping, DeleteGroupingParams, DeleteSort, DeleteSortParams, SaveGrouping, SaveGroupingParams, SaveSort, SaveSortParams};
 pub use schedule_tree::{ScheduleTreeView, TreeInput, TreePart, TreeScenario, schedule_tree};
 pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, OwnParts, OwnPartsParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, owns_too_little, rows_written, schedule_diggers, schedule_reach, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
 pub use schedule_trace::{LeafProcessView, LeafTraceView, PeriodLeafView, PeriodTraceView, TraceCheckView, TraceSolidView, TraceCache, TraceTaskView, schedule_leaf_trace, schedule_period_trace};
@@ -307,6 +309,11 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, SplitPathLine);
     registry.register(Module::Reserves, CopyPath);
     registry.register(Module::Reserves, SavePathRange);
+    registry.register(Module::Reserves, SetPath);
+    registry.register(Module::Reserves, SaveSort);
+    registry.register(Module::Reserves, DeleteSort);
+    registry.register(Module::Reserves, SaveGrouping);
+    registry.register(Module::Reserves, DeleteGrouping);
     registry.register(Module::Reserves, SetRows);
 }
 

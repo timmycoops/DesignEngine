@@ -15,7 +15,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
-use zd_sched::{Check, CheckBase, Params, Places, Plan, Prepared};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
@@ -30,6 +30,7 @@ pub(crate) struct SetupParts {
     pub processes: Arc<Table>,
     pub rates: Arc<Table>,
     pub paths: Option<Arc<Table>>,
+    pub sorts: Option<Arc<Table>>,
     pub equipment: Option<Arc<Table>>,
     pub calendars: Arc<Table>,
     pub downtime: Option<Arc<Table>>,
@@ -44,6 +45,7 @@ impl SetupParts {
             processes: &self.processes,
             rates: &self.rates,
             paths: self.paths.as_deref(),
+            sorts: self.sorts.as_deref(),
             equipment: self.equipment.as_deref(),
             calendars: &self.calendars,
             downtime: self.downtime.as_deref(),
@@ -54,7 +56,7 @@ impl SetupParts {
         }
     }
 
-    /// Whether every table but the paths is the very table of another setup.
+    /// Whether every table but the paths and their sorts is the very table of another setup.
     fn same_but_paths(&self, o: &SetupParts) -> bool {
         Arc::ptr_eq(&self.table, &o.table)
             && Arc::ptr_eq(&self.processes, &o.processes)
@@ -155,12 +157,18 @@ impl Deref for ReadySetup {
     }
 }
 
-/// Paths and the check they gave.
-type PathsChecked = (Option<Arc<Table>>, Arc<Checked>);
+/// Paths and their sorts and the check they gave.
+struct PathsChecked {
+    paths: Option<Arc<Table>>,
+    sorts: Option<Arc<Table>>,
+    /// The solids it took the blocks' places from, for a line that picks the nearest; none where no line does.
+    placed: Option<Arc<Vec<SolidLeaf>>>,
+    checked: Arc<Checked>,
+}
 
 /// A setup's base with everything it was made from.
 struct Base {
-    /// Its tables, the paths left out.
+    /// Its tables, the paths and sorts left out.
     parts: SetupParts,
     params: Arc<Params>,
     places: Option<Arc<Places>>,
@@ -324,7 +332,7 @@ impl SetupCache {
                 let base = CheckBase::new(worked.tables(given));
                 lock(&self.held).made += 1;
                 Arc::new(Base {
-                    parts: SetupParts { paths: None, ..parts.clone() },
+                    parts: SetupParts { paths: None, sorts: None, ..parts.clone() },
                     params: survey.params.clone(),
                     places: places.clone(),
                     named,
@@ -344,15 +352,36 @@ impl SetupCache {
             held.bases.truncate(KEPT);
         }
 
-        if let Some((paths, checked)) = &*lock(&base.checked)
-            && same_table(paths, &parts.paths)
-        {
-            return Ok(checked.clone());
+        // The solids aren't looked over under the lock: what was checked is taken out and put back.
+        let last = lock(&base.checked).take();
+        if let Some(last) = last.filter(|l| same_table(&l.paths, &parts.paths) && same_table(&l.sorts, &parts.sorts)) {
+            let as_placed = match (&last.placed, last.checked.check.prepared.as_ref()) {
+                (Some(then), Some(p)) => Arc::ptr_eq(then, &self.solid_leaves(project, table_object, &parts.table, &p.plan)),
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            if as_placed {
+                let checked = last.checked.clone();
+                *lock(&base.checked) = Some(last);
+                return Ok(checked);
+            }
         }
-        let paths = worked.paths.as_ref().or(parts.paths.as_deref());
-        let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), paths);
+        let placed = RefCell::new(None);
+        // The middle in plan of each row's solids, together where a leaf has several.
+        let centres = |plan: &Plan| {
+            let leaves = self.solid_leaves(project, table_object, &parts.table, plan);
+            let mut sums = vec![([0.0f64; 2], 0usize); parts.table.rows()];
+            for s in leaves.iter() {
+                let (sum, n) = &mut sums[s.leaf];
+                (sum[0], sum[1], *n) = (sum[0] + s.top[0], sum[1] + s.top[1], *n + 1);
+            }
+            *placed.borrow_mut() = Some(leaves);
+            sums.into_iter().map(|(s, n)| (n > 0).then(|| [s[0] / n as f64, s[1] / n as f64])).collect()
+        };
+        let given = worked.tables(given);
+        let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), PathTables { paths: given.paths, sorts: given.sorts, centres: Some(&centres) });
         let checked = Arc::new(Checked { check, said: base.said.clone() });
-        *lock(&base.checked) = Some((parts.paths.clone(), checked.clone()));
+        *lock(&base.checked) = Some(PathsChecked { paths: parts.paths.clone(), sorts: parts.sorts.clone(), placed: placed.into_inner(), checked: checked.clone() });
         Ok(checked)
     }
 

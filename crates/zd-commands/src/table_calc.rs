@@ -218,7 +218,8 @@ pub fn with_worked_out(table: &Table, wanted: &dyn Fn(&str) -> bool, lookup: Par
         if stops.stopped > 0 {
             said.push(format!("{}: no value on {} row{}, first {}", c.name, stops.stopped, if stops.stopped == 1 { "" } else { "s" }, stops.first.unwrap_or_default()));
         }
-        out.columns.push(zd_core::TableColumn::number(&c.name, &c.unit, values));
+        // With its own rule, for what totals it: a path's pieces by their coal, say.
+        out.columns.push(zd_core::TableColumn { rule: Some(c.rule.clone()).filter(|r| *r != FieldRule::FromInputs), ..zd_core::TableColumn::number(&c.name, &c.unit, values) });
         out.calculated.retain(|k| k.name != c.name);
     }
     Ok((Some(out), said))

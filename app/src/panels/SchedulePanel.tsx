@@ -2397,6 +2397,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     paths: 'unit (or class), line, process, place, advance (optional: without rows, each unit digs wherever its rates allow)',
     dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
+    sorts: 'sort, by: a name a path line\'s order may use, and what it goes by, like waste / coal_t down, strip (optional)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
   };

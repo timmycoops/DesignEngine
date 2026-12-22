@@ -33,7 +33,7 @@ fn paths(rows: &[(&str, &str, &str, &str, &str)]) -> Table {
 
 fn run(t: &Table, plan: &Plan, fleet: &Fleet, processes: &[Process], rows: &[(&str, &str, &str, &str, &str)]) -> (Reach, Sequenced) {
     let assign = Assign::new(t, plan, fleet).unwrap();
-    let read = paths_from_table(&paths(rows), processes, &[], fleet).unwrap();
+    let read = paths_from_table(&paths(rows), &[], processes, &[], fleet).unwrap();
     let reach = Reach::new(t, plan, fleet, &assign, read).unwrap();
     let s = sequence(plan, &reach, &round_the_clock(fleet), &Timeline { start: day(2027, 1, 1) });
     (reach, s)
@@ -144,7 +144,7 @@ fn a_paths_row_that_does_not_read_is_said() {
     let processes = dig_processes();
     let plan = plan_tasks(&t, &processes).unwrap();
     let fleet = Fleet { units: vec![unit("EX1", "PC5500")], rows: vec![rate(1, "EX1", 0, 1000.0)] };
-    let read = |rows: &[(&str, &str, &str, &str, &str)]| paths_from_table(&paths(rows), &processes, &[], &fleet);
+    let read = |rows: &[(&str, &str, &str, &str, &str)]| paths_from_table(&paths(rows), &[], &processes, &[], &fleet);
     assert_eq!(read(&[("EX9", "1", "Waste dig", "", "")]).unwrap_err(), "paths row 1: EX9 is no unit or class of the equipment");
     assert_eq!(read(&[("pc5500", "1", "Dig", "", "")]).unwrap_err(), "paths row 1: \"Dig\" isn't a process");
     assert_eq!(read(&[("EX1", "first", "Waste dig", "", "")]).unwrap_err(), "paths row 1: line is \"first\", a number, 1 first");
@@ -175,7 +175,7 @@ fn the_check_says_the_gap_the_shared_blocks_and_a_line_held_above() {
         ])
     };
     let p = rows("strip: 1-4");
-    let s = SetupTables { table: &t, processes: &processes, rates: &rates, paths: Some(&p), equipment: None, calendars: &calendars, downtime: None, dependencies: None, groups: None, places: None, params: None };
+    let s = SetupTables { table: &t, processes: &processes, rates: &rates, paths: Some(&p), sorts: None, equipment: None, calendars: &calendars, downtime: None, dependencies: None, groups: None, places: None, params: None };
     let c = check(s);
     let said = |title: &str| c.lines.iter().find(|l| l.title == title).unwrap_or_else(|| panic!("no line {title}")).clone();
     let tasks = said("Every task has a unit that may do it");
@@ -206,7 +206,7 @@ fn reach_of(t: &Table, rows: &[(&str, &str, &str, &str, &str, &str, &str)]) -> R
     let processes = &dig_processes()[..1];
     let plan = plan_tasks(t, processes).unwrap();
     let fleet = Fleet { units: vec![unit("EX1", "")], rows: vec![rate(1, "EX1", 0, 1000.0)] };
-    let read = paths_from_table(&paths_by_hand(rows), processes, &[], &fleet)?;
+    let read = paths_from_table(&paths_by_hand(rows), &[], processes, &[], &fleet)?;
     let reach = Reach::new(t, &plan, &fleet, &Assign::new(t, &plan, &fleet).unwrap(), read)?;
     Ok((plan, fleet, reach))
 }
@@ -246,7 +246,7 @@ fn across_the_strips_walks_a_block_row_over_every_strip_first() {
     let (plan, _, reach) = reach_of(&t, &[("EX1", "1", "Waste dig", "", "strip, block", "", "")]).unwrap();
     assert_eq!(line_one(&plan, &reach)[2], "1 › B2 › U", "along each strip is the table's way");
     let err = reach_of(&t, &[("EX1", "1", "Waste dig", "", "bench", "", "")]).err().unwrap();
-    assert_eq!(err, "paths row 1: order names bench, which isn't a level of the table (Strip, Block, Seam)");
+    assert_eq!(err, "paths row 1: order names bench, which isn't a level of the table (Strip, Block, Seam), a field, a grouping or a sort of yours");
 }
 
 /// Four strips of two blocks. `strip: 1-2` with strip 3's B1 added by hand digs strips 1 and 2, then 3's B1, where it

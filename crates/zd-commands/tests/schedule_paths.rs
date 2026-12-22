@@ -1,0 +1,346 @@
+//! Paths by commands (decision 0133): a unit's path written whole, the planner's own sorts and groups saved, renamed and
+//! deleted, and what the groups a unit stays in came to in a run. Every case is worked out by hand.
+
+use serde_json::json;
+use zd_commands::builtin::{schedule_paths, schedule_setup};
+use zd_commands::{RunRecord, Session};
+use zd_core::{Body, ColumnValues, ObjectId, Table};
+
+fn session() -> Session {
+    Session::new(zd_commands::Registry::with_builtins())
+}
+
+fn import(s: &mut Session, name: &str, csv: &str) -> ObjectId {
+    s.run("table.import", json!({ "name": name, "csv": csv })).unwrap().outputs[0].id
+}
+
+fn named(s: &Session, name: &str) -> ObjectId {
+    s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn table(s: &Session, id: ObjectId) -> Table {
+    match &s.project().object(id).unwrap().body {
+        Body::Table(t) => (**t).clone(),
+        _ => panic!("not a table"),
+    }
+}
+
+/// A part of a schedule, its cells as words, empty where a cell is or where it has no such column.
+fn part(s: &Session, schedule: ObjectId, part: &str, column: &str) -> Vec<String> {
+    let Body::Schedule(sc) = &s.project().object(schedule).unwrap().body else { panic!("not a schedule") };
+    let id = sc.parts().into_iter().find(|(k, _)| *k == part).unwrap_or_else(|| panic!("no {part}")).1;
+    words(&table(s, id), column)
+}
+
+fn words(t: &Table, column: &str) -> Vec<String> {
+    match t.columns.iter().find(|c| c.name == column).map(|c| &c.values) {
+        Some(ColumnValues::Text(w)) => w.iter().map(|w| w.clone().unwrap_or_default()).collect(),
+        Some(ColumnValues::Number(x)) => x.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
+        None => vec![String::new(); t.rows()],
+    }
+}
+
+/// Strips S1 to S`strips` of blocks B1 to B`blocks`, seams U over L, 10,000 BCM of waste and 5,000 t of coal a leaf, with
+/// a column more where given. EX1 (class PC) digs waste at 1,000 BCM/h and LD1 coal at 500 t/h, ten hours a task, round
+/// the clock from 1 January 2027, on a schedule Base with these dependencies.
+fn pit(s: &mut Session, strips: usize, blocks: usize, more: Option<(&str, &dyn Fn(usize) -> String)>, deps: &str) -> ObjectId {
+    let mut csv = String::from("Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)");
+    csv.push_str(&more.map(|(n, _)| format!(",{n}\n")).unwrap_or("\n".into()));
+    let mut leaf = 0;
+    for i in 1..=strips {
+        for j in 1..=blocks {
+            for seam in ["U", "L"] {
+                csv.push_str(&format!("S{i},B{j},{seam},10000,5000{}\n", more.map(|(_, of)| format!(",{}", of(leaf))).unwrap_or_default()));
+                leaf += 1;
+            }
+        }
+    }
+    let t = import(s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let processes = import(s, "Processes", "process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,yes\nCoal dig,Scheduled\\Coal\\tonnes,2,yes\n");
+    let rates = import(s, "Rates", "unit,process,where,rate\nEX1,Waste dig,,1000\nLD1,Coal dig,,500\n");
+    let equipment = import(s, "Equipment", "unit,class,calendar\nEX1,PC,Site\nLD1,,Site\n");
+    let calendars = import(s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    let deps = import(s, "Dependencies", deps);
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars, "dependencies": deps, "start": "2027-01-01" })).unwrap();
+    named(s, "Base")
+}
+
+/// What a unit dug in a run, in order: each task's strip, block and seam.
+fn dug(s: &Session, unit: &str) -> Vec<String> {
+    let out = table(s, named(s, "Base output"));
+    let col = |c: &str| words(&out, c);
+    let (who, start, strip, block, seam) = (col("Unit"), col("Start"), col("Strip"), col("Block"), col("Seam"));
+    let mut rows: Vec<usize> = (0..out.rows()).filter(|&r| who[r] == unit).collect();
+    rows.sort_by(|&a, &b| start[a].cmp(&start[b]));
+    rows.into_iter().map(|r| format!("{} {} {}", strip[r], block[r], seam[r])).collect()
+}
+
+fn run(s: &mut Session, id: ObjectId) -> RunRecord {
+    s.run("schedule.run", json!({ "schedule": id })).unwrap()
+}
+
+/// EX1 waits for LD1 to take the coal off each L, so with nothing said it goes to S2 while it waits: S1 U, S2 U, S1 L,
+/// S2 L, no hour lost. Told to stay in each strip it digs S1 U from 0 to 10 h, waits for the coal from 10 to 20, digs S1 L
+/// to 30, then S2 the same: 20 h waited, twice, the first of 10 h in S1 from 10:00. The path says so beside its line, and
+/// the output has the strip and the label of each task it dug, and neither column for a path that says neither.
+#[test]
+fn a_unit_told_to_stay_waits_and_the_run_the_output_and_the_path_say_so() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\nprocess order\ndown the stack\n");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig" }] })).unwrap();
+    let r = run(&mut s, id);
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 U", "S2 B1 U", "S1 B1 L", "S2 B1 L"]);
+    assert!(!r.messages.iter().any(|m| m.contains("waited")), "{:?}", r.messages);
+    let out = table(&s, named(&s, "Base output"));
+    assert!(!out.columns.iter().any(|c| c.name == "Path group" || c.name == "Path label"));
+
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "ex1", "lines": [{ "process": "Waste dig", "group": "strip", "stay": "yes", "label": "Main" }] })).unwrap();
+    let r = run(&mut s, id);
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 U", "S1 B1 L", "S2 B1 U", "S2 B1 L"]);
+    let said = r.messages.join("\n");
+    assert!(said.contains("EX1: waited 20 clock hours in the groups it stays in, 2 times, longest 10 h in S1 from 2027-01-01 10:00"), "{said}");
+    let out = table(&s, named(&s, "Base output"));
+    let (who, group, label, strip) = (words(&out, "Unit"), words(&out, "Path group"), words(&out, "Path label"), words(&out, "Strip"));
+    for r in 0..out.rows() {
+        let hand = if who[r] == "EX1" { (strip[r].as_str(), "Main") } else { ("", "") };
+        assert_eq!((group[r].as_str(), label[r].as_str()), hand);
+    }
+    let view = schedule_paths(s.setups(), s.project(), id).unwrap();
+    let line = &view.lines[0];
+    assert_eq!((line.group.as_str(), line.groups, line.first_groups.clone()), ("strip", 2, vec!["S1".to_string(), "S2".into()]));
+    assert_eq!(line.stays.iter().map(|w| (w.row, w.unit.as_str(), w.waited, w.left.len(), w.broken.len())).collect::<Vec<_>>(), [(1, "EX1", 20.0, 0, 0)]);
+
+    // Six hours at most: it leaves S1 at 16 h with its L not dug, and the run names the strip.
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "group": "strip", "stay": "6 h" }] })).unwrap();
+    let r = run(&mut s, id);
+    assert!(r.messages.join("\n").contains("left before mined out: S1"), "{:?}", r.messages);
+}
+
+/// The planner's own sort and grouping, eight leaves with ash 8, 7, none, 5 on S1 and 4, 3, 2, 1 on S2, every task ready
+/// from the start. Quality is Poor over 5, Good under 4, the rest Middle; the sort Mine goes Quality as its rows are
+/// written, then ash up: 7 8, 1 2 3, 4 5 and the one with none. Walked down it's the other way round, the one with none
+/// still last of its group.
+#[test]
+fn a_path_goes_by_the_planner_s_own_sort_and_groups() {
+    let mut s = session();
+    let ash = |i: usize| ["8", "7", "", "5", "4", "3", "2", "1"][i].to_string();
+    let id = pit(&mut s, 2, 2, Some(("ash", &ash)), "rule\nprocess order\n");
+    let r = s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Quality", "rows": [{ "group": "Poor", "how": "range", "value": "ash: >5" }, { "group": "Good", "how": "range", "value": "ash: <4" }, { "group": "Middle", "how": "range" }] })).unwrap();
+    assert_eq!(r.messages[0], "Base: made the grouping Quality, 3 rows");
+    let r = s.run("schedule.save_sort", json!({ "schedule": id, "name": "Mine", "by": "Quality, ash ↑" })).unwrap();
+    assert_eq!(r.messages[0], "Base: made the sort Mine, by Quality, ash ↑");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "order": "Mine", "group": "Quality", "stay": "yes" }] })).unwrap();
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 L", "S1 B1 U", "S2 B2 L", "S2 B2 U", "S2 B1 L", "S2 B1 U", "S1 B2 L", "S1 B2 U"]);
+    let view = schedule_paths(s.setups(), s.project(), id).unwrap();
+    assert_eq!(view.lines[0].order, ["Mine"], "the line says the sort's name, not what it goes by");
+    assert_eq!(view.lines[0].first_groups, ["Poor", "Good", "Middle"]);
+
+    s.run("schedule.save_sort", json!({ "schedule": id, "name": "Mine", "by": "ash down" })).unwrap();
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "order": "Mine" }] })).unwrap();
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 U", "S1 B1 L", "S1 B2 L", "S2 B1 U", "S2 B1 L", "S2 B2 U", "S2 B2 L", "S1 B2 U"]);
+}
+
+/// Three blocks in a row 100 m apart, all ready: picking the nearest, EX1 goes B1, B2, B3. B3's solid moved to 90 m the
+/// other side of B1 it goes B1, B3, B2, and the tasks aren't made again to find that out. With no solid it's refused.
+#[test]
+fn the_nearest_block_follows_its_solid() {
+    let mut s = session();
+    let id = pit(&mut s, 1, 3, None, "rule\nprocess order\n");
+    let line = json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "seam: U", "pick": "nearest" }, { "process": "Waste dig" }] });
+    s.run("schedule.set_path", line).unwrap();
+    let e = s.run("schedule.run", json!({ "schedule": id })).unwrap_err().to_string();
+    assert!(e.contains("pick nearest needs the blocks' places in plan, and none of the table's blocks has a solid in the project"), "{e}");
+    for j in 1..=3 {
+        let x = 100.0 * (j - 1) as f64;
+        block(&mut s, &format!("B{j}"), x);
+    }
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1")[..3], ["S1 B1 U", "S1 B2 U", "S1 B3 U"]);
+    let made = s.setups().made();
+    let b3 = named(&s, "S1 B3");
+    s.run("object.transform", json!({ "objects": [b3], "transform": { "kind": "move", "by": [-290.0, 0.0, 0.0] } })).unwrap();
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1")[..3], ["S1 B1 U", "S1 B3 U", "S1 B2 U"]);
+    assert_eq!(s.setups().made(), made, "a block moved makes no task again");
+}
+
+/// Block `name` of strip S1's seam U, a box 100 by 50 by 10 m from `x`.
+fn block(s: &mut Session, name: &str, x: f64) {
+    let vertices: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 1 { x + 100.0 } else { x }, if i >> 1 & 1 == 1 { 50.0 } else { 0.0 }, if i >> 2 & 1 == 1 { 10.0 } else { 0.0 }]).collect();
+    let triangles = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+    let id = s.run("solid.from_mesh", json!({ "name": format!("S1 {name}"), "layer": "blocks", "vertices": vertices, "triangles": triangles })).unwrap().outputs[0].id;
+    let cells: Vec<_> = [("Strip", "S1"), ("Block", name), ("Seam", "U")].iter().map(|(k, v)| json!({ "object": id, "attribute": k, "value": v })).collect();
+    s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+}
+
+/// A unit's path written whole stands where its lines stood, and every other unit's is as it was; a column of the
+/// planner's own is kept where the line gives it; a note goes with its line; lines with no number count on from the one
+/// before. One undo puts the old path back. No lines takes the path away. A name that's no column is refused.
+#[test]
+fn a_unit_s_path_is_written_whole() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\nprocess order\n");
+    let set = |s: &mut Session, unit: &str, lines: serde_json::Value| s.run("schedule.set_path", json!({ "schedule": id, "unit": unit, "lines": lines }));
+    set(&mut s, "EX1", json!([{ "process": "Waste dig", "place": "strip: S1" }, { "process": "Waste dig" }])).unwrap();
+    set(&mut s, "LD1", json!([{ "process": "Coal dig" }])).unwrap();
+    let col = |s: &Session, c: &str| part(s, id, "paths", c);
+    assert_eq!((col(&s, "unit"), col(&s, "line")), (vec!["EX1".into(), "EX1".into(), "LD1".into()], vec!["1".into(), "2".into(), "1".to_string()]));
+
+    let lines = json!([{ "process": "Waste dig", "place": "strip: S2", "note": "South first", "line": "1" }, { "process": "Waste dig", "place": "strip: S1", "line": "1", "leave_out": "S1/B1/L" }, { "process": "Waste dig", "group": "strip", "stay": "2 days" }]);
+    let r = set(&mut s, "EX1", lines).unwrap();
+    assert_eq!(r.messages[0], "Base paths: EX1's path written, 3 lines in place of 2");
+    assert_eq!(col(&s, "unit"), ["EX1", "EX1", "EX1", "LD1"]);
+    assert_eq!(col(&s, "line"), ["1", "1", "2", "1"]);
+    assert_eq!(col(&s, "note"), ["South first", "", "", ""]);
+    assert_eq!((col(&s, "stay"), col(&s, "leave out")), (vec!["".into(), "".into(), "2 days".into(), "".into()], vec!["".into(), "S1/B1/L".into(), "".into(), "".to_string()]));
+    s.undo().unwrap();
+    assert_eq!((col(&s, "unit"), col(&s, "place")), (vec!["EX1".into(), "EX1".into(), "LD1".into()], vec!["strip: S1".into(), "".into(), "".to_string()]));
+
+    let e = set(&mut s, "EX1", json!([{ "process": "Waste dig" }, { "proces": "Waste dig" }])).unwrap_err().to_string();
+    assert!(e.contains("EX1's line 2: proces isn't a column of the paths"), "{e}");
+    let r = set(&mut s, "EX1", json!([])).unwrap();
+    assert_eq!(r.messages[0], "Base paths: EX1 has no path now: its 2 lines taken away");
+    assert_eq!(col(&s, "unit"), ["LD1"]);
+}
+
+/// A line in groups by a value, split into a line a strip, walks the strips as it did: S2's ash is the higher, so ash
+/// down goes S2 then S1.
+#[test]
+fn a_line_grouped_by_a_value_is_split_in_the_order_it_walked() {
+    let mut s = session();
+    let ash = |i: usize| ["1", "2", "3", "4"][i].to_string();
+    let id = pit(&mut s, 2, 1, Some(("ash", &ash)), "rule\nprocess order\n");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "group": "strip", "order": "ash down" }] })).unwrap();
+    s.run("schedule.split_path_line", json!({ "schedule": id, "row": 1 })).unwrap();
+    assert_eq!(part(&s, id, "paths", "place"), ["strip: S2", "strip: S1"]);
+}
+
+/// A grouping renamed is followed by everything that names it, in one undo: a path line's place, order and group, the
+/// sort that goes by it, a rate's where, two rules and another grouping made on it, and the parameter table a lag is read
+/// from. The run comes to the same dates. Deleting one in use is refused saying where, and so are a name taken and one
+/// a path line would misread.
+#[test]
+fn a_grouping_renamed_is_followed_everywhere_and_one_in_use_is_not_deleted() {
+    let mut s = session();
+    let id = pit(&mut s, 4, 2, None, "rule,where,within,lag\nprocess order,,,\nacross strips,Area: North,\"Area, any\",Area settings > lag_days\n");
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "when Area,lag_days (days)\nNorth,2\nSouth,4\n" })).unwrap();
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Area", "rows": [{ "group": "North", "how": "range", "value": "strip: S1-S2" }, { "group": "South", "how": "range" }] })).unwrap();
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Stage", "rows": [{ "group": "One", "how": "range", "value": "Area: North; block: B1" }, { "group": "Two", "how": "range" }] })).unwrap();
+    s.run("schedule.save_sort", json!({ "schedule": id, "name": "Back", "by": "Area down, strip" })).unwrap();
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "area: North; block: B1", "order": "Back" }, { "process": "Waste dig", "order": "Area ↓, strip", "group": "Area" }] })).unwrap();
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let rates = sc.rates.unwrap();
+    s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "where", "rate"], "rows": [["EX1", "Waste dig", "Area: North", "1000"], ["EX1", "Waste dig", "", "900"], ["LD1", "Coal dig", "", "500"]] })).unwrap();
+    let check = schedule_setup(s.project(), id).unwrap();
+    assert!(check.ready, "{:?}", check.check);
+    run(&mut s, id);
+    let before = dug(&s, "EX1");
+
+    let e = s.run("schedule.delete_grouping", json!({ "schedule": id, "name": "Area" })).unwrap_err().to_string();
+    assert!(e.contains("Area is in use, so it isn't deleted: EX1's line 1, EX1's line 2, the sort Back, rates row 1, the rule across strips (dependencies row 2) and 2 more"), "{e}");
+    let rename = |to: &str| json!({ "schedule": id, "was": "area", "name": to });
+    for (to, why) in [("Stage", "Base has a grouping named Stage already"), ("back", "Base has a sort named back already"), ("Seam", "Seam is a level or a field of the table already"), ("A, B", "can't be a name"), ("Dig down", "reads as a way round")] {
+        let e = s.run("schedule.save_grouping", rename(to)).unwrap_err().to_string();
+        assert!(e.contains(why), "{to}: {e}");
+    }
+
+    let r = s.run("schedule.save_grouping", rename("Zone")).unwrap();
+    assert_eq!(r.messages[0], "Base: the grouping Area is now Zone, 2 rows, and the 9 places that name it");
+    let all = |s: &Session| {
+        let of = |p: &str, c: &str| part(s, id, p, c);
+        let Body::ParameterTable(t) = &s.project().object(named(s, "Area settings")).unwrap().body else { unreachable!() };
+        let filters: Vec<String> = t.filters.iter().cloned().chain(t.rows.iter().flat_map(|r| r.when.keys().cloned())).collect();
+        vec![of("paths", "place"), of("paths", "order"), of("paths", "group"), of("sorts", "by"), of("rates", "where"), of("dependencies", "where"), of("dependencies", "within"), of("groups", "grouping"), of("groups", "value"), filters]
+    };
+    let hand: Vec<Vec<&str>> = vec![
+        vec!["Zone: North; block: B1", ""],
+        vec!["Back", "Zone ↓, strip"],
+        vec!["", "Zone"],
+        vec!["Zone down, strip"],
+        vec!["Zone: North", "", ""],
+        vec!["", "Zone: North"],
+        vec!["", "Zone, any"],
+        vec!["Zone", "Zone", "Stage", "Stage"],
+        vec!["strip: S1-S2", "", "Zone: North; block: B1", ""],
+        vec!["Zone", "Zone", "Zone"],
+    ];
+    assert_eq!(all(&s), hand);
+    let check = schedule_setup(s.project(), id).unwrap();
+    assert!(check.ready, "{:?}", check.check);
+    run(&mut s, id);
+    assert_eq!(dug(&s, "EX1"), before, "the same schedule by another name");
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(all(&s).concat().iter().filter(|w| w.contains("Zone")).count(), 0, "one undo puts every place back");
+
+    // A copy of the scenario reads the same parameter table with its own Area: renamed here, that one's lag would find
+    // no filter, so it's refused naming the copy.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let e = s.run("schedule.save_grouping", rename("Zone")).unwrap_err().to_string();
+    assert!(e.contains("Area settings filters by Area, and Wet reads it too with its own Area"), "{e}");
+}
+
+/// A sort renamed is followed by the lines that name it, its way round kept; one in use isn't deleted, one that isn't is.
+/// One that goes by nothing the table has is refused. A sort copied with its scenario is the copy's own.
+#[test]
+fn a_sort_is_renamed_copied_and_deleted_with_its_scenario() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\nprocess order\n");
+    let save = |s: &mut Session, p: serde_json::Value| s.run("schedule.save_sort", p);
+    for (by, why) in [("cv down", "Rich goes by cv, which isn't a level or a field of the table, or a grouping"), (" , ", "Rich says nothing to go by")] {
+        let e = save(&mut s, json!({ "schedule": id, "name": "Rich", "by": by })).unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+    }
+    save(&mut s, json!({ "schedule": id, "name": "Rich", "by": "Scheduled\\Waste\\volume / Scheduled\\Coal\\tonnes down, strip" })).unwrap();
+    let e = save(&mut s, json!({ "schedule": id, "name": "Both", "by": "rich, block" })).unwrap_err().to_string();
+    assert!(e.contains("Both can't go by rich, a sort itself"), "{e}");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "order": "Rich ↓, block" }] })).unwrap();
+    let e = s.run("schedule.delete_sort", json!({ "schedule": id, "name": "Rich" })).unwrap_err().to_string();
+    assert!(e.contains("Rich is in use, so it isn't deleted: EX1's line 1"), "{e}");
+
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let wet = named(&s, "Wet");
+    let r = save(&mut s, json!({ "schedule": id, "name": "Best first", "was": "Rich" })).unwrap();
+    assert!(r.messages[0].ends_with(", and the one place that names it"), "{}", r.messages[0]);
+    assert_eq!((part(&s, id, "paths", "order"), part(&s, id, "sorts", "sort")), (vec!["Best first ↓, block".to_string()], vec!["Best first".to_string()]));
+    assert_eq!((part(&s, wet, "paths", "order"), part(&s, wet, "sorts", "sort")), (vec!["Rich ↓, block".to_string()], vec!["Rich".to_string()]), "the copy has its own");
+
+    // Saved and opened again, the sort and the line naming it are as they were, nothing converted.
+    let dir = std::env::temp_dir().join(format!("zd-sorts-{}-{}", std::process::id(), zd_core::RunId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Pit.zdp");
+    s.save(&path).unwrap();
+    let opened = Session::open(&path).unwrap();
+    assert!(opened.converted().is_empty(), "{:?}", opened.converted());
+    assert_eq!((part(&opened, id, "sorts", "sort"), part(&opened, id, "paths", "order")), (vec!["Best first".to_string()], vec!["Best first ↓, block".to_string()]));
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig" }] })).unwrap();
+    s.run("schedule.delete_sort", json!({ "schedule": id, "name": "best first" })).unwrap();
+    assert!(part(&s, id, "sorts", "sort").is_empty());
+    let e = s.run("schedule.delete_sort", json!({ "schedule": id, "name": "Best first" })).unwrap_err().to_string();
+    assert!(e.contains("Base has no sort named Best first"), "{e}");
+}
+
+/// A line's words stay words whatever was there first: a label 7, then North; a stay left empty, then yes; by the
+/// command that writes a path, and by the table's rows written whole.
+#[test]
+fn a_column_of_words_takes_words_after_a_number() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 2, None, "rule\nprocess order\ndown the stack\nalong the strip\n");
+    let line = |label: &str| json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "group": "strip", "label": label }] });
+    s.run("schedule.set_path", line("7")).unwrap();
+    s.run("schedule.set_path", line("North")).unwrap();
+    assert_eq!(part(&s, id, "paths", "label"), ["North"]);
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let paths = sc.paths.unwrap();
+    let columns: Vec<String> = table(&s, paths).columns.iter().map(|c| c.name.clone()).filter(|c| c != zd_core::INPUT_COLUMN && c != "stay").chain(["stay".to_string()]).collect();
+    let row = |stay: &str| vec![columns.iter().map(|c| match c.as_str() { "unit" => "EX1", "line" => "1", "process" => "Waste dig", "group" => "strip", "stay" => stay, _ => "" }.to_string()).collect::<Vec<_>>()];
+    s.run("table.set_rows", json!({ "table": paths, "columns": columns, "rows": row("") })).unwrap();
+    s.run("table.set_rows", json!({ "table": paths, "columns": columns, "rows": row("yes") })).unwrap();
+    assert_eq!(part(&s, id, "paths", "stay"), ["yes"]);
+}
