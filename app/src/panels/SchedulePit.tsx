@@ -272,9 +272,6 @@ export function PitBar({
   );
 }
 
-/** More line names than this on the screen at once and they're left off: the colours say it at that scale. */
-const MOST_LINE_LABELS = 1500;
-
 /**
  * The strips', blocks' and lines' names over the view (Equipment screen plan, decision 3), placed each frame as the
  * camera moves. A block smaller than 16 px on screen drops the line names; smaller than 22 px, the strips' and blocks'
@@ -293,7 +290,7 @@ function PitLabels({ labels, spacing, origin }: { labels: readonly PitLabel[]; s
     const hook = () => {
       const rect = host.getBoundingClientRect();
       const px = points.length && spacing > 0 ? spacing / Math.max(viewport.pixelSize(points[0]), 1e-9) : 0;
-      const lines = px >= 16 && lineCount <= MOST_LINE_LABELS;
+      const lines = px >= 16;
       const every = px >= 22 ? 1 : Math.ceil(22 / Math.max(px, 0.5));
       let on = 0;
       labels.forEach((l, i) => {
@@ -317,7 +314,7 @@ function PitLabels({ labels, spacing, origin }: { labels: readonly PitLabel[]; s
     return () => {
       viewport.beforeRender.delete(hook);
     };
-  }, [viewportNow, labels, points, spacing, lineCount]);
+  }, [viewportNow, labels, points, spacing]);
   return (
     <div ref={box} className="absolute inset-0" data-slot="pit-labels" data-labels={labels.length} data-strips={labels.filter((l) => l.kind === 'strip').length} data-blocks={labels.filter((l) => l.kind === 'block').length} data-lines={lineCount}>
       {labels.map((l, i) => (
