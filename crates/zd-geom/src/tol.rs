@@ -71,6 +71,9 @@ pub(crate) const ROAD_ACROSS_CREST_ON: f64 = 1e-3;
 /// A point from the area work this close in plan to a vertex or an edge of the strings it came from is on it (m). The
 /// area work rounds its points far finer than this.
 pub const POLYGON_OPS_ON_A_POLYGON: f64 = 1e-6;
+/// A grid node this close in plan to the edge of a floor is on it (m), so a block's nodes run to its edges and none is
+/// left standing between two blocks.
+pub(crate) const MINED_OUT_ON_A_NODE: f64 = ROUNDING;
 /// A vertex this close to the straight line through its neighbours is in line with them (m).
 pub(crate) const PROJECT_IN_LINE: f64 = 1e-6;
 /// How far a vertex's place square across may be from the new line and still go on it (m).
@@ -138,6 +141,12 @@ pub(crate) const BLOCKS_NOTHING: f64 = 1e-6;
 pub(crate) const LAYERS_NOTHING: f64 = 1e-6;
 /// Flaps with less area than this in plan (m²) are left: rounding, not a flap.
 pub(crate) const LAYERS_FLAP_AREA: f64 = 1e-6;
+/// A triangle with no more area than this in plan (m²) stands upright or is a sliver: it's no floor of its own, and is
+/// one with the floor round it.
+pub(crate) const MINED_OUT_FLAT: f64 = 1e-9;
+/// Ground dug past the starting surface's edge with less area than this in plan (m²) is a block drawn to that edge: a
+/// micron along a kilometre of it.
+pub(crate) const MINED_OUT_PAST: f64 = 1e-3;
 /// Edges shorter than this (m) are a boolean's leftovers, not detail: two of its corners a nanometre apart where two
 /// faces meet a third. The finest detail seen in real solids is hundredths of a millimetre (decision 0053).
 pub const CUT_TINY_EDGE: f64 = 1e-6;

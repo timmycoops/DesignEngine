@@ -38,3 +38,6 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   again after an undo. Paths and sorts are checked on it without making the tasks again; anything new a check reads is
   either in `SetupParts` or compared there. `kept_as_fresh` in `tests/schedule.rs` holds every view against one made
   afresh.
+- **The ground a run leaves** (`schedule_ground.rs`, 0123 SS6): a block is dug once its last task of a process that digs
+  is done, and `RunBlocks` is the one place that says so. A solid's floor is taken by `whole_skin` in `mined_out.rs`,
+  never by the way its triangles face alone: real floors have slivers, and each becomes a spike.
