@@ -1,5 +1,6 @@
 // Typed wrappers around the Tauri commands in app/src-tauri/src/commands.rs, and decoding of the
 // compact render buffers described in app/src-tauri/src/render.rs.
+import { readRelease } from '@/panels/releaseSteps';
 import { invoke } from '@tauri-apps/api/core';
 import { type LogPart, LogStore, ProjectStore } from './projectStore';
 import { running, waitingOn } from './running';
@@ -960,6 +961,11 @@ export interface RuleLinksView {
   name: string;
   on: boolean;
   links: number;
+  /** How many of them are needed read with the other rules, the names of those that cover the rest, and the blocks
+   * without the seam it names that the next one up stands for (0134). */
+  needed: number;
+  by: string[];
+  filled: number;
 }
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });
@@ -1253,6 +1259,53 @@ export interface PathMapView {
   at: Vec3[];
   said: string;
 }
+/** A dependency in the release logic (0134): what it asks for and what it adds, read with the rest. */
+export interface ReleaseLine {
+  row: number | null;
+  name: string;
+  says: string;
+  on: boolean;
+  /** Whether it makes links, so it can be left out to try. */
+  links: boolean;
+  left_out: boolean;
+  made: number;
+  needed: number;
+  filled: number;
+  /** The lines that cover its other links, by their place in the list. */
+  by: number[];
+}
+/** A schedule's release logic: each task's step before any equipment. */
+export interface ReleaseView {
+  generation: number;
+  /** The table's solids and each one's leaf; none where this side has them of the same generation. */
+  ids: string[] | null;
+  leaf: Uint32Array;
+  layers: string[];
+  processes: string[];
+  /** Tasks released on each step, a list a process. */
+  released: number[][];
+  tasks: number;
+  steps: number;
+  made: number;
+  needed: number;
+  lines: ReleaseLine[];
+  stopped: number;
+  ms: number;
+  /** Each leaf's tasks are those from `leaf_from[k]` to `leaf_from[k + 1]`, by step: the step and process of each. */
+  leaf_from: Uint32Array;
+  step: Uint32Array;
+  process: Uint32Array;
+}
+/** What a task of a picked block waits for, by the links it needs. */
+export interface ReleaseWhyView {
+  task: string;
+  step: number;
+  waits: { task: string; step: number; rule: string; lag: string }[];
+  covered: number;
+  lets_go: number;
+}
+export const scheduleRelease = async (schedule: string, off: readonly number[], have: number | null) => readRelease(await invoke<ArrayBuffer>('schedule_release', { schedule, off, have }));
+export const scheduleReleaseWhy = (schedule: string, solid: string, off: readonly number[]) => invoke<ReleaseWhyView[]>('schedule_release_why', { schedule, solid, off });
 export const schedulePathMap = (schedule: string, process: string | null) => invoke<PathMapView>('schedule_path_map', { schedule, process });
 export const schedulePathOrder = (schedule: string, unit: string) => invoke<PathOrderView>('schedule_path_order', { schedule, unit });
 /** The scheduled table's words as a path line names them (0133): each level's, once each in the table's order, and each
@@ -3048,6 +3101,7 @@ export interface BenchConfig {
   play: string | null;
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
+  release_logic: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

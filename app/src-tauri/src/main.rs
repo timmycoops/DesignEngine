@@ -110,6 +110,8 @@ fn main() {
             commands::schedule_reach,
             commands::schedule_paths,
             commands::schedule_path_map,
+            commands::schedule_release,
+            commands::schedule_release_why,
             commands::schedule_path_order,
             commands::schedule_path_words,
             commands::schedule_line_fields,

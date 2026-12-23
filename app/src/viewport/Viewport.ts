@@ -1113,9 +1113,10 @@ export class Viewport {
 
   /**
    * Plays a schedule on the solid layers it reached (decision 0123): each layer's solids take their tasks from `tasksOf` by id,
-   * coloured by `colours` a unit. Returns how many solids it reached and how long the tables took to make.
+   * coloured by `colours` a unit; `stepped` for the release logic (0134), where every task of a solid takes its turn as
+   * `stepPlay` goes on. Returns how many solids it reached and how long the tables took to make.
    */
-  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[]): { solids: number; layers: number; ms: number } {
+  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[], stepped = false): { solids: number; layers: number; ms: number } {
     this.stopPlay(false);
     const t0 = performance.now();
     this.playPalette = unitPalette(colours);
@@ -1125,7 +1126,7 @@ export class Viewport {
       const flags = group.userData.flags as SolidFlags | null | undefined;
       const first = group.children.find((c) => !c.userData.level) as THREE.Mesh | undefined;
       if (!flags || !first || !(first.material instanceof THREE.MeshStandardNodeMaterial)) continue;
-      const table = new PlayTable(flags, solidExtents(group, flags.ids.length), tasksOf);
+      const table = new PlayTable(flags, solidExtents(group, flags.ids.length), tasksOf, stepped);
       if (table.reached === 0) {
         table.dispose();
         continue;
@@ -1143,6 +1144,23 @@ export class Viewport {
     }
     if (this.reachShown) this.showReach(this.reachShown);
     return { solids, layers, ms: performance.now() - t0 };
+  }
+
+  /** What plays given other tasks (a dependency left out to try, 0134), the layers and their shaders as they are; the
+   * milliseconds it took. */
+  retimePlay(tasksOf: (id: string) => SolidTasks | undefined): number {
+    const t0 = performance.now();
+    for (const { group, table, reachOnly } of this.playing) {
+      if (reachOnly) continue;
+      table.setTasks(tasksOf, true);
+      for (const child of group.children) if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
+    }
+    return performance.now() - t0;
+  }
+
+  /** Each solid of several tasks on the one released at `now`, for a play in steps. */
+  stepPlay(now: number): void {
+    for (const { table, reachOnly } of this.playing) if (!reachOnly) table.stepTo(now);
   }
 
   /** Puts every played layer back as it was; a reach shown stays shown unless `keepReach` is false. */

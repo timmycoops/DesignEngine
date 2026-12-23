@@ -13,6 +13,9 @@ import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView 
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
+import { ReleasePanel } from './ScheduleRelease';
+import { lineFilled } from './releaseSteps';
+import { dependenciesSheet, type DependenciesSheet, onDependenciesSheet, showDependenciesSheet } from '@/workspace/releaseSheet';
 import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePathsView } from './SchedulePath';
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
@@ -88,6 +91,10 @@ const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'
 const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Reporting periods', fields: 'Reporting fields' };
 
 /** The Groups page's two sheets (0133, decision 7), and the one left open. */
+/** The Dependencies page's sheets (0134): the rules, and their release logic on the pit. */
+const DEPENDENCIES_SHEETS: readonly DependenciesSheet[] = ['rules', 'release'];
+const DEPENDENCIES_WORDS: Record<DependenciesSheet, string> = { rules: 'Rules', release: 'Release logic' };
+
 const GROUPS_SHEETS: readonly ('groups' | 'sorts')[] = ['groups', 'sorts'];
 const GROUPS_WORDS: Record<'groups' | 'sorts', string> = { groups: 'Groups', sorts: 'Sorts' };
 let groupsSheetWas: 'groups' | 'sorts' = 'groups';
@@ -589,7 +596,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} />}
-            {show === 'dependencies' && <DependenciesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -1356,6 +1363,43 @@ const RULES: readonly (readonly [string, string])[] = [
 const RULE_KINDS = ['all', ...RULES.map(([r]) => r)];
 const RULE_KIND_WORDS: Record<string, string> = Object.fromEntries(RULE_KINDS.map((k) => [k, k === 'all' ? 'All' : k[0].toUpperCase() + k.slice(1)]));
 
+/** The Dependencies page's sheets (0134): the rules a row a rule, or what they all come to, played on the pit beside it. */
+function DependenciesSheets(props: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+  const sheet = useSyncExternalStore(onDependenciesSheet, dependenciesSheet);
+  const reach = useContext(ReachContext);
+  const t = props.view.tables.find((x) => x.part === 'dependencies');
+  // A rule tried without, then wanted: `no` under its `on`.
+  const switchOff = async (rows: number[]) => {
+    const at = t ? colIndex(t, 'on') : -1;
+    return !!t && at >= 0 && (await props.edit.write(t, (rs) => rs.map((r, k) => (rows.includes(k + 1) ? r.map((w, i) => (i === at ? 'no' : w)) : r))));
+  };
+  return (
+    <>
+      {props.ribbonSlot &&
+        createPortal(
+          <RibbonGroup name="Show" slot="dependencies-sheets-group">
+            <RibbonRow>
+              <span className="self-center" data-slot="dependencies-sheets" data-on={sheet}>
+                <Choice
+                  value={sheet}
+                  options={DEPENDENCIES_SHEETS}
+                  labels={DEPENDENCIES_WORDS}
+                  onChange={(next) => {
+                    reach?.ask(null);
+                    showDependenciesSheet(next);
+                  }}
+                  label="The rules, or their release logic played on the pit before any equipment"
+                />
+              </span>
+            </RibbonRow>
+          </RibbonGroup>,
+          props.ribbonSlot,
+        )}
+      {sheet === 'rules' ? <DependenciesPage {...props} /> : <ReleasePanel onSwitchOff={t?.own_rows ? switchOff : null} />}
+    </>
+  );
+}
+
 /**
  * The Dependencies page (D1; 0132, P2): a row a rule, each switched on or off, every rule's links counted from the check;
  * beside it the picked rule, what it does, its links and Show on the pit (strong where it holds a block back, pale on what
@@ -1367,7 +1411,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
   const t = view.tables.find((x) => x.part === 'dependencies');
   const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   const [kind, setKind] = useState('all');
-  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? `${r.links} units` : `${r.links}`);
+  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? `${r.links} units` : r.needed < r.links ? `${r.links.toLocaleString()}, ${r.needed.toLocaleString()} needed` : `${r.links}`);
   if (!t) {
     const make = async () => {
       const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'dependencies' });
@@ -1504,6 +1548,12 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
                 slot="rule-picked"
               >
                 {words && <p>{words}.</p>}
+                {picking && picking.on && picking.needed < picking.links && !['hold', 'blast unit'].includes(picking.rule) && (
+                  <p data-slot="rule-covered">
+                    {picking.needed === 0 ? 'It adds nothing: every link it makes is' : `${(picking.links - picking.needed).toLocaleString()} of its links are`} covered by {picking.by.join(', ')}, so a run leaves {picking.needed === 0 ? 'them' : 'those'} out and no task moves.
+                  </p>
+                )}
+                {picking && picking.filled > 0 && <p data-slot="rule-filled">{lineFilled(picking.filled)}.</p>}
                 <p className="text-muted-foreground">Row {picked + 1}. Each link it makes carries its name, so a task held by it says so in its why.</p>
                 {picking && (
                   <TextButton tone={shown ? 'primary' : 'plain'} className={cn('self-start', shown && 'font-semibold')} disabled={!canShow && !shown} onClick={() => reach?.ask(shown ? null : { ruleRow })} data-slot="rule-show" data-on={shown ? 'yes' : 'no'}>
@@ -2734,7 +2784,7 @@ function SetupGrid({
                   )}
                 </td>
               ))}
-              {extra && <td className="px-1 text-right text-muted-foreground tabular-nums">{show(extra.value(t.rows[r], t))}</td>}
+              {extra && <td className="px-1 text-right whitespace-nowrap text-muted-foreground tabular-nums">{show(extra.value(t.rows[r], t))}</td>}
               {t.part === 'rates' && (
                 <td className="w-6">
                   <ShowReach row reach={{ ratesRow: r + 1 }} label={`The blocks rates row ${r + 1}'s where covers, on the pit`} />

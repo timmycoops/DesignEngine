@@ -17,12 +17,14 @@ import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
+import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { WhileShown } from '@/workspace/WhileShown';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
+import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
 import { ranOf, ScenarioTree, type TreeForm } from './ScenarioTree';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
@@ -85,7 +87,10 @@ export function ScheduleSidePanel() {
   const page: 'none' | 'equipment' | 'play' | 'input' | 'part' = !schedule ? 'none' : focus.kind === 'input' ? 'input' : focus.part === 'play' ? 'play' : focus.part === 'equipment' || focus.part === 'paths' ? 'equipment' : 'part';
   // A part's page opens the pit beside it while a row or a unit is shown on it (a rates row's Show).
   const [reachOn, setReachOn] = useState(false);
-  const besideView = page === 'part' && reachOn;
+  // The release logic (0134) plays on the pit beside its sheet, in place of the run.
+  const sheet = useSyncExternalStore(onDependenciesSheet, dependenciesSheet);
+  const onRelease = page === 'part' && focus.kind === 'part' && focus.part === 'dependencies' && sheet === 'release';
+  const besideView = page === 'part' && (reachOn || onRelease);
   const withReports = page === 'play' || page === 'none';
   const withView = page === 'equipment' || page === 'play' || page === 'none' || besideView;
 
@@ -110,13 +115,18 @@ export function ScheduleSidePanel() {
   const solidsKey = (summary?.solid_layers ?? []).map((l) => JSON.stringify(l)).join(',');
   // Only once this side's list of what's on show is in front (SS5): before that, the view still shows Design's.
   const inFront = shown && (summary?.display.front ?? 'design') === 'schedule';
+  const releasing = onRelease && inFront;
+  const drawnKey = `${layersKey}|${solidsKey}`;
+  const release = useRelease(schedule?.id ?? null, releasing, drawnKey);
+  // While the release logic has the solids the run is let go, once: what's drawn changing is the release logic's to follow.
+  const runDrawn = releasing ? '' : `${runKey}|${drawnKey}`;
   useEffect(() => {
-    if (!inFront || !schedule) {
+    if (!inFront || !schedule || releasing) {
       playSchedule(null);
       return;
     }
     playSchedule(schedule.id);
-  }, [inFront, schedule?.id, runKey, layersKey, solidsKey, playSchedule]);
+  }, [inFront, schedule?.id, releasing, runDrawn, playSchedule]);
   useEffect(() => () => playSchedule(null), [playSchedule]);
   const playedResults = played && played.schedule === schedule?.id ? played.results : null;
   // The reports read the run again as the scenario's own parts change (its reporting fields and periods, 0130 S4), without
@@ -182,12 +192,18 @@ export function ScheduleSidePanel() {
 
   // The layers a run's solids are on, but none on show.
   const layerName = (id: string) => summary?.layers.find((l) => l.id === id)?.name ?? id;
-  const hiddenLayers = played && played.solids === 0 ? played.solidLayers.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible) : [];
+  const notShown = (ids: readonly string[]) => ids.filter((id) => !summary?.layers.find((l) => l.id === id)?.visible);
+  const releaseHidden = releasing ? notShown(release.layers) : [];
+  const hiddenLayers = releasing ? (releaseHidden.length === release.layers.length ? releaseHidden : []) : played && played.solids === 0 ? notShown(played.solidLayers) : [];
 
   const ran = !!schedule && !!ranOf(objects, schedule.name);
+  // The tabs and the tree keep what that run said while the release logic has the solids.
+  const lastResults = useRef<{ of: string; results: ScheduleResultsView } | null>(null);
+  if (results) lastResults.current = { of: `${schedule?.id}|${runKey}`, results };
+  const tabResults = results ?? (releasing && lastResults.current?.of === `${schedule?.id}|${runKey}` ? lastResults.current.results : null);
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
-      <ScheduleTabs schedule={schedule} results={results} ran={ran} />
+      <ScheduleTabs schedule={schedule} results={tabResults} ran={ran} />
       <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
         <div className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
           <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
@@ -211,17 +227,20 @@ export function ScheduleSidePanel() {
       {/* The tree and the scenario's page follow the project only while the side is in front; what lends the view and plays always does. */}
       <WhileShown shown={shown}>
         <SideLeft>
-          <ScenarioTree picked={schedule} objects={objects} results={results} say={setSaid} form={form} onForm={setForm} />
+          <ScenarioTree picked={schedule} objects={objects} results={tabResults} say={setSaid} form={form} onForm={setForm} />
         </SideLeft>
       </WhileShown>
+      <ReleaseOf.Provider value={schedule?.id ?? null}>
+      <ReleaseContext.Provider value={release}>
       <div ref={column} className={cn('flex min-w-0 flex-1', besideView ? 'flex-row' : 'flex-col')} data-slot="schedule-column" data-equipment={page === 'equipment' ? 'yes' : 'no'} data-beside={besideView ? 'yes' : 'no'}>
         {withView && (
-          <div className={cn('flex min-h-0', besideView ? 'order-2 w-[42%] shrink-0 border-l border-border' : 'flex-1')}>
+          <div className={cn('flex min-h-0', onRelease ? 'order-2 flex-1 border-l border-border' : besideView ? 'order-2 w-[42%] shrink-0 border-l border-border' : 'flex-1')}>
             <div className="view-panel relative min-h-0 min-w-0 flex-1 bg-[var(--view-background)]" data-slot="schedule-stage">
               <div ref={stage} className="absolute inset-0" />
               {shown && <StageTools />}
               <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
-              <StageNote schedule={schedule} ran={ran} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
+              {releasing && <ReleaseClock key={schedule?.id} release={release} />}
+              <StageNote schedule={schedule} ran={ran} releasing={onRelease} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             </div>
             {/* The reports follow the date beside the play (0123, point 9). */}
             {withReports && (results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />)}
@@ -231,7 +250,7 @@ export function ScheduleSidePanel() {
             its keys and pins and its groups on the ribbon, on Play only. */}
         {results && played && <Timeline key={results.id} results={results} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} />}
         {schedule && (
-          <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
+          <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : onRelease ? 'w-[27rem] shrink-0' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
             <div className={cn('flex min-h-0 flex-col overflow-hidden bg-background', page === 'equipment' ? 'shrink-0 border-t border-border' : 'flex-1')} style={page === 'equipment' ? { height: equipmentHeight } : undefined} data-slot="schedule-page" data-page={page}>
               <WhileShown shown={shown}>
@@ -241,6 +260,8 @@ export function ScheduleSidePanel() {
           </div>
         )}
       </div>
+      </ReleaseContext.Provider>
+      </ReleaseOf.Provider>
       </div>
     </div>
   );
@@ -370,11 +391,11 @@ function SideLeft({ children }: { children: ReactNode }) {
 }
 
 /** What the stage says over the view when there's nothing to play: no schedule, not run, or its solids not on show. */
-function StageNote({ schedule, ran, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
+function StageNote({ schedule, ran, releasing, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; releasing: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
   const box = 'absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
   if (!schedule) return <div className={box}>No scenarios yet: New under Scenarios on the left makes one.</div>;
-  if (!ran) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up on its tabs and Run, and it plays here.</div>;
-  if (!results) return null;
+  if (!ran && !releasing) return <div className={box} data-slot="schedule-not-run">{schedule.name} hasn't been run: set it up on its tabs and Run, and it plays here.</div>;
+  if (!results && !releasing) return null;
   if (hidden.length === 0) return null;
   return (
     <div className={box} data-slot="schedule-hidden-layers">

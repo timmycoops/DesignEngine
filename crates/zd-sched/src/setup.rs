@@ -12,7 +12,7 @@ use crate::paths::{self, Reach};
 use crate::sorts;
 use crate::calendar::{Downtime, Timeline, UnitClock};
 use crate::inputs::{self, Calendars, Fleet, Process};
-use crate::deps::{default_rules, rules_from_table};
+use crate::deps::{Rule, default_rules, rules_from_table};
 use crate::groups::{self, Groups, Places};
 use crate::params::Params;
 use crate::tasks::{Plan, plan_tasks_setup, refused_by_dependencies};
@@ -113,6 +113,11 @@ pub struct RuleLinks {
     pub name: String,
     pub on: bool,
     pub links: usize,
+    /// How many of them are needed, and the names of the rules that cover the rest (0134).
+    pub needed: usize,
+    pub by: Vec<String>,
+    /// Blocks without the seam it names, the next one up standing for it.
+    pub filled: usize,
 }
 
 /// The check: its lines, and what a run needs when nothing refuses. Capacity, and each unit's operating hours in the
@@ -121,6 +126,8 @@ pub struct RuleLinks {
 pub struct Check {
     pub lines: Vec<CheckLine>,
     pub prepared: Option<Prepared>,
+    /// The tasks linked, whether or not a unit may do them.
+    pub plan: Option<Arc<Plan>>,
     pub capacity: Vec<Capacity>,
     pub unit_hours: Vec<(String, f64)>,
     /// Each rule's links, once the tasks are linked.
@@ -205,7 +212,12 @@ fn linked(table: &Table, all: &[Process]) -> Result<(Vec<Process>, Vec<String>, 
 
 /// Each rule of a plan with its links.
 fn rule_links(plan: Option<&Plan>) -> Vec<RuleLinks> {
-    plan.map(|p| p.rules.iter().zip(&p.links).map(|(r, &links)| RuleLinks { row: r.row, rule: r.kind.words(), name: r.name.clone(), on: r.on, links }).collect()).unwrap_or_default()
+    let Some(p) = plan else { return Vec::new() };
+    let of = |(i, r): (usize, &Rule)| {
+        let need = &p.release.rules[i];
+        RuleLinks { row: r.row, rule: r.kind.words(), name: r.name.clone(), on: r.on, links: p.links[i], needed: need.needed, by: need.by.iter().map(|&(c, _)| p.rules[c].name.clone()).collect(), filled: p.filled[i] }
+    };
+    p.rules.iter().enumerate().map(of).collect()
 }
 
 /// The downtime a unit has: of its calendar, its class or its name.
@@ -380,8 +392,8 @@ impl CheckBase {
             (Err(_), ..) => Err((Part::Processes, String::new())),
         };
         lines.push(match &plan {
-            Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.", plan.links_said()))),
-            Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.", plan.links_said()))),
+            Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.{}", plan.links_said(), plan.needed_said()))),
+            Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.{}", plan.links_said(), plan.needed_said()))),
             Err((Part::Dependencies, e)) => line(Part::Dependencies, DEPS, Err(e.clone())),
             Err(_) => waits(Part::Dependencies, DEPS),
         });
@@ -443,11 +455,11 @@ impl CheckBase {
                 Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
                 _ => lines.push(waits(Part::Rates, TASKS)),
             }
-            return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
+            return Check { lines, prepared: None, plan: plan.as_ref().ok().cloned(), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
         };
         if plan.tasks.is_empty() {
             lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
-            return Check { lines, prepared: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
+            return Check { lines, prepared: None, plan: Some(plan.clone()), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
         }
 
         // Every task with a unit whose path reaches it, and each task's fastest rate there.
@@ -527,7 +539,7 @@ impl CheckBase {
         let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
         let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks };
         let rules = rule_links(Some(&prepared.plan));
-        Check { lines, prepared: Some(prepared), capacity, unit_hours, rules }
+        Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), capacity, unit_hours, rules }
     }
 }
 

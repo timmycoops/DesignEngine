@@ -19,7 +19,8 @@
 //! Every link carries the rule that made it and that rule's lag, so a task's why names it. The order every free unit
 //! chooses in is the table's (pit, strip, block, then down the stack, then the process order).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::NaiveDate;
 use zd_core::leaves::rows_fitting;
@@ -29,6 +30,7 @@ use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
 use crate::groups::Groups;
 use crate::params::Params;
 use crate::inputs::Process;
+use crate::release::{ReleaseLogic, release_logic};
 
 /// What a task waits for: another task, by the rule that linked them, and how long after it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +81,13 @@ pub struct Plan {
     /// the blast unit rule).
     pub rules: Vec<Rule>,
     pub links: Vec<usize>,
+    /// How many blocks each rule filled a gap on: they haven't the seam it names, so the next one up stands for it (0134).
+    pub filled: Vec<usize>,
+    /// Rules whose `at` names nothing in the table, by their place: they link nothing, and the check says so.
+    pub nowhere: Vec<usize>,
+    /// Which links are needed and the step each task is released on, before any equipment (0134). A run waits by the
+    /// needed links alone.
+    pub release: Arc<ReleaseLogic>,
     /// Each task's hold: no start before this day, by this rule, and the row of its date parameter it was read from.
     pub held: Vec<Option<(NaiveDate, usize)>>,
     pub held_given: Vec<Option<u32>>,
@@ -155,6 +164,22 @@ impl Plan {
             });
         }
         format!("{} links: {}", self.links_total(), each.join(", "))
+    }
+
+    /// What the rules came to read together (0134), a sentence each, to follow [`Plan::links_said`]: how many links are
+    /// needed where some are covered, and the blocks a rule filled a gap on. Empty where there's nothing to say.
+    pub fn needed_said(&self) -> String {
+        let mut said = String::new();
+        if self.release.kept < self.release.made {
+            said.push_str(&format!(" {} of them needed: the rest are covered by those.", self.release.kept));
+        }
+        for rule in self.nowhere.iter().map(|&i| &self.rules[i]) {
+            said.push_str(&format!(" {} is at {}, which no leaf has, so it links nothing.", rule.name, rule.at));
+        }
+        for (rule, &n) in self.rules.iter().zip(&self.filled).filter(|(_, n)| **n > 0) {
+            said.push_str(&format!(" {n} block{} without {} on {}: the next one up stands for it.", if n == 1 { "" } else { "s" }, rule.at, rule.name));
+        }
+        said
     }
 }
 
@@ -390,6 +415,8 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
     let mut held_given: Vec<Option<u32>> = vec![None; tasks.len()];
     let leaf_said = |r: usize| words[r].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
     let mut links = vec![0usize; rules.len()];
+    let mut filled = vec![0usize; rules.len()];
+    let mut nowhere = Vec::new();
     // The tasks on a leaf of the processes kept, and the lowest and highest in the process order among some.
     let kept = |r: usize, keep: &[bool], tasks: &[Task]| -> Vec<usize> { of_leaf[r].iter().copied().filter(|&t| keep[tasks[t].process]).collect() };
     let ends = |some: &[usize], tasks: &[Task], last: bool| -> Vec<usize> {
@@ -553,7 +580,8 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
                     }
                 }
             }
-            // A group's top leaves wait for the same group on the strip before, dug to the horizon `at`.
+            // Each block's top leaf waits for the same group on the strip before, dug to the horizon `at`. A block without
+            // that horizon is dug to the next one up it has, and its blocks' own tops wait whichever they are (0134).
             RuleKind::AcrossStrips => {
                 let procs = processes_of(rule, processes, |p| p.digs)?;
                 let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "group")?) };
@@ -592,20 +620,42 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
                     let s = rule.order.rank(words_at(r, strip), at[r][strip], strips);
                     by_group.entry((&at[r][..strip], within[r].as_str(), g)).or_default().entry(s).or_default().push(r);
                 }
-                let matches_at = |r: usize| words[r][block + 1..].iter().any(|w| w.eq_ignore_ascii_case(&rule.at));
+                // The horizon named: its level and its place there, down the deposit's one order. None named is the bottom.
+                let named = (block + 1..levels.len()).find_map(|k| place[k].iter().find(|(w, _)| w.eq_ignore_ascii_case(&rule.at)).map(|(_, &p)| (k, p)));
+                if named.is_none() && !rule.at.is_empty() {
+                    nowhere.push(i);
+                }
+                let mut gaps: HashSet<&[usize]> = HashSet::new();
                 for in_order in by_group.values() {
                     let strips: Vec<&Vec<usize>> = in_order.values().collect();
                     for w in strips.windows(2) {
                         let (before, now) = (w[0], w[1]);
-                        let holders: Vec<usize> = if rule.at.is_empty() {
-                            let bottom = before.iter().map(|&r| &at[r][block + 1..]).max();
-                            before.iter().copied().filter(|&r| Some(&at[r][block + 1..]) == bottom).collect()
-                        } else {
-                            before.iter().copied().filter(|&r| matches_at(r)).collect()
-                        };
-                        let top = now.iter().map(|&r| &at[r][block + 1..]).min();
-                        let holding: Vec<usize> = holders.iter().flat_map(|&r| ends(&kept(r, &procs, &tasks), &tasks, true)).collect();
-                        for &r in now.iter().filter(|&&r| keep[r] && Some(&at[r][block + 1..]) == top) {
+                        // Each block's leaves down to the horizon, the lowest of them.
+                        let mut lowest: BTreeMap<&[usize], (&[usize], Vec<usize>)> = BTreeMap::new();
+                        for &r in before {
+                            let depth = match named {
+                                None if rule.at.is_empty() => &at[r][block + 1..],
+                                Some((k, p)) if at[r][k] <= p => &at[r][k..=k],
+                                _ => continue,
+                            };
+                            let of_block = lowest.entry(&at[r][..=block]).or_insert((depth, Vec::new()));
+                            if depth > of_block.0 {
+                                *of_block = (depth, Vec::new());
+                            }
+                            if depth == of_block.0 {
+                                of_block.1.push(r);
+                            }
+                        }
+                        if let Some((_, p)) = named {
+                            gaps.extend(lowest.iter().filter(|(_, (depth, _))| depth[0] < p).map(|(b, _)| *b));
+                        }
+                        let mut tops: BTreeMap<&[usize], &[usize]> = BTreeMap::new();
+                        for &r in now {
+                            let top = tops.entry(&at[r][..=block]).or_insert(&at[r][block + 1..]);
+                            *top = (*top).min(&at[r][block + 1..]);
+                        }
+                        let holding: Vec<usize> = lowest.values().flat_map(|(_, leaves)| leaves).flat_map(|&r| ends(&kept(r, &procs, &tasks), &tasks, true)).collect();
+                        for &r in now.iter().filter(|&&r| keep[r] && at[r][block + 1..] == *tops[&at[r][..=block]]) {
                             for t in ends(&kept(r, &procs, &tasks), &tasks, false) {
                                 for &u in &holding {
                                     link(t, u);
@@ -614,6 +664,7 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
                         }
                     }
                 }
+                filled[i] = gaps.len();
             }
             // Tasks on the leaves kept start no sooner than the day.
             RuleKind::Hold => {
@@ -676,8 +727,11 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
         tasks[t].waits_on = w;
     }
     let level_defs = levels.iter().map(|l| table.levels.iter().find(|d| d.name.eq_ignore_ascii_case(l)).cloned().unwrap_or_else(|| TableLevel::new(l))).collect();
-    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, held, held_given, groups: groups.clone(), params: params.clone() };
-    match find_loop(&plan) {
+    let release = release_logic(&tasks, rules.len(), &[]).map(Arc::new);
+    let looped = release.is_none();
+    let release = release.unwrap_or_default();
+    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, filled, nowhere, release, held, held_given, groups: groups.clone(), params: params.clone() };
+    match looped.then(|| find_loop(&plan)).flatten() {
         None => Ok(plan),
         Some(cycle) => Err(loop_said(&plan, &cycle)),
     }

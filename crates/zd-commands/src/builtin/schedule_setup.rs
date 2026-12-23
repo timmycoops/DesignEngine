@@ -15,7 +15,7 @@ use zd_core::recipe::{OWNER, owner_of};
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, Object, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn, is_owned_part};
 
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER};
-use super::schedule_held::{ReadySetup, SetupCache, SetupParts};
+use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
@@ -985,6 +985,12 @@ pub struct RuleLinksView {
     pub name: String,
     pub on: bool,
     pub links: usize,
+    /// How many of them are needed, the rest covered by others read with it (0134).
+    pub needed: usize,
+    /// The rules that cover them, by name.
+    pub by: Vec<String>,
+    /// Blocks without the seam it names, the next one up standing for it.
+    pub filled: usize,
 }
 
 /// A table a schedule's run wrote: which of its tables, and the table.
@@ -1097,7 +1103,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
                 }
                 capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
                 unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
-                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links }).collect();
+                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links, needed: r.needed, by: r.by.clone(), filled: r.filled }).collect();
             }
         }
     }
@@ -1203,9 +1209,34 @@ pub(crate) fn checked_setup<'a>(held: &SetupCache, project: &'a Project, id: Obj
 /// A schedule, the table it schedules (its object, then the table), and its setup checked.
 pub(crate) type CheckedSetup<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, ReadySetup);
 
+/// A schedule's table (its object, then the table) and its tasks linked by its dependencies.
+pub(crate) type CheckedPlan<'a> = (&'a Arc<zd_core::Object>, Arc<Table>, Arc<zd_sched::Plan>);
+
+/// A schedule's tasks linked by its dependencies, with its table: all the release logic reads,
+/// so units, rates and paths needn't pass their check yet (0134). Refused where the tasks can't be made or linked, naming
+/// why.
+pub(crate) fn checked_plan<'a>(held: &SetupCache, project: &'a Project, id: ObjectId) -> Result<CheckedPlan<'a>, String> {
+    let (o, table_object, t, checked) = checked_as_is(held, project, id, None)?;
+    let plan = checked.check.plan.clone().ok_or_else(|| format!("{}'s tasks can't be linked yet: {}", o.name, checked.check.refusal()))?;
+    if plan.tasks.is_empty() {
+        return Err(format!("{} has no tasks: no leaf of {} holds a quantity above zero in any process's field", o.name, table_object.name));
+    }
+    Ok((table_object, t, plan))
+}
+
 /// A schedule's setup checked with its rates and paths given in place of its own (`(rates, paths)`): what making paths
 /// from rates compares the old order with.
 pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedSetup<'a>, String> {
+    let (o, table_object, t, checked) = checked_as_is(held, project, id, instead)?;
+    let refusal = checked.check.refusal();
+    let ready = ReadySetup::of(checked).ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
+    Ok((o, table_object, t, ready))
+}
+
+/// A schedule, its table's object, the table, and its setup checked, whether or not it passes.
+type CheckedAsIs<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, Arc<Checked>);
+
+fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedAsIs<'a>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
@@ -1217,9 +1248,7 @@ pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id
     let (rates, paths) = instead.unwrap_or((r, pa));
     let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
-    let refusal = checked.check.refusal();
-    let ready = ReadySetup::of(checked).ok_or_else(|| format!("{}'s check doesn't pass yet: {refusal}", o.name))?;
-    Ok((o, table_object, t, ready))
+    Ok((o, table_object, t, checked))
 }
 
 /// Where a rates row reaches (its row number in the rates table, from 1), where a paths row puts its unit (its row in

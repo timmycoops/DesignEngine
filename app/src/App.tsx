@@ -263,6 +263,7 @@ export default function App() {
   /** The schedule playing in the view on the Schedule side (decision 0123): its run, and the solids it reached. */
   const [played, setPlayed] = useState<Played | null>(null);
   const viewportNow = useCallback(() => viewportRef.current, []);
+  const viewSettled = useCallback(() => syncRef.current?.settled() ?? Promise.resolve(), []);
   // Each ask to play is numbered: one asked since supersedes it, so a slow read never starts an old play over a new one.
   const playAsked = useRef(0);
   const playSchedule = useCallback((schedule: string | null) => {
@@ -1458,6 +1459,7 @@ export default function App() {
       playSchedule,
       played,
       viewportNow,
+      viewSettled,
       sectionOpen,
       sectionPlane: () => (sectionRef.current?.open ? sectionRef.current.plane : null),
       lineWeight: (layer) => sectionRef.current?.weightOf(layer) ?? null,
@@ -1491,7 +1493,7 @@ export default function App() {
       viewMenu,
       closeViewMenu: () => setViewMenu(null),
     }),
-    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, playSchedule, played, viewportNow, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
+    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, playSchedule, played, viewportNow, viewSettled, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
   );
 
   /** The view's own tools, for the bar on the view (decision 0076). The keys below do the same. */
