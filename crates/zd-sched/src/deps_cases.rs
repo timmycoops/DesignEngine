@@ -17,7 +17,7 @@ use crate::tasks::{Plan, plan_tasks_with};
 
 /// `strips` strips of `blocks` blocks, each of the `seams`, every leaf 100 m drilled, 1,000 kg charged, one shot and
 /// 10,000 BCM dug; a `Shot` field (blast group) of `per_shot` blocks a shot, and a `Group` field of `per_group`.
-fn drill_and_blast_table(strips: usize, blocks: usize, seams: &[&str], per_shot: usize, per_group: usize) -> Table {
+pub(crate) fn drill_and_blast_table(strips: usize, blocks: usize, seams: &[&str], per_shot: usize, per_group: usize) -> Table {
     let (mut s, mut b, mut seam, mut shot, mut group) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in 1..=strips {
         for j in 1..=blocks {
@@ -50,7 +50,7 @@ fn drill_and_blast_table(strips: usize, blocks: usize, seams: &[&str], per_shot:
 }
 
 /// Drill, charge, blast and dig, in that order; dig the one digging process.
-fn drill_and_blast(by_unit: bool) -> Vec<Process> {
+pub(crate) fn drill_and_blast(by_unit: bool) -> Vec<Process> {
     let mut p = vec![
         Process::new("Drill", "Drill\\metres", 1.0, false),
         Process::new("Charge", "Charge\\kg", 2.0, false),

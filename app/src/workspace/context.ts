@@ -214,6 +214,8 @@ export interface Workspace {
   played: Played | null;
   /** The view itself, for the play bar to set the time each frame. */
   viewportNow: () => import('../viewport/Viewport').Viewport | null;
+  /** Resolves once the view is drawn as the project is, every solid tile loaded. */
+  viewSettled: () => Promise<unknown>;
   /** Shows the horizon an issue is on and flies the view to its worst node. */
   focusIssue: (id: string, horizon: string, issue: number) => void;
   /** Marks crossing sites (world coordinates) in the viewport, replacing any marked; [] clears them. */

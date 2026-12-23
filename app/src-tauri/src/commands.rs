@@ -437,6 +437,30 @@ pub async fn schedule_path_map(schedule: ObjectId, process: Option<String>, stat
     .await?
 }
 
+/// A schedule's release logic (0134), the dependencies at `off` left out to try, as `ReleaseView::packed` writes it: the
+/// solids only where the page hasn't them of this generation (`have`).
+#[tauri::command]
+pub async fn schedule_release(schedule: ObjectId, off: Vec<usize>, have: Option<u64>, state: State<'_, AppState>) -> Result<Response, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        let view = zd_commands::builtin::schedule_release(app.session.setups(), app.session.project(), schedule, &off, have).map_err(|e| app.session.why_no_schedule_view(schedule, e))?;
+        Ok(Response::new(view.packed()?))
+    })
+    .await?
+}
+
+/// What a picked solid's tasks wait for in the release logic (0134).
+#[tauri::command]
+pub async fn schedule_release_why(schedule: ObjectId, solid: ObjectId, off: Vec<usize>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::ReleaseWhyView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_release_why(app.session.setups(), app.session.project(), schedule, solid, &off).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// A unit's path in its order on the scheduled table's solids, for the pit coloured by order and the route (0131).
 #[tauri::command]
 pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathOrderView, String> {
@@ -2977,6 +3001,8 @@ pub struct BenchConfig {
     csv_mapping: Option<String>,
     /// With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3).
     path_pad: Option<String>,
+    /// With `--release-logic <project.zdp>`, the Dependencies page's release logic driven on it (0134).
+    release_logic: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
@@ -3051,6 +3077,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
+        release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),

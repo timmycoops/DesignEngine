@@ -24,6 +24,18 @@ export function shownShare(start: number, finish: number, now: number, minSpan: 
   return eased((now - start) / Math.max(end - start, 1e-6));
 }
 
+/**
+ * The two of a solid's tasks shown at `now`, for one with more than two: the last it started and the one after it, or its
+ * last two; the place of the first. `starts` holds every solid's starts in order, this one's from `from` to `to`; `at` is
+ * where it was last, so a play that runs on looks only one place on.
+ */
+export function pairAt(starts: ArrayLike<number>, from: number, to: number, now: number, at: number): number {
+  let k = Math.min(Math.max(at, from), to - 2);
+  while (k < to - 2 && starts[k + 1] <= now) k++;
+  while (k > from && starts[k] > now) k--;
+  return k;
+}
+
 /** Each unit's tasks on one layer's solids, by start: which solid a unit is shown digging at a time. */
 export class UnitTasks {
   private readonly byUnit: { start: Float64Array; finish: Float64Array; solid: Int32Array }[];

@@ -8,9 +8,14 @@ paths:
 # Scheduling engine
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
-scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths).
+scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
+(release logic).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
+- **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
+  needed. A run waits on needed links only, so anything that changes what a link means (a share, a lag, a lead) goes in
+  `release_logic` too, or a link is dropped that something still needs. The search may keep one too many, never one too
+  few. `schedule_release` leaves lines out to try and writes nothing.
 - **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has
   it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
   (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.

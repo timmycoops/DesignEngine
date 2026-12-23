@@ -1247,6 +1247,66 @@ fn a_dependencies_row_is_shown_on_the_blocks_it_holds_back_and_those_they_wait_f
     assert_eq!(rule(&s, 9).unwrap_err(), "Base's dependencies have no rule on row 9");
 }
 
+/// The release logic (0134) of the reach case's two strips of three blocks, waste then coal on each, against the steps
+/// worked out by hand: along a strip B1's waste is released first, then B1's coal with B2's waste, B2's coal with B3's
+/// waste, B3's coal: four steps. The rules make 14 links (6 coal after waste, 2 strips × 2 processes × 2 along), all
+/// needed. With along the strip left out, all the waste then all the coal: two steps on 6 links, and nothing written.
+/// It needs no unit: with the rates emptied the check refuses a run and the release logic is the same.
+#[test]
+fn the_release_logic_is_played_before_any_unit_and_a_rule_left_out_to_try() {
+    use zd_commands::builtin::{schedule_release, schedule_release_why};
+    let mut s = session();
+    let id = reach_case(&mut s);
+    let generation = s.project().generation();
+    let view = |s: &Session, off: &[usize], have| schedule_release(s.setups(), s.project(), id, off, have);
+    let all = view(&s, &[], None).unwrap();
+    assert_eq!((all.tasks, all.steps, all.made, all.needed, all.stopped), (12, 4, 14, 14, 0));
+    assert_eq!((all.processes.clone(), all.released.clone()), (vec!["Waste dig".to_string(), "Coal dig".to_string()], vec![vec![2, 2, 2, 0], vec![0, 2, 2, 2]]));
+    assert_eq!(all.lines.iter().map(|l| (l.made, l.needed, l.links, l.left_out)).collect::<Vec<_>>(), [(6, 6, true, false), (0, 0, true, false), (8, 8, true, false)]);
+    let steps_of = |v: &zd_commands::builtin::ReleaseView, name: &str| {
+        let solid = s.project().objects().find(|o| o.name == name).unwrap().id.to_string();
+        let k = all.ids.as_ref().unwrap().iter().position(|x| *x == solid).unwrap();
+        let leaf = all.leaf[k] as usize;
+        (v.leaf_from[leaf]..v.leaf_from[leaf + 1]).map(|t| (v.step[t as usize], v.process[t as usize])).collect::<Vec<_>>()
+    };
+    assert_eq!((steps_of(&all, "S1 B1"), steps_of(&all, "S2 B3")), (vec![(0, 0), (1, 1)], vec![(2, 0), (3, 1)]));
+
+    // Asked again by one that has the solids, they aren't sent.
+    let again = view(&s, &[2], Some(all.generation)).unwrap();
+    assert!(again.ids.is_none() && again.leaf.is_empty());
+    assert_eq!((again.steps, again.made, again.released.clone()), (2, 6, vec![vec![6, 0], vec![0, 6]]));
+    assert!(again.lines[2].left_out && again.lines[2].made == 0);
+    assert_eq!(steps_of(&again, "S2 B3"), [(0, 0), (1, 1)]);
+    assert_eq!(s.project().generation(), generation, "nothing written");
+    assert_eq!(view(&s, &[7], None).unwrap_err(), "dependency 8 can't be left out to try");
+
+    // As bytes: the four lists, the rest as JSON, then the lengths.
+    let bytes = all.packed().unwrap();
+    let u32_at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let tail = bytes.len() - 20;
+    let lengths: Vec<usize> = (0..5).map(|k| u32_at(tail + 4 * k)).collect();
+    assert_eq!(lengths[..4], [all.leaf.len(), all.leaf_from.len(), all.step.len(), all.process.len()]);
+    let from = 4 * lengths[..4].iter().sum::<usize>();
+    assert_eq!(from + lengths[4], tail);
+    assert_eq!((0..lengths[2]).map(|k| u32_at(4 * (lengths[0] + lengths[1] + k)) as u32).collect::<Vec<_>>(), all.step);
+    let head: serde_json::Value = serde_json::from_slice(&bytes[from..tail]).unwrap();
+    assert_eq!((head["steps"].as_u64(), head["ids"].as_array().map(Vec::len)), (Some(4), Some(6)));
+
+    // B2's coal waits for its own waste and B1's coal; its waste lets go its coal and B3's waste.
+    let why = schedule_release_why(s.setups(), s.project(), id, named(&s, "S1 B2"), &[]).unwrap();
+    assert_eq!(why.iter().map(|w| (w.task.as_str(), w.step, w.waits.len(), w.covered, w.lets_go)).collect::<Vec<_>>(), [("Waste dig on S1 › B2 › U", 1, 1, 0, 2), ("Coal dig on S1 › B2 › U", 2, 2, 0, 1)]);
+    let mut waited: Vec<(&str, &str)> = why[1].waits.iter().map(|w| (w.task.as_str(), w.rule.as_str())).collect();
+    waited.sort();
+    assert_eq!(waited, [("Coal dig on S1 › B1 › U", "along the strip"), ("Waste dig on S1 › B2 › U", "process order")]);
+
+    // No rates: a run is refused, the release logic is as it was.
+    let rates = reads(&s, id, "rates");
+    s.run("table.set_rows", json!({ "table": rates, "columns": ["unit", "process", "where", "rate"], "rows": [] })).unwrap();
+    assert!(!zd_commands::builtin::schedule_setup(s.project(), id).unwrap().ready);
+    let bare = schedule_release(s.setups(), s.project(), id, &[], None).unwrap();
+    assert_eq!((bare.step, bare.lines), (all.step.clone(), all.lines.clone()));
+}
+
 /// The Tables part (0123, SS3): a starting surface picked (a table refused there), kept by a copy; a run records the
 /// table's revision, so an edit to the table after it is said by the check (never refused) until it runs again; and a
 /// copy pointed at another table runs on that table's leaves only, the original's results as they were.
@@ -2156,7 +2216,10 @@ fn a_scenario_s_parts_and_its_output_are_found_by_name() {
 
 /// Every view of a schedule from what the session keeps, against the same view made afresh.
 fn kept_as_fresh(s: &Session, id: ObjectId, after: &str) {
-    use zd_commands::builtin::{SetupCache, schedule_path_map, schedule_path_order, schedule_paths, schedule_reach, schedule_rule_reach, schedule_setup_logged};
+    use zd_commands::builtin::{SetupCache, schedule_path_map, schedule_path_order, schedule_paths, schedule_reach, schedule_release, schedule_release_why, schedule_rule_reach, schedule_setup_logged};
+    // The release logic with its lists, all but how long it took.
+    let released = |held: &SetupCache, off: &[usize]| schedule_release(held, s.project(), id, off, None).map(|v| json!([v.ids, v.leaf, v.leaf_from, v.step, v.process, v.released, v.lines, v.made, v.needed]));
+    let first = s.project().objects().find(|o| matches!(o.body, Body::Solid(_))).unwrap().id;
     let views = |held: &SetupCache| -> Vec<Result<serde_json::Value, String>> {
         let json = |v: Result<serde_json::Value, serde_json::Error>| v.unwrap();
         vec![
@@ -2166,10 +2229,13 @@ fn kept_as_fresh(s: &Session, id: ObjectId, after: &str) {
             schedule_path_order(held, s.project(), id, "EX1").map(|v| json(serde_json::to_value(v))),
             schedule_reach(held, s.project(), id, None, Some(1), None).map(|v| json(serde_json::to_value(v))),
             schedule_rule_reach(held, s.project(), id, 2).map(|v| json(serde_json::to_value(v))),
+            released(held, &[]),
+            released(held, &[0]),
+            schedule_release_why(held, s.project(), id, first, &[0]).map(|v| json(serde_json::to_value(v))),
         ]
     };
     // Twice from what's kept: once as it's made or found, once found again.
-    let fresh: Vec<_> = (0..6).map(|k| views(&SetupCache::default())[k].clone()).collect();
+    let fresh: Vec<_> = (0..9).map(|k| views(&SetupCache::default())[k].clone()).collect();
     assert_eq!(views(s.setups()), fresh, "after {after}");
     assert_eq!(views(s.setups()), fresh, "asked again after {after}");
 }

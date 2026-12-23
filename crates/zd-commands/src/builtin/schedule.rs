@@ -577,6 +577,7 @@ impl Command for RunSchedule {
             when(line.at(end)),
             plan.links_said(),
         )];
+        lines.extend(Some(plan.needed_said().trim().to_string()).filter(|s| !s.is_empty()));
         lines.extend(calc_said);
         for (k, process) in plan.processes.iter().enumerate() {
             let did: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| plan.tasks[e.task].quantity).sum();

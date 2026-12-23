@@ -41,6 +41,7 @@ mod params_cases;
 mod deps_cases;
 pub mod inputs;
 pub mod periods;
+pub mod release;
 pub mod sequence;
 pub mod setup;
 pub mod tasks;
@@ -52,6 +53,7 @@ pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitCloc
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
+pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
 pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check};
 pub use paths::{PathRow, Reach, Step, paths_from_table};

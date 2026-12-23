@@ -15,7 +15,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
-use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, release_logic};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
@@ -232,6 +232,8 @@ struct Held {
     places: Option<Arc<KeptPlaces>>,
     worked: Option<Arc<KeptWorked>>,
     not_ready: Option<(Arc<Table>, Vec<String>)>,
+    /// The release logic last worked out with rules left out to try: of which plan, and which rules.
+    released: Option<(Weak<Plan>, Vec<usize>, Arc<ReleaseLogic>)>,
     /// How many bases have been made.
     made: usize,
 }
@@ -425,6 +427,23 @@ impl SetupCache {
         let worked = crate::table_calc::with_worked_out(table, &|_| true, &noting).ok().and_then(|(w, _)| w).map_or_else(|| table.clone(), Arc::new);
         lock(&self.held).worked = Some(Arc::new(KeptWorked { table: table.clone(), read: noting.read.into_inner(), worked: worked.clone() }));
         worked
+    }
+
+    /// The release logic of a plan's tasks with the rules at `off` left out, kept for the last asked; the plan's own with
+    /// none. The tasks and their links are the plan's: leaving a rule out makes neither again.
+    pub(crate) fn released(&self, plan: &Arc<Plan>, off: &[usize]) -> Arc<ReleaseLogic> {
+        if off.is_empty() {
+            return plan.release.clone();
+        }
+        if let Some((p, o, logic)) = &lock(&self.held).released
+            && std::ptr::eq(p.as_ptr(), Arc::as_ptr(plan))
+            && o == off
+        {
+            return logic.clone();
+        }
+        let logic = Arc::new(release_logic(&plan.tasks, plan.rules.len(), off).expect("fewer links than a plan with no loop"));
+        lock(&self.held).released = Some((Arc::downgrade(plan), off.to_vec(), logic.clone()));
+        logic
     }
 
     /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.

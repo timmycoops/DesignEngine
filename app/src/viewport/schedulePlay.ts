@@ -7,7 +7,7 @@
 // rather than blink out; once dug, its floor glows in its unit's colour and fades.
 import * as THREE from 'three/webgpu';
 import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { GLOW_SECONDS, MIN_SECONDS, shownFinish, UnitTasks } from './playMotion';
+import { GLOW_SECONDS, MIN_SECONDS, pairAt, shownFinish, UnitTasks } from './playMotion';
 import type { SolidFlags } from './solidFlags';
 
 /** Texels a row, as the solid flags have it. */
@@ -84,7 +84,8 @@ export function setPlayLook(look: PlayLook): void {
 /** The when-started colours, early to late: blue, teal, green, yellow, red. */
 export const WHEN_RAMP = ['#2c7bb6', '#2bb3a8', '#7fc97f', '#f4d35e', '#d7191c'];
 
-/** One solid's tasks: the first two by start (a third and later fold into the second), each with its unit. */
+/** One solid's tasks by start, each with its unit. Two are on the GPU at a time: a third and later fold into the second,
+ * or, played in steps (`PlayTable.stepTo`), take their turn. */
 export interface SolidTasks {
   tasks: { start: number; finish: number; unit: number }[];
 }
@@ -164,54 +165,106 @@ export class PlayTable {
   private readonly reachData: Float32Array;
   private readonly ids: readonly string[];
   /** Solids of this layer the run reached. */
-  readonly reached: number;
+  reached = 0;
   /** Each solid's first start (hours), or -1 for one the run didn't reach. */
   readonly startOf: Float32Array;
+  /** The solids with more than two tasks, played in steps: each one, where its tasks start in `starts` (and end, one on),
+   * and the first of the two shown. None where they fold. */
+  private many: { solid: Int32Array; from: Int32Array; starts: Float32Array; finishes: Float32Array; units: Float32Array; at: Int32Array } | null = null;
   /** Each solid's two tasks' start and finish, four to a solid, as the GPU has them: for Follow the work. */
   private readonly spans: Float32Array;
+  /** Their two units, and its floor and top. */
+  private readonly unitData: Float32Array;
   /** Each solid's middle in the layer's coordinates, three to a solid. */
   private readonly middles: Float32Array;
   /** Each solid's top. */
   private readonly tops: Float32Array;
   /** Each unit's tasks on this layer's solids, by start: for the pin over the block it digs. */
-  private readonly unitTasks: UnitTasks;
+  private unitTasks: UnitTasks = new UnitTasks([]);
 
-  constructor(flags: SolidFlags, extents: Extent[], tasksOf: (id: string) => SolidTasks | undefined) {
+  constructor(flags: SolidFlags, extents: Extent[], tasksOf: (id: string) => SolidTasks | undefined, stepped = false) {
     const rows = Math.max(1, Math.ceil(flags.ids.length / WIDTH));
     const t = floatTable(rows), u = floatTable(rows), a = floatTable(rows), r = floatTable(rows);
-    let reached = 0;
-    const startOf = new Float32Array(flags.ids.length).fill(-1);
     const middles = new Float32Array(flags.ids.length * 3);
     const tops = new Float32Array(flags.ids.length);
-    const all: { unit: number; start: number; finish: number; solid: number }[] = [];
-    flags.ids.forEach((id, k) => {
+    flags.ids.forEach((_, k) => {
       const e = extents[k];
-      const tasks = tasksOf(id)?.tasks ?? [];
-      for (const task of tasks) all.push({ ...task, solid: k });
-      const [one, two] = [tasks[0], tasks.length > 1 ? { start: tasks[1].start, finish: Math.max(...tasks.slice(1).map((x) => x.finish)), unit: tasks[1].unit } : undefined];
-      if (one) {
-        reached++;
-        startOf[k] = one.start;
-      }
-      t.data.set([one ? one.start : -1, one ? one.finish : -1, two ? two.start : -1, two ? two.finish : -1], 4 * k);
-      u.data.set([one?.unit ?? 0, two?.unit ?? 0, e?.zlo ?? 0, e?.zhi ?? 0], 4 * k);
+      u.data.set([0, 0, e?.zlo ?? 0, e?.zhi ?? 0], 4 * k);
       a.data.set([e?.ax ?? 1, e?.ay ?? 0, e?.alo ?? 0, e?.ahi ?? 0], 4 * k);
       if (e) middles.set([e.cx, e.cy, e.cz], 3 * k);
       if (e) tops[k] = e.zhi;
     });
-    for (const x of [t, u, a]) x.texture.needsUpdate = true;
+    a.texture.needsUpdate = true;
     this.times = t.texture;
     this.units = u.texture;
     this.axes = a.texture;
     this.reach = r.texture;
     this.reachData = r.data;
     this.ids = flags.ids;
-    this.reached = reached;
-    this.startOf = startOf;
+    this.startOf = new Float32Array(flags.ids.length);
     this.spans = t.data;
+    this.unitData = u.data;
     this.middles = middles;
     this.tops = tops;
+    this.setTasks(tasksOf, stepped);
+  }
+
+  /** Every solid's tasks written again, on the tables and the shader already there: what a change to the tasks alone needs. */
+  setTasks(tasksOf: (id: string) => SolidTasks | undefined, stepped = false): void {
+    this.reached = 0;
+    this.startOf.fill(-1);
+    const all: { unit: number; start: number; finish: number; solid: number }[] = [];
+    const many: { solid: number[]; from: number[]; tasks: SolidTasks['tasks'] } = { solid: [], from: [], tasks: [] };
+    this.ids.forEach((id, k) => {
+      const tasks = tasksOf(id)?.tasks ?? [];
+      // Steps have no units to pin over a block, so none are listed.
+      if (!stepped) for (const task of tasks) all.push({ ...task, solid: k });
+      if (stepped && tasks.length > 2) {
+        many.solid.push(k);
+        many.from.push(many.tasks.length);
+        many.tasks.push(...tasks);
+      }
+      const one = tasks[0];
+      const two = tasks.length > 1 ? { start: tasks[1].start, finish: stepped ? tasks[1].finish : Math.max(...tasks.slice(1).map((x) => x.finish)), unit: tasks[1].unit } : undefined;
+      if (one) {
+        this.reached++;
+        this.startOf[k] = one.start;
+      }
+      this.show(k, one, two);
+    });
+    this.many = many.solid.length
+      ? { solid: Int32Array.from(many.solid), from: Int32Array.from([...many.from, many.tasks.length]), starts: Float32Array.from(many.tasks, (x) => x.start), finishes: Float32Array.from(many.tasks, (x) => x.finish), units: Float32Array.from(many.tasks, (x) => x.unit), at: Int32Array.from(many.from) }
+      : null;
+    this.times.needsUpdate = true;
+    this.units.needsUpdate = true;
     this.unitTasks = new UnitTasks(all);
+  }
+
+  private show(k: number, one?: SolidTasks['tasks'][number], two?: SolidTasks['tasks'][number]): void {
+    this.spans[4 * k] = one ? one.start : -1;
+    this.spans[4 * k + 1] = one ? one.finish : -1;
+    this.spans[4 * k + 2] = two ? two.start : -1;
+    this.spans[4 * k + 3] = two ? two.finish : -1;
+    this.unitData[4 * k] = one?.unit ?? 0;
+    this.unitData[4 * k + 1] = two?.unit ?? 0;
+  }
+
+  /** Played in steps: each solid of more than two tasks shows the two about `now`, sent again only where one changed. */
+  stepTo(now: number): void {
+    const m = this.many;
+    if (!m) return;
+    let changed = false;
+    for (let i = 0; i < m.solid.length; i++) {
+      const at = pairAt(m.starts, m.from[i], m.from[i + 1], now, m.at[i]);
+      if (at === m.at[i]) continue;
+      m.at[i] = at;
+      const task = (k: number) => ({ start: m.starts[k], finish: m.finishes[k], unit: m.units[k] });
+      this.show(m.solid[i], task(at), task(at + 1));
+      changed = true;
+    }
+    if (!changed) return;
+    this.times.needsUpdate = true;
+    this.units.needsUpdate = true;
   }
 
   /**
@@ -272,10 +325,11 @@ export class PlayTable {
   firstStartIn(mesh: THREE.Mesh): number {
     const sol = mesh.geometry?.getAttribute('solid');
     if (!sol) return Infinity;
-    const s = sol.array as ArrayLike<number>;
+    // Its solids, once each, found on the first ask.
+    const solids = (mesh.userData.solidsIn ??= Int32Array.from(new Set(Array.from(sol.array as ArrayLike<number>, Math.round)))) as Int32Array;
     let first = Infinity;
-    for (let v = 0; v < s.length; v++) {
-      const t = this.startOf[Math.round(s[v])];
+    for (const k of solids) {
+      const t = this.startOf[k];
       if (t !== undefined && t >= 0 && t < first) first = t;
     }
     return first;

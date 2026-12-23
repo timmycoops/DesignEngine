@@ -33,6 +33,7 @@ function copyOf(node: Element, pictures: Map<HTMLCanvasElement, string>): Elemen
   if (node instanceof HTMLInputElement) {
     copy.setAttribute('value', node.value);
     if (node.checked) copy.setAttribute('checked', '');
+    else copy.removeAttribute('checked');
   }
   if (node instanceof HTMLTextAreaElement) copy.textContent = node.value;
   // A select shows the option it holds, not the first: the copy only knows by the attribute.

@@ -18,7 +18,7 @@ const THINNED_FROM = 100_000;
 const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 
 /** Frame intervals for `seconds`, as the view draws them. */
-async function frames(viewport: Viewport, seconds: number) {
+export async function frames(viewport: Viewport, seconds: number) {
   const intervals: number[] = [];
   await new Promise<void>((resolve) => {
     const start = performance.now();
@@ -45,7 +45,7 @@ function summarise(intervals: number[]) {
 }
 
 /** Sets a React-held input or select as a person would, so its onChange runs. */
-function setValue(el: HTMLInputElement | HTMLSelectElement | null, value: string, event: 'input' | 'change') {
+export function setValue(el: HTMLInputElement | HTMLSelectElement | null, value: string, event: 'input' | 'change') {
   if (!el) return;
   const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, value);

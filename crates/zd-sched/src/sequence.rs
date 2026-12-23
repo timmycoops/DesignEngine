@@ -155,10 +155,12 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
 
     // Each task's successors, with the wait that links them, and a count of what it still waits for.
     let mut after: Vec<Vec<(usize, usize)>> = vec![Vec::new(); tasks.len()];
-    let mut waiting: Vec<usize> = tasks.iter().map(|t| t.waits_on.len()).collect();
+    // Only the needed links: the rest are waited for already, through others (0134).
+    let mut waiting: Vec<usize> = vec![0; tasks.len()];
     for (t, task) in tasks.iter().enumerate() {
-        for (k, w) in task.waits_on.iter().enumerate() {
+        for (k, w) in task.waits_on.iter().enumerate().zip(plan.release.needed.of(t)).filter(|(_, need)| **need).map(|(w, _)| w) {
             after[w.on].push((t, k));
+            waiting[t] += 1;
         }
     }
 
