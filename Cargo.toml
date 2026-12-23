@@ -69,6 +69,15 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 [patch.crates-io]
 starlark = { path = "vendor/starlark" }
 
+# Debugging files keep the files and line numbers of our own code only, so a failed test still says where it broke. In
+# full, every test program had up to 600 MB of them beside it, and one build of the tests came to 46 GB; it's 20 GB now.
+# To step through our code in a debugger, build with CARGO_PROFILE_DEV_DEBUG=full set.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Build the C++ Manifold kernel and the BVH code optimised even in dev builds:
 # a debug Manifold makes every test and `tauri dev` session crawl.
 [profile.dev.package.manifold-csg-sys]
