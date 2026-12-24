@@ -239,8 +239,8 @@ export function NamesPage({
             {levels.length > 1 && <Choice value={level.level} options={levels.map((l) => l.level)} onChange={setLevel} label="The level whose names are shown" />}
             <span className={cn('min-w-0 flex-1', level.unnamed ? 'text-warning' : 'text-muted-foreground')} data-slot="names-wanting">
               {level.unnamed > 0 && <span className="mr-1 inline-block size-2.5 rounded-sm" style={{ background: css(WANTS_NAME) }} />}
-              {level.agree && !known.some((x) => same(x.level, level.level))
-                ? `Every pit goes by the same ${level.level.toLowerCase()} names, so none is needed.`
+              {level.agree
+                ? `Every pit goes by the same ${level.level.toLowerCase()} names, so none is needed${known.some((x) => same(x.level, level.level)) ? ' but those you want' : ''}.`
                 : level.unnamed
                   ? `${n(level.unnamed)} ${level.unnamed === 1 ? 'leaf has' : 'leaves have'} no shared name: dashed here, red on the pit.`
                   : `Every ${level.seams ? 'coal seam' : level.level.toLowerCase()} has its name.`}

@@ -217,10 +217,10 @@ impl Of<'_> {
         let mut stretches = self.stretches(k, block, &wants);
         let sets: Vec<BTreeSet<usize>> = stretches.iter().map(|s| self.lv_words(s, k, &wants)).collect();
         let agree = merged(&sets).len() <= 1;
-        let named = self.lv.names.list.iter().any(|x| x.level == k);
-        let unnamed: Vec<usize> = if agree && !named { Vec::new() } else { (0..self.lv.at.len()).filter(|&r| wants[self.lv.at[r][k]] && self.lv.name_of(k, r).is_none()).collect() };
+        // Where every pit goes by the same words, a name is only ever a planner's choice: nothing else wants one.
+        let unnamed: Vec<usize> = if agree { Vec::new() } else { (0..self.lv.at.len()).filter(|&r| wants[self.lv.at[r][k]] && self.lv.name_of(k, r).is_none()).collect() };
         for s in &mut stretches {
-            s.words = self.stack(s, k, &coal, &wants, !(agree && !named));
+            s.words = self.stack(s, k, &coal, &wants, !agree);
         }
         let mut out = StackLevel { level: k, seams, agree, stretches, unnamed, order: self.lv.names.list.iter().filter(|x| x.level == k).map(|x| x.name.clone()).collect(), ..StackLevel::default() };
         if !out.unnamed.is_empty() {

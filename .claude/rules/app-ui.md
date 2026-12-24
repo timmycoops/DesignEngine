@@ -79,7 +79,9 @@ changes the map here first, in its own decision.
   beside the dependencies' Lines. The
   timeline stays mounted while the run is ready, hidden off Play, so the date carries across pages.
   **Dependencies** (0134) has three sheets, Lines, Table and Release logic. Lines (`DependencyPad.tsx`) is text in the
-  path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
+  path pad's own editor, a page a set, Between pits, and Names (`NamesPage.tsx`, its text `namesText.ts`, the stacks drawn
+  by `NameStacks.tsx`; a name's colour is `nameLook.ts`'s, the same on its line, in the stacks and on the pit, red kept for
+  what wants a name); what the pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
   **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with

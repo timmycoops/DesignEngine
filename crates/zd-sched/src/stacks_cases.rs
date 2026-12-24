@@ -98,19 +98,18 @@ fn a_seam_is_matched_by_its_order_below_one_that_is_named() {
     assert_eq!(at(&stacks(&three_pits(), &rows(&more)).unwrap(), 3).unnamed.len(), 6);
 }
 
-/// Pits that use the same words need no names, and nothing is flagged; once one is named, the rest are.
+/// Pits that use the same words need no names, and nothing is flagged, whether or not a planner names one of them.
 #[test]
 fn pits_with_the_same_words_need_no_names() {
     let t = pits(&[("A", &[("1", "U M L"), ("2", "U L")]), ("B", &[("1", "U M L"), ("2", "M L")])], None, &["U", "M", "L"]);
     let s = stacks(&t, &[]).unwrap();
     let l = at(&s, 3);
     assert!(l.agree && l.unnamed.is_empty() && l.suggested.is_empty() && l.unmatched.is_empty());
-    // U is on three strips; named, M and L are asked for: three M and four L.
     let s = stacks(&t, &rows(&[("Upper", "seam: U")])).unwrap();
     let l = at(&s, 3);
-    assert_eq!(l.unnamed.len(), 3 + 4);
-    assert_eq!(said(l), ["M (new) ← seam: M", "L (new) ← seam: L"]);
-    assert_eq!(l.order, ["Upper", "M", "L"]);
+    assert!(l.agree && l.unnamed.is_empty() && l.suggested.is_empty() && l.unmatched.is_empty());
+    assert_eq!(l.order, ["Upper"]);
+    assert_eq!(l.stretches.iter().flat_map(|s| &s.words).filter(|w| w.name.is_some()).map(|w| w.word.as_str()).collect::<std::collections::BTreeSet<_>>(), ["U"].into());
 }
 
 /// The same count, the same partings: matched by order, whatever the words. And a word that's another seam in the next
@@ -180,4 +179,18 @@ fn names_come_from_a_column_and_a_typed_place_wins() {
     let kind = |_: &str, seam: &str| Some(if seam.starts_with('W') { "Waste" } else { "Coal" });
     let t = pits(&[("A", &[("1", "U W1 M W2 L")])], Some(("Material", &kind)), &["U", "W1", "M", "W2", "L"]);
     assert!(at(&stacks(&t, &[]).unwrap(), 3).columns.is_empty());
+}
+
+/// The stacks at the large mine's size (140,000 blocks, two seams, and pits that don't agree): `cargo test --release -p
+/// zd-sched stacks_cases::timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn timing_the_stacks_at_the_large_mine_s_size() {
+    let t = crate::tasks::tests::strip_table(140, 1_000);
+    for (said, names) in [("no names", &[][..]), ("one of two named", &[("Upper", "seam: U")][..]), ("both named", &[("Upper", "seam: U"), ("Lower", "seam: L")][..])] {
+        let rows = rows(names);
+        let started = std::time::Instant::now();
+        let s = stacks(&t, &rows).unwrap();
+        println!("{said}: {} leaves, {} levels, {} stretches in {:.0} ms", t.rows(), s.levels.len(), s.levels.iter().map(|l| l.stretches.len()).sum::<usize>(), started.elapsed().as_secs_f64() * 1000.0);
+    }
 }

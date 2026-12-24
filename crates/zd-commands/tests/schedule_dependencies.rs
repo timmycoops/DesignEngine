@@ -368,6 +368,20 @@ fn suggested_names_taken_leave_nothing_without_one() {
     assert_eq!(v.names.len(), 2);
 }
 
+/// The page's notes are kept with their rows, one on a row of its own too, and read as no name.
+#[test]
+fn a_note_on_the_names_is_kept() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nprocess order,,\n");
+    let names = json!([{ "name": "", "place": "", "note": "From the 2026 model" }, { "name": "Upper", "place": "pit: North; seam: U", "note": "Top ply only" }, { "name": "Upper", "place": "pit: South; seam: VU1" }]);
+    s.run("schedule.set_names", json!({ "schedule": id, "names": names })).unwrap();
+    assert_eq!(cells(&s, id, "names", "note"), ["From the 2026 model", "Top ply only", ""]);
+    let v = schedule_name_stacks(s.setups(), s.project(), id).unwrap();
+    assert_eq!((v.names.len(), v.names[0].leaves, v.refused.len()), (1, 4 + 2, 0));
+    // Nothing at all is still refused.
+    assert!(s.run("schedule.set_names", json!({ "schedule": id, "names": [{ "name": "", "place": "" }] })).is_err());
+}
+
 /// A level's names on the pit: each solid's name, and the ones that want one.
 #[test]
 fn names_and_places_without_one_are_on_the_pit() {

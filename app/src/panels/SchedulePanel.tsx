@@ -298,8 +298,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           const paint = new Map(keep.map(([id, k]) => [id, k < 0 ? WANTS_NAME : colourAt(k)]));
           setReachIds(keep.map(([id]) => id));
           viewportNow()?.showReach({ levelOf: new Map(keep.map(([id]) => [id, 2])), colour: colourAt(0), paint, flat: keep.length > 0 });
-          const what = one >= 0 ? `${r.names[one]} on the pit: ${keep.filter(([, k]) => k === one).length.toLocaleString()} solids` : `${r.names.length} shared name${r.names.length === 1 ? '' : 's'} on the pit: ${r.leaves[0].toLocaleString()} leaves named`;
-          sayReach(ok(`${what}${r.leaves[1] ? `; ${r.leaves[1].toLocaleString()} want a name, in red` : ''}`));
+          const what = one >= 0 ? `${r.names[one]} on the pit` : `${r.names.length} shared name${r.names.length === 1 ? '' : 's'} on the pit: ${r.leaves[0].toLocaleString()} leaves named`;
+          sayReach(ok(`${what}${r.leaves[1] ? `; ${r.leaves[1].toLocaleString()} leaves want a name, in red` : ''}`));
         })
         .catch((e) => {
           if (!live) return;

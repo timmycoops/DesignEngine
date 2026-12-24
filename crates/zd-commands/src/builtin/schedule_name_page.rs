@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{Body, Object, ObjectId, ObjectKind, Project, Table};
+use zd_core::{Body, ObjectId, ObjectKind, Project};
 use zd_sched::names::{name_rows_each, shared_name_refused};
-use zd_sched::{Stacks, stacks};
+use zd_sched::stacks;
 
-use super::schedule_held::SetupCache;
+use super::schedule_held::{KeptStacks, SetupCache};
 use super::schedule_names::{Setup, few, name_named_in, invalid};
 use super::schedule_setup::checked_as_is;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -232,7 +232,11 @@ pub struct NameColumnView {
 }
 
 /// The names worked out on a schedule's table, its calculated columns and groupings on it, whether or not its check passes.
-fn stacks_of(held: &SetupCache, project: &Project, id: ObjectId) -> Result<(Arc<Object>, Arc<Table>, Stacks), String> {
+fn stacks_of(held: &SetupCache, project: &Project, id: ObjectId) -> Result<KeptStacks, String> {
+    held.stacked(project, id, || stacks_made(held, project, id))
+}
+
+fn stacks_made(held: &SetupCache, project: &Project, id: ObjectId) -> Result<KeptStacks, String> {
     let (o, table_object, t, checked) = checked_as_is(held, project, id, None)?;
     let Body::Schedule(s) = &o.body else { unreachable!("checked as a schedule") };
     let names = s.names.and_then(|n| project.object(n)).and_then(|n| if let Body::Table(t) = &n.body { Some(t.clone()) } else { None });
@@ -249,7 +253,7 @@ fn stacks_of(held: &SetupCache, project: &Project, id: ObjectId) -> Result<(Arc<
     let mut out = if groups.list.is_empty() { stacks(&worked, &rows) } else { stacks(&groups.on(&worked), &rows) }?;
     out.refused.extend(refused);
     out.refused.sort();
-    Ok((table_object.clone(), t, out))
+    Ok((table_object.clone(), t, Arc::new(out)))
 }
 
 /// What a schedule's pits stack and what it's called, with names suggested for what has none.

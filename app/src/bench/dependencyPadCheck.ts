@@ -289,8 +289,8 @@ export async function checkDependencyPad(viewport: Viewport, asked: string, log:
   const gone = await wrote(() => wanting().length > 0 && wanting());
   expect("South's names taken out: its coal wants names, and no waste does", !!gone && !!(gone as string[]).length && (gone as string[]).every((w) => /^South/.test(w) && / (VU1|VU2|VL|K1|K2)$/.test(w)) && (await changes()) === made + 1, gone);
   // Six strips of three seams and four of two, six blocks each.
-  await until(() => /156 want a name, in red/.test(document.body.textContent ?? ''));
-  expect('and is counted red on the pit: 156 leaves', /156 want a name, in red/.test(document.body.textContent ?? '') && namesPage()?.dataset.unnamed === '156', namesPage()?.dataset.unnamed);
+  await until(() => /156 leaves want a name, in red/.test(document.body.textContent ?? ''));
+  expect('and is counted red on the pit: 156 leaves', /156 leaves want a name, in red/.test(document.body.textContent ?? '') && namesPage()?.dataset.unnamed === '156', namesPage()?.dataset.unnamed);
   results.suggested = suggestions();
   results.unmatched = q('[data-slot="names-unmatched"]')?.textContent ?? '';
   await picture('10-names-missing');
