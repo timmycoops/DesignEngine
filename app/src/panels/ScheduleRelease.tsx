@@ -3,7 +3,7 @@
 // (`useRelease`), the Dependencies page says what each line adds and what a picked block waits for (`ReleasePanel`), and
 // the clock runs over the pit (`ReleaseClock`). A line is left out here to see what the pit does without it: nothing is
 // written until it's switched off in the table.
-import { Pause, Play, SkipBack, StepBack, StepForward } from 'lucide-react';
+import { Focus, Pause, Play, SkipBack, StepBack, StepForward } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three/webgpu';
 import { type ReleaseView, type ReleaseWhyView, scheduleRelease, scheduleReleaseWhy } from '@/bridge';
@@ -11,7 +11,7 @@ import { Check, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { play, PLAY_COLOURS, PLAY_LOOKS, setPlayLook, setPlaySpeed, WHEN_RAMP } from '@/viewport/schedulePlay';
 import { useWorkspace } from '@/workspace/context';
-import { doneBefore, lineAdds, lineFilled, standing, stepBars } from './releaseSteps';
+import { doneBefore, lineAdds, lineGaps, placesOf, standing, stepBars } from './releaseSteps';
 
 const n = (x: number) => x.toLocaleString('en-AU');
 const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
@@ -247,7 +247,11 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
                   </span>
                   <span className="block text-muted-foreground">
                     {lineAdds(l, view.lines)}
-                    {l.filled > 0 && <span className="block">{lineFilled(l.filled)}</span>}
+                    {lineGaps(l.gaps).map((words) => (
+                      <span key={words} className="block">
+                        {words}
+                      </span>
+                    ))}
                   </span>
                 </span>
               </div>
@@ -325,7 +329,7 @@ const typing = (t: EventTarget | null) => {
 /** The clock over the pit: play and pause, a step back and on, the step dragged (Space plays, ← → step), and every block
  * coloured by the step it's released on. */
 export function ReleaseClock({ release }: { release: Release }) {
-  const { viewportNow } = useWorkspace();
+  const { viewportNow, zoomTo } = useWorkspace();
   const { view, clock, took, busy, off } = release;
   const now = useSyncExternalStore(clock.on, clock.now);
   const [playing, setPlaying] = useState(false);
@@ -443,6 +447,17 @@ export function ReleaseClock({ release }: { release: Release }) {
   }, [byStep, view, viewportNow]);
 
   const step = Math.min(steps, Math.floor(now + 1e-6));
+  // The places the step's released blocks are in, gone to in turn: far out on a big mine they're a few pixels each.
+  const [place, setPlace] = useState<{ view: ReleaseView; step: number; at: number; of: number } | null>(null);
+  const zoomed = place && place.view === view && place.step === step ? place : null;
+  const zoomToReleased = () => {
+    const out = viewportNow()?.releasedAt(step);
+    if (!view || !out || out.ids.length === 0) return;
+    const places = placesOf(out.at, out.reach);
+    const at = zoomed ? (zoomed.at + 1) % places.length : 0;
+    zoomTo(places[at].map((k) => out.ids[k]));
+    setPlace({ view, step, at, of: places.length });
+  };
   const bars = useMemo(() => (view ? stepBars(view.released, view.steps) : []), [view]);
   if (!view) return null;
   return (
@@ -471,7 +486,15 @@ export function ReleaseClock({ release }: { release: Release }) {
           <StepForward className="size-4" />
         </PanelButton>
         <span className="ml-2 font-semibold tabular-nums">{step >= steps ? 'All done' : `Step ${n(step + 1)} of ${n(steps)}`}</span>
-        <PanelButton variant="ghost" className={cn('ml-auto h-7 px-2', byStep && 'bg-accent')} aria-pressed={byStep} title="Every block in the colour of the step it is first released on, early blue to late red" onClick={() => setByStep(!byStep)} data-slot="release-by-step">
+        <PanelButton variant="ghost" className="ml-auto h-7 px-2" disabled={step >= steps} title="Takes the view to the blocks released on this step; again for the next place they're in" onClick={zoomToReleased} data-slot="release-zoom" data-place={zoomed ? `${zoomed.at + 1}/${zoomed.of}` : ''}>
+          <Focus className="size-4" /> Zoom to released
+          {zoomed && zoomed.of > 1 && (
+            <span className="text-muted-foreground tabular-nums">
+              {zoomed.at + 1} of {zoomed.of}
+            </span>
+          )}
+        </PanelButton>
+        <PanelButton variant="ghost" className={cn('h-7 px-2', byStep && 'bg-accent')} aria-pressed={byStep} title="Every block in the colour of the step it is first released on, early blue to late red" onClick={() => setByStep(!byStep)} data-slot="release-by-step">
           {byStep && <span className="inline-block h-2.5 w-20 rounded-sm" style={{ background: `linear-gradient(to right, ${WHEN_RAMP.join(',')})` }} />} Colour by step
         </PanelButton>
         <Select className="h-7 w-52" value={speed} aria-label="How fast it plays" onChange={(e) => setSpeed(e.target.value)} data-slot="release-speed">

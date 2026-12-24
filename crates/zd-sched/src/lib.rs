@@ -6,7 +6,10 @@
 //! - [`tasks`]: a task is a process on a leaf, wherever the leaf has that process's quantity (or on a blast unit's
 //!   leaves at once); the dependencies' rules link them, each link naming its rule.
 //! - [`deps`]: the dependencies table, a row a rule: process order, down the stack, along the strip, across strips,
-//!   blast unit, hold and link, each with its lag.
+//!   blast unit, hold, link and before, each with its lag.
+//! - [`before`]: one place before another (0134): the two places a row names, strips counted and gaps filled.
+//! - [`names`]: one shared name for what different pits call by different words, and the deposit's order they give.
+//! - [`sets`]: named pages of rules, each pit using one.
 //! - [`groups`]: the schedule's own groupings of the leaves (0122), made by the Groups table without touching the table.
 //! - [`params`]: setup cells naming a parameter's column (`Area settings › lag_days`), read for each record (0122, D2b).
 //! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits, its rate.
@@ -22,10 +25,13 @@
 //! totals by construction. No UI here, f64 throughout, the same inputs give the same schedule.
 
 pub mod assign;
+pub mod before;
 pub mod calendar;
 pub mod deps;
 pub mod fields;
 pub mod groups;
+pub mod names;
+pub mod sets;
 pub mod params;
 pub mod paths;
 pub mod sorts;
@@ -39,6 +45,8 @@ mod groups_cases;
 mod params_cases;
 #[cfg(test)]
 mod deps_cases;
+#[cfg(test)]
+mod before_cases;
 pub mod inputs;
 pub mod periods;
 pub mod release;
@@ -47,6 +55,7 @@ pub mod setup;
 pub mod tasks;
 
 pub use assign::{Assign, Fit};
+pub use before::{Gaps, tasks_without};
 pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};
 pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows_from_table};
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock, clocks_from_words, clocks_words};
@@ -57,6 +66,8 @@ pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
 pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check};
 pub use paths::{PathRow, Reach, Step, paths_from_table};
+pub use names::{NameRow, Names, name_rows_from_table};
+pub use sets::{SetRow, set_rows_from_table};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
-pub use tasks::{Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_setup, plan_tasks_with};
+pub use tasks::{Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};

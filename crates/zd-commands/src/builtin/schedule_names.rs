@@ -2,7 +2,8 @@
 //! `schedule.save_grouping` make one, change it or give it another name, `schedule.delete_sort` and
 //! `schedule.delete_grouping` take one away. A rename follows everywhere the scenario names it (its path lines, its
 //! other sorts and groups, its rates, its dependencies and the parameter tables its setup reads) in the same undo; one
-//! still in use is not deleted, and the refusal says where it's used.
+//! still in use is not deleted, and the refusal says where it's used. A scenario's sets of dependencies and its shared
+//! names (decision 0134) go the same way: `schedule.save_set`, `delete_set`, `save_name` and `delete_name`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -72,6 +73,12 @@ impl<'a> PartRows<'a> {
         self.changed = true;
     }
 
+    /// Rows put in above the row at `to`, at the end where that's how many there are.
+    fn insert(&mut self, to: usize, cells: &[BTreeMap<String, String>]) {
+        self.replace(&[], cells);
+        self.rows[to..].rotate_right(cells.len());
+    }
+
     /// The change that writes it back, if it changed: its table revised, or made as the schedule's own.
     fn written(&self, inputs: &Inputs<'_>, o: &Object, s: &mut Schedule) -> Result<Vec<Change>, CommandError> {
         if !self.changed {
@@ -97,9 +104,9 @@ impl<'a> PartRows<'a> {
     }
 }
 
-/// How a cell of the setup names a sort or a grouping.
+/// How a cell of the setup names a sort, a grouping, a set or a shared name.
 #[derive(Clone, Copy)]
-enum Naming {
+enum Naming<'n> {
     /// Filter words, by a part's name: `strip: 1-5; Area: North`.
     Filter,
     /// A path line's order or a sort's: a comma list, a way round after each name.
@@ -110,9 +117,12 @@ enum Naming {
     Whole,
     /// Names set off by strokes, or one alone: `strip / Mining group`.
     Strokes,
+    /// In the list of a level's filter words, alone or as `to Upper`, `!Upper` or an end of `Upper-Lower`; words with no
+    /// part named are that list.
+    Word(&'n str),
 }
 
-impl Naming {
+impl Naming<'_> {
     /// The cell with `old` named `new`, the rest of it as written; none where it doesn't name it.
     fn renamed(self, cell: &str, old: &str, new: &str) -> Option<String> {
         // One name inside its words, the spaces round it and what follows it kept.
@@ -140,13 +150,47 @@ impl Naming {
             Naming::List => each(',', &|item| put(item, item.trim().eq_ignore_ascii_case(old))),
             Naming::Order => each(',', &|item| put(item, directed(item).0.eq_ignore_ascii_case(old))),
             Naming::Filter => each(';', &|item| put(item, item.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(old)))),
+            Naming::Word(level) => {
+                let word = |item: &str| -> Option<String> {
+                    let start = item.len() - item.trim_start().len();
+                    let after = |s: &str| s.len() - s.trim_start().len();
+                    let mut from = start;
+                    if item[from..].starts_with('!') {
+                        from += 1 + after(&item[from + 1..]);
+                    }
+                    let bare = item[from..].trim_end();
+                    let is = |w: &str| w.trim().eq_ignore_ascii_case(old);
+                    let put = |a: usize, w: &str| {
+                        let a = a + after(w);
+                        Some(format!("{}{new}{}", &item[..a], &item[a + old.len()..]))
+                    };
+                    if is(bare) {
+                        return put(from, bare);
+                    }
+                    if bare.get(..3).is_some_and(|t| t.eq_ignore_ascii_case("to ")) && is(&bare[3..]) {
+                        return put(from + 3, &bare[3..]);
+                    }
+                    // Both ends where both are it.
+                    let dash = bare.match_indices('-').map(|(i, _)| i).find(|&i| is(&bare[..i]) || is(&bare[i + 1..]))?;
+                    let end = |w: &str| if is(w) { format!("{}{new}{}", &w[..after(w)], &w[after(w) + old.len()..]) } else { w.to_string() };
+                    Some(format!("{}{}-{}{}", &item[..from], end(&bare[..dash]), end(&bare[dash + 1..]), &item[from + bare.len()..]))
+                };
+                let list = |words: &str| -> Option<String> {
+                    let new: Vec<Option<String>> = words.split(',').map(word).collect();
+                    new.iter().any(Option::is_some).then(|| words.split(',').zip(new).map(|(was, now)| now.unwrap_or_else(|| was.to_string())).collect::<Vec<_>>().join(","))
+                };
+                if !cell.contains(':') {
+                    return list(cell);
+                }
+                each(';', &|item| item.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(level)).and_then(|(k, words)| Some(format!("{k}:{}", list(words)?))))
+            }
         }
     }
 }
 
 /// Where a scenario's own tables name a grouping: the part, the column and how. A groups row's `value` names one only
 /// for a way that reads filter words or a field, so it's read by its `how`.
-const GROUPING_NAMED_IN: [(&str, &str, Naming); 13] = [
+const GROUPING_NAMED_IN: [(&str, &str, Naming); 15] = [
     ("paths", "place", Naming::Filter),
     ("paths", "order", Naming::Order),
     ("paths", "group", Naming::Strokes),
@@ -158,12 +202,27 @@ const GROUPING_NAMED_IN: [(&str, &str, Naming); 13] = [
     ("dependencies", "group", Naming::Whole),
     ("dependencies", "horizon", Naming::Whole),
     ("dependencies", "within", Naming::List),
+    ("sets", "pits", Naming::Filter),
+    ("names", "where", Naming::Filter),
     ("groups", "where", Naming::Filter),
     ("groups", "value", Naming::Filter),
 ];
 
 /// Where a sort is named: a path line's order.
 const SORT_NAMED_IN: [(&str, &str, Naming); 1] = [("paths", "order", Naming::Order)];
+
+/// Where a set is named: the rules that are of it.
+const SET_NAMED_IN: [(&str, &str, Naming); 1] = [("dependencies", "set", Naming::Whole)];
+
+/// Where a shared name of a level is named: a rule's places and horizon, and a set's pits where they're of that level.
+fn name_named_in(level: &str, pits: bool) -> Vec<(&'static str, &'static str, Naming<'_>)> {
+    let word = Naming::Word(level);
+    let mut out = vec![("dependencies", "where", word), ("dependencies", "from", word), ("dependencies", "to", word), ("dependencies", "at", Naming::Whole)];
+    if pits {
+        out.push(("sets", "pits", word));
+    }
+    out
+}
 
 /// A schedule and what of it a name may be in: its own tables, and the parameter tables its setup reads.
 struct Setup<'a> {
@@ -179,7 +238,7 @@ impl<'a> Setup<'a> {
         let Body::Schedule(s) = &o.body else {
             return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() });
         };
-        let parts = ["paths", "sorts", "rates", "dependencies", "groups"].into_iter().map(|p| PartRows::read(inputs, &o.name, s, p)).collect::<Result<Vec<_>, _>>()?;
+        let parts = ["paths", "sorts", "rates", "dependencies", "groups", "sets", "names"].into_iter().map(|p| PartRows::read(inputs, &o.name, s, p)).collect::<Result<Vec<_>, _>>()?;
         let params = inputs
             .objects()
             .filter(|t| matches!(t.body, Body::ParameterTable(_)) && reads_table(inputs, s, t))
@@ -228,7 +287,7 @@ impl<'a> Setup<'a> {
     }
 
     /// Every cell naming `old`, given to `each` as the part, its row and the cell renamed `new`; what it names it as.
-    fn cells(parts: &mut [PartRows<'a>], at: &[(&str, &str, Naming)], old: &str, new: &str, mut each: impl FnMut(&mut PartRows<'a>, usize, usize, String)) {
+    fn cells(parts: &mut [PartRows<'a>], at: &[(&str, &str, Naming<'_>)], old: &str, new: &str, mut each: impl FnMut(&mut PartRows<'a>, usize, usize, String)) {
         for &(part, column, how) in at {
             let p = parts.iter_mut().find(|p| p.part == part).expect("a part read");
             let Some(k) = p.at(column) else { continue };
@@ -249,13 +308,15 @@ impl<'a> Setup<'a> {
     }
 
     /// Where a name is used, in a planner's words, each once.
-    fn uses(&mut self, at: &[(&str, &str, Naming)], name: &str) -> Vec<String> {
+    fn uses(&mut self, at: &[(&str, &str, Naming<'_>)], name: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         Setup::cells(&mut self.parts, at, name, name, |p, r, _, _| {
             let said = match p.part {
                 "paths" => format!("{}'s line {}", p.cell(r, "unit"), p.cell(r, "line")),
                 "sorts" => format!("the sort {}", p.cell(r, "sort")),
                 "groups" => format!("the grouping {}", p.cell(r, "grouping")),
+                "sets" => format!("the set {}", p.cell(r, "set")),
+                "names" => format!("the shared name {}", p.cell(r, "name")),
                 "dependencies" => format!("the rule {} (dependencies row {})", p.cell(r, "rule"), r + 1),
                 part => format!("{part} row {}", r + 1),
             };
@@ -276,7 +337,7 @@ impl<'a> Setup<'a> {
     }
 
     /// Renames everywhere it's used: how many cells, the paths' own counted by line.
-    fn rename(&mut self, at: &[(&str, &str, Naming)], old: &str, new: &str) -> usize {
+    fn rename(&mut self, at: &[(&str, &str, Naming<'_>)], old: &str, new: &str) -> usize {
         let mut n = 0;
         Setup::cells(&mut self.parts, at, old, new, |p, r, k, cell| {
             p.rows[r][k] = cell;
@@ -312,25 +373,30 @@ fn few(list: &[String]) -> String {
 /// A sort or a grouping of the scenario's own, and where it's used, in words: what a delete is refused by.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NameUsesView {
-    /// `sort` or `grouping`.
+    /// `sort`, `grouping`, `set` or `name`.
     pub kind: &'static str,
     pub name: String,
     pub uses: Vec<String>,
 }
 
-/// Every sort and grouping of a schedule with where it's used, each kind in its table's order.
+/// Every sort, grouping, set and shared name of a schedule with where it's used, each kind in its table's order.
 pub fn schedule_name_uses(project: &Project, id: ObjectId) -> Result<Vec<NameUsesView>, String> {
     let inputs = Inputs::new(project, Default::default());
     let mut setup = Setup::read(&inputs, id).map_err(|e| e.to_string())?;
     let mut out: Vec<NameUsesView> = Vec::new();
-    for (part, kind) in [("sorts", "sort"), ("groups", "grouping")] {
+    for (part, kind) in [("sorts", "sort"), ("groups", "grouping"), ("sets", "set"), ("names", "name")] {
         let p = setup.part(part);
         let names: Vec<String> = (0..p.rows.len()).map(|r| p.cell(r, kind).to_string()).filter(|n| !n.is_empty()).collect();
         for name in names {
             if out.iter().any(|x| x.kind == kind && x.name.eq_ignore_ascii_case(&name)) {
                 continue;
             }
-            let uses = if kind == "sort" { setup.uses(&SORT_NAMED_IN, &name) } else { setup.grouping_uses(&name) };
+            let uses = match kind {
+                "sort" => setup.uses(&SORT_NAMED_IN, &name),
+                "set" => setup.uses(&SET_NAMED_IN, &name),
+                "name" => setup.name_uses(&inputs, &name).map_err(|e| e.to_string())?,
+                _ => setup.grouping_uses(&name),
+            };
             out.push(NameUsesView { kind, name, uses });
         }
     }
@@ -656,6 +722,281 @@ impl Command for DeleteGrouping {
     }
 }
 
+impl Setup<'_> {
+    /// The level a shared name is of, as its rows' `where` says: the lowest it names; and whether that's above the strip.
+    /// None where there's no table yet, or none of its levels is named.
+    fn level_of_name(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Option<(String, bool)>, CommandError> {
+        let Some(table) = self.table(inputs)? else { return Ok(None) };
+        let levels = zd_core::leaves::levels(table);
+        let strip = zd_sched::tasks::strip_and_block(&levels).map_or(0, |x| x.0);
+        let names = self.part("names");
+        let low = names.named("name", name).iter().flat_map(|&r| names.cell(r, "where").split(';')).filter_map(|w| levels.iter().position(|l| w.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(l)))).max();
+        Ok(low.map(|k| (levels[k].clone(), k < strip)))
+    }
+
+    /// Where a shared name is used.
+    fn name_uses(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Vec<String>, CommandError> {
+        let Some((level, pits)) = self.level_of_name(inputs, name)? else { return Ok(Vec::new()) };
+        Ok(self.uses(&name_named_in(&level, pits), name))
+    }
+}
+
+/// `schedule.save_set` (0134): a set of dependencies made, changed or renamed: its name and the pits that go by it, their
+/// words at the level above the strip or filter words where a pit is a grouping. A new name follows in every dependency of
+/// it. One undo.
+pub struct SaveSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSetParams {
+    pub schedule: ObjectId,
+    /// Its name; a set of this name already is changed.
+    pub name: String,
+    /// The pits that use it, `North, East` or `Area: North`; empty for none yet; left out, as they were.
+    #[serde(default)]
+    pub pits: Option<String>,
+    /// The name of the set changed, where it gets another.
+    #[serde(default)]
+    pub was: Option<String>,
+}
+
+impl Command for SaveSet {
+    type Params = SaveSetParams;
+    const NAME: &'static str = "schedule.save_set";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make, change or rename a set of dependencies and the pits that go by it; a rename follows in every dependency of it",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![
+                Field::new("name", FieldType::Text, "Its name"),
+                Field::new("pits", FieldType::Text, "The pits that use it: North, East, or Area: North where a pit is a grouping; left out, as they were"),
+                Field::new("was", FieldType::Text, "The name of the set changed, where it gets another"),
+            ],
+            outputs: vec![Field::object("sets", ObjectKind::Table, "The Sets table")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let mut setup = Setup::read(inputs, p.schedule)?;
+        let name = p.name.trim().to_string();
+        if let Some(why) = zd_sched::sets::set_name_refused(&name) {
+            return Err(invalid(why));
+        }
+        let was = p.was.as_deref().map(str::trim).filter(|w| !w.is_empty());
+        let sets = setup.part("sets");
+        let at = sets.named("set", was.unwrap_or(&name));
+        if let (Some(w), true) = (was, at.is_empty()) {
+            return Err(invalid(format!("{} has no set named {w}", setup.o.name)));
+        }
+        let own = at.first().map(|&r| sets.cell(r, "set").to_string());
+        if own.as_ref().is_some_and(|w| !w.eq_ignore_ascii_case(&name)) && !sets.named("set", &name).is_empty() {
+            return Err(invalid(format!("{} has a set named {name} already", setup.o.name)));
+        }
+        let pits = p.pits.as_deref().map(|x| x.trim().to_string()).or_else(|| at.first().map(|&r| sets.cell(r, "pits").to_string())).unwrap_or_default();
+        if pits.contains(':') {
+            zd_core::filter_from_words(&pits).map_err(|e| invalid(format!("pits: {e}")))?;
+        }
+        let n = own.as_deref().filter(|w| *w != name).map(|w| setup.rename(&SET_NAMED_IN, w, &name)).unwrap_or(0);
+        let used = if pits.is_empty() { "used by no pit yet".to_string() } else { format!("used by {pits}") };
+        let said = match own {
+            None => format!("made the set {name}, {used}"),
+            Some(w) if w == name => format!("the set {name} is {used}"),
+            Some(w) => format!("the set {w} is now {name}, {used}{}", followed(n)),
+        };
+        let sets = setup.part("sets");
+        match (at.first(), sets.at("set"), sets.at("pits")) {
+            (Some(&r), Some(i), Some(k)) => {
+                (sets.rows[r][i], sets.rows[r][k]) = (name, pits);
+                sets.changed = true;
+            }
+            _ => sets.replace(&at, &[[("set".to_string(), name), ("pits".to_string(), pits)].into()]),
+        }
+        setup.written(inputs, said)
+    }
+}
+
+/// `schedule.delete_set` (0134): a set taken away; refused while a dependency is of it, saying which. One undo.
+pub struct DeleteSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteSetParams {
+    pub schedule: ObjectId,
+    pub name: String,
+}
+
+impl Command for DeleteSet {
+    type Params = DeleteSetParams;
+    const NAME: &'static str = "schedule.delete_set";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Delete a set of dependencies; refused while a dependency is of it, saying which",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![Field::new("name", FieldType::Text, "Its name")],
+            outputs: vec![Field::object("sets", ObjectKind::Table, "The Sets table, the set gone")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let mut setup = Setup::read(inputs, p.schedule)?;
+        let at = setup.part("sets").named("set", p.name.trim());
+        let Some(&r) = at.first() else { return Err(invalid(format!("{} has no set named {}", setup.o.name, p.name.trim()))) };
+        let name = setup.part("sets").cell(r, "set").to_string();
+        let uses = setup.uses(&SET_NAMED_IN, &name);
+        if !uses.is_empty() {
+            return Err(invalid(format!("{name} is in use, so it isn't deleted: {}", few(&uses))));
+        }
+        setup.part("sets").replace(&at, &[]);
+        setup.written(inputs, format!("deleted the set {name}"))
+    }
+}
+
+/// `schedule.save_name` (0134): a shared name made, changed, moved or renamed: the places it stands for, a row each
+/// (`pit: South; seam: VU1-VU2`), and its place in the deposit's order. A new name follows in the dependencies and sets
+/// that name it. One undo.
+pub struct SaveName;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveNameParams {
+    pub schedule: ObjectId,
+    /// Its name; a shared name of this already is changed.
+    pub name: String,
+    /// The places it stands for, each filter words; left out, as they were.
+    #[serde(default)]
+    pub places: Option<Vec<String>>,
+    /// The name it goes just above in the deposit's order, `""` for the bottom; left out, where it was, a new one at the
+    /// bottom.
+    #[serde(default)]
+    pub above: Option<String>,
+    /// The shared name changed, where it gets another.
+    #[serde(default)]
+    pub was: Option<String>,
+}
+
+impl Command for SaveName {
+    type Params = SaveNameParams;
+    const NAME: &'static str = "schedule.save_name";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Make, change, move or rename a shared name: one name for the bench, seam, strip or pit that different places call by different words; a rename follows in the dependencies and sets that name it",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![
+                Field::new("name", FieldType::Text, "Its name"),
+                Field::new("places", FieldType::Text, "The places it stands for, each filter words: pit: South; seam: VU1-VU2; left out, as they were"),
+                Field::new("above", FieldType::Text, "The name it goes just above in the deposit's order, top down; empty for the bottom; left out, where it was"),
+                Field::new("was", FieldType::Text, "The shared name changed, where it gets another"),
+            ],
+            outputs: vec![Field::object("names", ObjectKind::Table, "The Names table")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let mut setup = Setup::read(inputs, p.schedule)?;
+        let name = p.name.trim().to_string();
+        if let Some(why) = zd_sched::names::shared_name_refused(&name) {
+            return Err(invalid(why));
+        }
+        let was = p.was.as_deref().map(str::trim).filter(|w| !w.is_empty());
+        let names = setup.part("names");
+        let at = names.named("name", was.unwrap_or(&name));
+        if let (Some(w), true) = (was, at.is_empty()) {
+            return Err(invalid(format!("{} has no shared name {w}", setup.o.name)));
+        }
+        let own = at.first().map(|&r| names.cell(r, "name").to_string());
+        if own.as_ref().is_some_and(|w| !w.eq_ignore_ascii_case(&name)) && !names.named("name", &name).is_empty() {
+            return Err(invalid(format!("{} has a shared name {name} already", setup.o.name)));
+        }
+        let places: Option<Vec<String>> = p.places.as_ref().map(|x| x.iter().map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect());
+        if places.as_ref().map_or(own.is_none(), Vec::is_empty) {
+            return Err(invalid(format!("say where {name} is, like pit: South; seam: VU1-VU2{}", if own.is_some() { ", or delete the name instead" } else { "" })));
+        }
+        if let Some(e) = places.iter().flatten().find_map(|w| zd_core::filter_from_words(w).err()) {
+            return Err(invalid(format!("where: {e}")));
+        }
+        let above = p.above.as_deref().map(str::trim);
+        if let Some(a) = above.filter(|a| !a.is_empty())
+            && (setup.part("names").named("name", a).is_empty() || own.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(a)))
+        {
+            return Err(invalid(format!("{name} can't go above {a}: {}", if own.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(a)) { "it's the same name" } else { "there's no shared name of that" })));
+        }
+        let mut n = 0;
+        if let Some(w) = own.as_deref().filter(|w| *w != name)
+            && let Some((level, pits)) = setup.level_of_name(inputs, w)?
+        {
+            n = setup.rename(&name_named_in(&level, pits), w, &name);
+        }
+        let names = setup.part("names");
+        let (i, k) = (names.at("name"), names.at("where"));
+        let count = places.as_ref().map_or(at.len(), Vec::len);
+        // Its rows as they were with any column of the planner's own, or as given.
+        let rows: Vec<BTreeMap<String, String>> = match places {
+            Some(given) => given.into_iter().map(|w| [("name".to_string(), name.clone()), ("where".to_string(), w)].into()).collect(),
+            None => at.iter().map(|&r| names.columns.iter().cloned().zip(names.rows[r].iter().cloned()).map(|(c, v)| if c.eq_ignore_ascii_case("name") { (c, name.clone()) } else { (c, v) }).collect()).collect(),
+        };
+        match above {
+            None if i.is_some() && k.is_some() => names.replace(&at, &rows),
+            _ => {
+                names.replace(&at, &[]);
+                let to = above.filter(|a| !a.is_empty()).and_then(|a| names.named("name", a).first().copied()).unwrap_or(names.rows.len());
+                names.insert(to, &rows);
+            }
+        }
+        let said_places = format!("{count} place{}", if count == 1 { "" } else { "s" });
+        let said = match own {
+            None => format!("made the shared name {name}, {said_places}"),
+            Some(w) if w == name => format!("the shared name {name} has {said_places}"),
+            Some(w) => format!("the shared name {w} is now {name}, {said_places}{}", followed(n)),
+        };
+        setup.written(inputs, said)
+    }
+}
+
+/// `schedule.delete_name` (0134): a shared name taken away, every place of it; refused while a dependency or a set names
+/// it, saying which. One undo.
+pub struct DeleteName;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteNameParams {
+    pub schedule: ObjectId,
+    pub name: String,
+}
+
+impl Command for DeleteName {
+    type Params = DeleteNameParams;
+    const NAME: &'static str = "schedule.delete_name";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec {
+            name: Self::NAME,
+            summary: "Delete a shared name; refused while a dependency or a set names it, saying which",
+            inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
+            params: vec![Field::new("name", FieldType::Text, "Its name")],
+            outputs: vec![Field::object("names", ObjectKind::Table, "The Names table, the name's rows gone")],
+        }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
+        let mut setup = Setup::read(inputs, p.schedule)?;
+        let at = setup.part("names").named("name", p.name.trim());
+        let Some(&r) = at.first() else { return Err(invalid(format!("{} has no shared name {}", setup.o.name, p.name.trim()))) };
+        let name = setup.part("names").cell(r, "name").to_string();
+        let uses = setup.name_uses(inputs, &name)?;
+        if !uses.is_empty() {
+            return Err(invalid(format!("{name} is in use, so it isn't deleted: {}", few(&uses))));
+        }
+        setup.part("names").replace(&at, &[]);
+        setup.written(inputs, format!("deleted the shared name {name}, {} place{}", at.len(), if at.len() == 1 { "" } else { "s" }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Naming;
@@ -671,5 +1012,19 @@ mod tests {
         assert_eq!(Naming::List.renamed("Area, any", "area", "Zone").as_deref(), Some("Zone, any"));
         assert_eq!(Naming::Whole.renamed(" Area", "Area", "Zone").as_deref(), Some(" Zone"));
         assert_eq!(Naming::Whole.renamed("Areas", "Area", "Zone"), None);
+    }
+
+    /// A shared name in a level's list, alone, down to it, left out, or an end of a range; never the same word of another
+    /// level.
+    #[test]
+    fn a_shared_name_is_changed_in_its_level_s_list_only() {
+        let seam = Naming::Word("Seam");
+        assert_eq!(seam.renamed("pit: Upper; seam: upper, Lower", "Upper", "Top").as_deref(), Some("pit: Upper; seam: Top, Lower"));
+        assert_eq!(seam.renamed("seam: to Upper", "Upper", "Top").as_deref(), Some("seam: to Top"));
+        assert_eq!(seam.renamed("seam: !Upper ,  L", "Upper", "Top").as_deref(), Some("seam: !Top ,  L"));
+        assert_eq!(seam.renamed("strip: 1; seam: Upper - Lower", "Upper", "Top").as_deref(), Some("strip: 1; seam: Top - Lower"));
+        assert_eq!(seam.renamed("seam: Middle-Upper", "Upper", "Top").as_deref(), Some("seam: Middle-Top"));
+        assert_eq!(seam.renamed("seam: Upper 2; strip: Upper", "Upper", "Top"), None);
+        assert_eq!(Naming::Word("Pit").renamed("West, East", "West", "Old").as_deref(), Some("Old, East"));
     }
 }

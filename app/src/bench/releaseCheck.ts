@@ -102,6 +102,25 @@ export async function checkRelease(viewport: Viewport, given: string, log: (line
     await goTo(Math.floor(steps * share));
     await picture(`release-${Math.round(share * 100)}`);
   }
+  // Far out the released blocks are a few pixels each: the button takes the view to them, place by place.
+  await goTo(Math.floor(steps * 0.5));
+  viewport.fitView();
+  await wait(150);
+  const eye = () => viewport.camera.position.distanceTo(viewport.controls.target);
+  const far = eye();
+  const seen: string[] = [];
+  for (let k = 0; k < 2; k++) {
+    const was = q('[data-slot="release-zoom"]')?.dataset.place;
+    click('[data-slot="release-zoom"]');
+    for (let i = 0; i < 100 && q('[data-slot="release-zoom"]')?.dataset.place === was; i++) await wait(10);
+    await wait(400);
+    seen.push(q('[data-slot="release-zoom"]')?.dataset.place ?? '');
+    if (k === 0) results.zoom = { place: seen[0], from_m: Math.round(far), to_m: Math.round(eye()) };
+    await picture(`release-zoomed-${k + 1}`);
+  }
+  const places = Number(seen[0].split('/')[1]);
+  expect('Zoom to released goes to the first place, then the next', places >= 1 && places <= 9 && seen[0] === `1/${places}` && seen[1] === `${places > 1 ? 2 : 1}/${places}`, seen);
+  viewport.fitView();
   await goTo(steps);
   await wait(150);
   expect('past the last step every task is done', tiles()[2] === engine.tasks && tiles()[0] === 0 && tiles()[1] === 0, tiles());

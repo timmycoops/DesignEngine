@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use zd_core::{LayerId, ObjectId, Project};
-use zd_sched::{Plan, ReleaseLogic, Rule, RuleKind};
+use zd_sched::{Plan, Rule, RuleKind};
 
-use super::schedule_held::SetupCache;
-use super::schedule_setup::checked_plan;
+use super::schedule_held::{Released, SetupCache};
+use super::schedule_setup::{GapsView, checked_plan};
 
 /// A dependency and what it adds, read with the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -27,8 +27,10 @@ pub struct ReleaseLineView {
     pub left_out: bool,
     pub made: usize,
     pub needed: usize,
-    /// Blocks without the seam it names, the next one up standing for it.
-    pub filled: usize,
+    /// The gaps it filled: blocks without the seam it names, strips without the group.
+    pub gaps: GapsView,
+    /// The set of pits it's for; empty is every pit.
+    pub set: String,
     /// The rules whose needed links cover the rest of its own, by their place in the list, the most first.
     pub by: Vec<usize>,
 }
@@ -114,9 +116,15 @@ fn makes_links(rule: &Rule) -> bool {
 }
 
 /// A rule in a planner's words.
-fn says(rule: &Rule) -> String {
+fn says(rule: &Rule, levels: &[String]) -> String {
     let group = if rule.group.is_empty() { "block" } else { rule.group.as_str() };
-    let filter = |f: &std::collections::BTreeMap<String, String>| f.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ");
+    // The table's levels from the top down, then whatever else it names.
+    let filter = |f: &std::collections::BTreeMap<String, String>| {
+        let mut words: Vec<_> = f.iter().collect();
+        words.sort_by_key(|(k, _)| levels.iter().position(|l| l.eq_ignore_ascii_case(k)).unwrap_or(levels.len()));
+        words.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")
+    };
+    let place = |f: &std::collections::BTreeMap<String, String>, processes: &[String]| if processes.is_empty() { filter(f) } else { format!("{} of {}", processes.join(", "), filter(f)) };
     let mut said = match rule.kind {
         RuleKind::ProcessOrder => "In each block, each process after the one before it".into(),
         RuleKind::DownTheStack => "In each block, the seam above before the seam below".into(),
@@ -126,6 +134,7 @@ fn says(rule: &Rule) -> String {
         RuleKind::BlastUnit => format!("Blasted together: {}, by {}", if rule.group.is_empty() { "a block" } else { group }, if rule.horizon.is_empty() { "seam" } else { &rule.horizon }),
         RuleKind::Hold => format!("Held back: {}", if rule.when.is_empty() { "everything".into() } else { filter(&rule.when) }),
         RuleKind::Link => format!("{} before {}", filter(&rule.from), filter(&rule.to)),
+        RuleKind::Before => format!("{} finished before {} starts", place(&rule.from, if rule.from_processes.is_empty() { &rule.processes } else { &rule.from_processes }), place(&rule.to, if rule.to_processes.is_empty() { &rule.processes } else { &rule.to_processes })),
     };
     if !rule.within.is_empty() {
         said.push_str(&format!(", within {}", rule.within.join(", ")));
@@ -137,11 +146,11 @@ fn says(rule: &Rule) -> String {
 }
 
 /// The plan's release logic with the rules at `off` left out: the plan's own with none.
-fn logic(held: &SetupCache, plan: &Arc<Plan>, off: &[usize]) -> Result<Arc<ReleaseLogic>, String> {
+fn logic(held: &SetupCache, plan: &Arc<Plan>, off: &[usize]) -> Result<Released, String> {
     if let Some(i) = off.iter().find(|&&i| plan.rules.get(i).is_none_or(|r| !makes_links(r))) {
         return Err(format!("dependency {} can't be left out to try", i + 1));
     }
-    Ok(held.released(plan, off))
+    held.released(plan, off)
 }
 
 /// The release logic of a schedule's tasks with the rules at `off` (their places in the list, from 0) left out. The
@@ -149,7 +158,7 @@ fn logic(held: &SetupCache, plan: &Arc<Plan>, off: &[usize]) -> Result<Arc<Relea
 pub fn schedule_release(held: &SetupCache, project: &Project, id: ObjectId, off: &[usize], have: Option<u64>) -> Result<ReleaseView, String> {
     let started = std::time::Instant::now();
     let (table_object, t, plan) = checked_plan(held, project, id)?;
-    let logic = logic(held, &plan, off)?;
+    let logic = logic(held, &plan, off)?.logic;
     // Each leaf's tasks: counted, then put in their places in the order of their steps.
     let mut released = vec![vec![0u32; logic.released.len()]; plan.processes.len()];
     let mut leaf_from = vec![0u32; plan.words.len() + 1];
@@ -181,13 +190,14 @@ pub fn schedule_release(held: &SetupCache, project: &Project, id: ObjectId, off:
         .map(|(i, (rule, x))| ReleaseLineView {
             row: rule.row,
             name: rule.name.clone(),
-            says: says(rule),
+            says: says(rule, &plan.levels),
             on: rule.on,
             links: makes_links(rule),
             left_out: off.contains(&i),
             made: x.made,
             needed: x.needed,
-            filled: if off.contains(&i) { 0 } else { plan.filled[i] },
+            gaps: if off.contains(&i) { GapsView::default() } else { plan.gaps[i].into() },
+            set: rule.set.clone(),
             by: x.by.iter().map(|b| b.0).collect(),
         })
         .collect();
@@ -227,11 +237,12 @@ pub fn schedule_release(held: &SetupCache, project: &Project, id: ObjectId, off:
 /// of the schedule's table.
 pub fn schedule_release_why(held: &SetupCache, project: &Project, id: ObjectId, solid: ObjectId, off: &[usize]) -> Result<Vec<ReleaseWhyView>, String> {
     let (table_object, t, plan) = checked_plan(held, project, id)?;
-    let logic = logic(held, &plan, off)?;
+    let released = logic(held, &plan, off)?;
+    let (logic, tasks) = (&released.logic, released.tasks(&plan));
     let name = solid.to_string();
     let Some(leaf) = held.solid_leaves(project, table_object, &t, &plan).iter().find(|s| s.id == name).map(|s| s.leaf) else { return Ok(Vec::new()) };
     let mine: Vec<usize> = (0..plan.tasks.len()).filter(|&k| plan.tasks[k].parts.iter().any(|p| p.0 == leaf)).collect();
-    let needed = |k: usize| plan.tasks[k].waits_on.iter().zip(logic.needed.of(k)).filter(|x| *x.1).map(|(w, _)| w);
+    let needed = |k: usize| tasks[k].waits_on.iter().zip(logic.needed.of(k)).filter(|x| *x.1).map(|(w, _)| w);
     let mut lets_go = vec![0usize; mine.len()];
     for w in (0..plan.tasks.len()).flat_map(needed) {
         if let Some(i) = mine.iter().position(|&m| m == w.on) {
@@ -244,7 +255,7 @@ pub fn schedule_release_why(held: &SetupCache, project: &Project, id: ObjectId, 
         .map(|(&k, lets_go)| {
             let mut waits: Vec<ReleaseWaitView> = needed(k).map(|w| ReleaseWaitView { task: plan.task_words(w.on), step: logic.step[w.on], rule: plan.rules[w.rule].name.clone(), lag: w.lag.words() }).collect();
             waits.sort_by_key(|w| std::cmp::Reverse(w.step));
-            let made = plan.tasks[k].waits_on.iter().filter(|w| !off.contains(&w.rule)).count();
+            let made = tasks[k].waits_on.iter().filter(|w| !off.contains(&w.rule)).count();
             ReleaseWhyView { task: plan.task_words(k), step: logic.step[k], covered: made - waits.len(), waits, lets_go }
         })
         .collect();

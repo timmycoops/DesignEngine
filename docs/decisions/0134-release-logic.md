@@ -111,3 +111,49 @@ DP1 release logic; DP2 the engine (`before` lines, `strip +1`, gaps at every lev
   - Gap fill is in `across strips` only, going by the order of the table's own seams or benches. The deposit's order, and
     gaps in strips and groups, are DP2.
   - A schedule that named a seam some blocks haven't may come out different when it is next run (decision 5).
+
+- **DP2, one place before another** (branch `schedule/dependency-lines`). The file version is 8. No new screens: the lines
+  are rows of the Dependencies table until DP3's pad.
+  - **`before`** (`zd_sched::before`): everything in `from` is finished before anything in `to` starts. Each is a place
+    by the table's levels, groupings and shared names (`pit: North; strip: 1-3; seam: Lower`). In `to`, `strip: +1` is
+    the next strip there is and `same` the same block or group; `seam: to Upper` is down to a seam. A level left out
+    above the first one named goes each with itself; one below it is all of them. `process:` in a place names its
+    processes, else it is every one that digs or mines.
+  - **Gaps**, the same for `before` and `across strips`: a missing seam that must be finished is the next up there is,
+    one that waits is the next down, a strip without the group uses the nearest one, and no next strip is nothing to
+    wait for. Each is counted and said on its line. Where nothing says what is above or below, the block is passed over
+    and said.
+  - **What is above what**: the table's own order where the pit has the seam, else the Names table's order, top down.
+  - **Sets and shared names** are two tables of the scenario, copied, renamed and deleted with it. A rule's `set` keeps
+    it to the pits using that set; no set is every pit. `schedule.save_set`, `delete_set`, `save_name` and `delete_name`
+    are one undo each. A rename is followed everywhere, and one in use is not deleted.
+  - **Fewer links**: a line links only the last tasks of one place to the first of the other, as the rest follow. Leave
+    out a rule those relied on and the line's links are made again, so the pit without it is still right. A line that
+    would still make over 5 million links is refused, saying to add the rules that order its tasks.
+  - **The pit** (Show on the pit) shows both places whole, not only the tasks the links join.
+  - Python and the AI script brief know the new tables and columns.
+  - **Two looks fixed**: the check's "ready" is under the word Check, not over its icon; and **Zoom to released** on the
+    clock takes the view to the blocks released on the step, then to the next place they are in, nine places at most.
+
+  Tests, worked out by hand first, on three pits that don't line up (North with no strip 4 and a seam missing part way,
+  South with other seam names that change again at its last strip, East on benches): 15 engine cases and 3 through the
+  commands. One holds the thinned and the needed links against every pair, for every choice of rules left out. In a run,
+  no unit starts a strip before the one it waits for is finished. `testdata/synthetic/several_pits.py` makes a mine of the
+  same kind with solids (858 blocks), its links held to hand counts.
+
+  | Checked, large mine (560,000 tasks in the engine) | Result |
+  |---|---|
+  | The same six lines as DP1 | the same 2,201,720 links, 489,620 needed, 3,513 steps, in the same time |
+  | With a line for a seam before the next strip's | tasks made in 1.58 s, 1.43 s without |
+  | The rule it relied on left out, links made again | 0.12 to 0.27 s |
+
+  On screen, the same large mine as DP1 (140,220 tasks, 52.1 M triangles): the same 805,022 links and 274,028 needed;
+  opened in 1.7 s, a line left out back on screen in 0.28 to 0.5 s, playing at 56 frames a second. The three-pit mine
+  opens in 0.07 s and plays at 57. The bench presses Zoom to released and holds its places.
+
+  Known limits:
+  - `across strips` now uses the nearest group where the next strip hasn't the same one, which it passed over before
+    (this record's agreed answer), so a schedule that uses groups may come out different when it is next run.
+  - Until DP3's pad, a long `from` or `to` is cut off in its narrow cell on the Rules sheet; Release logic says each line
+    in full.
+  - Shared names from a column of the reserves are DP4.

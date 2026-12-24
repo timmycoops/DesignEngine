@@ -224,7 +224,10 @@ fn made_groups_match_across_strips_by_their_place_not_their_name() {
     let p = plan(&t, &g, &[("rule", &["across strips"]), ("group", &["Mining group"]), ("at", &["U"]), ("processes", &["Waste dig"])]);
     assert_eq!(waits(&p, find(&p, "Waste dig on 2 › B1 › U")), ["Waste dig on 1 › B1 › U", "Waste dig on 1 › B2 › U", "Waste dig on 1 › B3 › U"]);
     assert_eq!(waits(&p, find(&p, "Waste dig on 2 › B3 › U")), ["Waste dig on 1 › B4 › U", "Waste dig on 1 › B5 › U", "Waste dig on 1 › B6 › U"]);
-    assert!(waits(&p, find(&p, "Waste dig on 2 › B5 › U")).is_empty(), "strip 1 has no third group");
+    // Strip 1 has no third group: the nearest, its second, stands for it (0134).
+    assert_eq!(waits(&p, find(&p, "Waste dig on 2 › B5 › U")), ["Waste dig on 1 › B4 › U", "Waste dig on 1 › B5 › U", "Waste dig on 1 › B6 › U"]);
+    assert_eq!(p.gaps[0].groups, 1);
+    assert_eq!(p.needed_said(), " 1 time a strip hadn't the group on across strips: the nearest stands for it.");
 }
 
 #[test]

@@ -24,6 +24,12 @@
 //!   marked `by blast unit` make one task a blast unit, their quantities summed. It makes no links of its own.
 //! - **hold**: tasks on the leaves `where` keeps start no sooner than `until`.
 //! - **link**: tasks on the leaves `to` keeps wait for the tasks on the leaves `from` keeps.
+//! - **before**: everything in the place `from` names is finished before anything in the place `to` names starts (0134):
+//!   strips counted on from the first place's (`strip: +1`), down to a seam (`seam: to Upper`), the gaps filled
+//!   ([`crate::before`]). Finished is waste dug and coal mined, unless `processes` (or `process:` in a place) names others.
+//!
+//! Two more columns, there only once a row uses them ([`LINE_COLUMNS`]): `set`, the set of pits the rule is for (none is
+//! every pit, [`crate::sets`]), and `note`, the planner's own words, which nothing reads.
 
 use std::collections::BTreeMap;
 
@@ -43,10 +49,11 @@ pub enum RuleKind {
     BlastUnit,
     Hold,
     Link,
+    Before,
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 7] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link];
+    pub const ALL: [RuleKind; 8] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link, RuleKind::Before];
 
     /// As the table's `rule` column says it.
     pub fn words(self) -> &'static str {
@@ -58,6 +65,7 @@ impl RuleKind {
             RuleKind::BlastUnit => "blast unit",
             RuleKind::Hold => "hold",
             RuleKind::Link => "link",
+            RuleKind::Before => "before",
         }
     }
 
@@ -193,6 +201,11 @@ pub struct Rule {
     pub until_param: Option<ParamRef>,
     pub from: BTreeMap<String, String>,
     pub to: BTreeMap<String, String>,
+    /// The set of pits it's for; empty is every pit.
+    pub set: String,
+    /// The processes of each place of a before, where the place names them itself.
+    pub from_processes: Vec<String>,
+    pub to_processes: Vec<String>,
 }
 
 impl Rule {
@@ -216,6 +229,9 @@ impl Rule {
             until_param: None,
             from: BTreeMap::new(),
             to: BTreeMap::new(),
+            set: String::new(),
+            from_processes: Vec::new(),
+            to_processes: Vec::new(),
         }
     }
 
@@ -234,8 +250,18 @@ pub fn default_rules() -> Vec<Rule> {
 /// The columns a new dependencies table is made with, and its three rows.
 pub const COLUMNS: [&str; 13] = ["rule", "on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to"];
 
+/// The columns a dependencies table has only once a row uses them (0134).
+pub const LINE_COLUMNS: [&str; 2] = ["set", "note"];
+
 fn filter(word: &str, what: &str) -> Result<BTreeMap<String, String>, String> {
     zd_core::filter_from_words(word).map_err(|e| format!("{what}: {e}"))
+}
+
+/// The processes a place of a before names itself, taken out of its words.
+fn take_processes(place: &mut BTreeMap<String, String>) -> Vec<String> {
+    let Some(key) = place.keys().find(|k| ["process", "processes"].iter().any(|p| k.eq_ignore_ascii_case(p))).cloned() else { return Vec::new() };
+    let list = place.remove(&key).unwrap_or_default();
+    list.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
 }
 
 /// The dependencies table read: a row a rule, every row refused naming it. Rows switched off are kept (and make no
@@ -243,8 +269,8 @@ fn filter(word: &str, what: &str) -> Result<BTreeMap<String, String>, String> {
 pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
     let col = |name: &str| optional(table, name).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
     let kinds = optional(table, "rule").map(words).ok_or("the dependencies table has no rule column")?;
-    let [on, processes, wh, group, horizon, order, within, at, lag, until, from, to] =
-        ["on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to"].map(col);
+    let [on, processes, wh, group, horizon, order, within, at, lag, until, from, to, set] =
+        ["on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to", "set"].map(col);
     let mut rules: Vec<Rule> = Vec::with_capacity(kinds.len());
     for (r, kind) in kinds.iter().enumerate() {
         let row = r + 1;
@@ -282,9 +308,17 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
         }
         rule.from = filter(&from[r], "from").map_err(say)?;
         rule.to = filter(&to[r], "to").map_err(say)?;
+        rule.set = set[r].clone();
         match kind {
             RuleKind::Hold if rule.until.is_none() && rule.until_param.is_none() => return Err(say("a hold needs a date in until".into())),
             RuleKind::Link if rule.from.is_empty() || rule.to.is_empty() => return Err(say("a link needs the leaves it's from and to, like strip: 2; block: B3".into())),
+            RuleKind::Before if rule.from.is_empty() || rule.to.is_empty() => return Err(say("a before needs the place that's finished in from and the one that waits in to, like strip: 1; seam: Seam 2".into())),
+            RuleKind::Before if !rule.when.is_empty() => return Err(say("a before takes its places in from and to, not where".into())),
+            RuleKind::Before if matches!(rule.lag, Lag::Share(_)) => return Err(say("a before waits until the first place is finished, so its lag is days or h, not a share".into())),
+            RuleKind::Before => {
+                rule.from_processes = take_processes(&mut rule.from);
+                rule.to_processes = take_processes(&mut rule.to);
+            }
             _ => {}
         }
         rules.push(rule);

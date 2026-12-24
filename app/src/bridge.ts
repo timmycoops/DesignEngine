@@ -849,7 +849,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'groups' | 'sorts' | 'periods' | 'fields' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -961,11 +961,20 @@ export interface RuleLinksView {
   name: string;
   on: boolean;
   links: number;
-  /** How many of them are needed read with the other rules, the names of those that cover the rest, and the blocks
-   * without the seam it names that the next one up stands for (0134). */
+  /** How many of them are needed read with the other rules, the names of those that cover the rest, and the gaps it
+   * filled (0134). */
   needed: number;
   by: string[];
-  filled: number;
+  gaps: RuleGaps;
+}
+
+/** What a dependency filled in for (0134): blocks without the seam or bench it finishes, those without the one that waits,
+ * times a strip hadn't the group, and blocks passed over as nothing says what is above or below there. */
+export interface RuleGaps {
+  up: number;
+  down: number;
+  groups: number;
+  unplaced: number;
 }
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });
@@ -1270,7 +1279,9 @@ export interface ReleaseLine {
   left_out: boolean;
   made: number;
   needed: number;
-  filled: number;
+  gaps: RuleGaps;
+  /** The set of pits it's for; empty is every pit. */
+  set: string;
   /** The lines that cover its other links, by their place in the list. */
   by: number[];
 }
@@ -1347,8 +1358,8 @@ export const schedulePathTasks = (schedule: string, unit: string, row: number | 
 /** How many of a process's tasks each place takes, the first that keeps one having it, and how many none does. */
 export const scheduleSplit = (schedule: string, process: string, places: string[]) => invoke<[number[], number]>('schedule_split', { schedule, process, places });
 
-/** Every sort and grouping of a schedule and where it's used, in words: what a delete is refused by. */
-export const scheduleNameUses = (schedule: string) => invoke<{ kind: 'sort' | 'grouping'; name: string; uses: string[] }[]>('schedule_name_uses', { schedule });
+/** Every sort, grouping, set and shared name of a schedule and where it's used, in words: what a delete is refused by. */
+export const scheduleNameUses = (schedule: string) => invoke<{ kind: 'sort' | 'grouping' | 'set' | 'name'; name: string; uses: string[] }[]>('schedule_name_uses', { schedule });
 
 /** Any table as a grid, grouped and added up by each column's own rule (Tables and scripts plan, decision 1). */
 export const tableGrid = (source: GridSource, ask: GridAsk) => invoke<Grid>('table_grid', { source, ask });

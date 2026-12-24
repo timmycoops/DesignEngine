@@ -19,16 +19,18 @@
 //! Every link carries the rule that made it and that rule's lag, so a task's why names it. The order every free unit
 //! chooses in is the table's (pit, strip, block, then down the stack, then the process order).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use zd_core::leaves::rows_fitting;
 use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level};
 
+use crate::before::{Gaps, Ground, Seats, Tie, matched, sorted, tied};
 use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
 use crate::groups::Groups;
+use crate::names::{Levels, NameRow, Names, Stand};
 use crate::params::Params;
+use crate::sets::{RuleSet, SetRow, Sets};
 use crate::inputs::Process;
 use crate::release::{ReleaseLogic, release_logic};
 
@@ -81,10 +83,15 @@ pub struct Plan {
     /// the blast unit rule).
     pub rules: Vec<Rule>,
     pub links: Vec<usize>,
-    /// How many blocks each rule filled a gap on: they haven't the seam it names, so the next one up stands for it (0134).
-    pub filled: Vec<usize>,
+    /// The gaps each rule filled (0134): blocks without the seam it names, strips without the group.
+    pub gaps: Vec<Gaps>,
     /// Rules whose `at` names nothing in the table, by their place: they link nothing, and the check says so.
     pub nowhere: Vec<usize>,
+    /// What each `before` ties to what: the links are made from these, and again where a rule is left out to try.
+    pub ties: Vec<Tie>,
+    /// The shared names, and what of their order the table goes against, in words.
+    pub names: Names,
+    pub names_against: Vec<String>,
     /// Which links are needed and the step each task is released on, before any equipment (0134). A run waits by the
     /// needed links alone.
     pub release: Arc<ReleaseLogic>,
@@ -176,8 +183,25 @@ impl Plan {
         for rule in self.nowhere.iter().map(|&i| &self.rules[i]) {
             said.push_str(&format!(" {} is at {}, which no leaf has, so it links nothing.", rule.name, rule.at));
         }
-        for (rule, &n) in self.rules.iter().zip(&self.filled).filter(|(_, n)| **n > 0) {
-            said.push_str(&format!(" {n} block{} without {} on {}: the next one up stands for it.", if n == 1 { "" } else { "s" }, rule.at, rule.name));
+        for (i, (rule, gaps)) in self.rules.iter().zip(&self.gaps).enumerate().filter(|(_, (r, _))| r.on) {
+            let blocks = |n: usize| format!("{n} block{}", if n == 1 { "" } else { "s" });
+            if rule.kind == RuleKind::AcrossStrips && gaps.up > 0 {
+                said.push_str(&format!(" {} without {} on {}: the next one up stands for it.", blocks(gaps.up), rule.at, rule.name));
+            } else if gaps.up > 0 {
+                said.push_str(&format!(" {} without what {} finishes: the next one up stands for it.", blocks(gaps.up), rule.name));
+            }
+            if gaps.down > 0 {
+                said.push_str(&format!(" {} without what waits on {}: the next one down waits for it.", blocks(gaps.down), rule.name));
+            }
+            if gaps.groups > 0 {
+                said.push_str(&format!(" {} time{} a strip hadn't the group on {}: the nearest stands for it.", gaps.groups, if gaps.groups == 1 { "" } else { "s" }, rule.name));
+            }
+            if gaps.unplaced > 0 {
+                said.push_str(&format!(" {} with no shared name, so {} can't tell what's above or below there and passes them over.", blocks(gaps.unplaced), rule.name));
+            }
+            if rule.kind == RuleKind::Before && self.links[i] == 0 {
+                said.push_str(&format!(" {} links nothing: neither place has another to go with.", rule.name));
+            }
         }
         said
     }
@@ -186,6 +210,13 @@ impl Plan {
 /// Whether a plan was refused by its dependencies, not its table or processes.
 pub fn refused_by_dependencies(said: &str) -> bool {
     said.starts_with("dependencies")
+}
+
+/// The shared names and the sets a scenario's dependencies read (0134), as their tables have them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Naming {
+    pub names: Vec<NameRow>,
+    pub sets: Vec<SetRow>,
 }
 
 /// The strip and block levels as Ready for a schedule reads them.
@@ -230,28 +261,38 @@ fn field_words(table: &Table, name: &str, rule: &Rule, what: &str) -> Result<Vec
     })
 }
 
-/// The leaves a filter keeps, a name the table hasn't refused.
-fn fitting(table: &Table, when: &BTreeMap<String, String>, rule: &Rule, what: &str) -> Result<Vec<bool>, String> {
-    let has = |k: &str| table.column(k).is_some() || table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(k));
+/// The leaves a filter keeps, a level's shared names among its words, a name the table hasn't refused.
+fn fitting(l: &Levels<'_>, when: &BTreeMap<String, String>, rule: &Rule, what: &str) -> Result<Vec<bool>, String> {
+    let has = |k: &str| l.table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(k));
     if let Some(key) = when.keys().find(|k| !k.eq_ignore_ascii_case("range") && !has(k)) {
         return Err(format!("{}: {what} names {key}, which the table hasn't", rule_said(rule)));
     }
-    let mut keep = vec![when.is_empty(); table.rows()];
-    if !when.is_empty() {
-        for r in rows_fitting(table, when) {
-            keep[r] = true;
-        }
+    Ok(l.keeps(when))
+}
+
+/// The set a rule is of; none for one in no set, which is for every pit.
+fn set_of<'s>(rule: &Rule, sets: &'s Sets) -> Result<Option<&'s RuleSet>, String> {
+    if rule.set.is_empty() {
+        return Ok(None);
     }
-    Ok(keep)
+    let of = sets.named(&rule.set).ok_or_else(|| {
+        let have: Vec<&str> = sets.list.iter().map(|s| s.name.as_str()).collect();
+        format!("{}: there's no set {}{}", rule_said(rule), rule.set, if have.is_empty() { ": the scenario has none".to_string() } else { format!(": they are {}", have.join(", ")) })
+    })?;
+    Ok(Some(of))
 }
 
 /// The processes a rule links: those it names, else those its default keeps.
 fn processes_of(rule: &Rule, processes: &[Process], default: impl Fn(&Process) -> bool) -> Result<Vec<bool>, String> {
-    if rule.processes.is_empty() {
+    processes_named(rule, &rule.processes, processes, default)
+}
+
+fn processes_named(rule: &Rule, named: &[String], processes: &[Process], default: impl Fn(&Process) -> bool) -> Result<Vec<bool>, String> {
+    if named.is_empty() {
         return Ok(processes.iter().map(default).collect());
     }
     let mut keep = vec![false; processes.len()];
-    for name in &rule.processes {
+    for name in named {
         let p = processes.iter().position(|p| p.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
             format!("{}: processes names {name}, which isn't one of {}", rule_said(rule), processes.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))
         })?;
@@ -263,11 +304,8 @@ fn processes_of(rule: &Rule, processes: &[Process], default: impl Fn(&Process) -
 /// A line along the strip: the strip, the place in the stack, the process and the words of what it's kept within.
 type LineKey<'a> = (&'a [usize], &'a [usize], usize, String);
 
-/// A group's strips in the order, each with its leaves.
-type StripsInOrder = BTreeMap<usize, Vec<usize>>;
-
-/// A strip's made groups, each with its first block's place.
-type GroupsAlong = Vec<(usize, String)>;
+/// A pit's strips in the order, each with its groups along it and their leaves.
+type StripsInOrder = BTreeMap<usize, BTreeMap<usize, Vec<usize>>>;
 
 /// A blast unit's key: the strip, the blast group (or the block) and the blast horizon (or the place in the stack). A
 /// leaf outside the rule's `where` is a unit of its own.
@@ -303,6 +341,12 @@ pub fn plan_tasks_grouped(table: &Table, processes: &[Process], rules: &[Rule], 
 /// The tasks linked as [`plan_tasks_grouped`] links them, a lag or a hold date naming a parameter's column read for each
 /// waiting or held task's leaf (0122, D2b); a leaf no row gives a value for is refused, named.
 pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params) -> Result<Plan, String> {
+    plan_tasks_named(table, processes, rules, groups, params, &Naming::default())
+}
+
+/// The tasks linked as [`plan_tasks_setup`] links them, the rules reading the scenario's shared names as words of the
+/// table's levels, and each rule of a set linking only the pits that use it (0134).
+pub fn plan_tasks_named(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<Plan, String> {
     let grouped;
     let table = if groups.list.is_empty() {
         table
@@ -328,6 +372,8 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
         })
         .collect();
     let at: Vec<Vec<usize>> = words.iter().map(|w| w.iter().enumerate().map(|(k, w)| place[k][w]).collect()).collect();
+    let lv = Levels::new(table, &levels, (strip, block), &words, &place, &at).with_names(&naming.names)?;
+    let sets = Sets::work_out(&naming.sets, &lv)?;
 
     // The processes in their order, ties as listed.
     let mut by_order: Vec<usize> = (0..processes.len()).collect();
@@ -360,32 +406,27 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
 
     // The blast unit each leaf is in, for the processes done by blast unit.
     let on: Vec<&Rule> = rules.iter().filter(|r| r.on).collect();
-    let blast: Vec<&Rule> = on.iter().copied().filter(|r| r.kind == RuleKind::BlastUnit).collect();
-    if blast.len() > 1 {
-        return Err(format!("dependencies: only one blast unit rule may be on, and {} are", blast.iter().map(|r| rule_said(r)).collect::<Vec<_>>().join(" and ")));
+    let blast: Vec<(&Rule, Option<&RuleSet>)> = on.iter().copied().filter(|r| r.kind == RuleKind::BlastUnit).map(|r| Ok((r, set_of(r, &sets)?))).collect::<Result<_, String>>()?;
+    // One a pit: those of two sets are never for the same one.
+    let twice = blast.iter().enumerate().any(|(i, (_, a))| blast[..i].iter().any(|(_, b)| a.is_none() || b.is_none() || a.map(|s| &s.name) == b.map(|s| &s.name)));
+    if twice {
+        return Err(format!("dependencies: only one blast unit rule may be on for a pit, and {} are", blast.iter().map(|(r, _)| rule_said(r)).collect::<Vec<_>>().join(" and ")));
     }
     let by_unit: Vec<&str> = processes.iter().filter(|p| p.by_blast_unit).map(|p| p.name.as_str()).collect();
     if !by_unit.is_empty() && blast.is_empty() {
         return Err(format!("dependencies: {} {} done by blast unit, but no blast unit rule is on", by_unit.join(", "), if by_unit.len() == 1 { "is" } else { "are" }));
     }
-    let unit_of: Vec<UnitKey> = match blast.first() {
-        None => (0..rows).map(UnitKey::Leaf).collect(),
-        Some(rule) => {
-            let keep = fitting(table, &rule.when, rule, "where")?;
-            let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "blast group")?) };
-            let horizon = if rule.horizon.is_empty() { None } else { Some(field_words(table, &rule.horizon, rule, "blast horizon")?) };
-            (0..rows)
-                .map(|r| {
-                    if !keep[r] {
-                        return UnitKey::Leaf(r);
-                    }
-                    let g = group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| format!("\u{0}{}", at[r][block]));
-                    let h = horizon.as_ref().map(|h| h[r].clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| format!("\u{0}{:?}", &at[r][block + 1..]));
-                    UnitKey::Unit(at[r][..=strip].to_vec(), g, h)
-                })
-                .collect()
+    let mut unit_of: Vec<UnitKey> = (0..rows).map(UnitKey::Leaf).collect();
+    for (rule, set) in &blast {
+        let keep = fitting(&lv, &rule.when, rule, "where")?;
+        let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "blast group")?) };
+        let horizon = if rule.horizon.is_empty() { None } else { Some(field_words(table, &rule.horizon, rule, "blast horizon")?) };
+        for r in (0..rows).filter(|&r| keep[r] && set.is_none_or(|s| s.leaves[r])) {
+            let g = group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| format!("\u{0}{}", at[r][block]));
+            let h = horizon.as_ref().map(|h| h[r].clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| format!("\u{0}{:?}", &at[r][block + 1..]));
+            unit_of[r] = UnitKey::Unit(at[r][..=strip].to_vec(), g, h);
         }
-    };
+    }
 
     // A task for each leaf (or blast unit) and process with a quantity, in the order units choose in.
     let mut tasks: Vec<Task> = Vec::new();
@@ -415,7 +456,8 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
     let mut held_given: Vec<Option<u32>> = vec![None; tasks.len()];
     let leaf_said = |r: usize| words[r].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
     let mut links = vec![0usize; rules.len()];
-    let mut filled = vec![0usize; rules.len()];
+    let mut gaps = vec![Gaps::default(); rules.len()];
+    let mut ties: Vec<Tie> = Vec::new();
     let mut nowhere = Vec::new();
     // The tasks on a leaf of the processes kept, and the lowest and highest in the process order among some.
     let kept = |r: usize, keep: &[bool], tasks: &[Task]| -> Vec<usize> { of_leaf[r].iter().copied().filter(|&t| keep[tasks[t].process]).collect() };
@@ -459,12 +501,19 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
             };
             waits[t].push(Wait { on: u, rule: i, lag, given });
         };
-        let keep = fitting(table, &rule.when, rule, "where")?;
+        let set = set_of(rule, &sets)?;
+        let of_set = |mut keep: Vec<bool>| {
+            if let Some(s) = set {
+                keep.iter_mut().zip(&s.leaves).for_each(|(k, l)| *k &= l);
+            }
+            keep
+        };
+        let keep = of_set(fitting(&lv, &rule.when, rule, "where")?);
         match rule.kind {
             RuleKind::BlastUnit => {
                 let mut seen = std::collections::HashSet::new();
                 for t in &tasks {
-                    if t.parts.len() > 1 || processes[t.process].by_blast_unit {
+                    if (t.parts.len() > 1 || processes[t.process].by_blast_unit) && set.is_none_or(|s| s.leaves[t.row]) {
                         seen.insert(&unit_of[t.row]);
                     }
                 }
@@ -581,90 +630,117 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
                 }
             }
             // Each block's top leaf waits for the same group on the strip before, dug to the horizon `at`. A block without
-            // that horizon is dug to the next one up it has, and its blocks' own tops wait whichever they are (0134).
+            // that horizon is dug to the next one up it has, and its blocks' own tops wait whichever they are; a strip
+            // without the group uses the nearest it has (0134).
             RuleKind::AcrossStrips => {
                 let procs = processes_of(rule, processes, |p| p.digs)?;
-                let group = if rule.group.is_empty() { None } else { Some(field_words(table, &rule.group, rule, "group")?) };
-                let made = groups.named(&rule.group).map(|g| &g.made);
+                let words = if rule.group.is_empty() { vec![String::new(); rows] } else { field_words(table, &rule.group, rule, "group")? };
                 let within = within_words(table, &levels, &by_level, rule)?;
-                let strips = place[strip].len();
-                let with_tasks: Vec<usize> = order_rows.iter().copied().filter(|&r| !kept(r, &procs, &tasks).is_empty()).collect();
-                let group_word = |r: usize| group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| words_at(r, block).to_string());
-                // A made group (every, length, split lines) is matched by its place along its strip, within what the
-                // rule keeps inside: the first on strip 3 waits for the first on strip 2.
-                let mut place_of: HashMap<(&[usize], &str, String), usize> = HashMap::new();
-                if let Some(made) = made {
-                    let mut firsts: BTreeMap<(&[usize], &str), GroupsAlong> = BTreeMap::new();
-                    for &r in with_tasks.iter().filter(|&&r| made[r]) {
-                        let along = firsts.entry((&at[r][..=strip], within[r].as_str())).or_default();
-                        let g = group_word(r);
-                        match along.iter_mut().find(|x| x.1 == g) {
-                            Some(x) => x.0 = x.0.min(at[r][block]),
-                            None => along.push((at[r][block], g)),
-                        }
-                    }
-                    for ((s, w), mut along) in firsts {
-                        along.sort();
-                        for (k, (_, g)) in along.into_iter().enumerate() {
-                            place_of.insert((s, w, g), k);
-                        }
-                    }
-                }
-                // Per pit, what it's kept within and group, the strips in the order, each with its leaves that have tasks.
-                let mut by_group: BTreeMap<(&[usize], &str, String), StripsInOrder> = BTreeMap::new();
+                let with_tasks: Vec<usize> = order_rows.iter().copied().filter(|&r| !kept(r, &procs, &tasks).is_empty() && set.is_none_or(|s| s.leaves[r])).collect();
+                // Per pit and what it's kept within, the strips in the order, each with its groups along it.
+                let mut pits: HashMap<(&[usize], &str), usize> = HashMap::new();
+                let pit: Vec<usize> = (0..rows)
+                    .map(|r| {
+                        let next = pits.len();
+                        *pits.entry((&at[r][..strip], within[r].as_str())).or_insert(next)
+                    })
+                    .collect();
+                let seats = Seats::new(&lv, &words, groups.named(&rule.group), &pit, &with_tasks).0;
+                let mut by_pit: BTreeMap<usize, StripsInOrder> = BTreeMap::new();
                 for &r in &with_tasks {
-                    let mut g = group_word(r);
-                    if made.is_some_and(|m| m[r]) {
-                        g = format!("\u{1}{}", place_of[&(&at[r][..=strip], within[r].as_str(), g)]);
-                    }
-                    let s = rule.order.rank(words_at(r, strip), at[r][strip], strips);
-                    by_group.entry((&at[r][..strip], within[r].as_str(), g)).or_default().entry(s).or_default().push(r);
+                    let s = rule.order.rank(words_at(r, strip), at[r][strip], place[strip].len());
+                    by_pit.entry(pit[r]).or_default().entry(s).or_default().entry(seats[r]).or_default().push(r);
                 }
-                // The horizon named: its level and its place there, down the deposit's one order. None named is the bottom.
-                let named = (block + 1..levels.len()).find_map(|k| place[k].iter().find(|(w, _)| w.eq_ignore_ascii_case(&rule.at)).map(|(_, &p)| (k, p)));
+                // The horizon named, a shared name or the table's own word. None named is the bottom.
+                let named = (block + 1..levels.len()).find_map(|k| lv.horizon(k, &rule.at));
                 if named.is_none() && !rule.at.is_empty() {
                     nowhere.push(i);
                 }
-                let mut gaps: HashSet<&[usize]> = HashSet::new();
-                for in_order in by_group.values() {
-                    let strips: Vec<&Vec<usize>> = in_order.values().collect();
+                let mut filled: HashSet<&[usize]> = HashSet::new();
+                let mut unplaced: HashSet<&[usize]> = HashSet::new();
+                for strips in by_pit.values() {
+                    let strips: Vec<&BTreeMap<usize, Vec<usize>>> = strips.values().collect();
                     for w in strips.windows(2) {
-                        let (before, now) = (w[0], w[1]);
-                        // Each block's leaves down to the horizon, the lowest of them.
-                        let mut lowest: BTreeMap<&[usize], (&[usize], Vec<usize>)> = BTreeMap::new();
-                        for &r in before {
-                            let depth = match named {
-                                None if rule.at.is_empty() => &at[r][block + 1..],
-                                Some((k, p)) if at[r][k] <= p => &at[r][k..=k],
-                                _ => continue,
-                            };
-                            let of_block = lowest.entry(&at[r][..=block]).or_insert((depth, Vec::new()));
-                            if depth > of_block.0 {
-                                *of_block = (depth, Vec::new());
+                        let (pairs, nearest) = matched(&w[0].keys().copied().collect::<Vec<_>>(), &w[1].keys().copied().collect::<Vec<_>>());
+                        gaps[i].groups += nearest;
+                        for (g, on) in pairs {
+                            // The tasks that finish each block down to the horizon.
+                            let mut holding: Vec<usize> = Vec::new();
+                            for before in on.iter().map(|g| &w[0][g]) {
+                                for leaves in before.chunk_by(|&a, &b| at[a][..=block] == at[b][..=block]) {
+                                    let lowest = match &named {
+                                        Some(h) => {
+                                            let found = lv.stand_in(h, leaves, Stand::Up);
+                                            if found.filled {
+                                                filled.insert(&at[leaves[0]][..=block]);
+                                            }
+                                            if found.unplaced {
+                                                unplaced.insert(&at[leaves[0]][..=block]);
+                                            }
+                                            found.leaves
+                                        }
+                                        None if rule.at.is_empty() => {
+                                            let deepest = &at[*leaves.last().expect("a block's leaves")][block + 1..];
+                                            leaves.iter().copied().filter(|&r| &at[r][block + 1..] == deepest).collect()
+                                        }
+                                        None => Vec::new(),
+                                    };
+                                    holding.extend(lowest.iter().flat_map(|&r| ends(&kept(r, &procs, &tasks), &tasks, true)));
+                                }
                             }
-                            if depth == of_block.0 {
-                                of_block.1.push(r);
-                            }
-                        }
-                        if let Some((_, p)) = named {
-                            gaps.extend(lowest.iter().filter(|(_, (depth, _))| depth[0] < p).map(|(b, _)| *b));
-                        }
-                        let mut tops: BTreeMap<&[usize], &[usize]> = BTreeMap::new();
-                        for &r in now {
-                            let top = tops.entry(&at[r][..=block]).or_insert(&at[r][block + 1..]);
-                            *top = (*top).min(&at[r][block + 1..]);
-                        }
-                        let holding: Vec<usize> = lowest.values().flat_map(|(_, leaves)| leaves).flat_map(|&r| ends(&kept(r, &procs, &tasks), &tasks, true)).collect();
-                        for &r in now.iter().filter(|&&r| keep[r] && at[r][block + 1..] == *tops[&at[r][..=block]]) {
-                            for t in ends(&kept(r, &procs, &tasks), &tasks, false) {
-                                for &u in &holding {
-                                    link(t, u);
+                            for leaves in w[1][&g].chunk_by(|&a, &b| at[a][..=block] == at[b][..=block]) {
+                                let top = &at[leaves[0]][block + 1..];
+                                for &r in leaves.iter().filter(|&&r| keep[r] && &at[r][block + 1..] == top) {
+                                    for t in ends(&kept(r, &procs, &tasks), &tasks, false) {
+                                        holding.iter().for_each(|&u| link(t, u));
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                filled[i] = gaps.len();
+                (gaps[i].up, gaps[i].unplaced) = (filled.len(), unplaced.len());
+            }
+            // Everything in the first place finished before anything in the second starts: tied here, and linked once
+            // every other rule is, as those hold most of a place's tasks behind a few.
+            RuleKind::Before => {
+                let either = |own: &[String]| if own.is_empty() { rule.processes.clone() } else { own.to_vec() };
+                let first = processes_named(rule, &either(&rule.from_processes), processes, |p| p.digs)?;
+                let second = processes_named(rule, &either(&rule.to_processes), processes, |_| true)?;
+                let has = |procs: &[bool]| (0..rows).map(|r| of_leaf[r].iter().any(|&t| procs[tasks[t].process])).collect::<Vec<bool>>();
+                let (any, from, to) = (has(&vec![true; processes.len()]), has(&first), has(&second));
+                let within = within_words(table, &levels, &by_level, rule)?;
+                let ground = Ground { l: &lv, groups, sets: &sets, set, order_rows: &order_rows, within: &within, any: &any, from: &from, to: &to };
+                let (pairs, filled) = ground.pairs(rule).map_err(|e| format!("{}: {e}", rule_said(rule)))?;
+                gaps[i] = filled;
+                for (from, to) in pairs {
+                    let all = |leaves: &[usize], procs: &[bool]| leaves.iter().flat_map(|&r| kept(r, procs, &tasks)).map(|t| t as u32).collect::<BTreeSet<u32>>();
+                    let (mut from, mut to) = (all(&from, &first), all(&to, &second));
+                    // A blast unit over both places can wait for neither; any other task in both would wait for itself.
+                    let both: Vec<u32> = from.intersection(&to).copied().collect();
+                    for t in both {
+                        if tasks[t as usize].parts.len() == 1 {
+                            let on = &tasks[t as usize];
+                            return Err(format!("{}: {} on {} is in both places, so it would wait for itself", rule_said(rule), processes[on.process].name, leaf_said(on.row)));
+                        }
+                        from.remove(&t);
+                        to.remove(&t);
+                    }
+                    let to: Vec<u32> = to.into_iter().collect();
+                    let lags = match &lag_read {
+                        None => Vec::new(),
+                        Some(_) => to
+                            .iter()
+                            .map(|&t| match lag_at(tasks[t as usize].row)? {
+                                (Lag::Share(_), _) => Err(format!("{}: lag: a before waits until the first place is finished, so its lag is days or h, not a share", rule_said(rule))),
+                                (lag, row) => Ok((lag, Some(row))),
+                            })
+                            .collect::<Result<_, _>>()?,
+                    };
+                    if !from.is_empty() && !to.is_empty() {
+                        ties.push(Tie { rule: i, from: from.into_iter().collect(), to, lags });
+                    }
+                }
             }
             // Tasks on the leaves kept start no sooner than the day.
             RuleKind::Hold => {
@@ -694,8 +770,8 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
             // The first tasks on the leaves `to` keeps wait for the last on the leaves `from` keeps.
             RuleKind::Link => {
                 let procs = processes_of(rule, processes, |_| true)?;
-                let from = fitting(table, &rule.from, rule, "from")?;
-                let to = fitting(table, &rule.to, rule, "to")?;
+                let from = of_set(fitting(&lv, &rule.from, rule, "from")?);
+                let to = of_set(fitting(&lv, &rule.to, rule, "to")?);
                 let holding: Vec<usize> = (0..rows).filter(|&r| from[r]).flat_map(|r| ends(&kept(r, &procs, &tasks), &tasks, true)).collect();
                 if holding.is_empty() {
                     return Err(format!("{}: from keeps no leaf with a task", rule_said(rule)));
@@ -717,20 +793,23 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
     if let Some(e) = refused_lag {
         return Err(e);
     }
+    let tied = tied(&ties, rules, &[], tasks.len(), &|t| waits[t].as_slice(), &|i| rule_said(&rules[i]))?;
+    tied.into_iter().for_each(|(t, w)| waits[t].push(w));
     for (t, w) in waits.into_iter().enumerate() {
         let mut w = w;
-        w.sort_by_key(|x| (x.on, x.rule));
-        w.dedup_by_key(|x| (x.on, x.rule));
+        sorted(&mut w);
         for x in &w {
             links[x.rule] += 1;
         }
         tasks[t].waits_on = w;
     }
+    let names_against = lv.out_of_order(&order_rows);
+    let names = lv.names;
     let level_defs = levels.iter().map(|l| table.levels.iter().find(|d| d.name.eq_ignore_ascii_case(l)).cloned().unwrap_or_else(|| TableLevel::new(l))).collect();
     let release = release_logic(&tasks, rules.len(), &[]).map(Arc::new);
     let looped = release.is_none();
     let release = release.unwrap_or_default();
-    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, filled, nowhere, release, held, held_given, groups: groups.clone(), params: params.clone() };
+    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, gaps, nowhere, ties, names, names_against, release, held, held_given, groups: groups.clone(), params: params.clone() };
     match looped.then(|| find_loop(&plan)).flatten() {
         None => Ok(plan),
         Some(cycle) => Err(loop_said(&plan, &cycle)),
