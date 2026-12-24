@@ -376,8 +376,8 @@ impl Ground<'_, '_> {
         let l = self.l;
         let (mine, stand) = if what == "to" { (self.to, Stand::Down) } else { (self.from, Stand::Up) };
         let mut keep: Vec<bool> = if e.rest.is_empty() { vec![true; mine.len()] } else { l.keeps(&e.rest) };
-        for k in 0..=l.block {
-            if let Some(Word::List(list)) = &e.level[k] {
+        for (k, word) in e.level.iter().enumerate().take(l.block + 1) {
+            if let Some(Word::List(list)) = word {
                 and(&mut keep, &l.level_keeps(k, list));
             }
         }
