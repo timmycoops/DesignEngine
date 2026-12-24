@@ -178,11 +178,11 @@ pub(crate) fn table_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&
     }
 }
 
-/// A surface of the project, for a schedule's starting surface.
+/// A surface or grid of the project, for a schedule's starting surface: a survey is as often a grid as not.
 fn surface_object<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<&'a Arc<zd_core::Object>, CommandError> {
     let o = inputs.object(id)?;
     match o.body {
-        Body::Surface(_) => Ok(o),
+        Body::Surface(_) | Body::Grid(_) => Ok(o),
         _ => Err(CommandError::WrongKind { id, expected: ObjectKind::Surface, found: o.kind() }),
     }
 }
@@ -1053,8 +1053,8 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         tables.push(SetupTableView { part: part.into(), id: pid.expect("found"), name, columns, rows, own_rows });
     }
 
-    // The starting surface (0123, SS3): a surface, not a table, listed with the parts.
-    let surface = s.surface.and_then(|id| project.object(id)).filter(|o| matches!(o.body, Body::Surface(_)));
+    // The starting surface (0123, SS3): a surface or grid, not a table, listed with the parts.
+    let surface = s.surface.and_then(|id| project.object(id)).filter(|o| matches!(o.body, Body::Surface(_) | Body::Grid(_)));
     parts.push(SetupPartView { part: "surface".into(), id: s.surface, name: surface.map(|o| o.name.clone()).or_else(|| last_name(s.surface)), gone: s.surface.is_some() && surface.is_none() });
 
     let scheduled = s.table.and_then(table_named);

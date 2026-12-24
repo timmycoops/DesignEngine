@@ -104,6 +104,23 @@ fn check_count(inputs: &[MergeInput]) -> Result<(), GeomError> {
     Ok(())
 }
 
+/// An empty grid `cell` m square over a plan extent, its nodes on whole cells. One of more than [`MOST_MERGE_NODES`] is
+/// refused, with the cell that would do.
+pub fn lattice_over(lo: [f64; 2], hi: [f64; 2], cell: f64) -> Result<Grid, GeomError> {
+    if !(cell.is_finite() && cell > 0.0) {
+        return Err(GeomError::InvalidInput(format!("the grid's cell must be more than nothing; it was {cell} m")));
+    }
+    let x0 = (lo[0] / cell).floor() * cell;
+    let y0 = (lo[1] / cell).floor() * cell;
+    let cols = ((hi[0] - x0) / cell).ceil() as usize + 1;
+    let rows = ((hi[1] - y0) / cell).ceil() as usize + 1;
+    if cols.saturating_mul(rows) > MOST_MERGE_NODES {
+        let fits = ((hi[0] - lo[0]) * (hi[1] - lo[1]) / MOST_MERGE_NODES as f64).sqrt().ceil();
+        return Err(GeomError::Refused(format!("a {cell} m cell over these is {} nodes, more than {MOST_MERGE_NODES}; {fits} m or more would do", cols.saturating_mul(rows))));
+    }
+    Ok(Grid::new([x0, y0], [cell, cell], cols, rows, vec![f64::NAN; cols * rows]))
+}
+
 /// The bottom or top as a grid. Grids all on one lattice, with no cell asked for, are taken node by node; anything else
 /// is sampled at every node of a lattice `cell` m square over all of them, each node the lowest or highest height there,
 /// none where nothing is.
@@ -136,9 +153,6 @@ pub fn merge_to_grid(inputs: &[MergeInput], keep: Envelope, cell: Option<f64>) -
         return Ok(MergedGrid { grid: Grid::new(g.origin, g.cell_size, g.cols, g.rows, z), nodes_with_height, same_lattice: true, ms: started.elapsed().as_secs_f64() * 1e3 });
     }
     let cell = cell.unwrap_or(5.0);
-    if !(cell.is_finite() && cell > 0.0) {
-        return Err(GeomError::InvalidInput(format!("the grid's cell must be more than nothing; it was {cell} m")));
-    }
     let surfaces = surfaces_of(inputs, keep);
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for s in &surfaces {
@@ -150,16 +164,8 @@ pub fn merge_to_grid(inputs: &[MergeInput], keep: Envelope, cell: Option<f64>) -
     if !(lo[0] <= hi[0] && lo[1] <= hi[1]) {
         return Err(GeomError::InvalidInput("nothing to merge: every input is empty".into()));
     }
-    let x0 = (lo[0] / cell).floor() * cell;
-    let y0 = (lo[1] / cell).floor() * cell;
-    let cols = ((hi[0] - x0) / cell).ceil() as usize + 1;
-    let rows = ((hi[1] - y0) / cell).ceil() as usize + 1;
-    if cols.saturating_mul(rows) > MOST_MERGE_NODES {
-        let fits = ((hi[0] - lo[0]) * (hi[1] - lo[1]) / MOST_MERGE_NODES as f64).sqrt().ceil();
-        return Err(GeomError::Refused(format!("a {cell} m cell over these is {} nodes, more than {MOST_MERGE_NODES}; {fits} m or more would do", cols * rows)));
-    }
-    let lattice = Grid::new([x0, y0], [cell, cell], cols, rows, vec![f64::NAN; cols * rows]);
-    let mut z = vec![f64::NAN; cols * rows];
+    let lattice = lattice_over(lo, hi, cell)?;
+    let mut z = lattice.z.clone();
     for s in &surfaces {
         let sampled = sample_surface_on_grid(s, &lattice).grid;
         for (a, &b) in z.iter_mut().zip(&sampled.z) {
@@ -167,7 +173,7 @@ pub fn merge_to_grid(inputs: &[MergeInput], keep: Envelope, cell: Option<f64>) -
         }
     }
     let nodes_with_height = z.iter().filter(|v| v.is_finite()).count();
-    Ok(MergedGrid { grid: Grid::new([x0, y0], [cell, cell], cols, rows, z), nodes_with_height, same_lattice: false, ms: started.elapsed().as_secs_f64() * 1e3 })
+    Ok(MergedGrid { grid: Grid { z, ..lattice }, nodes_with_height, same_lattice: false, ms: started.elapsed().as_secs_f64() * 1e3 })
 }
 
 /// The bottom or top as an exact surface. Each input closed down to a floor below them all as the solid under it; the

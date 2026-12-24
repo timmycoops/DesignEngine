@@ -83,8 +83,16 @@ pub fn polygon_boolean(first: &[Polyline], second: &[Polyline], op: PolygonOp) -
     };
 
     let sources: Vec<&Polyline> = first.iter().chain(second).collect();
-    let index = SourceIndex::new(&sources);
-    let mut parts: Vec<CrossSection> = result.decompose();
+    let mut made = rings_on(&result, &sources, origin);
+    made.ms = start.elapsed().as_secs_f64() * 1e3;
+    Ok(made)
+}
+
+/// An area worked about `origin` as closed strings put back on the strings it came from, largest part first, each
+/// part's outside before its holes. `ms` is left for the caller.
+pub(crate) fn rings_on(area: &CrossSection, sources: &[&Polyline], origin: [f64; 2]) -> PolygonBoolean {
+    let index = SourceIndex::new(sources);
+    let mut parts: Vec<CrossSection> = area.decompose();
     parts.sort_by(|p, q| q.area().total_cmp(&p.area()));
     let mut made = PolygonBoolean { rings: Vec::new(), parts: parts.len(), holes: 0, area: 0.0, kept: 0, new: 0, off: 0, ms: 0.0 };
     for (k, part) in parts.iter().enumerate() {
@@ -103,8 +111,7 @@ pub fn polygon_boolean(first: &[Polyline], second: &[Polyline], op: PolygonOp) -
             made.rings.push(PolygonRing { line: Polyline { vertices: line.vertices, closed: true }, part: k, hole });
         }
     }
-    made.ms = start.elapsed().as_secs_f64() * 1e3;
-    Ok(made)
+    made
 }
 
 /// A closed string's plan ring about an origin.
@@ -143,6 +150,7 @@ fn plan(p: [f64; 3]) -> [f64; 2] {
 struct SourceIndex<'a> {
     sources: &'a [&'a Polyline],
     lo: [f64; 2],
+    hi: [f64; 2],
     cell: f64,
     /// Each bin's edges, as (string, vertex the edge starts at), in order.
     bins: HashMap<(i64, i64), Vec<(u32, u32)>>,
@@ -160,7 +168,7 @@ impl<'a> SourceIndex<'a> {
         }
         let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]);
         let cell = (extent / (edges as f64).sqrt().max(1.0)).max(1.0);
-        let mut index = SourceIndex { sources, lo, cell, bins: HashMap::new() };
+        let mut index = SourceIndex { sources, lo, hi, cell, bins: HashMap::new() };
         for (r, ring) in sources.iter().enumerate() {
             let n = ring.vertices.len();
             for k in 0..n {
@@ -232,17 +240,32 @@ impl<'a> SourceIndex<'a> {
         }
         // On no edge: the nearest of them all, its height taken at the point itself.
         made.off += 1;
-        let mut best: Option<(f64, [f64; 3])> = None;
-        for (r, ring) in self.sources.iter().enumerate() {
-            for k in 0..ring.vertices.len() {
-                let (d, q) = on_edge((r as u32, k as u32));
+        let best = self.nearest(p);
+        let q = best.map_or([p[0], p[1], 0.0], |(_, q)| q);
+        ([p[0], p[1], q[2]], false)
+    }
+
+    /// The place on the strings nearest a point in plan and how far off it is (squared), the earliest edge's where two are
+    /// as near. Looked for in a box about the point, doubled until nothing nearer can lie outside it, so a point off
+    /// every edge costs its own neighbourhood and not all the edges there are.
+    fn nearest(&self, p: [f64; 2]) -> Option<(f64, [f64; 3])> {
+        let mut reach = self.cell;
+        loop {
+            let mut best: Option<(f64, [f64; 3])> = None;
+            for e in self.edges_near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]) {
+                let (a, b) = self.edge(e);
+                let t = along(plan(a), plan(b), p);
+                let q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+                let d = distance2(plan(q), p);
                 if best.is_none_or(|(b, _)| d < b) {
                     best = Some((d, q));
                 }
             }
+            if best.is_some_and(|(d, _)| d <= reach * reach) || (0..2).all(|k| p[k] - reach <= self.lo[k] && p[k] + reach >= self.hi[k]) {
+                return best;
+            }
+            reach *= 2.0;
         }
-        let q = best.map_or([p[0], p[1], 0.0], |(_, q)| q);
-        ([p[0], p[1], q[2]], false)
     }
 
     /// The vertices of the strings lying on a segment in plan between its ends, in order along it, each place once.
@@ -306,6 +329,30 @@ mod tests {
 
     fn area(l: &Polyline) -> f64 {
         ring_area(&plan_ring(l, [E, N]))
+    }
+
+    #[test]
+    fn the_nearest_place_looked_for_outward_is_the_one_a_look_at_every_edge_finds() {
+        let rings: Vec<Polyline> = (0..60).map(|i| { let (x, y) = (37.0 * (i % 9) as f64, 53.0 * (i / 9) as f64); rect(x, y, x + 5.0 + i as f64, y + 11.0, move |a, b| a + 2.0 * b + i as f64) }).collect();
+        let sources: Vec<&Polyline> = rings.iter().collect();
+        let index = SourceIndex::new(&sources);
+        for i in 0..400 {
+            // On, between and well outside them.
+            let p = [E - 300.0 + 41.7 * (i % 25) as f64, N - 200.0 + 47.3 * (i / 25) as f64];
+            let mut every: Option<(f64, [f64; 3])> = None;
+            for ring in &sources {
+                for k in 0..4 {
+                    let (a, b) = (ring.vertices[k], ring.vertices[(k + 1) % 4]);
+                    let t = along(plan(a), plan(b), p);
+                    let q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+                    let d = distance2(plan(q), p);
+                    if every.is_none_or(|(b, _)| d < b) {
+                        every = Some((d, q));
+                    }
+                }
+            }
+            assert_eq!(index.nearest(p), every, "from {p:?}");
+        }
     }
 
     fn has(l: &Polyline, x: f64, y: f64) -> Option<[f64; 3]> {

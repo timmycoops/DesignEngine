@@ -229,6 +229,51 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   after; a block picked in 71 ms. The side itself never reads the view's tools: the bar on the stage does, so a change
   to them redraws the bar, not the side (reading them in the side cost 3 fps and a dozen long frames).
 
+**SS6, the ground and the period polygons, the engine half** (branch `schedule/period-ground`; Make's buttons and the
+live views are the app half, not built):
+
+- **`schedule.surface_at`** makes a scenario's mined-out topography at a date (`at`) or at the end of every month,
+  quarter, year or reporting period (`every`): its starting surface with the blocks dug by then taken out, lowest
+  winning as 0094's merge. A grid at 5 m unless a cell is given, or on the starting grid's own nodes; or, with `output`
+  as `surface`, exact. New objects on `Mined-out topography`, each with `schedule`, `mined out to` and `period`.
+- **`schedule.period_polygons`** makes the outline in plan of what was dug in each period, as closed strings on `Period
+  polygons`, with `period`, `from`, `to`, `unit` (every unit that dug there) and `blocks`. One polygon a period; parts
+  apart and holes are named as `string.polygons` names them. Each corner sits at the floor of its lowest block.
+- **When a block is dug**: once the last of its digging is done. A process whose `digs` is no (drill, blast, rehab) opens
+  nothing and holds nothing back. A block part dug at the date is left standing whole, and said. A date alone means the
+  end of that day, as a period's last day does; a time runs to the end of its minute, as the output shows finishes. A
+  finish on a period's edge is the earlier period's, as the period tables count it.
+- **A grid can be a scenario's starting surface**, as a survey often is. The app's pickers list surfaces only so far.
+- **Said, never hidden**: blocks with no solid, a run that did less than the table's quantity, solids past the edge of
+  the starting surface, slivers left out. Refused: no starting surface, never run, a date before the start, and grids
+  adding up to over 100 million nodes, with the cell that would do.
+- **What real shapes needed** (`zd-geom`'s `mined_out.rs`), found on one year of the large mine, 1,374 solids of about
+  2,600 triangles, by checking the exact surface against the grid node by node. A floor's slivers and upright steps,
+  taken for holes, left spikes of ground with no width, and closing them pulled the floor up by as much as 22 m; a
+  floor's skin is now taken by patches (`whole_skin`), and parted where it touches itself at a corner. After it 2 of
+  163,349 dug nodes differ, by 3 mm and 8 mm. The outline had 126 slivers between neighbours, now left out and counted.
+- **Put back on its strings faster**: a corner from the area work that lies on no edge looked at every edge there is;
+  it now looks outward from the corner (`polygon_ops.rs`, so `string.polygons` too), with the same answer.
+- Tests: `crates/zd-commands/tests/schedule_ground.rs` (a strip of five blocks of 50,000 m3: 100,000 m3 out by the end
+  of January and 250,000 by the end of February, to a part in a billion; a minute before a block finishes and the
+  minute it does; polygons of 10,000 and 15,000 m2; a grid to start from giving the same grid again), and in
+  `mined_out.rs` the ground at each time, ground over a block, a block past the edge, a sliver in a floor either way up,
+  a floor touching itself at a corner, and slivers between neighbours.
+- On the large mine (140,220 blocks, 280,440 solids, a schedule of 123 years), release build, 48 threads, after the file
+  is open:
+
+  | Made | Time |
+  | --- | --- |
+  | One grid at 5 m | 2.5 s |
+  | One grid at 2 m, 10.6 M nodes | 3.6 s |
+  | 123 year-end grids at 10 m | 4.8 s, 2.2 s of it the grids |
+  | One exact surface after a year, 7.2 M triangles in, 3.4 M out | 18 s |
+  | One exact surface after ten years, 24.1 M triangles in, 3.0 M out | about 99 s |
+  | Polygons for 123 years, 362 strings | 34 s |
+  | Polygons for 492 quarters, 1,321 strings | 72 s |
+
+  Year-end grids at 5 m over all 123 years are refused, 209 million nodes, saying 8 m would do.
+
 ## Known limits
 
 - The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
@@ -239,7 +284,10 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
 - Follow the work averages the middles of the solids being dug, so two units far apart are followed between them.
 - A section from the Schedule side cuts the solids whole, as they stand, not as dug at the date.
 - Nothing is edited on the Schedule side: a rename, a delete or a drawn string is on Design, by Edit in Design.
-- The starting surface is picked and kept, not yet used: the mined-out topography (point 11) will start from it.
+- The live views under Show and the buttons under Make (points 11 and 12) aren't built: the ground and the polygons are
+  commands so far, and nothing marks what they made as out of date after another run.
+- An exact mined-out surface can keep a peg of ground a millimetre or so across where neighbours don't quite meet: one
+  in the year of the large mine looked at. A grid has none.
 - Showing a row or a unit checks the whole setup each time, 2 s on the large mine; it's asked again after each edit.
 - The list says "run on an older table" when the table a run read has changed; a schedule pointed at another table
   since is said only in its check, as the list doesn't read each schedule's parts.

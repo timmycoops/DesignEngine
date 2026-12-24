@@ -58,6 +58,7 @@ mod ranges;
 mod table_fields;
 mod table_import;
 mod schedule;
+mod schedule_ground;
 mod schedule_groups;
 mod schedule_held;
 mod schedule_named;
@@ -143,6 +144,7 @@ pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLine
 pub use schedule_path_pad::{LineFieldView, LineFieldsView, PathWordsView, schedule_line_fields, schedule_path_words};
 pub use schedule_path_tasks::{PathRunView, PathTaskView, PathTasksView, SortedBy, TaskDugView, TriedOrder, schedule_path_tasks, schedule_split};
 pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathMapView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_map, schedule_path_order, schedule_paths};
+pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolygonsParams, SurfaceAt, SurfaceAtParams};
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
@@ -302,6 +304,8 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, RunTableScript);
     // The scheduler (0100): under Reserves until its own licence module, `schedule`, comes with the app side.
     registry.register(Module::Reserves, RunSchedule);
+    registry.register(Module::Reserves, SurfaceAt);
+    registry.register(Module::Reserves, PeriodPolygons);
     registry.register(Module::Reserves, NewSchedule);
     registry.register(Module::Reserves, CopySchedule);
     registry.register(Module::Reserves, SetSchedule);
