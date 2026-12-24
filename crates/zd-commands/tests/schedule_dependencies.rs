@@ -352,7 +352,7 @@ fn suggested_names_taken_leave_nothing_without_one() {
     let l = &v.levels[0];
     assert_eq!((l.level.as_str(), l.agree, l.unnamed, l.stretches.len()), ("Seam", false, 11 + 6, 2));
     let places: Vec<(&str, &str)> = l.suggested.iter().map(|x| (x.name.as_str(), x.place.as_str())).collect();
-    assert_eq!(places, [("U", "seam: U"), ("U", "seam: VU1"), ("M", "seam: M"), ("M", "seam: VU2"), ("L", "seam: L"), ("L", "seam: VL")]);
+    assert_eq!(places, [("U", "pit: North; seam: U"), ("U", "pit: South; seam: VU1"), ("M", "pit: North; seam: M"), ("M", "pit: South; seam: VU2"), ("L", "pit: North; seam: L"), ("L", "pit: South; seam: VL")]);
     assert_eq!(l.stretches[1].words[0].place, "pit: South; seam: VU1");
     let names: Vec<_> = l.suggested.iter().map(|x| json!({ "name": x.name, "place": x.place })).collect();
     s.run("schedule.set_names", json!({ "schedule": id, "names": names })).unwrap();

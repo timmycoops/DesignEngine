@@ -429,8 +429,8 @@ impl Of<'_> {
                         l.stretches[s].at,
                         list(&words),
                         match (n, l.seams) {
-                            (0, true) => ", as nowhere named has as many seams there with the same partings",
-                            (0, false) => ", as nowhere named has as many there",
+                            (0, true) => ", as no stretch with names has as many seams there with the same partings",
+                            (0, false) => ", as no stretch with names has as many there",
                             _ => ", as more than one order of names fits",
                         }
                     )),
@@ -454,7 +454,9 @@ impl Of<'_> {
                     continue;
                 }
                 let own = format!("{}: {}", self.levels()[k].to_lowercase(), w.word);
-                let alike = everywhere[&seat.place].len() == 1;
+                // Several pits with the word under one name: said once for them all. A word only one pit has names its pit.
+                let shared = (0..seats.len()).any(|d| l.stretches[d].pit_key != stretch.pit_key && seats[d].iter().any(|o| o.place == seat.place));
+                let alike = shared && everywhere[&seat.place].len() == 1;
                 // The strips are said only where the pit has the word somewhere under another name.
                 let in_pit = (0..seats.len()).filter(|&d| l.stretches[d].pit_key == stretch.pit_key).all(|d| seats[d].iter().zip(&would[d]).all(|(o, n)| o.place != seat.place || n.as_ref().is_some_and(|n| n.0 == *name)));
                 let both = |own_of: &str| [stretch.pit.as_str(), own_of, own.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("; ");

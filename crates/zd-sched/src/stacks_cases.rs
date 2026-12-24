@@ -76,9 +76,9 @@ fn a_pit_is_cut_where_its_words_change_and_not_where_a_seam_pinches_out() {
 fn names_start_from_the_fullest_stretch_and_a_count_alone_matches_nothing() {
     let s = stacks(&three_pits(), &[]).unwrap();
     let l = at(&s, 3);
-    assert_eq!(said(l), ["U (new) ← seam: U", "MD (new) ← seam: MD", "L (new) ← seam: L"]);
+    assert_eq!(said(l), ["U (new) ← pit: North; seam: U", "MD (new) ← pit: North; seam: MD", "L (new) ← pit: North; seam: L"]);
     assert_eq!(l.order, ["U", "MD", "L"]);
-    let why = ", as nowhere named has as many seams there with the same partings";
+    let why = ", as no stretch with names has as many seams there with the same partings";
     assert_eq!(l.unmatched, [format!("South, strip S10 to S30: VU1, VU2 and VL{why}"), format!("South, strip S40: K1 and K2{why}"), format!("East: RL60{why}")]);
 }
 
@@ -89,7 +89,7 @@ fn a_seam_is_matched_by_its_order_below_one_that_is_named() {
     let names = [("Upper", "pit: North; seam: U"), ("Upper", "pit: South; seam: VU1, VU2, K1"), ("Middle", "pit: North; seam: MD"), ("Lower", "pit: North; seam: L"), ("Lower", "pit: South; seam: VL")];
     let s = stacks(&three_pits(), &rows(&names)).unwrap();
     let l = at(&s, 3);
-    assert_eq!(said(l), ["Lower ← seam: K2"]);
+    assert_eq!(said(l), ["Lower ← pit: South; seam: K2"]);
     assert!(!l.suggested[0].by_word);
     assert_eq!((l.suggested[0].at.as_str(), l.suggested[0].leaves), ("South, strip S40: K2", 2));
     assert_eq!(l.unnamed.len(), 2 + 6);
@@ -121,7 +121,7 @@ fn stacks_that_line_up_are_matched_top_down() {
     let l = at(&stacks(&t, &[]).unwrap(), 3).clone();
     // B shares U with A, but each has its own next to the other's.
     assert_eq!(l.stretches.len(), 2);
-    assert_eq!(said(&l), ["Seam U (new) ← pit: A; seam: U", "Seam U (new) ← seam: T", "M (new) ← seam: M", "M (new) ← pit: B; seam: U", "L (new) ← seam: L", "L (new) ← seam: V"]);
+    assert_eq!(said(&l), ["Seam U (new) ← pit: A; seam: U", "Seam U (new) ← pit: B; seam: T", "M (new) ← pit: A; seam: M", "M (new) ← pit: B; seam: U", "L (new) ← pit: A; seam: L", "L (new) ← pit: B; seam: V"]);
     // All taken, every seam has one name and the check has nothing to say.
     let taken: Vec<(&str, &str)> = l.suggested.iter().map(|s| (s.name.as_str(), s.place.as_str())).collect();
     let s = stacks(&t, &rows(&taken)).unwrap();
@@ -141,7 +141,7 @@ fn a_word_used_twice_in_a_pit_is_placed_by_its_strips() {
     let t = pits(&[("A", &[("1", "U L"), ("2", "U L"), ("3", "U L"), ("4", "K U V"), ("5", "K U V")]), ("B", &[("1", "P Q R")])], None, &["K", "P", "U", "Q", "V", "L", "R"]);
     let names = rows(&[("Top", "pit: A; strip: 1-3; seam: U"), ("Top", "pit: B; seam: P"), ("Middle", "pit: B; seam: Q"), ("Base", "pit: A; strip: 1-3; seam: L"), ("Base", "pit: B; seam: R")]);
     let l = at(&stacks(&t, &names).unwrap(), 3).clone();
-    assert_eq!(said(&l), ["Top ← seam: K", "Middle ← pit: A; strip: 4, 5; seam: U", "Base ← seam: V"]);
+    assert_eq!(said(&l), ["Top ← pit: A; seam: K", "Middle ← pit: A; strip: 4, 5; seam: U", "Base ← pit: A; seam: V"]);
 }
 
 /// A row that can't be read is left out and said, the rest still drawn.

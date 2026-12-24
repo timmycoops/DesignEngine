@@ -67,7 +67,7 @@ function namedPiece(piece: string, ctx: DepCtx): { key: string; list: string } |
 }
 
 /** A word or a span of a level, bare or `to` one, as the table or the shared names have it. */
-function known(item: string, level: string, ctx: DepCtx): boolean {
+export function known(item: string, level: string, ctx: DepCtx): boolean {
   const shown = ctx.shown?.get(level) ?? [];
   const names = ctx.names.filter((n) => same(n.level, level)).map((n) => n.name);
   const is = (w: string) => names.some((n) => same(n, w)) || shown.some((x) => same(x, w));
@@ -102,7 +102,7 @@ const few = (all: readonly string[]) => (all.length > 8 ? `${all.slice(0, 6).joi
 
 /** A piece of a place at a stroke: what it's of, its words, and the stroke the next is at. A word the level there has is
  *  that word, though it starts as a level's name does. */
-function pieceOf(piece: string, at: number, slots: readonly string[], ctx: DepCtx): { key: string; list: string; next: number } {
+export function pieceOf(piece: string, at: number, slots: readonly string[], ctx: DepCtx): { key: string; list: string; next: number } {
   const here = slots[at];
   const own = here !== undefined && ctx.levels.includes(here) && items(piece).length > 0 && items(piece).every((w) => known(w, here, ctx));
   const named = own ? null : namedPiece(piece, ctx);
