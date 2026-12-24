@@ -604,7 +604,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="schedule-copy-make"]')?.click();
   const copied = await until(() => (q('[data-slot="schedule-item"][data-name="Base copy"]')?.dataset.lit === 'yes' ? true : null));
   const notRun = await until(() => (/not run yet/.test(q('[data-slot="schedule-item"][data-name="Base copy"]')?.textContent ?? '') ? true : null));
-  expect('Copy… from the right-click makes Base copy, picked, not run yet; its own copy of the six parts', !!copied && !!notRun && /processes, equipment, rates, paths, dependencies, groups/.test(owned), { owned });
+  expect('Copy… from the right-click makes Base copy, picked, not run yet; its own copy of its parts', !!copied && !!notRun && /processes, equipment, rates, paths, dependencies, sets, shared names, groups/.test(owned), { owned });
   const sharedWith = await until(() => (q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="table"]')?.dataset.shared === '1' && q<HTMLElement>('[data-slot="schedule-tables-row"][data-part="calendars"]')?.dataset.picked === 'Wet calendar' ? true : null));
   const calendarsNow = inputsOf('calendars');
   expect("its Settings: the reserves shared with Base, the wet calendar its own; Inputs list both calendars, each read by one", !!sharedWith && calendarsNow.join() === 'Site calendar:1,Wet calendar:1' && inputsOf('deposit').join() === 'Sample reserves:2', { calendars: calendarsNow, deposit: inputsOf('deposit'), shared: q('[data-slot="schedule-tables-row"][data-part="table"] [data-slot="schedule-shared-with"]')?.textContent });

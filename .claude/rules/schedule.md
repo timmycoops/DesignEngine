@@ -16,6 +16,16 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   needed. A run waits on needed links only, so anything that changes what a link means (a share, a lag, a lead) goes in
   `release_logic` too, or a link is dropped that something still needs. The search may keep one too many, never one too
   few. `schedule_release` leaves lines out to try and writes nothing.
+- **One place before another** (`before.rs`, 0134 DP2): `from` and `to` are filters, pairs are places matched by the
+  table's levels and order, never by distance. `strip: +1` is the next strip there is. The line's links are thinned to the
+  last tasks of one place and the first of the other (`tied`), and `Plan.ties` keeps both places whole: anything that
+  leaves another rule out makes them again (`tasks_without`), and anything that shows what a line reaches reads the ties,
+  not the links. `Ground` is the one place that pairs strips and fills gaps, for `across strips` too: up for what must be
+  finished, down for what waits, the nearest group, each counted in `Gaps` and said on the line.
+- **What is above what** goes by the table's order where the pit has the seam named somewhere, else by the Names table's
+  order top down (`names.rs`), else the table's.
+- **Sets and shared names** (`sets.rs`, `names.rs`) are parts of the scenario, as its groups are. A rule's `set` keeps it
+  to the pits that use the set; no set is every pit. `set` and `note` are optional columns, as a path's are.
 - **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has
   it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
   (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.
@@ -25,11 +35,13 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **Sorts** (`zd_sched::sorts`) are a part of the scenario, as its groups are: a name and what it goes by. A name can't be
   a level's, a field's, a grouping's and a sort's at once.
 - **A new owned part** goes in `Schedule`, `OWNED_PARTS` and `parts()` (`zd-core/src/schedule.rs`), `SETUP_PARTS`,
-  `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, and the app's
-  `OWNED_PARTS`; and it moves the file version (`exchange.md`).
+  `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, the parts a run marks
+  itself by (`setup` in `schedule.rs`, or its dates read as out of date at once), and the app's `OWNED_PARTS` and
+  `partOfCheck`; and it moves the file version (`exchange.md`).
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
-  there). One in use is not deleted.
+  there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in
+  use is not deleted.
 - **A path written out** (`schedule_path_tasks`, 0133): a line's tasks, or the whole path's, in the order the unit goes
   after them, with the dates of the last run. A run keeps a mark of each unit's path (`Reach::path_marks`) and of the
   rest of its setup (`setup_ran`) on its output, so its dates are said to be out of date by what changed, and are its own

@@ -148,7 +148,10 @@ pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolyg
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
-pub use schedule_names::{DeleteGrouping, DeleteGroupingParams, DeleteSort, DeleteSortParams, NameUsesView, SaveGrouping, SaveGroupingParams, SaveSort, SaveSortParams, schedule_name_uses};
+pub use schedule_names::{
+    DeleteGrouping, DeleteGroupingParams, DeleteName, DeleteNameParams, DeleteSet, DeleteSetParams, DeleteSort, DeleteSortParams, NameUsesView, SaveGrouping, SaveGroupingParams, SaveName, SaveNameParams, SaveSet, SaveSetParams, SaveSort,
+    SaveSortParams, schedule_name_uses,
+};
 pub use schedule_tree::{ScheduleTreeView, TreeInput, TreePart, TreeScenario, schedule_tree};
 pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, OwnParts, OwnPartsParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, owns_too_little, rows_written, schedule_diggers, schedule_reach, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
 pub use schedule_trace::{LeafProcessView, LeafTraceView, PeriodLeafView, PeriodTraceView, TraceCheckView, TraceSolidView, TraceCache, TraceTaskView, schedule_leaf_trace, schedule_period_trace};
@@ -323,6 +326,10 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, SaveSort);
     registry.register(Module::Reserves, DeleteSort);
     registry.register(Module::Reserves, SaveGrouping);
+    registry.register(Module::Reserves, SaveSet);
+    registry.register(Module::Reserves, DeleteSet);
+    registry.register(Module::Reserves, SaveName);
+    registry.register(Module::Reserves, DeleteName);
     registry.register(Module::Reserves, DeleteGrouping);
     registry.register(Module::Reserves, SetRows);
 }

@@ -15,7 +15,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
-use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, release_logic};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Task, release_logic, tasks_without};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
@@ -35,6 +35,8 @@ pub(crate) struct SetupParts {
     pub calendars: Arc<Table>,
     pub downtime: Option<Arc<Table>>,
     pub dependencies: Option<Arc<Table>>,
+    pub sets: Option<Arc<Table>>,
+    pub names: Option<Arc<Table>>,
     pub groups: Option<Arc<Table>>,
 }
 
@@ -50,6 +52,8 @@ impl SetupParts {
             calendars: &self.calendars,
             downtime: self.downtime.as_deref(),
             dependencies: self.dependencies.as_deref(),
+            sets: self.sets.as_deref(),
+            names: self.names.as_deref(),
             groups: self.groups.as_deref(),
             places,
             params: Some(params),
@@ -65,6 +69,8 @@ impl SetupParts {
             && same_table(&self.equipment, &o.equipment)
             && same_table(&self.downtime, &o.downtime)
             && same_table(&self.dependencies, &o.dependencies)
+            && same_table(&self.sets, &o.sets)
+            && same_table(&self.names, &o.names)
             && same_table(&self.groups, &o.groups)
     }
 }
@@ -157,6 +163,21 @@ impl Deref for ReadySetup {
     }
 }
 
+/// A plan's release logic with some rules left out to try, and the tasks it's of where the rules of places are linked
+/// again without them (0134): none where they're the plan's own.
+#[derive(Clone)]
+pub(crate) struct Released {
+    pub logic: Arc<ReleaseLogic>,
+    linked: Option<Arc<Vec<Task>>>,
+}
+
+impl Released {
+    /// The tasks its needed links are of.
+    pub fn tasks<'a>(&'a self, plan: &'a Plan) -> &'a [Task] {
+        self.linked.as_ref().map_or(&plan.tasks, |t| t.as_slice())
+    }
+}
+
 /// Paths and their sorts and the check they gave.
 struct PathsChecked {
     paths: Option<Arc<Table>>,
@@ -233,7 +254,7 @@ struct Held {
     worked: Option<Arc<KeptWorked>>,
     not_ready: Option<(Arc<Table>, Vec<String>)>,
     /// The release logic last worked out with rules left out to try: of which plan, and which rules.
-    released: Option<(Weak<Plan>, Vec<usize>, Arc<ReleaseLogic>)>,
+    released: Option<(Weak<Plan>, Vec<usize>, Released)>,
     /// How many bases have been made.
     made: usize,
 }
@@ -430,20 +451,24 @@ impl SetupCache {
     }
 
     /// The release logic of a plan's tasks with the rules at `off` left out, kept for the last asked; the plan's own with
-    /// none. The tasks and their links are the plan's: leaving a rule out makes neither again.
-    pub(crate) fn released(&self, plan: &Arc<Plan>, off: &[usize]) -> Arc<ReleaseLogic> {
+    /// none. The tasks are the plan's, and so are their links but those of one place before another, made again where a rule
+    /// left out may have been holding part of a place. Refused where those would be too many.
+    pub(crate) fn released(&self, plan: &Arc<Plan>, off: &[usize]) -> Result<Released, String> {
         if off.is_empty() {
-            return plan.release.clone();
+            return Ok(Released { logic: plan.release.clone(), linked: None });
         }
         if let Some((p, o, logic)) = &lock(&self.held).released
             && std::ptr::eq(p.as_ptr(), Arc::as_ptr(plan))
             && o == off
         {
-            return logic.clone();
+            return Ok(logic.clone());
         }
-        let logic = Arc::new(release_logic(&plan.tasks, plan.rules.len(), off).expect("fewer links than a plan with no loop"));
-        lock(&self.held).released = Some((Arc::downgrade(plan), off.to_vec(), logic.clone()));
-        logic
+        let linked = tasks_without(plan, off)?.map(Arc::new);
+        // What's left holds nothing the whole plan doesn't, and that has no loop.
+        let logic = Arc::new(release_logic(linked.as_ref().map_or(&plan.tasks, |t| t.as_slice()), plan.rules.len(), off).expect("nothing a plan with no loop doesn't hold"));
+        let released = Released { logic, linked };
+        lock(&self.held).released = Some((Arc::downgrade(plan), off.to_vec(), released.clone()));
+        Ok(released)
     }
 
     /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.

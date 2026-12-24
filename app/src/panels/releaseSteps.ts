@@ -1,6 +1,6 @@
 // The release logic's arithmetic on the app's side (decision 0134), apart from the page so it's tested on its own: the
 // view read from its bytes, tasks done by a step, the bars of the clock, and what each dependency says it adds.
-import type { ReleaseLine, ReleaseView } from '@/bridge';
+import type { ReleaseLine, ReleaseView, RuleGaps } from '@/bridge';
 
 /** The view from its bytes, as `ReleaseView::packed` writes them: four lists of u32s, the rest as JSON, five lengths. */
 export function readRelease(buffer: ArrayBuffer): ReleaseView {
@@ -58,5 +58,48 @@ export function lineAdds(line: ReleaseLine, lines: readonly ReleaseLine[]): stri
   return `adds nothing: ${line.made === 1 ? 'its link is' : `its ${n(line.made)} links are`} covered by ${said}`;
 }
 
-/** The blocks a dependency filled a gap on, in words; empty for none. */
-export const lineFilled = (filled: number) => (filled > 0 ? `${count(filled, 'block')} without that seam: the next one up stands for it` : '');
+/** The gaps a dependency filled, a line each in words; empty for none. */
+export function lineGaps(gaps: RuleGaps): string[] {
+  const { up, down, groups, unplaced } = gaps;
+  return [
+    ...(up > 0 ? [`${count(up, 'block')} without what it finishes: the next one up stands for it`] : []),
+    ...(down > 0 ? [`${count(down, 'block')} without what waits: the next one down waits for it`] : []),
+    ...(groups > 0 ? [`${count(groups, 'time')} a strip has no such group: the nearest stands for it`] : []),
+    ...(unplaced > 0 ? [`${count(unplaced, 'block')} passed over: nothing says what is above or below there`] : []),
+  ];
+}
+
+/**
+ * Points in plan (x, y in turn) gathered into the places they are, at most `most` of them, the one with the most first:
+ * points within `reach` of each other are one place, and the reach is doubled until they are few enough to go round.
+ */
+export function placesOf(points: readonly number[], reach: number, most = 9): number[][] {
+  for (let r = Math.max(reach, 1); ; r *= 2) {
+    const cells = new Map<string, number[]>();
+    for (let k = 0; 2 * k < points.length; k++) {
+      const key = `${Math.floor(points[2 * k] / r)},${Math.floor(points[2 * k + 1] / r)}`;
+      const there = cells.get(key);
+      if (there) there.push(k);
+      else cells.set(key, [k]);
+    }
+    const places: number[][] = [];
+    for (const [start, own] of cells) {
+      if (!cells.delete(start)) continue;
+      const place = [...own];
+      for (const queue = [start]; queue.length > 0; ) {
+        const [x, y] = queue.pop()!.split(',').map(Number);
+        for (let i = x - 1; i <= x + 1; i++)
+          for (let j = y - 1; j <= y + 1; j++) {
+            const key = `${i},${j}`;
+            const next = cells.get(key);
+            if (!next) continue;
+            cells.delete(key);
+            for (const k of next) place.push(k);
+            queue.push(key);
+          }
+      }
+      places.push(place);
+    }
+    if (places.length <= most) return places.sort((a, b) => b.length - a.length);
+  }
+}

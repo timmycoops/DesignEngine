@@ -274,7 +274,7 @@ function CopyForm({ from, objects, onDone, say }: { from: TreeScenario; objects:
       <span className="font-semibold">Copy {from.name}</span>
       <TextInput label="The copy's name" value={name} onChange={setName} />
       <span className="text-muted-foreground" data-slot="schedule-copy-owned">
-        Its own copy of {owned.length ? owned.join(', ') : 'nothing'}; no results until it runs. Shared, the same unless swapped:
+        Its own copy of {owned.length ? owned.map((p) => (p === 'names' ? 'shared names' : p)).join(', ') : 'nothing'}; no results until it runs. Shared, the same unless swapped:
       </span>
       {row('table', 'Dig from', tables)}
       {row('calendars', 'Calendars', tables)}

@@ -148,6 +148,11 @@ pub struct RunScheduleParams {
     pub downtime: Option<ObjectId>,
     #[serde(default)]
     pub dependencies: Option<ObjectId>,
+    /// The sets of dependencies and the shared names they read (0134), if any.
+    #[serde(default)]
+    pub sets: Option<ObjectId>,
+    #[serde(default)]
+    pub names: Option<ObjectId>,
     #[serde(default)]
     pub groups: Option<ObjectId>,
     /// The schedule's name, which its tables' names start with: the schedule's own, else Schedule.
@@ -171,6 +176,8 @@ struct Picked {
     equipment: Option<ObjectId>,
     downtime: Option<ObjectId>,
     dependencies: Option<ObjectId>,
+    sets: Option<ObjectId>,
+    names: Option<ObjectId>,
     groups: Option<ObjectId>,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
     again: bool,
@@ -203,6 +210,8 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         equipment: of(p.equipment, |s| s.equipment),
         downtime: of(p.downtime, |s| s.downtime),
         dependencies: of(p.dependencies, |s| s.dependencies),
+        sets: of(p.sets, |s| s.sets),
+        names: of(p.names, |s| s.names),
         groups: of(p.groups, |s| s.groups),
         again: schedule.is_some(),
         schedule: p.schedule,
@@ -227,6 +236,8 @@ pub(crate) struct Given<'a> {
     pub calendars: &'a Table,
     pub downtime: Option<&'a Table>,
     pub dependencies: Option<&'a Table>,
+    pub sets: Option<&'a Table>,
+    pub names: Option<&'a Table>,
     pub groups: Option<&'a Table>,
     /// Where the leaves are in plan and the project's strings, when a Groups row asks.
     pub places: Option<&'a zd_sched::Places>,
@@ -301,6 +312,8 @@ pub(crate) struct Worked {
     calendars: Option<Table>,
     downtime: Option<Table>,
     dependencies: Option<Table>,
+    sets: Option<Table>,
+    names: Option<Table>,
     groups: Option<Table>,
     pub said: Vec<String>,
 }
@@ -317,6 +330,8 @@ impl Worked {
             calendars: self.calendars.as_ref().unwrap_or(g.calendars),
             downtime: self.downtime.as_ref().or(g.downtime),
             dependencies: self.dependencies.as_ref().or(g.dependencies),
+            sets: self.sets.as_ref().or(g.sets),
+            names: self.names.as_ref().or(g.names),
             groups: self.groups.as_ref().or(g.groups),
             places: g.places,
             params: g.params,
@@ -354,6 +369,8 @@ pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterL
         calendars: own(g.calendars, "calendars")?,
         downtime: g.downtime.map(|t| own(t, "downtime")).transpose()?.flatten(),
         dependencies: g.dependencies.map(|t| own(t, "dependencies")).transpose()?.flatten(),
+        sets: g.sets.map(|t| own(t, "sets")).transpose()?.flatten(),
+        names: g.names.map(|t| own(t, "names")).transpose()?.flatten(),
         groups: g.groups.map(|t| own(t, "groups")).transpose()?.flatten(),
         said: Vec::new(),
     })
@@ -371,6 +388,9 @@ pub(crate) fn columns_named(g: Given<'_>, w: &Worked) -> std::collections::BTree
     if let Some(d) = w.groups.as_ref().or(g.groups) {
         setup.push(d);
     }
+    // A set's pits and a name's places are filter words, so may name one.
+    setup.extend(w.sets.as_ref().or(g.sets));
+    setup.extend(w.names.as_ref().or(g.names));
     let mut named = names_in_setup(&setup, g.params);
     // Those a paths row or a sort orders, groups or picks by, set in words of their own (`cv down`, `waste / coal up`).
     named.extend(zd_sched::paths::fields_named(w.paths.as_ref().or(g.paths), w.sorts.as_ref().or(g.sorts)).iter().map(|n| n.to_lowercase()));
@@ -447,7 +467,9 @@ impl Command for RunSchedule {
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
-                Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, across strips, blast unit, hold, link), with on, processes, where, group, horizon, order, within, at, lag, until, from, to"),
+                Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, across strips, blast unit, hold, link, before), with on, processes, where, group, horizon, order, within, at, lag, until, from, to; before (0134) finishes the place in from before the one in to starts, `strip: +1` there the next strip there is, `seam: to Upper` everything down to it; set and note where a row uses them"),
+                Field::object("sets", ObjectKind::Table, "Sets of dependencies, if any (0134): set, pits: the pits that go by a set's rules; a rule in no set is for every pit"),
+                Field::object("names", ObjectKind::Table, "Shared names, if any (0134): name, where: one name for what pits call by different words, a row a place, in the deposit's order from the top down"),
                 Field::object("groups", ObjectKind::Table, "Groups, if any (0122): a row a way to group the leaves (range, inside, every, length, split lines, field), with grouping, group, how, value, where, order; each grouping read by the rules as a level"),
             ],
             params: vec![
@@ -476,6 +498,8 @@ impl Command for RunSchedule {
         let equipment = picked.equipment.map(|id| table_of(inputs, id, "equipment table").map(|(_, t)| t)).transpose()?;
         let downtime = picked.downtime.map(|id| table_of(inputs, id, "downtime table").map(|(_, t)| t)).transpose()?;
         let dependencies = picked.dependencies.map(|id| table_of(inputs, id, "dependencies table").map(|(_, t)| t)).transpose()?;
+        let sets = picked.sets.map(|id| table_of(inputs, id, "sets table").map(|(_, t)| t)).transpose()?;
+        let names = picked.names.map(|id| table_of(inputs, id, "names table").map(|(_, t)| t)).transpose()?;
         let groups = picked.groups.map(|id| table_of(inputs, id, "groups table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = inputs.setups().not_ready(table);
@@ -494,6 +518,8 @@ impl Command for RunSchedule {
             calendars: calendars.clone(),
             downtime: downtime.cloned(),
             dependencies: dependencies.cloned(),
+            sets: sets.cloned(),
+            names: names.cloned(),
             groups: groups.cloned(),
         };
         let checked = inputs.setups().check(inputs.project(), table_object, &parts, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
@@ -542,6 +568,8 @@ impl Command for RunSchedule {
             equipment: picked.equipment,
             downtime: picked.downtime,
             dependencies: picked.dependencies,
+            sets: picked.sets,
+            names: picked.names,
             groups: picked.groups,
             ..Default::default()
         };

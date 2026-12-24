@@ -15,7 +15,10 @@ use crate::inputs::{self, Calendars, Fleet, Process};
 use crate::deps::{Rule, default_rules, rules_from_table};
 use crate::groups::{self, Groups, Places};
 use crate::params::Params;
-use crate::tasks::{Plan, plan_tasks_setup, refused_by_dependencies};
+use crate::before::Gaps;
+use crate::names::name_rows_from_table;
+use crate::sets::set_rows_from_table;
+use crate::tasks::{Naming, Plan, plan_tasks_named, refused_by_dependencies};
 
 /// The tables a schedule reads.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +35,9 @@ pub struct SetupTables<'a> {
     pub downtime: Option<&'a Table>,
     /// The dependencies, if any: with none, the three rules (process order, down the stack, along the strip).
     pub dependencies: Option<&'a Table>,
+    /// The sets of dependencies and the shared names they read (0134), if any.
+    pub sets: Option<&'a Table>,
+    pub names: Option<&'a Table>,
     /// The groups (0122), if any: with none, a block is its own group.
     pub groups: Option<&'a Table>,
     /// Where the leaves are in plan and the project's strings, for groups made inside a string or split by lines.
@@ -51,6 +57,8 @@ pub enum Part {
     Calendars,
     Downtime,
     Dependencies,
+    Sets,
+    Names,
     Groups,
 }
 
@@ -65,6 +73,8 @@ impl Part {
             Part::Calendars => "calendars",
             Part::Downtime => "downtime",
             Part::Dependencies => "dependencies",
+            Part::Sets => "sets",
+            Part::Names => "names",
             Part::Groups => "groups",
         }
     }
@@ -116,8 +126,8 @@ pub struct RuleLinks {
     /// How many of them are needed, and the names of the rules that cover the rest (0134).
     pub needed: usize,
     pub by: Vec<String>,
-    /// Blocks without the seam it names, the next one up standing for it.
-    pub filled: usize,
+    /// The gaps it filled: blocks without the seam it names, strips without the group.
+    pub gaps: Gaps,
 }
 
 /// The check: its lines, and what a run needs when nothing refuses. Capacity, and each unit's operating hours in the
@@ -215,7 +225,7 @@ fn rule_links(plan: Option<&Plan>) -> Vec<RuleLinks> {
     let Some(p) = plan else { return Vec::new() };
     let of = |(i, r): (usize, &Rule)| {
         let need = &p.release.rules[i];
-        RuleLinks { row: r.row, rule: r.kind.words(), name: r.name.clone(), on: r.on, links: p.links[i], needed: need.needed, by: need.by.iter().map(|&(c, _)| p.rules[c].name.clone()).collect(), filled: p.filled[i] }
+        RuleLinks { row: r.row, rule: r.kind.words(), name: r.name.clone(), on: r.on, links: p.links[i], needed: need.needed, by: need.by.iter().map(|&(c, _)| p.rules[c].name.clone()).collect(), gaps: p.gaps[i] }
     };
     p.rules.iter().enumerate().map(of).collect()
 }
@@ -285,6 +295,7 @@ const PATHS: &str = "What the paths cover";
 const SORTS: &str = "The sorts read";
 const DEPS: &str = "Dependencies link the tasks, with no loop";
 const GROUPS: &str = "Groups made";
+const NAMES: &str = "Shared names";
 const IDLE: &str = "Units no row gives a task";
 const CAPACITY: &str = "Capacity, the first year";
 
@@ -385,16 +396,31 @@ impl CheckBase {
 
         // The plan and the assignment.
         let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
-        let plan = match (&processes, &rules, &grouped) {
-            (Ok(_), _, Err(_)) => Err((Part::Groups, String::new())),
-            (Ok((worked, ..)), Ok(rules), Ok(g)) => plan_tasks_setup(s.table, worked, rules, g, s.params.unwrap_or(&no_params)).map(Arc::new).map_err(|e| (if refused_by_dependencies(&e) { Part::Dependencies } else { Part::Processes }, e)),
-            (Ok(_), Err(e), _) => Err((Part::Dependencies, e.clone())),
-            (Err(_), ..) => Err((Part::Processes, String::new())),
+        let naming = s.names.map_or(Ok(Vec::new()), name_rows_from_table).and_then(|names| Ok(Naming { names, sets: s.sets.map_or(Ok(Vec::new()), set_rows_from_table)? }));
+        // What refused a plan is said on the page it's put right on.
+        let whose = |e: &str| match () {
+            _ if e.starts_with("names") => Part::Names,
+            _ if e.starts_with("sets") => Part::Sets,
+            _ if refused_by_dependencies(e) => Part::Dependencies,
+            _ => Part::Processes,
         };
+        let plan = match (&processes, &rules, &grouped, &naming) {
+            (Err(_), ..) => Err((Part::Processes, String::new())),
+            (_, _, Err(_), _) => Err((Part::Groups, String::new())),
+            (_, Err(e), ..) => Err((Part::Dependencies, e.clone())),
+            (.., Err(e)) => Err((whose(e), e.clone())),
+            (Ok((worked, ..)), Ok(rules), Ok(g), Ok(naming)) => plan_tasks_named(s.table, worked, rules, g, s.params.unwrap_or(&no_params), naming).map(Arc::new).map_err(|e| (whose(&e), e)),
+        };
+        if let Ok(plan) = &plan
+            && !plan.names.list.is_empty()
+        {
+            let against = if plan.names_against.is_empty() { String::new() } else { format!(" The other way up from the names' order: {}.", and(&plan.names_against)) };
+            lines.push(line(Part::Names, NAMES, Ok(format!("{}.{against}", plan.names.said()))));
+        }
         lines.push(match &plan {
             Ok(plan) if s.dependencies.is_none() => line(Part::Dependencies, DEPS, Ok(format!("no dependencies table, so the three rules: {}.{}", plan.links_said(), plan.needed_said()))),
             Ok(plan) => line(Part::Dependencies, DEPS, Ok(format!("{}.{}", plan.links_said(), plan.needed_said()))),
-            Err((Part::Dependencies, e)) => line(Part::Dependencies, DEPS, Err(e.clone())),
+            Err((part @ (Part::Dependencies | Part::Sets | Part::Names), e)) => line(*part, DEPS, Err(e.clone())),
             Err(_) => waits(Part::Dependencies, DEPS),
         });
         let assign = match (&plan, &fleet) {
@@ -452,7 +478,7 @@ impl CheckBase {
         let (Ok(plan), Ok(fleet), Ok(Some(assign)), Ok(Some(reach)), Ok(cals), Ok(down)) = (plan, fleet, &self.assign, reach, calendars, downtime) else {
             // A plan the table can't give is said on the tasks line; the rest wait.
             match plan {
-                Err((part, e)) if !e.is_empty() && *part != Part::Dependencies => lines.push(line(*part, TASKS, Err(e.clone()))),
+                Err((part, e)) if !e.is_empty() && !matches!(part, Part::Dependencies | Part::Sets | Part::Names) => lines.push(line(*part, TASKS, Err(e.clone()))),
                 _ => lines.push(waits(Part::Rates, TASKS)),
             }
             return Check { lines, prepared: None, plan: plan.as_ref().ok().cloned(), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
@@ -587,7 +613,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -610,16 +636,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

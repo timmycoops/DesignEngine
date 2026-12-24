@@ -14,7 +14,7 @@ import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
 import { ReleasePanel } from './ScheduleRelease';
-import { lineFilled } from './releaseSteps';
+import { lineGaps } from './releaseSteps';
 import { dependenciesSheet, type DependenciesSheet, onDependenciesSheet, showDependenciesSheet } from '@/workspace/releaseSheet';
 import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePathsView } from './SchedulePath';
 import { AcrossUnits, PitBar } from './SchedulePit';
@@ -423,8 +423,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     <>
       <RibbonGroup name="Run" slot="schedule-run-group">
         <RibbonRow>
-          <RibbonButton icon={<CircleCheck />} pressed={tab === 'setup' && checkShown} onClick={toggleCheck} title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'} slot="schedule-check-toggle" badge={<span className={cn('text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'ready'}</span>}>
-            Check
+          <RibbonButton icon={<CircleCheck />} pressed={tab === 'setup' && checkShown} onClick={toggleCheck} title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'} slot="schedule-check-toggle">
+            <span>
+              Check
+              <span className={cn('block text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">
+                {bad ? `${bad} to fix` : 'ready'}
+              </span>
+            </span>
           </RibbonButton>
           <RibbonButton icon={<Play />} primary disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} slot="schedule-run">
             {running ? 'Running…' : 'Run'}
@@ -1354,6 +1359,7 @@ const RULES: readonly (readonly [string, string])[] = [
   ['down the stack', "a leaf's first tasks after the last of the leaf above in its block; lag"],
   ['along the strip', 'digging a block after the one before along its strip; group (a grouping or a field, else each block), order (1 to n, n to 1 or a list), within (order, any, or a grouping: Area), lag'],
   ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, within (a grouping: Area keeps each strip waiting within its area), lag'],
+  ['before', 'everything in from finished before anything in to starts, each a place (pit: North; strip: 1; seam: Upper); in to, strip: +1 is the next strip there is; a missing seam or bench is stood for by the next one; lag'],
   ['blast unit', 'the blocks blasted at once: group (the blast group field) by horizon (the blast horizon field); processes by blast unit are one task a unit'],
   ['hold', 'the leaves where keeps start no sooner than until (a date)'],
   ['link', 'the first tasks on the leaves to keeps after the last on the leaves from keeps; lag'],
@@ -1553,7 +1559,11 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
                     {picking.needed === 0 ? 'It adds nothing: every link it makes is' : `${(picking.links - picking.needed).toLocaleString()} of its links are`} covered by {picking.by.join(', ')}, so a run leaves {picking.needed === 0 ? 'them' : 'those'} out and no task moves.
                   </p>
                 )}
-                {picking && picking.filled > 0 && <p data-slot="rule-filled">{lineFilled(picking.filled)}.</p>}
+                {picking && lineGaps(picking.gaps).map((words) => (
+                  <p key={words} data-slot="rule-filled">
+                    {words}.
+                  </p>
+                ))}
                 <p className="text-muted-foreground">Row {picked + 1}. Each link it makes carries its name, so a task held by it says so in its why.</p>
                 {picking && (
                   <TextButton tone={shown ? 'primary' : 'plain'} className={cn('self-start', shown && 'font-semibold')} disabled={!canShow && !shown} onClick={() => reach?.ask(shown ? null : { ruleRow })} data-slot="rule-show" data-on={shown ? 'yes' : 'no'}>
@@ -2580,7 +2590,9 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     equipment: 'unit, class, calendar, arrives, leaves, count (optional: without it the rates name the units)',
     rates: 'unit (or class), process, where, rate',
     paths: 'unit (or class), line, process, place, advance (optional: without rows, each unit digs wherever its rates allow)',
-    dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to (optional: without it, the three rules)',
+    dependencies: 'rule, on, processes, where, group, horizon, order, within, at, lag, until, from, to, set, note (optional: without it, the three rules)',
+    sets: 'set, pits: a set of dependencies and the pits that use it; a rule names its set, and one in no set is for every pit (optional)',
+    names: 'name, where: a name the dependencies use and a place it stands for (pit: South; seam: VU1-VU2), a row a place, top down in the deposit\'s order (optional)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
     sorts: 'sort, by: a name a path line\'s order may use, and what it goes by, like waste / coal_t down, strip (optional)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',

@@ -637,6 +637,7 @@ mod gap_fill {
     use crate::deps::rules_from_table;
     use crate::inputs::tests::{table, text};
     use crate::tasks::plan_tasks_with;
+    use crate::before::Gaps;
     use crate::tasks::tests::{dig_processes, find, strip_table, waits};
 
     /// Three strips of two blocks, seams U over L; strip 1 B2 has no L, and strip 2 B1 has no U. Across strips at L: strip
@@ -654,14 +655,14 @@ mod gap_fill {
         }
         let rules = rules_from_table(&table(vec![text("rule", &["across strips"]), text("at", &["L"])])).unwrap();
         let plan = plan_tasks_with(&t, &dig_processes(), &rules).unwrap();
-        assert_eq!(plan.filled, [1]);
+        assert_eq!(plan.gaps[0].up, 1);
         assert_eq!(waits(&plan, find(&plan, "Waste dig on 2 › B2 › U")), ["Coal dig on 1 › B2 › U"]);
         assert_eq!(waits(&plan, find(&plan, "Waste dig on 2 › B1 › L")), ["Coal dig on 1 › B1 › L"]);
         assert_eq!(waits(&plan, find(&plan, "Waste dig on 3 › B1 › U")), ["Coal dig on 2 › B1 › L"]);
         // No seam named: all of each block, to its own lowest, and that's no gap.
         let rules = rules_from_table(&table(vec![text("rule", &["across strips"])])).unwrap();
         let plan = plan_tasks_with(&t, &dig_processes(), &rules).unwrap();
-        assert_eq!(plan.filled, [0]);
+        assert_eq!(plan.gaps[0], Gaps::default());
         assert_eq!(waits(&plan, find(&plan, "Waste dig on 2 › B2 › U")), ["Coal dig on 1 › B2 › U"]);
     }
 
@@ -689,7 +690,7 @@ mod gap_fill {
         for (at, filled) in [("L", 1), ("", 0)] {
             let rules = rules_from_table(&table(vec![text("rule", &["across strips"]), text("group", &["All"]), text("at", &[at])])).unwrap();
             let plan = plan_tasks_with(&t, &dig_processes(), &rules).unwrap();
-            assert_eq!(plan.filled, [filled]);
+            assert_eq!(plan.gaps[0].up, filled);
             assert_eq!(waits(&plan, find(&plan, "Waste dig on 2 › B1 › U")), ["Coal dig on 1 › B1 › L", "Coal dig on 1 › B2 › U"], "to {at:?}");
         }
     }

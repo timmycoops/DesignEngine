@@ -123,6 +123,8 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         calendars: c.as_deref().unwrap_or(&empty),
         downtime: d.as_deref(),
         dependencies: k.as_deref(),
+        sets: None,
+        names: None,
         groups: Some(&groups_table),
         places: Some(&places),
         params: Some(&params),

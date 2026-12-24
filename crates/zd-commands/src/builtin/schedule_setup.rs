@@ -19,7 +19,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 11] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 13] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -27,6 +27,8 @@ pub const SETUP_PARTS: [(&str, &[&str]); 11] = [
     ("calendars", &["calendar", "from", "hours#", "availability#", "utilisation#", "count#", "note"]),
     ("downtime", &["who", "from", "to", "hours#", "reason"]),
     ("dependencies", &zd_sched::deps::COLUMNS),
+    ("sets", &zd_sched::sets::COLUMNS),
+    ("names", &zd_sched::names::COLUMNS),
     ("groups", &["grouping", "group", "how", "value", "where", "order"]),
     ("sorts", &zd_sched::sorts::COLUMNS),
     ("periods", &zd_sched::periods::REPORTING_COLUMNS),
@@ -46,6 +48,8 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "calendars" => s.calendars,
         "downtime" => s.downtime,
         "dependencies" => s.dependencies,
+        "sets" => s.sets,
+        "names" => s.names,
         "groups" => s.groups,
         "sorts" => s.sorts,
         "periods" => s.periods,
@@ -65,12 +69,14 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "calendars" => s.calendars = id,
         "downtime" => s.downtime = id,
         "dependencies" => s.dependencies = id,
+        "sets" => s.sets = id,
+        "names" => s.names = id,
         "groups" => s.groups = id,
         "sorts" => s.sorts = id,
         "periods" => s.periods = id,
         "fields" => s.fields = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, groups, sorts, periods, fields or surface")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields or surface")),
     }
     Ok(())
 }
@@ -285,6 +291,10 @@ pub struct NewScheduleParams {
     #[serde(default)]
     pub dependencies: Option<ObjectId>,
     #[serde(default)]
+    pub sets: Option<ObjectId>,
+    #[serde(default)]
+    pub names: Option<ObjectId>,
+    #[serde(default)]
     pub groups: Option<ObjectId>,
     #[serde(default)]
     pub sorts: Option<ObjectId>,
@@ -349,6 +359,8 @@ impl Command for NewSchedule {
                 "calendars" => p.calendars,
                 "downtime" => p.downtime,
                 "dependencies" => p.dependencies,
+                "sets" => p.sets,
+                "names" => p.names,
                 "groups" => p.groups,
                 "sorts" => p.sorts,
                 _ => None,
@@ -786,7 +798,11 @@ impl Command for SetRows {
 /// them first: a label `7`, or a stay left empty, must not make a column that refuses the next line's words.
 pub(crate) fn part_rows_written(part: &str, t: &Table, columns: &[String], rows: &[Vec<String>]) -> Result<Table, String> {
     let own = SETUP_PARTS.iter().find(|(k, _)| *k == part).map(|(_, c)| *c).unwrap_or_default();
-    let more: &[&str] = if part == "paths" { &zd_sched::paths::LINE_COLUMNS } else { &[] };
+    let more: &[&str] = match part {
+        "paths" => &zd_sched::paths::LINE_COLUMNS,
+        "dependencies" => &zd_sched::deps::LINE_COLUMNS,
+        _ => &[],
+    };
     let holds_words = |name: &str| own.iter().chain(more).any(|c| c.eq_ignore_ascii_case(name));
     let mut t = t.clone();
     let n = t.rows();
@@ -989,8 +1005,27 @@ pub struct RuleLinksView {
     pub needed: usize,
     /// The rules that cover them, by name.
     pub by: Vec<String>,
-    /// Blocks without the seam it names, the next one up standing for it.
-    pub filled: usize,
+    /// The gaps it filled (0134): blocks without the seam it names, strips without the group.
+    pub gaps: GapsView,
+}
+
+/// What a dependency filled in for (0134).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct GapsView {
+    /// Blocks without the seam it finishes, the next one up standing for it.
+    pub up: usize,
+    /// Blocks without the seam that waits, the next one down waiting for it.
+    pub down: usize,
+    /// Times a strip hadn't the group, the nearest standing for it.
+    pub groups: usize,
+    /// Blocks passed over: nothing says what's above or below there.
+    pub unplaced: usize,
+}
+
+impl From<zd_sched::Gaps> for GapsView {
+    fn from(g: zd_sched::Gaps) -> GapsView {
+        GapsView { up: g.up, down: g.down, groups: g.groups, unplaced: g.unplaced }
+    }
 }
 
 /// A table a schedule's run wrote: which of its tables, and the table.
@@ -1029,7 +1064,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "groups", "sorts", "periods", "fields"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1092,7 +1127,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
         let (e, d, k, g, pa, so) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"), get("sorts"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g };
         match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1103,7 +1138,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
                 }
                 capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
                 unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
-                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links, needed: r.needed, by: r.by.clone(), filled: r.filled }).collect();
+                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links, needed: r.needed, by: r.by.clone(), gaps: r.gaps.into() }).collect();
             }
         }
     }
@@ -1246,7 +1281,7 @@ fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, inst
     let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
     let (rates, paths) = instead.unwrap_or((r, pa));
-    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, groups: g };
+    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g };
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     Ok((o, table_object, t, checked))
 }
@@ -1358,6 +1393,13 @@ pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, r
         RuleKind::BlastUnit => {
             for task in plan.tasks.iter().filter(|x| x.parts.len() > 1 || plan.processes[x.process].by_blast_unit) {
                 mark(task, 2);
+            }
+        }
+        // Both places whole: its links are only from the last of one to the first of the other.
+        RuleKind::Before => {
+            for tie in plan.ties.iter().filter(|t| t.rule == i) {
+                tie.to.iter().for_each(|&t| mark(&plan.tasks[t as usize], 2));
+                tie.from.iter().for_each(|&t| mark(&plan.tasks[t as usize], 1));
             }
         }
         _ => {

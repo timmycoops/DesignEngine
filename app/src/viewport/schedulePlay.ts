@@ -321,6 +321,20 @@ export class PlayTable {
     }
   }
 
+  /** Adds the solids with a task on at `now` to `out`: their ids and their middles in plan, `out.reach` the longest of
+   * their long sides. */
+  addReleased(now: number, middle: (x: number, y: number, z: number) => THREE.Vector3, out: { ids: string[]; at: number[]; reach: number }): void {
+    const axes = this.axes.image.data as Float32Array;
+    this.ids.forEach((id, k) => {
+      const on = [0, 2].some((i) => this.spans[4 * k + i] >= 0 && this.spans[4 * k + i] <= now && now < this.spans[4 * k + i + 1]);
+      if (!on) return;
+      const m = middle(this.middles[3 * k], this.middles[3 * k + 1], this.middles[3 * k + 2]);
+      out.ids.push(id);
+      out.at.push(m.x, m.y);
+      out.reach = Math.max(out.reach, axes[4 * k + 3] - axes[4 * k + 2]);
+    });
+  }
+
   /** The first start of any solid in a mesh (Infinity for none): a tile's shared walls are needed from then on. */
   firstStartIn(mesh: THREE.Mesh): number {
     const sol = mesh.geometry?.getAttribute('solid');

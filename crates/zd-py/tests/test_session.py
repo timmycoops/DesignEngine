@@ -541,6 +541,14 @@ def a_scenario_is_read_by_name():
     columns = s.output("Base")["columns"]
     dug = [(b, g, l) for u, b, g, l in zip(columns["Unit"], columns["Block"], columns["Path group"], columns["Path label"]) if u == "EX1"]
     assert dug == [("B2", "East", "Main"), ("B1", "West", "Main")], dug
+    # A shared name and a dependency written on it (0134): B1's top seam finished before B2 starts.
+    s.run("schedule.save_name", schedule=scenario, name="Top seam", places=["seam: U"])
+    rows = [{"rule": "process order"}, {"rule": "before", "from": "block: B1; seam: Top seam", "to": "block: B2", "note": "B1 first"}]
+    columns = ["rule", "from", "to", "note"]
+    s.run("table.set_rows", table=rules["id"], columns=names + [c for c in columns if c not in names], rows=[[r.get(n, "") for n in names + [c for c in columns if c not in names]] for r in rows])
+    assert s.scenario_table("Base", "Names")["columns"]["name"] == ["Top seam"]
+    checked = s.scenario("Base", check=True)
+    assert checked["ready"], checked
     try:
         s.scenario_table("Base", "trucks")
         raise AssertionError("a part there isn't")

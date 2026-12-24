@@ -103,7 +103,7 @@ pub enum Measures {
     /// A script's Starlark (Tables and scripts plan, decision 9).
     Script { script: zd_core::Script },
     /// What a schedule reads, by id (decision 0120).
-    Schedule { schedule: zd_core::Schedule },
+    Schedule { schedule: Box<zd_core::Schedule> },
     /// A results table's size, its columns, and its rows added up by write point, horizon and bench (decision 0072).
     Table { rows: usize, columns: Vec<zd_core::ColumnHeader>, figures: zd_commands::report::ReservesFigures },
 }
@@ -147,7 +147,7 @@ fn measure(body: &Body) -> Measures {
         Body::ParameterTable(t) => Measures::ParameterTable { parameters: (**t).clone(), csv: t.to_csv() },
         Body::Dataflow(d) => Measures::Dataflow { dataflow: (**d).clone() },
         Body::Script(s) => Measures::Script { script: (**s).clone() },
-        Body::Schedule(s) => Measures::Schedule { schedule: (**s).clone() },
+        Body::Schedule(s) => Measures::Schedule { schedule: Box::new((**s).clone()) },
         Body::Table(t) => Measures::Table { rows: t.rows(), columns: t.headers(), figures: zd_commands::report::reserves_figures("", t) },
     }
 }

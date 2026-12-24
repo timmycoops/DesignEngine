@@ -410,11 +410,11 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let reserves = import(&mut s, "Reserves", &reserves_csv(5, 1, &["U"], 10_000.0, 5_000.0));
     s.run("table.levels", json!({ "table": reserves, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let r = s.run("schedule.new", json!({ "name": "Base", "table": reserves, "start": "2027-01-01" })).unwrap();
-    assert_eq!(created(&r).len(), 12, "the schedule and its eleven tables");
+    assert_eq!(created(&r).len(), 14, "the schedule and its thirteen tables");
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base groups", "Base sorts", "Base periods", "Base fields", ""], "its tables, and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base sets", "Base names", "Base groups", "Base sorts", "Base periods", "Base fields", ""], "its tables, and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -1121,7 +1121,7 @@ fn a_copied_schedule_has_its_own_setup_tables_and_runs_to_the_same_finish() {
     let objects = s.project().objects().count();
 
     let r = s.run("schedule.copy", json!({ "schedule": base, "name": "Faster" })).unwrap();
-    assert_eq!(created(&r).len(), 10, "its nine own parts and the schedule; the calendar and downtime shared");
+    assert_eq!(created(&r).len(), 12, "its eleven own parts and the schedule; the calendar and downtime shared");
     let copy = s.project().objects().find(|o| o.name == "Faster").unwrap().id;
     let setup = |s: &Session, id| zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let part = |v: &zd_commands::builtin::ScheduleSetupView, p: &str| v.parts.iter().find(|x| x.part == p).unwrap().clone();
@@ -1518,7 +1518,7 @@ fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_de
     let mut s = session();
     let ids = tables(&mut s, &reserves_csv(1, 5, &["U", "L"], 10_000.0, 5_000.0), &["U", "L"]);
     let r = s.run("schedule.new", json!({ "name": "Base", "table": ids.table, "processes": ids.processes, "rates": ids.rates, "calendars": ids.calendars })).unwrap();
-    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, paths, dependencies, groups, sorts, periods, fields tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
+    assert_eq!(r.messages[0], "made the schedule Base and its own equipment, paths, dependencies, sets, names, groups, sorts, periods, fields tables; processes: Processes now its own; rates: Rates now its own; downtime Site downtime, made for any schedule to share");
     let base = named(&s, "Base");
     // No equipment table: the rates name the units (as the hand-worked strip).
     s.run("schedule.set", json!({ "schedule": base, "parts": { "equipment": null } })).unwrap();
@@ -1553,8 +1553,8 @@ fn a_scenario_owns_its_parts_shares_its_inputs_and_takes_its_own_with_it_when_de
 
     let objects = s.project().objects().count();
     let r = s.run("object.delete", json!({ "object": base })).unwrap();
-    assert!(r.messages.iter().any(|m| m == "Base: its 9 own tables deleted with it"), "{:?}", r.messages);
-    assert_eq!(s.project().objects().count(), objects - 10);
+    assert!(r.messages.iter().any(|m| m == "Base: its 11 own tables deleted with it"), "{:?}", r.messages);
+    assert_eq!(s.project().objects().count(), objects - 12);
     assert!(s.project().object(ids.processes).is_none() && s.project().object(results[0]).is_none());
     assert!(s.project().object(ids.calendars).is_some(), "the calendar Second reads stays");
     s.undo().unwrap();
@@ -1625,8 +1625,8 @@ fn a_project_from_before_scenarios_owned_their_parts_is_brought_up_as_it_opens()
     let mut opened = Session::open(&path).unwrap();
     let ms = started.elapsed().as_secs_f64() * 1e3;
     let said = opened.converted().join("\n");
-    assert!(said.contains("Base: its processes, rates, paths, dependencies, groups, sorts, periods, fields tables its own; the 1 table its runs wrote its own, as the project opened"), "{said}");
-    assert!(said.contains("Second: its rates, paths, equipment, dependencies, groups, sorts, periods, fields tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
+    assert!(said.contains("Base: its processes, rates, paths, dependencies, sets, names, groups, sorts, periods, fields tables its own; the 1 table its runs wrote its own, as the project opened"), "{said}");
+    assert!(said.contains("Second: its rates, paths, equipment, dependencies, sets, names, groups, sorts, periods, fields tables its own; its own copy of what another schedule owns: processes (a copy of Processes), as the project opened"), "{said}");
     assert_eq!(owner(&opened, ids.processes), Some(base));
     let seconds = reads(&opened, second, "processes");
     assert_ne!(seconds, ids.processes);
@@ -1676,6 +1676,8 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
             ("rates", Some("Rates"), true),
             ("paths", Some("Base paths"), true),
             ("dependencies", Some("Deps"), true),
+            ("sets", Some("Base sets"), true),
+            ("names", Some("Base names"), true),
             ("groups", Some("Base groups"), true),
             ("sorts", Some("Base sorts"), true),
             ("periods", Some("Base periods"), true),
@@ -1712,7 +1714,7 @@ fn a_scenario_renamed_takes_its_parts_and_results_with_it() {
     let e = s.run("object.rename", json!({ "object": base, "name": "calendars" })).unwrap_err().to_string();
     assert!(e.contains("there's already something called calendars"), "{e}");
     let r = s.run("object.rename", json!({ "object": base, "name": "Wet season" })).unwrap();
-    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 7 own tables with it", "paths, dependencies, groups, sorts, periods, fields and its output; Processes and Rates keep their names");
+    assert_eq!(r.messages[0], "renamed Base as Wet season, and its 9 own tables with it", "paths, dependencies, sets, names, groups, sorts, periods, fields and its output; Processes and Rates keep their names");
     assert!(s.project().objects().any(|o| o.name == "Wet season dependencies") && s.project().objects().any(|o| o.name == "Wet season output"));
     assert!(s.project().objects().any(|o| o.name == "Processes"), "a part not named for it keeps its name");
     let results = zd_commands::builtin::schedule_setup(s.project(), base).unwrap().results;
@@ -2322,6 +2324,8 @@ fn a_setup_kept_is_the_setup_made_afresh_whatever_changes() {
         ("the lag's parameter table", "parameters.save", json!({ "name": "Area settings", "table": named(&s, "Area settings"), "csv": "when Area,lag_days (days)\nNorth,1\nSouth,9\n" })),
         ("the calculated column's formula", "table.calculate", json!({ "table": table, "column": { "name": "dig", "unit": "BCM/h", "script": dig.replace("row.dig = ", "row.dig = 2 * "), "rule": { "by": "same", "total": "largest" } } })),
         ("a dependency", "table.set_rows", json!({ "table": deps, "columns": ["rule", "within", "lag"], "rows": [["process order", "", ""], ["across strips", "Area", "Area settings › lag_days"]] })),
+        ("a set of dependencies used", "schedule.save_set", json!({ "schedule": id, "name": "Usual", "pits": "Area: North" })),
+        ("a shared name", "schedule.save_name", json!({ "schedule": id, "name": "Top seam", "places": ["seam: U"] })),
         ("the polygon renamed, so the groups name nothing", "object.rename", json!({ "object": polygon, "name": "Pit A south" })),
         ("the groups", "table.set_rows", json!({ "table": groups, "columns": ["grouping", "group", "how", "value"], "rows": [["Area", "North", "inside", "Pit A south"], ["Area", "South", "range", ""]] })),
         ("a block moved out of the polygon's side", "object.transform", json!({ "objects": [named(&s, "S2 B1")], "transform": { "kind": "move", "by": [0.0, 500.0, 0.0] } })),

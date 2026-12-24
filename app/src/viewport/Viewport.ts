@@ -1276,6 +1276,17 @@ export class Viewport {
     return this.playing.some((p) => !p.reachOnly);
   }
 
+  /** The solids on show released on a step of the release logic (0134), their middles in plan (x, y in turn, in the view's
+   * coordinates) and the longest one's length: what Zoom to released goes round. */
+  releasedAt(step: number): { ids: string[]; at: number[]; reach: number } {
+    const out = { ids: [], at: [], reach: 0 };
+    for (const { group, table, reachOnly } of this.playing) {
+      if (!group.visible || reachOnly) continue;
+      table.addReleased(step, (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(group.matrixWorld), out);
+    }
+    return out;
+  }
+
   /**
    * The middle of the work at `now`, in the view's coordinates: the solids being dug, on every layer playing and on show;
    * null with none being dug.
