@@ -104,9 +104,8 @@ impl MinedOut {
         let nodes = start.z.len();
         let mut first = Vec::with_capacity(nodes + 1);
         let (mut when, mut z, mut past_start, mut k) = (Vec::new(), Vec::new(), 0, 0);
-        for n in 0..nodes {
+        for (n, &ground) in start.z.iter().enumerate() {
             first.push(when.len() as u32);
-            let ground = start.z[n];
             let mut low = if ground.is_finite() { ground } else { f64::INFINITY };
             past_start += (!ground.is_finite() && floors.get(k).is_some_and(|f| f.0 as usize == n)) as usize;
             while let Some(&(_, t, floor)) = floors.get(k).filter(|f| f.0 as usize == n) {
