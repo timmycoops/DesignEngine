@@ -75,8 +75,12 @@ changes the map here first, in its own decision.
   the output's views on Output; no part holds buttons in its card's head.
   Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where
   the pit matters (0132, decision 4): on Equipment above the path, on Play filling the page with the timeline under it
-  and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show, a dependency rule's Show). The
+  and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show, a dependency rule's Show), and always
+  beside the dependencies' Lines. The
   timeline stays mounted while the run is ready, hidden off Play, so the date carries across pages.
+  **Dependencies** (0134) has three sheets, Lines, Table and Release logic. Lines (`DependencyPad.tsx`) is text in the
+  path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
+  `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
   **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with
   how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).

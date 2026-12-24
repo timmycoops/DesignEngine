@@ -70,4 +70,4 @@ pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
-pub use tasks::{Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};
+pub use tasks::{Looped, Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};

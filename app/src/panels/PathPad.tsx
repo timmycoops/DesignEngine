@@ -11,7 +11,8 @@ import { Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fmt } from './format';
-import { followTable, goToLine, type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
+import { goToLine, type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
+import { type PadsLeft, padSays, usePadText } from './padText';
 import type { UnitLine } from './pathLines';
 import { type Editing, PathOptions } from './PathOptions';
 import { PathTasks } from './PathTasks';
@@ -19,8 +20,6 @@ import { CELLS, cantSay, choicesAt, cutsOf, type Example, examplesFor, higherLin
 import { hexOf, lineColour } from './pitPaint';
 import type { PathEdit, PathUnit } from './SchedulePath';
 
-/** How long typing stops before the path is written. */
-const WAIT_MS = 700;
 const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 const colIndex = (t: SetupTableView, name: string) => t.columns.findIndex((c) => same(c.name, name));
 const numberSaid = (n: number) => fmt(n, n % 1 ? 1 : 0);
@@ -41,7 +40,7 @@ function pathWords(schedule: string, table: string): Promise<PathWordsView> {
 
 /** What a unit's path is read by: the table's levels, words, fields and ranges, the schedule's processes, groups and
  *  sorts. Null until the table's words are read. */
-function usePathCtx(view: ScheduleSetupView, unit: PathUnit, ranges: RangeView[] | null): TextCtx | null {
+export function usePathCtx(view: ScheduleSetupView, unit: PathUnit | null, ranges: readonly RangeView[] | null): TextCtx | null {
   const { summary } = useWorkspace();
   const table = view.table?.id;
   const revision = summary?.objects.find((o) => o.id === table)?.revision ?? 0;
@@ -79,10 +78,10 @@ function usePathCtx(view: ScheduleSetupView, unit: PathUnit, ranges: RangeView[]
     const sorts = cells(part('sorts'), 'sort').flatMap((name, i) => (name ? [{ name, by: by[i] ?? '' }] : []));
     // The process it has a rate for, for a path that has none written yet.
     const rated = cells(part('rates'), 'process');
-    const mine = cells(part('rates'), 'unit').findIndex((u, i) => (same(u, unit.name) || same(u, unit.cls)) && processes.some((p) => same(p, rated[i])));
+    const mine = cells(part('rates'), 'unit').findIndex((u, i) => !!unit && (same(u, unit.name) || same(u, unit.cls)) && processes.some((p) => same(p, rated[i])));
     const firstProcess = processes.find((p) => same(p, rated[mine])) ?? processes[0] ?? '';
     return { ...places, ranges: ranges.map((r) => ({ id: r.id, name: r.name })), processes, fields: (view.table?.numbers ?? []).map((n) => n.name), wordFields: [...plain, ...own], groupings: [...own, ...plain], own, sorts, firstProcess };
-  }, [places, ranges, view, unit.name, unit.cls]);
+  }, [places, ranges, view, unit?.name, unit?.cls]);
 }
 
 /** What a line's tasks can be filtered by, asked once for each place and field while the project stays as it is. */
@@ -164,9 +163,7 @@ export interface PathPadHandle {
   putBlocks: (blocks: readonly (readonly string[])[], process: string) => void;
 }
 
-/** Each unit's text as it was last left, with the rows the table had then: what wasn't written yet, and how it was laid
- *  out. In memory only. */
-const left = new Map<string, { text: string; rows: TextRow[] }>();
+const left: PadsLeft<TextRow> = new Map();
 /** Whether each change is run, kept from unit to unit. */
 let runEach = false;
 /** What's beside the pad, kept from unit to unit. */
@@ -259,116 +256,48 @@ function Pad({
   const cant = useMemo(() => cantSay(stored.rows, ctx), [stored, ctx]);
   const shownAs = (rows: readonly TextRow[]) => rowsToText(rows, ctx) || (ctx.firstProcess ? `process ${ctx.firstProcess}\n` : '');
 
-  const [text, setText] = useState(() => {
-    const was = left.get(key);
-    // What was left there, where the table still has what it was typed on, or has it now.
-    if (was && (sameRows(was.rows, stored.rows, ctx) || sameRows(textToRows(was.text, ctx).rows, stored.rows, ctx))) return was.text;
-    return shownAs(stored.rows);
-  });
-  const read = useMemo(() => textToRows(text, ctx), [text, ctx]);
-  const unread = read.errors + read.parts;
-  const dirty = !!unread || !sameRows(read.rows, stored.rows, ctx);
   const [at, setAt] = useState({ row: 0, col: 0 });
   /** Whether the cursor's line is the one lit: once it's been put there, until Esc. */
   const [held, setHeld] = useState(false);
   const [over, setOver] = useState<number | null>(null);
-  const [writing, setWriting] = useState(false);
-  /** The text the table refused as it was written; not tried again until it's changed. */
-  const [refusedText, setRefusedText] = useState<string | null>(null);
-  /** The table's path changed elsewhere with typing here not written: which to keep is asked. */
-  const [crossed, setCrossed] = useState(false);
   const [run, setRun] = useState(runEach);
   const fields = useLineFields(view);
 
-  const now = useRef({ text, read, ctx, stored, dirty, unread, crossed, cant });
-  now.current = { text, read, ctx, stored, dirty, unread, crossed, cant };
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const hooks = useRef<PathEditorHooks>(null!);
 
   // ---- The table and the text ----
 
-  /** The text as last taken from the table or written to it; anything else is typing. */
-  const settled = useRef(dirty ? null : text);
-  /** What was sent to the table and not read back yet, so the pad knows its own. */
-  const sent = useRef<TextRow[][]>([]);
-  const takeTable = () => {
-    const { stored, read, ctx } = now.current;
-    const next = shownAs(stored.rows);
-    const v = editor.current;
-    // The cursor stays on the path line it was on.
-    const line = v ? read.lines[v.state.doc.lineAt(v.state.selection.main.head).number - 1]?.line : undefined;
-    const row = textToRows(next, ctx).lines.findIndex((l) => l.line === line);
-    if (v) followTable(v, next, row >= 0 ? row : at.row);
-    settled.current = next;
-    setText(next);
-    setCrossed(false);
-  };
-  const lastRows = useRef(stored.rows);
-  useEffect(() => {
-    const { read, text, unread } = now.current;
-    const moved = !sameRows(lastRows.current, stored.rows, ctx);
-    // Nothing typed that the table hadn't: a blank line or another way to write the same path is not typing.
-    const clean = text === settled.current || (!unread && sameRows(read.rows, lastRows.current, ctx));
-    lastRows.current = stored.rows;
-    if (!unread && sameRows(read.rows, stored.rows, ctx)) {
-      // A range saved just now is read by its id until its name comes.
-      if (/range: [0-9a-f]{32}/.test(text) && !/range: [0-9a-f]{32}/.test(shownAs(stored.rows))) return takeTable();
-      settled.current = text;
-      sent.current = [];
-      setCrossed(false);
-      return;
-    }
-    const mine = sent.current.findIndex((rows) => sameRows(rows, stored.rows, ctx));
-    if (mine >= 0) {
-      sent.current = sent.current.slice(mine + 1);
-      return;
-    }
-    if (clean) takeTable();
-    else if (moved) setCrossed(true);
-  }, [stored, ctx]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const write = async () => {
-    const { read, text, stored, ctx } = now.current;
-    const flat = stored.at.flat();
-    const known = ['unit', 'line', 'leave_out', ...CELLS.map(([, name]) => name)];
-    const extra = stored.rows.map((_, i) => Object.fromEntries(flat[i] === undefined ? [] : t.columns.flatMap((c, k) => (known.some((n) => same(n, c.name)) || c.calculated || !t.rows[flat[i]][k] ? [] : [[c.name, t.rows[flat[i]][k]]]))));
-    const numbers = byClass.length ? numbersFor(read.rows, stored.rows, had, ctx, new Set(byClass.map((l) => l.line))) : undefined;
-    sent.current.push(read.rows);
-    setWriting(true);
-    const done = await edit.run('schedule.set_path', { schedule: view.id, unit: unit.name, lines: linesOut(read.rows, { rows: stored.rows, extra }, ctx, numbers) });
-    if (!done) {
-      sent.current = sent.current.filter((rows) => rows !== read.rows);
-      setRefusedText(text);
-    } else if (runEach) await edit.run('schedule.run', { schedule: view.id });
-    setWriting(false);
-  };
-  // A pause in typing writes the path, once every line reads.
-  const ready = dirty && !unread && !crossed && !cant && refusedText !== text;
-  useEffect(() => {
-    if (!ready) return;
-    const wait = window.setTimeout(() => void write(), WAIT_MS);
-    return () => window.clearTimeout(wait);
-  }, [text, ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Left before the pause is up: it's written then; what doesn't read yet is here when the unit is opened again.
-  const writeNow = useRef(write);
-  writeNow.current = write;
-  const readyNow = useRef(ready);
-  readyNow.current = ready;
-  useEffect(
-    () => () => {
-      const { text, stored } = now.current;
-      left.set(key, { text, rows: stored.rows });
-      if (readyNow.current && !sent.current.some((rows) => rows === now.current.read.rows)) void writeNow.current();
+  const { text, setText, read, dirty, writing, crossed, state, keep, takeTable, textNow } = usePadText({
+    at: key,
+    left,
+    rows: stored.rows,
+    by: ctx,
+    read: (text) => textToRows(text, ctx),
+    show: shownAs,
+    same: (a, b) => sameRows(a, b, ctx),
+    cannot: !!cant,
+    // A range saved just now is read by its id until its name comes.
+    outdated: (text, rows) => /range: [0-9a-f]{32}/.test(text) && !/range: [0-9a-f]{32}/.test(shownAs(rows)),
+    editor,
+    row: at.row,
+    write: async (rows) => {
+      const flat = stored.at.flat();
+      const known = ['unit', 'line', 'leave_out', ...CELLS.map(([, name]) => name)];
+      const extra = stored.rows.map((_, i) => Object.fromEntries(flat[i] === undefined ? [] : t.columns.flatMap((c, k) => (known.some((n) => same(n, c.name)) || c.calculated || !t.rows[flat[i]][k] ? [] : [[c.name, t.rows[flat[i]][k]]]))));
+      const numbers = byClass.length ? numbersFor(rows, stored.rows, had, ctx, new Set(byClass.map((l) => l.line))) : undefined;
+      const done = await edit.run('schedule.set_path', { schedule: view.id, unit: unit.name, lines: linesOut(rows, { rows: stored.rows, extra }, ctx, numbers) });
+      if (done && runEach) await edit.run('schedule.run', { schedule: view.id });
+      return done;
     },
-    [key],
-  );
+  });
 
   // ---- The editor ----
 
   useLayoutEffect(() => {
     if (!host.current) return;
-    const v = makePathEditor(host.current, now.current.text, `${unit.name}'s path as text`, hooks);
+    const v = makePathEditor(host.current, textNow(), `${unit.name}'s path as text`, hooks);
     editor.current = v;
     return () => {
       v.destroy();
@@ -644,7 +573,6 @@ function Pad({
 
   // ---- The page ----
 
-  const state = cant ? 'cannot' : crossed ? 'crossed' : read.errors ? 'errors' : read.parts ? 'unfinished' : writing ? 'writing' : refusedText === text && dirty ? 'refused' : dirty ? 'typing' : 'written';
   const classText = useMemo(() => (byClass.length ? rowsToText(readRows(t, byClass).rows, ctx) : ''), [t, byClass, ctx]);
   const pathLines = read.lines.filter((l) => l.kind === 'path').length;
   return (
@@ -705,7 +633,7 @@ function Pad({
           <PanelButton onClick={takeTable} title="What was typed here goes; the pad shows the path as it is now" data-slot="path-pad-take">
             Show the changed path
           </PanelButton>
-          <PanelButton onClick={() => setCrossed(false)} title="Written over the change, one undo" data-slot="path-pad-keep">
+          <PanelButton onClick={keep} title="Written over the change, one undo" data-slot="path-pad-keep">
             Keep what's typed here
           </PanelButton>
         </div>
@@ -740,18 +668,7 @@ function Pad({
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="path-pad-status">
         <span className={cn(['errors', 'refused'].includes(state) && 'font-semibold text-destructive', state === 'unfinished' && 'text-warning')}>
-          {
-            {
-              cannot: 'Not written',
-              crossed: 'Not written yet',
-              errors: `${read.errors} line${read.errors === 1 ? '' : 's'} to fix. Nothing is written until every line reads.`,
-              unfinished: `${read.parts} line${read.parts === 1 ? '' : 's'} to finish, then it's written.`,
-              writing: 'Writing…',
-              refused: 'Not written: the reason is at the top of the page.',
-              typing: 'Written when you pause',
-              written: pathLines ? `Written: ${pathLines} line${pathLines === 1 ? '' : 's'}` : 'No lines yet',
-            }[state]
-          }
+          {padSays(state, read, pathLines)}
         </span>
         <span className="flex-1" />
         <span>Ctrl+Space choices · Alt+↑↓ move · Ctrl+D copy · Ctrl+/ note · Esc let go</span>

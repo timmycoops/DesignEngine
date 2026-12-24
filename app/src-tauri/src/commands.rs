@@ -472,6 +472,28 @@ pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<
     .await?
 }
 
+/// The loop a schedule's dependencies make and its blocks, if they make one (0134, DP3).
+#[tauri::command]
+pub async fn schedule_loop(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::LoopView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_loop(app.session.setups(), app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// Picked solids as places in the scheduled table, whether or not the check passes (0134, DP3).
+#[tauri::command]
+pub async fn schedule_places(schedule: ObjectId, solids: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<Vec<String>>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_places(app.session.project(), schedule, &solids).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// The scheduled table's words as a path line names them (0133), whether or not the check passes.
 #[tauri::command]
 pub async fn schedule_path_words(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathWordsView, String> {
@@ -3003,6 +3025,8 @@ pub struct BenchConfig {
     path_pad: Option<String>,
     /// With `--release-logic <project.zdp>`, the Dependencies page's release logic driven on it (0134).
     release_logic: Option<String>,
+    /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
+    dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
     ready: Option<String>,
     /// With `--schedule <project.zdp>`, a schedule made and set up on its page, checked, run and its results opened, the
@@ -3078,6 +3102,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
+        dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),

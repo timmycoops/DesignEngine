@@ -103,6 +103,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "schedule.save_set",
             "schedule.save_sort",
             "schedule.set",
+            "schedule.set_dependencies",
             "schedule.set_path",
             "schedule.split_path_line",
             "schedule.surface_at",

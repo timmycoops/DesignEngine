@@ -113,6 +113,8 @@ fn main() {
             commands::schedule_release,
             commands::schedule_release_why,
             commands::schedule_path_order,
+            commands::schedule_loop,
+            commands::schedule_places,
             commands::schedule_path_words,
             commands::schedule_line_fields,
             commands::schedule_path_tasks,

@@ -153,12 +153,15 @@ const SURFACE_FARTHER_UNITS = 2;
 /**
  * A row's or a unit's reach on the pit (0123, SS3): solids in `levelOf` strong (2) or pale (1) in `colour`; since 0131's
  * S6c also solids each in their own colour (`paint`, by units, lines or order) and blocks with nothing to dig dotted.
+ * `flat` lays the rest flat on the floor under them all, so buried ones are seen, where the reach has less than half of
+ * them: with more there's little over it to clear (0134, DP3).
  */
 export interface Reach {
   levelOf: ReadonlyMap<string, number>;
   colour: number;
   paint?: ReadonlyMap<string, number>;
   dotted?: ReadonlySet<string>;
+  flat?: boolean;
 }
 
 export interface SurfaceLook {
@@ -590,9 +593,10 @@ export class Viewport {
       // Playing, a tile's walls show from its first start on; with one unit's solids only, everywhere.
       // A reach shown draws every solid whole, as a layer not playing.
       const playing = !!group.userData.playing && (play.reach.value as number) === 0;
+      const laid = !!group.userData.playing && !playing && (play.flat.value as number) === 1;
       const playAll = playing && (play.onlyUnit.value as number) >= 0;
       const byState = playing && (play.colourBy.value as number) === 0;
-      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (byState && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
+      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (laid && !!mesh.userData.reachWalls) || (byState && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
       const details = group.userData.detail as ChunkDetail[] | undefined;
       if (!details) {
         for (const child of group.children) {
@@ -1195,6 +1199,7 @@ export class Viewport {
     this.reachShown = reach;
     if (!reach) {
       play.reach.value = 0;
+      play.flat.value = 0;
       const own = this.playing.filter((p) => p.reachOnly);
       for (const { group, table, material } of own) {
         stopPlaying(material);
@@ -1228,13 +1233,25 @@ export class Viewport {
       this.playing.push({ group, table, material: first.material, reachOnly: true });
     }
     let shown = 0;
+    let all = 0;
     for (const p of this.playing) {
       const n = p.table.setReach(reach.levelOf, reach.paint, reach.dotted);
       // Its shader put on once; a reach asked again only rewrites the numbers.
+      if (p.group.visible) all += (p.group.userData.flags as SolidFlags).ids.length;
+      if (reach.flat) {
+        let [low, high] = [Infinity, -Infinity];
+        for (const child of p.group.children) {
+          const box = (child as THREE.Mesh).geometry?.boundingBox;
+          if (box) [low, high] = [Math.min(low, box.min.z), Math.max(high, box.max.z)];
+          if (child.userData.shared) child.userData.reachWalls = p.table.reachesIn(child as THREE.Mesh);
+        }
+        p.table.floor.value = low - 0.02 * (high - low);
+      }
       if (!p.reachOn) p.table.applyReach(p.material, p.group.userData.flags as SolidFlags);
       p.reachOn = true;
       if (p.group.visible) shown += n;
     }
+    play.flat.value = reach.flat && 2 * shown < all ? 1 : 0;
     return shown;
   }
 

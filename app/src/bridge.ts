@@ -1189,6 +1189,12 @@ export interface ReachView {
 export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRow?: number; unit?: string; ruleRow?: number }) =>
   invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, pathRow: ask.pathRow ?? null, unit: ask.unit ?? null, ruleRow: ask.ruleRow ?? null });
 
+/** The loop a schedule's dependencies make (0134, DP3): the Dependencies table's rows in it, from 1, and its blocks; null
+ *  where they make none. */
+export const scheduleLoop = (schedule: string) => invoke<{ rows: number[]; reach: ReachView } | null>('schedule_loop', { schedule });
+/** Solids as places in the scheduled table, each its words from the top level down; empty for one that isn't in it. */
+export const schedulePlaces = (schedule: string, solids: readonly string[]) => invoke<string[][]>('schedule_places', { schedule, solids });
+
 /** A line of a unit's path and what it takes (0130 S5): tasks a line above doesn't, their quantity and hours. */
 export interface PathLineView {
   row: number;
@@ -3113,6 +3119,8 @@ export interface BenchConfig {
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
   release_logic: string | null;
+  /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
+  dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
   builder: boolean;
   /** With `--project`, Project on the Strings tab driven as Tim would, through the panel and clicks in the view (decision 0079). */

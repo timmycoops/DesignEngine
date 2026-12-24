@@ -1269,9 +1269,9 @@ pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id
 }
 
 /// A schedule, its table's object, the table, and its setup checked, whether or not it passes.
-type CheckedAsIs<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, Arc<Checked>);
+pub(super) type CheckedAsIs<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, Arc<Checked>);
 
-fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedAsIs<'a>, String> {
+pub(super) fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedAsIs<'a>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
@@ -1350,7 +1350,7 @@ pub fn schedule_reach(held: &SetupCache, project: &Project, id: ObjectId, rates_
 
 /// The table's solids at each leaf's level (2 strong, 1 pale, 0 not shown), matched to its leaves by their words as the
 /// play matches them, and the leaves at each level; the words are the caller's.
-fn reach_on_solids(held: &SetupCache, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
+pub(super) fn reach_on_solids(held: &SetupCache, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
     let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
     let mut out = ReachView { leaves, ..ReachView::default() };
     for solid in held.solid_leaves(project, table_object, t, plan).iter() {
@@ -1365,11 +1365,13 @@ fn reach_on_solids(held: &SetupCache, project: &Project, table_object: &Arc<Obje
 /// Where a dependencies row holds (decision 0132, P2): its row in the dependencies table, from 1, as the schedule's check
 /// reads its setup now. Strong on the leaves whose tasks wait by the rule (held, for a hold; done by blast unit, for the
 /// blast unit rule), pale on the leaves they wait for. A rule switched off, or linking nothing, shows nothing and says so.
-/// Refused while the check doesn't pass, naming why, and for a row the dependencies table hasn't.
+/// It reads the linked tasks alone, so units, rates and paths needn't pass their check, and a rule in a loop still shows
+/// (0134). Refused where the tasks can't be linked, naming why, and for a row the dependencies table hasn't.
 pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, row: usize) -> Result<ReachView, String> {
     use zd_sched::RuleKind;
-    let (o, table_object, t, ready) = checked_setup(held, project, id)?;
-    let plan = &ready.plan;
+    let (o, table_object, t, checked) = checked_as_is(held, project, id, None)?;
+    let looped = checked.check.looped.as_ref().map(|l| &l.plan);
+    let plan = checked.check.plan.as_ref().or(looped).ok_or_else(|| format!("{}'s tasks can't be linked yet: {}", o.name, checked.check.refusal()))?;
     let i = plan.rules.iter().position(|r| r.row == Some(row)).ok_or_else(|| format!("{}'s dependencies have no rule on row {row}", o.name))?;
     let rule = &plan.rules[i];
     let named = format!("dependencies row {row} ({})", rule.name);

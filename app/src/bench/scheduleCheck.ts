@@ -21,6 +21,7 @@ import { itemNow } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { focusPart, openSchedule, pickedSchedule, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
+import { showDependenciesSheet } from '../workspace/releaseSheet';
 import { windowPicture } from './windowPicture';
 import { play } from '../viewport/schedulePlay';
 
@@ -283,6 +284,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // The dependencies (D1): the new schedule's three rules, each with its links (48 leaves each coal after waste; 24 blocks
   // each L after U; none along the strip, the processes typed in left as not digging); down the stack switched off and
   // on again; a link by hand from seam L to seam U makes a loop with down the stack, named in the check, then taken out.
+  showDependenciesSheet('table');
   showCard('Dependencies');
   // The check steps aside off the Scenario page (0132), the tabs' marks standing for it; Check puts it beside the page.
   await until(() => grid('dependencies'));
@@ -393,6 +395,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const depositPage = await until(() => (q<HTMLElement>('[data-slot="input-deposit"]')?.dataset.rows === '48' ? true : null), 5000);
   expect('the reserves on their own page: 48 rows, three fields of numbers, read by Base; Open on Tables', !!depositPage && document.querySelectorAll('[data-slot="input-field"]').length === 3 && q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers === '1' && q('[data-slot="input-group"] [data-slot="input-open"]')?.textContent?.trim() === 'Open on Tables', { fields: document.querySelectorAll('[data-slot="input-field"]').length, readers: q<HTMLElement>('[data-slot="input-read-by"]')?.dataset.readers });
   await picture?.('schedule-5e-input-deposit');
+  showDependenciesSheet('table');
   showCard('Dependencies');
   const lagOffered = await until(() => [...(grid('dependencies')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
   expect("the dependencies' lag offers Area settings › lag_days", !!lagOffered);

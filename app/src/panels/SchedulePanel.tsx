@@ -2,7 +2,7 @@ import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, S
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -13,6 +13,7 @@ import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView 
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
+import { DependencyLines, RULE_COLOURS } from './DependencyPad';
 import { ReleasePanel } from './ScheduleRelease';
 import { lineGaps } from './releaseSteps';
 import { dependenciesSheet, type DependenciesSheet, onDependenciesSheet, showDependenciesSheet } from '@/workspace/releaseSheet';
@@ -92,8 +93,8 @@ const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Report
 
 /** The Groups page's two sheets (0133, decision 7), and the one left open. */
 /** The Dependencies page's sheets (0134): the rules, and their release logic on the pit. */
-const DEPENDENCIES_SHEETS: readonly DependenciesSheet[] = ['rules', 'release'];
-const DEPENDENCIES_WORDS: Record<DependenciesSheet, string> = { rules: 'Rules', release: 'Release logic' };
+const DEPENDENCIES_SHEETS: readonly DependenciesSheet[] = ['lines', 'table', 'release'];
+const DEPENDENCIES_WORDS: Record<DependenciesSheet, string> = { lines: 'Lines', table: 'Table', release: 'Release logic' };
 
 const GROUPS_SHEETS: readonly ('groups' | 'sorts')[] = ['groups', 'sorts'];
 const GROUPS_WORDS: Record<'groups' | 'sorts', string> = { groups: 'Groups', sorts: 'Sorts' };
@@ -105,9 +106,12 @@ type Reach =
   | { ratesRow: number; pathRow?: undefined; unit?: undefined; ruleRow?: undefined }
   | { pathRow: number; ratesRow?: undefined; unit?: undefined; ruleRow?: undefined }
   | { unit: string; ratesRow?: undefined; pathRow?: undefined; ruleRow?: undefined }
-  | { ruleRow: number; ratesRow?: undefined; pathRow?: undefined; unit?: undefined };
-const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void } | null>(null);
-const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit && a.ruleRow === b.ruleRow;
+  | { ruleRow: number; ratesRow?: undefined; pathRow?: undefined; unit?: undefined; loop?: undefined }
+  /** The loop the dependencies make (0134, DP3). */
+  | { loop: true; ruleRow?: undefined; ratesRow?: undefined; pathRow?: undefined; unit?: undefined };
+const NONE_DRAWN: readonly string[] = [];
+const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void; ids: readonly string[] } | null>(null);
+const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit && a.ruleRow === b.ruleRow && ('loop' in a && a.loop) === ('loop' in b && b.loop);
 
 /** A Show on the pit toggle: lit while its reach is shown. */
 function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: boolean }) {
@@ -189,6 +193,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   // The old Paths part opens Equipment's Across units (decision 0132, decision 8).
   const acrossAsked = focus.kind === 'part' && focus.part === 'paths';
   const [reach, setReach] = useState<Reach | null>(null);
+  /** The solids of the reach on show. */
+  const [reachIds, setReachIds] = useState<readonly string[]>([]);
   const [pick, setPick] = useState<string | null>(null);
   // The check beside the Scenario page; on the other pages it steps aside until Check asks for it, the tabs' marks saying
   // what to fix meanwhile (Equipment screen plan, decision 1; 0132).
@@ -266,27 +272,42 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   // A row or a unit shown on the pit: asked again as the setup changes, put back as it's let go or the dock goes.
   // The pit's paint on Equipment (S6c) is its own: only a reach shown here is put back here.
   const reachWas = useRef(false);
+  const reachSaid = useRef<Said | null>(null);
+  const sayReach = (s: Said) => setSaid((reachSaid.current = s));
   useEffect(() => {
     if (!reach || !view) {
       if (reachWas.current) viewportNow()?.showReach(null);
       reachWas.current = false;
+      // What it said goes with it, unless something else has been said since.
+      setSaid((s) => (s === reachSaid.current ? null : s));
       return;
     }
     reachWas.current = true;
     let live = true;
-    scheduleReach(view.id, reach)
+    const asked = 'loop' in reach && reach.loop ? scheduleLoop(view.id).then((l) => l?.reach ?? { ids: [], level: [], leaves: [0, 0] as [number, number], said: 'The dependencies make no loop now' }) : scheduleReach(view.id, reach);
+    asked
       .then((r) => {
         if (!live) return;
         const levelOf = new Map(r.ids.map((id, k) => [id, r.level[k]]));
+        setReachIds(r.ids);
+        // A dependency: what's finished first and what waits each its colour, a loop in red, the rest laid flat, as what it
+        // ties is mostly buried (0134, DP3).
+        const loop = 'loop' in reach && !!reach.loop;
+        if (loop || reach.ruleRow) {
+          const paint = new Map(r.ids.map((id, k) => [id, loop ? RULE_COLOURS.loop : r.level[k] === 1 ? RULE_COLOURS.first : RULE_COLOURS.waits]));
+          const on = viewportNow()?.showReach({ levelOf, colour: RULE_COLOURS.waits, paint, flat: r.ids.length > 0 }) ?? 0;
+          sayReach(ok(`${(dependenciesSheet() === 'lines' ? r.said.replace(/^dependencies row \d+ \(.*?\): /, '') : r.said)}${on < r.ids.length ? `; ${(r.ids.length - on).toLocaleString()} on layers not on show` : ''}`));
+          return;
+        }
         const units = unitsOf(view);
-        const unitName = reach.ruleRow ? '' : reach.unit ?? (() => {
+        const unitName = reach.unit ?? (() => {
           const t = view.tables.find((x) => x.part === (reach.pathRow ? 'paths' : 'rates'));
           const row = reach.pathRow ?? reach.ratesRow ?? 0;
           return t ? (t.rows[row - 1]?.[colIndex(t, 'unit')] ?? '') : '';
         })();
         const k = units.findIndex((u) => same(u.name, unitName));
         const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb }) ?? 0;
-        setSaid(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString()} on layers not on show` : ''}`));
+        sayReach(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString()} on layers not on show` : ''}`));
       })
       .catch((e) => {
         if (!live) return;
@@ -566,7 +587,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       </div>
       {portals}
       {tab === 'setup' ? (
-        <ReachContext.Provider value={{ asked: reach, ask: setReach }}>
+        <ReachContext.Provider value={{ asked: reach, ask: setReach, ids: reachIds }}>
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
           {show === 'equipment' && (
             <div className="flex w-56 shrink-0 flex-col gap-2 overflow-auto" data-slot="schedule-equipment-left">
@@ -1394,14 +1415,16 @@ function DependenciesSheets(props: { view: ScheduleSetupView; edit: Edit; ribbon
                     reach?.ask(null);
                     showDependenciesSheet(next);
                   }}
-                  label="The rules, or their release logic played on the pit before any equipment"
+                  label="The dependencies as lines, the table they're stored in, or their release logic played on the pit before any equipment"
                 />
               </span>
             </RibbonRow>
           </RibbonGroup>,
           props.ribbonSlot,
         )}
-      {sheet === 'rules' ? <DependenciesPage {...props} /> : <ReleasePanel onSwitchOff={t?.own_rows ? switchOff : null} />}
+      {sheet === 'lines' ? (
+        <DependencyLines view={props.view} edit={props.edit} ribbonSlot={props.ribbonSlot} asked={reach?.asked?.ruleRow ?? null} looping={!!reach?.asked && 'loop' in reach.asked} onShow={(ruleRow) => reach?.ask(ruleRow === null ? null : { ruleRow })} drawn={reach?.asked ? reach.ids : NONE_DRAWN} onLoop={() => reach?.ask({ loop: true })} onTable={() => showDependenciesSheet('table')} />
+      ) : sheet === 'table' ? <DependenciesPage {...props} /> : <ReleasePanel onSwitchOff={t?.own_rows ? switchOff : null} />}
     </>
   );
 }

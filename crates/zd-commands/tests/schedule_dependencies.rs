@@ -2,7 +2,7 @@
 //! two pits with different names. Every case is worked out by hand.
 
 use serde_json::json;
-use zd_commands::builtin::{schedule_name_uses, schedule_release, schedule_rule_reach, schedule_setup};
+use zd_commands::builtin::{schedule_loop, schedule_name_uses, schedule_places, schedule_release, schedule_rule_reach, schedule_setup};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -187,4 +187,123 @@ fn sets_and_names_are_renamed_with_what_names_them_and_not_deleted_in_use() {
     let (ok, said) = check_said(&s, wet, "sets");
     assert!(!ok && said.contains("sets row 2: North uses Dragline already"), "{said}");
     assert!(check_said(&s, id, "dependencies").0);
+}
+
+/// A page of dependencies written at once, as the pad saves it (DP3): a set's lines in the place its own had, every other
+/// row as it was, one undo.
+#[test]
+fn a_set_s_lines_are_written_at_once_and_the_others_are_left() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nprocess order,,\ndown the stack,,\nbefore,pit: North; seam: L,strip: +1; seam: U\n");
+    for (name, pits) in [("Dragline", "North"), ("Truck", "South")] {
+        s.run("schedule.save_set", json!({ "schedule": id, "name": name, "pits": pits })).unwrap();
+    }
+    let write = |s: &mut Session, set: &str, lines: serde_json::Value| s.run("schedule.set_dependencies", json!({ "schedule": id, "set": set, "lines": lines }));
+    let r = write(&mut s, "dragline", json!([
+        { "rule": "before", "from": "seam: M", "to": "strip: +1; seam: U", "note": "Middle out first" },
+        { "rule": "before", "from": "seam: L", "to": "strip: +1; seam: M", "lag": "2 days" },
+    ])).unwrap();
+    assert_eq!(r.messages[0], "Base: Dragline's dependencies written, 2 lines");
+    write(&mut s, "Truck", json!([{ "rule": "before", "from": "seam: VL", "to": "strip: +1; seam: VU1" }])).unwrap();
+    assert_eq!(cells(&s, id, "dependencies", "set"), ["", "", "", "Dragline", "Dragline", "Truck"]);
+
+    // Fewer lines, in the same place: Truck's row and those for every pit stay.
+    let r = write(&mut s, "Dragline", json!([{ "Rule": "before", "from": "seam: L", "to": "strip: +1; seam: U", "on": false, "set": "Dragline" }])).unwrap();
+    assert_eq!(r.messages[0], "Base: Dragline's dependencies written, 1 line in place of 2");
+    assert_eq!(cells(&s, id, "dependencies", "set"), ["", "", "", "Dragline", "Truck"]);
+    assert_eq!(cells(&s, id, "dependencies", "from"), ["", "", "pit: North; seam: L", "seam: L", "seam: VL"]);
+    assert_eq!(cells(&s, id, "dependencies", "on"), ["", "", "", "no", ""]);
+    assert_eq!(cells(&s, id, "dependencies", "note"), [""; 5]);
+    s.undo().unwrap();
+    assert_eq!(cells(&s, id, "dependencies", "note"), ["", "", "", "Middle out first", "", ""]);
+
+    // Those for every pit; and a set left with none.
+    let r = write(&mut s, "", json!([{ "rule": "process order" }, { "rule": "down the stack" }])).unwrap();
+    assert_eq!(r.messages[0], "Base: the dependencies for every pit written, 2 lines in place of 3");
+    write(&mut s, "Dragline", json!([])).unwrap();
+    assert_eq!(cells(&s, id, "dependencies", "rule"), ["process order", "down the stack", "before"]);
+    let (ok, said) = check_said(&s, id, "dependencies");
+    assert!(ok && said.contains("1 before"), "{said}");
+
+    for (set, lines, why) in [
+        ("Shovel", json!([]), "Base has no set named Shovel: make it first"),
+        ("Dragline", json!([]), "Base has none of Dragline's dependencies to take away"),
+        ("Truck", json!([{ "rule": "before", "seam": "VL" }]), "Truck's dependencies, line 1: seam isn't a column of the dependencies"),
+        ("Truck", json!([{ "rule": "before" }, { "rule": "before", "set": "Dragline" }]), "Truck's dependencies, line 2: it's of the set Dragline"),
+    ] {
+        let e = write(&mut s, set, lines).unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// A scenario with no dependencies table goes by three rules. A set's first lines are put after those, written out, so no
+/// pit loses them; those for every pit take their place.
+#[test]
+fn the_three_rules_stay_when_a_set_s_lines_are_a_scenario_s_first() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule\nprocess order\n");
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dependencies": null } })).unwrap();
+    assert!(part_table(&s, id, "dependencies").is_none());
+    s.run("schedule.save_set", json!({ "schedule": id, "name": "Dragline", "pits": "North" })).unwrap();
+    let line = json!([{ "rule": "before", "from": "seam: L", "to": "strip: +1; seam: U" }]);
+    s.run("schedule.set_dependencies", json!({ "schedule": id, "set": "Dragline", "lines": line })).unwrap();
+    assert_eq!(cells(&s, id, "dependencies", "rule"), ["process order", "down the stack", "along the strip", "before"]);
+    assert_eq!(cells(&s, id, "dependencies", "set"), ["", "", "", "Dragline"]);
+    s.undo().unwrap();
+    assert!(part_table(&s, id, "dependencies").is_none());
+    let r = s.run("schedule.set_dependencies", json!({ "schedule": id, "lines": line })).unwrap();
+    assert_eq!(r.messages[0], "Base: the dependencies for every pit written, 1 line");
+    assert_eq!(cells(&s, id, "dependencies", "rule"), ["before"]);
+}
+
+/// A solid a leaf of `two_pits`, by its words.
+fn solid(s: &mut Session, words: [&str; 4]) -> ObjectId {
+    let name = words.join(" ");
+    let vertices = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]];
+    let id = s.run("solid.from_mesh", json!({ "name": name, "layer": "Blocks", "vertices": vertices, "triangles": [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]] })).unwrap().outputs[0].id;
+    let cells: Vec<serde_json::Value> = ["pit", "strip", "block", "seam"].iter().zip(words).map(|(k, w)| json!({ "object": id, "attribute": k, "value": w })).collect();
+    s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+    id
+}
+
+/// Two lines each the other way round are a loop: refused, both rows named, and its blocks and each line's are still there
+/// to show. By hand: L on strip 1 before U on strip 2, and U on strip 2 before U on strip 1. Down the stack holds strip
+/// 1's L after its U, so the loop goes through U, M and L of strip 1 and U of strip 2: M between them on the stack.
+#[test]
+fn a_loop_names_its_lines_and_shows_its_blocks() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let deps = "rule,from,to\nprocess order,,\ndown the stack,,\nbefore,pit: North; strip: 1; seam: L,pit: North; strip: 2; seam: U\n";
+    let id = two_pits(&mut s, deps);
+    let mut leaves = Vec::new();
+    for words in [["North", "1", "B1", "U"], ["North", "1", "B1", "M"], ["North", "1", "B1", "L"], ["North", "2", "B1", "U"], ["North", "2", "B1", "L"], ["South", "S10", "B1", "VU1"]] {
+        leaves.push(solid(&mut s, words).to_string());
+    }
+    assert!(schedule_loop(s.setups(), s.project(), id).unwrap().is_none());
+    s.run("schedule.set_dependencies", json!({ "schedule": id, "lines": [
+        { "rule": "process order" },
+        { "rule": "down the stack" },
+        { "rule": "before", "from": "pit: North; strip: 1; seam: L", "to": "pit: North; strip: 2; seam: U" },
+        { "rule": "before", "from": "pit: North; strip: 2; seam: U", "to": "pit: North; strip: 1; seam: U" },
+    ] })).unwrap();
+    let (ok, said) = check_said(&s, id, "dependencies");
+    assert!(!ok && said.starts_with("dependencies make a loop"), "{said}");
+    let l = schedule_loop(s.setups(), s.project(), id).unwrap().expect("a loop");
+    assert_eq!(l.rows, [1, 2, 3, 4]);
+    let mut shown = l.reach.ids.clone();
+    shown.sort();
+    let mut want = leaves[..4].to_vec();
+    want.sort();
+    assert_eq!(shown, want);
+    // A line in it still shows its own two places.
+    let line = schedule_rule_reach(s.setups(), s.project(), id, 4).unwrap();
+    assert_eq!(line.leaves, [1, 1], "{}", line.said);
+}
+
+/// Picked solids as places, the table's own words; none for a solid it hasn't, and read while the check doesn't pass.
+#[test]
+fn picked_solids_are_places_in_the_table() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nbefore,seam: Nowhere,seam: U\n");
+    let (a, b) = (solid(&mut s, ["north", "1", "B1", "u"]), solid(&mut s, ["North", "4", "B1", "U"]));
+    assert_eq!(schedule_places(s.project(), id, &[b, a]).unwrap(), [vec![], ["North", "1", "B1", "U"].map(String::from).to_vec()]);
 }

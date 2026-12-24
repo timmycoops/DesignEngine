@@ -6,7 +6,7 @@ import { acceptCompletion, autocompletion, closeCompletion, type CompletionConte
 import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, RangeSet, RangeSetBuilder, StateEffect, StateField, type Text, Transaction } from '@codemirror/state';
 import { Decoration, type DecorationSet, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, tooltips, WidgetType } from '@codemirror/view';
-import { type Choice, tokensOf } from './pathText';
+import { type Choice, type Token, tokensOf } from './pathText';
 
 /** Something said after a line: a count, a set line's effect, what comes next, or what's wrong. */
 export interface LineSaid {
@@ -22,6 +22,8 @@ export interface LineMark {
   rail?: boolean;
   under?: 'bad' | 'next';
   said: LineSaid[];
+  /** The line is of something not asked for now. */
+  faded?: boolean;
   /** What's said is of the path as it was, while this one is written. */
   pale?: boolean;
 }
@@ -112,7 +114,7 @@ const marksField = StateField.define<readonly LineMark[]>({
 const tokenMarks = new Map<string, Decoration>();
 const tokenMark = (kind: string) => tokenMarks.get(kind) ?? tokenMarks.set(kind, Decoration.mark({ class: `path-${kind}` })).get(kind)!;
 
-function coloured(doc: Text): DecorationSet {
+function coloured(doc: Text, tokensOf: (line: string) => Token[]): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -120,13 +122,15 @@ function coloured(doc: Text): DecorationSet {
   }
   return b.finish();
 }
-const colours = StateField.define<DecorationSet>({
-  create: (s) => coloured(s.doc),
-  update: (was, tr) => (tr.docChanged ? coloured(tr.state.doc) : was),
-  provide: (f) => EditorView.decorations.from(f),
-});
+const colours = (tokensOf: (line: string) => Token[]) =>
+  StateField.define<DecorationSet>({
+    create: (s) => coloured(s.doc, tokensOf),
+    update: (was, tr) => (tr.docChanged ? coloured(tr.state.doc, tokensOf) : was),
+    provide: (f) => EditorView.decorations.from(f),
+  });
 
 const UNDER = { bad: Decoration.mark({ class: 'cm-path-wrong' }), next: Decoration.mark({ class: 'cm-path-unfinished' }) };
+const FADED = Decoration.line({ class: 'cm-path-faded' });
 /** What's said after each line and the lines underlined; moved along with what's typed until the pad says them again. */
 const saidAfter = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -137,6 +141,7 @@ const saidAfter = StateField.define<DecorationSet>({
     const out = [];
     for (let n = 1; n <= Math.min(doc.lines, marks.length); n++) {
       const line = doc.line(n), m = marks[n - 1], first = line.text.search(/\S/);
+      if (m.faded) out.push(FADED.range(line.from));
       if (m.under && first >= 0) out.push(UNDER[m.under].range(line.from + first, line.to));
       if (m.said.length) out.push(Decoration.widget({ widget: new SaidWidget(m.said, !!m.pale), side: 1 }).range(line.to));
     }
@@ -173,6 +178,7 @@ const look = EditorView.theme({
   '.cm-path-said': { paddingLeft: '16px', fontFamily: 'var(--font-sans)', fontSize: '12px', whiteSpace: 'nowrap', userSelect: 'none' },
   '.cm-path-said > span': { marginRight: '6px' },
   '.cm-path-pale': { opacity: '0.45' },
+  '.cm-path-faded': { opacity: '0.35' },
   '.cm-path-count': { padding: '1px 7px', borderRadius: '9px', color: 'var(--muted-foreground)', backgroundColor: 'var(--muted)' },
   '.cm-path-said > .cm-path-bad': { padding: '1px 7px', borderRadius: '9px', color: 'var(--destructive)', backgroundColor: 'color-mix(in oklch, var(--destructive) 10%, transparent)' },
   '.cm-path-said > .cm-path-said, .cm-path-next': { padding: '0', fontStyle: 'italic', color: 'var(--muted-foreground)' },
@@ -214,7 +220,8 @@ export function goToLine(v: EditorView, row: number) {
 
 export const markLines = (v: EditorView, marks: readonly LineMark[]) => v.dispatch({ effects: setMarks.of(marks) });
 
-export function makePathEditor(parent: HTMLElement, text: string, label: string, hooks: { current: PathEditorHooks }): EditorView {
+/** `tokens` colours a line; a path's own where none is given. */
+export function makePathEditor(parent: HTMLElement, text: string, label: string, hooks: { current: PathEditorHooks }, tokens = tokensOf): EditorView {
   const rowOf = (s: EditorState) => s.doc.lineAt(s.selection.main.head).number - 1;
   const offered = async (c: CompletionContext): Promise<CompletionResult | null> => {
     const line = c.state.doc.lineAt(c.pos);
@@ -256,7 +263,7 @@ export function makePathEditor(parent: HTMLElement, text: string, label: string,
         highlightActiveLineGutter(),
         history(),
         drawSelection(),
-        colours,
+        colours(tokens),
         saidAfter,
         hovered,
         tooltips({ parent: parent.ownerDocument.body, position: 'fixed' }),

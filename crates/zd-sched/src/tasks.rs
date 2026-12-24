@@ -347,6 +347,41 @@ pub fn plan_tasks_setup(table: &Table, processes: &[Process], rules: &[Rule], gr
 /// The tasks linked as [`plan_tasks_setup`] links them, the rules reading the scenario's shared names as words of the
 /// table's levels, and each rule of a set linking only the pits that use it (0134).
 pub fn plan_tasks_named(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<Plan, String> {
+    match plan_or_loop(table, processes, rules, groups, params, naming)? {
+        (plan, None) => Ok(plan),
+        (plan, Some(cycle)) => Err(loop_said(&plan, &cycle)),
+    }
+}
+
+/// A loop in the links: tasks each waiting for the next, the last for the first, as (task, the wait it's held by).
+type Cycle = Vec<(usize, Wait)>;
+
+/// The rules that make a loop and the blocks in it, with the tasks they link (0134, decision 14): what's shown of rules
+/// a run refuses.
+#[derive(Debug, Clone)]
+pub struct Looped {
+    pub plan: std::sync::Arc<Plan>,
+    /// The rules in it, their places among the plan's.
+    pub rules: Vec<usize>,
+    /// Its tasks, each waiting for the next.
+    pub tasks: Vec<usize>,
+}
+
+/// As [`plan_tasks_named`], a loop's rules and blocks beside what it says where that's why it's refused.
+pub(crate) fn plan_tasks_checked(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<Plan, (String, Option<Looped>)> {
+    match plan_or_loop(table, processes, rules, groups, params, naming).map_err(|e| (e, None))? {
+        (plan, None) => Ok(plan),
+        (plan, Some(cycle)) => {
+            let said = loop_said(&plan, &cycle);
+            let mut rules: Vec<usize> = cycle.iter().map(|(_, w)| w.rule).collect();
+            rules.sort_unstable();
+            rules.dedup();
+            Err((said, Some(Looped { plan: std::sync::Arc::new(plan), rules, tasks: cycle.iter().map(|c| c.0).collect() })))
+        }
+    }
+}
+
+fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<(Plan, Option<Cycle>), String> {
     let grouped;
     let table = if groups.list.is_empty() {
         table
@@ -810,15 +845,12 @@ pub fn plan_tasks_named(table: &Table, processes: &[Process], rules: &[Rule], gr
     let looped = release.is_none();
     let release = release.unwrap_or_default();
     let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, gaps, nowhere, ties, names, names_against, release, held, held_given, groups: groups.clone(), params: params.clone() };
-    match looped.then(|| find_loop(&plan)).flatten() {
-        None => Ok(plan),
-        Some(cycle) => Err(loop_said(&plan, &cycle)),
-    }
+    let cycle = looped.then(|| find_loop(&plan)).flatten();
+    Ok((plan, cycle))
 }
 
-/// A loop in the links, if any: tasks each waiting for the next, the last for the first, as (task, the wait it's held
-/// by).
-fn find_loop(plan: &Plan) -> Option<Vec<(usize, Wait)>> {
+/// A loop in the links, if any.
+fn find_loop(plan: &Plan) -> Option<Cycle> {
     let n = plan.tasks.len();
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut waiting: Vec<usize> = plan.tasks.iter().map(|t| t.waits_on.len()).collect();

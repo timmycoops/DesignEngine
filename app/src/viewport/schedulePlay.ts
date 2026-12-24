@@ -53,6 +53,9 @@ export const play = {
   glow: uniform(0),
   /** A rates row or a unit shown on the pit (SS3): 1 while one is, its layers on the reach's own shader. */
   reach: uniform(0),
+  /** 1 while a reach lays every solid it hasn't flat on the floor under them all, so what it has is seen though it's buried
+   * (0134, DP3). */
+  flat: uniform(0),
   /** The colour a reach is shown in: strong where it's first, pale where it's after another. */
   reachColour: uniform(new THREE.Color(0x2563eb)),
 };
@@ -163,6 +166,8 @@ export class PlayTable {
    * S6c), -1 dotted (a block with nothing to dig). */
   readonly reach: THREE.DataTexture;
   private readonly reachData: Float32Array;
+  /** Where a flat reach lays the rest: just under the layer's lowest point. */
+  readonly floor = uniform(0);
   private readonly ids: readonly string[];
   /** Solids of this layer the run reached. */
   reached = 0;
@@ -337,12 +342,8 @@ export class PlayTable {
 
   /** The first start of any solid in a mesh (Infinity for none): a tile's shared walls are needed from then on. */
   firstStartIn(mesh: THREE.Mesh): number {
-    const sol = mesh.geometry?.getAttribute('solid');
-    if (!sol) return Infinity;
-    // Its solids, once each, found on the first ask.
-    const solids = (mesh.userData.solidsIn ??= Int32Array.from(new Set(Array.from(sol.array as ArrayLike<number>, Math.round)))) as Int32Array;
     let first = Infinity;
-    for (const k of solids) {
+    for (const k of this.solidsIn(mesh)) {
       const t = this.startOf[k];
       if (t !== undefined && t >= 0 && t < first) first = t;
     }
@@ -472,9 +473,21 @@ export class PlayTable {
     const cell = fract(positionWorld.xy.div(4)).sub(0.5);
     const dot = float(1).sub(step(float(0.18), length(cell))).mul(dotted);
     material.colorNode = mix(varying(colour) as unknown as THREE.Node<'vec3'>, vec3(0.55, 0.55, 0.55), dot) as unknown as THREE.Node<'vec3'>;
-    material.positionNode = positionLocal.mul(float(1).sub(flags.hidden));
+    const laid = play.flat.mul(float(1).sub(step(float(0.5), abs(level))));
+    material.positionNode = vec3(positionLocal.xy, mix(positionLocal.z, this.floor, laid)).mul(float(1).sub(flags.hidden));
     material.maskNode = before.maskNode;
     material.needsUpdate = true;
+  }
+
+  /** Whether the reach has any solid of a mesh: laid flat round them, the walls it shares with others show. */
+  reachesIn(mesh: THREE.Mesh): boolean {
+    return this.solidsIn(mesh).some((k) => this.reachData[4 * k] !== 0);
+  }
+
+  /** The solids of a mesh, once each, found on the first ask. */
+  private solidsIn(mesh: THREE.Mesh): Int32Array {
+    const sol = mesh.geometry?.getAttribute('solid');
+    return (mesh.userData.solidsIn ??= Int32Array.from(new Set(Array.from((sol?.array ?? []) as ArrayLike<number>, Math.round)))) as Int32Array;
   }
 
   dispose(): void {

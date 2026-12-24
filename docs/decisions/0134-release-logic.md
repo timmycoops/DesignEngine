@@ -157,3 +157,46 @@ DP1 release logic; DP2 the engine (`before` lines, `strip +1`, gaps at every lev
   - Until DP3's pad, a long `from` or `to` is cut off in its narrow cell on the Rules sheet; Release logic says each line
     in full.
   - Shared names from a column of the reserves are DP4.
+
+- **DP3, the pad** (branch `schedule/dependency-pad`). Dependencies opens on **Lines**, with the pit beside it; Table and
+  Release logic are the other two sheets.
+  - **A line is written as it is said**: `North / 1-3 / * / Lower before South / S10 / * / OB`, `seam Lower before strip
+    +1 / seam Upper`, `processes in order`, `top down`, `blocks 1 to n`, `strips 1 to n, to Upper`, `Drill > Blast >
+    Dig`, `North / 5 waits until 2027-03-01`, `A then B, lag 50 %`. `group` sets the grouping for the lines under it,
+    `off:` keeps a line without reading it, `#` is a note kept with the line under it. Every rule the engine has can be
+    written, and every table opens as lines (`dependencyText.ts`).
+  - **The path pad's editor and habits**: choices as it's typed, mistakes said on their line with the fix a click away,
+    examples in the mine's own words, written on a pause once every line reads, one undo. What the two share of keeping
+    text and table together is `padText.ts`.
+  - **A page a set, and Between pits** (Every pit while there are no sets). A set's page ticks the pits that use it; one
+    another set has can't be ticked and says which. Between pits can fade the lines of other pits. A line in a set for a
+    pit that doesn't use it says so.
+  - **After each line** what it makes: links, how many are needed, gaps filled, or that it adds nothing. What covers it
+    is named by its line.
+  - **The cursor's line on the pit**: what's finished first in orange, what waits in blue, and the rest laid flat as a
+    grey footprint, as most of what a line ties is buried. Where a line has half the blocks or more, the rest stay up.
+    Picking brings the whole pit back.
+  - **Two places picked are a line.** Pick what's finished first, then what waits; the ticks say which levels it is
+    named by (pit, strip and seam to start with, every block). One that ties two pits goes on Between pits.
+  - **A loop** names its lines, marks each, and is shown on the pit in red. A line is drawn from the linked tasks alone,
+    so units, rates and paths needn't be ready.
+  - `schedule.set_dependencies` writes a set's lines, or those in no set, as one undo, the others left as they were.
+
+  Tests: 4 through the commands (one set's lines written and the others left; the three usual rules kept as a set's first
+  lines are written; a loop's lines and blocks by hand; picked solids as places) and 16 of the text, one of which takes
+  every dependencies table in the engine's tests to lines and back. `--dependency-pad <project.zdp>` drives the page on
+  the three-pit mine.
+
+  | Large mine (140,220 tasks, 52.1 M triangles) | Result |
+  |---|---|
+  | The page opened | 0.5 s |
+  | The first line drawn on the pit | 1.1 s |
+  | Another line drawn | 0.07 to 0.8 s |
+  | Turning, with a line drawn | 56 frames a second |
+  | A line of 480,249 links written, linked and counted | 3.7 s, 0.7 s of it the pause in typing |
+  | Undone | 1.0 s |
+
+  Known limits:
+  - A click while a line is drawn picks from the whole pit, as the blocks laid flat are only drawn so; it brings the
+    whole pit back and the bar says what was picked.
+  - A line picked on the pit names the pits' own words, not a shared name. The Names page is DP4.
