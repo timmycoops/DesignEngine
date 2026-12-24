@@ -1,7 +1,7 @@
 // `--release-logic <project.zdp>`: the Dependencies page's Release logic sheet driven as Tim would (decision 0134) on a
 // project whose first schedule has its solids. Opened from the ribbon, the steps shown against the engine's own; played,
 // stepped on by button and key, dragged; each line left out and put back, nothing written; a block picked that isn't
-// released yet; coloured by step; then back to the rules, the solids as they were. Its times: opened, a line left out,
+// released yet; coloured by step; then back to the lines, the solids as they were. Its times: opened, a line left out,
 // frames playing. With `--pictures <folder>`, stills, and with `film:` before the project a run of frames too. Counts and
 // timings only.
 import type { DockviewApi } from 'dockview-react';
@@ -180,9 +180,9 @@ export async function checkRelease(viewport: Viewport, given: string, log: (line
       await writePicture(`film-${String(k).padStart(3, '0')}`, await windowPicture(viewport));
     }
   }
-  sheet('Rules');
+  sheet('Lines');
   await wait(500);
-  expect('back on the rules, the release logic is off the pit', !clock());
+  expect('back on the lines, the release logic is off the pit', !clock());
   results.failed = failed;
   return results;
 }

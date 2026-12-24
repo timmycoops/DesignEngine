@@ -70,14 +70,14 @@ export interface TextRead {
 }
 
 /** Thrown for a line that stops short: what comes next. */
-class Unfinished {
+export class Unfinished {
   readonly next: string;
   constructor(next: string) {
     this.next = next;
   }
 }
 /** Thrown for a mistake, with what puts it right where the pad can: whole lines, or a piece of the line swapped. */
-class Mistake {
+export class Mistake {
   readonly why: string;
   readonly fix?: { says: string; lines?: string[]; swap?: [string, string] };
   constructor(why: string, fix?: Mistake['fix']) {
@@ -281,7 +281,7 @@ function fieldAt(clause: string, ctx: TextCtx): { field: string; words: boolean;
 
 /** The clauses of a `where`. An `and` or a comma ends a clause of numbers (but a between's own `and`); in a list of words
  *  it does only where a field follows. */
-function clausesOf(where: string, ctx: TextCtx): string[] {
+export function clausesOf(where: string, ctx: TextCtx): string[] {
   const out: string[] = [];
   let from = 0;
   const op = new RegExp(`^\\s*(${OP_WORDS.map((w) => (/[a-z]$/i.test(w) ? `${w}\\b` : w)).join('|')})`, 'i');
@@ -300,7 +300,7 @@ function clausesOf(where: string, ctx: TextCtx): string[] {
 }
 
 /** One clause as the place filter words the Paths table keeps: `ash under 12` is `ash: <12`. */
-function clauseFrom(clause: string, ctx: TextCtx): { field: string; list: string } {
+export function clauseFrom(clause: string, ctx: TextCtx): { field: string; list: string } {
   const c = clause.trim();
   const at = fieldAt(c, ctx);
   if (!at) {
@@ -335,7 +335,7 @@ function clauseFrom(clause: string, ctx: TextCtx): { field: string; list: string
 }
 
 /** A clause from what the table keeps, or null where the words can't say it. */
-function clauseToText(key: string, list: string, ctx: TextCtx): string | null {
+export function clauseToText(key: string, list: string, ctx: TextCtx): string | null {
   if (ctx.fields.some((f) => same(f, key))) {
     const m = list.match(COMPARE);
     if (m) return `${key} ${OPS.find(([op]) => op === m[1])![1][0]} ${numberShown(+m[2])}`;
@@ -476,7 +476,7 @@ export function whereSays(w: WhereAt, data: LineFields | null): string {
 // ---- Words of a level --------------------------------------------------------------------------------------------------
 
 /** A word's letters and the number it ends in (`B04` is b and 4), or null where it ends in none. */
-function numbered(w: string): [string, number] | null {
+export function numbered(w: string): [string, number] | null {
   if (/^-?\d+(\.\d+)?$/.test(w)) return ['', Number(w)];
   const m = w.match(/^(.*?)(\d+)$/);
   return m ? [m[1].toLowerCase(), Number(m[2])] : null;
@@ -484,7 +484,7 @@ function numbered(w: string): [string, number] | null {
 
 /** The words of a level an item of a list takes in, as the engine reads it: itself, or those numbered between a span's
  *  ends (`B04-B09`, `b4-9`), whichever way round it's written. */
-function wordsIn(item: string, words: readonly string[]): string[] {
+export function wordsIn(item: string, words: readonly string[]): string[] {
   const one = words.filter((w) => same(w, item));
   if (one.length) return one;
   for (let at = item.indexOf('-', 1); at > 0; at = item.indexOf('-', at + 1)) {

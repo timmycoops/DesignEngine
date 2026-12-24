@@ -26,6 +26,12 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   order top down (`names.rs`), else the table's.
 - **Sets and shared names** (`sets.rs`, `names.rs`) are parts of the scenario, as its groups are. A rule's `set` keeps it
   to the pits that use the set; no set is every pit. `set` and `note` are optional columns, as a path's are.
+- **The dependencies pad** (`schedule_dependency_pad.rs`, 0134 DP3) writes `schedule.set_dependencies`: one set's lines,
+  or those in no set, whole, the others left as they were. The text is only another way to read the table: a rule or a
+  column added to the engine is added to `dependencyText.ts` too, both ways, and its test reads every dependencies table
+  in the engine's tests to text and back.
+- **A loop keeps its plan** (`Looped`, on the check): the tasks and rules in it, for the pit. A line is drawn on the pit
+  from the linked tasks alone (`schedule_rule_reach`), so units, rates and paths needn't pass first.
 - **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has
   it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
   (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.

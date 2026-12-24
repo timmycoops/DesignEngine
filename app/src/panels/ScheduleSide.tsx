@@ -90,7 +90,9 @@ export function ScheduleSidePanel() {
   // The release logic (0134) plays on the pit beside its sheet, in place of the run.
   const sheet = useSyncExternalStore(onDependenciesSheet, dependenciesSheet);
   const onRelease = page === 'part' && focus.kind === 'part' && focus.part === 'dependencies' && sheet === 'release';
-  const besideView = page === 'part' && (reachOn || onRelease);
+  // The lines are written beside the pit: the cursor's drawn on it, and picked places made into one.
+  const onLines = page === 'part' && focus.kind === 'part' && focus.part === 'dependencies' && sheet === 'lines';
+  const besideView = page === 'part' && (reachOn || onRelease || onLines);
   const withReports = page === 'play' || page === 'none';
   const withView = page === 'equipment' || page === 'play' || page === 'none' || besideView;
 

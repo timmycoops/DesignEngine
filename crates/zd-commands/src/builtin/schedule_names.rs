@@ -19,16 +19,16 @@ use super::schedule_setup::{SETUP_PARTS, owned_by, part_of, part_rows_written, s
 use super::schedule_tree::names_parameter_table;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
-fn invalid(e: impl Into<String>) -> CommandError {
+pub(super) fn invalid(e: impl Into<String>) -> CommandError {
     CommandError::Invalid(e.into())
 }
 
 /// A schedule's own table as words to edit; an empty one with its part's columns where it has none yet.
-struct PartRows<'a> {
+pub(super) struct PartRows<'a> {
     part: &'static str,
-    o: Option<&'a Arc<Object>>,
-    columns: Vec<String>,
-    rows: Vec<Vec<String>>,
+    pub(super) o: Option<&'a Arc<Object>>,
+    pub(super) columns: Vec<String>,
+    pub(super) rows: Vec<Vec<String>>,
     changed: bool,
 }
 
@@ -47,18 +47,18 @@ impl<'a> PartRows<'a> {
         self.columns.iter().position(|c| c.eq_ignore_ascii_case(column))
     }
 
-    fn cell(&self, r: usize, column: &str) -> &str {
+    pub(super) fn cell(&self, r: usize, column: &str) -> &str {
         self.at(column).map(|k| self.rows[r][k].trim()).unwrap_or("")
     }
 
     /// The rows naming `name` in `column`.
-    fn named(&self, column: &str, name: &str) -> Vec<usize> {
+    pub(super) fn named(&self, column: &str, name: &str) -> Vec<usize> {
         (0..self.rows.len()).filter(|&r| self.cell(r, column).eq_ignore_ascii_case(name)).collect()
     }
 
     /// The rows at `at` replaced by `cells`, where the first of them stood; at the end where there was none. A column
     /// the table hasn't is added where a cell is given for it.
-    fn replace(&mut self, at: &[usize], cells: &[BTreeMap<String, String>]) {
+    pub(super) fn replace(&mut self, at: &[usize], cells: &[BTreeMap<String, String>]) {
         for name in cells.iter().flat_map(|c| c.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k)) {
             if self.at(name).is_none() {
                 self.columns.push(name.clone());
@@ -225,15 +225,15 @@ fn name_named_in(level: &str, pits: bool) -> Vec<(&'static str, &'static str, Na
 }
 
 /// A schedule and what of it a name may be in: its own tables, and the parameter tables its setup reads.
-struct Setup<'a> {
-    o: &'a Arc<Object>,
+pub(super) struct Setup<'a> {
+    pub(super) o: &'a Arc<Object>,
     s: Schedule,
     parts: Vec<PartRows<'a>>,
     params: Vec<(&'a Arc<Object>, ParameterTable, bool)>,
 }
 
 impl<'a> Setup<'a> {
-    fn read(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<Setup<'a>, CommandError> {
+    pub(super) fn read(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<Setup<'a>, CommandError> {
         let o = inputs.object(id)?;
         let Body::Schedule(s) = &o.body else {
             return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() });
@@ -250,7 +250,7 @@ impl<'a> Setup<'a> {
         Ok(Setup { o, s: (**s).clone(), parts, params })
     }
 
-    fn part(&mut self, part: &str) -> &mut PartRows<'a> {
+    pub(super) fn part(&mut self, part: &str) -> &mut PartRows<'a> {
         self.parts.iter_mut().find(|p| p.part == part).expect("a part read")
     }
 
@@ -347,7 +347,7 @@ impl<'a> Setup<'a> {
         n
     }
 
-    fn written(mut self, inputs: &Inputs<'_>, said: String) -> Result<Outcome, CommandError> {
+    pub(super) fn written(mut self, inputs: &Inputs<'_>, said: String) -> Result<Outcome, CommandError> {
         let mut changes = Vec::new();
         for p in &self.parts {
             changes.extend(p.written(inputs, self.o, &mut self.s)?);
