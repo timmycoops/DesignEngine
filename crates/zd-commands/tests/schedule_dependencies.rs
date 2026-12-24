@@ -2,7 +2,7 @@
 //! two pits with different names. Every case is worked out by hand.
 
 use serde_json::json;
-use zd_commands::builtin::{schedule_loop, schedule_name_uses, schedule_places, schedule_release, schedule_rule_reach, schedule_setup};
+use zd_commands::builtin::{schedule_loop, schedule_name_stacks, schedule_name_uses, schedule_names_on_pit, schedule_places, schedule_release, schedule_rule_reach, schedule_setup};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -306,4 +306,80 @@ fn picked_solids_are_places_in_the_table() {
     let id = two_pits(&mut s, "rule,from,to\nbefore,seam: Nowhere,seam: U\n");
     let (a, b) = (solid(&mut s, ["north", "1", "B1", "u"]), solid(&mut s, ["North", "4", "B1", "U"]));
     assert_eq!(schedule_places(s.project(), id, &[b, a]).unwrap(), [vec![], ["North", "1", "B1", "U"].map(String::from).to_vec()]);
+}
+
+/// Every name written at once: a name given another word for the same places is followed where it's used, one still in
+/// use isn't taken away, a planner's own column stays with its place, and it's one undo.
+#[test]
+fn every_name_is_written_at_once_and_a_rename_followed() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nprocess order,,\ndown the stack,,\nbefore,seam: Lower,strip: +1; seam: to Upper\n");
+    let write = |s: &mut Session, names: &[(&str, &str)]| s.run("schedule.set_names", json!({ "schedule": id, "names": names.iter().map(|(name, place)| json!({ "name": name, "place": place })).collect::<Vec<_>>() }));
+    let r = write(&mut s, &[("Upper", "pit: North; seam: U"), ("Upper", "pit: South; seam: VU1-VU2"), ("Lower", "seam: L, VL")]).unwrap();
+    assert_eq!(r.messages[0], "Base: 2 shared names written, 3 places");
+    let (ok, said) = check_said(&s, id, "names");
+    assert!(ok && said == "2 names: Upper on 8 leaves, Lower on 6 leaves.", "{said}");
+    let (names_id, t) = part_table(&s, id, "names").unwrap();
+    let rows: Vec<Vec<String>> = (0..t.rows()).map(|r| vec![cells(&s, id, "names", "name")[r].clone(), cells(&s, id, "names", "where")[r].clone(), format!("from log {r}")]).collect();
+    s.run("table.set_rows", json!({ "table": names_id, "columns": ["name", "where", "note"], "rows": rows })).unwrap();
+
+    // The places in another order and spacing are the same places; a name new beside it isn't it.
+    let r = write(&mut s, &[("Middle", "pit: North; seam: M"), ("Top", "seam: VU1-VU2; pit: South"), ("Top", "pit:North; seam:U"), ("Lower", "seam: L, VL")]).unwrap();
+    assert_eq!(r.messages[0], "Base: 3 shared names written, 4 places; Upper is now Top, and the one place that names it");
+    assert_eq!(cells(&s, id, "dependencies", "to")[2], "strip: +1; seam: to Top");
+    assert_eq!(cells(&s, id, "names", "name"), ["Middle", "Top", "Top", "Lower"]);
+    assert_eq!(cells(&s, id, "names", "note"), ["", "from log 1", "from log 0", "from log 2"]);
+    s.undo().unwrap();
+    assert_eq!(cells(&s, id, "names", "name"), ["Upper", "Upper", "Lower"]);
+    assert_eq!(cells(&s, id, "dependencies", "to")[2], "strip: +1; seam: to Upper");
+
+    let refused = |r: Result<RunRecord, zd_commands::CommandError>| r.unwrap_err().to_string();
+    let e = refused(write(&mut s, &[("Upper", "pit: North; seam: U")]));
+    assert!(e.contains("Lower is in use, so it isn't taken away: the rule before (dependencies row 3)"), "{e}");
+    let e = refused(write(&mut s, &[("Upper", "pit: North; seam: U"), ("Lower", "")]));
+    assert!(e.contains("names row 2: say where Lower is"), "{e}");
+    let e = refused(write(&mut s, &[("a, b", "seam: U")]));
+    assert!(e.contains("names row 1: ") && e.contains("can't be a name"), "{e}");
+}
+
+/// The picture says what each pit stacks, and the names it suggests, taken, leave nothing without one. By hand: both pits
+/// stack three seams and no partings, so South's are matched to North's top down.
+#[test]
+fn suggested_names_taken_leave_nothing_without_one() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nprocess order,,\ndown the stack,,\n");
+    let v = schedule_name_stacks(s.setups(), s.project(), id).unwrap();
+    let l = &v.levels[0];
+    assert_eq!((l.level.as_str(), l.agree, l.unnamed, l.stretches.len()), ("Seam", false, 11 + 6, 2));
+    let places: Vec<(&str, &str)> = l.suggested.iter().map(|x| (x.name.as_str(), x.place.as_str())).collect();
+    assert_eq!(places, [("U", "seam: U"), ("U", "seam: VU1"), ("M", "seam: M"), ("M", "seam: VU2"), ("L", "seam: L"), ("L", "seam: VL")]);
+    assert_eq!(l.stretches[1].words[0].place, "pit: South; seam: VU1");
+    let names: Vec<_> = l.suggested.iter().map(|x| json!({ "name": x.name, "place": x.place })).collect();
+    s.run("schedule.set_names", json!({ "schedule": id, "names": names })).unwrap();
+    let v = schedule_name_stacks(s.setups(), s.project(), id).unwrap();
+    assert!(v.refused.is_empty() && v.levels[0].unnamed == 0 && v.levels[0].suggested.is_empty());
+    assert_eq!(v.names.iter().map(|n| (n.name.as_str(), n.leaves)).collect::<Vec<_>>(), [("U", 6), ("M", 5), ("L", 6)]);
+    assert!(check_said(&s, id, "names").0);
+    // A row that can't be read is said by its row, and the rest are drawn.
+    let table = part_table(&s, id, "names").unwrap().0;
+    s.run("table.set_rows", json!({ "table": table, "columns": ["name", "where"], "rows": [["U", "seam: U"], ["same", "seam: VU1"], ["M", "seam: Q"], ["L", "seam: L"]] })).unwrap();
+    let v = schedule_name_stacks(s.setups(), s.project(), id).unwrap();
+    assert_eq!(v.refused.iter().map(|r| r.0).collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(v.names.len(), 2);
+}
+
+/// A level's names on the pit: each solid's name, and the ones that want one.
+#[test]
+fn names_and_places_without_one_are_on_the_pit() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let id = two_pits(&mut s, "rule,from,to\nprocess order,,\n");
+    let (u, m, v) = (solid(&mut s, ["North", "1", "B1", "U"]), solid(&mut s, ["North", "1", "B1", "M"]), solid(&mut s, ["South", "S10", "B1", "VU1"]));
+    save_name(&mut s, id, "Middle", &["pit: North; seam: M"]);
+    save_name(&mut s, id, "Upper", &["pit: North; seam: U"]);
+    let p = schedule_names_on_pit(s.setups(), s.project(), id, "seam").unwrap();
+    let of = |x: ObjectId| p.ids.iter().position(|i| *i == x.to_string()).map(|i| p.of[i]);
+    assert_eq!((p.names.as_slice(), of(m), of(u), of(v)), (["Middle".to_string(), "Upper".to_string()].as_slice(), Some(0), Some(1), Some(-1)));
+    // Named: three M and four U; the rest: four L and South's six.
+    assert_eq!(p.leaves, [3 + 4, 4 + 6]);
+    assert!(schedule_names_on_pit(s.setups(), s.project(), id, "Bench").is_err());
 }

@@ -381,6 +381,33 @@ pub(crate) fn plan_tasks_checked(table: &Table, processes: &[Process], rules: &[
     }
 }
 
+/// Each leaf's words and their places in each level's order.
+pub(crate) struct Placed {
+    /// Each leaf's word at each level, a row a leaf.
+    pub words: Vec<Vec<String>>,
+    /// Each level's words in the table's order, so a leaf's place on each level is a number.
+    pub place: Vec<BTreeMap<String, usize>>,
+    pub at: Vec<Vec<usize>>,
+}
+
+impl Placed {
+    pub fn of(table: &Table, levels: &[String]) -> Placed {
+        let by_level = table.level_words();
+        let words: Vec<Vec<String>> = (0..table.rows()).map(|r| by_level.iter().map(|l| l[r].clone()).collect()).collect();
+        let place: Vec<BTreeMap<String, usize>> = levels
+            .iter()
+            .zip(by_level)
+            .map(|(level, mut w)| {
+                w.sort_by(|a, b| table.level_order(level, a, b));
+                w.dedup();
+                w.into_iter().enumerate().map(|(i, w)| (w, i)).collect()
+            })
+            .collect();
+        let at = words.iter().map(|w| w.iter().enumerate().map(|(k, w)| place[k][w]).collect()).collect();
+        Placed { words, place, at }
+    }
+}
+
 fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<(Plan, Option<Cycle>), String> {
     let grouped;
     let table = if groups.list.is_empty() {
@@ -391,22 +418,9 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
     };
     let levels = table.level_names();
     let (strip, block) = strip_and_block(&levels)?;
-    let by_level = table.level_words();
     let rows = table.rows();
-    let words: Vec<Vec<String>> = (0..rows).map(|r| by_level.iter().map(|l| l[r].clone()).collect()).collect();
-
-    // Each level's words in the table's order, so a row's place on each level is a number.
-    let place: Vec<BTreeMap<String, usize>> = levels
-        .iter()
-        .enumerate()
-        .map(|(k, level)| {
-            let mut w: Vec<String> = by_level[k].clone();
-            w.sort_by(|a, b| table.level_order(level, a, b));
-            w.dedup();
-            w.into_iter().enumerate().map(|(i, w)| (w, i)).collect()
-        })
-        .collect();
-    let at: Vec<Vec<usize>> = words.iter().map(|w| w.iter().enumerate().map(|(k, w)| place[k][w]).collect()).collect();
+    let by_level = table.level_words();
+    let Placed { words, place, at } = Placed::of(table, &levels);
     let lv = Levels::new(table, &levels, (strip, block), &words, &place, &at).with_names(&naming.names)?;
     let sets = Sets::work_out(&naming.sets, &lv)?;
 

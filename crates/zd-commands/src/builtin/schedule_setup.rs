@@ -1430,13 +1430,13 @@ pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, r
 
 /// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of another
 /// case or no leaf of the table left out.
-pub(crate) fn table_solids(project: &Project, table_object: &zd_core::Object, t: &Table, plan: &zd_sched::Plan) -> Vec<(ObjectId, usize)> {
+pub(crate) fn table_solids(project: &Project, table_object: &zd_core::Object, t: &Table, of: &[String], words: &[Vec<String>]) -> Vec<(ObjectId, usize)> {
     let levels = zd_core::leaves::levels(t);
     let defaults = zd_core::leaves::level_defaults(t);
     let case = zd_core::leaves::case_of(&table_object.attributes);
-    let order: Vec<Option<usize>> = plan.levels.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
+    let order: Vec<Option<usize>> = of.iter().map(|l| levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
     let low = |w: &str| w.trim().to_lowercase();
-    let at: std::collections::HashMap<Vec<String>, usize> = plan.words.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k)).collect();
+    let at: std::collections::HashMap<Vec<String>, usize> = words.iter().enumerate().map(|(k, words)| (words.iter().map(|w| low(w)).collect(), k)).collect();
     let mut out = Vec::new();
     for solid in project.objects().filter(|o| matches!(o.body, Body::Solid(_))) {
         if zd_core::leaves::case_of(&solid.attributes) != case {

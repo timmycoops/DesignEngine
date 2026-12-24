@@ -419,18 +419,24 @@ impl SetupCache {
     /// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of
     /// another case or no leaf of the table left out.
     pub(crate) fn solid_leaves(&self, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &Plan) -> Arc<Vec<SolidLeaf>> {
+        self.solid_leaves_by(project, table_object, t, &plan.levels, || std::borrow::Cow::Borrowed(&plan.words))
+    }
+
+    /// As [`SetupCache::solid_leaves`] with no plan: the table's levels and each leaf's word at each, asked for where the
+    /// leaves aren't kept.
+    pub(crate) fn solid_leaves_by<'w>(&self, project: &Project, table_object: &Arc<Object>, t: &Table, of: &[String], words: impl FnOnce() -> std::borrow::Cow<'w, [Vec<String>]>) -> Arc<Vec<SolidLeaf>> {
         let survey = self.survey(project);
         let last = lock(&self.held).leaves.clone();
-        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == plan.levels) {
+        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == of) {
             return l.leaves.clone();
         }
         let leaves: Arc<Vec<SolidLeaf>> = Arc::new(
-            super::schedule_setup::table_solids(project, table_object, t, plan)
+            super::schedule_setup::table_solids(project, table_object, t, of, &words())
                 .into_iter()
                 .map(|(id, leaf)| SolidLeaf { id: id.to_string(), leaf, top: super::schedule_paths::top_middle(project, id) })
                 .collect(),
         );
-        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: plan.levels.clone(), leaves: leaves.clone() }));
+        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: of.to_vec(), leaves: leaves.clone() }));
         leaves
     }
 

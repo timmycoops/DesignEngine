@@ -43,7 +43,7 @@ impl<'a> PartRows<'a> {
         Ok(PartRows { part, o, columns, rows, changed: false })
     }
 
-    fn at(&self, column: &str) -> Option<usize> {
+    pub(super) fn at(&self, column: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.eq_ignore_ascii_case(column))
     }
 
@@ -106,7 +106,7 @@ impl<'a> PartRows<'a> {
 
 /// How a cell of the setup names a sort, a grouping, a set or a shared name.
 #[derive(Clone, Copy)]
-enum Naming<'n> {
+pub(super) enum Naming<'n> {
     /// Filter words, by a part's name: `strip: 1-5; Area: North`.
     Filter,
     /// A path line's order or a sort's: a comma list, a way round after each name.
@@ -215,7 +215,7 @@ const SORT_NAMED_IN: [(&str, &str, Naming); 1] = [("paths", "order", Naming::Ord
 const SET_NAMED_IN: [(&str, &str, Naming); 1] = [("dependencies", "set", Naming::Whole)];
 
 /// Where a shared name of a level is named: a rule's places and horizon, and a set's pits where they're of that level.
-fn name_named_in(level: &str, pits: bool) -> Vec<(&'static str, &'static str, Naming<'_>)> {
+pub(super) fn name_named_in(level: &str, pits: bool) -> Vec<(&'static str, &'static str, Naming<'_>)> {
     let word = Naming::Word(level);
     let mut out = vec![("dependencies", "where", word), ("dependencies", "from", word), ("dependencies", "to", word), ("dependencies", "at", Naming::Whole)];
     if pits {
@@ -337,7 +337,7 @@ impl<'a> Setup<'a> {
     }
 
     /// Renames everywhere it's used: how many cells, the paths' own counted by line.
-    fn rename(&mut self, at: &[(&str, &str, Naming<'_>)], old: &str, new: &str) -> usize {
+    pub(super) fn rename(&mut self, at: &[(&str, &str, Naming<'_>)], old: &str, new: &str) -> usize {
         let mut n = 0;
         Setup::cells(&mut self.parts, at, old, new, |p, r, k, cell| {
             p.rows[r][k] = cell;
@@ -364,7 +364,7 @@ fn reads_table(inputs: &Inputs<'_>, s: &Schedule, t: &Object) -> bool {
 }
 
 /// Up to five of a list, the rest counted: `EX1's line 2, EX3's line 1 and 4 more`.
-fn few(list: &[String]) -> String {
+pub(super) fn few(list: &[String]) -> String {
     let more = list.len().saturating_sub(5);
     let said = list.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
     if more > 0 { format!("{said} and {more} more") } else { said }
@@ -403,7 +403,7 @@ pub fn schedule_name_uses(project: &Project, id: ObjectId) -> Result<Vec<NameUse
     Ok(out)
 }
 
-fn followed(n: usize) -> String {
+pub(super) fn followed(n: usize) -> String {
     match n {
         0 => String::new(),
         1 => ", and the one place that names it".into(),
@@ -725,7 +725,7 @@ impl Command for DeleteGrouping {
 impl Setup<'_> {
     /// The level a shared name is of, as its rows' `where` says: the lowest it names; and whether that's above the strip.
     /// None where there's no table yet, or none of its levels is named.
-    fn level_of_name(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Option<(String, bool)>, CommandError> {
+    pub(super) fn level_of_name(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Option<(String, bool)>, CommandError> {
         let Some(table) = self.table(inputs)? else { return Ok(None) };
         let levels = zd_core::leaves::levels(table);
         let strip = zd_sched::tasks::strip_and_block(&levels).map_or(0, |x| x.0);
@@ -735,7 +735,7 @@ impl Setup<'_> {
     }
 
     /// Where a shared name is used.
-    fn name_uses(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Vec<String>, CommandError> {
+    pub(super) fn name_uses(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Vec<String>, CommandError> {
         let Some((level, pits)) = self.level_of_name(inputs, name)? else { return Ok(Vec::new()) };
         Ok(self.uses(&name_named_in(&level, pits), name))
     }
