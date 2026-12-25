@@ -19,6 +19,7 @@
 //!   earliest line with a released task, and every placement says why it started when it did.
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
+//! - [`blend`]: the most product a period's coal allows at the specs, from its washability (0135).
 //! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
 //!
 //! Quantities come from the table and are never worked out again, so what a schedule digs adds back to the table's
@@ -26,6 +27,9 @@
 
 pub mod assign;
 pub mod before;
+pub mod blend;
+#[cfg(test)]
+mod blend_cases;
 pub mod calendar;
 pub mod deps;
 pub mod fields;
