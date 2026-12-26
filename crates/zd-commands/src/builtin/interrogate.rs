@@ -376,7 +376,7 @@ impl Command for Interrogate {
             attributes.insert(format!("{}{COLUMN_VOLUME}", p.prefix), AttrValue::Number(result.column));
             let k = set_of[outcome.changes.len()];
             let (own, share, benches) = set_figures[k];
-            match (share > 0.0).then(|| (own - share) / share * 100.0) {
+            match (share > 0.0).then_some((own - share) / share * 100.0) {
                 Some(delta) => attributes.insert(format!("{}{COLUMN_DELTA}", p.prefix), AttrValue::Number(delta)),
                 None => attributes.remove(&format!("{}{COLUMN_DELTA}", p.prefix)),
             };
