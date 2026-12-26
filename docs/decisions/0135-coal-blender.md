@@ -213,6 +213,10 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
     yield or ash, no raw ash, or a fraction whose ash works out under 0 or over 100 %. The other records fill and the
     reserves are untouched; the blend falls back to the Washability table there.
   - **Grids a fraction each**: one line of the formula, there already as a comment, adds them up.
+  - **A block partly past the data** is averaged over the part the grids cover, and since 27 December Interrogate says so
+    for any grid (`interrogate.part_value`): which, over how many blocks, and the worst, where more than a hundredth of a
+    block's volume has no value. Cuts that stop at different places are said apart, as a block's fractions there are of
+    different ground. Nothing is filled or left out.
   - It is refused whole where a seam lacks one of the grids, a grid is picked twice, the table has no Interrogate step or
     reserves dataflow, `in_situ` is off, or it is on already.
 
@@ -223,6 +227,10 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   1,436 leaves runs in 0.33 s with it and 0.23 s without. `--bench --washability` drives the form in the app.
 
   Known limits:
-  - Made-up coal only. Ash alone: sulphur or energy a fraction would each need grids of their own.
+  - Tried on real grids, 27 December: 12 seams of a pit with cumulative yield and ash at 1.30 to 1.80, in test blocks
+    cut from their own roofs and floors. 196 of 232 records filled, their tonnes and raw ash adding back to rounding; 25
+    had a yield at 1.80 alone and 11 a fraction that can't be, all left empty. Which grid is its raw ash was guessed. The
+    blend itself is still tried on made-up coal only.
+  - Ash alone: sulphur or energy a fraction would each need grids of their own.
   - The fractions are of the coal in place, and the blend takes their proportions for the ROM coal: stone put in by dilution
     goes in by Feed's `stone`, as for any curve.
