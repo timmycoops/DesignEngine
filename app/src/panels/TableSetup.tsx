@@ -6,7 +6,7 @@ import { Disclosure, FilterInput, IconButton, type Menu, type MenuLine, ok, Pane
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
-import { openItem, setTableView } from '@/workspace/tablesSide';
+import { openItem, setTableView, showParam } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
 import { CsvMappingDialog } from './CsvMappingDialog';
 import { fillsAll, fillWords } from './levelWords';
@@ -15,6 +15,7 @@ import { byHandRow } from './buildWords';
 import { useTableAnalyse } from './AnalyseView';
 import { CheckForm, CheckPane, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
+import { WashabilityForm } from './WashabilityForm';
 import { askGrid } from './ranges';
 import { openSheet, setLook } from './tableLook';
 import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleReady';
@@ -272,7 +273,7 @@ function ByHand({ table, onDone }: { table: { id: string; name: string }; onDone
 /** Steps (decision 7): a row each, in order, with up, down and Remove; + Interrogate, + Dataflow, + Script, + Formula. */
 export function Steps({ table, build, model, onSaid, onSettings }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; onSettings: () => void }) {
   const { summary, runRecord } = useWorkspace();
-  const [form, setForm] = useState<'interrogate' | 'reserves' | 'rows' | 'script' | 'formula' | null>(null);
+  const [form, setForm] = useState<'interrogate' | 'reserves' | 'washability' | 'rows' | 'script' | 'formula' | null>(null);
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
   const move = async (from: number, to: number) => said(await runRecord('table.move_step', { table: table.id, from, to }), 'moved');
   const remove = async (at: number) => said(await runRecord('table.remove_step', { table: table.id, at }), 'taken out');
@@ -307,7 +308,9 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
           ]
         : s.step.kind === 'script'
           ? [{ label: 'Open its script', act: () => openItem('dataflows', (s.step as { script: string }).script) }, 'line']
-          : [];
+          : s.step.kind === 'rows'
+            ? [{ label: 'Open its dataflow', act: () => showParam((s.step as { dataflow: string }).dataflow, table.id) }, 'line']
+            : [];
     return {
       kind: 'step',
       title: `${at + 1}. ${s.kind}`,
@@ -335,6 +338,7 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
         <>
           {button('interrogate', 'Interrogate', 'Seam grids sampled into each of its solids')}
           {button('reserves', 'Reserves dataflow', hasReserves ? 'It has its reserves dataflow' : 'Makes its rows from its solids: tonnes and qualities a block, seam and bench', hasReserves)}
+          {button('washability', 'Washability', hasReserves ? "Each record's density fractions from the seam model's yield and ash grids" : 'It needs a reserves dataflow, whose rows it works on', !hasReserves)}
           {button('rows', 'Row dataflow', 'A dataflow on its rows after the reserves dataflow', !hasReserves)}
           {button('script', 'Script', "A table script putting its columns on the table's rows")}
           {button('formula', 'Formula', 'A calculated field, worked out from each row whenever it is shown')}
@@ -343,6 +347,7 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
     >
       {form === 'interrogate' && <PickOne label="Seam model" none="No seam model yet: build one on Design (Geology)" choices={models} onPick={(id) => void add({ kind: 'interrogate', model: id })} slot="build-interrogate-form" />}
       {form === 'reserves' && <ReservesForm flows={flows} models={models} onAdd={(dataflow, model) => void add({ kind: 'reserves', dataflow, ...(model ? { model } : {}) })} />}
+      {form === 'washability' && <WashabilityForm table={table} steps={build.steps.map((s) => s.step)} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
       {form === 'rows' && <PickOne label="Row dataflow" none="No dataflow in the project yet" choices={flows} onPick={(id) => void add({ kind: 'rows', dataflow: id })} slot="build-rows-form" />}
       {form === 'script' && <PickOne label="Script" none="No script yet: + New script on the Library page" choices={scripts} onPick={(id) => void add({ kind: 'script', script: id })} slot="build-script-form" />}
       {form === 'formula' && <CalculatedEditor table={table.id} numbers={numbers} editing={null} picked={null} onClose={() => setForm(null)} />}
@@ -364,6 +369,11 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
                   Settings…
                 </PanelButton>
               </>
+            )}
+            {s.step.kind === 'rows' && (
+              <PanelButton row onClick={() => showParam((s.step as { dataflow: string }).dataflow, table.id)} title="Its fields and formulas, to read and change" data-slot="build-step-open">
+                Open
+              </PanelButton>
             )}
             {s.step.kind === 'script' && (
               <PanelButton row onClick={() => openItem('dataflows', (s.step as { script: string }).script)} data-slot="build-step-open">

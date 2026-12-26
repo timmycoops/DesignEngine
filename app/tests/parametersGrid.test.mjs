@@ -161,9 +161,10 @@ test("a dataflow field's choice is its rule, and back, the four by-block rules a
   }
   assert.equal(densityOf(rules.mass), 'rd');
   assert.equal(densityOf(rules.volume), undefined);
-  for (const rule of [{ by: 'same' }, { by: 'same', total: 'words' }, { by: 'ratio', of: 'a', per: 'b' }, { by: 'from_inputs' }, { by: 'approximate', field: 'volume' }]) {
+  for (const rule of [{ by: 'same' }, { by: 'same', total: 'words' }, { by: 'ratio', of: 'a', per: 'b' }, { by: 'from_inputs' }, { by: 'approximate', field: 'volume' }, { by: 'weighted_by', field: 'tonnes' }]) {
     assert.equal(addUpChoice(rule), undefined, JSON.stringify(rule));
   }
+  assert.equal(addUpChoice({ by: 'weighted_by', field: 'vol' }, 'vol'), 'volume', 'by the volume field, whatever its name');
 });
 
 // Word fields (Waste allocation plan, decision 2): where the words come from, and a new one's name.

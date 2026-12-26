@@ -637,6 +637,20 @@ pub async fn add_waste_allocation(dataflow: ObjectId, state: State<'_, AppState>
     .await?
 }
 
+/// Fills a table's washability from its seam model's yield and ash grids (0135): its reserves dataflow carries them, a
+/// row dataflow makes the fractions, and its Interrogate step weighs them right. One undo; Run fills them in.
+#[tauri::command]
+pub async fn add_washability(table: ObjectId, grids: zd_commands::builtin::WashGrids, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        app.idle()?;
+        app.session.add_washability(table, &grids).map_err(|e| e.to_string())?;
+        Ok(changes(&mut app, false))
+    })
+    .await?
+}
+
 /// A workflow run's record and what it changed.
 #[derive(Serialize)]
 pub struct WorkflowReply {
@@ -3049,6 +3063,8 @@ pub struct BenchConfig {
     analyse: Option<String>,
     /// With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b).
     checks: Option<String>,
+    /// With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135).
+    washability: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
     /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
@@ -3132,6 +3148,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
+        washability: args.iter().position(|a| a == "--washability").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),

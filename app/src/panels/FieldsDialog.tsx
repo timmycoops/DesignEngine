@@ -355,8 +355,8 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
 function AddFractionSet({ table, onDone }: { table: string; onDone: (said: Said) => void }) {
   const { runRecord } = useWorkspace();
   const [name, setName] = useState('Wash');
-  const [cuts, setCuts] = useState('1.30 1.40 1.50 1.60 1.80 2.00');
-  const [qualities, setQualities] = useState('ash cv sulphur');
+  const [cuts, setCuts] = useState('1.30 1.40 1.50 1.60 1.70 1.80');
+  const [qualities, setQualities] = useState('ash');
   const [basis, setBasis] = useState<Basis | ''>('air_dried');
   const add = async () => {
     const read = cuts.split(/[\s,]+/).filter(Boolean).map(Number);
@@ -372,7 +372,7 @@ function AddFractionSet({ table, onDone }: { table: string; onDone: (said: Said)
   return (
     <div className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs" data-slot="fraction-set">
       <TextInput size="sm" className="w-24" label="The fraction set's name" value={name} onChange={setName} />
-      <TextInput size="sm" className="w-64" label="Its density cuts, lightest first" title="Its density cuts, lightest first: F1.30, 1.30-1.40 … S2.00" value={cuts} onChange={setCuts} />
+      <TextInput size="sm" className="w-64" label="Its density cuts, lightest first" title="Its density cuts, lightest first: F1.30, 1.30-1.40 … S1.80" value={cuts} onChange={setCuts} />
       <TextInput size="sm" className="w-40" label="The qualities each fraction carries" value={qualities} onChange={setQualities} />
       <Select aria-label="Their basis" value={basis} onChange={(e) => setBasis(e.target.value as Basis | '')}>
         <option value="">no basis</option>
@@ -385,7 +385,7 @@ function AddFractionSet({ table, onDone }: { table: string; onDone: (said: Said)
       <PanelButton row onClick={() => void add()}>
         Add the set
       </PanelButton>
-      <span className="text-muted-foreground">Empty until filled (workstream 5).</span>
+      <span className="text-muted-foreground">Empty, for values typed or read in. To fill it from yield and ash grids, use + Washability under Steps.</span>
     </div>
   );
 }

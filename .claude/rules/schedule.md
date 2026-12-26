@@ -54,6 +54,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with
   the piles the last one left, on until they're empty. Stockpiles is read only then. Tonnes carry their water
   (`Source.water`) and qualities never do; `blend balance` has every tonne in and out, and its solids must be equal.
+- **Washability from grids** (`builtin/washability.rs`, `Session::add_washability`, 0135) is set up out of a table's own steps: the
+  Interrogate step's weights, `floats_…` fields and `washability_ash` in its reserves dataflow, and a row dataflow that fills
+  its fraction set, which the blend reads before the Washability table. A curve that can't be is left empty and said.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

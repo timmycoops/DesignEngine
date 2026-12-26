@@ -194,3 +194,35 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
     washed into the lower one rather than kept.
   - Many groups with several densities is slow, as above: months follow each other, so they can't be worked side by side.
   - A period's coal is all there from its start, and coal on a pile at the start is taken to be as the first of that coal dug is.
+- **Washability from the seam grids** (branch `tables/washability-from-grids`). Tim, 27 December: standard data is "cut points
+  with ash and yield. Floats 1.3-1.8 is standard", for each record, from the grids interrogated against the coal solids;
+  they "are cumulative for the vast majority", and a formula in the table puts any other into the one form.
+  - **+ Washability** on a table's Dataflow sheet, under Steps: the cuts (1.30 to 1.80 to start with), a yield and an ash
+    grid a cut and the raw ash, from the seam model its Interrogate step reads. Each grid is guessed from its code where
+    one alone fits, to check. One undo; Run fills it in.
+  - **It is made of what a table already has** (`Session::add_washability`, `builtin/washability.rs`), so nothing new is saved
+    and the file version stays at 12:
+    - the Interrogate step weighs a floats ash by RD × its yield. By coal tonnes alone it is wrong: 100 t yielding 10 % at 10 %
+      ash beside 100 t yielding 30 % at 5 % float 40 t at 6.25 %, not 7.5 %;
+    - the reserves dataflow carries the yield (`floats_130`) and the ash in the floats as a % of the coal (`floats_ash_130`,
+      yield × ash). Both average by plain tonnes, so they hold where blocks, benches and seams are joined;
+    - a row dataflow, *Wash from grids*, makes each record's fractions from its in situ coal: a fraction is what floats
+      between two cuts, the sinks are what's left of the raw coal and its ash;
+    - the table's fraction set (0111), empty before, which the blend already reads ahead of the Washability table.
+  - **A curve that can't be is said and left empty**, never put right: a yield that falls from one cut to the next, a cut with no
+    yield or ash, no raw ash, or a fraction whose ash works out under 0 or over 100 %. The other records fill and the
+    reserves are untouched; the blend falls back to the Washability table there.
+  - **Grids a fraction each**: one line of the formula, there already as a comment, adds them up.
+  - It is refused whole where a seam lacks one of the grids, a grid is picked twice, the table has no Interrogate step or
+    reserves dataflow, `in_situ` is off, or it is on already.
+
+  Tests, by hand to a millionth: a block over two sides of a seam and one on the west alone, by cumulative grids and by grids a
+  fraction each; a yield that falls and a raw ash the floats can't add up to; an empty set taken over; undo.
+  `testdata/synthetic/washability_demo.py` puts 36 made-up grids (six cuts, three seams) on the made-up pit: 475 records with
+  coal, each fraction's ash within 0.01 % of the coal's and each record's raw ash put back together exactly. The table of
+  1,436 leaves runs in 0.33 s with it and 0.23 s without. `--bench --washability` drives the form in the app.
+
+  Known limits:
+  - Made-up coal only. Ash alone: sulphur or energy a fraction would each need grids of their own.
+  - The fractions are of the coal in place, and the blend takes their proportions for the ROM coal: stone put in by dilution
+    goes in by Feed's `stone`, as for any curve.
