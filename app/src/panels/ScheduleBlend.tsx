@@ -1,12 +1,12 @@
 /**
- * The Blend page (decision 0135, CB2; agreed on its prototype, 26 December): what products the coal a scenario's run dug
+ * The Blend page (decision 0135, CB2 and CB3; agreed on their prototypes, 26 December): what products the coal a scenario's run dug
  * makes, a period at a time, against their specs and highest cut densities; what holds each back and what easing it is
- * worth; where every source's coal went; and the products and feed it's blended with, edited in place. The Washability
- * table is a shared input with a page of its own. `useBlend` keeps the blend: by itself after the run or edit that put it
+ * worth; where every source's coal went; and the products and feed it's blended with, edited in place. With a plant, what
+ * it can run stands beside that (`BlendPlan.tsx`). The Washability table is a shared input with a page of its own. `useBlend` keeps the blend: by itself after the run or edit that put it
  * out of date, one undo with it, or when asked. Every tonne here is read back from the tables the blend wrote.
  */
 import { LineChart } from 'echarts/charts';
-import { MarkLineComponent } from 'echarts/components';
+import { MarkLineComponent, TitleComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardCopy, FileDown, FileUp, FlaskConical, Layers, Plus, SquareArrowOutUpRight, Table2, X } from 'lucide-react';
@@ -14,13 +14,15 @@ import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type BlendFraction, type BlendView, joinRuns, runLog, scheduleBlend, scheduleBlendFractions, type ScheduleSetupView, scheduleSetup, type SetupTableView, undoMark, writeCsv } from '@/bridge';
-import { CellInput, Check, Choice, ok, PanelButton, refused, type Said, Select, TextButton } from '@/design-system/kit';
+import { Check, Choice, ok, PanelButton, refused, type Said, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { blendSheet, onBlendSheet, showBlendSheet } from '@/workspace/blendSheet';
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusPart, onTree, publishBlend, treeNow } from '@/workspace/scheduleSide';
 import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
+import { AddPlant, Campaigns, hasPlant, NotWashed, PlanSteps, PlantGantt, PlantSheet } from './BlendPlan';
+import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, picks, Pill, PRODUCT_COLUMNS, RIGHT, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
 import { fmt } from './format';
 import {
   addProduct,
@@ -34,18 +36,18 @@ import {
   BY_WORDS,
   bypassTicks,
   bypassWords,
-  COLOURS_DARK,
-  COLOURS_LIGHT,
   csvOf,
   curvesOf,
   cutWords,
   kt,
   type Looked,
   oneOf,
+  paleColour,
   pairsOf,
   pasteOf,
   periodRows,
   periodWords,
+  plannedWords,
   productColour,
   type ProductSheet,
   productsOf,
@@ -62,6 +64,7 @@ import {
   sumOf,
   unfinished,
   washQualities,
+  whyWords,
   withPair,
   worthWords,
 } from './blendSums';
@@ -69,17 +72,7 @@ import { useChart } from './ScheduleResults';
 import type { PathEdit } from './SchedulePath';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
-echarts.use([LineChart, MarkLineComponent]);
-
-const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'note'];
-const FEED_COLUMNS = ['process', 'tonnes', 'raw', 'stone', 'stone qualities', 'clean', 'source', 'bypass', 'note'];
-const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const partOf = (view: ScheduleSetupView, part: string) => view.tables.find((t) => t.part === part) ?? null;
-/** A table with the columns a blend may write on it, those it hasn't yet after its own as the write adds them. */
-const wide = (t: SetupTableView, columns: readonly string[]): Rows => ({
-  columns: [...t.columns, ...columns.filter((c) => !t.columns.some((x) => alike(x.name, c))).map((name) => ({ name }))],
-  rows: t.rows,
-});
+echarts.use([LineChart, MarkLineComponent, TitleComponent]);
 
 // ---- The blend, kept -------------------------------------------------------------------------------------------------
 
@@ -115,12 +108,13 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
   const held = useRef<string | null>(null);
   const products = view ? partOf(view, 'products') : null;
   const feed = view ? partOf(view, 'feed') : null;
+  const plant = view ? partOf(view, 'plant') : null;
   const filled = (t: SetupTableView | null) => !!t && t.rows.some((r) => r.some((w) => w.trim()));
   const given = filled(products) && filled(feed);
   const waiting = products && given ? unfinished(productsOf(wide(products, PRODUCT_COLUMNS))) : null;
 
   // What a blend reads, by revision: a change to any of it may put it out of date.
-  const reads = new Set([id, products?.id, feed?.id, view?.parts.find((p) => p.part === 'washability')?.id, view?.table?.id]);
+  const reads = new Set([id, products?.id, feed?.id, plant?.id, view?.parts.find((p) => p.part === 'washability')?.id, view?.table?.id]);
   const objects = summary?.objects ?? [];
   const key = objects.filter((o) => reads.has(o.id) || (o.kind === 'table' && o.attributes.schedule === view?.name)).map((o) => `${o.id}:${o.revision}`).join(',');
 
@@ -222,17 +216,22 @@ export interface BlendLook {
   chart: string;
   period: string | null;
   source: string | null;
+  /** With a plant: the ideal beside the plan, or one of them. */
+  show: PlanShow;
 }
-export const NEW_BLEND_LOOK: BlendLook = { table: false, chart: '', period: null, source: null };
+export type PlanShow = 'both' | 'ideal' | 'plan';
+const SHOWS = ['both', 'ideal', 'plan'] as const;
+const SHOW_WORDS: Record<PlanShow, string> = { both: 'Both', ideal: 'Ideal', plan: 'Plan' };
+export const NEW_BLEND_LOOK: BlendLook = { table: false, chart: '', period: null, source: null, show: 'both' };
 
 /** Each product's tonnes when the page first showed a blend by these periods this session, for "up 3 kt since opened". */
 const opened = new Map<string, Map<string, (number | undefined)[]>>();
-const openedKey = (id: string, by: string) => `${id}|${by}`;
+const openedKey = (id: string, by: string, planned: boolean) => `${id}|${by}|${planned ? 'plan' : 'ideal'}`;
 
 const MODES = ['', 'by hand', 'off'] as const;
 const MODE_WORDS: Record<(typeof MODES)[number], string> = { '': 'Automatic', 'by hand': 'By hand', off: 'Off' };
-const SHEETS = ['result', 'products', 'feed'] as const;
-const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', products: 'Products', feed: 'Feed' };
+const SHEETS = ['result', 'products', 'feed', 'plant'] as const;
+const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', products: 'Products', feed: 'Feed', plant: 'Plant' };
 
 /** The Blend tab's ribbon groups. */
 export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView; held: BlendHeld; ran: boolean; edit: PathEdit }) {
@@ -279,7 +278,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
       <RibbonGroup name="Show">
         <RibbonRow>
           <span className="self-center" data-slot="blend-sheets" data-on={sheet}>
-            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, the products and their specs, or what feeds the plant" />
+            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, the products and their specs, what feeds the plant, or the plant" />
           </span>
         </RibbonRow>
       </RibbonGroup>
@@ -299,7 +298,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
       </RibbonGroup>
       <RibbonGroup name="Share">
         <RibbonRow>
-          <RibbonButton icon={<FileDown />} disabled={!shown} onClick={() => void write()} title="A row a period: the coal fed, each product's tonnes and qualities, rejects and coal not placed" slot="blend-csv">
+          <RibbonButton icon={<FileDown />} disabled={!shown} onClick={() => void write()} title="A row a period: the coal fed, each product's tonnes and qualities, rejects and coal not placed, then the plan's with a plant" slot="blend-csv">
             Write a CSV
           </RibbonButton>
           <RibbonButton icon={<ClipboardCopy />} disabled={!shown} onClick={() => void copy()} title="The same rows on the clipboard, to paste into Excel" slot="blend-copy">
@@ -308,7 +307,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
           <DropdownMenu>
             <DropdownMenuTrigger asChild disabled={tables.length === 0}>
               <span>
-                <RibbonButton icon={<Table2 />} disabled={tables.length === 0} onClick={() => undefined} title="The tables the blend wrote, on the Tables side: by product, by spec, by source and by density" slot="blend-tables">
+                <RibbonButton icon={<Table2 />} disabled={tables.length === 0} onClick={() => undefined} title="The tables the blend wrote, on the Tables side: by product, by spec, by source and by density, and with a plant its campaigns" slot="blend-tables">
                   Its tables
                 </RibbonButton>
               </span>
@@ -341,7 +340,12 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   const sheet = useSyncExternalStore(onBlendSheet, blendSheet);
   const b = held.view;
   const mode = b?.state.mode ?? '';
-  const LINES = { result: 'The most product the coal allows at these specs, so no plant makes more.', products: 'What is made, and the specs each must meet.', feed: 'Which coal goes to the plant.' };
+  const LINES = {
+    result: b?.planned ? 'The ideal is the most product the coal allows, first by rank. The plan is what the plant can run.' : 'The most product the coal allows at these specs, so no plant makes more.',
+    products: 'What is made, and the specs each must meet.',
+    feed: 'Which coal goes to the plant.',
+    plant: 'What the plant can run.',
+  };
   const head = (line: string, children: ReactNode) => (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3" data-slot="blend-page" data-sheet={sheet} data-given={held.given ? 'yes' : 'no'} data-blended={b?.state.blended ? 'yes' : 'no'} data-changed={b?.state.changed ?? ''} data-busy={held.busy ? 'yes' : 'no'} data-by={b?.state.by ?? ''} data-refused={held.refused ?? ''}>
       <p className="text-muted-foreground">{line}</p>
@@ -363,6 +367,7 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   if (!products || !feed || (!held.given && sheet === 'result')) return head('What products its coal makes, against your specs.', <FirstProducts view={view} held={held} missing={!products || !feed} />);
   if (sheet === 'products') return head(LINES.products, <ProductsSheet view={view} t={products} edit={edit} blend={b} />);
   if (sheet === 'feed') return head(LINES.feed, <FeedSheet view={view} t={feed} edit={edit} blend={b} held={held} />);
+  if (sheet === 'plant') return head(LINES.plant, <PlantSheet view={view} blend={mode === 'off' ? null : b} ran={ran} edit={edit} />);
   if (mode === 'off')
     return head(
       `Left out of ${view.name}.`,
@@ -395,63 +400,9 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   );
 }
 
-function BlendCard({ title, small, slot, children, flush = false }: { title: ReactNode; small?: ReactNode; slot: string; children: ReactNode; flush?: boolean }) {
-  return (
-    <section className="min-w-0 rounded-md border border-border" data-slot={slot}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2 font-semibold">
-        {title}
-        {small && <span className="font-normal text-muted-foreground">{small}</span>}
-      </div>
-      <div className={flush ? 'overflow-x-auto' : 'p-3'}>{children}</div>
-    </section>
-  );
-}
-
-const Swatch = ({ colour }: { colour: string }) => <i className="mr-1.5 inline-block size-2.5 rounded-sm align-[-1px]" style={{ background: colour }} />;
-const PILLS = { ok: 'bg-ok/15 text-ok', hold: 'bg-warning/15 font-semibold text-warning', plain: 'bg-muted text-muted-foreground' };
-const Pill = ({ tone, children }: { tone: keyof typeof PILLS; children: ReactNode }) => (
-  <span className={cn('justify-self-start rounded-full px-2 py-px text-[11px] whitespace-nowrap', PILLS[tone])} data-tone={tone}>
-    {children}
-  </span>
-);
-/** A box kept when it's left or Enter is pressed; Esc puts it back. */
-function Box({ value, label, numeric = true, placeholder, onCommit }: { value: string; label: string; numeric?: boolean; placeholder?: string; onCommit: (value: string) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  return (
-    <CellInput
-      value={text}
-      onChange={setText}
-      label={label}
-      numeric={numeric}
-      placeholder={placeholder}
-      className="border-input"
-      edited={text !== value}
-      onBlur={(e) => {
-        const w = e.currentTarget.value.trim();
-        if (w !== value.trim()) onCommit(w);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') setText(value);
-      }}
-    />
-  );
-}
-
-/** The colours for the page's look, light or dark. */
-function useColours(): [(el: HTMLElement | null) => void, BlendColours] {
-  const [dark, setDark] = useState(false);
-  return [(el) => el && setDark(!!el.closest('.dark')), dark ? COLOURS_DARK : COLOURS_LIGHT];
-}
-
-const tonnes = (t: number) => (t > 0.5 ? fmt(t) : '–');
-const TH = 'px-2 py-1.5 text-left font-medium whitespace-nowrap text-muted-foreground';
-const THN = `${TH} text-right`;
-const TD = 'px-2 py-1 whitespace-nowrap';
-const TDN = `${TD} text-right tabular-nums`;
-/** A row picked with the keyboard as with a click. */
-const picks = (act: () => void) => ({ tabIndex: 0, onClick: act, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && act() });
+const SPEC_GRID = 'grid grid-cols-[5.5rem_4rem_4rem_minmax(0,1fr)] items-center gap-x-2';
+/** With a plant the ideal and the plan stand side by side, so what holds it back goes underneath. */
+const LIMIT_GRID = 'grid grid-cols-[minmax(0,1fr)_4rem_3.25rem_3.25rem] items-center gap-x-2';
 
 function Result({ id, view, blend, products, edit, look, onLook }: { id: string; view: ScheduleSetupView; blend: BlendView; products: SetupTableView; edit: PathEdit; look: BlendLook; onLook: (look: BlendLook) => void }) {
   const [root, colours] = useColours();
@@ -463,8 +414,12 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
   const go = (k: number) => onLook({ ...look, period: blend.periods[k]?.label ?? null });
   // The products as they were when this page first showed them.
   const whole = useMemo(() => sumOf(blend, null), [blend]);
-  const was = openedKey(id, by);
-  if (!opened.has(was)) opened.set(was, new Map(blend.products.map((p, k) => [p.name, [whole.made[k].tonnes, ...blend.periods.map((x) => x.made[k]?.tonnes)]])));
+  const was = openedKey(id, by, blend.planned);
+  if (!opened.has(was)) opened.set(was, new Map(blend.products.map((p, k) => [p.name, [whole.made[k].plan?.tonnes ?? whole.made[k].tonnes, ...blend.periods.map((x) => x.made[k]?.plan?.tonnes ?? x.made[k]?.tonnes)]])));
+  // What the charts and the coal's table show: the ideal alone without a plant.
+  const show: PlanShow = blend.planned ? look.show : 'ideal';
+  const planAt = show !== 'ideal' ? sum.plan : null;
+  const where = at === null ? 'the run' : periodWords(blend.periods[at].label);
   const since = (name: string) => opened.get(was)?.get(name)?.[at === null ? 0 : at + 1] ?? null;
   const sheets = useMemo(() => productsOf(wide(products, PRODUCT_COLUMNS)), [products]);
   const quality = blend.qualities.some((q) => q.name === look.chart) ? look.chart : '';
@@ -475,7 +430,14 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
   const once = (name: string, column: string, value: string) => void edit.write(products, (rows) => setOnProduct({ columns: wide(products, PRODUCT_COLUMNS).columns, rows }, name, column, value), PRODUCT_COLUMNS);
 
   return (
-    <div ref={root} className="flex flex-col gap-3" data-slot="blend-result" data-at={at === null ? 'whole' : blend.periods[at].label} data-coal={sum.total} data-in-products={sum.inProducts} data-rejects={sum.rejects} data-not-placed={sum.notPlaced}>
+    <div ref={root} className="flex flex-col gap-3" data-slot="blend-result" data-at={at === null ? 'whole' : blend.periods[at].label} data-coal={sum.total} data-in-products={sum.inProducts} data-rejects={sum.rejects} data-not-placed={sum.notPlaced} data-planned={sum.plan ? sum.plan.inProducts : ''} data-campaigns={sum.plan?.campaigns ?? ''} data-changes={sum.plan?.changes ?? ''}>
+      {!hasPlant(view) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border px-3 py-2" data-slot="blend-plant-offer">
+          <span className="min-w-60 flex-1">{view.name} has no plant, so this is only the most its coal allows.</span>
+          <AddPlant view={view} edit={edit} />
+        </div>
+      )}
+      {blend.planned && <NotWashed view={view} blend={blend} at={at} />}
       <BlendCard
         slot="blend-by-period"
         title={`By ${oneOf(by)}`}
@@ -483,15 +445,18 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
           <span className="flex flex-wrap gap-x-3">
             {blend.products.map((p, k) => (
               <span key={p.name} className="whitespace-nowrap">
+                {blend.planned && <Swatch colour={paleColour(colours, k)} />}
                 <Swatch colour={productColour(colours, k)} />
                 {p.name}
               </span>
             ))}
-            <span>
-              <Swatch colour={colours.rejects} />
-              Rejects
-            </span>
-            {whole.notPlaced > 1 && (
+            {!blend.planned && (
+              <span>
+                <Swatch colour={colours.rejects} />
+                Rejects
+              </span>
+            )}
+            {!blend.planned && whole.notPlaced > 1 && (
               <span>
                 <Swatch colour={colours.notPlaced} />
                 Not placed
@@ -509,17 +474,27 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
               <Choice value={quality} options={['', ...specced]} labels={Object.fromEntries([['', 'Tonnes'], ...specced.map((q) => [q, qualityWords(q)])])} onChange={(chart) => onLook({ ...look, chart })} label="Tonnes, or a quality against its limits" />
             </span>
           )}
-          {!look.table && !quality && <span className="text-muted-foreground">kt. The full height is the coal fed.</span>}
-          {!look.table && quality && <span className="text-muted-foreground">Each product with a limit on it, the limit dashed.</span>}
+          {!look.table && blend.planned && (
+            <span data-slot="blend-show" data-on={look.show}>
+              <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="The most the coal allows beside what the plant can run, or one of them" />
+            </span>
+          )}
+          {!look.table && !quality && <span className="text-muted-foreground">{blend.planned ? 'kt. Pale is the ideal, full is the plan.' : 'kt. The full height is the coal fed.'}</span>}
+          {!look.table && quality && <span className="text-muted-foreground">Each product with a limit on it, the limit dashed.{blend.planned && ' Pale is the ideal, full is the plan.'}</span>}
         </div>
-        {look.table ? <PeriodTable blend={blend} by={by} at={at} onPick={pick} colours={colours} /> : quality ? <QualityChart key="quality" blend={blend} quality={quality} at={at} onPick={pick} colours={colours} /> : <TonnesChart key="tonnes" blend={blend} at={at} onPick={pick} colours={colours} />}
+        {look.table ? <PeriodTable blend={blend} by={by} at={at} onPick={pick} colours={colours} /> : quality ? <QualityChart key="quality" blend={blend} quality={quality} show={show} at={at} onPick={pick} colours={colours} /> : <TonnesChart key="tonnes" blend={blend} show={show} at={at} onPick={pick} colours={colours} />}
       </BlendCard>
 
       <div className="flex flex-wrap items-center gap-3" data-slot="blend-where">
         <span className="text-sm font-bold">{at === null ? 'The whole run' : periodWords(blend.periods[at].label)}</span>
         <span className="text-muted-foreground" data-slot="blend-headline">
-          {kt(sum.total)} of coal, {kt(sum.inProducts)} in products ({share(sum.inProducts)} %)
+          {kt(sum.total)} of coal, {kt(sum.plan?.inProducts ?? sum.inProducts)} {sum.plan ? 'planned ' : ''}in products ({share(sum.plan?.inProducts ?? sum.inProducts)} %)
         </span>
+        {sum.plan && (
+          <span className="text-muted-foreground" data-slot="blend-plan-count">
+            {fmt(sum.plan.campaigns)} campaign{sum.plan.campaigns === 1 ? '' : 's'}, {fmt(sum.plan.changes)} density change{sum.plan.changes === 1 ? '' : 's'}
+          </span>
+        )}
         {at === null ? (
           <span className="text-muted-foreground">Pick a {look.table ? 'row' : 'bar'} for one {oneOf(by)}.</span>
         ) : (
@@ -537,11 +512,14 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
         )}
       </div>
 
+      {blend.planned && <PlantGantt blend={blend} at={at} onPick={pick} colours={colours} />}
+
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(19rem, 1fr))' }}>
         {blend.products.map((p, k) => {
           const m = sum.made[k];
+          const plan = m.plan;
           const live = sheets.find((x) => alike(x.name, p.name)) ?? null;
-          const changed = sinceWords(m.tonnes, since(p.name));
+          const changed = sinceWords(plan?.tonnes ?? m.tonnes, since(p.name));
           const none = m.tonnes <= 0;
           const unmet = p.specs.filter((_, j) => at !== null && m.specs[j].unmet > 0);
           const limit = (s: (typeof p.specs)[number]) => [s.least !== null ? `at least ${s.least}` : '', s.most !== null ? `at most ${s.most}` : ''].filter(Boolean).join(', ');
@@ -551,7 +529,7 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
               key={p.name}
               slot="blend-product"
               title={
-                <span data-slot="blend-product-name" data-name={p.name} data-tonnes={m.tonnes}>
+                <span data-slot="blend-product-name" data-name={p.name} data-tonnes={m.tonnes} data-plan={plan?.tonnes ?? ''}>
                   <Swatch colour={productColour(colours, k)} />
                   {p.name}
                 </span>
@@ -559,15 +537,25 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
               small={`rank ${p.rank}`}
             >
               <div className="pb-2">
-                <span className="text-2xl font-semibold tabular-nums">{kt(m.tonnes)}</span>{' '}
+                <span className="text-2xl font-semibold tabular-nums">{kt(plan?.tonnes ?? m.tonnes)}</span>{' '}
                 <span className="ml-1 text-muted-foreground" data-slot="blend-product-share">
-                  {share(m.tonnes)} % of the coal{changed && ` · ${changed}`}
+                  {plan ? plannedWords(plan.tonnes, m.tonnes) : `${share(m.tonnes)} % of the coal`}
+                  {changed && ` · ${changed}`}
                 </span>
               </div>
+              <PlanSteps made={m} k={k} colours={colours} />
               {none && (
                 <p className="pb-1.5 text-muted-foreground" data-slot="blend-none">
+                  {plan && 'In the ideal: '}
                   {unmet.length ? `No coal here meets ${unmet.map((s) => `${qualityWords(s.quality)} ${limit(s)}`).join(' or ')}, even washed.` : m.why ? `${m.why.charAt(0).toUpperCase()}${m.why.slice(1)}.` : 'None made.'}
                 </p>
+              )}
+              {plan && (
+                <div className={cn(LIMIT_GRID, 'pb-0.5 text-muted-foreground')}>
+                  <span className="col-span-2">Limit</span>
+                  <span className="text-right">Ideal</span>
+                  <span className="text-right">Plan</span>
+                </div>
               )}
               {p.specs.flatMap((s, j) =>
                 (['least', 'most'] as const)
@@ -580,17 +568,28 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                     const approximate = blend.qualities.find((q) => alike(q.name, s.quality))?.approximate;
                     const cell = specCell(sheets, p.name, s.quality, side);
                     return (
-                      <div key={`${s.quality}:${j}:${side}`} className="grid grid-cols-[5.5rem_4rem_4rem_minmax(0,1fr)] items-center gap-x-2 border-t border-border py-1.5" data-slot="blend-spec" data-product={p.name} data-quality={s.quality} data-side={side} data-holds={holds ? 'yes' : 'no'}>
+                      <div key={`${s.quality}:${j}:${side}`} className={cn(plan ? LIMIT_GRID : SPEC_GRID, 'border-t border-border py-1.5')} data-slot="blend-spec" data-product={p.name} data-quality={s.quality} data-side={side} data-holds={holds ? 'yes' : 'no'}>
                         <span className="truncate" title={s.quality}>
                           {qualityWords(s.quality)} {side === 'least' ? '≥' : '≤'}
                         </span>
                         {cell && products.own_rows ? <Box value={cell.value} label={`${p.name} ${s.quality} at ${side}`} onCommit={(w) => spec(cell.row, `at ${side}`, w)} /> : <span className="tabular-nums">{s[side]}</span>}
-                        <span className="font-semibold tabular-nums" data-slot="blend-came-to">
+                        <span className={cn('tabular-nums', plan ? 'text-right text-muted-foreground' : 'font-semibold')} data-slot="blend-came-to">
                           {qualityText(s.quality, met.came_to)}
                         </span>
-                        {none ? <Pill tone="plain">none made</Pill> : holds ? <Pill tone="hold">holds it back</Pill> : <Pill tone="ok">met</Pill>}
+                        {plan ? (
+                          <span className="text-right font-semibold tabular-nums" data-slot="blend-plan-came-to">
+                            {qualityText(s.quality, plan.specs[j].came_to)}
+                          </span>
+                        ) : none ? (
+                          <Pill tone="plain">none made</Pill>
+                        ) : holds ? (
+                          <Pill tone="hold">holds it back</Pill>
+                        ) : (
+                          <Pill tone="ok">met</Pill>
+                        )}
                         {(holds || approximate) && (
                           <span className="col-span-full text-muted-foreground" data-slot="blend-worth">
+                            {plan && holds && <Pill tone="hold">holds the ideal back</Pill>}{' '}
                             {holds && worthWords(met, sum.periods, by)} {approximate && 'Averaged by mass, so approximate.'}
                           </span>
                         )}
@@ -598,27 +597,38 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                     );
                   }),
               )}
-              <div className="grid grid-cols-[5.5rem_4rem_4rem_minmax(0,1fr)] items-center gap-x-2 border-t border-border py-1.5" data-slot="blend-cut" data-product={p.name} data-holds={!none && m.cutHeld > 0 ? 'yes' : 'no'}>
+              <div className={cn(plan ? LIMIT_GRID : SPEC_GRID, 'border-t border-border py-1.5')} data-slot="blend-cut" data-product={p.name} data-holds={!none && m.cutHeld > 0 ? 'yes' : 'no'}>
                 <span title="The highest density this product may be washed at; blank for no limit">Cut ≤</span>
                 {live && products.own_rows ? <Box value={live.highestCut} label={`${p.name} highest cut density`} onCommit={(w) => once(p.name, 'highest cut', w)} /> : <span className="tabular-nums">{p.highest_cut ?? ''}</span>}
-                <span className="font-semibold tabular-nums" title="The densest cut used">
+                <span className={cn('tabular-nums', plan ? 'text-right text-muted-foreground' : 'font-semibold')} title="The densest cut used">
                   {none ? '–' : (m.densest ?? 'no cut')}
                 </span>
-                {p.highest_cut === null ? <Pill tone="plain">no limit</Pill> : none && m.cutHeld === 0 ? <Pill tone="plain">none made</Pill> : m.cutHeld > 0 ? <Pill tone="hold">holds it back</Pill> : <Pill tone="ok">met</Pill>}
+                {plan ? (
+                  <span className="text-right font-semibold tabular-nums" title="The densest it was washed at">
+                    {plan.densest ?? '–'}
+                  </span>
+                ) : p.highest_cut === null ? <Pill tone="plain">no limit</Pill> : none && m.cutHeld === 0 ? <Pill tone="plain">none made</Pill> : m.cutHeld > 0 ? <Pill tone="hold">holds it back</Pill> : <Pill tone="ok">met</Pill>}
                 {cutSaid && (
                   <span className="col-span-full text-muted-foreground" data-slot="blend-cut-said">
-                    {cutSaid}
+                    {plan && !none && m.cutHeld > 0 && <Pill tone="hold">holds the ideal back</Pill>} {cutSaid}
                   </span>
                 )}
               </div>
+              {plan && at !== null && plan.why && (
+                <p className="pt-1.5 text-muted-foreground" data-slot="blend-plan-why">
+                  In the plan: {whyWords(blend, plan.why)}
+                </p>
+              )}
             </BlendCard>
           );
         })}
       </div>
 
+      {blend.planned && <Campaigns blend={blend} at={at} where={where} colours={colours} />}
+
       <div className="@container">
         <div className="grid items-start gap-3 @4xl:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
-          <CoalTable blend={blend} sum={sum} picked={source?.source ?? null} onPick={(s) => onLook({ ...look, source: s })} colours={colours} />
+          <CoalTable blend={blend} sum={sum} plan={!!planAt} picked={source?.source ?? null} onPick={(s) => onLook({ ...look, source: s })} colours={colours} />
           {source && <SourceCard key={source.source} id={id} blend={blend} source={source.source} period={at === null ? null : blend.periods[at].label} colours={colours} />}
         </div>
       </div>
@@ -641,8 +651,14 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
               {blend.products.map((p, k) => [
                 <th key={p.name} className={THN}>
                   <Swatch colour={productColour(colours, k)} />
-                  {p.name}, t
+                  {p.name}
+                  {blend.planned && ' ideal'}, t
                 </th>,
+                blend.planned && (
+                  <th key={`${p.name}:plan`} className={THN}>
+                    Plan, t
+                  </th>
+                ),
                 ...p.specs.map((s, j) => (
                   <th key={`${p.name}:${j}`} className={THN}>
                     {qualityWords(s.quality)}
@@ -662,7 +678,19 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
                   <td key={p.name} className={TDN}>
                     {tonnes(s.made[n].tonnes)}
                   </td>,
+                  blend.planned && (
+                    <td key={`${p.name}:plan`} className={cn(TDN, 'font-semibold')}>
+                      {tonnes(s.made[n].plan?.tonnes ?? 0)}
+                    </td>
+                  ),
                   ...p.specs.map((spec, j) => {
+                    const plan = s.made[n].plan;
+                    if (plan)
+                      return (
+                        <td key={`${p.name}:${j}`} className={TDN}>
+                          {qualityText(spec.quality, plan.specs[j].came_to)}
+                        </td>
+                      );
                     const holds = s.made[n].specs[j].held > 0;
                     return (
                       <td key={`${p.name}:${j}`} className={cn(TDN, holds && 'font-semibold text-warning')} title={holds ? 'Holds it back' : undefined} data-holds={holds ? 'yes' : undefined}>
@@ -671,23 +699,30 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
                     );
                   }),
                 ])}
-                <td className={TDN}>{tonnes(s.rejects)}</td>
-                <td className={TDN}>{tonnes(s.notPlaced)}</td>
+                <td className={TDN}>{tonnes(s.plan?.rejects ?? s.rejects)}</td>
+                <td className={TDN}>{tonnes(s.plan?.notPlaced ?? s.notPlaced)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="pt-2 text-muted-foreground">Bold brown: the quality that held the product back.</p>
+      <p className="pt-2 text-muted-foreground">{blend.planned ? "The qualities, rejects and coal not placed are the plan's." : 'Bold brown: the quality that held the product back.'}</p>
     </>
   );
 }
 
-const escaped = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
 /** A period in words, as the charts say it on hover. */
 function periodHtml(blend: BlendView, k: number, quality: string | null): string {
   const s = sumOf(blend, k);
   const q = quality === null ? -1 : blend.qualities.findIndex((x) => x.name === quality);
+  if (s.plan)
+    return [
+      `<b>${escaped(periodWords(blend.periods[k].label))}</b>: ${fmt(s.total)} t of coal`,
+      ...blend.products.map((p, n) => {
+        const of = (t: number, values: (number | null)[], what: string) => `${kt(t)} ${what}${q >= 0 && values[q] != null ? ` at ${qualityText(quality as string, values[q])}` : ''}`;
+        return `${escaped(p.name)}: ${of(s.made[n].tonnes, s.made[n].qualities, 'ideal')}, ${of(s.made[n].plan?.tonnes ?? 0, s.made[n].plan?.qualities ?? [], 'plan')}`;
+      }),
+    ].join('<br/>');
   return [
     `<b>${escaped(periodWords(blend.periods[k].label))}</b>: ${fmt(s.total)} t of coal`,
     ...blend.products.map((p, n) => `${escaped(p.name)} ${fmt(s.made[n].tonnes)} t${q >= 0 && s.made[n].qualities[q] != null ? `, ${escaped(qualityWords(quality as string))} ${qualityText(quality as string, s.made[n].qualities[q])}` : ''}`),
@@ -695,9 +730,6 @@ function periodHtml(blend: BlendView, k: number, quality: string | null): string
     ...(s.notPlaced > 0.5 ? [`Not placed ${fmt(s.notPlaced)} t`] : []),
   ].join('<br/>');
 }
-
-const LEFT = 52;
-const RIGHT = 10;
 
 /** A chart a period along its foot: a click anywhere over a period picks it, the picked one under a band. */
 function PeriodChart({ blend, at, onPick, height, option, slot }: { blend: BlendView; at: number | null; onPick: (k: number) => void; height: number; option: (el: HTMLElement) => echarts.EChartsCoreOption; slot: string }) {
@@ -736,31 +768,37 @@ function PeriodChart({ blend, at, onPick, height, option, slot }: { blend: Blend
   );
 }
 
-function TonnesChart({ blend, at, onPick, colours }: { blend: BlendView; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
+function TonnesChart({ blend, show, at, onPick, colours }: { blend: BlendView; show: PlanShow; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
   const option = useMemo(
     () => (el: HTMLElement) => {
       const muted = cssColour(el, '--muted-foreground', '#777');
       const line = cssColour(el, '--border', '#ddd');
       const surface = cssColour(el, '--background', '#fff');
       const sums = blend.periods.map((_, k) => sumOf(blend, k));
-      const bars = [...blend.products.map((p, k) => ({ name: p.name, colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].tonnes })), { name: 'Rejects', colour: colours.rejects, of: (s: BlendSum) => s.rejects }, { name: 'Not placed', colour: colours.notPlaced, of: (s: BlendSum) => s.notPlaced }];
+      // With a plant the products alone, the ideal's stack pale beside the plan's; without, everything fed.
+      const bars = blend.planned
+        ? [
+            ...(show === 'plan' ? [] : blend.products.map((p, k) => ({ name: `${p.name}, ideal`, stack: 'ideal', colour: paleColour(colours, k), of: (s: BlendSum) => s.made[k].tonnes }))),
+            ...(show === 'ideal' ? [] : blend.products.map((p, k) => ({ name: `${p.name}, plan`, stack: 'plan', colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].plan?.tonnes ?? 0 }))),
+          ]
+        : [...blend.products.map((p, k) => ({ name: p.name, stack: 'coal', colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].tonnes })), { name: 'Rejects', stack: 'coal', colour: colours.rejects, of: (s: BlendSum) => s.rejects }, { name: 'Not placed', stack: 'coal', colour: colours.notPlaced, of: (s: BlendSum) => s.notPlaced }];
       return {
         tooltip: { trigger: 'axis', axisPointer: { type: 'none' }, formatter: (p: { dataIndex: number }[]) => (p[0] ? periodHtml(blend, p[0].dataIndex, null) : '') },
         grid: { left: LEFT, right: RIGHT, top: 10, bottom: 24 },
         xAxis: { type: 'category', data: blend.periods.map((p) => periodWords(p.label)), axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisTick: { show: false }, axisLine: { lineStyle: { color: line } } },
         yAxis: { type: 'value', axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
-        series: bars.map((b) => ({ type: 'bar', stack: 'coal', name: b.name, barMaxWidth: 46, barCategoryGap: '28%', data: sums.map((s) => b.of(s)), itemStyle: { color: b.colour, borderColor: surface, borderWidth: 1 } })),
+        series: bars.map((b) => ({ type: 'bar', stack: b.stack, name: b.name, barMaxWidth: blend.planned && show === 'both' ? 24 : 46, barGap: '6%', barCategoryGap: '28%', data: sums.map((s) => b.of(s)), itemStyle: { color: b.colour, borderColor: surface, borderWidth: 1 } })),
       };
     },
-    [blend, colours],
+    [blend, show, colours],
   );
   return <PeriodChart blend={blend} at={at} onPick={onPick} height={220} option={option} slot="blend-tonnes-chart" />;
 }
 
-function QualityChart({ blend, quality, at, onPick, colours }: { blend: BlendView; quality: string; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
+function QualityChart({ blend, quality, show, at, onPick, colours }: { blend: BlendView; quality: string; show: PlanShow; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
   const q = blend.qualities.findIndex((x) => x.name === quality);
   const shown = blend.products.map((p, k) => ({ p, k, specs: p.specs.filter((s) => alike(s.quality, quality)) })).filter((x) => x.specs.length);
-  const each = 130;
+  const each = 138;
   const option = useMemo(
     () => (el: HTMLElement) => {
       const ink = cssColour(el, '--foreground', '#222');
@@ -770,37 +808,39 @@ function QualityChart({ blend, quality, at, onPick, colours }: { blend: BlendVie
       const labels = blend.periods.map((p) => periodWords(p.label));
       const lines = shown.map(({ p, k, specs }) => {
         const limits = specs.flatMap((s) => [s.least, s.most]).filter((v): v is number => v !== null);
-        const values = blend.periods.map((x) => x.made[k]?.qualities[q] ?? null);
-        return { p, k, limits, values, ...qualityRange(values, limits) };
+        const ideal = blend.periods.map((x) => x.made[k]?.qualities[q] ?? null);
+        const plan = blend.periods.map((x) => x.made[k]?.plan?.qualities[q] ?? null);
+        const drawn = [...(show === 'plan' ? [] : [{ values: ideal, colour: blend.planned ? paleColour(colours, k) : productColour(colours, k) }]), ...(show === 'ideal' ? [] : [{ values: plan, colour: productColour(colours, k) }])];
+        return { p, limits, drawn, ...qualityRange(drawn.flatMap((d) => d.values), limits) };
       });
       return {
         tooltip: { trigger: 'axis', formatter: (p: { dataIndex: number }[]) => (p[0] ? periodHtml(blend, p[0].dataIndex, quality) : '') },
-        grid: lines.map((_, n) => ({ left: LEFT, right: RIGHT, top: 24 + n * each, height: each - 50 })),
+        grid: lines.map((_, n) => ({ left: LEFT, right: RIGHT, top: 28 + n * each, height: each - 58 })),
         xAxis: lines.map((_, n) => ({ type: 'category', gridIndex: n, data: labels, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: line } } })),
         yAxis: lines.map((l, n) => ({ type: 'value', gridIndex: n, min: l.min, max: l.max, name: `${l.p.name}, ${qualityIn(quality)}`, nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -44] }, axisLabel: { color: muted, fontSize: 11, showMinLabel: false, showMaxLabel: false, formatter: (v: number) => qualityText(quality, v) }, splitNumber: 2, splitLine: { show: false } })),
-        series: lines.map((l, n) => ({
+        series: lines.flatMap((l, n) => l.drawn.map((d, first) => ({
           type: 'line',
           name: l.p.name,
           xAxisIndex: n,
           yAxisIndex: n,
-          data: l.values.map((v) => v ?? '-'),
+          data: d.values.map((v) => v ?? '-'),
           symbol: 'circle',
           symbolSize: 8,
           lineStyle: { width: 2 },
-          itemStyle: { color: productColour(colours, l.k), borderColor: surface, borderWidth: 1.5 },
-          markLine: { silent: true, symbol: 'none', lineStyle: { color: ink, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color: ink, fontSize: 11, formatter: '{c}' }, data: l.limits.map((v) => ({ yAxis: v })) },
-        })),
+          itemStyle: { color: d.colour, borderColor: surface, borderWidth: 1.5 },
+          markLine: first > 0 ? undefined : { silent: true, symbol: 'none', lineStyle: { color: ink, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color: ink, fontSize: 11, formatter: '{c}' }, data: l.limits.map((v) => ({ yAxis: v })) },
+        }))),
       };
     },
-    [blend, quality, colours],
+    [blend, quality, show, colours],
   );
   return <PeriodChart blend={blend} at={at} onPick={onPick} height={Math.max(1, shown.length) * each} option={option} slot="blend-quality-chart" />;
 }
 
-function CoalTable({ blend, sum, picked, onPick, colours }: { blend: BlendView; sum: BlendSum; picked: string | null; onPick: (source: string) => void; colours: BlendColours }) {
+function CoalTable({ blend, sum, plan, picked, onPick, colours }: { blend: BlendView; sum: BlendSum; plan: boolean; picked: string | null; onPick: (source: string) => void; colours: BlendColours }) {
   const first = blend.qualities[0]?.name ?? null;
   return (
-    <BlendCard slot="blend-coal" title="Where the coal went" small="tonnes; pick a source" flush>
+    <BlendCard slot="blend-coal" title="Where the coal went" small={`${blend.planned ? (plan ? 'in the plan, ' : 'in the ideal, ') : ''}tonnes; pick a source`} flush>
       <div className="max-h-[26rem] overflow-auto">
         <table className="w-full text-xs" data-rows={sum.coal.length}>
           <thead className="sticky top-0 bg-card">
@@ -808,6 +848,7 @@ function CoalTable({ blend, sum, picked, onPick, colours }: { blend: BlendView; 
               <th className={TH}>Coal</th>
               <th className={THN}>Coal fed</th>
               {first && <th className={THN}>Raw {qualityIn(first)}</th>}
+              {plan && <th className={TH}>Feed group</th>}
               {blend.products.map((p, k) => (
                 <th key={p.name} className={THN}>
                   <Swatch colour={productColour(colours, k)} />
@@ -826,26 +867,28 @@ function CoalTable({ blend, sum, picked, onPick, colours }: { blend: BlendView; 
                 </td>
                 <td className={TDN}>{tonnes(c.tonnes)}</td>
                 {first && <td className={TDN}>{qualityText(first, c.raw[0] ?? null)}</td>}
-                {c.into.map((t, k) => (
+                {plan && <td className={TD}>{c.plan?.group}</td>}
+                {(plan ? (c.plan?.into ?? []) : c.into).map((t, k) => (
                   <td key={blend.products[k].name} className={TDN}>
                     {tonnes(t)}
                   </td>
                 ))}
-                <td className={TDN}>{tonnes(c.rejects)}</td>
-                <td className={TDN}>{tonnes(c.not_placed)}</td>
+                <td className={TDN}>{tonnes(plan ? (c.plan?.rejects ?? 0) : c.rejects)}</td>
+                <td className={TDN}>{tonnes(plan ? (c.plan?.not_placed ?? 0) : c.not_placed)}</td>
               </tr>
             ))}
             <tr className="border-t border-foreground/40 font-semibold" data-slot="blend-coal-all">
               <td className={TD}>All</td>
               <td className={TDN}>{tonnes(sum.total)}</td>
               {first && <td className={TDN}>{qualityText(first, averageOf(sum.coal, (c) => c.raw[0] ?? null))}</td>}
+              {plan && <td />}
               {sum.made.map((m, k) => (
                 <td key={blend.products[k].name} className={TDN}>
-                  {tonnes(m.tonnes)}
+                  {tonnes(plan ? (m.plan?.tonnes ?? 0) : m.tonnes)}
                 </td>
               ))}
-              <td className={TDN}>{tonnes(sum.rejects)}</td>
-              <td className={TDN}>{tonnes(sum.notPlaced)}</td>
+              <td className={TDN}>{tonnes((plan && sum.plan?.rejects) || (plan ? 0 : sum.rejects))}</td>
+              <td className={TDN}>{tonnes((plan && sum.plan?.notPlaced) || (plan ? 0 : sum.notPlaced))}</td>
             </tr>
           </tbody>
         </table>
@@ -870,7 +913,7 @@ function SourceCard({ id, blend, source, period, colours }: { id: string; blend:
   const first = blend.qualities[0]?.name ?? null;
   const most = Math.max(1, ...(rows ?? []).map((r) => r.tonnes));
   return (
-    <BlendCard slot="blend-source" title={<span data-source={source}>{source || 'All the coal'}, by density</span>} small="where each fraction went">
+    <BlendCard slot="blend-source" title={<span data-source={source}>{source || 'All the coal'}, by density</span>} small={blend.planned ? 'where each fraction went in the ideal' : 'where each fraction went'}>
       {error ? (
         <p className="text-destructive">{error}</p>
       ) : (
@@ -917,6 +960,8 @@ function Checks({ blend, sum, view }: { blend: BlendView; sum: BlendSum; view: S
   return (
     <BlendCard slot="blend-checks" title="Checks">
       {line(gap <= Math.max(1, sum.total * 1e-6), 'adds up', 'The coal adds up.', gap <= Math.max(1, sum.total * 1e-6) ? 'Products, rejects and coal not placed equal the coal fed.' : `${fmt(gap)} t apart.`)}
+      {sum.plan &&
+        ((apart: number) => line(apart <= Math.max(1, sum.total * 1e-6), 'plan adds up', 'The plan adds up.', apart <= Math.max(1, sum.total * 1e-6) ? 'Its products, rejects and coal not washed equal the coal fed.' : `${fmt(apart)} t apart.`))(Math.abs(sum.total - sum.plan.inProducts - sum.plan.rejects - sum.plan.notPlaced))}
       {raws.map(({ q, c }) => c && line(c.ok, `raw ${q.name}`, `Raw ${qualityIn(q.name)} ${qualityText(q.name, c.curves)} by the curves, ${qualityText(q.name, c.reserves)} in the reserves.`, c.ok ? 'Close enough.' : 'Too far apart: look at the washability or the stone.'))}
       {raws.length === 0 && line(false, 'raw', "Raw quality isn't checked.", "Feed names no field of the reserves' own.")}
       {line(fallback < 1, 'default', fallback < 1 ? 'No coal on a default curve.' : `${kt(fallback)} of coal on the default curve.`, fallback < 1 ? 'All of it has a curve of its own.' : 'It has no washability of its own.')}
@@ -1245,6 +1290,18 @@ function FeedSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t:
                   </span>,
                   `The levels or fields a source goes by, commas between: ${view.table?.levels.join(', ') ?? 'Seam'}.`,
                 )}
+                {hasPlant(view) &&
+                  row(
+                    'Washed together',
+                    'feed group',
+                    <>
+                      <span>{get(r, 'feed group') || 'each on its own'}</span>
+                      <PanelButton row onClick={() => showBlendSheet('plant')} data-slot="blend-feed-group-open">
+                        Change on Plant
+                      </PanelButton>
+                    </>,
+                    'What the plant puts through as one feed.',
+                  )}
                 {row(
                   'May bypass the plant',
                   'bypass',

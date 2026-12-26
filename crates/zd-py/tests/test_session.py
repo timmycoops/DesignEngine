@@ -586,6 +586,14 @@ def a_scenario_is_blended():
     assert abs(made["ash"][0] - 10) < 1e-5 and made["Why"] == ["held back by ash at most 10"], made
     coal = blend["coal"]["columns"]
     assert abs(coal["Into Coking"][0] + coal["Rejects"][0] + coal["Not placed"][0] - 10000) < 1e-5, coal
+    assert "campaigns" not in blend
+    # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %, all of March.
+    s.run("schedule.make_part", schedule=scenario, part="plant")
+    s.run("schedule.blend", schedule=scenario)
+    blend = s.blend("Base")
+    made, campaigns = blend["products"]["columns"], blend["campaigns"]["columns"]
+    assert abs(made["Plan tonnes"][0] - 7000) < 0.1 and abs(made["Tonnes"][0] - (7000 + 14000 / 38)) < 0.1, made
+    assert campaigns["Feed group"] == ["U"] and campaigns["Density"] == [1.45] and abs(campaigns["Days"][0] - 31) < 0.01, campaigns
 
 
 def a_csv_is_read_through_a_mapping_seen_first():

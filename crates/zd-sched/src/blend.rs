@@ -75,6 +75,14 @@ impl Limit {
             Limit::AtMost(l) => x - l,
         }
     }
+
+    /// The same of some tonnes, times them: `sum` is the quality times its tonnes.
+    pub(crate) fn over_by(self, sum: f64, tonnes: f64) -> f64 {
+        match self {
+            Limit::AtLeast(l) => l * tonnes - sum,
+            Limit::AtMost(l) => sum - l * tonnes,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +125,9 @@ pub struct Solved {
 /// What solves the blend's linear programmes.
 pub trait Solver {
     fn most(&self, lp: &Lp) -> Result<Solved, String>;
+    /// The same with some variables 0 or 1 and nothing between (the campaign plan's), from an answer that keeps every row
+    /// (`from`), so there always is one: each variable, the gain within `near` of the most.
+    fn most_whole(&self, lp: &Lp, whole: &[usize], from: &[f64], near: f64) -> Result<Vec<f64>, String>;
 }
 
 /// What a source gave a product.
@@ -176,17 +187,17 @@ pub struct Blend {
 }
 
 /// Below this part of the period's coal a flow is the solver's rounding, not coal: a tenth of a tonne in a million.
-const NOTHING: f64 = 1e-7;
+pub(crate) const NOTHING: f64 = 1e-7;
 
 /// A flow a source may send into a product: a fraction of it washed, or the whole of it past the plant.
 #[derive(Clone, Copy)]
-struct Flow {
-    source: usize,
+pub(crate) struct Flow {
+    pub source: usize,
     /// None for coal past the plant.
-    fraction: Option<usize>,
-    product: usize,
+    pub fraction: Option<usize>,
+    pub product: usize,
     /// Tonnes of product a tonne of the source gives through this flow.
-    gives: f64,
+    pub gives: f64,
 }
 
 /// The ideal blend of a period's sources into its products.
@@ -257,12 +268,19 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
         }
         x.iter_mut().for_each(|v| *v = if *v < NOTHING { 0.0 } else { *v * total });
     }
-    let mut blend = told(sources, products, qualities, &flows, &x, &worth);
+    // The lightest fraction is recovered the furthest, so it says how much of a source was washed.
+    let lightest = |n: usize, s: &Source| {
+        let first = s.fractions.iter().position(|f| f.mass > 0.0);
+        let of = |k: Option<usize>| -> f64 { flows.iter().zip(&x).filter(|(f, _)| f.source == n && f.fraction == k).map(|(_, v)| v).sum() };
+        if first.is_some() { of(first).min(s.tonnes - of(None)).max(0.0) } else { 0.0 }
+    };
+    let washed: Vec<f64> = sources.iter().enumerate().map(|(n, s)| lightest(n, s)).collect();
+    let mut blend = told(sources, products, qualities, &flows, &x, &worth, &washed);
     blend.products.iter_mut().zip(cut_adds).for_each(|(m, adds)| m.cut_adds = adds);
     Ok(blend)
 }
 
-fn check(sources: &[Source], products: &[Product]) -> Result<usize, String> {
+pub(crate) fn check(sources: &[Source], products: &[Product]) -> Result<usize, String> {
     // With no coal at all, as many as the specs name: a period that dug none makes none, and says so.
     let named = products.iter().flat_map(|p| &p.specs).map(|s| s.quality + 1).max().unwrap_or(0);
     let qualities = sources.iter().flat_map(|s| s.fractions.first()).map(|f| f.qualities.len()).next().unwrap_or(named);
@@ -326,8 +344,9 @@ fn tonnes_of(flows: &[Flow], product: usize, sign: f64) -> Vec<(usize, f64)> {
     flows.iter().enumerate().filter(|(_, f)| f.product == product).map(|(i, f)| (i, sign * f.gives)).collect()
 }
 
-/// The solver's flows told as products, and what's left of each source.
-fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flow], x: &[f64], worth: &[Vec<f64>]) -> Blend {
+/// The solver's flows told as products, and what's left of each source, `washed` the tonnes of each the plant was fed. A
+/// product's flows come a source at a time.
+pub(crate) fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flow], x: &[f64], worth: &[Vec<f64>], washed: &[f64]) -> Blend {
     let mut made = Vec::new();
     for (p, product) in products.iter().enumerate() {
         let mut parts: Vec<Part> = Vec::new();
@@ -357,13 +376,9 @@ fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flo
         .iter()
         .enumerate()
         .map(|(n, s)| {
-            let of = |k: Option<usize>| -> f64 { flows.iter().zip(x).filter(|(f, _)| f.source == n && f.fraction == k).map(|(_, v)| v).sum() };
-            let first = s.fractions.iter().position(|f| f.mass > 0.0);
-            let bypassed = of(None);
-            // The lightest fraction is recovered the furthest, so it says how much of the source was washed.
-            let washed = if first.is_some() { of(first).min(s.tonnes - bypassed).max(0.0) } else { 0.0 };
+            let bypassed: f64 = flows.iter().zip(x).filter(|(f, _)| f.source == n && f.fraction.is_none()).map(|(_, v)| v).sum();
             let sold: f64 = made.iter().flat_map(|m| &m.parts).filter(|a| a.source == n).map(|a| a.washed.iter().sum::<f64>()).sum();
-            Left { rejects: washed - sold, not_placed: s.tonnes - bypassed - washed }
+            Left { rejects: washed[n] - sold, not_placed: s.tonnes - bypassed - washed[n] }
         })
         .collect();
     Blend { products: made, sources: left }

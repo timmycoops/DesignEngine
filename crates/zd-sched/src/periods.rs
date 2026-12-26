@@ -343,6 +343,8 @@ pub struct PeriodEdges {
     pub labels: Vec<String>,
     pub from: Vec<String>,
     pub to: Vec<String>,
+    /// The clock hour each ends at.
+    pub ends: Vec<f64>,
 }
 
 fn add(d: NaiveDate, n: u32, g: Grain) -> NaiveDate {
@@ -410,6 +412,7 @@ pub fn period_edges(rows: &[ReportingRow], line: &Timeline, end: f64) -> PeriodE
         while t < limit && (t < end || out.edges.is_empty()) {
             let next = next_edge(row, line, t).min(limit);
             out.edges.push(t);
+            out.ends.push(next);
             out.labels.push(label(row, line, t));
             let at = line.at(t);
             out.from.push(if row.grain == Grain::Shift { when(at) } else { at.date().to_string() });

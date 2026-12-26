@@ -20,7 +20,7 @@
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
 //! - [`blend`]: the most product a period's coal allows at the specs, from its washability (0135); [`blend_inputs`], the
-//!   tables it's worked from.
+//!   tables it's worked from; [`campaign`], what a plant can run of it.
 //! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
 //!
 //! Quantities come from the table and are never worked out again, so what a schedule digs adds back to the table's
@@ -34,6 +34,9 @@ pub mod blend_inputs;
 #[cfg(test)]
 mod blend_cases;
 pub mod calendar;
+pub mod campaign;
+#[cfg(test)]
+mod campaign_cases;
 pub mod deps;
 pub mod fields;
 pub mod groups;
@@ -60,6 +63,28 @@ pub mod release;
 pub mod sequence;
 pub mod setup;
 pub mod tasks;
+
+/// Jobs worked out side by side, a thread each up to the machine's and eight at the most, their answers in order.
+pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let at_once = std::thread::available_parallelism().map_or(1, usize::from).min(8).min(jobs.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n >= jobs {
+                    return mine;
+                }
+                mine.push((n, job(n)));
+            }
+        };
+        let threads: Vec<_> = (0..at_once).map(|_| scope.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
 
 pub use assign::{Assign, Fit};
 pub use before::{Gaps, tasks_without};

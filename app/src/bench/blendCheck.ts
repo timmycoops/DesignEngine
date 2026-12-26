@@ -2,12 +2,14 @@
 // commands: 48 blocks dug by one loader over some 17 months. First with nothing to blend with: products read from a CSV,
 // the feed typed, the washability read from a CSV, and the blend made by itself. Then the result against the engine's
 // own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
-// chart and the table; a seam picked; by the quarter; by hand and off; the products sheet; a washability curve broken and
+// chart and the table; a seam picked; by the quarter; by hand and off; a plant added, its campaigns beside the ideal, a
+// seam too small for the shortest campaign washed with another, two densities and two products a wash, and the plant taken
+// off (CB3); the products sheet; a washability curve broken and
 // put back; a run blended by itself; and another scenario's products copied. With `--pictures <folder>`, stills. Counts and
 // timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
-import { newProject, projectSummary, type ProjectSummary, redo, runCommand, scheduleBlend, scheduleSetup, undo, undoMark, writePicture } from '../bridge';
+import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, undo, undoMark, writePicture } from '../bridge';
 import { showBlendSheet } from '../workspace/blendSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showPanel } from '../workspace/Workspace';
@@ -104,6 +106,13 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   const said = () => q('[data-slot="schedule-ribbon-said"]')?.textContent?.slice(0, 300) ?? '';
   const mark = () => q('[data-slot="scenario-tab"][data-part="blend"]')?.textContent?.trim();
   const settled = () => until(() => page().blended === 'yes' && page().busy === 'no' && page().changed === '' && !!q('[data-slot="blend-result"]'));
+  let id = '';
+  /** Blended to match by the engine's own word, then shown: the page's may be the last blend's for a moment after an edit. */
+  const kept = async () => {
+    for (let k = 0; k < 200 && (await scheduleBlend(id)).state.changed !== null; k++) await wait(30);
+    await until(() => page().busy === 'no' && page().changed === '');
+    await wait(150);
+  };
   const choice = (slot: string, words: string) => all<HTMLButtonElement>(`[data-slot="${slot}"] button`).find((b) => b.textContent?.trim() === words);
   const product = (name: string) => q(`[data-slot="blend-product-name"][data-name="${name}"]`)?.closest<HTMLElement>('[data-slot="blend-product"]') ?? null;
   const tonnesOf = (name: string) => Number(product(name)?.querySelector<HTMLElement>('[data-slot="blend-product-name"]')?.dataset.tonnes);
@@ -126,7 +135,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     equipment: await table('Equipment', 'unit,calendar\nLD1,Site\n'),
     calendars: await table('Site calendar', 'calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,85,72\n'),
   };
-  const id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
+  id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
   await show(await projectSummary());
 
   showPanel(api, 'schedule');
@@ -306,6 +315,129 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   q<HTMLButtonElement>('[data-slot="blend-on"]')?.click();
   await until(() => q('[data-slot="blend-mode"]')?.dataset.on === 'automatic');
   await settled();
+
+  // A plant (CB3): added with a click, the plan beside the ideal, one undo with its blend.
+  const mark2 = await undoMark();
+  showBlendSheet('result');
+  await until(() => !!q('[data-slot="blend-add-plant"]'));
+  q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
+  await until(() => result().at === 'whole');
+  expect('with no plant, one is offered over the ideal', !!q('[data-slot="blend-plant-offer"]') && !q('[data-slot="blend-plant-gantt"]'));
+  t0 = performance.now();
+  q<HTMLButtonElement>('[data-slot="blend-add-plant"]')?.click();
+  await until(() => !!q('[data-slot="blend-plant-gantt"]'));
+  await settled();
+  results.plant_ms = Math.round(performance.now() - t0);
+  await wait(400);
+  view = await scheduleBlend(id);
+  const planned = (v: typeof view) => v.periods.reduce((a, p) => a + p.made.reduce((b, m) => b + (m.plan?.tonnes ?? 0), 0), 0);
+  const ran = (v: typeof view) => v.periods.reduce((a, p) => a + p.campaigns.length, 0);
+  const gantt = () => q('[data-slot="blend-plant-gantt"]')?.dataset ?? ({} as DOMStringMap);
+  results.campaigns = ran(view);
+  expect('a plant added: planned with it, one undo', view.planned && (await undoMark()) === mark2 + 1, { planned: view.planned, undo: (await undoMark()) - mark2, said: said() });
+  expect("the plan shown is the engine's, and every campaign is on the Gantt", Math.abs(Number(result().planned) - planned(view)) < 0.1 && Number(result().campaigns) === ran(view) && Number(gantt().campaigns) === ran(view) && ran(view) > 0, { ...result(), gantt: { ...gantt() }, planned: planned(view), ran: ran(view) });
+  expect('the ideal and the plan both add up', ['adds up', 'plan adds up'].every((c) => q(`[data-slot="blend-check"][data-check="${c}"]`)?.dataset.ok === 'yes'));
+  await picture('blend-14-plan');
+
+  // Its rules on the Plant sheet: a longer shortest campaign leaves the Rider unwashed, then it's washed with the Upper.
+  showBlendSheet('plant');
+  const sheet = () => q('[data-slot="blend-plant-sheet"]')?.dataset ?? ({} as DOMStringMap);
+  await until(() => !!sheet().densities);
+  expect('a new plant is 1.45, a day and 4 changes', sheet().densities === '1.45' && sheet().shortest === '1' && sheet().changes === '4' && sheet().two === 'no', { ...sheet() });
+  await type(q<HTMLInputElement>('input[aria-label="The shortest campaign, days"]'), '4');
+  await until(() => sheet().shortest === '4');
+  await kept();
+  showBlendSheet('result');
+  await settled();
+  const left = await until(() => !!q('[data-slot="blend-not-washed"]'));
+  const leftSaid = q('[data-slot="blend-not-washed"]')?.textContent ?? '';
+  const leftTonnes = Number(q('[data-slot="blend-not-washed"]')?.dataset.tonnes);
+  view = await scheduleBlend(id);
+  expect('at four days the Rider is too little to wash, and it says so', left && /Under 4 days of coal, so not washed: .*Rider in \d+ months?/.test(leftSaid) && leftTonnes > 0, leftSaid);
+  // The engine's own line of it, to the tonne.
+  const engineLeft = [...((await runLog()).findLast((l) => l.event === 'run' && l.status === 'ok' && l.command === 'schedule.blend') as { messages?: string[] } | undefined)?.messages ?? []].find((m) => m.startsWith('too little coal')) ?? '';
+  const engineTonnes = [...engineLeft.matchAll(/, ([\d,]+) t/g)].reduce((a, m) => a + Number(m[1].replace(/,/g, '')), 0);
+  expect("what it leaves is the engine's", !!engineLeft && Math.abs(engineTonnes - leftTonnes) < 3, { engineLeft, leftTonnes });
+  await picture('blend-15-not-washed');
+  q<HTMLButtonElement>('[data-slot="blend-wash-together"]')?.click();
+  await until(() => page().sheet === 'plant' && all('[data-slot="blend-wash-with"]').length === 4);
+  choose(q<HTMLSelectElement>('[data-slot="blend-wash-with"][data-source="Rider"]'), 'Upper');
+  await until(() => q('[data-slot="blend-feed-group"]')?.dataset.group === 'Rider + Upper');
+  await kept();
+  choose(q<HTMLSelectElement>('[data-slot="blend-wash-with"][data-source="Lower"]'), 'Middle');
+  await until(() => q('[data-slot="blend-feed-group"]')?.dataset.group === 'Rider + Upper; Middle + Lower');
+  await kept();
+  await wait(300);
+  expect('the seams are washed in pairs, written on Feed', q('[data-slot="blend-feed-group"]')?.dataset.group === 'Rider + Upper; Middle + Lower' && !page().refused, { ...q('[data-slot="blend-feed-group"]')?.dataset, refused: page().refused, said: said() });
+
+  // A second density, and two products a wash.
+  q<HTMLButtonElement>('[data-slot="blend-add-density"]')?.click();
+  await until(() => !!q('input[aria-label="A new density"]'));
+  await type(q<HTMLInputElement>('input[aria-label="A new density"]'), '1.6');
+  await until(() => sheet().densities === '1.45,1.6');
+  all<HTMLButtonElement>('[data-slot="blend-plant-line"][data-line="two"] button').find((b) => b.textContent?.trim() === '2')?.click();
+  await until(() => sheet().two === 'yes');
+  await kept();
+  await wait(300);
+  expect('two densities, and two products a wash', sheet().densities === '1.45,1.6' && sheet().two === 'yes' && !page().refused, { ...sheet(), refused: page().refused });
+  await picture('blend-16-plant');
+  showBlendSheet('result');
+  await settled();
+  view = await scheduleBlend(id);
+  // August digs 51 kt of the two together, still under four days of its coal (56 kt).
+  const short = q('[data-slot="blend-not-washed"]')?.textContent ?? '';
+  expect('two feed groups on the Gantt, and only the one short month left', gantt().groups === '2' && /not washed: Rider \+ Upper in 1 month, \d+ kt/.test(short), { gantt: { ...gantt() }, short });
+  expect('some campaigns make two products', view.periods.some((p) => p.campaigns.some((c) => c.lots.length === 2)), ran(view));
+  await picture('blend-17-two');
+  if (pictures) {
+    const away = all('[data-slot="blend-by-period"], [data-slot="blend-plant"]');
+    for (const el of away) el.style.display = 'none';
+    await picture('blend-18-cards');
+    const more = all('[data-slot="blend-product"]');
+    for (const el of more) el.style.display = 'none';
+    await picture('blend-19-campaigns');
+    for (const el of [...away, ...more]) el.style.display = '';
+    // The plan dark, then as narrow as a small window gives it.
+    const root = document.documentElement;
+    const was = root.classList.contains('dark');
+    root.classList.toggle('dark', !was);
+    choice('blend-chart-or-table', 'Table')?.click();
+    await wait(100);
+    choice('blend-chart-or-table', 'Chart')?.click();
+    await picture('blend-23-plan-other-look');
+    root.classList.toggle('dark', was);
+    const page = q('[data-slot="blend-result"]');
+    if (page) page.style.maxWidth = '560px';
+    choice('blend-chart-of', 'Ash')?.click();
+    await picture('blend-24-plan-narrow');
+    if (page) page.style.maxWidth = '';
+    choice('blend-chart-of', 'Tonnes')?.click();
+  }
+  const label = view.periods[2]?.label ?? '';
+  q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
+  choice('blend-chart-or-table', 'Table')?.click();
+  await until(() => !!q(`[data-slot="blend-period-row"][data-label="${label}"]`), 3000);
+  q(`[data-slot="blend-period-row"][data-label="${label}"]`)?.click();
+  await until(() => result().at === label, 3000);
+  expect("a month's campaigns alone", Number(gantt().campaigns) === view.periods[2]?.campaigns.length && Number(result().campaigns) === view.periods[2]?.campaigns.length, { ...gantt() });
+  await picture('blend-20-month-table');
+  choice('blend-chart-or-table', 'Chart')?.click();
+  await picture('blend-21-month');
+  q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
+
+  // Taken off, the page is the ideal's again; then all of it undone.
+  showBlendSheet('plant');
+  await until(() => !!q('[data-slot="blend-remove-plant"]'));
+  q<HTMLButtonElement>('[data-slot="blend-remove-plant"]')?.click();
+  await until(() => !!q('[data-slot="blend-no-plant"]'));
+  await kept();
+  await picture('blend-22-no-plant');
+  showBlendSheet('result');
+  await settled();
+  view = await scheduleBlend(id);
+  expect('the plant taken off: the ideal alone', !view.planned && !q('[data-slot="blend-plant-gantt"]') && !!q('[data-slot="blend-plant-offer"]'));
+  for (let k = 0; (await undoMark()) > mark2 && k < 20; k++) await back(undo);
+  expect('undone back to before the plant', (await undoMark()) === mark2 && !(await scheduleBlend(id)).planned && page().changed === '');
 
   // The products sheet: a fourth product, a spec more, the product renamed, then all of it taken back.
   showBlendSheet('products');

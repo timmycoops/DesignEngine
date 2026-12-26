@@ -1,9 +1,9 @@
 /**
- * What the Blend page works out from a blend read back (decision 0135, CB2), kept free of React: periods added up into
- * the whole run, the page's words, the products and curves as their tables' rows hold them, and when a scenario blends
- * by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
+ * What the Blend page works out from a blend read back (decision 0135), kept free of React: periods added up into
+ * the whole run, the campaign plan beside the ideal, the page's words, the products, the plant and curves as their tables'
+ * rows hold them, and when a scenario blends by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
  */
-import type { BlendCoal, BlendMade, BlendView } from '@/bridge';
+import type { BlendCampaign, BlendCoal, BlendMade, BlendView } from '@/bridge';
 
 /** A colour by a product's place, light and dark: rejects and coal not placed are greys, never a product's. */
 export interface BlendColours {
@@ -15,6 +15,8 @@ export const COLOURS_LIGHT: BlendColours = { products: ['#1f5fa8', '#d98200', '#
 export const COLOURS_DARK: BlendColours = { products: ['#338ced', '#d28e05', '#9887ef', '#19b394', '#c04a80'], rejects: '#4a525e', notPlaced: '#8b93a0' };
 /** Products past the five share a slate, told apart by the table. */
 export const productColour = (colours: BlendColours, k: number) => colours.products[k] ?? '#64748b';
+/** The ideal beside the plan: the product's colour, pale. */
+export const paleColour = (colours: BlendColours, k: number) => `${productColour(colours, k)}66`;
 
 export type BlendBy = 'month' | 'quarter' | 'year' | 'reporting';
 export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'reporting'];
@@ -54,6 +56,18 @@ export interface MadeSum {
   specs: { came_to: number | null; worth: number; held: number; unmet: number }[];
   /** Why none was made, or what held it back, in one period. */
   why: string;
+  /** What the plant can run of it; null with no plant. */
+  plan: PlanSum | null;
+}
+/** A product in the campaign plan: at the plant's densities alone, then with its campaign rules. */
+export interface PlanSum {
+  atDensities: number;
+  tonnes: number;
+  qualities: (number | null)[];
+  /** The densest it was washed at; none with none washed. */
+  densest: number | null;
+  specs: { came_to: number | null }[];
+  why: string;
 }
 export type CoalSum = BlendCoal;
 export interface BlendSum {
@@ -64,6 +78,7 @@ export interface BlendSum {
   notPlaced: number;
   made: MadeSum[];
   coal: CoalSum[];
+  plan: { inProducts: number; rejects: number; notPlaced: number; campaigns: number; changes: number } | null;
 }
 
 /** Under a tonne of room is a solver's rounding, not a product held back. */
@@ -88,6 +103,7 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
         unmet: each.filter((m) => m.specs[j]?.unmet).length,
       })),
       why: each.length === 1 ? each[0].why : '',
+      plan: view.planned ? planOf(view, periods, k) : null,
     };
   });
   const bySource = new Map<string, BlendCoal[]>();
@@ -106,10 +122,129 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
       rejects: add((c) => c.rejects),
       not_placed: add((c) => c.not_placed),
       clean: rows.some((c) => c.clean !== null) ? add((c) => c.clean ?? 0) : null,
+      plan: view.planned ? { group: rows.find((c) => c.plan)?.plan?.group ?? '', into: view.products.map((_, k) => add((c) => c.plan?.into[k] ?? 0)), rejects: add((c) => c.plan?.rejects ?? 0), not_placed: add((c) => c.plan?.not_placed ?? 0) } : null,
     };
   });
   const add = (of: (c: CoalSum) => number) => coal.reduce((a, c) => a + of(c), 0);
-  return { periods: periods.length, total: add((c) => c.tonnes), inProducts: made.reduce((a, m) => a + m.tonnes, 0), rejects: add((c) => c.rejects), notPlaced: add((c) => c.not_placed), made, coal };
+  return { periods: periods.length, total: add((c) => c.tonnes), inProducts: made.reduce((a, m) => a + m.tonnes, 0), rejects: add((c) => c.rejects), notPlaced: add((c) => c.not_placed), made, coal, plan: view.planned ? planned() : null };
+
+  function planned() {
+    const ran = campaignsOf(view, at);
+    return { inProducts: made.reduce((a, m) => a + (m.plan?.tonnes ?? 0), 0), rejects: add((c) => c.plan?.rejects ?? 0), notPlaced: add((c) => c.plan?.not_placed ?? 0), campaigns: ran.length, changes: ran.filter((c) => c.changed).length };
+  }
+}
+
+function planOf(view: BlendView, periods: BlendView['periods'], k: number): PlanSum {
+  const each = periods.flatMap((p) => p.made[k]?.plan ?? []);
+  const cuts = periods.flatMap((p) => p.campaigns).flatMap((c) => c.lots.flatMap((l, j) => (l.product === view.products[k].name ? [cutOf(c, j)] : [])));
+  return {
+    atDensities: each.reduce((a, m) => a + m.at_densities, 0),
+    tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+    qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
+    densest: cuts.length ? Math.max(...cuts) : null,
+    specs: view.products[k].specs.map((_, j) => ({ came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))) })),
+    why: each.length === 1 ? each[0].why : '',
+  };
+}
+
+// ---- The campaign plan -------------------------------------------------------------------------------------------------
+
+/** What a campaign's first or second lot was cut at. */
+export const cutOf = (c: BlendCampaign, lot: number) => (lot === 0 ? c.density : (c.second_density ?? c.density));
+/** What the plant is set to for a campaign: `1.45`, or `1.45 then 1.6` washing the sinks again. */
+export const setTo = (c: BlendCampaign) => (c.second_density === null ? `${c.density}` : `${c.density} then ${c.second_density}`);
+/** A campaign's time, `2027-01-30 14:30`, or a day, as milliseconds; the clock is the site's, so no zone comes into it. */
+export function when(words: string): number {
+  const [y, m, d, h = 0, min = 0] = words.split(/[- :T]/).map(Number);
+  return Date.UTC(y, m - 1, d, h, min);
+}
+const DAY = 86_400_000;
+/** A time as a day: `30 Jan 2027`, or `30 Jan` where the year's plain. */
+export function dayWords(ms: number, year = true): string {
+  const d = new Date(ms);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ''}`;
+}
+
+/** A campaign with the period it's in, and whether the plant's densities changed for it. */
+export type Ran = BlendCampaign & { period: number; changed: boolean };
+/** The campaigns of a period, or of the run, in the order they're run. A change between two periods is the later's. */
+export function campaignsOf(view: BlendView, at: number | null): Ran[] {
+  let last: string | null = null;
+  const all = view.periods.flatMap((p, period) =>
+    p.campaigns.map((c): Ran => {
+      const changed = last !== null && last !== setTo(c);
+      last = setTo(c);
+      return { ...c, period, changed };
+    }),
+  );
+  return at === null ? all : all.filter((c) => c.period === at);
+}
+/** The feed groups washed, in the order they're first run: a row each of the plant's Gantt, the same whichever period is picked. */
+export function groupsWashed(view: BlendView): string[] {
+  const washed = new Set(view.periods.flatMap((p) => p.campaigns.map((c) => c.group)));
+  // In the coal's order, as every other list on the page, not the order the plant took them.
+  const inOrder = view.periods.flatMap((p) => p.coal.flatMap((c) => (c.plan && washed.has(c.plan.group) ? [c.plan.group] : [])));
+  return [...new Set([...inOrder, ...washed])];
+}
+/** The stretches the plant stays at one density, whatever it washes. */
+export function densityRuns(ran: readonly Ran[]): { set: string; from: number; to: number }[] {
+  const out: { set: string; from: number; to: number }[] = [];
+  for (const c of ran) {
+    const [last, set] = [out.at(-1), setTo(c)];
+    if (last?.set === set) last.to = when(c.to);
+    else out.push({ set, from: when(c.from), to: when(c.to) });
+  }
+  return out;
+}
+
+/** The feed groups with less coal than the shortest campaign's in a period, so not washed in it: a period's coal is washed
+ * evenly through it, so a day's campaign is a day's share. */
+export function notWashed(view: BlendView, at: number | null, shortest: number): { group: string; periods: number; tonnes: number }[] {
+  const out = new Map<string, { group: string; periods: number; tonnes: number }>();
+  view.periods.forEach((p, k) => {
+    if (!view.planned || (at !== null && k !== at)) return;
+    const total = p.coal.reduce((a, c) => a + c.tonnes, 0);
+    // The days the coal was washed over, by a campaign's own; by its dates with none run.
+    const c = p.campaigns.find((x) => x.fed > 0);
+    const days = c ? (total * c.days) / c.fed : (when(p.to) - when(p.from)) / DAY + 1;
+    const groups = new Map<string, { fed: number; left: number }>();
+    for (const s of p.coal) {
+      const g = groups.get(s.plan?.group ?? '') ?? { fed: 0, left: 0 };
+      groups.set(s.plan?.group ?? '', { fed: g.fed + s.tonnes, left: g.left + (s.plan?.not_placed ?? 0) });
+    }
+    for (const [group, g] of groups) {
+      if (g.fed >= (total * shortest) / days - total * 1e-6 || g.left <= 0.5) continue;
+      const e = out.get(group) ?? { group, periods: 0, tonnes: 0 };
+      out.set(group, { group, periods: e.periods + 1, tonnes: e.tonnes + g.left });
+    }
+  });
+  return [...out.values()];
+}
+/** `Rider in 5 months, 62 kt; Middle in 1 month, 4 kt`, the most tonnes first and the rest counted. */
+export function notWashedWords(list: readonly { group: string; periods: number; tonnes: number }[], by: string, one: boolean): string {
+  const most = [...list].sort((a, b) => b.tonnes - a.tonnes);
+  const said = most.slice(0, 6).map((g) => `${g.group || 'the coal'}${one ? '' : ` in ${g.periods} ${oneOf(by)}${g.periods === 1 ? '' : 's'}`}, ${kt(g.tonnes)}`);
+  return `${said.join('; ')}${most.length > 6 ? ` and ${most.length - 6} more` : ''}`;
+}
+
+/** Under half a kilotonne is nothing to a plan. */
+const NOTHING = 500;
+/** What a step from one tonnage to the next costs: `The densities cost 12 kt`. One may add, as less of a product ranked
+ * above it leaves more coal. */
+export function costWords(what: string, from: number, to: number): string {
+  if (Math.abs(from - to) < NOTHING) return `${what} cost nothing`;
+  return from > to ? `${what} cost ${kt(from - to)}` : `${what} add ${kt(to - from)}`;
+}
+/** What the plan makes against the ideal; a share only where it's no more, as more of one product comes from less of another. */
+export function plannedWords(plan: number, ideal: number): string {
+  if (plan < NOTHING) return 'none planned';
+  return ideal > NOTHING && plan <= ideal * (1 + 1e-9) ? `planned, ${Math.round((100 * plan) / ideal)} % of the ideal` : 'planned';
+}
+/** The engine's reason as a sentence, its qualities as the page names them. */
+export function whyWords(view: BlendView, why: string): string {
+  let w = why;
+  for (const { name } of view.qualities) w = w.split(' ').map((x) => (x === name ? qualityIn(name) : x)).join(' ');
+  return w ? `${w.charAt(0).toUpperCase()}${w.slice(1)}.` : '';
 }
 
 /** All the coal's average of a quality, none where some of it has none. */
@@ -176,6 +311,79 @@ export function cutWords(product: { highest_cut: number | null; cut_read_as: num
 export function sinceWords(now: number, opened: number | null): string {
   const d = opened === null ? 0 : now - opened;
   return Math.abs(d) < 500 ? '' : `${d > 0 ? 'up' : 'down'} ${kt(Math.abs(d))} since opened`;
+}
+
+// ---- The plant's table --------------------------------------------------------------------------------------------------
+
+/** The Plant table as its sheet has it: a row a density, its rules found on any of them. */
+export interface PlantSheet {
+  densities: string[];
+  shortest: string;
+  changes: string;
+  two: boolean;
+}
+
+/** Its rows, by the density each holds, one with rules alone passed over. */
+const densityRows = (t: Rows) => t.rows.map((_, r) => r).filter((r) => cell(t, r, 'density'));
+export function plantOf(t: Rows): PlantSheet {
+  const once = (name: string) => t.rows.map((_, r) => cell(t, r, name)).find(Boolean) ?? '';
+  return { densities: densityRows(t).map((r) => cell(t, r, 'density')), shortest: once('shortest campaign'), changes: once('most changes'), two: Number(once('products a wash')) === 2 };
+}
+/** The rows laid out again: lightest first, the rules on the first; two products a wash need two densities. */
+function plantLaid(t: Rows, rows: string[][], rules: Pick<PlantSheet, 'shortest' | 'changes' | 'two'>): string[][] {
+  const at = place(t, 'density');
+  const sorted = [...rows].sort((a, b) => (Number(a[at]) || 0) - (Number(b[at]) || 0));
+  const set: [string, string][] = [['shortest campaign', rules.shortest], ['most changes', rules.changes], ['products a wash', rules.two && sorted.length > 1 ? '2' : '1']];
+  return sorted.map((row, k) => set.reduce((r, [name, value]) => withCell(t, r, name, k === 0 ? value : ''), row));
+}
+/** A rule of the plant's changed. */
+export const setPlant = (t: Rows, change: Partial<Pick<PlantSheet, 'shortest' | 'changes' | 'two'>>) => plantLaid(t, densityRows(t).map((r) => t.rows[r]), { ...plantOf(t), ...change });
+/** A density changed, by its place; emptied, taken out, unless it's the only one. */
+export function setDensity(t: Rows, k: number, value: string): string[][] {
+  const rows = densityRows(t).map((r) => t.rows[r]);
+  if (!value.trim() && rows.length < 2) return t.rows;
+  const next = value.trim() ? rows.map((row, j) => (j === k ? withCell(t, row, 'density', value.trim()) : row)) : rows.filter((_, j) => j !== k);
+  return plantLaid(t, next, plantOf(t));
+}
+export const addDensity = (t: Rows, value: string) => plantLaid(t, [...densityRows(t).map((r) => t.rows[r]), withCell(t, t.columns.map(() => ''), 'density', value.trim())], plantOf(t));
+
+/** The coal washed together as Feed's cell names it (`Rider + Upper; Middle + Lower`), a list a feed group; none where it
+ * names a level, a field or a grouping. */
+export const togetherOf = (words: string): string[][] =>
+  words.includes('+')
+    ? words
+        .split(';')
+        .map((g) => g.split('+').map((w) => w.trim()).filter(Boolean))
+        .filter((g) => g.length)
+    : [];
+/** A source washed with another and whatever that's washed with, or on its own (`null`); the cell's words, in the sources' order. */
+export function washWith(words: string, source: string, other: string | null, sources: readonly string[]): string {
+  const groups = togetherOf(words).map((g) => g.filter((x) => !alike(x, source)));
+  if (other !== null) {
+    const g = groups.find((x) => x.some((y) => alike(y, other)));
+    if (g) g.push(source);
+    else groups.push([other, source]);
+  }
+  const order = (x: string) => {
+    const k = sources.findIndex((s) => alike(s, x));
+    return k < 0 ? sources.length : k;
+  };
+  return groups
+    .filter((g) => g.length > 1)
+    .map((g) => [...g].sort((a, b) => order(a) - order(b)))
+    .sort((a, b) => order(a[0]) - order(b[0]))
+    .map((g) => g.join(' + '))
+    .join('; ');
+}
+/** The sources of a process, without what sets apart two of one name: `Rider (Coal dig, may bypass)` as Rider. */
+export function sourcesOf(view: BlendView | null, process: string): string[] {
+  const out: string[] = [];
+  for (const { source } of (view?.periods ?? []).flatMap((p) => p.coal)) {
+    const at = source.toLowerCase().lastIndexOf(` (${process.trim().toLowerCase()}`);
+    const name = at > 0 && /[,)]/.test(source[at + 2 + process.trim().length] ?? '') ? source.slice(0, at) : source;
+    if (name && !out.some((x) => alike(x, name))) out.push(name);
+  }
+  return out;
 }
 
 // ---- Tables -----------------------------------------------------------------------------------------------------------
@@ -320,10 +528,10 @@ export function curvesOf(t: Rows): CurveSheet[] {
 
 /** The by-period table's rows, full numbers: a header, then a row a period. */
 export function periodRows(view: BlendView): (string | number)[][] {
-  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t'];
+  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t', ...(view.planned ? [...view.products.flatMap((p) => [`${p.name} at the plant's densities, t`, `${p.name} planned, t`, ...view.qualities.map((q) => `${p.name} planned ${q.name}`)]), 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes'] : [])];
   const lines = view.periods.map((p, k) => {
     const s = sumOf(view, k);
-    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced];
+    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced, ...(s.plan ? [...s.made.flatMap((m) => [m.plan?.atDensities ?? 0, m.plan?.tonnes ?? 0, ...(m.plan?.qualities ?? []).map((q) => q ?? '')]), s.plan.rejects, s.plan.notPlaced, s.plan.campaigns, s.plan.changes] : [])];
   });
   return [head, ...lines];
 }

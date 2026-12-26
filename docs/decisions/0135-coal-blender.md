@@ -100,3 +100,51 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - Still tried on made-up coal only.
   - What easing a limit adds is the slope where it stands, so it's a guide for a small change, not a forecast for a big one.
   - A curve is added, or its densities changed, on the Tables side; its page edits masses and qualities.
+
+- **CB3, the campaign plan** (branch `schedule/campaign-plan`; Tim's rules, 26 December: "Each plant would
+  be different but we can default a 1.45. shortest campaign would be 1 day let's say and let's say you would change 4
+  times at most"; then, on the prototype of the page, "build the page as pictured, limits over the month").
+  - **A Plant table**, the scenario's own: a row a standard density, and on any one row the shortest campaign in days, the
+    most density changes a month and one or two products a wash. A new one is 1.45, 1 day, 4 changes, one product. A
+    scenario has one plant. With none, only the ideal is worked out.
+  - **Feed groups**, a column on Feed: what the plant washes together, by levels, fields or groupings, or the sources by
+    name, `Rider + Upper; Middle + Lower`, which needs no grouping and no new run. Blank, each source is its own.
+  - **The plan** is worked out with the ideal, to the same specs and efficiency. A campaign is one group at one density
+    into one product, or two where the sinks are washed again heavier. A group's coal is fed as it's mixed, never the
+    better part of it first. Coal that may bypass is its own pile in its group.
+  - **Limits are met over the period**, mixed on the product's stockpile, not by every campaign.
+  - **A period's coal is washed evenly through it**, as the plant has no rate until CB4: 48 kt over two days is 24 kt a
+    day, so a day's campaign is 24 kt. A group with less isn't washed, and it's said.
+  - **Changes** count against the month: a change between two periods goes to the later, and each period starts where the
+    last could end, so a density runs on across a month's end. A period longer than a month has a month's changes for each.
+  - **The gap is split in two**: what the plant's densities cost, with no campaign rules, and what the rules cost after.
+  - **Written** beside the ideal, in `Plan` columns of `blend products`, `blend specs` and `blend coal`, and a row a
+    campaign in `blend campaigns`: its group, density, dates and what it made. File version 11.
+  - **On the Blend page**, only where the scenario has a plant; the page offers one otherwise. *Result*: the ideal pale
+    beside the plan by period; the plant's campaigns as a Gantt, a row a feed group, with its density along the top; a
+    card a product with the plan's tonnes, what its densities and rules each cost, and its limits for both; the campaigns
+    as rows; coal too little to wash, with the way to put it with other coal; the coal's table in the plan. *Plant*: the
+    densities and rules, the coal washed together, and what the run makes with it. The CSV has the plan after the ideal.
+    The parts are in `BlendPlan.tsx`, what they share with the page in `blendKit.tsx`, the sums in `blendSums.ts`.
+  - **How it's solved**: which campaigns run by whole-number programme, a rank at a time, then the fewest campaigns and
+    densities; the tonnes after, exactly, with those held. The choice is within a part in ten thousand of the best.
+
+  Tests: 11 in `zd-sched`, 1 through the commands and 7 of the page's own sums, by hand: two products from one wash, 40 and 30 kt; 45, 37.5 and 24 kt
+  with 2, 1 and no changes; a group under a day left out, then washed in a group with another. A second solver, kept for
+  the tests alone, agrees on 60 made-up cases of two months.
+
+  `--bench --blend` also adds a plant to its pit (planned and shown in 0.17 s, 83 campaigns over 17 months), leaves coal
+  under a four-day campaign unwashed and says so, washes seams in pairs, sets two densities and two products a wash, takes
+  the plant off and undoes it all.
+
+  | Made-up, 1 day the shortest | Result |
+  |---|---|
+  | The big mine above, 12 feed groups, one density, 60 months | ideal and plan written in 3.2 s |
+  | 60 months, 24 groups, 4 products, 1 density | 0.8 s |
+  | 60 months, 8 groups, 4 products, 3 densities | 2.7 s |
+  | The same, two products a wash | 16.8 s |
+
+  Known limits:
+  - Made-up coal only, still.
+  - Three densities with two products a wash and four products is slow, as above.
+  - A campaign's dates are the plant's. They don't wait for its coal to be dug within the month.

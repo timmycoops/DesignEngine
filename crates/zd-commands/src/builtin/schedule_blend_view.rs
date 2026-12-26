@@ -5,7 +5,7 @@ use serde::Serialize;
 use zd_core::{ColumnValues, ObjectId, Project, Table};
 use zd_sched::blend_inputs::approximate;
 
-use super::schedule_blend::{BlendState, blend_tables, schedule_blend_state};
+use super::schedule_blend::{BlendState, CAMPAIGNS_TABLE, blend_table, blend_tables, schedule_blend_state};
 use super::schedule_results::{numbers, words};
 
 /// A quality blended, and whether averaging it by mass is only approximate.
@@ -54,6 +54,52 @@ pub struct BlendMade {
     pub cut_costs: f64,
     pub why: String,
     pub specs: Vec<BlendMet>,
+    /// The same as the plant can run it, where the scenario has one.
+    pub plan: Option<BlendPlanned>,
+}
+
+/// A product in a period of the campaign plan.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendPlanned {
+    /// Its tonnes at the plant's densities with no campaign rules.
+    pub at_densities: f64,
+    pub tonnes: f64,
+    pub qualities: Vec<Option<f64>>,
+    pub why: String,
+    pub specs: Vec<BlendMet>,
+}
+
+/// Where a source's coal goes in the campaign plan.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendCoalPlanned {
+    pub group: String,
+    pub into: Vec<f64>,
+    pub rejects: f64,
+    pub not_placed: f64,
+}
+
+/// What a campaign made of a product.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendLot {
+    pub product: String,
+    pub tonnes: f64,
+    pub qualities: Vec<Option<f64>>,
+}
+
+/// A campaign, in the order they run in its period.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendCampaign {
+    pub group: String,
+    pub density: f64,
+    pub second_density: Option<f64>,
+    /// When it starts and ends, `2027-01-30 14:30`.
+    pub from: String,
+    pub to: String,
+    /// Days into its period.
+    pub starts: f64,
+    pub days: f64,
+    pub fed: f64,
+    pub lots: Vec<BlendLot>,
 }
 
 /// A source's coal in a period, or, over a whole run, in all of them.
@@ -70,19 +116,27 @@ pub struct BlendCoal {
     pub rejects: f64,
     pub not_placed: f64,
     pub clean: Option<f64>,
+    pub plan: Option<BlendCoalPlanned>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BlendPeriod {
     pub label: String,
+    /// Its first and last day.
+    pub from: String,
+    pub to: String,
     pub made: Vec<BlendMade>,
     pub coal: Vec<BlendCoal>,
+    /// None run, or the scenario has no plant.
+    pub campaigns: Vec<BlendCampaign>,
 }
 
 /// A scenario's blend: its state, and with it what it came to.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct BlendView {
     pub state: BlendState,
+    /// Whether it was blended with a plant, so there's a campaign plan beside the ideal.
+    pub planned: bool,
     pub qualities: Vec<BlendQuality>,
     pub products: Vec<BlendProduct>,
     pub periods: Vec<BlendPeriod>,
@@ -172,23 +226,38 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
         .collect::<Vec<_>>();
 
     let labels = once(&period);
-    let mut periods: Vec<BlendPeriod> = labels.iter().map(|l| BlendPeriod { label: l.clone(), made: Vec::new(), coal: Vec::new() }).collect();
+    let (from, to) = (words(p.0, "From"), words(p.0, "To"));
+    let day = |l: &String, of: &[String]| period.iter().position(|x| x == l).map(|r| of[r].clone()).unwrap_or_default();
+    let mut periods: Vec<BlendPeriod> = labels.iter().map(|l| BlendPeriod { label: l.clone(), from: day(l, &from), to: day(l, &to), made: Vec::new(), coal: Vec::new(), campaigns: Vec::new() }).collect();
     let place = |l: &String| labels.iter().position(|x| x == l);
     let by_quality = |t: &Read<'_>, prefix: &str| -> Vec<Vec<Option<f64>>> { qualities.iter().map(|q| t.numbers(&format!("{prefix}{q}"))).collect() };
     let at = |columns: &[Vec<Option<f64>>], r: usize| columns.iter().map(|c| c[r]).collect::<Vec<_>>();
     let (tonnes, made_q, densest, costs, why) = (p.tonnes("Tonnes"), by_quality(&p, ""), p.numbers("Densest cut used"), p.tonnes("Highest cut costs"), words(p.0, "Why"));
+    let planned = p.0.columns.iter().any(|c| c.name == "Plan tonnes");
+    let (at_densities, plan_tonnes, plan_q) = (p.tonnes("At plant densities"), p.tonnes("Plan tonnes"), by_quality(&p, "Plan "));
+    let plan_why = if planned { words(p.0, "Plan why") } else { Vec::new() };
+    let (plan_came_to, plan_worth) = (s.numbers("Plan came to"), s.numbers("Plan worth of easing by one"));
     for r in 0..period.len() {
         let Some(k) = place(&period[r]) else { continue };
-        periods[k].made.push(BlendMade { tonnes: tonnes[r], qualities: at(&made_q, r), densest: densest[r], cut_costs: costs[r], why: why[r].clone(), specs: Vec::new() });
+        let plan = planned.then(|| BlendPlanned { at_densities: at_densities[r], tonnes: plan_tonnes[r], qualities: at(&plan_q, r), why: plan_why[r].clone(), specs: Vec::new() });
+        periods[k].made.push(BlendMade { tonnes: tonnes[r], qualities: at(&made_q, r), densest: densest[r], cut_costs: costs[r], why: why[r].clone(), specs: Vec::new(), plan });
     }
     for r in 0..s_period.len() {
         let (Some(k), Some(p)) = (place(&s_period[r]), names.iter().position(|n| *n == s_product[r])) else { continue };
-        periods[k].made[p].specs.push(BlendMet { came_to: came_to[r], worth: worth[r], unmet: said[r].starts_with("no coal meets") });
+        let made = &mut periods[k].made[p];
+        made.specs.push(BlendMet { came_to: came_to[r], worth: worth[r], unmet: said[r].starts_with("no coal meets") });
+        if let Some(plan) = &mut made.plan {
+            // Why none was made is in its own words; which spec no campaign meets isn't kept apart.
+            plan.specs.push(BlendMet { came_to: plan_came_to[r], worth: plan_worth[r], unmet: false });
+        }
     }
     let (c_period, source) = (words(c.0, "Period"), words(c.0, "Source"));
     let (fed, stone, fallback, rejects, left) = (c.tonnes("Tonnes"), c.tonnes("Stone"), c.tonnes("On a default curve"), c.tonnes("Rejects"), c.tonnes("Not placed"));
     let (raw, reserves, clean) = (by_quality(&c, "Raw "), by_quality(&c, "Reserves "), c.numbers("Reserves clean coal"));
     let into: Vec<Vec<f64>> = names.iter().map(|n| c.tonnes(&format!("Into {n}"))).collect();
+    let plan_into: Vec<Vec<f64>> = names.iter().map(|n| c.tonnes(&format!("Plan into {n}"))).collect();
+    let (plan_rejects, plan_left) = (c.tonnes("Plan rejects"), c.tonnes("Plan not placed"));
+    let group = if planned { words(c.0, "Feed group") } else { Vec::new() };
     for r in 0..c_period.len() {
         let Some(k) = place(&c_period[r]) else { continue };
         periods[k].coal.push(BlendCoal {
@@ -202,10 +271,32 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
             rejects: rejects[r],
             not_placed: left[r],
             clean: clean[r],
+            plan: planned.then(|| BlendCoalPlanned { group: group[r].clone(), into: plan_into.iter().map(|v| v[r]).collect(), rejects: plan_rejects[r], not_placed: plan_left[r] }),
         });
     }
+    if let Some(t) = blend_table(project, id, CAMPAIGNS_TABLE).filter(|_| planned) {
+        for (k, c) in campaigns_of(&Read(t), &qualities).into_iter().filter_map(|(period, c)| Some((place(&period)?, c))) {
+            periods[k].campaigns.push(c);
+        }
+    }
     let qualities = qualities.into_iter().map(|name| BlendQuality { approximate: approximate(&name), name }).collect();
-    Ok(BlendView { state, qualities, products, periods })
+    Ok(BlendView { state, planned, qualities, products, periods })
+}
+
+/// The campaigns written, each with its period.
+fn campaigns_of(t: &Read<'_>, qualities: &[String]) -> Vec<(String, BlendCampaign)> {
+    let text = |name: &str| words(t.0, name);
+    let (period, group, into, second, from, to) = (text("Period"), text("Feed group"), text("Into"), text("Second into"), text("From"), text("To"));
+    let (density, second_density) = (t.tonnes("Density"), t.numbers("Second density"));
+    let (starts, days, fed) = (t.tonnes("Start day"), t.tonnes("Days"), t.tonnes("Fed"));
+    let made = ["Made", "Second made"].map(|m| (t.tonnes(m), qualities.iter().map(|q| t.numbers(&format!("{m} {q}"))).collect::<Vec<_>>()));
+    let lot = |product: &str, l: usize, r: usize| BlendLot { product: product.into(), tonnes: made[l].0[r], qualities: made[l].1.iter().map(|q| q[r]).collect() };
+    (0..period.len())
+        .map(|r| {
+            let lots = std::iter::once(lot(&into[r], 0, r)).chain((!second[r].is_empty()).then(|| lot(&second[r], 1, r))).collect();
+            (period[r].clone(), BlendCampaign { group: group[r].clone(), density: density[r], second_density: second_density[r], from: from[r].clone(), to: to[r].clone(), starts: starts[r], days: days[r], fed: fed[r], lots })
+        })
+        .collect()
 }
 
 /// One source's coal by density, lightest first and stone last: in one period, by its name, or over all of them.
