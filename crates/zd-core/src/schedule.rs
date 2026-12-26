@@ -68,6 +68,9 @@ pub struct Schedule {
     /// How the coal washes (0135): curves by seam or place. An input, as the coal is the same in every scenario.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub washability: Option<ObjectId>,
+    /// How it's blended (0135, CB2): empty, again as it's run or an input changes; `by hand`, when asked; `off`, not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub blend: String,
     /// The layer its results are written on; empty is the schedule's own layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,

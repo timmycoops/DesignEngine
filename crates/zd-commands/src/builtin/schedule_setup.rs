@@ -531,7 +531,13 @@ pub struct SetScheduleParams {
     /// The layer its results go on.
     #[serde(default)]
     pub layer: Option<String>,
+    /// How it's blended (0135): `automatic`, `by hand` or `off`.
+    #[serde(default)]
+    pub blend: Option<String>,
 }
+
+/// How a scenario may be blended, as a schedule holds it and in words.
+pub(crate) const BLEND_MODES: [(&str, &str); 3] = [("", "automatic"), ("by hand", "by hand"), ("off", "off")];
 
 impl Command for SetSchedule {
     type Params = SetScheduleParams;
@@ -542,7 +548,7 @@ impl Command for SetSchedule {
             name: Self::NAME,
             summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, feed and washability",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
+            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
         }
     }
@@ -583,6 +589,11 @@ impl Command for SetSchedule {
         if let Some(l) = &p.layer {
             next.layer = l.trim().to_string();
             said.push(format!("results on {}", if next.layer.is_empty() { SCHEDULES_LAYER } else { &next.layer }));
+        }
+        if let Some(w) = &p.blend {
+            let (held, words) = BLEND_MODES.into_iter().find(|(_, words)| w.trim().eq_ignore_ascii_case(words)).ok_or_else(|| CommandError::Invalid(format!("blend is {w:?}: automatic, by hand or off")))?;
+            next.blend = held.into();
+            said.push(format!("blended {words}").replace("blended off", "not blended"));
         }
         if next == **s {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
@@ -1075,7 +1086,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "feed", "washability"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });

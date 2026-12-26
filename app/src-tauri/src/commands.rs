@@ -338,6 +338,28 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
     .await?
 }
 
+/// A scenario's blend for its Blend page (decision 0135, CB2): its state, and each period's products and coal.
+#[tauri::command]
+pub async fn schedule_blend(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlendView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_view(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// One source's coal by density in a scenario's blend, in one period or over the run (CB2).
+#[tauri::command]
+pub async fn schedule_blend_fractions(schedule: ObjectId, source: String, period: Option<String>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::BlendFraction>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_fractions(app.session.project(), schedule, &source, period.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// A period's figure for a process traced to the tasks in it, their leaves, the table's rows and the solids, each step
 /// checked (decision 0123, SS4).
 #[tauri::command]

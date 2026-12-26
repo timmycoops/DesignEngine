@@ -31,7 +31,7 @@ pub struct TreeScenario {
 }
 
 /// An input under Inputs: the reserves table a scenario digs from (`deposit`), a calendars or downtime table, a
-/// parameter table, or a starting surface; with the scenarios that read it, in the project's order.
+/// parameter table, a starting surface or a washability table (0135); with the scenarios that read it, in the project's order.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TreeInput {
     pub role: String,
@@ -47,7 +47,7 @@ pub struct ScheduleTreeView {
 }
 
 /// The parts the tree lists, in the setup's order, and the input role each shared one is listed under.
-const TREE_PARTS: [(&str, Option<&str>); 15] = [
+const TREE_PARTS: [(&str, Option<&str>); 18] = [
     ("table", Some("deposit")),
     ("surface", Some("surface")),
     ("calendars", Some("calendars")),
@@ -63,10 +63,13 @@ const TREE_PARTS: [(&str, Option<&str>); 15] = [
     ("sorts", None),
     ("periods", None),
     ("fields", None),
+    ("products", None),
+    ("feed", None),
+    ("washability", Some("washability")),
 ];
 
 /// The roles in the order the tree lists them.
-const ROLES: [&str; 5] = ["deposit", "calendars", "downtime", "parameters", "surface"];
+const ROLES: [&str; 6] = ["deposit", "calendars", "downtime", "parameters", "surface", "washability"];
 
 /// The Schedule side's tree (0130, S2).
 pub fn schedule_tree(held: &SetupCache, project: &Project) -> ScheduleTreeView {

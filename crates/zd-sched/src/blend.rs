@@ -9,6 +9,10 @@
 //! Products are made in rank order: the first rank's tonnes are the most there can be, then the next's with the first
 //! held, and so on; products of one rank are made the most of together.
 //!
+//! A product may have a highest cut, the densest it may be washed at (CB2). Only fractions that float at it or lighter go
+//! into it: one the cut falls inside is left out whole, as nothing says how it splits, and coal past the plant isn't
+//! held to it.
+//!
 //! **Coal adds up by construction.** Only what goes into products comes from the solver; rejects and coal not placed
 //! are what's left of each source, so products, rejects and coal not placed are the source's tonnes.
 
@@ -81,6 +85,18 @@ pub struct Product {
     pub specs: Vec<Spec>,
     /// The most of it that can be sold in the period, if there's a limit.
     pub most_tonnes: Option<f64>,
+    /// The highest density it may be washed at, if there's a limit.
+    pub highest_cut: Option<f64>,
+}
+
+/// Two densities are one cut within this.
+pub const SAME_CUT: f64 = 1e-6;
+
+impl Product {
+    /// Whether a fraction may be washed into it: all of them with no highest cut, else those that float at it or lighter.
+    pub fn takes(&self, f: &Fraction) -> bool {
+        self.highest_cut.is_none_or(|cut| f.to.is_some_and(|to| to <= cut + SAME_CUT))
+    }
 }
 
 /// A linear programme: the most of `gain · x`, every `x` 0 or more, each row's sum at most its limit.
@@ -130,8 +146,20 @@ pub struct Made {
     pub parts: Vec<Part>,
     pub specs: Vec<Met>,
     /// Where none was made: the specs no coal here meets on its own, by index; empty where each can be met but not
-    /// all together, or the coal went to a product before it.
+    /// all together, or the coal went to a product before it. A highest cut counts: only what it lets in may meet one.
     pub unmet: Vec<usize>,
+    /// Tonnes more its rank would make with no highest cut on this product; 0 where the cut holds nothing back.
+    pub cut_adds: f64,
+    /// Whether any coal here may go into it at all; false where every fraction is heavier than its highest cut.
+    pub open: bool,
+}
+
+impl Made {
+    /// The densest coal washed into it: none where nothing was, and none within for sinks or stone.
+    pub fn densest(&self, sources: &[Source]) -> Option<Option<f64>> {
+        let used = self.parts.iter().flat_map(|a| a.washed.iter().zip(&sources[a.source].fractions)).filter(|(t, _)| **t > 0.0).map(|(_, f)| f.to);
+        used.reduce(|a, b| Some(a?.max(b?)))
+    }
 }
 
 /// Where a source's coal went: these and its parts in products add up to its tonnes.
@@ -172,6 +200,7 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
     };
     let mut x = vec![0.0; flows.len()];
     let mut worth: Vec<Vec<f64>> = products.iter().map(|p| vec![0.0; p.specs.len()]).collect();
+    let mut cut_adds = vec![0.0; products.len()];
     if total > 0.0 {
         // In parts of the period's coal, so the solver's tolerances are parts of it too.
         let mut rows = source_rows(sources, &flows, total);
@@ -188,6 +217,14 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
             }
             if let Some(most) = product.most_tonnes {
                 rows.push((tonnes_of(&flows, p, 1.0), most / total));
+            }
+        }
+        // A fraction over a product's highest cut has a row holding it at none, so its price says whether that costs any.
+        let mut barred: Vec<Vec<usize>> = vec![Vec::new(); products.len()];
+        for (i, f) in flows.iter().enumerate() {
+            if f.fraction.is_some_and(|k| !products[f.product].takes(&sources[f.source].fractions[k])) {
+                barred[f.product].push(rows.len());
+                rows.push((vec![(i, 1.0)], 0.0));
             }
         }
         let mut ranks: Vec<u32> = products.iter().map(|p| p.rank).collect();
@@ -207,13 +244,22 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
             }
             // The rank held at what it made, a hair under so the next rank's programme has room for the rounding.
             let held: f64 = (0..products.len()).filter(|p| products[*p].rank == rank).map(made).sum();
+            for p in (0..products.len()).filter(|p| products[*p].rank == rank && barred[*p].iter().any(|r| solved.worth[*r] > 1e-9)) {
+                // The same again with this product's cut let go: no flow is over all the coal there is.
+                let mut free = lp.clone();
+                barred[p].iter().for_each(|r| free.rows[*r].1 = 1.0);
+                let most: f64 = solver.most(&free)?.x.iter().zip(&free.gain).map(|(v, g)| v * g).sum();
+                cut_adds[p] = if most - held > NOTHING { (most - held) * total } else { 0.0 };
+            }
             let terms = flows.iter().enumerate().filter(|(_, f)| products[f.product].rank == rank).map(|(i, f)| (i, -f.gives)).collect();
             rows.push((terms, -(held - NOTHING * 1e-2).max(0.0)));
             x = solved.x;
         }
         x.iter_mut().for_each(|v| *v = if *v < NOTHING { 0.0 } else { *v * total });
     }
-    Ok(told(sources, products, qualities, &flows, &x, &worth))
+    let mut blend = told(sources, products, qualities, &flows, &x, &worth);
+    blend.products.iter_mut().zip(cut_adds).for_each(|(m, adds)| m.cut_adds = adds);
+    Ok(blend)
 }
 
 fn check(sources: &[Source], products: &[Product]) -> Result<usize, String> {
@@ -242,6 +288,9 @@ fn check(sources: &[Source], products: &[Product]) -> Result<usize, String> {
         }
         if p.most_tonnes.is_some_and(|m| !m.is_finite() || m < 0.0) {
             return Err(format!("{}'s most tonnes isn't a tonnage", p.name));
+        }
+        if p.highest_cut.is_some_and(|c| !c.is_finite() || c <= 0.0) {
+            return Err(format!("{}'s highest cut isn't a density", p.name));
         }
     }
     Ok(qualities)
@@ -300,8 +349,9 @@ fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flo
         };
         let qualities: Vec<Option<f64>> = (0..qualities).map(of).collect();
         let specs = product.specs.iter().enumerate().filter_map(|(s, spec)| Some(Met { spec: s, value: qualities[spec.quality]?, worth: worth[p][s] })).collect();
-        let unmet = if tonnes > 0.0 { Vec::new() } else { (0..product.specs.len()).filter(|s| !any_meets(sources, &product.specs[*s])).collect() };
-        made.push(Made { tonnes, qualities, parts, specs, unmet });
+        let unmet = if tonnes > 0.0 { Vec::new() } else { (0..product.specs.len()).filter(|s| !any_meets(sources, product, &product.specs[*s])).collect() };
+        let open = sources.iter().filter(|s| s.tonnes > 0.0).any(|s| s.bypass || s.fractions.iter().any(|f| f.mass > 0.0 && product.takes(f)));
+        made.push(Made { tonnes, qualities, parts, specs, unmet, cut_adds: 0.0, open });
     }
     let left = sources
         .iter()
@@ -319,11 +369,13 @@ fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flo
     Blend { products: made, sources: left }
 }
 
-/// Whether some coal here meets a spec on its own: floats at any density, or the coal as dug.
-fn any_meets(sources: &[Source], spec: &Spec) -> bool {
+/// Whether some coal here meets a product's spec on its own: floats at any density its highest cut lets in, or the coal
+/// as dug.
+fn any_meets(sources: &[Source], product: &Product, spec: &Spec) -> bool {
     sources.iter().filter(|s| s.tonnes > 0.0).any(|s| {
         let (mut mass, mut sum) = (0.0, 0.0);
-        s.fractions.iter().filter(|f| f.mass > 0.0).any(|f| {
+        let as_dug = s.bypass && spec.limit.over(s.raw(spec.quality)) <= 1e-9;
+        as_dug || s.fractions.iter().filter(|f| f.mass > 0.0 && product.takes(f)).any(|f| {
             mass += f.mass;
             sum += f.mass * f.qualities[spec.quality];
             spec.limit.over(sum / mass) <= 1e-9

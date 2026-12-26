@@ -3,10 +3,12 @@
 //!
 //! - **Products**, a row a spec: `product`, `rank` (1 made first; products of one rank made together; none given
 //!   anywhere, the order they're listed), `quality`, `at least`, `at most`, `efficiency` (the % of what floats that the
-//!   plant recovers, 100 with none given). A product's rank and efficiency go on any one of its rows.
+//!   plant recovers, 100 with none given), `highest cut` (the densest it may be washed at, any with none given). A
+//!   product's rank, efficiency and highest cut go on any one of its rows.
 //! - **Feed**, a row a process that digs coal: `process`, `tonnes` (the field fed, the process's own with none given),
 //!   `raw` (the fields holding the reserves' own qualities of it, `ash: rom_ash`, to check the curves by), `stone` (the
-//!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `source` (the levels, groupings or fields
+//!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `clean` (the field of the reserves' own clean
+//!   coal, to set beside what the blend makes), `source` (the levels, groupings or fields
 //!   a source is kept apart by, the table's lowest level with none given) and `bypass` (`yes`, or which coal in filter
 //!   words, may be sold past the plant).
 //! - **Washability**, a row a density fraction, lightest first: the columns before `density` say which coal a curve is
@@ -18,18 +20,16 @@ use std::collections::BTreeMap;
 
 use zd_core::{ColumnValues, Table};
 
-use crate::blend::{Fraction, Limit};
+use crate::blend::{Fraction, Limit, SAME_CUT};
 use crate::inputs::{optional, words_or_empty};
 
-pub const PRODUCT_COLUMNS: [&str; 7] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "note"];
-pub const FEED_COLUMNS: [&str; 8] = ["process", "tonnes", "raw", "stone", "stone qualities", "source", "bypass", "note"];
+pub const PRODUCT_COLUMNS: [&str; 8] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#", "note"];
+pub const FEED_COLUMNS: [&str; 9] = ["process", "tonnes", "raw", "stone", "stone qualities", "clean", "source", "bypass", "note"];
 /// A new Washability table's: a site puts its own levels before `density` where it would rather, and more qualities after.
 pub const WASHABILITY_COLUMNS: [&str; 4] = ["where", "density#", "mass#", "ash#"];
 
 /// Curves are held to add up to 100 % within this, a lab's rounding; what's off is spread over the curve.
 const ROUNDING: f64 = 0.5;
-/// Two densities are one cut within this.
-const SAME_CUT: f64 = 1e-6;
 
 /// A quality that doesn't blend by simple averaging (0135, decision 10): averaged by mass all the same, and marked.
 pub fn approximate(quality: &str) -> bool {
@@ -46,6 +46,8 @@ pub struct ProductRows {
     pub rank: u32,
     /// Over 0 to 1.
     pub efficiency: f64,
+    /// The densest it may be washed at; none, any.
+    pub highest_cut: Option<f64>,
     pub specs: Vec<(String, Limit)>,
 }
 
@@ -65,24 +67,29 @@ fn number(table: &Table, name: &str, r: usize, what: &str) -> Result<Option<f64>
 pub fn products_from_table(table: &Table) -> Result<Vec<ProductRows>, String> {
     let (names, qualities) = (words_or_empty(table, "product"), words_or_empty(table, "quality"));
     let mut out: Vec<(ProductRows, Option<f64>, Option<f64>)> = Vec::new();
+    // A density as t/m³: 160 or 1,600 would limit nothing without a word.
+    let density = |x: f64| (1.0..=3.0).contains(&x);
     for r in 0..table.rows() {
         let at = format!("products row {}", r + 1);
         let get = |name: &str| number(table, name, r, &at);
-        let (rank, least, most, efficiency) = (get("rank")?, get("at least")?, get("at most")?, get("efficiency")?);
+        let (rank, least, most, efficiency, cut) = (get("rank")?, get("at least")?, get("at most")?, get("efficiency")?, get("highest cut")?);
         let (name, quality) = (&names[r], &qualities[r]);
         if name.is_empty() {
-            if quality.is_empty() && [rank, least, most, efficiency].iter().all(Option::is_none) {
+            if quality.is_empty() && [rank, least, most, efficiency, cut].iter().all(Option::is_none) {
                 continue;
             }
             return Err(format!("{at}: say which product it's a spec of"));
         }
         let k = out.iter().position(|(p, ..)| p.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
-            out.push((ProductRows { name: name.clone(), row: r + 1, rank: 0, efficiency: 1.0, specs: Vec::new() }, None, None));
+            out.push((ProductRows { name: name.clone(), row: r + 1, rank: 0, efficiency: 1.0, highest_cut: None, specs: Vec::new() }, None, None));
             out.len() - 1
         });
         let (p, ranked, efficient) = &mut out[k];
-        // Its rank and efficiency on any one of its rows; two that differ are refused.
-        for (what, given, held) in [("rank", rank, ranked), ("efficiency", efficiency, efficient)] {
+        if let Some(x) = cut.filter(|x| !density(*x)) {
+            return Err(format!("{at}: {name}'s highest cut is {x}: a density from 1 to 3, like 1.6"));
+        }
+        // Its rank, efficiency and highest cut on any one of its rows; two that differ are refused.
+        for (what, given, held) in [("rank", rank, ranked), ("efficiency", efficiency, efficient), ("highest cut", cut, &mut p.highest_cut)] {
             match (given, *held) {
                 (Some(x), Some(h)) if x != h => return Err(format!("{at}: {name}'s {what} is {x}, and {h} on a row above")),
                 (Some(x), _) => *held = Some(x),
@@ -151,6 +158,8 @@ pub struct Feed {
     pub raw: BTreeMap<String, String>,
     pub stone: Option<String>,
     pub stone_qualities: BTreeMap<String, f64>,
+    /// The reserves' own clean-coal field.
+    pub clean: Option<String>,
     pub source: Vec<String>,
     pub bypass: Bypass,
 }
@@ -158,11 +167,11 @@ pub struct Feed {
 /// The Feed table read, empty rows passed over.
 pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
     let col = |name: &str| words_or_empty(table, name);
-    let (process, tonnes, raw, stone, stone_q, source, bypass) = (col("process"), col("tonnes"), col("raw"), col("stone"), col("stone qualities"), col("source"), col("bypass"));
+    let (process, tonnes, raw, stone, stone_q, clean, source, bypass) = (col("process"), col("tonnes"), col("raw"), col("stone"), col("stone qualities"), col("clean"), col("source"), col("bypass"));
     let mut out: Vec<Feed> = Vec::new();
     for r in 0..table.rows() {
         let say = |e: String| format!("feed row {}: {e}", r + 1);
-        let cells = [&process[r], &tonnes[r], &raw[r], &stone[r], &stone_q[r], &source[r], &bypass[r]];
+        let cells = [&process[r], &tonnes[r], &raw[r], &stone[r], &stone_q[r], &clean[r], &source[r], &bypass[r]];
         if cells.iter().all(|c| c.is_empty()) {
             continue;
         }
@@ -193,6 +202,7 @@ pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
             raw: pairs(&raw[r], "raw")?,
             stone: some(&stone[r]),
             stone_qualities,
+            clean: some(&clean[r]),
             source: source[r].split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from).collect(),
             bypass,
         });
@@ -356,13 +366,14 @@ mod tests {
 
     #[test]
     fn products_are_read_a_row_a_spec() {
-        let t = table(&["product", "rank#", "quality", "at least#", "at most#", "efficiency#"], &[&["Coking", "1", "ash", "", "10", "95"], &["", "", "", "", "", ""], &["coking", "", "csn", "6", "", ""], &["Thermal", "2", "ash", "12", "25", ""]]);
+        let t = table(&["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#"], &[&["Coking", "1", "ash", "", "10", "95"], &["", "", "", "", "", ""], &["coking", "", "csn", "6", "", "", "1.6"], &["Thermal", "2", "ash", "12", "25", ""]]);
         let p = products_from_table(&t).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!((p[0].name.as_str(), p[0].rank, p[0].efficiency), ("Coking", 1, 0.95));
         assert_eq!(p[0].specs, [("ash".to_string(), Limit::AtMost(10.0)), ("csn".to_string(), Limit::AtLeast(6.0))]);
         assert_eq!(p[1].specs, [("ash".to_string(), Limit::AtLeast(12.0)), ("ash".to_string(), Limit::AtMost(25.0))]);
         assert_eq!((p[1].rank, p[1].efficiency, p[1].row), (2, 1.0, 4));
+        assert_eq!((p[0].highest_cut, p[1].highest_cut), (Some(1.6), None), "on any one of its rows");
         // No ranks anywhere: the order they're listed.
         let p = products_from_table(&table(&["product", "quality", "at most#"], &[&["B", "ash", "10"], &["A", "ash", "20"]])).unwrap();
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.rank)).collect::<Vec<_>>(), [("B", 1), ("A", 2)]);
@@ -370,7 +381,7 @@ mod tests {
 
     #[test]
     fn a_product_row_that_does_not_read_is_refused_by_its_row() {
-        let refused = |rows: &[&[&str]]| products_from_table(&table(&["product", "rank", "quality", "at least", "at most", "efficiency"], rows)).unwrap_err();
+        let refused = |rows: &[&[&str]]| products_from_table(&table(&["product", "rank", "quality", "at least", "at most", "efficiency", "highest cut"], rows)).unwrap_err();
         assert!(refused(&[]).contains("has no products"));
         assert_eq!(refused(&[&["", "", "ash", "", "10"]]), "products row 1: say which product it's a spec of");
         assert_eq!(refused(&[&["A", "", "ash"]]), "products row 1: A's ash has no limit: give it an at least or an at most");
@@ -379,6 +390,8 @@ mod tests {
         assert_eq!(refused(&[&["A", "1", "ash", "", "10"], &["B", "", "ash", "", "20"]]), "products row 2: B has no rank and other products have: give it one too");
         assert_eq!(refused(&[&["A", "", "ash", "", "ten"]]), "products row 1: at most is \"ten\", a number");
         assert_eq!(refused(&[&["A", "", "ash", "", "10", "0.95"]]), "products row 1: A's efficiency is 0.95: a percentage, like 95");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "1600"]]), "products row 1: A's highest cut is 1600: a density from 1 to 3, like 1.6");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "1.6"], &["A", "", "s", "", "1", "", "1.7"]]), "products row 2: A's highest cut is 1.7, and 1.6 on a row above");
     }
 
     #[test]
