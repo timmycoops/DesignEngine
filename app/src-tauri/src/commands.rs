@@ -494,6 +494,28 @@ pub async fn schedule_places(schedule: ObjectId, solids: Vec<ObjectId>, state: S
     .await?
 }
 
+/// What a schedule's pits stack and what it's called, with names suggested for what has none (0134, DP4).
+#[tauri::command]
+pub async fn schedule_name_stacks(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::NameStacksView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_name_stacks(app.session.setups(), app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// A level's shared names on the pit, and the places that want one (0134, DP4).
+#[tauri::command]
+pub async fn schedule_names_on_pit(schedule: ObjectId, level: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::NamesOnPitView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_names_on_pit(app.session.setups(), app.session.project(), schedule, &level).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// The scheduled table's words as a path line names them (0133), whether or not the check passes.
 #[tauri::command]
 pub async fn schedule_path_words(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathWordsView, String> {

@@ -2,7 +2,7 @@ import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, S
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -14,6 +14,7 @@ import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
 import { DependencyLines, RULE_COLOURS } from './DependencyPad';
+import { colourAt, WANTS_NAME } from './nameLook';
 import { ReleasePanel } from './ScheduleRelease';
 import { lineGaps } from './releaseSteps';
 import { dependenciesSheet, type DependenciesSheet, onDependenciesSheet, showDependenciesSheet } from '@/workspace/releaseSheet';
@@ -108,10 +109,12 @@ type Reach =
   | { unit: string; ratesRow?: undefined; pathRow?: undefined; ruleRow?: undefined }
   | { ruleRow: number; ratesRow?: undefined; pathRow?: undefined; unit?: undefined; loop?: undefined }
   /** The loop the dependencies make (0134, DP3). */
-  | { loop: true; ruleRow?: undefined; ratesRow?: undefined; pathRow?: undefined; unit?: undefined };
+  | { loop: true; ruleRow?: undefined; ratesRow?: undefined; pathRow?: undefined; unit?: undefined }
+  /** A level's shared names, or one of them, and what wants one (0134, DP4). */
+  | { names: string; only: string | null; ruleRow?: undefined; ratesRow?: undefined; pathRow?: undefined; unit?: undefined };
 const NONE_DRAWN: readonly string[] = [];
 const ReachContext = createContext<{ asked: Reach | null; ask: (r: Reach | null) => void; ids: readonly string[] } | null>(null);
-const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit && a.ruleRow === b.ruleRow && ('loop' in a && a.loop) === ('loop' in b && b.loop);
+const sameReach = (a: Reach | null, b: Reach | null) => !!a && !!b && a.ratesRow === b.ratesRow && a.pathRow === b.pathRow && a.unit === b.unit && a.ruleRow === b.ruleRow && ('loop' in a && a.loop) === ('loop' in b && b.loop) && ('names' in a ? 'names' in b && a.names === b.names && a.only === b.only : !('names' in b));
 
 /** A Show on the pit toggle: lit while its reach is shown. */
 function ShowReach({ reach, label, row }: { reach: Reach; label: string; row?: boolean }) {
@@ -284,6 +287,29 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     }
     reachWas.current = true;
     let live = true;
+    if ('names' in reach) {
+      const { names: level, only } = reach;
+      scheduleNamesOnPit(view.id, level)
+        .then((r) => {
+          if (!live) return;
+          // Each name its colour, or one asked for alone; what wants a name always red, and what needs none laid flat.
+          const one = only === null ? -1 : r.names.findIndex((x) => same(x, only));
+          const keep = r.ids.flatMap((id, k) => (one < 0 || r.of[k] === one || r.of[k] < 0 ? [[id, r.of[k]] as const] : []));
+          const paint = new Map(keep.map(([id, k]) => [id, k < 0 ? WANTS_NAME : colourAt(k)]));
+          setReachIds(keep.map(([id]) => id));
+          viewportNow()?.showReach({ levelOf: new Map(keep.map(([id]) => [id, 2])), colour: colourAt(0), paint, flat: keep.length > 0 });
+          const what = one >= 0 ? `${r.names[one]} on the pit` : `${r.names.length} shared name${r.names.length === 1 ? '' : 's'} on the pit: ${r.leaves[0].toLocaleString()} leaves named`;
+          sayReach(ok(`${what}${r.leaves[1] ? `; ${r.leaves[1].toLocaleString()} leaves want a name, in red` : ''}`));
+        })
+        .catch((e) => {
+          if (!live) return;
+          setReach(null);
+          setSaid(refused(String(e)));
+        });
+      return () => {
+        live = false;
+      };
+    }
     const asked = 'loop' in reach && reach.loop ? scheduleLoop(view.id).then((l) => l?.reach ?? { ids: [], level: [], leaves: [0, 0] as [number, number], said: 'The dependencies make no loop now' }) : scheduleReach(view.id, reach);
     asked
       .then((r) => {
@@ -1395,6 +1421,7 @@ function DependenciesSheets(props: { view: ScheduleSetupView; edit: Edit; ribbon
   const sheet = useSyncExternalStore(onDependenciesSheet, dependenciesSheet);
   const reach = useContext(ReachContext);
   const t = props.view.tables.find((x) => x.part === 'dependencies');
+  const namesT = props.view.tables.find((x) => x.part === 'names');
   // A rule tried without, then wanted: `no` under its `on`.
   const switchOff = async (rows: number[]) => {
     const at = t ? colIndex(t, 'on') : -1;
@@ -1423,7 +1450,7 @@ function DependenciesSheets(props: { view: ScheduleSetupView; edit: Edit; ribbon
           props.ribbonSlot,
         )}
       {sheet === 'lines' ? (
-        <DependencyLines view={props.view} edit={props.edit} ribbonSlot={props.ribbonSlot} asked={reach?.asked?.ruleRow ?? null} looping={!!reach?.asked && 'loop' in reach.asked} onShow={(ruleRow) => reach?.ask(ruleRow === null ? null : { ruleRow })} drawn={reach?.asked ? reach.ids : NONE_DRAWN} onLoop={() => reach?.ask({ loop: true })} onTable={() => showDependenciesSheet('table')} />
+        <DependencyLines view={props.view} edit={props.edit} ribbonSlot={props.ribbonSlot} asked={reach?.asked?.ruleRow ?? null} looping={!!reach?.asked && 'loop' in reach.asked} onShow={(ruleRow) => reach?.ask(ruleRow === null ? null : { ruleRow })} drawn={reach?.asked ? reach.ids : NONE_DRAWN} onLoop={() => reach?.ask({ loop: true })} onTable={() => showDependenciesSheet('table')} onNames={(names, only) => reach?.ask({ names, only })} namesGrid={namesT ? <SetupGrid t={namesT} rows={allRows(namesT)} edit={props.edit} addLabel="+ Place" /> : null} />
       ) : sheet === 'table' ? <DependenciesPage {...props} /> : <ReleasePanel onSwitchOff={t?.own_rows ? switchOff : null} />}
     </>
   );

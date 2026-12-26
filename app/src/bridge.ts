@@ -1192,6 +1192,38 @@ export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRo
 /** The loop a schedule's dependencies make (0134, DP3): the Dependencies table's rows in it, from 1, and its blocks; null
  *  where they make none. */
 export const scheduleLoop = (schedule: string) => invoke<{ rows: number[]; reach: ReachView } | null>('schedule_loop', { schedule });
+/** A shared name of a scenario: the level it's of, its leaves, and where it's used, in words. */
+export interface SharedNameView {
+  name: string;
+  level: string;
+  leaves: number;
+  uses: string[];
+}
+/** A level the pits stack (0134, DP4): each stretch that goes by its own words, top down, with names suggested. */
+export interface StackLevelView {
+  level: string;
+  /** Only its coal seams want a name. */
+  seams: boolean;
+  /** Every pit goes by the same words. */
+  agree: boolean;
+  stretches: { at: string; blocks: number; words: { word: string; coal: boolean; name: string | null; leaves: number; unnamed: number; place: string }[] }[];
+  suggested: { name: string; new: boolean; place: string; at: string; by_word: boolean; leaves: number }[];
+  /** Its names top down, the suggested ones where they'd go. */
+  order: string[];
+  unmatched: string[];
+  /** Columns of the table that could name them. */
+  columns: { column: string; names: { name: string; place: string }[]; leaves: number; without: number; used: boolean }[];
+  unnamed: number;
+}
+export interface NameStacksView {
+  names: SharedNameView[];
+  /** Rows of the Names table that can't be read, from 1, and why. */
+  refused: [number, string][];
+  levels: StackLevelView[];
+}
+export const scheduleNameStacks = (schedule: string) => invoke<NameStacksView>('schedule_name_stacks', { schedule });
+/** A level's shared names on the pit: each solid's by its place in `names`, -1 for one that wants a name. */
+export const scheduleNamesOnPit = (schedule: string, level: string) => invoke<{ ids: string[]; of: number[]; names: string[]; leaves: [number, number] }>('schedule_names_on_pit', { schedule, level });
 /** Solids as places in the scheduled table, each its words from the top level down; empty for one that isn't in it. */
 export const schedulePlaces = (schedule: string, solids: readonly string[]) => invoke<string[][]>('schedule_places', { schedule, solids });
 

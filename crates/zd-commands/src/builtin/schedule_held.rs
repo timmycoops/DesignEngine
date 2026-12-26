@@ -15,13 +15,16 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
-use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Task, release_logic, tasks_without};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, Task, release_logic, tasks_without};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
 
 /// How many setups are kept: two scenarios looked at in turn.
 const KEPT: usize = 2;
+
+/// The scheduled table, as an object and as it's read, and what its pits stack.
+pub(crate) type KeptStacks = (Arc<Object>, Arc<Table>, Arc<Stacks>);
 
 /// The tables a schedule reads, held.
 #[derive(Clone)]
@@ -255,6 +258,8 @@ struct Held {
     not_ready: Option<(Arc<Table>, Vec<String>)>,
     /// The release logic last worked out with rules left out to try: of which plan, and which rules.
     released: Option<(Weak<Plan>, Vec<usize>, Released)>,
+    /// What a schedule's pits stack, last worked out: at which generation of the project, and for which schedule.
+    stacks: Option<(u64, ObjectId, KeptStacks)>,
     /// How many bases have been made.
     made: usize,
 }
@@ -419,18 +424,24 @@ impl SetupCache {
     /// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of
     /// another case or no leaf of the table left out.
     pub(crate) fn solid_leaves(&self, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &Plan) -> Arc<Vec<SolidLeaf>> {
+        self.solid_leaves_by(project, table_object, t, &plan.levels, || std::borrow::Cow::Borrowed(&plan.words))
+    }
+
+    /// As [`SetupCache::solid_leaves`] with no plan: the table's levels and each leaf's word at each, asked for where the
+    /// leaves aren't kept.
+    pub(crate) fn solid_leaves_by<'w>(&self, project: &Project, table_object: &Arc<Object>, t: &Table, of: &[String], words: impl FnOnce() -> std::borrow::Cow<'w, [Vec<String>]>) -> Arc<Vec<SolidLeaf>> {
         let survey = self.survey(project);
         let last = lock(&self.held).leaves.clone();
-        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == plan.levels) {
+        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == of) {
             return l.leaves.clone();
         }
         let leaves: Arc<Vec<SolidLeaf>> = Arc::new(
-            super::schedule_setup::table_solids(project, table_object, t, plan)
+            super::schedule_setup::table_solids(project, table_object, t, of, &words())
                 .into_iter()
                 .map(|(id, leaf)| SolidLeaf { id: id.to_string(), leaf, top: super::schedule_paths::top_middle(project, id) })
                 .collect(),
         );
-        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: plan.levels.clone(), leaves: leaves.clone() }));
+        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: of.to_vec(), leaves: leaves.clone() }));
         leaves
     }
 
@@ -469,6 +480,20 @@ impl SetupCache {
         let released = Released { logic, linked };
         lock(&self.held).released = Some((Arc::downgrade(plan), off.to_vec(), released.clone()));
         Ok(released)
+    }
+
+    /// What a schedule's pits stack, kept while the project stays as it is: the Names page draws it, then the pit by it.
+    pub(crate) fn stacked(&self, project: &Project, id: ObjectId, make: impl FnOnce() -> Result<KeptStacks, String>) -> Result<KeptStacks, String> {
+        let generation = project.generation();
+        if let Some((g, of, kept)) = &lock(&self.held).stacks
+            && *g == generation
+            && *of == id
+        {
+            return Ok(kept.clone());
+        }
+        let made = make()?;
+        lock(&self.held).stacks = Some((generation, id, made.clone()));
+        Ok(made)
     }
 
     /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.

@@ -114,6 +114,8 @@ fn main() {
             commands::schedule_release_why,
             commands::schedule_path_order,
             commands::schedule_loop,
+            commands::schedule_name_stacks,
+            commands::schedule_names_on_pit,
             commands::schedule_places,
             commands::schedule_path_words,
             commands::schedule_line_fields,

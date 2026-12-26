@@ -6,7 +6,7 @@
 import { startCompletion } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type RuleLinksView, scheduleLoop, schedulePlaces, type ScheduleSetupView, type SetupTableView } from '@/bridge';
 import { Check, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
@@ -16,6 +16,8 @@ import { type DepCtx, depChoicesAt, depExamples, type DepRow, depsOut, depsToTex
 import { type PadsLeft, padSays, usePadText } from './padText';
 import { type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
 import { usePathCtx } from './PathPad';
+import { NamesPage } from './NamesPage';
+import { readNameRows } from './namesText';
 import { partsOf } from './pathLines';
 import { pieceAt, pieceMoved } from './pathText';
 import { lineGaps } from './releaseSteps';
@@ -39,6 +41,8 @@ const USUAL: readonly DepRow[] = ['process order', 'down the stack', 'along the 
 const left: PadsLeft<DepRow> = new Map();
 /** The page each scenario was left on. */
 const pageWas = new Map<string, string>();
+/** The Names page (DP4) among the sets': no set's name has a slash. */
+const NAMES = '/names';
 
 interface SetOf {
   name: string;
@@ -86,6 +90,9 @@ export function DependencyLines(props: {
   drawn: readonly string[];
   onLoop: () => void;
   onTable: () => void;
+  /** A level's shared names drawn on the pit, or one of them, and the table they're stored in (DP4). */
+  onNames: (names: string, only: string | null) => void;
+  namesGrid: ReactNode;
 }) {
   const ctx = useDepCtx(props.view);
   if (!props.view.table) return <div className="text-muted-foreground">No table to schedule yet: pick one on Scenario.</div>;
@@ -93,7 +100,7 @@ export function DependencyLines(props: {
   return <Lines {...props} ctx={ctx} />;
 }
 
-function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, onTable, ctx }: Parameters<typeof DependencyLines>[0] & { ctx: DepCtx }) {
+function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, onTable, onNames, namesGrid, ctx }: Parameters<typeof DependencyLines>[0] & { ctx: DepCtx }) {
   const t = view.tables.find((x) => x.part === 'dependencies');
   const setsT = view.tables.find((x) => x.part === 'sets');
   const sets = useMemo<SetOf[]>(() => {
@@ -102,6 +109,8 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
   }, [setsT]);
   const [page, setPage] = useState(() => pageWas.get(view.id) ?? '');
   const set = sets.find((s) => same(s.name, page)) ?? null;
+  const onNamesPage = page === NAMES;
+  const names = useMemo(() => new Set(readNameRows(view.tables.find((x) => x.part === 'names')).rows.flatMap((r) => (r.name ? [r.name.toLowerCase()] : []))).size, [view]);
   const show = (name: string) => {
     pageWas.set(view.id, name);
     setPage(name);
@@ -201,7 +210,7 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
 
   const [onlyPit, setOnlyPit] = useState('');
   return (
-    <div className="flex flex-col gap-2" data-slot="dependency-lines" data-page={set?.name ?? ''}>
+    <div className="flex flex-col gap-2" data-slot="dependency-lines" data-page={onNamesPage ? NAMES : (set?.name ?? '')}>
       {ribbonSlot &&
         createPortal(
           <RibbonGroup name="Sets" slot="sets-group">
@@ -221,7 +230,7 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
         )}
       <div className="flex flex-wrap items-end gap-1 border-b border-border" role="tablist" aria-label="Sets of dependencies" data-slot="dependency-pages">
         {[...sets.map((s) => s.name), ''].map((name) => {
-          const on = same(name, set?.name ?? '');
+          const on = !onNamesPage && same(name, set?.name ?? '');
           const bad = inIt.some((w) => same(w.set, name));
           return (
             <button
@@ -238,6 +247,17 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
             </button>
           );
         })}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={onNamesPage}
+          className={cn('-mb-px ml-3 rounded-t-md border border-b-0 px-3 py-1', onNamesPage ? 'border-border bg-background font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground')}
+          onClick={() => show(NAMES)}
+          title="What one seam or bench is called in each pit, for the lines of every page"
+          data-slot="dependency-names"
+        >
+          Names <span className="font-normal tabular-nums text-muted-foreground">{names}</span>
+        </button>
       </div>
       {naming && (
         <form
@@ -258,133 +278,139 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
           </PanelButton>
         </form>
       )}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-slot="dependency-uses">
-        {!set ? (
-          <>
-            <span className="text-muted-foreground">{sets.length ? 'Every pit goes by these lines, and what ties one pit to another is written here.' : 'Every pit goes by these lines. A set of its own is for pits that go by others.'}</span>
-            {sets.length > 0 && pits.length > 1 && (
-              <Select className="h-7" aria-label="The pit whose lines stand out" value={onlyPit} onChange={(e) => setOnlyPit(e.target.value)} data-slot="dependency-only-pit">
-                <option value="">All pits</option>
-                {pits.map((p) => (
-                  <option key={p} value={p}>
-                    Only {p}'s lines
-                  </option>
-                ))}
-              </Select>
-            )}
-          </>
-        ) : plain(set) ? (
-          <>
-            <span className="text-muted-foreground">Used by</span>
-            {pits.map((p) => {
-              const other = sets.find((s) => s !== set && uses(s, p));
-              return (
-                <Check
-                  key={p}
-                  checked={uses(set, p)}
-                  disabled={!!other}
-                  onChange={(on) => savePits(set, pits.filter((x) => (same(x, p) ? on : uses(set, x))).join(', '))}
-                  label={`${set.name} used by ${p}`}
-                  title={other ? `${p} uses ${other.name}: a pit goes by one set, so take it off there first` : `${p} goes by ${set.name}'s lines`}
-                  slot="dependency-pit"
-                >
-                  <span className={cn(other && 'text-muted-foreground')}>
-                    {p}
-                    {other && ` (${other.name})`}
-                  </span>
-                </Check>
-              );
-            })}
-            {!set.pits && <span className="text-warning">No pit uses it yet, so it links nothing.</span>}
-          </>
-        ) : (
-          <>
-            <span className="text-muted-foreground">Used by</span>
-            <TextInput
-              className="h-7 w-64"
-              value={typedPits ?? set.pits}
-              onChange={setTypedPits}
-              onKeyDown={(e) => e.key === 'Enter' && typedPits !== null && savePits(set, typedPits)}
-              onBlur={() => typedPits !== null && typedPits !== set.pits && savePits(set, typedPits)}
-              label={`The pits that use ${set.name}`}
-              placeholder="Area: North, East"
-              data-slot="dependency-pits-typed"
-            />
-          </>
-        )}
-      </div>
-      {problem && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/50 px-2 py-1" data-slot="dependency-problem" data-loop={problem.loop ? 'yes' : 'no'} data-rows={problem.rows.join(',')}>
-          <span className="min-w-0 flex-1">
-            {problem.loop ? (
+      {onNamesPage ? (
+        <NamesPage key={view.id} {...{ view, edit, ctx, drawn }} grid={namesGrid} onShow={onNames} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-slot="dependency-uses">
+            {!set ? (
               <>
-                <b className="text-destructive">These lines go round in a loop, so nothing in it could ever start.</b> Change or switch off one of them.
+                <span className="text-muted-foreground">{sets.length ? 'Every pit goes by these lines, and what ties one pit to another is written here.' : 'Every pit goes by these lines. A set of its own is for pits that go by others.'}</span>
+                {sets.length > 0 && pits.length > 1 && (
+                  <Select className="h-7" aria-label="The pit whose lines stand out" value={onlyPit} onChange={(e) => setOnlyPit(e.target.value)} data-slot="dependency-only-pit">
+                    <option value="">All pits</option>
+                    {pits.map((p) => (
+                      <option key={p} value={p}>
+                        Only {p}'s lines
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </>
+            ) : plain(set) ? (
+              <>
+                <span className="text-muted-foreground">Used by</span>
+                {pits.map((p) => {
+                  const other = sets.find((s) => s !== set && uses(s, p));
+                  return (
+                    <Check
+                      key={p}
+                      checked={uses(set, p)}
+                      disabled={!!other}
+                      onChange={(on) => savePits(set, pits.filter((x) => (same(x, p) ? on : uses(set, x))).join(', '))}
+                      label={`${set.name} used by ${p}`}
+                      title={other ? `${p} uses ${other.name}: a pit goes by one set, so take it off there first` : `${p} goes by ${set.name}'s lines`}
+                      slot="dependency-pit"
+                    >
+                      <span className={cn(other && 'text-muted-foreground')}>
+                        {p}
+                        {other && ` (${other.name})`}
+                      </span>
+                    </Check>
+                  );
+                })}
+                {!set.pits && <span className="text-warning">No pit uses it yet, so it links nothing.</span>}
               </>
             ) : (
-              <span className="text-destructive">{problem.said}</span>
-            )}{' '}
-            {inIt.map((w, i) => (
-              <TextButton key={i} tone="primary" className="mr-2" onClick={() => !same(w.set, set?.name ?? '') && show(w.set)} data-slot="dependency-problem-line">
-                {pageWords(w.set)}, line {w.line}
-              </TextButton>
-            ))}
-          </span>
-          {looping && drawn.length > 0 && (
-            <PanelButton onClick={() => zoomTo([...drawn])} data-slot="dependency-loop-zoom">
-              Zoom to it
-            </PanelButton>
+              <>
+                <span className="text-muted-foreground">Used by</span>
+                <TextInput
+                  className="h-7 w-64"
+                  value={typedPits ?? set.pits}
+                  onChange={setTypedPits}
+                  onKeyDown={(e) => e.key === 'Enter' && typedPits !== null && savePits(set, typedPits)}
+                  onBlur={() => typedPits !== null && typedPits !== set.pits && savePits(set, typedPits)}
+                  label={`The pits that use ${set.name}`}
+                  placeholder="Area: North, East"
+                  data-slot="dependency-pits-typed"
+                />
+              </>
+            )}
+          </div>
+          {problem && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/50 px-2 py-1" data-slot="dependency-problem" data-loop={problem.loop ? 'yes' : 'no'} data-rows={problem.rows.join(',')}>
+              <span className="min-w-0 flex-1">
+                {problem.loop ? (
+                  <>
+                    <b className="text-destructive">These lines go round in a loop, so nothing in it could ever start.</b> Change or switch off one of them.
+                  </>
+                ) : (
+                  <span className="text-destructive">{problem.said}</span>
+                )}{' '}
+                {inIt.map((w, i) => (
+                  <TextButton key={i} tone="primary" className="mr-2" onClick={() => !same(w.set, set?.name ?? '') && show(w.set)} data-slot="dependency-problem-line">
+                    {pageWords(w.set)}, line {w.line}
+                  </TextButton>
+                ))}
+              </span>
+              {looping && drawn.length > 0 && (
+                <PanelButton onClick={() => zoomTo([...drawn])} data-slot="dependency-loop-zoom">
+                  Zoom to it
+                </PanelButton>
+              )}
+              {problem.loop && (
+                <PanelButton onClick={() => (looping ? onShow(null) : onLoop())} aria-pressed={looping} title={problem.said} data-slot="dependency-show-loop">
+                  {looping ? 'Shown on the pit' : 'Show it on the pit'}
+                </PanelButton>
+              )}
+            </div>
           )}
-          {problem.loop && (
-            <PanelButton onClick={() => (looping ? onShow(null) : onLoop())} aria-pressed={looping} title={problem.said} data-slot="dependency-show-loop">
-              {looping ? 'Shown on the pit' : 'Show it on the pit'}
-            </PanelButton>
-          )}
-        </div>
-      )}
-      <Pad
-        key={`${view.id}|${set?.name ?? ''}`}
-        {...{ view, edit, ctx, t, stored, asked, drawn, onShow, onTable, problem, incoming }}
-        picked={picks.length > 0}
-        whereIs={whereIs}
-        pageWords={pageWords}
-        set={set}
-        outside={set && pitLevel && plain(set) && set.pits ? { level: pitLevel, pits: items(set.pits) } : null}
-        onlyPit={!set && onlyPit && pitLevel ? { level: pitLevel, pit: onlyPit } : null}
-        between={!set && sets.length > 0}
-        onTaken={() => setIncoming(null)}
-      />
-      <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-2 py-1.5" data-slot="dependency-pick" data-stage={first ? 'then' : 'first'} data-picked={picks.length}>
-        {!first ? (
-          <>
-            <b>From the pit</b>
-            <span className="min-w-0 flex-1">{picks.length ? (place ?? "These aren't one place: pick the same blocks on each strip") : 'Pick what has to be finished first, on the pit.'}</span>
-            <PanelButton disabled={!place} onClick={() => (setFirst(picks), select(null))} data-slot="dependency-pick-first">
-              Finish this first
-            </PanelButton>
-          </>
-        ) : (
-          <>
-            <b>From the pit</b>
-            <span className="min-w-0 flex-1">
-              <code className="font-mono">{firstPlace}</code> before {picks.length ? <code className="font-mono">{place ?? '…'}</code> : <span className="text-warning">… now pick what waits for it, on the pit</span>}
+          <Pad
+            key={`${view.id}|${set?.name ?? ''}`}
+            {...{ view, edit, ctx, t, stored, asked, drawn, onShow, onTable, problem, incoming }}
+            picked={picks.length > 0}
+            whereIs={whereIs}
+            pageWords={pageWords}
+            set={set}
+            outside={set && pitLevel && plain(set) && set.pits ? { level: pitLevel, pits: items(set.pits) } : null}
+            onlyPit={!set && onlyPit && pitLevel ? { level: pitLevel, pit: onlyPit } : null}
+            between={!set && sets.length > 0}
+            onTaken={() => setIncoming(null)}
+          />
+          <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-2 py-1.5" data-slot="dependency-pick" data-stage={first ? 'then' : 'first'} data-picked={picks.length}>
+            {!first ? (
+              <>
+                <b>From the pit</b>
+                <span className="min-w-0 flex-1">{picks.length ? (place ?? "These aren't one place: pick the same blocks on each strip") : 'Pick what has to be finished first, on the pit.'}</span>
+                <PanelButton disabled={!place} onClick={() => (setFirst(picks), select(null))} data-slot="dependency-pick-first">
+                  Finish this first
+                </PanelButton>
+              </>
+            ) : (
+              <>
+                <b>From the pit</b>
+                <span className="min-w-0 flex-1">
+                  <code className="font-mono">{firstPlace}</code> before {picks.length ? <code className="font-mono">{place ?? '…'}</code> : <span className="text-warning">… now pick what waits for it, on the pit</span>}
+                </span>
+                <PanelButton variant="default" disabled={!line} onClick={writeLine} data-slot="dependency-pick-write">
+                  Write the line
+                </PanelButton>
+                <PanelButton variant="ghost" onClick={() => setFirst(null)}>
+                  Start again
+                </PanelButton>
+              </>
+            )}
+            <span className="flex items-center gap-2 text-muted-foreground">
+              by
+              {ctx.slash.map((l) => (
+                <Check key={l} checked={by.includes(l)} disabled={by.length === 1 && by.includes(l)} onChange={(on) => setBy(ctx.slash.filter((x) => (x === l ? on : by.includes(x))))} label={`The places named by their ${l.toLowerCase()}`} title={`Off, it's every ${l.toLowerCase()} there`} slot="dependency-pick-by">
+                  <span>{l.toLowerCase()}</span>
+                </Check>
+              ))}
             </span>
-            <PanelButton variant="default" disabled={!line} onClick={writeLine} data-slot="dependency-pick-write">
-              Write the line
-            </PanelButton>
-            <PanelButton variant="ghost" onClick={() => setFirst(null)}>
-              Start again
-            </PanelButton>
-          </>
-        )}
-        <span className="flex items-center gap-2 text-muted-foreground">
-          by
-          {ctx.slash.map((l) => (
-            <Check key={l} checked={by.includes(l)} disabled={by.length === 1 && by.includes(l)} onChange={(on) => setBy(ctx.slash.filter((x) => (x === l ? on : by.includes(x))))} label={`The places named by their ${l.toLowerCase()}`} title={`Off, it's every ${l.toLowerCase()} there`} slot="dependency-pick-by">
-              <span>{l.toLowerCase()}</span>
-            </Check>
-          ))}
-        </span>
-      </section>
+          </section>
+        </>
+      )}
     </div>
   );
 }

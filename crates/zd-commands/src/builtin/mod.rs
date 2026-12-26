@@ -65,6 +65,7 @@ mod schedule_held;
 mod schedule_named;
 mod schedule_names;
 mod schedule_dependency_pad;
+mod schedule_name_page;
 mod schedule_fields;
 mod schedule_path_edits;
 mod schedule_path_pad;
@@ -152,6 +153,7 @@ pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolyg
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
+pub use schedule_name_page::{NameColumnView, NamePlace, NameStacksView, NamesOnPitView, SetNames, SetNamesParams, SharedNameView, StackLevelView, StackWordView, StretchView, SuggestedView, schedule_name_stacks, schedule_names_on_pit};
 pub use schedule_names::{
     DeleteGrouping, DeleteGroupingParams, DeleteName, DeleteNameParams, DeleteSet, DeleteSetParams, DeleteSort, DeleteSortParams, NameUsesView, SaveGrouping, SaveGroupingParams, SaveName, SaveNameParams, SaveSet, SaveSetParams, SaveSort,
     SaveSortParams, schedule_name_uses,
@@ -335,6 +337,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, SetDependencies);
     registry.register(Module::Reserves, DeleteSet);
     registry.register(Module::Reserves, SaveName);
+    registry.register(Module::Reserves, SetNames);
     registry.register(Module::Reserves, DeleteName);
     registry.register(Module::Reserves, DeleteGrouping);
     registry.register(Module::Reserves, SetRows);

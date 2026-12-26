@@ -140,6 +140,8 @@ pub struct Check {
     pub plan: Option<Arc<Plan>>,
     /// The loop the dependencies make, where that's why the tasks aren't linked.
     pub looped: Option<Arc<Looped>>,
+    /// The schedule's groupings, read whether or not the tasks are linked.
+    pub groups: Arc<Groups>,
     pub capacity: Vec<Capacity>,
     pub unit_hours: Vec<(String, f64)>,
     /// Each rule's links, once the tasks are linked.
@@ -330,6 +332,8 @@ pub struct CheckBase {
     fleet: Result<Arc<Fleet>, (Part, String)>,
     /// The table with its groupings on it as levels; none where it has none.
     with_groups: Option<Table>,
+    /// Those groupings; none where it has none, or they can't be made.
+    groups: Arc<Groups>,
     plan: Result<Arc<Plan>, (Part, String)>,
     looped: Option<Arc<Looped>>,
     /// None where the plan or the fleet stops it.
@@ -447,7 +451,7 @@ impl CheckBase {
             }
         });
 
-        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, plan, looped, assign }
+        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, groups: Arc::new(grouped.unwrap_or_default()), plan, looped, assign }
     }
 
     /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
@@ -488,11 +492,11 @@ impl CheckBase {
                 Err((part, e)) if !e.is_empty() && !matches!(part, Part::Dependencies | Part::Sets | Part::Names) => lines.push(line(*part, TASKS, Err(e.clone()))),
                 _ => lines.push(waits(Part::Rates, TASKS)),
             }
-            return Check { lines, prepared: None, plan: plan.as_ref().ok().cloned(), looped: self.looped.clone(), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
+            return Check { lines, prepared: None, plan: plan.as_ref().ok().cloned(), looped: self.looped.clone(), groups: self.groups.clone(), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(plan.as_ref().ok().map(|p| &**p)) };
         };
         if plan.tasks.is_empty() {
             lines.push(line(Part::Processes, TASKS, Err("no leaf holds a quantity above zero in any process's field.".into())));
-            return Check { lines, prepared: None, plan: Some(plan.clone()), looped: None, capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
+            return Check { lines, prepared: None, plan: Some(plan.clone()), looped: None, groups: self.groups.clone(), capacity: Vec::new(), unit_hours: Vec::new(), rules: rule_links(Some(plan)) };
         }
 
         // Every task with a unit whose path reaches it, and each task's fastest rate there.
@@ -572,7 +576,7 @@ impl CheckBase {
         let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
         let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks };
         let rules = rule_links(Some(&prepared.plan));
-        Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), looped: None, capacity, unit_hours, rules }
+        Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), looped: None, groups: self.groups.clone(), capacity, unit_hours, rules }
     }
 }
 
