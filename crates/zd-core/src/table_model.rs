@@ -1016,7 +1016,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
                     all += w;
                 }
             }
-            (all != 0.0).then(|| sum / all)
+            (all != 0.0).then_some(sum / all)
         }
         FieldRule::Same(SameTotal::Largest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::max),
         FieldRule::Same(SameTotal::Smallest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::min),
@@ -1024,7 +1024,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
         FieldRule::Ratio { of, per } => {
             let (Some(of), Some(per)) = (numbers(of), numbers(per)) else { return None };
             let (top, bottom) = rows.iter().fold((0.0, 0.0), |(a, b), &i| (a + of[i].unwrap_or(0.0), b + per[i].unwrap_or(0.0)));
-            (bottom != 0.0).then(|| top / bottom)
+            (bottom != 0.0).then_some(top / bottom)
         }
         // The areas are those of the `area` in the field's own folder; a field in no folder has none, as before.
         FieldRule::ByBlock(how) => total_by_block(table, *how, values, field.contains('\\').then(|| numbers("area")).flatten(), rows),

@@ -296,7 +296,7 @@ fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flo
         let tonnes = parts.iter().map(|a| a.washed.iter().sum::<f64>() + a.bypassed).fold(0.0, |x, y| x + y);
         let of = |q: usize| {
             let sum: f64 = parts.iter().map(|a| a.washed.iter().zip(&sources[a.source].fractions).map(|(t, f)| t * f.qualities[q]).sum::<f64>() + a.bypassed * sources[a.source].raw(q)).sum();
-            (tonnes > 0.0).then(|| sum / tonnes)
+            (tonnes > 0.0).then_some(sum / tonnes)
         };
         let qualities: Vec<Option<f64>> = (0..qualities).map(of).collect();
         let specs = product.specs.iter().enumerate().filter_map(|(s, spec)| Some(Met { spec: s, value: qualities[spec.quality]?, worth: worth[p][s] })).collect();

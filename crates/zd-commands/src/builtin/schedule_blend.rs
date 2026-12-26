@@ -516,7 +516,7 @@ fn written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Result<[Table
 /// The reserves' own value of a quality over a source's tonnes; none unless all of them have one.
 fn reserves_of(f: &Fed, q: usize) -> Option<f64> {
     let (sum, tonnes) = f.raw[q];
-    (tonnes >= f.tonnes * (1.0 - 1e-9)).then(|| sum / tonnes)
+    (tonnes >= f.tonnes * (1.0 - 1e-9)).then_some(sum / tonnes)
 }
 
 /// What a blend came to in words.

@@ -312,7 +312,7 @@ impl Command for Interrogate {
             let column = if within == EVERY_RL { share } else { column_of(within).0 };
             BlockResult {
                 values: g.codes.iter().cloned().zip(averaged.values).collect(),
-                in_seam: (all > 0.0).then(|| inside / all),
+                in_seam: (all > 0.0).then_some(inside / all),
                 volume: averaged.volume,
                 column,
                 share,
