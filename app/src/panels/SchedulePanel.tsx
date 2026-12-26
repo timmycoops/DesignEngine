@@ -2638,7 +2638,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
     products: 'product, rank, quality, at least, at most, efficiency, highest cut: what its coal is blended into, a row a spec (optional)',
-    feed: 'process, tonnes, stone, source, bypass: which coal goes to the plant (optional)',
+    feed: 'process, tonnes, stone, source, feed group, bypass: which coal goes to the plant (optional)',
+    plant: 'density, shortest campaign, most changes, products a wash: what the plant can run, for the campaign plan (optional)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
@@ -2686,10 +2687,10 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
-                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed') && (
+                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed' || p.part === 'plant') && (
                     <TextButton
                       onClick={() => {
-                        showBlendSheet(p.part as 'products' | 'feed');
+                        showBlendSheet(p.part as 'products' | 'feed' | 'plant');
                         focusPart(view.id, 'blend');
                       }}
                       title="Its rows, on the Blend page"

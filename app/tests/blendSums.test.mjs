@@ -2,7 +2,7 @@
 // the Products and Washability tables as rows, and when a scenario blends by itself. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addProduct, addSpec, blendNext, bypassTicks, bypassWords, csvOf, curvesOf, cutWords, kt, periodRows, periodWords, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setOnProduct, sinceWords, specCell, sumOf, unfinished, withPair, worthWords } from '../src/panels/blendSums.ts';
+import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, costWords, csvOf, curvesOf, cutWords, dayWords, densityRuns, groupsWashed, kt, notWashed, notWashedWords, periodRows, periodWords, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
 import { tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
 
 const near = (got, want, within = 1e-9) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
@@ -154,4 +154,99 @@ test('the Blend tab says blended, old, off, refused, or nothing yet', () => {
   assert.equal(mark(blend({ blended: false })).words, '');
   assert.equal(mark(blend({}, { given: false })).words, '');
   assert.equal(mark(null).words, '');
+});
+
+// Two days of January with 36 kt of U and 12 of L, and February's 28 with 20 kt of U and L together: a day of January is
+// 24 kt, so L is under one. The plant is at 1.45, then 1.6 for February's second.
+const lot = (product, tonnes, ash) => ({ product, tonnes, qualities: [ash] });
+const ran = (group, density, from, to, starts, days, fed, lots, second_density = null) => ({ group, density, second_density, from, to, starts, days, fed, lots });
+const plan = (at_densities, tonnes, ash, why = '') => ({ plan: { at_densities, tonnes, qualities: [ash], why, specs: [{ came_to: ash, worth: null, unmet: false }] } });
+const washed = (group, into, rejects, not_placed) => ({ plan: { group, into: [into], rejects, not_placed } });
+const PLANNED = {
+  ...VIEW,
+  planned: true,
+  periods: [
+    { label: '2027-01', from: '2027-01-30', to: '2027-01-31', made: [made(30_000, 10, { came_to: 10, worth: 5_000, unmet: false }, plan(28_000, 20_000, 8))], coal: [coal('U', 36_000, 20, 24_000, 12_000, washed('U', 20_000, 16_000, 0)), coal('L', 12_000, 26, 6_000, 6_000, washed('L', 0, 0, 12_000))], campaigns: [ran('U', 1.45, '2027-01-30 00:00', '2027-01-31 12:00', 0, 1.5, 36_000, [lot('Coking', 20_000, 8)])] },
+    { label: '2027-02', from: '2027-02-01', to: '2027-02-28', made: [made(10_000, 8, { came_to: 8, worth: 0, unmet: false }, plan(10_000, 10_000, 9.5, 'held back by ash at most 10'))], coal: [coal('U', 20_000, 23, 10_000, 10_000, washed('U + L', 10_000, 10_000, 0))], campaigns: [ran('U + L', 1.45, '2027-02-01 00:00', '2027-02-15 00:00', 0, 14, 10_000, [lot('Coking', 6_000, 9)]), ran('U + L', 1.45, '2027-02-15 00:00', '2027-02-28 24:00', 14, 14, 10_000, [lot('Coking', 4_000, 10.25)], 1.6)] },
+  ],
+};
+
+test('the plan is added up beside the ideal, its changes the later period\'s', () => {
+  const s = sumOf(PLANNED, null);
+  assert.deepEqual(s.plan, { inProducts: 30_000, rejects: 26_000, notPlaced: 12_000, campaigns: 3, changes: 1 });
+  near(s.total, s.plan.inProducts + s.plan.rejects + s.plan.notPlaced);
+  // (20 x 8 + 10 x 9.5) / 30 = 8.5; the second lot of the sinks washed again is none here, so its first is cut at 1.45.
+  const p = s.made[0].plan;
+  near(p.qualities[0], 8.5);
+  near(p.specs[0].came_to, 8.5);
+  assert.deepEqual([p.atDensities, p.tonnes, p.densest, p.why], [38_000, 30_000, 1.45, '']);
+  assert.deepEqual([sumOf(PLANNED, 0).plan.changes, sumOf(PLANNED, 1).plan.changes], [0, 1]);
+  assert.equal(whyWords(PLANNED, sumOf(PLANNED, 1).made[0].plan.why), 'Held back by ash at most 10.');
+  assert.equal(whyWords({ qualities: [{ name: 'csn' }] }, 'held back by csn at least 6'), 'Held back by CSN at least 6.');
+  assert.deepEqual([sumOf(VIEW, null).plan, sumOf(VIEW, null).made[0].plan], [null, null]);
+});
+
+test('campaigns in order, the stretches at one density, and the groups washed', () => {
+  assert.deepEqual(campaignsOf(PLANNED, 1).map((c) => [c.group, c.period, c.changed]), [['U + L', 1, false], ['U + L', 1, true]]);
+  const runs = densityRuns(campaignsOf(PLANNED, null));
+  assert.deepEqual(runs.map((r) => [r.set, dayWords(r.from), dayWords(r.to, false)]), [['1.45', '30 Jan 2027', '15 Feb'], ['1.45 then 1.6', '15 Feb 2027', '1 Mar']]);
+  assert.deepEqual(groupsWashed(PLANNED), ['U', 'U + L']);
+  assert.equal(when('2027-01-31 12:00') - when('2027-01-30'), 1.5 * 86_400_000);
+});
+
+test('a group under the shortest campaign is said, by the days the coal was washed over', () => {
+  assert.deepEqual(notWashed(PLANNED, null, 1), [{ group: 'L', periods: 1, tonnes: 12_000 }]);
+  // Half a day of January is 12 kt, which L has: what's left then isn't for want of coal.
+  assert.deepEqual(notWashed(PLANNED, null, 0.5), []);
+  assert.deepEqual([notWashed(PLANNED, 1, 1), notWashed(VIEW, null, 1)], [[], []]);
+  assert.equal(notWashedWords(notWashed(PLANNED, null, 1), 'month', false), 'L in 1 month, 12 kt');
+  assert.equal(notWashedWords(notWashed(PLANNED, 0, 1), 'month', true), 'L, 12 kt');
+});
+
+test('what the densities and the rules cost, and the plan against the ideal', () => {
+  assert.deepEqual([costWords('The densities', 40_000, 38_000), costWords('The campaign rules', 38_000, 38_400), costWords('The densities', 1_000, 9_000)], ['The densities cost 2 kt', 'The campaign rules cost nothing', 'The densities add 8 kt']);
+  assert.deepEqual([plannedWords(30_000, 40_000), plannedWords(120, 40_000), plannedWords(9_000, 4_000)], ['planned, 75 % of the ideal', 'none planned', 'planned']);
+});
+
+test('the CSV has the plan after the ideal', () => {
+  const [head, january] = periodRows(PLANNED);
+  assert.equal(head.length, january.length);
+  assert.deepEqual(head.slice(6), ["Coking at the plant's densities, t", 'Coking planned, t', 'Coking planned ash', 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes']);
+  assert.deepEqual(january.slice(6), [28_000, 20_000, 8, 16_000, 12_000, 1, 0]);
+  assert.equal(periodRows(VIEW)[0].length, 6);
+});
+
+const PLANT = { columns: ['density', 'shortest campaign', 'most changes', 'products a wash', 'note'].map((name) => ({ name })), rows: [['1.45', '1', '4', '1', 'site']] };
+
+test('the plant is its densities, lightest first, with its rules on the first', () => {
+  assert.deepEqual(plantOf(PLANT), { densities: ['1.45'], shortest: '1', changes: '4', two: false });
+  const three = { ...PLANT, rows: addDensity({ ...PLANT, rows: addDensity(PLANT, '1.6') }, '1.35') };
+  assert.deepEqual(three.rows, [['1.35', '1', '4', '1', ''], ['1.45', '', '', '', 'site'], ['1.6', '', '', '', '']]);
+  const two = { ...PLANT, rows: setPlant(three, { two: true, changes: '' }) };
+  assert.deepEqual(plantOf(two), { densities: ['1.35', '1.45', '1.6'], shortest: '1', changes: '', two: true });
+  // One taken out, its rules kept; down to one, a wash makes one product; the last stays.
+  const less = { ...PLANT, rows: setDensity(two, 0, '') };
+  assert.deepEqual(less.rows[0], ['1.45', '1', '', '2', 'site']);
+  const one = { ...PLANT, rows: setDensity(less, 1, '') };
+  assert.deepEqual(plantOf(one), { densities: ['1.45'], shortest: '1', changes: '', two: false });
+  assert.deepEqual(setDensity(one, 0, ''), one.rows);
+  assert.deepEqual(plantOf({ ...PLANT, rows: setDensity(one, 0, '1.5') }).densities, ['1.5']);
+  // Its rules on a row of their own are read, and move to the first density's.
+  assert.deepEqual(setPlant({ ...PLANT, rows: [['', '3', '', '', ''], ['1.45', '', '2', '', '']] }, { shortest: '7' }), [['1.45', '7', '2', '1', '']]);
+});
+
+test('seams are washed together by name', () => {
+  const seams = ['Rider', 'Upper', 'Middle', 'Lower'];
+  const a = washWith('', 'Upper', 'Rider', seams);
+  assert.equal(a, 'Rider + Upper');
+  const b = washWith(a, 'Lower', 'Middle', seams);
+  assert.equal(b, 'Rider + Upper; Middle + Lower');
+  assert.deepEqual(togetherOf(b), [['Rider', 'Upper'], ['Middle', 'Lower']]);
+  // Moved to another's group, the one left behind is on its own; taken out, all are.
+  assert.equal(washWith(b, 'upper', 'Lower', seams), 'upper + Middle + Lower');
+  assert.equal(washWith(a, 'Rider', null, seams), '');
+  assert.equal(washWith('Seam', 'Rider', 'Upper', seams), 'Rider + Upper', 'a level gives way to names');
+  assert.deepEqual(togetherOf('Pit, Seam'), []);
+  const view = { periods: [{ coal: ['Rider (Coal dig, may bypass)', 'Rider (Coal dig)', 'Upper (south)'].map((source) => ({ source })) }] };
+  assert.deepEqual(sourcesOf(view, 'Coal dig'), ['Rider', 'Upper (south)']);
 });

@@ -202,7 +202,7 @@ export function partOfCheck(line: { part: string }): ScenarioPart | null {
   // The sets and the shared names are what the dependencies are written with (0134).
   if (line.part === 'sets' || line.part === 'names') return 'dependencies';
   // What it's blended with is the Blend page's (0135).
-  if (['products', 'feed', 'washability'].includes(line.part)) return 'blend';
+  if (['products', 'feed', 'plant', 'washability'].includes(line.part)) return 'blend';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;
 }
 
@@ -218,7 +218,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'feed'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'feed', 'plant'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

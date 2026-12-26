@@ -10,7 +10,8 @@
 //!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `clean` (the field of the reserves' own clean
 //!   coal, to set beside what the blend makes), `source` (the levels, groupings or fields
 //!   a source is kept apart by, the table's lowest level with none given), `feed group` (the levels, groupings or fields
-//!   the plant washes coal together by; each source its own with none given) and `bypass` (`yes`, or which coal in filter
+//!   the plant washes coal together by, or the sources themselves, `Rider + Upper; Middle + Lower`, any left out washed
+//!   on its own; each source its own with none given) and `bypass` (`yes`, or which coal in filter
 //!   words, may be sold past the plant).
 //! - **Plant** (CB3), a row a standard density: `density`; and on any one of its rows `shortest campaign` (days, none
 //!   with none given), `most changes` (of density a month, any number with none given) and `products a wash` (1, or 2
@@ -219,7 +220,32 @@ pub struct Feed {
     pub source: Vec<String>,
     /// What the plant washes together; empty, each source is its own.
     pub group: Vec<String>,
+    /// The same with its sources named, a list a feed group.
+    pub together: Vec<Vec<String>>,
     pub bypass: Bypass,
+}
+
+/// `Rider + Upper; Middle + Lower`: the sources washed together, a list a feed group. None without a `+`, as the cell
+/// then names levels, fields or groupings.
+fn sources_together(cell: &str) -> Result<Vec<Vec<String>>, String> {
+    if !cell.contains('+') {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for part in cell.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let mut list: Vec<String> = Vec::new();
+        for w in part.split('+').map(str::trim) {
+            if w.is_empty() {
+                return Err(format!("feed group {part:?} has a + with nothing beside it: write it like Rider + Upper; Middle + Lower"));
+            }
+            if out.iter().flatten().chain(&list).any(|x| x.eq_ignore_ascii_case(w)) {
+                return Err(format!("feed group names {w} twice, and its coal is washed once"));
+            }
+            list.push(w.to_string());
+        }
+        out.push(list);
+    }
+    Ok(out)
 }
 
 /// The Feed table read, empty rows passed over.
@@ -251,6 +277,7 @@ pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
             _ => Bypass::Where(zd_core::filter_from_words(&bypass[r]).map_err(|e| say(format!("bypass is yes, or which coal may: {e}")))?),
         };
         let some = |w: &String| Some(w.clone()).filter(|w| !w.is_empty());
+        let together = sources_together(&group[r]).map_err(say)?;
         if stone[r].is_empty() && !stone_qualities.is_empty() {
             return Err(say("stone qualities are given and no field of stone tonnes".into()));
         }
@@ -263,7 +290,8 @@ pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
             stone_qualities,
             clean: some(&clean[r]),
             source: listed(&source[r]),
-            group: listed(&group[r]),
+            group: if together.is_empty() { listed(&group[r]) } else { Vec::new() },
+            together,
             bypass,
         });
     }
@@ -472,6 +500,16 @@ mod tests {
         assert_eq!(refused(&[&["Dig"], &["dig"]]), "feed row 2: dig is on row 1 too, and its coal would be fed twice");
         assert_eq!(refused(&[&["Dig", "ash: 80"]]), "feed row 1: stone qualities are given and no field of stone tonnes");
         assert_eq!(refused(&[&["Dig", "ash: lots"]]), "feed row 1: stone qualities: ash is \"lots\", a number");
+    }
+
+    #[test]
+    fn the_coal_washed_together_is_levels_or_the_sources_by_name() {
+        let read = |cell: &str| feed_from_table(&table(&["process", "feed group"], &[&["Dig", cell]])).map(|f| (f[0].group.clone(), f[0].together.clone()));
+        let list = |l: &[&str]| l.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(read("Pit, Seam").unwrap(), (list(&["Pit", "Seam"]), vec![]));
+        assert_eq!(read("Rider+Upper ; Middle + Lower;").unwrap(), (vec![], vec![list(&["Rider", "Upper"]), list(&["Middle", "Lower"])]));
+        assert_eq!(read("Rider + ").unwrap_err(), "feed row 1: feed group \"Rider +\" has a + with nothing beside it: write it like Rider + Upper; Middle + Lower");
+        assert_eq!(read("Rider + Upper; Lower + rider").unwrap_err(), "feed row 1: feed group names rider twice, and its coal is washed once");
     }
 
     #[test]

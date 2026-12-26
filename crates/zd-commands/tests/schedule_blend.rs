@@ -246,6 +246,15 @@ fn the_campaign_plan_is_what_the_plant_can_run() {
     near(&numbers(table(&s, "Base blend products"), "Plan ash")[..1], &[244.8 / 27.6], 1e-5);
     assert_eq!(words(table(&s, "Base blend campaigns"), "Feed group"), ["S1", "S1"]);
 
+    // The same with the two named, in any case; the group takes the names as written.
+    s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "u + L"]] })).unwrap();
+    blend(&mut s, id);
+    near(&numbers(table(&s, "Base blend products"), "Plan tonnes"), &[27_600.0, 0.0, 13_200.0, 0.0], 0.1);
+    assert_eq!(words(table(&s, "Base blend campaigns"), "Feed group"), ["u + L", "u + L"]);
+    s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "U + Q"]] })).unwrap();
+    assert!(refused(&mut s, id).contains("feed row 1: feed group names Q, and no coal of Reserves is kept apart as that"));
+    s.undo().unwrap();
+
     // One that doesn't read is refused by its row; a name that isn't one in the feed too.
     s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "Ply"]] })).unwrap();
     assert!(refused(&mut s, id).contains("feed row 1: feed group names Ply, which isn't a level, field or grouping of Reserves"));

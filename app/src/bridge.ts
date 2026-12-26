@@ -1106,6 +1106,21 @@ export interface BlendMade {
   cut_costs: number;
   why: string;
   specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
+  /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, then with its rules. */
+  plan: { at_densities: number; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
+}
+/** A campaign of the plan: one feed group at one density, its times `2027-01-30 14:30`; `lots` the first wash's, then the second's. */
+export interface BlendCampaign {
+  group: string;
+  density: number;
+  second_density: number | null;
+  from: string;
+  to: string;
+  /** Days into its period. */
+  starts: number;
+  days: number;
+  fed: number;
+  lots: { product: string; tonnes: number; qualities: (number | null)[] }[];
 }
 export interface BlendCoal {
   source: string;
@@ -1118,13 +1133,17 @@ export interface BlendCoal {
   rejects: number;
   not_placed: number;
   clean: number | null;
+  plan: { group: string; into: number[]; rejects: number; not_placed: number } | null;
 }
 /** A scenario's blend for its page (0135, CB2): with none, its state alone. */
 export interface BlendView {
   state: BlendState;
+  /** Whether the plant's campaigns were worked out beside the ideal. */
+  planned: boolean;
   qualities: { name: string; approximate: boolean }[];
   products: BlendProduct[];
-  periods: { label: string; made: BlendMade[]; coal: BlendCoal[] }[];
+  /** `from` and `to` its first and last day. */
+  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[] }[];
 }
 export interface BlendFraction {
   fraction: string;

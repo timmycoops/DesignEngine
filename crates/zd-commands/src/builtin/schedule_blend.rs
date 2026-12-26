@@ -306,6 +306,14 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, feeds:
         let together = if f.group.is_empty() { None } else { Some(words_by(&f.group, "feed group")?) };
         let apart = words_by(&apart, "source")?;
         let joined = |list: &[Vec<String>], r: usize| list.iter().map(|w| w[r].as_str()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        // The sources washed together by name: any of the table's, dug in this run or not, so a word mistyped is said.
+        if !f.together.is_empty() {
+            let every: std::collections::BTreeSet<String> = (0..table.rows()).map(|r| joined(&apart, r).to_lowercase()).collect();
+            if let Some(w) = f.together.iter().flatten().find(|w| !every.contains(&w.to_lowercase())) {
+                return Err(format!("{at}: feed group names {w}, and no coal of {table_name} is kept apart as that"));
+            }
+        }
+        let named = |n: &str| f.together.iter().find(|l| l.iter().any(|w| same(w, n))).map_or_else(|| n.to_string(), |l| l.join(" + "));
         let mut passes = vec![f.bypass == Bypass::All; table.rows()];
         if let Bypass::Where(when) = &f.bypass {
             if let Some(n) = when.keys().find(|n| !same(n, "range") && column(&table, n).is_none()) {
@@ -324,7 +332,7 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, feeds:
                 return Err(format!("{at}: {} has {} t of stone in {} t", leaf_words(&table, r), amount(dirt), amount(all)));
             }
             let n = joined(&apart, r);
-            let g = together.as_ref().map_or_else(|| n.clone(), |t| joined(t, r));
+            let g = together.as_ref().map_or_else(|| named(&n), |t| joined(t, r));
             let group = groups.iter().position(|x| *x == g).unwrap_or_else(|| {
                 groups.push(g);
                 groups.len() - 1
