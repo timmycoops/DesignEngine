@@ -9,8 +9,12 @@
 //!   `raw` (the fields holding the reserves' own qualities of it, `ash: rom_ash`, to check the curves by), `stone` (the
 //!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `clean` (the field of the reserves' own clean
 //!   coal, to set beside what the blend makes), `source` (the levels, groupings or fields
-//!   a source is kept apart by, the table's lowest level with none given) and `bypass` (`yes`, or which coal in filter
+//!   a source is kept apart by, the table's lowest level with none given), `feed group` (the levels, groupings or fields
+//!   the plant washes coal together by; each source its own with none given) and `bypass` (`yes`, or which coal in filter
 //!   words, may be sold past the plant).
+//! - **Plant** (CB3), a row a standard density: `density`; and on any one of its rows `shortest campaign` (days, none
+//!   with none given), `most changes` (of density a month, any number with none given) and `products a wash` (1, or 2
+//!   where the sinks are washed again at a heavier density).
 //! - **Washability**, a row a density fraction, lightest first: the columns before `density` say which coal a curve is
 //!   for, `density` is what the fraction floats at (none for the sinks, which end every curve), `mass` its % of the
 //!   curve, and each column after it is a quality. Read top down, the first curve that fits a block is its; a curve for
@@ -21,10 +25,14 @@ use std::collections::BTreeMap;
 use zd_core::{ColumnValues, Table};
 
 use crate::blend::{Fraction, Limit, SAME_CUT};
+use crate::campaign::Plant;
 use crate::inputs::{optional, words_or_empty};
 
 pub const PRODUCT_COLUMNS: [&str; 8] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#", "note"];
-pub const FEED_COLUMNS: [&str; 9] = ["process", "tonnes", "raw", "stone", "stone qualities", "clean", "source", "bypass", "note"];
+pub const FEED_COLUMNS: [&str; 10] = ["process", "tonnes", "raw", "stone", "stone qualities", "clean", "source", "feed group", "bypass", "note"];
+pub const PLANT_COLUMNS: [&str; 5] = ["density#", "shortest campaign#", "most changes#", "products a wash#", "note"];
+/// What a new Plant table starts with (Tim, 26 December 2026): one density, a day's campaign, four changes a month.
+pub const PLANT_ROW: [&str; 5] = ["1.45", "1", "4", "1", ""];
 /// A new Washability table's: a site puts its own levels before `density` where it would rather, and more qualities after.
 pub const WASHABILITY_COLUMNS: [&str; 4] = ["where", "density#", "mass#", "ash#"];
 
@@ -63,12 +71,60 @@ fn number(table: &Table, name: &str, r: usize, what: &str) -> Result<Option<f64>
     }
 }
 
+/// Whether a number reads as a density in t/m³: 160 or 1,600 would limit nothing without a word.
+fn density(x: f64) -> bool {
+    (1.0..=3.0).contains(&x)
+}
+
+/// The Plant table read, empty rows passed over.
+pub fn plant_from_table(table: &Table) -> Result<Plant, String> {
+    let mut densities: Vec<f64> = Vec::new();
+    let mut once: [(&str, Option<f64>); 3] = [("shortest campaign", None), ("most changes", None), ("products a wash", None)];
+    for r in 0..table.rows() {
+        let at = format!("plant row {}", r + 1);
+        if let Some(d) = number(table, "density", r, &at)? {
+            if !density(d) {
+                return Err(format!("{at}: density is {d}: from 1 to 3, like 1.45"));
+            }
+            if densities.iter().any(|x| (x - d).abs() <= SAME_CUT) {
+                return Err(format!("{at}: density {d} is on a row above"));
+            }
+            densities.push(d);
+        }
+        for (name, held) in &mut once {
+            match (number(table, name, r, &at)?, *held) {
+                (Some(x), Some(h)) if x != h => return Err(format!("{at}: {name} is {x}, and {h} on a row above")),
+                (Some(x), _) => *held = Some(x),
+                _ => {}
+            }
+        }
+    }
+    if densities.is_empty() {
+        return Err("the plant table has no densities: a row a standard density, like 1.45".into());
+    }
+    densities.sort_by(f64::total_cmp);
+    let [(_, shortest), (_, changes), (_, two)] = once;
+    if let Some(x) = shortest.filter(|x| *x < 0.0) {
+        return Err(format!("the plant's shortest campaign is {x}: days, 0 or more"));
+    }
+    if let Some(x) = changes.filter(|x| *x < 0.0 || x.fract() != 0.0 || *x > 1e6) {
+        return Err(format!("the plant's most changes is {x}: how many times a month its density may change, like 4"));
+    }
+    let two = match two {
+        None => false,
+        Some(x) if x == 1.0 || x == 2.0 => x == 2.0,
+        Some(x) => return Err(format!("the plant's products a wash is {x}: 1 or 2")),
+    };
+    if two && densities.len() < 2 {
+        return Err("the plant makes 2 products a wash and has one density: the second wash needs a heavier one".into());
+    }
+    Ok(Plant { densities, two, shortest: shortest.unwrap_or(0.0), most_changes: changes.map(|x| x as u32) })
+}
+
 /// The Products table read, empty rows passed over.
 pub fn products_from_table(table: &Table) -> Result<Vec<ProductRows>, String> {
     let (names, qualities) = (words_or_empty(table, "product"), words_or_empty(table, "quality"));
     let mut out: Vec<(ProductRows, Option<f64>, Option<f64>)> = Vec::new();
-    // A density as t/m³: 160 or 1,600 would limit nothing without a word.
-    let density = |x: f64| (1.0..=3.0).contains(&x);
     for r in 0..table.rows() {
         let at = format!("products row {}", r + 1);
         let get = |name: &str| number(table, name, r, &at);
@@ -161,17 +217,20 @@ pub struct Feed {
     /// The reserves' own clean-coal field.
     pub clean: Option<String>,
     pub source: Vec<String>,
+    /// What the plant washes together; empty, each source is its own.
+    pub group: Vec<String>,
     pub bypass: Bypass,
 }
 
 /// The Feed table read, empty rows passed over.
 pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
     let col = |name: &str| words_or_empty(table, name);
-    let (process, tonnes, raw, stone, stone_q, clean, source, bypass) = (col("process"), col("tonnes"), col("raw"), col("stone"), col("stone qualities"), col("clean"), col("source"), col("bypass"));
+    let (process, tonnes, raw, stone, stone_q, clean, source, group, bypass) = (col("process"), col("tonnes"), col("raw"), col("stone"), col("stone qualities"), col("clean"), col("source"), col("feed group"), col("bypass"));
+    let listed = |cell: &str| cell.split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
     let mut out: Vec<Feed> = Vec::new();
     for r in 0..table.rows() {
         let say = |e: String| format!("feed row {}: {e}", r + 1);
-        let cells = [&process[r], &tonnes[r], &raw[r], &stone[r], &stone_q[r], &clean[r], &source[r], &bypass[r]];
+        let cells = [&process[r], &tonnes[r], &raw[r], &stone[r], &stone_q[r], &clean[r], &source[r], &group[r], &bypass[r]];
         if cells.iter().all(|c| c.is_empty()) {
             continue;
         }
@@ -203,7 +262,8 @@ pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
             stone: some(&stone[r]),
             stone_qualities,
             clean: some(&clean[r]),
-            source: source[r].split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from).collect(),
+            source: listed(&source[r]),
+            group: listed(&group[r]),
             bypass,
         });
     }
@@ -412,6 +472,25 @@ mod tests {
         assert_eq!(refused(&[&["Dig"], &["dig"]]), "feed row 2: dig is on row 1 too, and its coal would be fed twice");
         assert_eq!(refused(&[&["Dig", "ash: 80"]]), "feed row 1: stone qualities are given and no field of stone tonnes");
         assert_eq!(refused(&[&["Dig", "ash: lots"]]), "feed row 1: stone qualities: ash is \"lots\", a number");
+    }
+
+    #[test]
+    fn the_plant_is_its_densities_and_rules() {
+        let columns = ["density#", "shortest campaign#", "most changes#", "products a wash#"];
+        let read = |rows: &[&[&str]]| plant_from_table(&table(&columns, rows));
+        // What a new one starts with.
+        assert_eq!(read(&[&PLANT_ROW[..4]]).unwrap(), Plant { densities: vec![1.45], two: false, shortest: 1.0, most_changes: Some(4) });
+        // Any order, its rules on any row; none given is no rule.
+        assert_eq!(read(&[&["1.6"], &["1.4", "", "2", "2"], &[]]).unwrap(), Plant { densities: vec![1.4, 1.6], two: true, shortest: 0.0, most_changes: Some(2) });
+        assert_eq!(read(&[&["1.6"]]).unwrap().most_changes, None);
+        let refused = |rows: &[&[&str]]| read(rows).unwrap_err();
+        assert!(refused(&[&["", "1"]]).contains("no densities"));
+        assert_eq!(refused(&[&["1450"]]), "plant row 1: density is 1450: from 1 to 3, like 1.45");
+        assert_eq!(refused(&[&["1.4"], &["1.4"]]), "plant row 2: density 1.4 is on a row above");
+        assert_eq!(refused(&[&["1.4", "1"], &["1.5", "2"]]), "plant row 2: shortest campaign is 2, and 1 on a row above");
+        assert_eq!(refused(&[&["1.4", "", "1.5"]]), "the plant's most changes is 1.5: how many times a month its density may change, like 4");
+        assert_eq!(refused(&[&["1.4", "", "", "3"]]), "the plant's products a wash is 3: 1 or 2");
+        assert!(refused(&[&["1.4", "", "", "2"]]).contains("has one density"));
     }
 
     #[test]

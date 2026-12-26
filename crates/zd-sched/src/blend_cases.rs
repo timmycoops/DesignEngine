@@ -24,6 +24,17 @@ impl Solver for Plain {
             t[r][w - 1] = limit * sign[r];
         }
         let mut basis: Vec<usize> = (0..m).map(|r| if sign[r] > 0.0 { n + r } else { n + m + r }).collect();
+        let pivot = |t: &mut Vec<Vec<f64>>, r: usize, c: usize| {
+            let by = t[r][c];
+            t[r].iter_mut().for_each(|v| *v /= by);
+            let row = t[r].clone();
+            for (_, other) in t.iter_mut().enumerate().filter(|(k, _)| *k != r) {
+                let by = other[c];
+                if by != 0.0 {
+                    other.iter_mut().zip(&row).for_each(|(v, p)| *v -= by * p);
+                }
+            }
+        };
         let phase = |t: &mut Vec<Vec<f64>>, basis: &mut Vec<usize>, cost: &[f64], columns: usize| -> Result<Vec<f64>, String> {
             for _ in 0..100_000 {
                 let price = |c: usize| cost[c] - (0..m).map(|r| cost[basis[r]] * t[r][c]).sum::<f64>();
@@ -38,16 +49,7 @@ impl Solver for Plain {
                     }
                 }
                 let (r, _) = leave.ok_or("no limit to the gain")?;
-                let by = t[r][enter];
-                t[r].iter_mut().for_each(|v| *v /= by);
-                let pivot = t[r].clone();
-                for (k, row) in t.iter_mut().enumerate().filter(|(k, _)| *k != r) {
-                    let by = row[enter];
-                    if by != 0.0 {
-                        row.iter_mut().zip(&pivot).for_each(|(v, p)| *v -= by * p);
-                    }
-                    debug_assert!(k != r);
-                }
+                pivot(t, r, enter);
                 basis[r] = enter;
             }
             Err("the simplex went round without end".into())
@@ -58,6 +60,13 @@ impl Solver for Plain {
             phase(&mut t, &mut basis, &cost, n + m)?;
             if (0..m).any(|r| basis[r] >= n + m && t[r][w - 1] > 1e-9) {
                 return Err("no blend fits".into());
+            }
+            // An artificial still in at nothing is swapped for any column its row has, or it could grow again.
+            for r in (0..m).filter(|r| basis[*r] >= n + m).collect::<Vec<_>>() {
+                if let Some(c) = (0..n + m).max_by(|a, b| t[r][*a].abs().total_cmp(&t[r][*b].abs())).filter(|c| t[r][*c].abs() > 1e-9) {
+                    pivot(&mut t, r, c);
+                    basis[r] = c;
+                }
             }
         }
         let mut cost = vec![0.0; w];
@@ -71,23 +80,49 @@ impl Solver for Plain {
         }
         Ok(Solved { x, worth })
     }
+
+    /// By halves: the variable furthest from 0 or 1 is tried at each, and a half that can't beat the best is let go.
+    fn most_whole(&self, lp: &Lp, whole: &[usize], from: &[f64], _near: f64) -> Result<Vec<f64>, String> {
+        let mut top = lp.clone();
+        top.rows.extend(whole.iter().map(|k| (vec![(*k, 1.0)], 1.0)));
+        let gain = |x: &[f64]| -> f64 { x.iter().zip(&lp.gain).map(|(v, g)| v * g).sum() };
+        let (mut best, mut open) = ((gain(from), from.to_vec()), vec![top]);
+        while let Some(lp) = open.pop() {
+            let Ok(s) = self.most(&lp) else { continue };
+            let gain = gain(&s.x);
+            if gain <= best.0 + 1e-10 {
+                continue;
+            }
+            let off = |k: usize| (s.x[k] - s.x[k].round()).abs();
+            let k = whole.iter().copied().max_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|k| off(*k) > 1e-9);
+            let Some(k) = k else {
+                best = (gain, s.x);
+                continue;
+            };
+            let (mut none, mut all) = (lp.clone(), lp);
+            none.rows.push((vec![(k, 1.0)], 0.0));
+            all.rows.push((vec![(k, -1.0)], -1.0));
+            open.extend([none, all]);
+        }
+        Ok(best.1)
+    }
 }
 
-fn fraction(to: Option<f64>, mass: f64, ash: f64) -> Fraction {
+pub fn fraction(to: Option<f64>, mass: f64, ash: f64) -> Fraction {
     Fraction { to, mass, qualities: vec![ash] }
 }
 
 /// The plan's coal: 40 % floats at RD 1.40 at 5 % ash, 30 % from 1.40 to 1.60 at 15 %, 30 % sinks at 60 %.
-fn plan_coal(products: usize) -> Source {
+pub fn plan_coal(products: usize) -> Source {
     Source { name: "A".into(), tonnes: 100_000.0, fractions: vec![fraction(Some(1.4), 0.4, 5.0), fraction(Some(1.6), 0.3, 15.0), fraction(None, 0.3, 60.0)], bypass: false, efficiency: vec![1.0; products] }
 }
 
 /// Coal sold as dug, all of one ash.
-fn as_dug(name: &str, tonnes: f64, ash: f64) -> Source {
+pub fn as_dug(name: &str, tonnes: f64, ash: f64) -> Source {
     Source { name: name.into(), tonnes, fractions: vec![fraction(None, 1.0, ash)], bypass: true, efficiency: vec![1.0] }
 }
 
-fn at_most(name: &str, rank: u32, ash: f64) -> Product {
+pub fn at_most(name: &str, rank: u32, ash: f64) -> Product {
     Product { name: name.into(), rank, specs: vec![Spec { quality: 0, limit: Limit::AtMost(ash) }], most_tonnes: None, highest_cut: None }
 }
 
@@ -104,12 +139,12 @@ fn both(sources: &[Source], products: &[Product]) -> Result<Blend, String> {
     highs
 }
 
-fn near(got: f64, want: f64, within: f64) {
+pub fn near(got: f64, want: f64, within: f64) {
     assert!((got - want).abs() <= within, "{got} is not {want} within {within}");
 }
 
 /// Products, rejects and coal not placed are each source's tonnes, and nothing is below zero.
-fn adds_up(sources: &[Source], b: &Blend) {
+pub fn adds_up(sources: &[Source], b: &Blend) {
     for (n, s) in sources.iter().enumerate() {
         let sold: f64 = b.products.iter().flat_map(|m| &m.parts).filter(|p| p.source == n).map(|p| p.washed.iter().sum::<f64>() + p.bypassed).sum();
         let l = b.sources[n];
@@ -263,7 +298,7 @@ fn coal_that_cannot_be_blended_is_refused() {
 
 /// Made-up coal and products from a seed, the same every run: 2 to 7 sources of 2 to 6 fractions, ash and sulphur, 1 to
 /// 3 products at up to three ranks.
-fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
+pub fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut next = move || {
         state ^= state << 13;

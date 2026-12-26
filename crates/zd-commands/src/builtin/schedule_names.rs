@@ -190,7 +190,7 @@ impl Naming<'_> {
 
 /// Where a scenario's own tables name a grouping: the part, the column and how. A groups row's `value` names one only
 /// for a way that reads filter words or a field, so it's read by its `how`.
-const GROUPING_NAMED_IN: [(&str, &str, Naming); 17] = [
+const GROUPING_NAMED_IN: [(&str, &str, Naming); 18] = [
     ("paths", "place", Naming::Filter),
     ("paths", "order", Naming::Order),
     ("paths", "group", Naming::Strokes),
@@ -207,6 +207,7 @@ const GROUPING_NAMED_IN: [(&str, &str, Naming); 17] = [
     ("groups", "where", Naming::Filter),
     ("groups", "value", Naming::Filter),
     ("feed", "source", Naming::List),
+    ("feed", "feed group", Naming::List),
     ("feed", "bypass", Naming::Filter),
 ];
 

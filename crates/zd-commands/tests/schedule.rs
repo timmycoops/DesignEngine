@@ -414,7 +414,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base sets", "Base names", "Base groups", "Base sorts", "Base periods", "Base fields", "", "", "", ""], "its tables, nothing to blend with (0135) and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base sets", "Base names", "Base groups", "Base sorts", "Base periods", "Base fields", "", "", "", "", ""], "its tables, nothing to blend with (0135) and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -1684,6 +1684,7 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
             ("fields", Some("Base fields"), true),
             ("products", None, true),
             ("feed", None, true),
+            ("plant", None, true),
             ("washability", None, false),
         ]
     );
