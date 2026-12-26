@@ -121,7 +121,7 @@ pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
     let mut once: [(&str, Option<f64>); 7] = [("shortest campaign", None), ("most changes", None), ("products a wash", None), ("feed rate", None), ("rom moisture", None), ("product moisture", None), ("reject moisture", None)];
     let calendars = words_or_empty(table, "calendar");
     let mut calendar = String::new();
-    for r in 0..table.rows() {
+    for (r, named) in calendars.iter().enumerate() {
         let at = format!("plant row {}", r + 1);
         if let Some(d) = number(table, "density", r, &at)? {
             if !density(d) {
@@ -139,7 +139,7 @@ pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
                 _ => {}
             }
         }
-        match calendars[r].as_str() {
+        match named.as_str() {
             "" => {}
             c if calendar.is_empty() || c.eq_ignore_ascii_case(&calendar) => calendar = c.to_string(),
             c => return Err(format!("{at}: calendar is {c}, and {calendar} on a row above")),

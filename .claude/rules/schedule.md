@@ -51,6 +51,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
   starting `blend`: leave those out wherever a run's own output is looked for (`isBlend`). The campaign plan (`campaign.rs`)
   is worked out only where there's a Plant: which campaigns run by whole numbers, to `NEAR`, then their tonnes exactly.
+  With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with
+  the piles the last one left, on until they're empty. Stockpiles is read only then. Tonnes carry their water
+  (`Source.water`) and qualities never do; `blend balance` has every tonne in and out, and its solids must be equal.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

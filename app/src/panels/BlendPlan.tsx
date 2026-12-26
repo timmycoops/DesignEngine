@@ -1,17 +1,21 @@
 /**
  * The campaign plan on the Blend page (decision 0135, CB3; as pictured on its prototype, 26 December): what the plant can
  * run beside the most the coal allows. On Result: coal too little for the shortest campaign, the plant's campaigns as a
- * Gantt, what the densities and the campaign rules each cost a product, and the campaigns as rows. The Plant sheet: its
- * densities and rules, the coal washed together (kept on Feed), and what the run makes with it. Only where the scenario
- * has a Plant table; the page is the ideal's alone without one.
+ * Gantt, what the densities, the campaign rules and, with a feed rate (CB4, `BlendRun.tsx`), its hours, piles and trains
+ * each cost a product, and the campaigns as rows. The Plant sheet: its rate and hours, its densities and rules, the coal
+ * washed together (kept on Feed), its moistures, and what the run makes with it. Only where the scenario has a Plant
+ * table; the page is the ideal's alone without one.
  */
 import { Plus, SquareArrowOutUpRight } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BlendView, ScheduleSetupView, SetupTableView } from '@/bridge';
 import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { showBlendSheet } from '@/workspace/blendSheet';
+import { focusInput } from '@/workspace/scheduleSide';
 import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
+import { Line, Makes } from './BlendRun';
+import { calendarOf, calendarsIn, hoursOf, hoursWords, shutdownsOf } from './runSums';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PLANT_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import {
   addDensity,
@@ -39,7 +43,6 @@ import {
   setPlant,
   setTo,
   sourcesOf,
-  sumOf,
   togetherOf,
   washWith,
   when,
@@ -57,7 +60,7 @@ export const hasPlant = (view: ScheduleSetupView) => !!partOf(view, 'plant');
 
 /** A plant added: its own table with a first row. */
 export const AddPlant = ({ view, edit }: { view: ScheduleSetupView; edit: PathEdit }) => (
-  <PanelButton variant="default" onClick={() => void edit.run('schedule.make_part', { schedule: view.id, part: 'plant' })} title="One density of 1.45, a day the shortest campaign, 4 density changes a month: change them on Plant" data-slot="blend-add-plant">
+  <PanelButton variant="default" onClick={() => void edit.run('schedule.make_part', { schedule: view.id, part: 'plant' })} title="One density of 1.45, a day the shortest campaign, 4 density changes a month, 800 t/h: change them on Plant" data-slot="blend-add-plant">
     Add a plant
   </PanelButton>
 );
@@ -69,7 +72,8 @@ export function NotWashed({ view, blend, at }: { view: ScheduleSetupView; blend:
   const plant = plantRowsOf(view);
   const shortest = plant ? plantOf(plant.rows).shortest : '';
   const left = useMemo(() => notWashed(blend, at, Number(shortest) || 0), [blend, at, shortest]);
-  if (!left.length) return null;
+  // With a feed rate it waits on its pile until there's enough of it.
+  if (blend.rated || !left.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-not-washed" data-groups={left.length} data-tonnes={left.reduce((a, g) => a + g.tonnes, 0)}>
       <span className="min-w-60 flex-1">
@@ -91,7 +95,7 @@ type Api = { value: (i: number) => number; coord: (v: number[]) => number[] };
 
 function campaignHtml(blend: BlendView, c: Ran): string {
   const lot = (l: Ran['lots'][number], j: number) => `${escaped(l.product)}${c.second_density === null ? '' : ` at ${cutOf(c, j)}`}: ${kt(l.tonnes)}${blend.qualities.map((q, k) => `, ${escaped(qualityWords(q.name))} ${qualityText(q.name, l.qualities[k] ?? null)}`).join('')}`;
-  return [`<b>${escaped(c.group || 'All the coal')}</b> at ${setTo(c)}`, `${c.from} to ${c.to}, ${c.days.toFixed(1)} days, ${kt(c.fed)} fed`, ...c.lots.map(lot)].join('<br/>');
+  return [`<b>${escaped(c.group || 'All the coal')}</b> at ${setTo(c)}`, `${c.from} to ${c.to}, ${c.days.toFixed(1)} ${blend.rated ? 'running ' : ''}days, ${kt(c.fed)} fed`, ...c.lots.map(lot)].join('<br/>');
 }
 
 /** The plant's Gantt: a row a feed group, each campaign in the colour of what it makes, two products one over the other;
@@ -102,6 +106,23 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
   // Every setting of the run, so a density keeps its grey whichever period is picked.
   const sets = useMemo(() => [...new Set(campaignsOf(blend, null).map(setTo))].sort(), [blend]);
   const runs = useMemo(() => densityRuns(ran), [ran]);
+  // Days with no hours, and in a picked period the time after its last campaign: with no feed rate there's neither.
+  const greys = useMemo(() => {
+    const day = 86_400_000;
+    return (at === null ? blend.periods : blend.periods.slice(at, at + 1)).flatMap((p) => {
+      if (!p.run) return [];
+      const shut = p.run.shut.map(([a, b]) => ({ from: when(a), to: when(b) + day, words: at === null ? 'Shut' : 'Shutdown', off: true }));
+      if (at === null) return shut;
+      // Idle is what's left between its last campaign, or its start, and its end, less any days shut.
+      let from = Math.max(when(p.from), ...p.campaigns.map((c) => when(c.to)));
+      const idle: typeof shut = [];
+      for (const s of [...shut, { from: when(p.to) + day, to: when(p.to) + day, words: '', off: true }].sort((a, b) => a.from - b.from)) {
+        if (s.from - from > day / 24) idle.push({ from, to: s.from, words: 'Idle', off: false });
+        from = Math.max(from, s.to);
+      }
+      return [...shut, ...idle];
+    });
+  }, [blend, at]);
   const now = useRef({ blend, at, onPick });
   now.current = { blend, at, onPick };
   const { box, chart } = useChart((c) => {
@@ -143,6 +164,19 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
         series: [
           {
             type: 'custom',
+            encode: { x: [0, 1] },
+            data: greys.map((g) => [g.from, g.to, 0]),
+            tooltip: { formatter: (p: { dataIndex: number }) => (greys[p.dataIndex] ? `${greys[p.dataIndex].words}<br/>${dayWords(greys[p.dataIndex].from)} to ${dayWords(greys[p.dataIndex].to - 1)}` : '') },
+            renderItem: (params: { dataIndex: number }, api: Api) => {
+              const g = greys[params.dataIndex];
+              const { x, w } = width(api, 0);
+              const high = rows.length * ROW;
+              const words = w > g.words.length * 7 + 6 ? [{ type: 'text', silent: true, style: { text: g.words, x: x + w / 2, y: TOP + high / 2, fill: muted, fontSize: 12, align: 'center', verticalAlign: 'middle' } }] : [];
+              return { type: 'group', children: [{ type: 'rect', shape: { x, y: TOP, width: Math.max(1, w), height: high }, style: { fill: g.off ? (dark ? '#3d4550' : '#d5dae0') : dark ? '#262c34' : '#f1f3f5' } }, ...words] };
+            },
+          },
+          {
+            type: 'custom',
             encode: { x: [0, 1], y: 2 },
             data: ran.map((r) => [when(r.from), when(r.to), rows.indexOf(r.group)]),
             tooltip: { formatter: (p: { dataIndex: number }) => (ran[p.dataIndex] ? campaignHtml(blend, ran[p.dataIndex]) : '') },
@@ -174,20 +208,22 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
       },
       { notMerge: true },
     );
-  }, [blend, at, ran, runs, rows, sets, colours, height]);
+  }, [blend, at, ran, runs, greys, rows, sets, colours, height]);
   return (
     <BlendCard slot="blend-plant" title="The plant" small="a row a feed group, coloured by what each campaign makes">
       {rows.length === 0 && <p className="text-muted-foreground">No campaigns: nothing washes at its densities and rules.</p>}
-      <div ref={box} className={rows.length === 0 ? 'hidden' : at === null ? 'w-full cursor-pointer' : 'w-full'} style={{ height }} role="img" aria-label="The plant's campaigns by feed group; Campaigns, below, has them as rows" data-slot="blend-plant-gantt" data-campaigns={ran.length} data-groups={rows.length} data-runs={runs.length} />
+      <div ref={box} className={rows.length === 0 ? 'hidden' : at === null ? 'w-full cursor-pointer' : 'w-full'} style={{ height }} role="img" aria-label="The plant's campaigns by feed group; Campaigns, below, has them as rows" data-slot="blend-plant-gantt" data-campaigns={ran.length} data-groups={rows.length} data-runs={runs.length} data-shut={greys.filter((g) => g.off).length} data-idle={greys.filter((g) => !g.off).length} />
     </BlendCard>
   );
 }
 
-/** What a product loses on the way from the ideal to the plan: to the plant's densities, then to its campaign rules. */
+/** What a product loses on the way from the ideal to the plan: to the plant's densities, to its campaign rules, then, with a
+ * feed rate, to its hours, its piles and the trains. */
 export function PlanSteps({ made, k, colours }: { made: MadeSum; k: number; colours: BlendColours }) {
   const plan = made.plan;
   if (!plan) return null;
-  const top = Math.max(made.tonnes, plan.atDensities, plan.tonnes, 1);
+  const rules = plan.byRules;
+  const top = Math.max(made.tonnes, plan.atDensities, rules ?? 0, plan.tonnes, 1);
   const bar = (words: string, t: number, colour: string) => (
     <>
       <span>{words}</span>
@@ -197,11 +233,13 @@ export function PlanSteps({ made, k, colours }: { made: MadeSum; k: number; colo
   );
   const cost = (words: string) => <span className="col-start-2 col-end-4 text-muted-foreground">{words}</span>;
   return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_4rem] items-center gap-x-2 gap-y-0.5 pb-2.5" data-slot="blend-plan-steps" data-ideal={made.tonnes} data-at-densities={plan.atDensities} data-plan={plan.tonnes}>
+    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)_4rem] items-center gap-x-2 gap-y-0.5 pb-2.5" data-slot="blend-plan-steps" data-ideal={made.tonnes} data-at-densities={plan.atDensities} data-by-rules={rules ?? ''} data-plan={plan.tonnes}>
       {bar('Ideal', made.tonnes, paleColour(colours, k))}
       {cost(costWords('The densities', made.tonnes, plan.atDensities))}
       {bar('Its densities', plan.atDensities, paleColour(colours, k))}
-      {cost(costWords('The campaign rules', plan.atDensities, plan.tonnes))}
+      {cost(costWords('The campaign rules', plan.atDensities, rules ?? plan.tonnes))}
+      {rules !== null && bar('Its campaigns', rules, paleColour(colours, k))}
+      {rules !== null && cost(costWords('Hours, piles and trains', rules, plan.tonnes))}
       {bar('Plan', plan.tonnes, productColour(colours, k))}
     </div>
   );
@@ -263,7 +301,7 @@ export function Campaigns({ blend, at, where, colours }: { blend: BlendView; at:
         </table>
       </div>
       <p className="px-3 py-2 text-muted-foreground">
-        {ran.length > MOST && `The first ${MOST} of ${fmt(ran.length)}: pick a ${oneOf(blend.state.by)} for its own, or Its tables, on the ribbon, for all. `}A product meets its limits over the {oneOf(blend.state.by)}, mixed on its stockpile. One campaign may be over.
+        {ran.length > MOST && `The first ${MOST} of ${fmt(ran.length)}: pick a ${oneOf(blend.state.by)} for its own, or Its tables, on the ribbon, for all. `}A product meets its limits over the {oneOf(blend.state.by)}, mixed on its stockpile. One campaign may be over.{blend.rated && ' Days are the days the plant runs, its shutdowns out.'}
       </p>
     </BlendCard>
   );
@@ -271,27 +309,16 @@ export function Campaigns({ blend, at, where, colours }: { blend: BlendView; at:
 
 // ---- The Plant sheet -------------------------------------------------------------------------------------------------
 
-const Line = ({ label, small, slot, children }: { label: string; small: string; slot: string; children: ReactNode }) => (
-  <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-center gap-3 border-b border-border/60 px-3 py-2 last:border-b-0" data-slot="blend-plant-line" data-line={slot}>
-    <div>
-      <div className="font-medium">{label}</div>
-      <div className="text-muted-foreground">{small}</div>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">{children}</div>
-  </div>
-);
-
 export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView; blend: BlendView | null; ran: boolean; edit: PathEdit }) {
   const [root, colours] = useColours();
   const [adding, setAdding] = useState(false);
   const held = plantRowsOf(view);
   const feed = partOf(view, 'feed');
-  const sum = useMemo(() => (blend?.planned && blend.state.blended ? sumOf(blend, null) : null), [blend]);
   if (!held)
     return (
       <BlendCard slot="blend-no-plant" title="The plant">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="min-w-60 flex-1">{view.name} has no plant. A new one is one density of 1.45, a day the shortest campaign and 4 density changes a month.</span>
+          <span className="min-w-60 flex-1">{view.name} has no plant. A new one is one density of 1.45, a day the shortest campaign, 4 density changes a month and 800 t/h.</span>
           <AddPlant view={view} edit={edit} />
         </div>
       </BlendCard>
@@ -300,10 +327,69 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
   const plant = plantOf(rows);
   const write = (next: (r: typeof rows) => string[][]) => void edit.write(t, (now) => next({ columns: rows.columns, rows: now }), PLANT_COLUMNS);
   const one = plant.densities.length < 2;
+  const rated = Number(plant.rate) > 0;
+  const table = (part: string) => {
+    const x = partOf(view, part);
+    return x ? wide(x, []) : null;
+  };
+  const [calendars, downtime] = [table('calendars'), table('downtime')];
+  const calendar = calendarOf(calendars, plant.calendar);
+  const hours = hoursOf(calendars, plant.calendar, blend?.periods[0]?.from ?? '');
+  const shut = shutdownsOf(downtime, calendar ?? plant.calendar);
+  const shared = (role: 'calendars' | 'downtime') => {
+    const p = view.parts.find((x) => x.part === role);
+    return p?.id && !p.gone ? (
+      <TextButton onClick={() => focusInput(role, p.id as string, view.id)} title={role === 'calendars' ? 'The shared calendars, their rows edited there' : 'The shared downtime: a row to the calendar, or to Plant for the plant alone'} data-slot={`blend-plant-${role}`}>
+        Edit
+      </TextButton>
+    ) : null;
+  };
+  const box = (key: 'rate' | 'rom' | 'product' | 'rejects', label: string, placeholder: string, unit: string) => (
+    <>
+      <span className="w-20">
+        <Box value={plant[key]} label={label} placeholder={placeholder} onCommit={(w) => write((r) => setPlant(r, { [key]: w }))} />
+      </span>
+      <span className="text-muted-foreground">{unit}</span>
+    </>
+  );
   return (
-    <div ref={root} className="flex flex-col gap-3" data-slot="blend-plant-sheet" data-densities={plant.densities.join()} data-shortest={plant.shortest} data-changes={plant.changes} data-two={plant.two ? 'yes' : 'no'}>
+    <div ref={root} className="flex flex-col gap-3" data-slot="blend-plant-sheet" data-densities={plant.densities.join()} data-shortest={plant.shortest} data-changes={plant.changes} data-two={plant.two ? 'yes' : 'no'} data-rate={plant.rate} data-calendar={calendar ?? ''} data-moisture={[plant.rom, plant.product, plant.rejects].join()}>
+      {t.own_rows && (
+        <BlendCard slot="blend-plant-hours" title="Rate and hours" small={`belongs to ${view.name}, copied with it`} flush>
+          <Line label="Feed rate" small="coal fed an hour it runs" slot="rate">
+            {box('rate', 'The feed rate, t/h', 'none', 't/h')}
+            {!rated && <span className="text-muted-foreground">Without one, each {oneOf(blend?.state.by ?? 'month')}'s coal is all washed in it.</span>}
+          </Line>
+          {rated && (
+            <>
+              <Line label="Calendar" small="picked from the shared ones, as a digger's is" slot="calendar">
+                <Select className="h-6 w-56" aria-label="The plant's calendar" value={calendars && calendarsIn(calendars).find((c) => alike(c, plant.calendar)) ? calendar ?? '' : plant.calendar} onChange={(e) => write((r) => setPlant(r, { calendar: e.target.value }))}>
+                  <option value="">{calendar && !plant.calendar ? `${calendar || 'the calendar'}, the only one` : 'pick a calendar'}</option>
+                  {[...new Set([...(calendars ? calendarsIn(calendars) : []), ...(plant.calendar && !calendar ? [plant.calendar] : [])])].filter(Boolean).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </Select>
+                {hours && <span className="text-muted-foreground">{hoursWords(hours)}</span>}
+                {shared('calendars')}
+              </Line>
+              <Line label="Shutdowns" small="from the shared Downtime" slot="shutdowns">
+                <span>{shut.length ? shut.slice(0, 6).join('; ') : 'none'}</span>
+                {shut.length > 6 && <span className="text-muted-foreground">and {shut.length - 6} more</span>}
+                {shared('downtime')}
+              </Line>
+              {hours && (
+                <Line label="So it washes" small="coal on the ROM moisture" slot="washes">
+                  {kt(Number(plant.rate) * hours.run)} a day <span className="text-muted-foreground">{kt(Number(plant.rate) * hours.run * 30)} in a 30-day month</span>
+                </Line>
+              )}
+            </>
+          )}
+        </BlendCard>
+      )}
       {t.own_rows ? (
-        <BlendCard slot="blend-plant-rules" title="The plant" small={`belongs to ${view.name}, copied with it`} flush>
+        <BlendCard slot="blend-plant-rules" title="Campaigns" flush>
           <Line label="Standard densities" small="what it can be set to" slot="densities">
             {plant.densities.map((d, k) => (
               <span key={`${k}:${d}`} className="w-20">
@@ -321,7 +407,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
             )}
             {!one && <span className="text-muted-foreground">Empty one to take it out.</span>}
           </Line>
-          <Line label="Shortest campaign" small="days" slot="shortest">
+          <Line label="Shortest campaign" small={rated ? 'running days' : 'days'} slot="shortest">
             <span className="w-20">
               <Box value={plant.shortest} label="The shortest campaign, days" placeholder="none" onCommit={(w) => write((r) => setPlant(r, { shortest: w }))} />
             </span>
@@ -339,24 +425,24 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
         <p className="text-muted-foreground">{t.name}'s rows come from its run: edit them in its own tab.</p>
       )}
       {feed && (
-        <BlendCard slot="blend-together" title="Washed together" small="feed groups, kept on Feed" flush>
+        <BlendCard slot="blend-together" title="Washed together" small={rated ? 'feed groups, kept on Feed; each has a ROM pile' : 'feed groups, kept on Feed'} flush>
           {feed.rows.map((row, r) => (row.some((w) => w.trim()) ? <FeedGroup key={r} view={view} t={feed} r={r} edit={edit} blend={blend} /> : null))}
         </BlendCard>
       )}
-      {sum?.plan && blend && (
-        <BlendCard slot="blend-plant-makes" title="What the run makes with it">
-          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))' }}>
-            {blend.products.map((p, k) => (
-              <div key={p.name} data-slot="blend-plant-made" data-product={p.name} data-plan={sum.made[k].plan?.tonnes}>
-                <Swatch colour={productColour(colours, k)} />
-                {p.name}
-                <div className="text-2xl font-semibold tabular-nums">{kt(sum.made[k].plan?.tonnes ?? 0)}</div>
-                <span className="text-muted-foreground">the ideal makes {kt(sum.made[k].tonnes)}</span>
-              </div>
-            ))}
-          </div>
+      {t.own_rows && rated && (
+        <BlendCard slot="blend-plant-moisture" title="Moisture" small="total, %" flush>
+          <Line label="ROM coal" small="as the reserves report it" slot="rom">
+            {box('rom', "The ROM coal's moisture, %", '9', '%')}
+          </Line>
+          <Line label="Products" small="as railed" slot="product">
+            {box('product', "The products' moisture, %", '10', '%')}
+          </Line>
+          <Line label="Rejects" small="" slot="rejects">
+            {box('rejects', "The rejects' moisture, %", '20', '%')}
+          </Line>
         </BlendCard>
       )}
+      {blend?.planned && blend.state.blended && <Makes blend={blend} colours={colours} />}
       {!ran && <p className="text-muted-foreground">{view.name} has not been run, so there is no coal to plan yet.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <PanelButton onClick={() => void edit.run('schedule.set', { schedule: view.id, parts: { plant: null } })} title={`${view.name} goes back to the ideal alone; one undo puts the plant back`} data-slot="blend-remove-plant">

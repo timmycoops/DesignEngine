@@ -849,7 +849,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'feed' | 'plant' | 'washability' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'feed' | 'plant' | 'stockpiles' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1106,8 +1106,9 @@ export interface BlendMade {
   cut_costs: number;
   why: string;
   specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
-  /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, then with its rules. */
-  plan: { at_densities: number; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
+  /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, by its rules too
+   * (`by_rules`, given only with a feed rate), then planned. */
+  plan: { at_densities: number; by_rules: number | null; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
 }
 /** A campaign of the plan: one feed group at one density, its times `2027-01-30 14:30`; `lots` the first wash's, then the second's. */
 export interface BlendCampaign {
@@ -1132,18 +1133,36 @@ export interface BlendCoal {
   into: number[];
   rejects: number;
   not_placed: number;
+  /** The water the plant adds to it. */
+  water: number;
   clean: number | null;
-  plan: { group: string; into: number[]; rejects: number; not_placed: number } | null;
+  /** With a feed rate, `start` and `end` are what's on its pile, and `not_placed` what's left when the run ends. */
+  plan: { group: string; into: number[]; rejects: number; not_placed: number; water: number; start: number; end: number } | null;
+}
+/** What the plant ran in a period, where it has a feed rate (0135, CB4): `held` is Hours, Coal or Trains; `shut` the first and
+ * last day of each run of days with no hours; solids and water none where no moistures are given. */
+export interface BlendRun {
+  hours: number;
+  could_wash: number;
+  washed: number;
+  held: string;
+  shut: [string, string][];
+  trains: number | null;
+  railed: number;
+  piles: { kind: string; name: string; start: number; into: number; out: number; end: number; room: number | null }[];
+  balance: { side: string; what: string; tonnes: number; solids: number | null; water: number | null }[];
 }
 /** A scenario's blend for its page (0135, CB2): with none, its state alone. */
 export interface BlendView {
   state: BlendState;
   /** Whether the plant's campaigns were worked out beside the ideal. */
   planned: boolean;
+  /** Whether that plan is what the plant's hours, its piles and the trains allow. */
+  rated: boolean;
   qualities: { name: string; approximate: boolean }[];
   products: BlendProduct[];
   /** `from` and `to` its first and last day. */
-  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[] }[];
+  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[]; run: BlendRun | null }[];
 }
 export interface BlendFraction {
   fraction: string;
