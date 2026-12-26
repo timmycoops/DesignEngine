@@ -436,6 +436,23 @@ impl PySession {
         to_py(py, &json!(v))
     }
 
+    /// A scenario's blend (decision 0135), as `run("schedule.blend", schedule=...)` last wrote it: `blended` (false, and
+    /// nothing else, until it has been), the periods it was `by`, what has `changed` since (None while it's as it was),
+    /// and its tables as `object` gives them: `products`, `specs` and `coal`.
+    fn blend(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let state = zd_commands::builtin::schedule_blend_state(project, id).map_err(CommandError::new_err)?;
+        if !state.blended {
+            return to_py(py, &json!({ "blended": false }));
+        }
+        let mut v = json!(state);
+        for (what, t) in zd_commands::builtin::blend_tables(project, id) {
+            v[what.trim_start_matches("blend ")] = table_json(t);
+        }
+        to_py(py, &v)
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

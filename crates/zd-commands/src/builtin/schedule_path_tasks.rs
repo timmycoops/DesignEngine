@@ -156,7 +156,7 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
     let parts: Vec<(&str, &Object, &Table)> = s
         .parts()
         .into_iter()
-        .filter(|(part, _)| !["table", "paths", "sorts", "periods", "fields"].contains(part))
+        .filter(|(part, _)| !["table", "paths", "sorts", "periods", "fields"].contains(part) && !zd_core::BLEND_PARTS.contains(part))
         .filter_map(|(part, id)| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((part, &**o, &**t)) } else { None }))
         .collect();
     let said: Vec<(Vec<String>, Vec<Vec<String>>)> = parts.iter().map(|(.., t)| words_table(t)).collect();

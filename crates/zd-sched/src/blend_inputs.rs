@@ -1,0 +1,450 @@
+//! The blender's tables read (decision 0135): what each product must be (Products), which coal feeds the blender (Feed)
+//! and how the coal washes (Washability); and curves mixed by mass into the one a source is washed by.
+//!
+//! - **Products**, a row a spec: `product`, `rank` (1 made first; products of one rank made together; none given
+//!   anywhere, the order they're listed), `quality`, `at least`, `at most`, `efficiency` (the % of what floats that the
+//!   plant recovers, 100 with none given). A product's rank and efficiency go on any one of its rows.
+//! - **Feed**, a row a process that digs coal: `process`, `tonnes` (the field fed, the process's own with none given),
+//!   `raw` (the fields holding the reserves' own qualities of it, `ash: rom_ash`, to check the curves by), `stone` (the
+//!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `source` (the levels, groupings or fields
+//!   a source is kept apart by, the table's lowest level with none given) and `bypass` (`yes`, or which coal in filter
+//!   words, may be sold past the plant).
+//! - **Washability**, a row a density fraction, lightest first: the columns before `density` say which coal a curve is
+//!   for, `density` is what the fraction floats at (none for the sinks, which end every curve), `mass` its % of the
+//!   curve, and each column after it is a quality. Read top down, the first curve that fits a block is its; a curve for
+//!   everything is a default, and the coal on one is counted.
+
+use std::collections::BTreeMap;
+
+use zd_core::{ColumnValues, Table};
+
+use crate::blend::{Fraction, Limit};
+use crate::inputs::{optional, words_or_empty};
+
+pub const PRODUCT_COLUMNS: [&str; 7] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "note"];
+pub const FEED_COLUMNS: [&str; 8] = ["process", "tonnes", "raw", "stone", "stone qualities", "source", "bypass", "note"];
+/// A new Washability table's: a site puts its own levels before `density` where it would rather, and more qualities after.
+pub const WASHABILITY_COLUMNS: [&str; 4] = ["where", "density#", "mass#", "ash#"];
+
+/// Curves are held to add up to 100 % within this, a lab's rounding; what's off is spread over the curve.
+const ROUNDING: f64 = 0.5;
+/// Two densities are one cut within this.
+const SAME_CUT: f64 = 1e-6;
+
+/// A quality that doesn't blend by simple averaging (0135, decision 10): averaged by mass all the same, and marked.
+pub fn approximate(quality: &str) -> bool {
+    let q = quality.to_ascii_lowercase();
+    ["csn", "fsi", "swell", "fluidity", "dilatation", "hgi"].iter().any(|w| q.contains(w))
+}
+
+/// A product as its rows say it, its specs' qualities by name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProductRows {
+    pub name: String,
+    /// Its first row, from 1.
+    pub row: usize,
+    pub rank: u32,
+    /// Over 0 to 1.
+    pub efficiency: f64,
+    pub specs: Vec<(String, Limit)>,
+}
+
+/// A cell read as a number; `what` names it where it's words.
+fn number(table: &Table, name: &str, r: usize, what: &str) -> Result<Option<f64>, String> {
+    let Some(c) = optional(table, name) else { return Ok(None) };
+    match &c.values {
+        ColumnValues::Number(v) => Ok(v[r]),
+        ColumnValues::Text(v) => match v[r].as_deref().map(str::trim).unwrap_or("") {
+            "" => Ok(None),
+            w => w.trim_end_matches('%').trim().parse::<f64>().ok().filter(|x| x.is_finite()).map(Some).ok_or_else(|| format!("{what}: {name} is {w:?}, a number")),
+        },
+    }
+}
+
+/// The Products table read, empty rows passed over.
+pub fn products_from_table(table: &Table) -> Result<Vec<ProductRows>, String> {
+    let (names, qualities) = (words_or_empty(table, "product"), words_or_empty(table, "quality"));
+    let mut out: Vec<(ProductRows, Option<f64>, Option<f64>)> = Vec::new();
+    for r in 0..table.rows() {
+        let at = format!("products row {}", r + 1);
+        let get = |name: &str| number(table, name, r, &at);
+        let (rank, least, most, efficiency) = (get("rank")?, get("at least")?, get("at most")?, get("efficiency")?);
+        let (name, quality) = (&names[r], &qualities[r]);
+        if name.is_empty() {
+            if quality.is_empty() && [rank, least, most, efficiency].iter().all(Option::is_none) {
+                continue;
+            }
+            return Err(format!("{at}: say which product it's a spec of"));
+        }
+        let k = out.iter().position(|(p, ..)| p.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
+            out.push((ProductRows { name: name.clone(), row: r + 1, rank: 0, efficiency: 1.0, specs: Vec::new() }, None, None));
+            out.len() - 1
+        });
+        let (p, ranked, efficient) = &mut out[k];
+        // Its rank and efficiency on any one of its rows; two that differ are refused.
+        for (what, given, held) in [("rank", rank, ranked), ("efficiency", efficiency, efficient)] {
+            match (given, *held) {
+                (Some(x), Some(h)) if x != h => return Err(format!("{at}: {name}'s {what} is {x}, and {h} on a row above")),
+                (Some(x), _) => *held = Some(x),
+                _ => {}
+            }
+        }
+        if quality.is_empty() {
+            if least.or(most).is_some() {
+                return Err(format!("{at}: say which quality of {name} the limit is on"));
+            }
+            continue;
+        }
+        if least.or(most).is_none() {
+            return Err(format!("{at}: {name}'s {quality} has no limit: give it an at least or an at most"));
+        }
+        if let (Some(l), Some(m)) = (least, most)
+            && l > m
+        {
+            return Err(format!("{at}: {name}'s {quality} can't be at least {l} and at most {m}"));
+        }
+        p.specs.extend(least.map(|x| (quality.clone(), Limit::AtLeast(x))));
+        p.specs.extend(most.map(|x| (quality.clone(), Limit::AtMost(x))));
+    }
+    if out.is_empty() {
+        return Err("the products table has no products: a row a spec, like Coking, ash, at most 10".into());
+    }
+    let none_ranked = out.iter().all(|(_, rank, _)| rank.is_none());
+    out.into_iter()
+        .enumerate()
+        .map(|(k, (mut p, rank, efficiency))| {
+            let at = format!("products row {}", p.row);
+            p.rank = match rank {
+                Some(x) if x >= 1.0 && x.fract() == 0.0 && x < 1e6 => x as u32,
+                Some(x) => return Err(format!("{at}: {}'s rank is {x}: 1 is made first, then 2", p.name)),
+                None if none_ranked => k as u32 + 1,
+                None => return Err(format!("{at}: {} has no rank and other products have: give it one too", p.name)),
+            };
+            p.efficiency = match efficiency {
+                None => 1.0,
+                // 0.95 meant as 95 % would lose nearly all of it without a word.
+                Some(x) if x > 1.0 && x <= 100.0 => x / 100.0,
+                Some(x) => return Err(format!("{at}: {}'s efficiency is {x}: a percentage, like 95", p.name)),
+            };
+            Ok(p)
+        })
+        .collect()
+}
+
+/// Which coal may be sold past the plant.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bypass {
+    No,
+    All,
+    Where(BTreeMap<String, String>),
+}
+
+/// A row of the Feed table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feed {
+    /// Its row, from 1.
+    pub row: usize,
+    pub process: String,
+    /// The field fed; the process's own with none given.
+    pub tonnes: Option<String>,
+    /// The reserves' own fields of it, by quality.
+    pub raw: BTreeMap<String, String>,
+    pub stone: Option<String>,
+    pub stone_qualities: BTreeMap<String, f64>,
+    pub source: Vec<String>,
+    pub bypass: Bypass,
+}
+
+/// The Feed table read, empty rows passed over.
+pub fn feed_from_table(table: &Table) -> Result<Vec<Feed>, String> {
+    let col = |name: &str| words_or_empty(table, name);
+    let (process, tonnes, raw, stone, stone_q, source, bypass) = (col("process"), col("tonnes"), col("raw"), col("stone"), col("stone qualities"), col("source"), col("bypass"));
+    let mut out: Vec<Feed> = Vec::new();
+    for r in 0..table.rows() {
+        let say = |e: String| format!("feed row {}: {e}", r + 1);
+        let cells = [&process[r], &tonnes[r], &raw[r], &stone[r], &stone_q[r], &source[r], &bypass[r]];
+        if cells.iter().all(|c| c.is_empty()) {
+            continue;
+        }
+        if process[r].is_empty() {
+            return Err(say("say which process digs the coal".into()));
+        }
+        if let Some(same) = out.iter().find(|f| f.process.eq_ignore_ascii_case(&process[r])) {
+            return Err(say(format!("{} is on row {} too, and its coal would be fed twice", process[r], same.row)));
+        }
+        let pairs = |cell: &str, what: &str| zd_core::filter_from_words(cell).map_err(|e| say(format!("{what}: {e}")));
+        let stone_qualities = pairs(&stone_q[r], "stone qualities")?
+            .into_iter()
+            .map(|(q, w)| w.trim_end_matches('%').trim().parse::<f64>().ok().filter(|x| x.is_finite()).map(|x| (q.clone(), x)).ok_or_else(|| say(format!("stone qualities: {q} is {w:?}, a number"))))
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        let bypass = match bypass[r].to_ascii_lowercase().as_str() {
+            "" | "no" => Bypass::No,
+            "yes" | "all" => Bypass::All,
+            _ => Bypass::Where(zd_core::filter_from_words(&bypass[r]).map_err(|e| say(format!("bypass is yes, or which coal may: {e}")))?),
+        };
+        let some = |w: &String| Some(w.clone()).filter(|w| !w.is_empty());
+        if stone[r].is_empty() && !stone_qualities.is_empty() {
+            return Err(say("stone qualities are given and no field of stone tonnes".into()));
+        }
+        out.push(Feed {
+            row: r + 1,
+            process: process[r].clone(),
+            tonnes: some(&tonnes[r]),
+            raw: pairs(&raw[r], "raw")?,
+            stone: some(&stone[r]),
+            stone_qualities,
+            source: source[r].split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from).collect(),
+            bypass,
+        });
+    }
+    if out.is_empty() {
+        return Err("the feed table has no rows: a row a process that digs coal".into());
+    }
+    Ok(out)
+}
+
+/// A curve: its fractions lightest first, the sinks last. Masses are parts of the whole; a quality it doesn't give is none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve {
+    pub fractions: Vec<(Option<f64>, f64, Vec<Option<f64>>)>,
+}
+
+/// A curve of the Washability table and the coal it's for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CurveRows {
+    /// Its first row, from 1.
+    pub row: usize,
+    /// Empty is everything: a default.
+    pub when: BTreeMap<String, String>,
+    pub curve: Curve,
+    /// What its masses added up to, where that wasn't 100 %.
+    pub added_to: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Washability {
+    pub qualities: Vec<String>,
+    pub curves: Vec<CurveRows>,
+}
+
+/// The Washability table read.
+pub fn washability_from_table(table: &Table) -> Result<Washability, String> {
+    let columns: Vec<&zd_core::TableColumn> = table.columns.iter().filter(|c| c.name != zd_core::INPUT_COLUMN && !c.name.eq_ignore_ascii_case("note")).collect();
+    let place = |name: &str| columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).ok_or_else(|| format!("the washability table has no {name} column"));
+    let (density, mass) = (place("density")?, place("mass")?);
+    let filters: Vec<(&str, Vec<String>)> = columns[..density].iter().filter(|c| !c.name.eq_ignore_ascii_case("mass")).map(|c| (c.name.as_str(), crate::inputs::words(c))).collect();
+    let qualities: Vec<String> = columns.iter().skip(density.max(mass) + 1).map(|c| c.name.clone()).collect();
+    if mass != density + 1 {
+        return Err("the washability table's columns are which coal it's for, then density, mass and the qualities".into());
+    }
+    let mut out = Washability { qualities, curves: Vec::new() };
+    let mut open: Option<CurveRows> = None;
+    for r in 0..table.rows() {
+        let at = format!("washability row {}", r + 1);
+        let get = |name: &str| number(table, name, r, &at);
+        let (to, mass) = (get("density")?, get("mass")?);
+        let values = out.qualities.iter().map(|q| get(q)).collect::<Result<Vec<_>, _>>()?;
+        let when = coal_of(&filters, r).map_err(|e| format!("{at}: {e}"))?;
+        if to.is_none() && mass.is_none() && values.iter().all(Option::is_none) && when.is_empty() {
+            continue;
+        }
+        let mass = mass.filter(|m| (0.0..=100.0).contains(m)).ok_or_else(|| format!("{at}: mass is the fraction's % of the curve, from 0 to 100"))?;
+        if to.is_some_and(|t| t <= 0.0) {
+            return Err(format!("{at}: a density is over 0"));
+        }
+        let curve = open.get_or_insert_with(|| CurveRows { row: r + 1, when: when.clone(), curve: Curve { fractions: Vec::new() }, added_to: None });
+        // Which coal it's for may be on its first row alone.
+        if !when.is_empty() && when != curve.when {
+            return Err(format!("{at}: another curve starts before the one from row {} has its sinks: end a curve with a row with no density", curve.row));
+        }
+        if let (Some(t), Some((Some(before), ..))) = (to, curve.curve.fractions.last())
+            && t <= *before
+        {
+            return Err(format!("{at}: density {t} is after {before}: lightest first, and a curve ends with a row with no density, its sinks"));
+        }
+        curve.curve.fractions.push((to, mass, values));
+        if to.is_none() {
+            let mut done = open.take().expect("open");
+            let sum: f64 = done.curve.fractions.iter().map(|f| f.1).sum();
+            if (sum - 100.0).abs() > ROUNDING {
+                return Err(format!("the washability curve from row {} adds up to {sum:.2} %, not 100 %", done.row));
+            }
+            done.added_to = ((sum - 100.0).abs() > 1e-9).then_some(sum);
+            done.curve.fractions.iter_mut().for_each(|f| f.1 /= sum);
+            out.curves.push(done);
+        }
+    }
+    if let Some(c) = open {
+        return Err(format!("the washability curve from row {} has no sinks: end it with a row with no density", c.row));
+    }
+    Ok(out)
+}
+
+/// Which coal a row is for: a column named `where` holds filter words, any other is named for what it filters.
+fn coal_of(filters: &[(&str, Vec<String>)], r: usize) -> Result<BTreeMap<String, String>, String> {
+    let mut when = BTreeMap::new();
+    for (name, cells) in filters {
+        let cell = &cells[r];
+        if cell.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("where") {
+            when.extend(zd_core::filter_from_words(cell).map_err(|e| format!("where: {e}"))?);
+        } else {
+            when.insert((*name).to_string(), cell.clone());
+        }
+    }
+    Ok(when)
+}
+
+/// Curves mixed by mass (0135, decision 3): each with its tonnes of coal, then stone, tonnes at its own qualities, as a
+/// last fraction heavier than any sinks. They're mixed on the cuts they all have, as nothing says how a coarse curve's
+/// fraction splits at a finer one's cut. Gives the fractions, and how many cuts of some curve were lost to that. A
+/// quality is given for each of `qualities`; a curve without one of them must not come here.
+pub fn mix(curves: &[(f64, &Curve)], stone: Option<(f64, &[f64])>, qualities: usize) -> (Vec<Fraction>, usize) {
+    let coal: Vec<&(f64, &Curve)> = curves.iter().filter(|(t, _)| *t > 0.0).collect();
+    let cuts_of = |c: &Curve| c.fractions.iter().filter_map(|f| f.0).collect::<Vec<f64>>();
+    let has = |cuts: &[f64], x: f64| cuts.iter().any(|c| (c - x).abs() <= SAME_CUT);
+    let all: Vec<Vec<f64>> = coal.iter().map(|(_, c)| cuts_of(c)).collect();
+    let shared: Vec<f64> = all.first().map(|first| first.iter().copied().filter(|x| all.iter().all(|c| has(c, *x))).collect()).unwrap_or_default();
+    let mut any: Vec<f64> = Vec::new();
+    for x in all.iter().flatten() {
+        if !has(&any, *x) {
+            any.push(*x);
+        }
+    }
+    let n = if coal.is_empty() { 0 } else { shared.len() + 1 };
+    let mut sums = vec![(0.0, vec![0.0; qualities]); n];
+    for (tonnes, curve) in coal {
+        let mut k = 0;
+        for (to, mass, values) in &curve.fractions {
+            let t = tonnes * mass;
+            sums[k].0 += t;
+            sums[k].1.iter_mut().zip(values).for_each(|(s, v)| *s += t * v.unwrap_or(0.0));
+            if to.is_some_and(|to| has(&shared, to)) {
+                k += 1;
+            }
+        }
+    }
+    let mut out: Vec<(Option<f64>, f64, Vec<f64>)> = sums.into_iter().enumerate().map(|(k, (t, q))| (shared.get(k).copied(), t, q)).collect();
+    if let Some((tonnes, values)) = stone.filter(|s| s.0 > 0.0) {
+        out.push((None, tonnes, values.iter().map(|v| v * tonnes).collect()));
+    }
+    let total: f64 = out.iter().map(|f| f.1).sum();
+    let fractions = out.into_iter().map(|(to, t, q)| Fraction { to, mass: if total > 0.0 { t / total } else { 0.0 }, qualities: q.into_iter().map(|x| if t > 0.0 { x / t } else { 0.0 }).collect() }).collect();
+    (fractions, any.len() - shared.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zd_core::TableColumn;
+
+    /// A table from words, as a setup table holds them; `#` a column of numbers.
+    fn table(columns: &[&str], rows: &[&[&str]]) -> Table {
+        let cell = |r: &[&str], c: usize| r.get(c).map(|w| w.to_string()).filter(|w| !w.is_empty());
+        let columns = columns
+            .iter()
+            .enumerate()
+            .map(|(c, n)| match n.strip_suffix('#') {
+                Some(n) => TableColumn::number(n, "", rows.iter().map(|r| cell(r, c).map(|w| w.parse().unwrap())).collect()),
+                None => TableColumn::text(n, rows.iter().map(|r| cell(r, c)).collect()),
+            })
+            .collect();
+        Table { columns, ..Table::default() }
+    }
+
+    #[test]
+    fn products_are_read_a_row_a_spec() {
+        let t = table(&["product", "rank#", "quality", "at least#", "at most#", "efficiency#"], &[&["Coking", "1", "ash", "", "10", "95"], &["", "", "", "", "", ""], &["coking", "", "csn", "6", "", ""], &["Thermal", "2", "ash", "12", "25", ""]]);
+        let p = products_from_table(&t).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].name.as_str(), p[0].rank, p[0].efficiency), ("Coking", 1, 0.95));
+        assert_eq!(p[0].specs, [("ash".to_string(), Limit::AtMost(10.0)), ("csn".to_string(), Limit::AtLeast(6.0))]);
+        assert_eq!(p[1].specs, [("ash".to_string(), Limit::AtLeast(12.0)), ("ash".to_string(), Limit::AtMost(25.0))]);
+        assert_eq!((p[1].rank, p[1].efficiency, p[1].row), (2, 1.0, 4));
+        // No ranks anywhere: the order they're listed.
+        let p = products_from_table(&table(&["product", "quality", "at most#"], &[&["B", "ash", "10"], &["A", "ash", "20"]])).unwrap();
+        assert_eq!(p.iter().map(|p| (p.name.as_str(), p.rank)).collect::<Vec<_>>(), [("B", 1), ("A", 2)]);
+    }
+
+    #[test]
+    fn a_product_row_that_does_not_read_is_refused_by_its_row() {
+        let refused = |rows: &[&[&str]]| products_from_table(&table(&["product", "rank", "quality", "at least", "at most", "efficiency"], rows)).unwrap_err();
+        assert!(refused(&[]).contains("has no products"));
+        assert_eq!(refused(&[&["", "", "ash", "", "10"]]), "products row 1: say which product it's a spec of");
+        assert_eq!(refused(&[&["A", "", "ash"]]), "products row 1: A's ash has no limit: give it an at least or an at most");
+        assert_eq!(refused(&[&["A", "", "ash", "12", "10"]]), "products row 1: A's ash can't be at least 12 and at most 10");
+        assert_eq!(refused(&[&["A", "1", "ash", "", "10"], &["A", "2", "s", "", "1"]]), "products row 2: A's rank is 2, and 1 on a row above");
+        assert_eq!(refused(&[&["A", "1", "ash", "", "10"], &["B", "", "ash", "", "20"]]), "products row 2: B has no rank and other products have: give it one too");
+        assert_eq!(refused(&[&["A", "", "ash", "", "ten"]]), "products row 1: at most is \"ten\", a number");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "0.95"]]), "products row 1: A's efficiency is 0.95: a percentage, like 95");
+    }
+
+    #[test]
+    fn the_feed_says_which_coal_and_its_stone() {
+        let t = table(
+            &["process", "tonnes", "raw", "stone", "stone qualities", "source", "bypass"],
+            &[&["Coal dig", "rom_t", "ash: rom_ash", "loss_t", "ash: 80; sulphur: 0.1", "Pit, Seam", "seam: L"], &["Truck shovel", "", "", "", "", "", "yes"]],
+        );
+        let f = feed_from_table(&t).unwrap();
+        assert_eq!(f[0].tonnes.as_deref(), Some("rom_t"));
+        assert_eq!(f[0].stone_qualities.values().copied().collect::<Vec<_>>(), [80.0, 0.1]);
+        assert_eq!(f[0].source, ["Pit", "Seam"]);
+        assert!(matches!(&f[0].bypass, Bypass::Where(w) if w.values().next().unwrap() == "L"));
+        assert_eq!((f[1].bypass.clone(), f[1].tonnes.clone(), f[1].row), (Bypass::All, None, 2));
+
+        let refused = |rows: &[&[&str]]| feed_from_table(&table(&["process", "stone qualities"], rows)).unwrap_err();
+        assert!(refused(&[]).contains("no rows"));
+        assert_eq!(refused(&[&["Dig"], &["dig"]]), "feed row 2: dig is on row 1 too, and its coal would be fed twice");
+        assert_eq!(refused(&[&["Dig", "ash: 80"]]), "feed row 1: stone qualities are given and no field of stone tonnes");
+        assert_eq!(refused(&[&["Dig", "ash: lots"]]), "feed row 1: stone qualities: ash is \"lots\", a number");
+    }
+
+    #[test]
+    fn washability_is_read_a_curve_at_a_time() {
+        let t = table(
+            &["Seam", "density#", "mass#", "ash#", "cv#"],
+            &[&["U", "1.4", "60", "8", "30"], &["", "1.6", "10", "20", "25"], &["", "", "30.3", "60", ""], &["", "1.4", "50", "10", "29"], &["", "", "50", "50", "10"]],
+        );
+        let w = washability_from_table(&t).unwrap();
+        assert_eq!(w.qualities, ["ash", "cv"]);
+        assert_eq!(w.curves.len(), 2);
+        let c = &w.curves[0];
+        assert_eq!((c.row, c.when.len(), c.added_to.map(|x| (x * 10.0).round() / 10.0)), (1, 1, Some(100.3)));
+        // 30.3 of 100.3.
+        assert!((c.curve.fractions[2].1 - 0.302_093_719).abs() < 1e-9 && c.curve.fractions[2].0.is_none() && c.curve.fractions[2].2[1].is_none());
+        assert!(w.curves[1].when.is_empty() && w.curves[1].added_to.is_none());
+
+        // Its filter words in one column named where.
+        let t = table(&["where", "density#", "mass#", "ash#"], &[&["pit: North; seam: U", "1.4", "60", "8"], &["", "", "40", "50"]]);
+        assert_eq!(washability_from_table(&t).unwrap().curves[0].when.len(), 2);
+
+        let refused = |rows: &[&[&str]]| washability_from_table(&table(&["Seam", "density#", "mass#", "ash#"], rows)).unwrap_err();
+        assert_eq!(refused(&[&["U", "1.4", "60", "8"]]), "the washability curve from row 1 has no sinks: end it with a row with no density");
+        assert_eq!(refused(&[&["U", "1.4", "60", "8"], &["", "", "30", "50"]]), "the washability curve from row 1 adds up to 90.00 %, not 100 %");
+        assert!(refused(&[&["U", "1.6", "60", "8"], &["", "1.4", "10", "9"]]).starts_with("washability row 2: density 1.4 is after 1.6"));
+        assert!(refused(&[&["U", "1.4", "60", "8"], &["L", "1.4", "10", "9"]]).starts_with("washability row 2: another curve starts before the one from row 1"));
+        assert!(washability_from_table(&table(&["density#", "ash#"], &[])).unwrap_err().contains("no mass column"));
+    }
+
+    /// 100 t cut at 1.3 and 1.4, 100 t cut at 1.4 alone and 50 t of stone. They share 1.4: 70 + 50 t float there at
+    /// (40 x 5 + 30 x 10 + 50 x 8) / 120 = 7.5 % ash, 30 + 50 t sink at (30 x 60 + 50 x 50) / 80 = 53.75 %, and the
+    /// stone is its own. Of 250 t: 0.48, 0.32 and 0.2; raw ash (900 + 4,300 + 4,000) / 250 = 36.8 %. Within 1e-12.
+    #[test]
+    fn curves_mix_by_mass_on_the_cuts_they_share() {
+        let f = |to: Option<f64>, mass: f64, ash: f64| (to, mass, vec![Some(ash)]);
+        let fine = Curve { fractions: vec![f(Some(1.3), 0.4, 5.0), f(Some(1.4), 0.3, 10.0), f(None, 0.3, 60.0)] };
+        let coarse = Curve { fractions: vec![f(Some(1.4), 0.5, 8.0), f(None, 0.5, 50.0)] };
+        let (got, lost) = mix(&[(100.0, &fine), (100.0, &coarse)], Some((50.0, &[80.0])), 1);
+        assert_eq!(lost, 1, "the cut at 1.3");
+        assert_eq!(got.iter().map(|f| f.to).collect::<Vec<_>>(), [Some(1.4), None, None]);
+        for (f, (mass, ash)) in got.iter().zip([(0.48, 7.5), (0.32, 53.75), (0.2, 80.0)]) {
+            assert!((f.mass - mass).abs() < 1e-12 && (f.qualities[0] - ash).abs() < 1e-12, "{f:?}");
+        }
+        assert!((got.iter().map(|f| f.mass * f.qualities[0]).sum::<f64>() - 36.8).abs() < 1e-12);
+        // One curve is itself; stone alone is stone.
+        assert_eq!(mix(&[(10.0, &fine)], None, 1).0.len(), 3);
+        assert_eq!(mix(&[], Some((5.0, &[80.0])), 1).0, [Fraction { to: None, mass: 1.0, qualities: vec![80.0] }]);
+    }
+}

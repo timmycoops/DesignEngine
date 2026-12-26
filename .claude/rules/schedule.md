@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic).
+(release logic), 0135 (the coal blender).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -44,6 +44,11 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, the parts a run marks
   itself by (`setup` in `schedule.rs`, or its dates read as out of date at once), and the app's `OWNED_PARTS` and
   `partOfCheck`; and it moves the file version (`exchange.md`).
+- **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products and Feed are the
+  scenario's own, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
+  goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
+  A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
+  in `read_marks`.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

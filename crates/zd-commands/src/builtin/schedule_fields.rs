@@ -54,6 +54,24 @@ pub(crate) fn report_fields(project: &Project, id: ObjectId) -> Result<Vec<Repor
     }
 }
 
+/// Each leaf's row of the table, by its words on the run's levels, case-blind; none where the table hasn't it.
+pub(crate) fn leaf_rows(worked: &Table, levels: &[String], leaves: &[Vec<String>]) -> Vec<Option<usize>> {
+    let low = |w: &str| w.trim().to_lowercase();
+    let level_words: Vec<Vec<String>> = levels
+        .iter()
+        .map(|l| match worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(l)).map(|c| &c.values) {
+            Some(ColumnValues::Text(v)) => v.iter().map(|w| low(w.as_deref().unwrap_or(""))).collect(),
+            Some(ColumnValues::Number(v)) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
+            None => vec![String::new(); worked.rows()],
+        })
+        .collect();
+    let mut row_of: HashMap<Vec<String>, usize> = HashMap::new();
+    for r in (0..worked.rows()).rev() {
+        row_of.insert(level_words.iter().map(|w| w[r].clone()).collect(), r);
+    }
+    leaves.iter().map(|words| row_of.get(&words.iter().map(|w| low(w)).collect::<Vec<_>>()).copied()).collect()
+}
+
 /// The reporting fields of a schedule over the tasks of its output: `levels` and `leaves` as the results view has them,
 /// `processes` the output's processes, in the tasks' order.
 pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels: &[String], leaves: &[Vec<String>], tasks: &TasksView, processes: &[String]) -> Reported {
@@ -81,21 +99,7 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
     let worked = crate::table_calc::with_worked_out(table, &|_| true, project).ok().and_then(|(w, _)| w);
     let worked = worked.as_ref().unwrap_or(table);
 
-    // Each leaf's row of the table, by its words on the run's levels, case-blind.
-    let low = |w: &str| w.trim().to_lowercase();
-    let level_words: Vec<Vec<String>> = levels
-        .iter()
-        .map(|l| match worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(l)).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => v.iter().map(|w| low(w.as_deref().unwrap_or(""))).collect(),
-            Some(ColumnValues::Number(v)) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
-            None => vec![String::new(); worked.rows()],
-        })
-        .collect();
-    let mut row_of: HashMap<Vec<String>, usize> = HashMap::new();
-    for r in (0..worked.rows()).rev() {
-        row_of.insert(level_words.iter().map(|w| w[r].clone()).collect(), r);
-    }
-    let leaf_row: Vec<Option<usize>> = leaves.iter().map(|words| row_of.get(&words.iter().map(|w| low(w)).collect::<Vec<_>>()).copied()).collect();
+    let leaf_row = leaf_rows(worked, levels, leaves);
     let task_row: Vec<Option<usize>> = tasks.leaf.iter().map(|l| leaf_row.get(*l as usize).copied().flatten()).collect();
 
     // The field each process digs, from the scenario's processes.

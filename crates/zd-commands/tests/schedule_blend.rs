@@ -1,0 +1,305 @@
+//! A scenario's coal blended through the commands (decision 0135, CB1), against answers worked out by hand. Tonnes are
+//! held to 0.1 t, a part in a million of the coal, and qualities to 1e-5.
+//!
+//! One block of seams U over L and one of U alone, dug by one loader at 1,000 t/h round the clock from 30 January 2027:
+//! B1 U 36,000 t (to noon on the 31st), B1 L 24,000 t (to noon on 1 February), B2 U 12,000 t. January has 36 kt of U and
+//! 12 of L; February 12 of each.
+//!
+//! U floats 60 % at 8 % ash at 1.4 and sinks 40 % at 50 %; L floats 50 % at 12 % and sinks 50 % at 40 %.
+
+use serde_json::json;
+use zd_commands::builtin::schedule_blend_state;
+use zd_commands::{RunRecord, Session};
+use zd_core::{Body, ColumnValues, ObjectId, Table};
+
+const COAL: &str = "Scheduled\\Coal\\tonnes";
+const CURVES: &str = "Seam,density,mass,ash\nU,1.4,60,8\n,,40,50\nL,1.4,50,12\n,,50,40\n";
+const PRODUCTS: &str = "product,rank,quality,at least,at most\nCoking,1,ash,,10\nThermal,2,ash,,42\n";
+
+fn session() -> Session {
+    Session::new(zd_commands::Registry::with_builtins())
+}
+
+fn import(s: &mut Session, name: &str, csv: &str) -> ObjectId {
+    s.run("table.import", json!({ "name": name, "csv": csv })).unwrap().outputs[0].id
+}
+
+fn table<'a>(s: &'a Session, name: &str) -> &'a Table {
+    let o = s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let Body::Table(t) = &o.body else { panic!("{name} isn't a table") };
+    t
+}
+
+fn numbers(t: &Table, column: &str) -> Vec<Option<f64>> {
+    match &t.column(column).unwrap_or_else(|| panic!("no {column}")).values {
+        ColumnValues::Number(v) => v.clone(),
+        ColumnValues::Text(_) => panic!("{column} is words"),
+    }
+}
+
+fn words(t: &Table, column: &str) -> Vec<String> {
+    match &t.column(column).unwrap_or_else(|| panic!("no {column}")).values {
+        ColumnValues::Text(v) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
+        ColumnValues::Number(_) => panic!("{column} is numbers"),
+    }
+}
+
+fn near(got: &[Option<f64>], want: &[f64], within: f64) {
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g.unwrap_or(f64::NAN) - w).abs() <= within, "{got:?} is not {want:?}");
+    }
+}
+
+/// The mine above as the scenario Base, run. `extra` adds columns to the reserves: their header, then each leaf's.
+fn mine(s: &mut Session, extra: [&str; 4]) -> ObjectId {
+    let mut csv = format!("Strip,Block,Seam,{COAL} (t){}\n", extra[0]);
+    for (leaf, more) in ["S1,B1,U,36000", "S1,B1,L,24000", "S1,B2,U,12000"].iter().zip(&extra[1..]) {
+        csv.push_str(&format!("{leaf}{more}\n"));
+    }
+    let t = import(s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let processes = import(s, "Processes", &format!("process,field,order,digs\nCoal dig,{COAL},1,yes\n"));
+    let rates = import(s, "Rates", "unit,process,rate\nLD1,Coal dig,1000\n");
+    let equipment = import(s, "Equipment", "unit,calendar\nLD1,Site\n");
+    let calendars = import(s, "Calendars", "calendar,from,hours\nSite,2027-01-30,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    id
+}
+
+/// The scenario's blender tables given.
+fn given(s: &mut Session, id: ObjectId, feed: &str, products: &str, curves: &str) {
+    let (f, p, w) = (import(s, "F", feed), import(s, "P", products), import(s, "Washability", curves));
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "feed": f, "products": p, "washability": w } })).unwrap();
+}
+
+fn blend(s: &mut Session, id: ObjectId) -> RunRecord {
+    s.run("schedule.blend", json!({ "schedule": id })).unwrap()
+}
+
+fn refused(s: &mut Session, id: ObjectId) -> String {
+    s.run("schedule.blend", json!({ "schedule": id })).unwrap_err().to_string()
+}
+
+/// January's floats are 21.6 kt at 8 % and 6 kt at 12 %, 31.2 kt·% under 10 %, which carries 31.2 / 30 = 1.04 kt of L's
+/// sinks: 28.64 kt of coking. What's left, 4.96 kt at 40 %, carries 9.92 / 8 = 1.24 kt of U's sinks to 42 %: 6.2 kt.
+/// February's are 7.2 and 6 kt, 2.4 kt·% under: 13.28 kt, then 5.92 + 1.48 = 7.4 kt.
+#[test]
+fn a_scenario_s_coal_is_blended_by_month() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    let output = s.project().objects().find(|o| o.name == "Base output").unwrap().revision;
+    given(&mut s, id, "process\nCoal dig\n", PRODUCTS, CURVES);
+    let r = blend(&mut s, id);
+    let said = r.messages.join("\n");
+    assert!(said.contains("72,000 t of coal from 2 sources blended over 2 periods"), "{said}");
+    assert!(said.contains("Coking: 41,920 t at ash 10.00; held back by ash at most 10 in 2 periods"), "{said}");
+    assert!(said.contains("55,520 t in products, 16,480 t rejects, 0 t not placed, adding up to the coal fed"), "{said}");
+
+    let t = table(&s, "Base blend products");
+    assert_eq!(words(t, "Period"), ["2027-01", "2027-01", "2027-02", "2027-02"]);
+    assert_eq!(words(t, "Product"), ["Coking", "Thermal", "Coking", "Thermal"]);
+    near(&numbers(t, "Tonnes"), &[28_640.0, 6_200.0, 13_280.0, 7_400.0], 0.1);
+    near(&numbers(t, "ash"), &[10.0, 42.0, 10.0, 42.0], 1e-5);
+    assert_eq!(words(t, "Why")[0], "held back by ash at most 10");
+
+    // January's coking, eased by one: 27.6 / 30 + 31.2 / 900 = 954.67 t.
+    let t = table(&s, "Base blend specs");
+    near(&numbers(t, "Worth of easing by one")[..1], &[954.666_667], 0.1);
+    near(&numbers(t, "Came to"), &[10.0, 42.0, 10.0, 42.0], 1e-5);
+    assert_eq!(words(t, "Said"), ["holds it back"; 4]);
+
+    let t = table(&s, "Base blend coal");
+    assert_eq!(words(t, "Source"), ["U", "L", "U", "L"]);
+    near(&numbers(t, "Tonnes"), &[36_000.0, 12_000.0, 12_000.0, 12_000.0], 0.1);
+    near(&numbers(t, "Into Coking"), &[21_600.0, 7_040.0, 7_200.0, 6_080.0], 0.1);
+    near(&numbers(t, "Into Thermal"), &[1_240.0, 4_960.0, 1_480.0, 5_920.0], 0.1);
+    near(&numbers(t, "Rejects"), &[13_160.0, 0.0, 3_320.0, 0.0], 0.1);
+    near(&numbers(t, "Raw ash"), &[24.8, 26.0, 24.8, 26.0], 1e-9);
+    assert_eq!(s.project().objects().find(|o| o.name == "Base output").unwrap().revision, output, "the run is only read");
+
+    // A product after coking at coking's own spec finds none of the light coal left, and says so.
+    let own = |s: &Session| if let Body::Schedule(sc) = &s.project().object(id).unwrap().body { sc.products.unwrap() } else { unreachable!() };
+    let products = own(&s);
+    s.run("table.set_rows", json!({ "table": products, "columns": ["product", "rank", "quality", "at least", "at most"], "rows": [["Coking", "1", "ash", "", "10"], ["Second", "2", "ash", "", "10"]] })).unwrap();
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("Second: 0 t; none made: the coal went to products before it"), "{said}");
+    s.undo().unwrap();
+    s.undo().unwrap();
+
+    // By the year, both months' coal at once: 28.8 kt at 8 % and 12 at 12 %, 33.6 under, 1.12 kt of sinks. Written over
+    // the same three tables, and one undo takes it back.
+    s.run("schedule.blend", json!({ "schedule": id, "by": "year" })).unwrap();
+    near(&numbers(table(&s, "Base blend products"), "Tonnes")[..1], &[41_920.0], 0.1);
+    assert_eq!(s.project().objects().filter(|o| o.name.starts_with("Base blend")).count(), 3);
+    assert_eq!(schedule_blend_state(s.project(), id).unwrap().by, "year");
+    s.undo().unwrap();
+    assert_eq!(table(&s, "Base blend products").rows(), 4);
+}
+
+/// Dilution within the tonnes fed is a fraction of its own, heavier than the sinks, and the reserves' own ash is set
+/// beside the curves'. B1 U: 32,400 t of coal at 24.8 % and 3,600 of stone at 80 %, 30.32 % as fed.
+#[test]
+fn stone_and_the_reserves_own_ash() {
+    let mut s = session();
+    let id = mine(&mut s, [",Stone,Rom ash", ",3600,30.32", ",0,26", ",0,25.8"]);
+    given(&mut s, id, "process,stone,stone qualities,raw,source\nCoal dig,Stone,ash: 80,ash: Rom ash,\"Block, Seam\"\n", PRODUCTS, CURVES);
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("furthest apart 24.80 and 25.80, B2 U in 2027-02"), "{said}");
+    let t = table(&s, "Base blend coal");
+    assert_eq!(words(t, "Source"), ["B1 U", "B1 L", "B1 L", "B2 U"]);
+    near(&numbers(t, "Stone"), &[3_600.0, 0.0, 0.0, 0.0], 1e-6);
+    near(&numbers(t, "Raw ash"), &[30.32, 26.0, 26.0, 24.8], 1e-9);
+    near(&numbers(t, "Reserves ash"), &[30.32, 26.0, 26.0, 25.8], 1e-9);
+    // January: floats 19.44 at 8 % and 6 at 12 %, 26.88 under, 0.896 kt of L's sinks: 26.336 kt.
+    near(&numbers(table(&s, "Base blend products"), "Tonnes")[..1], &[26_336.0], 0.1);
+}
+
+/// A block's own washability, kept with it as a fraction set, is read before the Washability table; a curve for
+/// everything is a default and its coal is counted; a source some of which may go past the plant is two.
+#[test]
+fn a_blocks_own_washability_a_default_and_a_bypass() {
+    let mut s = session();
+    // B1 U in tonnes: 30,000 at 6 % and 6,000 at 60 %.
+    let id = mine(&mut s, [""; 4]);
+    let reserves = s.project().objects().find(|o| o.name == "Reserves").unwrap().id;
+    s.run("table.fraction_set", json!({ "table": reserves, "set": { "name": "Wash", "cuts": [1.4], "qualities": ["ash"] } })).unwrap();
+    let labels = table(&s, "Reserves").fraction_sets[0].fractions();
+    let rows = json!([["S1", "B1", "U", "36000", "30000", "6", "6000", "60"], ["S1", "B1", "L", "24000", "", "", "", ""], ["S1", "B2", "U", "12000", "", "", "", ""]]);
+    let columns = json!(["Strip", "Block", "Seam", COAL, format!("Wash\\{}\\tonnes", labels[0]), format!("Wash\\{}\\ash", labels[0]), format!("Wash\\{}\\tonnes", labels[1]), format!("Wash\\{}\\ash", labels[1])]);
+    s.run("table.set_rows", json!({ "table": reserves, "columns": columns, "rows": rows })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    given(&mut s, id, "process,bypass\nCoal dig,block: B2\n", PRODUCTS, "Seam,density,mass,ash\nU,1.4,60,8\n,,40,50\n,1.4,50,12\n,,50,40\n");
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("24,000 t of it (33 %) is on a default washability curve"), "{said}");
+    let t = table(&s, "Base blend coal");
+    assert_eq!(words(t, "Source"), ["U (Coal dig)", "L", "L", "U (Coal dig, may bypass)"]);
+    // (30 x 6 + 6 x 60) / 36 = 15 %.
+    near(&numbers(t, "Raw ash"), &[15.0, 26.0, 26.0, 24.8], 1e-9);
+    near(&numbers(t, "On a default curve"), &[0.0, 12_000.0, 12_000.0, 0.0], 0.1);
+    // January: 30 kt at 6 % is 120 under; L's 6 kt of floats use 12, and the 108 left carries 108 / 30 = 3.6 kt of its
+    // sinks: 39.6 kt.
+    near(&numbers(table(&s, "Base blend products"), "Tonnes")[..1], &[39_600.0], 0.1);
+}
+
+/// A source may be a grouping of the scenario's own, and one renamed is followed there. B2 alone is East, dug in February.
+#[test]
+fn a_source_by_a_grouping_follows_its_name() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Side", "rows": [{ "group": "East", "how": "range", "value": "block: B2" }, { "group": "West", "how": "range" }] })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    given(&mut s, id, "process,source,bypass\nCoal dig,\"Side, Seam\",Side: East\n", PRODUCTS, CURVES);
+    blend(&mut s, id);
+    assert_eq!(words(table(&s, "Base blend coal"), "Source"), ["West U", "West L", "West L", "East U"]);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Half", "was": "Side", "rows": [{ "group": "East", "how": "range", "value": "block: B2" }, { "group": "West", "how": "range" }] })).unwrap();
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let feed = s.project().object(sc.feed.unwrap()).unwrap().name.clone();
+    assert_eq!((words(table(&s, &feed), "source")[0].as_str(), words(table(&s, &feed), "bypass")[0].as_str()), ("Half, Seam", "Half: East"));
+}
+
+/// What a blend can't be worked from is refused in plain words, and nothing is written.
+#[test]
+fn what_cannot_be_blended_is_refused() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    assert!(refused(&mut s, id).contains("Base: it has no feed table yet"));
+    given(&mut s, id, "process\nDig\n", PRODUCTS, CURVES);
+    assert!(refused(&mut s, id).contains("feed row 1: this run has no process Dig (Coal dig)"));
+    given(&mut s, id, "process\nCoal dig\n", "product,quality,at most\nCoking,sulphur,0.6\n", CURVES);
+    let e = refused(&mut s, id);
+    assert!(e.contains("Coking has a spec on sulphur, and the washability curve from row 1 doesn't give it for every fraction"), "{e}");
+    given(&mut s, id, "process\nCoal dig\n", PRODUCTS, "Seam,density,mass,ash\nU,1.4,60,8\n,,40,50\n");
+    let e = refused(&mut s, id);
+    assert!(e.contains("1 block of coal has no washability, first S1 › B1 › L"), "{e}");
+    given(&mut s, id, "process,source\nCoal dig,Ply\n", PRODUCTS, CURVES);
+    assert!(refused(&mut s, id).contains("source names Ply, which isn't a level, field or grouping of Reserves"));
+    assert!(s.run("schedule.blend", json!({ "schedule": id, "by": "week" })).unwrap_err().to_string().contains("reporting, month, quarter or year"));
+    assert!(!s.project().objects().any(|o| o.name.contains("blend")));
+
+    // A scenario not run has no coal.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let wet = s.project().objects().find(|o| o.name == "Wet").unwrap().id;
+    assert!(refused(&mut s, wet).contains("Wet hasn't been run"));
+}
+
+/// Products and the feed are a scenario's own, washability every scenario's; made by hand they start empty. None of the
+/// three is part of what a run was made from, and a blend says what has changed since.
+#[test]
+fn a_scenario_owns_its_products_and_a_blend_knows_when_it_is_old() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    let made = |s: &Session| s.project().objects().filter(|o| ["Base products", "Base feed", "Site washability"].contains(&o.name.as_str())).count();
+    assert_eq!(made(&s), 0, "a new scenario isn't given them");
+    for part in ["products", "feed", "washability"] {
+        s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
+    }
+    assert_eq!(made(&s), 3);
+    assert_eq!(schedule_blend_state(s.project(), id).unwrap(), Default::default());
+    given(&mut s, id, "process\nCoal dig\n", PRODUCTS, CURVES);
+    blend(&mut s, id);
+    let changed = |s: &Session| schedule_blend_state(s.project(), id).unwrap().changed;
+    assert_eq!(changed(&s), None);
+
+    // A rename changes nothing it was worked from; a spec does, and a run does.
+    s.run("object.rename", json!({ "object": id, "name": "Dry" })).unwrap();
+    assert_eq!(changed(&s), None);
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let (products, washability) = (sc.products.unwrap(), sc.washability.unwrap());
+    let name = s.project().object(products).unwrap().name.clone();
+    s.run("table.set_rows", json!({ "table": products, "columns": ["product", "rank", "quality", "at least", "at most"], "rows": [["Coking", "1", "ash", "", "11"]] })).unwrap();
+    assert_eq!(changed(&s), Some(format!("{name} has changed since")));
+    blend(&mut s, id);
+    assert_eq!(changed(&s), None);
+
+    // A copy has products of its own and the same washability, and none of the results.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let wet = s.project().objects().find(|o| o.name == "Wet").unwrap();
+    let Body::Schedule(copy) = &wet.body else { unreachable!() };
+    assert!(copy.products.is_some_and(|p| p != products) && copy.washability == Some(washability));
+    assert!(!schedule_blend_state(s.project(), wet.id).unwrap().blended);
+}
+
+/// A big mine's coal: 48,000 leaves of 12 seams in 4 pits, five years of it by month, five qualities, four products.
+/// `cargo test --release -p zd-commands --test schedule_blend -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing"]
+fn a_big_mine() {
+    let mut s = session();
+    let mut csv = format!("Pit,Strip,Block,Seam,{COAL} (t)\n");
+    let (seams, qualities) = (12, ["ash", "vm", "cv", "sulphur", "phos"]);
+    for (pit, strip, block, seam) in (0..4).flat_map(|p| (0..25).flat_map(move |s| (0..40).flat_map(move |b| (0..seams).map(move |m| (p, s, b, m))))) {
+        csv.push_str(&format!("P{pit},S{strip},B{block},M{seam},{}\n", 3_000 + (pit * 37 + strip * 101 + block * 13 + seam * 271) % 2_000));
+    }
+    let t = import(&mut s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Pit" }, { "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs\nCoal dig,{COAL},1,yes\n"));
+    let rates = import(&mut s, "Rates", &format!("unit,process,where,rate\n{}", (0..4).map(|p| format!("LD{p},Coal dig,pit: P{p},1100\n")).collect::<String>()));
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nLD0,Site\nLD1,Site\nLD2,Site\nLD3,Site\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    // A curve a seam a pit, twelve fractions each: ash and the rest climbing with density.
+    let mut curves = format!("Pit,Seam,density,mass,{}\n", qualities.join(","));
+    for (p, m) in (0..4).flat_map(|p| (0..seams).map(move |m| (p, m))) {
+        for f in 0..12 {
+            let x = f64::from(f);
+            let to = if f == 11 { String::new() } else { format!("{:.2}", 1.3 + 0.05 * x) };
+            let mass = if f == 0 { 20.0 + f64::from(m) } else { (80.0 - f64::from(m)) / 11.0 };
+            let ash = 4.0 + f64::from(p) * 0.7 + f64::from(m) * 0.3 + x * 6.5;
+            curves.push_str(&format!("{},{},{to},{mass},{ash},{},{},{},{}\n", if f == 0 { format!("P{p}") } else { String::new() }, if f == 0 { format!("M{m}") } else { String::new() }, 30.0 - x, 33.0 - x * 2.1, 0.4 + 0.05 * x, 0.02 + 0.004 * x));
+        }
+    }
+    let products = "product,rank,quality,at least,at most,efficiency\nHard coking,1,ash,,8.5,97\nHard coking,,vm,26,,\nHard coking,,phos,,0.03,\nSemi soft,2,ash,,10,97\nPCI,3,ash,,14,97\nPCI,,sulphur,,0.55,\nThermal,4,ash,,28,98\nThermal,,cv,22,,\n";
+    given(&mut s, id, "process,source\nCoal dig,\"Pit, Seam\"\n", products, &curves);
+    let started = std::time::Instant::now();
+    let r = blend(&mut s, id);
+    let took = started.elapsed();
+    let state = std::time::Instant::now();
+    assert_eq!(schedule_blend_state(s.project(), id).unwrap().changed, None);
+    println!("{} leaves blended in {took:.0?}, its state read in {:.0?}\n{}", table(&s, "Reserves").rows(), state.elapsed(), r.messages.join("\n"));
+    assert!(r.messages.iter().any(|m| m.contains("adding up to the coal fed")));
+}

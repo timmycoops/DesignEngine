@@ -58,6 +58,7 @@ mod ranges;
 mod table_fields;
 mod table_import;
 mod schedule;
+mod schedule_blend;
 mod schedule_ground;
 mod schedule_groups;
 mod schedule_held;
@@ -138,6 +139,7 @@ pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetT
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview, csv_preview_for};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
+pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, blend_tables, schedule_blend_state};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_dependency_pad::{LoopView, SetDependencies, SetDependenciesParams, schedule_loop, schedule_places};
 pub use schedule_fields::ReportFieldView;
@@ -309,6 +311,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, RunTableScript);
     // The scheduler (0100): under Reserves until its own licence module, `schedule`, comes with the app side.
     registry.register(Module::Reserves, RunSchedule);
+    registry.register(Module::Reserves, BlendSchedule);
     registry.register(Module::Reserves, SurfaceAt);
     registry.register(Module::Reserves, PeriodPolygons);
     registry.register(Module::Reserves, NewSchedule);
