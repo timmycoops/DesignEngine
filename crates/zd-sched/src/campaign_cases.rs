@@ -12,7 +12,7 @@ fn plant(densities: &[f64]) -> Plant {
 
 /// A month of 30 days, each source a feed group of its own.
 fn month(sources: Vec<Source>) -> Dug {
-    Dug { group: (0..sources.len()).collect(), sources, days: 30.0 }
+    Dug { group: (0..sources.len()).collect(), sources, days: 30.0, limits: None }
 }
 
 /// The plans of some periods by both solvers, HiGHS's given back: the same tonnes of every product, coal adding up, and
@@ -122,7 +122,7 @@ fn clean_to(name: &str, by: [f64; 3]) -> Source {
     let mut fractions: Vec<Fraction> = steps.iter().map(|(d, to, from)| fraction(Some(*d), (to - from).abs(), if to > from { 10.0 } else { 90.0 })).collect();
     let rest = 1.0 - fractions.iter().map(|f| f.mass).sum::<f64>();
     fractions.push(fraction(None, rest, 90.0));
-    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0] }
+    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0], water: Water::default() }
 }
 
 /// Three coals best at 1.3, 1.4 and 1.5, 15 kt each there. A: half floats at 1.3 and stone comes in past it. B: a fifth at
@@ -210,7 +210,7 @@ fn made_up_coal_by_both_solvers() {
         let sources: Vec<Source> = sources.into_iter().take(3).collect();
         let products: Vec<Product> = products.into_iter().take(2).collect();
         let sources: Vec<Source> = sources.into_iter().map(|mut s| { s.efficiency.truncate(products.len()); s }).collect();
-        let d = Dug { group: (0..sources.len()).map(|n| n % 2).collect(), sources, days: 30.0 };
+        let d = Dug { group: (0..sources.len()).map(|n| n % 2).collect(), sources, days: 30.0, limits: None };
         let plant = Plant { densities: vec![1.3, 1.5], two: seed % 3 == 0, shortest: 4.0, most_changes: Some((seed % 2) as u32) };
         let best = ideal(&d.sources, &products, &Highs).unwrap();
         let total: f64 = d.sources.iter().map(|s| s.tonnes).sum();

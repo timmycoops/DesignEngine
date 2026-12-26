@@ -83,6 +83,15 @@ fn refused(s: &mut Session, id: ObjectId) -> String {
     s.run("schedule.blend", json!({ "schedule": id })).unwrap_err().to_string()
 }
 
+/// The scenario's plant at 1.45, none under a day, with what else is given: its feed rate, calendar and moistures.
+fn plant_is(s: &mut Session, id: ObjectId, rate: &str, more: &[&str]) {
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let plant = sc.plant.unwrap();
+    let get = |k: usize| more.get(k).copied().unwrap_or_default();
+    let row = ["1.45", "1", "4", "1", rate, get(0), get(1), get(2), get(3), ""];
+    s.run("table.set_rows", json!({ "table": plant, "columns": ["density", "shortest campaign", "most changes", "products a wash", "feed rate", "calendar", "rom moisture", "product moisture", "reject moisture", "note"], "rows": [row] })).unwrap();
+}
+
 /// January's floats are 21.6 kt at 8 % and 6 kt at 12 %, 31.2 kt·% under 10 %, which carries 31.2 / 30 = 1.04 kt of L's
 /// sinks: 28.64 kt of coking. What's left, 4.96 kt at 40 %, carries 9.92 / 8 = 1.24 kt of U's sinks to 42 %: 6.2 kt.
 /// February's are 7.2 and 6 kt, 2.4 kt·% under: 13.28 kt, then 5.92 + 1.48 = 7.4 kt.
@@ -199,6 +208,8 @@ fn the_campaign_plan_is_what_the_plant_can_run() {
     s.run("schedule.make_part", json!({ "schedule": id, "part": "plant" })).unwrap();
     let changed = |s: &Session| schedule_blend_state(s.project(), id).unwrap().changed;
     assert!(changed(&s).is_some(), "a plant given is a reason to blend again");
+    // With no feed rate, any hours it needs.
+    plant_is(&mut s, id, "", &[]);
     let said = blend(&mut s, id).messages.join("\n");
     assert_eq!(changed(&s), None);
     for line in [
@@ -259,7 +270,7 @@ fn the_campaign_plan_is_what_the_plant_can_run() {
     s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "Ply"]] })).unwrap();
     assert!(refused(&mut s, id).contains("feed row 1: feed group names Ply, which isn't a level, field or grouping of Reserves"));
     s.undo().unwrap();
-    s.run("table.set_rows", json!({ "table": plant, "columns": ["density", "shortest campaign", "most changes", "products a wash", "note"], "rows": [["1450", "", "", "", ""]] })).unwrap();
+    s.run("table.set_rows", json!({ "table": plant, "columns": zd_sched::blend_inputs::PLANT_COLUMNS.map(|c| c.trim_end_matches('#')), "rows": [["1450", "", "", "", "", "", "", "", "", ""]] })).unwrap();
     assert!(refused(&mut s, id).contains("plant row 1: density is 1450"));
 
     // A copy has a plant of its own; with it taken off, the plan and its campaigns go.
@@ -276,6 +287,146 @@ fn the_campaign_plan_is_what_the_plant_can_run() {
 }
 
 /// How a scenario is blended is its own: kept with it, copied with it, and no reason to run or blend it again.
+/// The plant at 500 t/h round the clock: 24 kt in January's two days. U floats more, so its 24 of 36 kt are washed, 14.4 kt
+/// of floats, and 12 kt of each seam wait. February has the hours for all 48 kt: 14.4 at 8 % and 12 at 12 %, 26.4 kt under 10.
+///
+/// The coal is at 10 % moisture, products at 12.5 % and rejects at 25 %: a tonne of floats is railed as 0.9 / 0.875 and one
+/// of rejects leaves as 1.2. January's 9.6 kt of rejects are 11.52, and its water 14.811 + 11.52 - 24 = 2.331 kt.
+#[test]
+fn what_the_plant_can_run_with_its_hours_and_piles() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    given(&mut s, id, "process\nCoal dig\n", PRODUCTS, CURVES);
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "plant" })).unwrap();
+    plant_is(&mut s, id, "500", &["", "10", "12.5", "25"]);
+    let said = blend(&mut s, id).messages.join("\n");
+    let wet = 0.9 / 0.875;
+    for line in [
+        "the plant at 500 t/h: 72,000 t washed, 20 % of its hours; short of hours in 1 of 2 periods, waiting for trains in 0",
+        "the most coal waiting is 24,000 t, at the end of 2027-01",
+        "its hours, piles and trains 6,171 t more",
+        "72,000 t of solids both ways",
+    ] {
+        assert!(said.contains(&line.replace("72,000 t of solids", "64,800 t of solids")), "{line}\nis not in\n{said}");
+    }
+    let t = table(&s, "Base blend products");
+    near(&numbers(t, "Tonnes")[..1], &[28_640.0 * wet], 0.1);
+    near(&numbers(t, "At plant densities"), &[27_600.0 * wet, 0.0, 13_200.0 * wet, 0.0], 0.1);
+    near(&numbers(t, "With its campaigns"), &[21_600.0 * wet, 0.0, 13_200.0 * wet, 0.0], 0.1);
+    near(&numbers(t, "Plan tonnes"), &[14_400.0 * wet, 0.0, 26_400.0 * wet, 0.0], 0.1);
+    near(&[numbers(t, "Plan ash")[0], numbers(t, "Plan ash")[2]], &[8.0, 259.2 / 26.4], 1e-5);
+    assert_eq!(words(t, "Plan why")[0], "the plant ran every hour it had");
+    let t = table(&s, "Base blend coal");
+    near(&numbers(t, "On its pile at the start"), &[0.0, 0.0, 12_000.0, 12_000.0], 0.1);
+    near(&numbers(t, "On its pile at the end"), &[12_000.0, 12_000.0, 0.0, 0.0], 0.1);
+    near(&numbers(t, "Plan rejects"), &[11_520.0, 0.0, 11_520.0, 14_400.0], 0.1);
+    near(&numbers(t, "Plan not placed"), &[0.0; 4], 0.1);
+    let t = table(&s, "Base blend plant");
+    near(&numbers(t, "Hours"), &[48.0, 672.0], 1e-9);
+    near(&numbers(t, "Could wash"), &[24_000.0, 336_000.0], 1e-6);
+    near(&numbers(t, "Washed"), &[24_000.0, 48_000.0], 0.1);
+    near(&numbers(t, "Water added")[..1], &[14_400.0 * wet + 11_520.0 - 24_000.0], 0.1);
+    assert_eq!(words(t, "Held back by"), ["Hours", "Coal"]);
+    let t = table(&s, "Base blend piles");
+    assert_eq!(words(t, "Pile")[..4], ["U", "L", "Coking", "Thermal"]);
+    near(&numbers(t, "End")[..4], &[12_000.0, 12_000.0, 0.0, 0.0], 0.1);
+    near(&numbers(t, "Out")[..4], &[24_000.0, 0.0, 14_400.0 * wet, 0.0], 0.1);
+    // Every period's tonnes, solids and water are the same in as out.
+    let t = table(&s, "Base blend balance");
+    let side = words(t, "Side");
+    for of in ["Tonnes", "Solids", "Water"] {
+        let v = numbers(t, of);
+        let sum = |which: &str, rows: std::ops::Range<usize>| rows.filter(|r| side[*r] == which).map(|r| v[r].unwrap()).sum::<f64>();
+        let half = side.len() / 2;
+        near(&[Some(sum("In", 0..half)), Some(sum("In", half..side.len()))], &[sum("Out", 0..half), sum("Out", half..side.len())], 1e-3);
+    }
+    let campaigns = table(&s, "Base blend campaigns");
+    near(&numbers(campaigns, "Days"), &[2.0, 2.0, 2.0], 1e-3);
+    assert_eq!(words(campaigns, "From")[1], "2027-02-01 00:00");
+
+    // Room for 10 kt of L, and it has 12: a day of it is washed first, 6 kt of floats at 12 % with 7.2 of U's at 8.
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "stockpiles" })).unwrap();
+    let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
+    let (stockpiles, feed) = (sc.stockpiles.unwrap(), sc.feed.unwrap());
+    let piles = |s: &mut Session, rows: &[[&str; 5]]| {
+        let rows: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().copied().chain([""]).collect()).collect();
+        s.run("table.set_rows", json!({ "table": stockpiles, "columns": ["pile", "kind", "start", "room", "trains", "note"], "rows": rows })).unwrap()
+    };
+    piles(&mut s, &[["L", "", "", "10000", ""], ["Coking", "", "5000", "", ""]]);
+    blend(&mut s, id);
+    near(&numbers(table(&s, "Base blend products"), "Plan tonnes")[..1], &[13_200.0 * wet], 0.1);
+    let t = table(&s, "Base blend piles");
+    near(&numbers(t, "End")[..4], &[24_000.0, 0.0, 0.0, 0.0], 0.1);
+    near(&numbers(t, "Start")[..4], &[0.0, 0.0, 5_000.0, 0.0], 0.1);
+    near(&numbers(t, "Out")[2..3], &[13_200.0 * wet + 5_000.0], 0.1);
+
+    // 6 kt of L there at the start washes as L does; the plant waits for trains at 7 kt a month with room for 20 kt of coking and none for thermal, and runs
+    // on for months past the last coal dug. The page reads the same.
+    piles(&mut s, &[["L", "ROM", "6000", "", ""], ["Coking", "product", "", "20000", "7000"], ["Thermal", "", "", "0", ""]]);
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("what's on a ROM pile at the start is taken to be as the first of its coal dug is") && said.contains("it runs on") && !said.contains("NaN"), "{said}");
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    let run = |n: usize| v.periods[n].run.as_ref().unwrap();
+    let railed: f64 = (0..v.periods.len()).map(|n| run(n).railed).sum();
+    assert!((railed - 43_800.0 * wet).abs() < 0.5, "every float is railed in the end: {railed}");
+    // January is 2 of 31 days.
+    near(&[Some(run(0).railed), run(0).trains, Some(run(1).railed), run(1).trains], &[7_000.0 * 2.0 / 31.0, 7_000.0 * 2.0 / 31.0, 7_000.0, 7_000.0], 0.1);
+    assert_eq!((v.rated, run(1).held.as_str(), v.periods.len()), (true, "Trains", 8));
+    assert!(v.periods[2].coal.iter().all(|c| c.tonnes == 0.0) && v.periods[2].made[0].why == "none made: no coal dug");
+    let pile = run(1).piles.iter().find(|p| p.kind == "Product" && p.name == "Coking").unwrap();
+    near(&[Some(pile.end), pile.room], &[20_000.0, 20_000.0], 0.5);
+    assert_eq!(run(0).balance.iter().map(|b| b.what.as_str()).collect::<Vec<_>>(), ["ROM piles at the start", "Coal dug", "Water the plant adds", "Coking", "Thermal", "Rejects", "ROM piles at the end"]);
+
+    // The seams washed together: the row still finds its coal, and one naming both is the group's however they're put.
+    s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "U + L"]] })).unwrap();
+    blend(&mut s, id);
+    piles(&mut s, &[["l + u", "", "6000", "50000", ""]]);
+    blend(&mut s, id);
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    let pile = &v.periods[0].run.as_ref().unwrap().piles[0];
+    assert_eq!((pile.name.as_str(), pile.room), ("U + L", Some(50_000.0)));
+    near(&[Some(pile.start)], &[6_000.0], 1e-6);
+
+    // Downtime that names the plant takes its days; changing it, or a pile, is a reason to blend again.
+    let down = import(&mut s, "Downtime", "who,from,to,reason\nPlant,2027-02-10,2027-02-13,Shutdown\n");
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "downtime": down } })).unwrap();
+    assert!(schedule_blend_state(s.project(), id).unwrap().changed.is_some());
+    blend(&mut s, id);
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    let february = v.periods[1].run.as_ref().unwrap();
+    assert_eq!((february.hours, february.shut.as_slice()), (576.0, [("2027-02-10".to_string(), "2027-02-13".to_string())].as_slice()));
+
+    // Of several calendars a new plant starts on the first, by its name, as it needs one then.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Two" })).unwrap();
+    let two = s.project().objects().find(|o| o.name == "Two").unwrap().id;
+    let calendars = import(&mut s, "Calendars 2", "calendar,from,hours\nSite,2027-01-30,24\nPlant hours,2027-01-30,20\n");
+    s.run("schedule.set", json!({ "schedule": two, "parts": { "calendars": calendars, "plant": null } })).unwrap();
+    s.run("schedule.make_part", json!({ "schedule": two, "part": "plant" })).unwrap();
+    let Body::Schedule(sc) = &s.project().object(two).unwrap().body else { unreachable!() };
+    let Body::Table(plant) = &s.project().object(sc.plant.unwrap()).unwrap().body else { unreachable!() };
+    assert_eq!((words(plant, "calendar"), numbers(plant, "feed rate")), (vec!["Site".to_string()], vec![Some(800.0)]));
+
+    // What doesn't read is refused by its row.
+    for (rows, why) in [
+        (["Q", "", "", "", ""], "stockpiles row 1: Q isn't a feed group or a source this run digs, or a product"),
+        (["Coking", "", "9", "5", ""], "stockpiles row 1: Coking starts with 9 t and has room for 5 t"),
+        (["U + L", "", "9", "5", ""], "the ROM pile of U + L starts with 9 t and has room for 5 t"),
+    ] {
+        piles(&mut s, &[rows]);
+        let e = refused(&mut s, id);
+        assert!(e.contains(why), "{e}");
+        s.undo().unwrap();
+    }
+    plant_is(&mut s, id, "500", &["Night"]);
+    assert!(refused(&mut s, id).contains("the plant: its calendar Night isn't in the calendars"));
+
+    // With no rate it's as it was before there was one, and what the run wrote goes.
+    plant_is(&mut s, id, "", &[]);
+    blend(&mut s, id);
+    assert!(!schedule_blend_view(s.project(), id).unwrap().rated);
+    assert_eq!(s.project().objects().filter(|o| o.name.starts_with("Base blend")).count(), 5);
+}
+
 #[test]
 fn a_scenario_says_how_it_is_blended() {
     let mut s = session();
@@ -452,11 +603,18 @@ fn a_big_mine() {
     given(&mut s, id, "process,source,feed group\nCoal dig,\"Pit, Seam\",Seam\n", products, &curves);
     blend(&mut s, id);
     s.run("schedule.make_part", json!({ "schedule": id, "part": "plant" })).unwrap();
+    // Any hours it needs; then about the pit's own rate, 4,400 t/h; then the rate a new plant has, which takes 30 years.
+    for rate in ["", "4500", "800"] {
+        plant_is(&mut s, id, rate, &["", "9", "10", "20"]);
+        let started = std::time::Instant::now();
+        let r = blend(&mut s, id);
+        println!("at {rate:?} t/h: {:.0?}\n{}\n", started.elapsed(), r.messages.join("\n"));
+    }
     let started = std::time::Instant::now();
     let r = blend(&mut s, id);
     let took = started.elapsed();
     let state = std::time::Instant::now();
     assert_eq!(schedule_blend_state(s.project(), id).unwrap().changed, None);
-    println!("{} leaves blended in {took:.0?}, its state read in {:.0?}\n{}", table(&s, "Reserves").rows(), state.elapsed(), r.messages.join("\n"));
+    println!("{} leaves blended in {took:.0?}, its state read in {:.0?}", table(&s, "Reserves").rows(), state.elapsed());
     assert!(r.messages.iter().any(|m| m.contains("adding up to the coal fed")));
 }

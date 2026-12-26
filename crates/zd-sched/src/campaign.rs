@@ -5,8 +5,9 @@
 //! feed group's coal is fed as it's mixed, every source in it in proportion; coal that may go past the plant is a pile of
 //! its own in its group, so what's sold as dug doesn't change what's washed.
 //!
-//! **Time.** Nothing here says how fast the plant is (CB4 does), so it's taken to wash the period's coal evenly through the
+//! **Time.** Where nothing says how fast the plant is, it's taken to wash the period's coal evenly through the
 //! period: a day is a day's share of the period's tonnes. A group with less than the shortest campaign's coal isn't washed.
+//! With a rate, `plant_run` gives each period its [`Limits`]: what the hours allow, the piles' room and the trains.
 //!
 //! **Which campaigns run** is a whole-number programme, products in rank order as the ideal's are, then the fewest
 //! campaigns and densities that make the same. Which run is within a ten-thousandth of the period's coal of the best.
@@ -16,7 +17,7 @@
 //! **Density changes** count one into a period unless it starts at the density the last one ended on. Where the plant has
 //! more densities than it may change to, a period knows where the one before may have ended.
 
-use crate::blend::{Blend, Flow, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, told};
+use crate::blend::{Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, most_held, told};
 
 /// A plant as a scenario's Plant table says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,24 @@ pub struct Dug {
     pub sources: Vec<Source>,
     pub group: Vec<usize>,
     pub days: f64,
+    /// What holds a plant with a rate; none, and it washes the coal evenly through the period.
+    pub limits: Option<Limits>,
+}
+
+/// What holds the plant in a period where it has a rate (CB4), in tonnes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    /// What it washes in a running day, and the most it has hours for.
+    pub a_day: f64,
+    pub most: f64,
+    /// Feed groups with more coal than their pile holds, and how much more: washed before any other coal.
+    pub over: Vec<(usize, f64)>,
+    /// What each product's pile has room for; none, any.
+    pub room: Vec<Option<f64>>,
+    /// The most railed, all products together, which makes room; none, and a pile is never full.
+    pub trains: Option<f64>,
+    /// Whether the pit has finished: the last of a pile is washed then however little there is.
+    pub last: bool,
 }
 
 /// What the plant is set to: a density, and where its sinks are washed again, a heavier one.
@@ -100,7 +119,7 @@ impl Plant {
         Ok(())
     }
 
-    fn washes(&self) -> Vec<Wash> {
+    pub(crate) fn washes(&self) -> Vec<Wash> {
         let one = self.densities.iter().map(|d| Wash { first: *d, second: None });
         let pairs = self.densities.iter().enumerate().filter(|_| self.two).flat_map(|(k, a)| self.densities[k + 1..].iter().map(|b| Wash { first: *a, second: Some(*b) }));
         one.chain(pairs).collect()
@@ -136,9 +155,10 @@ struct Gives {
     sums: Vec<f64>,
 }
 
-/// Coal of a pile sent one way: into a campaign, or past the plant.
+/// Coal of a pile sent one way: into a campaign, or past the plant. One of no pile isn't coal: what a full pile has had
+/// taken off it, or what a product's pile has had railed for want of room.
 struct Way {
-    pile: usize,
+    pile: Option<usize>,
     campaign: Option<usize>,
     gives: Vec<Gives>,
 }
@@ -150,11 +170,13 @@ struct Programme<'a> {
     rows: Vec<(Vec<(usize, f64)>, f64)>,
     /// Each spec with a row: its product, its place there, its row and what that was scaled by.
     specs: Vec<(usize, usize, usize, f64)>,
+    /// What's made the most of before any product: coal off piles that are full.
+    first: Vec<f64>,
 }
 
 impl<'a> Programme<'a> {
     fn new(products: &'a [Product], piles: &[Pile], ways: Vec<Way>, total: f64) -> Self {
-        let mut rows: Vec<(Vec<(usize, f64)>, f64)> = piles.iter().enumerate().map(|(n, p)| (ways.iter().enumerate().filter(|(_, w)| w.pile == n).map(|(i, _)| (i, 1.0)).collect(), p.tonnes / total)).collect();
+        let mut rows: Vec<(Vec<(usize, f64)>, f64)> = piles.iter().enumerate().map(|(n, p)| (ways.iter().enumerate().filter(|(_, w)| w.pile == Some(n)).map(|(i, _)| (i, 1.0)).collect(), p.tonnes / total)).collect();
         let mut specs = Vec::new();
         for (p, product) in products.iter().enumerate() {
             let into = || ways.iter().enumerate().flat_map(|(i, w)| w.gives.iter().filter(|g| g.product == p).map(move |g| (i, g)));
@@ -172,7 +194,8 @@ impl<'a> Programme<'a> {
                 rows.push((into().map(|(i, g)| (i, g.tonnes)).collect(), most / total));
             }
         }
-        Programme { products, ways, rows, specs }
+        let first = vec![0.0; ways.len()];
+        Programme { products, ways, rows, specs, first }
     }
 
     /// Tonnes a unit of each way gives the products of a rank.
@@ -200,14 +223,22 @@ impl<'a> Programme<'a> {
         if self.ways.is_empty() {
             return Ok((x, worth));
         }
+        let mut held = Vec::new();
+        if self.first.iter().any(|f| *f > 0.0) {
+            let solved = solver.most(&Lp { gain: self.first.clone(), rows: rows.clone() })?;
+            sound(&solved.x, self.ways.len())?;
+            held.push(rows.len());
+            rows.push(hold(&self.first, &solved.x, HAIR));
+        }
         for rank in self.ranks() {
-            let lp = Lp { gain: self.gain(rank), rows: rows.clone() };
-            let solved = solver.most(&lp)?;
+            let mut lp = Lp { gain: self.gain(rank), rows: rows.clone() };
+            let solved = most_held(solver, &mut lp, &held)?;
             sound(&solved.x, self.ways.len())?;
             for &(p, s, row, scale) in self.specs.iter().filter(|r| self.products[r.0].rank == rank) {
                 worth[p][s] = (solved.worth[row] * self.made(&solved.x, p) / scale).max(0.0);
             }
-            rows.push(hold(&lp.gain, &solved.x, NOTHING * 1e-2));
+            held.push(rows.len());
+            rows.push(hold(&lp.gain, &solved.x, HAIR));
             x = solved.x;
         }
         Ok((x, worth))
@@ -256,6 +287,9 @@ impl<'a> Ready<'a> {
         }
         let piles: Vec<Pile> = piles.into_iter().map(|p| p.1).collect();
         let mut out = Ready { dug, products, qualities, total: piles.iter().map(|p| p.tonnes).sum(), piles, washes: plant.washes(), could: Vec::new(), shortest: plant.shortest / dug.days, changes: plant.changes_in(dug.days) };
+        if let Some(l) = &dug.limits {
+            out.shortest = if out.total > 0.0 { plant.shortest * l.a_day / out.total } else { 0.0 };
+        }
         let allows = |p: usize, density: f64| products[p].highest_cut.is_none_or(|cut| density <= cut + SAME_CUT);
         for group in out.groups() {
             for (w, wash) in out.washes.iter().enumerate() {
@@ -286,6 +320,16 @@ impl<'a> Ready<'a> {
         self.piles.iter().filter(|p| p.group == group).map(|p| p.tonnes).sum()
     }
 
+    /// The least a campaign of a group is fed, in parts of the period's coal: the shortest's, or the last of its pile.
+    fn least(&self, group: usize) -> f64 {
+        if self.dug.limits.as_ref().is_some_and(|l| l.last) { self.shortest.min(self.group_tonnes(group) / self.total * (1.0 - 10.0 * NOTHING)) } else { self.shortest }
+    }
+
+    /// Whether a group has the shortest campaign's coal.
+    fn enough(&self, group: usize) -> bool {
+        self.group_tonnes(group) >= self.total * self.least(group) * (1.0 - 1e-9)
+    }
+
     /// Whether a fraction floats in a wash's first or second lot.
     fn floats(wash: &Wash, lot: usize, to: Option<f64>) -> bool {
         let under = |d: f64| to.is_some_and(|t| t <= d + SAME_CUT);
@@ -297,7 +341,7 @@ impl<'a> Ready<'a> {
         let mut g = Gives { product, tonnes: 0.0, sums: vec![0.0; self.qualities] };
         for s in pile.sources.iter().map(|n| &self.dug.sources[*n]) {
             for f in s.fractions.iter().filter(|f| Self::floats(wash, lot, f.to)) {
-                let t = s.tonnes / pile.tonnes * f.mass * s.efficiency[product];
+                let t = s.tonnes / pile.tonnes * f.mass * s.efficiency[product] * s.water.product;
                 g.tonnes += t;
                 g.sums.iter_mut().zip(&f.qualities).for_each(|(sum, q)| *sum += t * q);
             }
@@ -311,21 +355,48 @@ impl<'a> Ready<'a> {
         for (c, could) in list.iter().enumerate() {
             for (n, p) in self.piles.iter().enumerate().filter(|(_, p)| p.group == could.group) {
                 let gives = (0..2).filter_map(|l| could.into[l].map(|product| self.gives(p, &self.washes[could.wash], l, product))).filter(|g| g.tonnes > 0.0).collect();
-                ways.push(Way { pile: n, campaign: Some(c), gives });
+                ways.push(Way { pile: Some(n), campaign: Some(c), gives });
             }
         }
         for (n, p) in self.piles.iter().enumerate().filter(|(_, p)| self.dug.sources[p.sources[0]].bypass) {
             let sums: Vec<f64> = (0..self.qualities).map(|q| p.sources.iter().map(|s| self.dug.sources[*s].tonnes / p.tonnes * self.dug.sources[*s].raw(q)).sum()).collect();
-            ways.extend((0..self.products.len()).map(|product| Way { pile: n, campaign: None, gives: vec![Gives { product, tonnes: 1.0, sums: sums.clone() }] }));
+            ways.extend((0..self.products.len()).map(|product| Way { pile: Some(n), campaign: None, gives: vec![Gives { product, tonnes: 1.0, sums: sums.clone() }] }));
         }
-        Programme::new(self.products, &self.piles, ways, self.total)
+        let Some(limits) = &self.dug.limits else { return Programme::new(self.products, &self.piles, ways, self.total) };
+        // A column a full pile, and one a product whose pile may be: neither is coal.
+        let aside = |ways: &mut Vec<Way>| {
+            ways.push(Way { pile: None, campaign: None, gives: Vec::new() });
+            ways.len() - 1
+        };
+        let over: Vec<(usize, usize, f64)> = limits.over.iter().map(|(g, t)| (aside(&mut ways), *g, t / self.total)).collect();
+        let railed: Vec<(usize, usize, f64)> = if limits.trains.is_some() { limits.room.iter().enumerate().filter_map(|(p, r)| Some((p, (*r)?))).map(|(p, r)| (aside(&mut ways), p, r.max(0.0) / self.total)).collect() } else { Vec::new() };
+        let mut p = Programme::new(self.products, &self.piles, ways, self.total);
+        let places = |f: &dyn Fn(&Way) -> f64| -> Vec<(usize, f64)> { p.ways.iter().enumerate().map(|(i, w)| (i, f(w))).filter(|t| t.1 != 0.0).collect() };
+        let mut rows = vec![(places(&|w| f64::from(u8::from(w.campaign.is_some()))), limits.most / self.total)];
+        for &(k, group, most) in &over {
+            rows.push((vec![(k, 1.0)], most));
+            let mut off = places(&|w| if w.pile.is_some_and(|n| self.piles[n].group == group) { -1.0 } else { 0.0 });
+            off.push((k, 1.0));
+            rows.push((off, 0.0));
+        }
+        for &(k, product, room) in &railed {
+            let mut made = places(&|w| w.gives.iter().filter(|g| g.product == product).map(|g| g.tonnes).sum());
+            made.push((k, -1.0));
+            rows.push((made, room));
+        }
+        if let Some(trains) = limits.trains.filter(|_| !railed.is_empty()) {
+            rows.push((railed.iter().map(|r| (r.0, 1.0)).collect(), trains / self.total));
+        }
+        p.rows.extend(rows);
+        over.iter().for_each(|o| p.first[o.0] = 1.0);
+        p
     }
 
     /// Each campaign fed the shortest's coal at the least: rows for the ones that run. Less a hair, as they were chosen by
     /// a solver to one: a few seconds of a day.
-    fn long_enough(&self, p: &Programme<'_>, campaigns: usize) -> Vec<(Vec<(usize, f64)>, f64)> {
-        let least = self.shortest - 20.0 * NOTHING;
-        (0..campaigns).filter(|_| least > 0.0).map(|c| (p.ways.iter().enumerate().filter(|(_, w)| w.campaign == Some(c)).map(|(i, _)| (i, -1.0)).collect(), -least)).collect()
+    fn long_enough(&self, p: &Programme<'_>, list: &[Could], hair: f64) -> Vec<(Vec<(usize, f64)>, f64)> {
+        let least = |c: &Could| self.least(c.group) - hair;
+        list.iter().enumerate().filter(|(_, could)| least(could) > 0.0).map(|(c, could)| (p.ways.iter().enumerate().filter(|(_, w)| w.campaign == Some(c)).map(|(i, _)| (i, -1.0)).collect(), -least(could))).collect()
     }
 
     /// Whether the plant has more washes than it may change between, so which it's at matters from period to period.
@@ -336,7 +407,7 @@ impl<'a> Ready<'a> {
     /// The campaigns that run: the most of each rank in turn, then the fewest campaigns and densities that make it. `from`
     /// is which washes the period before may have ended at.
     fn chosen(&self, from: &[usize], solver: &dyn Solver) -> Result<Vec<Could>, String> {
-        let list: Vec<Could> = self.could.iter().filter(|c| self.group_tonnes(c.group) >= self.total * self.shortest * (1.0 - 1e-9)).copied().collect();
+        let list: Vec<Could> = self.could.iter().filter(|c| self.enough(c.group)).copied().collect();
         if list.is_empty() {
             return Ok(list);
         }
@@ -348,7 +419,7 @@ impl<'a> Ready<'a> {
             let fed = |sign: f64| p.ways.iter().enumerate().filter(move |(_, w)| w.campaign == Some(c)).map(move |(i, _)| (i, sign));
             rows.push((fed(1.0).chain([(run(c), -self.group_tonnes(could.group) / self.total)]).collect(), 0.0));
             if self.shortest > 0.0 {
-                rows.push((fed(-1.0).chain([(run(c), self.shortest)]).collect(), 0.0));
+                rows.push((fed(-1.0).chain([(run(c), self.least(could.group))]).collect(), 0.0));
             }
             rows.push((vec![(run(c), 1.0), (set(could.wash), -1.0)], 0.0));
         }
@@ -379,8 +450,8 @@ impl<'a> Ready<'a> {
         // The most with no campaign rules, where it keeps them all the same; else nothing washed, which always does.
         let free = p.most(&[], solver)?.0;
         let mut x = self.with_runs(&p, &list, &free, from).unwrap_or_else(|| vec![0.0; columns]);
-        for rank in p.ranks() {
-            let mut gain = p.gain(rank);
+        let full = p.first.iter().any(|f| *f > 0.0).then(|| p.first.clone());
+        for mut gain in full.into_iter().chain(p.ranks().into_iter().map(|rank| p.gain(rank))) {
             gain.resize(columns, 0.0);
             x = better(gain.clone(), &rows, x, NEAR)?;
             rows.push(hold(&gain, &x, NOTHING * 10.0));
@@ -397,7 +468,7 @@ impl<'a> Ready<'a> {
         let flows: Vec<f64> = flows.iter().map(|v| if *v < NOTHING { 0.0 } else { *v }).collect();
         let fed = |c: usize| -> f64 { p.ways.iter().zip(&flows).filter(|(w, _)| w.campaign == Some(c)).map(|(_, v)| v).sum() };
         let runs: Vec<bool> = (0..list.len()).map(|c| fed(c) > 0.0).collect();
-        if (0..list.len()).any(|c| runs[c] && fed(c) < self.shortest) {
+        if (0..list.len()).any(|c| runs[c] && fed(c) < self.least(list[c].group)) {
             return None;
         }
         let set: Vec<bool> = (0..self.washes.len()).map(|w| list.iter().zip(&runs).any(|(c, r)| *r && c.wash == w)).collect();
@@ -413,7 +484,10 @@ impl<'a> Ready<'a> {
     /// The plan with its campaigns chosen, not yet in order.
     fn planned(&self, list: &[Could], solver: &dyn Solver) -> Result<(Plan, Vec<usize>), String> {
         let p = self.programme(list);
-        let (mut x, worth) = p.most(&self.long_enough(&p, list.len()), solver)?;
+        // Chosen to the choosing's tolerance in every row, which together may come to more than one hair: then ten, and at
+        // the most a hundred, a part in five thousand of the coal.
+        let with = |hairs: f64| p.most(&self.long_enough(&p, list, 20.0 * NOTHING * hairs), solver);
+        let (mut x, worth) = with(1.0).or_else(|_| with(10.0)).or_else(|_| with(100.0))?;
         x.iter_mut().for_each(|v| *v = if *v < NOTHING { 0.0 } else { *v * self.total });
         let worth: Vec<Vec<f64>> = worth.into_iter().map(|w| w.into_iter().map(|v| v * self.total).collect()).collect();
         let sources = &self.dug.sources;
@@ -421,7 +495,7 @@ impl<'a> Ready<'a> {
         let mut washed = vec![0.0; sources.len()];
         let mut flows: Vec<(Flow, f64)> = Vec::new();
         for (way, v) in p.ways.iter().zip(&x).filter(|(_, v)| **v > 0.0) {
-            let pile = &self.piles[way.pile];
+            let Some(pile) = way.pile.map(|n| &self.piles[n]) else { continue };
             for &n in &pile.sources {
                 let s = &sources[n];
                 let sent = v * s.tonnes / pile.tonnes;
@@ -431,7 +505,7 @@ impl<'a> Ready<'a> {
                         washed[n] += sent;
                         for (lot, product) in list[c].into.iter().enumerate().filter_map(|(l, p)| p.map(|p| (l, p))) {
                             let floats = s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0 && Self::floats(&self.washes[list[c].wash], lot, f.to));
-                            flows.extend(floats.map(|(k, f)| (Flow { source: n, fraction: Some(k), product, gives: f.mass * s.efficiency[product] }, sent)));
+                            flows.extend(floats.map(|(k, f)| (Flow { source: n, fraction: Some(k), product, gives: f.mass * s.efficiency[product] * s.water.product }, sent)));
                         }
                     }
                 }
@@ -442,7 +516,7 @@ impl<'a> Ready<'a> {
         let mut blend = told(sources, self.products, self.qualities, &flows, &sent, &worth, &washed);
         self.say_unmet(&mut blend.products);
 
-        let rate = self.total / self.dug.days;
+        let rate = self.dug.limits.as_ref().map_or(self.total / self.dug.days, |l| l.a_day);
         let mut campaigns = Vec::new();
         let mut washes = Vec::new();
         for (c, could) in list.iter().enumerate() {
@@ -459,16 +533,20 @@ impl<'a> Ready<'a> {
             campaigns.push(Campaign { group: could.group, wash: self.washes[could.wash], fed, starts: 0.0, days: fed / rate, lots: could.into.iter().flatten().map(|p| lot(*p)).collect() });
             washes.push(could.wash);
         }
-        let free = self.programme(&self.could);
-        let (most, _) = free.most(&[], solver)?;
-        let too_little = self.groups().into_iter().filter(|g| self.group_tonnes(*g) < self.total * self.shortest * (1.0 - 1e-9)).collect();
-        Ok((Plan { blend, campaigns, changes: 0, at_densities: (0..self.products.len()).map(|k| free.made(&most, k) * self.total).collect(), too_little }, washes))
+        // With a rate its coal waits for more to come, and what the densities allow is asked of the coal as it was dug.
+        let (at_densities, too_little) = if self.dug.limits.is_some() {
+            (vec![0.0; self.products.len()], Vec::new())
+        } else {
+            let free = self.programme(&self.could);
+            let (most, _) = free.most(&[], solver)?;
+            ((0..self.products.len()).map(|k| free.made(&most, k) * self.total).collect(), self.groups().into_iter().filter(|g| !self.enough(*g)).collect())
+        };
+        Ok((Plan { blend, campaigns, changes: 0, at_densities, too_little }, washes))
     }
 
     /// Where none of a product was made: the specs no campaign here, nor coal past the plant, meets on its own.
     fn say_unmet(&self, made: &mut [Made]) {
-        let long = |c: &Could| self.group_tonnes(c.group) >= self.total * self.shortest * (1.0 - 1e-9);
-        let list: Vec<Could> = self.could.iter().filter(|c| long(c)).copied().collect();
+        let list: Vec<Could> = self.could.iter().filter(|c| self.enough(c.group)).copied().collect();
         let all = self.programme(&list);
         for (p, m) in made.iter_mut().enumerate() {
             let into = || all.ways.iter().flat_map(|w| &w.gives).filter(|g| g.product == p);
@@ -489,6 +567,11 @@ impl<'a> Ready<'a> {
         }
         self.planned(&self.chosen(from, solver)?, solver)
     }
+}
+
+/// One period's campaigns, not yet in order, and the wash each is at; `from` is which the plant may be at as it starts.
+pub(crate) fn plan_from(dug: &Dug, products: &[Product], plant: &Plant, from: &[usize], solver: &dyn Solver) -> Result<(Plan, Vec<usize>), String> {
+    Ready::new(dug, products, plant)?.plan(from, solver)
 }
 
 /// Every period's campaign plan, in order; a refusal names its period by place. Periods are worked side by side, and one
@@ -522,7 +605,7 @@ fn used(at: &[usize]) -> Vec<usize> {
 
 /// Which washes a period may end at, by where the one before may have: any it uses but the one it has to start at. One
 /// with no campaigns leaves the plant as it was.
-fn may_end(at: &[usize], from: &[usize]) -> Vec<usize> {
+pub(crate) fn may_end(at: &[usize], from: &[usize]) -> Vec<usize> {
     let u = used(at);
     let start: Vec<usize> = u.iter().copied().filter(|w| from.contains(w)).collect();
     match (u.len(), start.as_slice()) {
@@ -534,7 +617,7 @@ fn may_end(at: &[usize], from: &[usize]) -> Vec<usize> {
 
 /// Each period's campaigns put in order, its densities one after another: starting where the last period ended where it can,
 /// and ending where the next can start. Counts the changes and gives each campaign its start.
-fn in_order(plans: &mut [(Plan, Vec<usize>)], washes: usize) {
+pub(crate) fn in_order(plans: &mut [(Plan, Vec<usize>)], washes: usize) {
     let uses: Vec<Vec<usize>> = plans.iter().map(|p| used(&p.1)).collect();
     let mut from: Vec<Vec<usize>> = vec![(0..washes).collect()];
     for u in &uses {

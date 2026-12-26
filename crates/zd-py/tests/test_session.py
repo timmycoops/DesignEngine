@@ -587,13 +587,20 @@ def a_scenario_is_blended():
     coal = blend["coal"]["columns"]
     assert abs(coal["Into Coking"][0] + coal["Rejects"][0] + coal["Not placed"][0] - 10000) < 1e-5, coal
     assert "campaigns" not in blend
-    # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %, all of March.
+    # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %. A new one runs at
+    # 800 t/h (CB4), so it's done in 12.5 of March's 620 hours, and its products are railed at 10 % moisture, not 9.
     s.run("schedule.make_part", schedule=scenario, part="plant")
     s.run("schedule.blend", schedule=scenario)
     blend = s.blend("Base")
     made, campaigns = blend["products"]["columns"], blend["campaigns"]["columns"]
-    assert abs(made["Plan tonnes"][0] - 7000) < 0.1 and abs(made["Tonnes"][0] - (7000 + 14000 / 38)) < 0.1, made
-    assert campaigns["Feed group"] == ["U"] and campaigns["Density"] == [1.45] and abs(campaigns["Days"][0] - 31) < 0.01, campaigns
+    wet = 0.91 / 0.9
+    assert abs(made["Plan tonnes"][0] - 7000 * wet) < 0.1 and abs(made["Tonnes"][0] - (7000 + 14000 / 38) * wet) < 0.1, made
+    assert campaigns["Feed group"] == ["U"] and campaigns["Density"] == [1.45] and abs(campaigns["Fed"][0] - 10000) < 0.1, campaigns
+    plant, balance = blend["plant"]["columns"], blend["balance"]["columns"]
+    assert plant["Hours"] == [620] and abs(plant["Washed"][0] - 10000) < 0.1 and plant["Held back by"] == ["Coal"], plant
+    solids = {side: sum(t for s, t in zip(balance["Side"], balance["Solids"]) if s == side) for side in ("In", "Out")}
+    assert abs(solids["In"] - 9100) < 1e-3 and abs(solids["Out"] - 9100) < 1e-3, balance
+    assert set(blend["piles"]["columns"]["Pile"]) == {"U", "Coking"}
 
 
 def a_csv_is_read_through_a_mapping_seen_first():
