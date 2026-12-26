@@ -28,6 +28,7 @@
 pub mod assign;
 pub mod before;
 pub mod blend;
+pub mod blend_highs;
 #[cfg(test)]
 mod blend_cases;
 pub mod calendar;

@@ -292,7 +292,8 @@ fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flo
                 None => part.bypassed += f.gives * v,
             }
         }
-        let tonnes: f64 = parts.iter().map(|a| a.washed.iter().sum::<f64>() + a.bypassed).sum();
+        // From 0, as an empty sum is -0.
+        let tonnes = parts.iter().map(|a| a.washed.iter().sum::<f64>() + a.bypassed).fold(0.0, |x, y| x + y);
         let of = |q: usize| {
             let sum: f64 = parts.iter().map(|a| a.washed.iter().zip(&sources[a.source].fractions).map(|(t, f)| t * f.qualities[q]).sum::<f64>() + a.bypassed * sources[a.source].raw(q)).sum();
             (tonnes > 0.0).then(|| sum / tonnes)
