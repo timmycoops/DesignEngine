@@ -9,6 +9,9 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
+import { showBlendSheet } from '@/workspace/blendSheet';
+import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
+import { ranOf } from './scheduleRan';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
@@ -78,12 +81,12 @@ export function NewScheduleForm({ onMade, onCancel }: { onMade: (id: string) => 
 
 // ---- The setup page -------------------------------------------------------------------------------------------------
 
-type View = 'setup' | 'results' | 'play';
+type View = 'setup' | 'results' | 'blend' | 'play';
 
 /** The picked unit's tabs under the pit (0131, decision 11). */
 type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
-type Show = Exclude<ScenarioPart, 'results' | 'play' | 'paths'> | InputRole;
+type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
 const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dependencies', 'groups', 'periods', 'fields'];
 
@@ -187,9 +190,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   latest.current = view;
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const focus = useSyncExternalStore(onPicked, focusNow);
-  const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : focus.kind === 'part' && focus.part === 'play' ? 'play' : 'setup';
+  const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : focus.kind === 'part' && focus.part === 'blend' ? 'blend' : focus.kind === 'part' && focus.part === 'play' ? 'play' : 'setup';
   const setTab = (next: View) => focusPart(schedule.id, next === 'setup' ? lastSetupPart() : next);
-  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' || focus.part === 'play' ? 'settings' : focus.part === 'paths' ? 'equipment' : focus.part;
+  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' || focus.part === 'blend' || focus.part === 'play' ? 'settings' : focus.part === 'paths' ? 'equipment' : focus.part;
   // The old Paths part opens Equipment's Across units (decision 0132, decision 8).
   const acrossAsked = focus.kind === 'part' && focus.part === 'paths';
   const [reach, setReach] = useState<Reach | null>(null);
@@ -220,6 +223,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
   const results = useResultsView(tab === 'results' ? schedule.id : null);
+  const [blendLook, setBlendLook] = useState<BlendLook>(NEW_BLEND_LOOK);
 
   // Every edit waits for the one before it, so rows written whole never cross.
   const inTurn = (work: () => Promise<boolean>) => {
@@ -261,6 +265,10 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       }),
     say: setSaid,
   };
+
+  // The blend (0135, CB2): kept here, not on its tab, so a run from any page is blended with it.
+  const ran = !!ranOf(summary?.objects ?? [], schedule.name);
+  const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
 
   // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is; another page, too.
   useEffect(() => {
@@ -379,8 +387,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing; from a setup page, its output schedule.
-    if (tab !== 'play') setTab('results');
+    // Run from Play keeps playing and from Blend shows it blended again; from a setup page, its output schedule.
+    if (tab !== 'play' && tab !== 'blend') setTab('results');
   };
 
   const addUnit = async (copy: boolean) => {
@@ -517,12 +525,14 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           </RibbonRow>
         </RibbonGroup>
       )}
+      {tab === 'blend' && <BlendRibbon view={view} held={blend} ran={ran} edit={edit} />}
       {tab === 'results' && results.view && <ResultsRibbon view={results.view} look={look} onLook={setLook} />}
       {tab === 'results' && (
         <RibbonGroup name="Its run's output">
           <RibbonRow>
-            {view.results.length === 0 && <span className="text-muted-foreground">Not run yet: Run writes it.</span>}
-            {view.results.map((r) => (
+            {!ran && <span className="text-muted-foreground">Not run yet: Run writes it.</span>}
+            {/* What a blend wrote is on the Blend tab. */}
+            {view.results.filter((r) => !r.what.startsWith('blend')).map((r) => (
               <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
                   openItem('results', r.id);
                   openTool('case');
@@ -555,11 +565,11 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>
       <div className="flex shrink-0 flex-wrap items-baseline gap-2 px-3 py-1.5">
-        <span className="text-sm font-bold" data-slot="schedule-crumb" data-show={tab === 'results' ? 'results' : show}>
+        <span className="text-sm font-bold" data-slot="schedule-crumb" data-show={tab === 'setup' ? show : tab}>
           {focus.kind === 'input' ? 'Inputs' : view.name}
           <span className="font-normal text-muted-foreground">
             {' › '}
-            {tab === 'results' ? 'Output schedule' : focus.kind === 'input' ? `${INPUT_WORDS[focus.role]}, shared by every scenario that reads it` : PART_WORDS[show as ScenarioPart]}
+            {tab === 'results' ? 'Output schedule' : tab === 'blend' ? 'Blend' : focus.kind === 'input' ? `${INPUT_WORDS[focus.role]}, shared by every scenario that reads it` : PART_WORDS[show as ScenarioPart]}
           </span>
         </span>
         <span className={cn('text-muted-foreground', focus.kind === 'input' && 'hidden')}>
@@ -621,7 +631,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ))}
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} />}
+            {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -630,6 +640,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}
         </div>
         </ReachContext.Provider>
+      ) : tab === 'blend' ? (
+        <BlendPage view={view} held={blend} ran={ran} edit={edit} look={blendLook} onLook={setBlendLook} />
       ) : (
         <Results results={results} look={look} />
       )}
@@ -2197,7 +2209,7 @@ function FieldsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
  * are edited for every scenario that reads it, and beside them the scenarios that do. Its ribbon: the Input group, its
  * own buttons and Open on Tables.
  */
-function InputPage({ view, edit, role, id, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; role: InputRole; id: string; ribbonSlot: HTMLElement | null }) {
+function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: ScheduleSetupView; edit: Edit; role: InputRole; id: string; ribbonSlot: HTMLElement | null; blend: BlendHeld }) {
   const { summary, openTool } = useWorkspace();
   const tree = useSyncExternalStore(onTree, treeNow);
   const [inner, setInner] = useState<HTMLElement | null>(null);
@@ -2217,8 +2229,10 @@ function InputPage({ view, edit, role, id, ribbonSlot }: { view: ScheduleSetupVi
     openItem('case', id);
     openTool('case');
   };
+  // Washability puts its own group there.
   const ribbon =
     ribbonSlot &&
+    role !== 'washability' &&
     createPortal(
       <RibbonGroup name="Input" slot="input-group">
         <RibbonRow>
@@ -2252,12 +2266,15 @@ function InputPage({ view, edit, role, id, ribbonSlot }: { view: ScheduleSetupVi
     downtime: 'Days lost: a row to a calendar, a class or a unit, from and to a day.',
     parameters: 'Numbers a setup cell may read by name (Area settings › lag_days), the first row whose filters fit a leaf giving it.',
     surface: 'The ground the pit starts from: the topography or the last survey.',
+    washability: "How each seam's coal floats and sinks: a curve a seam, its mass and qualities by density. Every scenario that reads it changes with it.",
   };
   const deposit = role === 'deposit' && view.table && view.table.id === id ? view.table : null;
   const param = role === 'parameters' ? (view.params.find((p) => same(p.name, name)) ?? null) : null;
   const naming = param ? cellsNaming(view.tables.map((x) => ({ part: x.part, columns: x.columns.map((c) => c.name), rows: x.rows })), param.name) : [];
   const main =
-    role === 'calendars' ? (
+    role === 'washability' ? (
+      <WashabilityPage view={view} t={view.tables.find((x) => x.part === 'washability' && x.id === id) ?? null} edit={edit} held={blend} ribbonSlot={ribbonSlot} onOpen={open} />
+    ) : role === 'calendars' ? (
       <CalendarsCard view={view} edit={edit} ribbonSlot={inner} />
     ) : role === 'downtime' ? (
       <DowntimeCard view={view} edit={edit} picked={picked} onPick={setPick} />
@@ -2575,7 +2592,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   };
   // The other scenarios reading an input, from the tree.
   const alsoRead = (id: string | null) => (id ? (tree?.inputs.find((i) => i.id === id)?.readers ?? []).filter((r) => r !== view.name) : []);
-  const ROLE: Record<string, 'deposit' | 'surface' | 'calendars' | 'downtime'> = { table: 'deposit', surface: 'surface', calendars: 'calendars', downtime: 'downtime' };
+  const ROLE: Record<string, InputRole> = { table: 'deposit', surface: 'surface', calendars: 'calendars', downtime: 'downtime', washability: 'washability' };
   const input = (p: string, label: string, list: readonly { id: string; name: string }[], line: string, none: string) => {
     const at = part(p);
     const others = alsoRead(at?.id ?? null);
@@ -2620,6 +2637,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     sorts: 'sort, by: a name a path line\'s order may use, and what it goes by, like waste / coal_t down, strip (optional)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
+    products: 'product, rank, quality, at least, at most, efficiency, highest cut: what its coal is blended into, a row a spec (optional)',
+    feed: 'process, tonnes, stone, source, bypass: which coal goes to the plant (optional)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
@@ -2630,6 +2649,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
           {input('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
           {input('calendars', 'Calendars', inputTables, 'calendar, from, hours, availability, utilisation, count, note', 'none')}
           {input('downtime', 'Downtime', inputTables, 'who, from, to, hours, reason (optional)', 'none')}
+          {input('washability', 'Washability', inputTables, 'its levels, density, mass, then the qualities: what the blend washes its coal by (optional)', 'none')}
           <tr className="border-b border-border text-muted-foreground" data-slot="schedule-tables-row" data-part="dump">
             <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">Dump to</td>
             <td className="py-1.5 pr-3">
@@ -2663,6 +2683,17 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                 <td className="py-1 pr-2 whitespace-nowrap">
                   {p.id && !p.gone && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
                     <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed') && (
+                    <TextButton
+                      onClick={() => {
+                        showBlendSheet(p.part as 'products' | 'feed');
+                        focusPart(view.id, 'blend');
+                      }}
+                      title="Its rows, on the Blend page"
+                    >
                       Show
                     </TextButton>
                   )}

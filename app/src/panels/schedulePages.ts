@@ -158,10 +158,11 @@ export const USUAL_PERIODS: readonly { period: string; length: string; to: strin
 ];
 
 /** A shared input's role in words, for its page's crumb. */
-export const INPUT_WORDS: Record<'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface', string> = {
+export const INPUT_WORDS: Record<'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability', string> = {
   deposit: 'Deposit',
   calendars: 'Calendars',
   downtime: 'Downtime',
   parameters: 'Parameters',
   surface: 'Surface',
+  washability: 'Washability',
 };

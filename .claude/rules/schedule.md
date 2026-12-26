@@ -48,7 +48,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   scenario's own, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
   A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
-  in `read_marks`.
+  in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
+  starting `blend`: leave those out wherever a run's own output is looked for (`isBlend`).
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

@@ -8,7 +8,7 @@
 //! U floats 60 % at 8 % ash at 1.4 and sinks 40 % at 50 %; L floats 50 % at 12 % and sinks 50 % at 40 %.
 
 use serde_json::json;
-use zd_commands::builtin::schedule_blend_state;
+use zd_commands::builtin::{schedule_blend_fractions, schedule_blend_state, schedule_blend_view};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -130,13 +130,76 @@ fn a_scenario_s_coal_is_blended_by_month() {
     s.undo().unwrap();
 
     // By the year, both months' coal at once: 28.8 kt at 8 % and 12 at 12 %, 33.6 under, 1.12 kt of sinks. Written over
-    // the same three tables, and one undo takes it back.
+    // the same four tables, and one undo takes it back.
     s.run("schedule.blend", json!({ "schedule": id, "by": "year" })).unwrap();
     near(&numbers(table(&s, "Base blend products"), "Tonnes")[..1], &[41_920.0], 0.1);
-    assert_eq!(s.project().objects().filter(|o| o.name.starts_with("Base blend")).count(), 3);
+    assert_eq!(s.project().objects().filter(|o| o.name.starts_with("Base blend")).count(), 4);
     assert_eq!(schedule_blend_state(s.project(), id).unwrap().by, "year");
     s.undo().unwrap();
     assert_eq!(table(&s, "Base blend products").rows(), 4);
+}
+
+/// Coking cut at 1.4 at the heaviest takes the floats alone: January 21.6 kt at 8 % and 6 at 12 %, 27.6 kt at 8.87 %, 1.04 less
+/// than with no limit; February 13.2, 0.08 less. Thermal, with no limit, has all of L's sinks at 40 % and carries 1.5 kt of
+/// U's at 50 % to 42 % each month: 7.5 kt. The page's view says the same, a seam by density too.
+#[test]
+fn a_highest_cut_and_what_the_page_shows() {
+    let mut s = session();
+    let id = mine(&mut s, [",Clean", ",20000", ",12000", ",7000"]);
+    let products = "product,rank,quality,at least,at most,highest cut\nCoking,1,ash,,10,1.5\nThermal,2,ash,,42,\n";
+    given(&mut s, id, "process,clean\nCoal dig,Clean\n", products, CURVES);
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("Coking: 40,800 t at ash 9.18; held back by its highest cut 1.5 in 2 periods, 1,120 t more with none; highest cut 1.5 is read as 1.4, as no coal is cut at 1.5"), "{said}");
+    let t = table(&s, "Base blend products");
+    near(&numbers(t, "Tonnes"), &[27_600.0, 7_500.0, 13_200.0, 7_500.0], 0.1);
+    near(&numbers(t, "Highest cut costs"), &[1_040.0, 0.0, 80.0, 0.0], 0.1);
+    assert_eq!(numbers(t, "Densest cut used"), [Some(1.4), None, Some(1.4), None]);
+    assert_eq!(words(t, "Why")[0], "held back by highest cut 1.5");
+
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    assert!(v.state.blended && v.state.mode.is_empty() && v.state.changed.is_none());
+    assert_eq!(v.qualities.iter().map(|q| (q.name.as_str(), q.approximate)).collect::<Vec<_>>(), [("ash", false)]);
+    assert_eq!((v.products[0].highest_cut, v.products[0].cut_read_as, v.products[1].highest_cut), (Some(1.5), Some(1.4), None));
+    assert_eq!((v.products[0].specs[0].quality.as_str(), v.products[0].specs[0].least, v.products[0].specs[0].most), ("ash", None, Some(10.0)));
+    assert_eq!(v.periods.iter().map(|p| (p.label.as_str(), p.made.len(), p.coal.len())).collect::<Vec<_>>(), [("2027-01", 2, 2), ("2027-02", 2, 2)]);
+    let january = &v.periods[0];
+    near(&[Some(january.made[0].tonnes), january.made[0].specs[0].came_to, Some(january.coal[0].into[0]), january.coal[0].clean, january.coal[1].clean], &[27_600.0, 244.8 / 27.6, 21_600.0, 20_000.0, 6_000.0], 0.1);
+    near(&[january.made[0].specs[0].came_to], &[244.8 / 27.6], 1e-5);
+
+    // U over the run: 28.8 kt floats at 8 %, all coking; 19.2 sinks at 50 %, 3 of it thermal. In January alone, 21.6 and 14.4.
+    let u = schedule_blend_fractions(s.project(), id, "U", None).unwrap();
+    assert_eq!(u.iter().map(|f| f.fraction.as_str()).collect::<Vec<_>>(), ["under 1.4", "over 1.4"]);
+    near(&[Some(u[0].tonnes), Some(u[0].into[0]), Some(u[0].rejects), Some(u[1].tonnes), Some(u[1].into[1]), Some(u[1].rejects)], &[28_800.0, 28_800.0, 0.0, 19_200.0, 3_000.0, 16_200.0], 0.1);
+    near(&[u[0].qualities[0], u[1].qualities[0]], &[8.0, 50.0], 1e-9);
+    let u = schedule_blend_fractions(s.project(), id, "U", Some("2027-01")).unwrap();
+    near(&[Some(u[0].tonnes), Some(u[1].tonnes)], &[21_600.0, 14_400.0], 0.1);
+
+    // A cut under every one the coal is washed at lets nothing in, and says why.
+    let own = |s: &Session| if let Body::Schedule(sc) = &s.project().object(id).unwrap().body { sc.products.unwrap() } else { unreachable!() };
+    let table_id = own(&s);
+    s.run("table.set_rows", json!({ "table": table_id, "columns": ["product", "rank", "quality", "at least", "at most", "highest cut"], "rows": [["Coking", "1", "ash", "", "10", "1.3"]] })).unwrap();
+    let said = blend(&mut s, id).messages.join("\n");
+    assert!(said.contains("Coking: 0 t") && said.contains("highest cut 1.3 is under every cut, so nothing washes into it"), "{said}");
+    assert_eq!(words(table(&s, "Base blend products"), "Why")[0], "none made: no coal floats at its highest cut 1.3");
+}
+
+/// How a scenario is blended is its own: kept with it, copied with it, and no reason to run or blend it again.
+#[test]
+fn a_scenario_says_how_it_is_blended() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    given(&mut s, id, "process\nCoal dig\n", PRODUCTS, CURVES);
+    blend(&mut s, id);
+    s.run("schedule.set", json!({ "schedule": id, "blend": "By hand" })).unwrap();
+    let state = schedule_blend_state(s.project(), id).unwrap();
+    assert_eq!((state.mode.as_str(), state.changed), ("by hand", None));
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let wet = s.project().objects().find(|o| o.name == "Wet").unwrap().id;
+    let v = schedule_blend_view(s.project(), wet).unwrap();
+    assert_eq!((v.state.blended, v.state.mode.as_str(), v.periods.len()), (false, "by hand", 0));
+    s.run("schedule.set", json!({ "schedule": id, "blend": "automatic" })).unwrap();
+    assert_eq!(schedule_blend_state(s.project(), id).unwrap().mode, "");
+    assert!(s.run("schedule.set", json!({ "schedule": id, "blend": "weekly" })).unwrap_err().to_string().contains("automatic, by hand or off"));
 }
 
 /// Dilution within the tonnes fed is a fraction of its own, heavier than the sinks, and the reserves' own ash is set

@@ -338,6 +338,38 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
     .await?
 }
 
+/// A scenario's blend for its Blend page (decision 0135, CB2): its state, and each period's products and coal.
+#[tauri::command]
+pub async fn schedule_blend(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlendView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_view(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// One source's coal by density in a scenario's blend, in one period or over the run (CB2).
+#[tauri::command]
+pub async fn schedule_blend_fractions(schedule: ObjectId, source: String, period: Option<String>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::BlendFraction>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_fractions(app.session.project(), schedule, &source, period.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// Rows a page shows written as a CSV, to a path the save dialog gave (CB2), which has asked before replacing a file.
+#[tauri::command]
+pub async fn write_csv(path: String, text: String) -> Result<(), String> {
+    let csv = Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if !csv {
+        return Err(format!("{path} isn't a .csv file"));
+    }
+    blocking(move || std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))).await?
+}
+
 /// A period's figure for a process traced to the tasks in it, their leaves, the table's rows and the solids, each step
 /// checked (decision 0123, SS4).
 #[tauri::command]
@@ -3025,6 +3057,8 @@ pub struct BenchConfig {
     path_pad: Option<String>,
     /// With `--release-logic <project.zdp>`, the Dependencies page's release logic driven on it (0134).
     release_logic: Option<String>,
+    /// With `--blend`, the Blend page driven on a made-up pit it makes itself (0135, CB2).
+    blend: bool,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
     dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
@@ -3101,6 +3135,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
+        blend: args.iter().any(|a| a == "--blend"),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),

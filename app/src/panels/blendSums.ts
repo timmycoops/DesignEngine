@@ -1,0 +1,392 @@
+/**
+ * What the Blend page works out from a blend read back (decision 0135, CB2), kept free of React: periods added up into
+ * the whole run, the page's words, the products and curves as their tables' rows hold them, and when a scenario blends
+ * by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
+ */
+import type { BlendCoal, BlendMade, BlendView } from '@/bridge';
+
+/** A colour by a product's place, light and dark: rejects and coal not placed are greys, never a product's. */
+export interface BlendColours {
+  products: readonly string[];
+  rejects: string;
+  notPlaced: string;
+}
+export const COLOURS_LIGHT: BlendColours = { products: ['#1f5fa8', '#d98200', '#7a4fc0', '#19a38a', '#9c2f5a'], rejects: '#cfd4db', notPlaced: '#8b93a0' };
+export const COLOURS_DARK: BlendColours = { products: ['#338ced', '#d28e05', '#9887ef', '#19b394', '#c04a80'], rejects: '#4a525e', notPlaced: '#8b93a0' };
+/** Products past the five share a slate, told apart by the table. */
+export const productColour = (colours: BlendColours, k: number) => colours.products[k] ?? '#64748b';
+
+export type BlendBy = 'month' | 'quarter' | 'year' | 'reporting';
+export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'reporting'];
+export const BY_WORDS: Record<BlendBy, string> = { month: 'Month', quarter: 'Quarter', year: 'Year', reporting: 'Reporting' };
+/** One of them, in a sentence. */
+export const oneOf = (by: string) => (by === 'reporting' ? 'period' : by || 'month');
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** A period's label as the page says it: `2027-01` as Jan 2027, `2027 Q1` as Q1 2027, any other as it is. */
+export function periodWords(label: string): string {
+  const month = label.match(/^(\d{4})-(\d{2})$/);
+  if (month) return `${MONTHS[Number(month[2]) - 1] ?? month[2]} ${month[1]}`;
+  const quarter = label.match(/^(\d{4}) (Q[1-4])$/);
+  return quarter ? `${quarter[2]} ${quarter[1]}` : label;
+}
+
+/** A sum weighted by tonnes, none where any part of it with tonnes has no value. */
+function weighted(parts: { tonnes: number; value: number | null }[]): number | null {
+  let [t, v] = [0, 0];
+  for (const p of parts) {
+    if (p.tonnes <= 0) continue;
+    if (p.value === null) return null;
+    t += p.tonnes;
+    v += p.tonnes * p.value;
+  }
+  return t > 0 ? v / t : null;
+}
+
+export interface MadeSum {
+  tonnes: number;
+  qualities: (number | null)[];
+  /** The densest cut used; with tonnes made and none, coal washed past every cut. */
+  densest: number | null;
+  /** Tonnes more with its highest cut let go, and the periods it holds it back in. */
+  cutCosts: number;
+  cutHeld: number;
+  specs: { came_to: number | null; worth: number; held: number; unmet: number }[];
+  /** Why none was made, or what held it back, in one period. */
+  why: string;
+}
+export type CoalSum = BlendCoal;
+export interface BlendSum {
+  periods: number;
+  total: number;
+  inProducts: number;
+  rejects: number;
+  notPlaced: number;
+  made: MadeSum[];
+  coal: CoalSum[];
+}
+
+/** Under a tonne of room is a solver's rounding, not a product held back. */
+const HELD = 1;
+
+/** A blend over one period, or over all of them. A product's worth of easing is its periods' added up. */
+export function sumOf(view: BlendView, at: number | null): BlendSum {
+  const periods = at === null ? view.periods : view.periods.slice(at, at + 1);
+  const made = view.products.map((product, k): MadeSum => {
+    const each = periods.map((p) => p.made[k]).filter((m): m is BlendMade => !!m);
+    const some = each.filter((m) => m.tonnes > 0);
+    return {
+      tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+      qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
+      densest: some.length === 0 || some.some((m) => m.densest === null) ? null : Math.max(...some.map((m) => m.densest as number)),
+      cutCosts: each.reduce((a, m) => a + m.cut_costs, 0),
+      cutHeld: each.filter((m) => m.cut_costs > HELD).length,
+      specs: product.specs.map((_, j) => ({
+        came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))),
+        worth: each.reduce((a, m) => a + (m.specs[j]?.worth ?? 0), 0),
+        held: each.filter((m) => (m.specs[j]?.worth ?? 0) > HELD).length,
+        unmet: each.filter((m) => m.specs[j]?.unmet).length,
+      })),
+      why: each.length === 1 ? each[0].why : '',
+    };
+  });
+  const bySource = new Map<string, BlendCoal[]>();
+  for (const p of periods) for (const c of p.coal) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
+  const coal = [...bySource].map(([source, rows]): CoalSum => {
+    const add = (of: (c: BlendCoal) => number) => rows.reduce((a, c) => a + of(c), 0);
+    const average = (of: (c: BlendCoal) => (number | null)[]) => view.qualities.map((_, q) => weighted(rows.map((c) => ({ tonnes: c.tonnes, value: of(c)[q] ?? null }))));
+    return {
+      source,
+      tonnes: add((c) => c.tonnes),
+      stone: add((c) => c.stone),
+      on_default: add((c) => c.on_default),
+      raw: average((c) => c.raw),
+      reserves: average((c) => c.reserves),
+      into: view.products.map((_, k) => add((c) => c.into[k] ?? 0)),
+      rejects: add((c) => c.rejects),
+      not_placed: add((c) => c.not_placed),
+      clean: rows.some((c) => c.clean !== null) ? add((c) => c.clean ?? 0) : null,
+    };
+  });
+  const add = (of: (c: CoalSum) => number) => coal.reduce((a, c) => a + of(c), 0);
+  return { periods: periods.length, total: add((c) => c.tonnes), inProducts: made.reduce((a, m) => a + m.tonnes, 0), rejects: add((c) => c.rejects), notPlaced: add((c) => c.not_placed), made, coal };
+}
+
+/** All the coal's average of a quality, none where some of it has none. */
+export const averageOf = (coal: readonly CoalSum[], of: (c: CoalSum) => number | null) => weighted(coal.map((c) => ({ tonnes: c.tonnes, value: of(c) })));
+
+/** The coal's raw quality by the curves against the reserves' own: within a point for a percentage of any size, a tenth of
+ * it for a small one. None where Feed names no field for it. */
+export function rawCheck(coal: readonly CoalSum[], q: number): { curves: number; reserves: number; ok: boolean } | null {
+  const [curves, reserves] = [averageOf(coal, (c) => c.raw[q] ?? null), averageOf(coal, (c) => c.reserves[q] ?? null)];
+  if (curves === null || reserves === null) return null;
+  return { curves, reserves, ok: Math.abs(curves - reserves) <= (Math.abs(reserves) >= 5 ? 1 : Math.max(0.05, Math.abs(reserves) * 0.1)) };
+}
+
+/** A quality to the decimals it's read to: ash and moisture two, sulphur two, a swelling index one. */
+export function qualityText(name: string, value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '–';
+  if (/csn|fsi|swell/i.test(name)) return value.toFixed(1);
+  if (Math.abs(value) >= 100) return value.toFixed(0);
+  return value.toFixed(value !== 0 && Math.abs(value) < 0.1 ? 3 : 2);
+}
+/** A quality's name as a heading has it: CSN as it is, `ash` as Ash. */
+export const qualityWords = (name: string) => (name.length <= 3 && /^(csn|fsi|hgi|cv|vm|im|tm|fc|ts)$/i.test(name) ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1));
+
+/** The same inside a sentence: ash, sulphur, CSN. */
+export const qualityIn = (name: string) => {
+  const w = qualityWords(name);
+  return w === w.toUpperCase() ? w : w.charAt(0).toLowerCase() + w.slice(1);
+};
+
+/** The range a quality's line is drawn over, limits in: never so tight that a solver's rounding looks like a change. */
+export function qualityRange(values: readonly (number | null)[], limits: readonly number[]): { min: number; max: number } {
+  const all = [...limits, ...values.filter((v): v is number => v !== null)];
+  if (all.length === 0) return { min: 0, max: 1 };
+  const [lo, hi] = [Math.min(...all), Math.max(...all)];
+  const room = Math.max(hi - lo, Math.abs(hi) * 0.1, 0.01) * 0.3;
+  return { min: Math.max(lo - room, lo >= 0 ? 0 : -Infinity), max: hi + room };
+}
+
+/** Tonnes as kt, or in t under one. */
+export function kt(tonnes: number): string {
+  if (Math.abs(tonnes) < 1000) return `${Math.round(tonnes).toLocaleString('en-AU')} t`;
+  const k = tonnes / 1000;
+  return `${k.toLocaleString('en-AU', { maximumFractionDigits: k < 10 ? 1 : 0 })} kt`;
+}
+
+/** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.` */
+export function worthWords(spec: { worth: number; held: number }, periods: number, by: string): string {
+  const where = periods > 1 ? `In ${spec.held} of ${periods} ${oneOf(by)}s. ` : '';
+  return `${where}0.1 easier adds ${spec.worth * 0.1 < 1000 ? 'under 1 kt' : `about ${kt(spec.worth * 0.1)}`}.`;
+}
+
+/** What a highest cut does to its product: what it costs, and the cut it was read as where the washability has none there. */
+export function cutWords(product: { highest_cut: number | null; cut_read_as: number | null }, made: MadeSum, periods: number, by: string): string {
+  const cut = product.highest_cut;
+  if (cut === null) return '';
+  const out: string[] = [];
+  if (made.cutHeld > 0) out.push(`${periods > 1 ? `In ${made.cutHeld} of ${periods} ${oneOf(by)}s. ` : ''}With no limit it makes ${made.cutCosts < 1000 ? 'under 1 kt' : kt(made.cutCosts)} more.`);
+  if (product.cut_read_as === null) out.push('Under every cut in the washability, so nothing washes into it.');
+  else if (Math.abs(product.cut_read_as - cut) > 1e-6) out.push(`Read as ${product.cut_read_as}: the washability has no cut at ${cut}.`);
+  return out.join(' ');
+}
+
+/** The change in a product's tonnes since the page was opened, none under half a kilotonne. */
+export function sinceWords(now: number, opened: number | null): string {
+  const d = opened === null ? 0 : now - opened;
+  return Math.abs(d) < 500 ? '' : `${d > 0 ? 'up' : 'down'} ${kt(Math.abs(d))} since opened`;
+}
+
+// ---- Tables -----------------------------------------------------------------------------------------------------------
+
+/** A setup table as its page reads it: columns by name, rows of words. */
+export interface Rows {
+  columns: { name: string }[];
+  rows: string[][];
+}
+const place = (t: Rows, name: string) => t.columns.findIndex((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+const cell = (t: Rows, r: number, name: string) => (t.rows[r]?.[place(t, name)] ?? '').trim();
+const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export interface ProductSheet {
+  name: string;
+  rank: string;
+  efficiency: string;
+  highestCut: string;
+  /** Its rows of the table, from 0: the first holds what is said once a product. */
+  rows: number[];
+  specs: { row: number; quality: string; least: string; most: string }[];
+}
+
+/** The products as the Products sheet lists them: a product's rows together, what's said once found on any of them. */
+export function productsOf(t: Rows): ProductSheet[] {
+  const out: ProductSheet[] = [];
+  t.rows.forEach((row, r) => {
+    if (row.every((w) => !w.trim())) return;
+    const name = cell(t, r, 'product');
+    let p = out.find((x) => alike(x.name, name));
+    if (!p) out.push((p = { name, rank: '', efficiency: '', highestCut: '', rows: [], specs: [] }));
+    p.rows.push(r);
+    p.rank ||= cell(t, r, 'rank');
+    p.efficiency ||= cell(t, r, 'efficiency');
+    p.highestCut ||= cell(t, r, 'highest cut');
+    const spec = { row: r, quality: cell(t, r, 'quality'), least: cell(t, r, 'at least'), most: cell(t, r, 'at most') };
+    if (spec.quality || spec.least || spec.most || p.rows.length === 1) p.specs.push(spec);
+  });
+  return out;
+}
+
+/** What the products still need before they can be blended, as one is typed in: a spec with neither limit. */
+export function unfinished(sheets: readonly ProductSheet[]): string | null {
+  for (const p of sheets) for (const s of p.specs) if (s.quality && !s.least && !s.most) return `${p.name || 'A product'}'s ${qualityIn(s.quality)} has no limit yet`;
+  return null;
+}
+
+const withCell = (t: Rows, row: string[], name: string, value: string) => {
+  const i = place(t, name);
+  return i < 0 ? row : row.map((w, j) => (j === i ? value : w));
+};
+
+/** What's said once a product (its name, rank, efficiency or highest cut) written on every one of its rows. */
+export const setOnProduct = (t: Rows, name: string, column: string, value: string) => t.rows.map((row, r) => (alike(cell(t, r, 'product'), name) && row.some((w) => w.trim()) ? withCell(t, row, column, value) : row));
+/** One cell of a row. */
+export const setCell = (t: Rows, at: number, column: string, value: string) => t.rows.map((row, r) => (r === at ? withCell(t, row, column, value) : row));
+
+/** A row added after a product's last, for another spec: what's said once a product on it too. */
+export function addSpec(t: Rows, p: ProductSheet, quality: string): string[][] {
+  const row = t.columns.map((c) => ({ product: p.name, rank: p.rank, efficiency: p.efficiency, 'highest cut': p.highestCut, quality })[c.name.trim().toLowerCase()] ?? '');
+  const at = (p.rows.at(-1) ?? t.rows.length - 1) + 1;
+  return [...t.rows.slice(0, at), row, ...t.rows.slice(at)];
+}
+
+/** A new product, after the rest, ranked after them. */
+export function addProduct(t: Rows, quality: string): { name: string; rows: string[][] } {
+  const have = productsOf(t);
+  let n = have.length + 1;
+  while (have.some((p) => alike(p.name, `Product ${n}`))) n++;
+  const rank = Math.max(0, ...have.map((p) => Number(p.rank) || 1)) + 1;
+  const name = `Product ${n}`;
+  return { name, rows: [...t.rows.filter((r) => r.some((w) => w.trim())), t.columns.map((c) => ({ product: name, rank: String(rank), quality })[c.name.trim().toLowerCase()] ?? '')] };
+}
+
+/** The live row and column of a spec shown on its card, to edit there: none once it's been taken out or changed. */
+export function specCell(sheets: readonly ProductSheet[], product: string, quality: string, side: 'least' | 'most'): { row: number; value: string } | null {
+  const p = sheets.find((x) => alike(x.name, product));
+  const rows = p?.specs.filter((s) => alike(s.quality, quality)) ?? [];
+  const s = rows.find((x) => x[side]) ?? rows[0];
+  return s ? { row: s.row, value: s[side] } : null;
+}
+
+export interface CurveSheet {
+  /** The coal it's for, in words; Default where it's for everything. */
+  name: string;
+  isDefault: boolean;
+  rows: { row: number; band: string; mass: number; values: string[]; cumMass: number; cumFirst: number | null }[];
+  /** What its masses add up to. */
+  sum: number;
+  /** Its last row has a density, so it has no sinks. */
+  open: boolean;
+}
+
+/** The washability's quality columns: what comes after mass. */
+export function washQualities(t: Rows): string[] {
+  const m = place(t, 'mass');
+  return m < 0 ? [] : t.columns.slice(m + 1).map((c) => c.name).filter((n) => !alike(n, 'note'));
+}
+
+/**
+ * The Washability table a curve at a time, as the engine reads it: a curve ends with the row with no density, its sinks,
+ * and which coal it's for may be on its first row alone. The floats' yield and first quality cumulated down it.
+ */
+export function curvesOf(t: Rows): CurveSheet[] {
+  const d = place(t, 'density');
+  const qualities = washQualities(t);
+  if (d < 0) return [];
+  const out: CurveSheet[] = [];
+  let open: CurveSheet | null = null;
+  let last = '';
+  let content = 0;
+  t.rows.forEach((row, r) => {
+    if (row.every((w) => !w.trim())) return;
+    const words = t.columns.slice(0, d).map((c, i) => ({ name: c.name, w: (row[i] ?? '').trim() })).filter((x) => x.w);
+    if (!open) {
+      out.push((open = { name: words.map((x) => (words.length === 1 || alike(x.name, 'where') ? x.w : `${x.name} ${x.w}`)).join(', ') || 'Default', isDefault: words.length === 0, rows: [], sum: 0, open: true }));
+      last = '';
+      content = 0;
+    }
+    const density = cell(t, r, 'density');
+    const mass = Number(cell(t, r, 'mass')) || 0;
+    const values = qualities.map((q) => cell(t, r, q));
+    const first = values[0] ? Number(values[0]) : NaN;
+    open.sum += mass;
+    content += mass * first;
+    open.rows.push({
+      row: r,
+      band: density ? (last ? `${last} to ${density}` : `under ${density}`) : last ? `over ${last}` : 'all of it',
+      mass,
+      values,
+      cumMass: open.sum,
+      cumFirst: open.sum > 0 && Number.isFinite(content) ? content / open.sum : null,
+    });
+    last = density;
+    if (!density) {
+      open.open = false;
+      open = null;
+    }
+  });
+  return out;
+}
+
+/** The by-period table's rows, full numbers: a header, then a row a period. */
+export function periodRows(view: BlendView): (string | number)[][] {
+  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t'];
+  const lines = view.periods.map((p, k) => {
+    const s = sumOf(view, k);
+    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced];
+  });
+  return [head, ...lines];
+}
+const quoted = (w: string | number) => (/[",\n\r]/.test(String(w)) ? `"${String(w).replace(/"/g, '""')}"` : String(w));
+/** Those rows as a CSV, and as Excel takes them pasted. */
+export const csvOf = (rows: readonly (readonly (string | number)[])[]) => `${rows.map((r) => r.map(quoted).join(',')).join('\n')}\n`;
+export const pasteOf = (rows: readonly (readonly (string | number)[])[]) => rows.map((r) => r.join('\t')).join('\n');
+
+/** The coal that may bypass, in the filters' words (`Seam: U, L`): `yes` where every seam is ticked, none where none is. */
+export function bypassWords(level: string, ticked: readonly string[], all: readonly string[]): string {
+  if (ticked.length === 0) return '';
+  return ticked.length === all.length ? 'yes' : `${level}: ${ticked.join(', ')}`;
+}
+/** Which of a level's words a bypass cell ticks; null where it's written some other way, to type instead. */
+export function bypassTicks(cellWords: string, level: string, all: readonly string[]): string[] | null {
+  const w = cellWords.trim();
+  if (!w || alike(w, 'no')) return [];
+  if (alike(w, 'yes') || alike(w, 'all')) return [...all];
+  const at = w.indexOf(':');
+  if (at < 0 || w.includes(';') || !alike(w.slice(0, at), level)) return null;
+  const got = w
+    .slice(at + 1)
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => all.find((a) => alike(a, x)));
+  return got.every((x) => x !== undefined) ? (got as string[]) : null;
+}
+
+/** A cell of names and values (`ash: 78; sulphur: 0.1`) apart, and together again without the empty ones. */
+export const pairsOf = (words: string): [string, string][] =>
+  words
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const at = p.indexOf(':');
+      return at < 0 ? [p, ''] : [p.slice(0, at).trim(), p.slice(at + 1).trim()];
+    });
+export function withPair(words: string, name: string, value: string): string {
+  const have = pairsOf(words);
+  const next = have.some(([n]) => alike(n, name)) ? have.map(([n, v]): [string, string] => (alike(n, name) ? [n, value.trim()] : [n, v])) : [...have, [name, value.trim()] as [string, string]];
+  return next.filter(([, v]) => v).map(([n, v]) => `${n}: ${v}`).join('; ');
+}
+
+// ---- Blending by itself -------------------------------------------------------------------------------------------------
+
+/** What was so when the blend was last looked at: how many runs undo could take off, and whether it was out of date. */
+export interface Looked {
+  mark: number;
+  stale: boolean;
+}
+
+/**
+ * Whether a scenario kept blended by itself is blended now, and whether it's one undo with the step that put it out of
+ * date. A step that did is joined, as is one that may have put right what the last was refused for; one out of date
+ * already is blended alone once its page is open; an undo never sets it off, or undoing a blend would bring it straight
+ * back; one refused waits until something it reads changes.
+ */
+export function blendNext(last: Looked | null, now: Looked & { key: string }, { onPage, refused, held }: { onPage: boolean; refused: string | null; held: string | null }): 'no' | 'alone' | 'joined' | 'hold' {
+  if (!now.stale) return 'no';
+  if (last && now.mark < last.mark) return 'hold';
+  if (refused === now.key || held === now.key) return 'no';
+  if (last && (!last.stale || refused !== null) && now.mark > last.mark) return 'joined';
+  return onPage ? 'alone' : 'no';
+}

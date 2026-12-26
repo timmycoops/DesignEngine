@@ -74,5 +74,29 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Known limits:
   - Tried on made-up coal only. No real washability has been read, and no real pit blended.
   - A grouping renamed is followed in Feed, not in Washability, as that is shared; the blend is refused naming it.
-  - The app lists the three result tables under the scenario's results; the Products, Feed and Washability parts have no
-    page until CB2.
+
+- **CB2, the Blend page** (branch `schedule/blend-page`; the prototype agreed on 26 December, with two answers: keep it
+  automatic, and add a highest cut density per product).
+  - **A Blend tab** between Output and Play, marked blended, old, refused or off. *Result*: the coal by period as bars or
+    rows, or a quality against its limits; a card a product with its tonnes, each limit edited there, what it came to,
+    what holds it back and what easing it by 0.1 adds; where each source's coal went, by density for the one picked; and
+    the checks. *Products* and *Feed* are edited in place, and Washability has a page under Inputs, a curve at a time.
+  - **Blended by itself** after the run or the edit that put it out of date, one undo with it (`blendNext`). An undo never
+    sets it off. A product half typed in waits for its limit. A blend already old as a project opens waits for its page.
+    A scenario says *Automatic*, *By hand* or *Off* (`blend` in `schedule.set`).
+  - **A highest cut** on Products, blank for no limit: nothing denser washes into that product. A cut the washability
+    hasn't got is read as the next one down, and it's said. What the limit costs is the tonnes it makes without it. It
+    doesn't apply to coal that bypasses the plant.
+  - **Raw quality is checked** against the reserves' own, where Feed names a field for it: within one, or for a quality
+    under five within a tenth of it. `clean` on Feed names the reserves' own clean coal, to compare with only.
+  - **A fourth table**, `blend fractions`: each source's fractions into each product. File version 10.
+  - **Write a CSV** and **Copy for Excel** give a row a period. An Excel file of its own isn't written.
+  - `schedule_blend_view` gives the page a period at a time from the tables the blend wrote; the page only adds up.
+
+  Tests: 8 through the commands and 12 of the page's own sums and rules. `--bench --blend` makes a pit of four seams and
+  170 blocks and drives the page through all of it: a run and its blend in 0.11 s, a limit changed and shown in 0.14 s.
+
+  Known limits:
+  - Still tried on made-up coal only.
+  - What easing a limit adds is the slope where it stands, so it's a guide for a small change, not a forecast for a big one.
+  - A curve is added, or its densities changed, on the Tables side; its page edits masses and qualities.

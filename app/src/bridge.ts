@@ -849,7 +849,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'feed' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -994,7 +994,7 @@ export interface TreeScenario {
 }
 /** An input any scenario may share, with the scenarios that read it. */
 export interface TreeInput {
-  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface';
+  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
   id: string;
   name: string;
   readers: string[];
@@ -1081,6 +1081,66 @@ export interface TaskWordsView {
 }
 
 export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
+
+/** Whether a scenario is blended (0135), by which periods, what has changed since, and how it's kept up: '' by itself,
+ * 'by hand', or 'off'. */
+export interface BlendState {
+  blended: boolean;
+  by: string;
+  changed: string | null;
+  mode: '' | 'by hand' | 'off';
+}
+export interface BlendProduct {
+  name: string;
+  rank: number;
+  highest_cut: number | null;
+  /** The highest cut the washability gives at or under its own; none where it's under them all. */
+  cut_read_as: number | null;
+  specs: { quality: string; least: number | null; most: number | null }[];
+}
+/** A product in a period: its qualities by the view's, its specs by the product's; `worth` the tonnes easing one by one adds. */
+export interface BlendMade {
+  tonnes: number;
+  qualities: (number | null)[];
+  densest: number | null;
+  cut_costs: number;
+  why: string;
+  specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
+}
+export interface BlendCoal {
+  source: string;
+  tonnes: number;
+  stone: number;
+  on_default: number;
+  raw: (number | null)[];
+  reserves: (number | null)[];
+  into: number[];
+  rejects: number;
+  not_placed: number;
+  clean: number | null;
+}
+/** A scenario's blend for its page (0135, CB2): with none, its state alone. */
+export interface BlendView {
+  state: BlendState;
+  qualities: { name: string; approximate: boolean }[];
+  products: BlendProduct[];
+  periods: { label: string; made: BlendMade[]; coal: BlendCoal[] }[];
+}
+export interface BlendFraction {
+  fraction: string;
+  floats_at: number | null;
+  tonnes: number;
+  qualities: (number | null)[];
+  into: number[];
+  rejects: number;
+  not_placed: number;
+}
+export const scheduleBlend = (schedule: string) => invoke<BlendView>('schedule_blend', { schedule });
+/** Rows as a CSV written to a path the save dialog gave. */
+export const writeCsv = (path: string, text: string) => invoke<void>('write_csv', { path, text });
+/** One source's coal by density, in a period by its label or, with none, over the run. */
+export const scheduleBlendFractions = (schedule: string, source: string, period: string | null) => invoke<BlendFraction[]>('schedule_blend_fractions', { schedule, source, period });
+
 export const scheduleTask = (schedule: string, index: number) => invoke<TaskWordsView>('schedule_task', { schedule, index });
 
 /** A task on a leaf, as a trace shows it (decision 0123, SS4). */
@@ -3119,6 +3179,8 @@ export interface BenchConfig {
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
   release_logic: string | null;
+  /** The Blend page driven on a made-up pit (0135, CB2). */
+  blend: boolean;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
   dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

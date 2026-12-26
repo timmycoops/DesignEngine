@@ -38,6 +38,7 @@ import { checkChecks } from './checksCheck';
 import { checkPathPad } from './pathPadCheck';
 import { checkReady } from './readyCheck';
 import { checkDependencyPad } from './dependencyPadCheck';
+import { checkBlend } from './blendCheck';
 import { checkRelease } from './releaseCheck';
 import { checkSchedule } from './scheduleCheck';
 import { checkSidePlay } from './sidePlayCheck';
@@ -106,7 +107,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -137,6 +138,8 @@ export async function runChecks(
       results.schedule = await checkSchedule(config.schedule, log, show, dock, viewport, !!config.pictures, { section, selection, pick });
     } else if (config.dependency_pad) {
       results.dependency_pad = await checkDependencyPad(viewport, config.dependency_pad, log, show, dock, pick, !!config.pictures);
+    } else if (config.blend) {
+      results.blend = await checkBlend(viewport, log, show, dock, !!config.pictures);
     } else if (config.release_logic) {
       results.release_logic = await checkRelease(viewport, config.release_logic, log, show, dock, pick, !!config.pictures);
     } else if (config.path_pad) {

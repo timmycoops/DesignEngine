@@ -1,0 +1,364 @@
+// `--blend`: the Blend page driven as Tim would (decision 0135, CB2), on a made-up pit of four seams made by its own
+// commands: 48 blocks dug by one loader over some 17 months. First with nothing to blend with: products read from a CSV,
+// the feed typed, the washability read from a CSV, and the blend made by itself. Then the result against the engine's
+// own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
+// chart and the table; a seam picked; by the quarter; by hand and off; the products sheet; a washability curve broken and
+// put back; a run blended by itself; and another scenario's products copied. With `--pictures <folder>`, stills. Counts and
+// timings only.
+import type { DockviewApi } from 'dockview-react';
+import * as echarts from 'echarts/core';
+import { newProject, projectSummary, type ProjectSummary, redo, runCommand, scheduleBlend, scheduleSetup, undo, undoMark, writePicture } from '../bridge';
+import { showBlendSheet } from '../workspace/blendSheet';
+import { focusPart, pickSchedule } from '../workspace/scheduleSide';
+import { showPanel } from '../workspace/Workspace';
+import type { Viewport } from '../viewport/Viewport';
+import { windowPicture } from './windowPicture';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const all = <T extends Element = HTMLElement>(selector: string) => [...document.querySelectorAll<T>(selector)];
+
+const COAL = 'Scheduled\\Coal\\tonnes';
+const STONE = 'Scheduled\\Coal\\loss';
+const ASH = 'Scheduled\\Coal\\rom_ash';
+/** kt a block, and raw ash. */
+const SEAMS: Record<string, [number, number]> = { Rider: [14, 33.7], Upper: [52, 22.9], Middle: [34, 27.6], Lower: [60, 24.5] };
+/** Floats at, mass %, ash, sulphur, CSN: the sinks' ash is what makes the raw. */
+const CURVES: Record<string, [number | null, number, number, number, number][]> = {
+  Rider: [[1.35, 22, 7.5, 0.92, 6], [1.45, 24, 14, 1.05, 4], [1.6, 16, 25, 1.2, 1.5], [1.8, 10, 38, 1.4, 0.5], [null, 28, 0, 1.8, 0]],
+  Upper: [[1.35, 48, 5.2, 0.48, 7.5], [1.45, 20, 11.5, 0.52, 5], [1.6, 10, 22, 0.58, 2], [1.8, 6, 36, 0.66, 0.5], [null, 16, 0, 0.8, 0]],
+  Middle: [[1.35, 34, 6.4, 0.58, 6.5], [1.45, 24, 12.8, 0.62, 4], [1.6, 13, 23.5, 0.7, 1.5], [1.8, 8, 37, 0.8, 0.5], [null, 21, 0, 1, 0]],
+  Lower: [[1.35, 38, 6.9, 0.74, 4.5], [1.45, 27, 12.2, 0.8, 3], [1.6, 13, 22.8, 0.9, 1], [1.8, 7, 36, 1, 0.5], [null, 15, 0, 1.3, 0]],
+};
+const PRODUCTS = 'product,rank,quality,at least,at most,efficiency\nHard coking,1,ash,,9.5,96\nHard coking,,sulphur,,0.6,\nHard coking,,csn,6,,\nSemi-soft,2,ash,,10.5,96\nSemi-soft,,csn,3,,\nThermal,3,ash,,24,98\nThermal,,sulphur,,1,\n';
+
+const washability = () => {
+  const lines = ['Seam,density,mass,ash,sulphur,csn'];
+  for (const [seam, rows] of Object.entries(CURVES)) {
+    const floats = rows.slice(0, -1).reduce((a, r) => a + r[1] * r[2], 0);
+    rows.forEach(([density, mass, ash, s, csn], i) => lines.push(`${i ? '' : seam},${density ?? ''},${mass},${density === null ? ((SEAMS[seam][1] * 100 - floats) / mass).toFixed(1) : ash},${s},${csn}`));
+  }
+  return `${lines.join('\n')}\n`;
+};
+const reserves = () => {
+  const lines = [`Strip,Block,Seam,${COAL} (t),${STONE} (t),${ASH} (%)`];
+  for (let s = 1; s <= 8; s++)
+    for (let b = 1; b <= 6; b++)
+      Object.entries(SEAMS).forEach(([seam, [kt, raw]], k) => {
+        if (seam === 'Rider' && (s + b) % 3 === 0) return;
+        // Washed out.
+        if (seam === 'Upper' && (s === 3 || s === 4) && b > 3) return;
+        const t = Math.round(kt * 100 * (1 + (0.18 * (((s * 7 + b * 3 + k * 5) % 9) - 4)) / 4)) * 10;
+        const d = Math.round((t * (seam === 'Rider' ? 0.09 : 0.045)) / 10) * 10;
+        lines.push(`S${s},B${b},${seam},${t},${d},${((raw * (t - d) + 78 * d) / t + 0.1).toFixed(3)}`);
+      });
+  return `${lines.join('\n')}\n`;
+};
+
+/** A box or a list set as a person sets it, then left. */
+const type = async (el: HTMLInputElement | null | undefined, words: string) => {
+  if (!el) return false;
+  el.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, words);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(50);
+  if (document.activeElement === el) el.blur();
+  else el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  return true;
+};
+const choose = (el: HTMLSelectElement | null | undefined, value: string) => {
+  if (!el) return false;
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(el, value);
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+};
+const give = (slot: string, name: string, text: string) => {
+  const box = q<HTMLInputElement>(`[data-slot="${slot}-file"]`);
+  if (!box) return false;
+  const files = new DataTransfer();
+  files.items.add(new File([text], name, { type: 'text/csv' }));
+  box.files = files.files;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+};
+
+export async function checkBlend(viewport: Viewport, log: (line: string) => void, show: (summary: ProjectSummary) => Promise<void> | undefined, dock: () => DockviewApi | null, pictures: boolean) {
+  const results: Record<string, unknown> = {};
+  const failed: string[] = [];
+  const expect = (what: string, good: boolean, got?: unknown) => {
+    if (!good) failed.push(what);
+    log(`blend: ${good ? 'ok' : 'FAILED'}: ${what}${good || got === undefined ? '' : ` ${JSON.stringify(got)}`}`);
+  };
+  const until = async (test: () => boolean, ms = 6_000) => {
+    const t0 = performance.now();
+    while (!test() && performance.now() - t0 < ms) await wait(10);
+    return test();
+  };
+  const picture = async (name: string) => {
+    if (!pictures) return;
+    await wait(500);
+    await writePicture(name, await windowPicture(viewport));
+  };
+  const page = () => q('[data-slot="blend-page"]')?.dataset ?? ({} as DOMStringMap);
+  const result = () => q('[data-slot="blend-result"]')?.dataset ?? ({} as DOMStringMap);
+  const said = () => q('[data-slot="schedule-ribbon-said"]')?.textContent?.slice(0, 300) ?? '';
+  const mark = () => q('[data-slot="scenario-tab"][data-part="blend"]')?.textContent?.trim();
+  const settled = () => until(() => page().blended === 'yes' && page().busy === 'no' && page().changed === '' && !!q('[data-slot="blend-result"]'));
+  const choice = (slot: string, words: string) => all<HTMLButtonElement>(`[data-slot="${slot}"] button`).find((b) => b.textContent?.trim() === words);
+  const product = (name: string) => q(`[data-slot="blend-product-name"][data-name="${name}"]`)?.closest<HTMLElement>('[data-slot="blend-product"]') ?? null;
+  const tonnesOf = (name: string) => Number(product(name)?.querySelector<HTMLElement>('[data-slot="blend-product-name"]')?.dataset.tonnes);
+  const spec = (name: string, quality: string) => product(name)?.querySelector<HTMLElement>(`[data-slot="blend-spec"][data-quality="${quality}"]`);
+  /** An undo or a redo as Ctrl+Z does it: the project behind the page moved, the page told. */
+  const back = async (work: () => Promise<ProjectSummary>) => {
+    await show(await work());
+    await wait(700);
+  };
+
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+  await show(await newProject());
+  const table = async (name: string, csv: string) => (await runCommand('table.import', { name, csv })).record.outputs[0].id;
+  const dug = await table('Reserves', reserves());
+  await runCommand('table.levels', { table: dug, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Seam', positions: Object.keys(SEAMS), fixed: true }] });
+  const parts = {
+    processes: await table('Processes', `process,field,order,digs\nCoal dig,${COAL},1,yes\n`),
+    rates: await table('Rates', 'unit,process,rate\nLD1,Coal dig,960\n'),
+    equipment: await table('Equipment', 'unit,calendar\nLD1,Site\n'),
+    calendars: await table('Site calendar', 'calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,85,72\n'),
+  };
+  const id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
+  await show(await projectSummary());
+
+  showPanel(api, 'schedule');
+  pickSchedule(id);
+  focusPart(id, 'settings');
+  await until(() => all('[data-slot="scenario-tab"]').length === 10);
+  const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
+  expect('Blend is a tab between Output and Play', tabs.endsWith('output,blend,play'), tabs);
+  q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="blend"]')?.click();
+  await until(() => page().given === 'no');
+  expect('nothing to blend with yet: a CSV or typing offered, Blend off', !!q('[data-slot="blend-first"]') && !!q<HTMLButtonElement>('[data-slot="blend-run"]')?.disabled);
+  await picture('blend-0-first');
+
+  give('blend-read-products', 'Site products.csv', PRODUCTS);
+  await until(() => /Base/.test(said()) && !!q('[data-slot="blend-type"]'));
+  await until(() => q('[data-slot="blend-type"]')?.textContent === 'Set up the feed');
+  q<HTMLButtonElement>('[data-slot="blend-type"]')?.click();
+  await until(() => page().sheet === 'feed' && page().given === 'yes');
+  expect('with products read, the feed is what it asks for, and it opens', page().sheet === 'feed' && page().given === 'yes', { page: { ...page() }, said: said() });
+  // Nothing after this means anything without a feed.
+  if (page().given !== 'yes') return { ...results, failed };
+  showBlendSheet('products');
+  await until(() => page().sheet === 'products' && all('[data-slot="blend-product-row"]').length === 7);
+  expect('products read from a CSV: three, seven specs', all('[data-slot="blend-product-row"]').length === 7 && q('[data-slot="blend-products-sheet"] table')?.dataset.products === '3', { rows: all('[data-slot="blend-product-row"]').length, said: said() });
+  showBlendSheet('feed');
+  await until(() => !!q('[data-slot="blend-feed"]'));
+  const line = (name: string) => q(`[data-slot="blend-feed-line"][data-line="${name}"]`);
+  expect('the feed starts with the process that digs coal', line('process')?.querySelector('select')?.value === 'Coal dig');
+  choose(line('stone')?.querySelector('select'), STONE);
+  await until(() => !!line('stone qualities'));
+  give('blend-read-washability', 'Site washability.csv', washability());
+  const qualities = await until(() => (line('stone qualities')?.querySelectorAll('input').length ?? 0) === 3);
+  expect("the washability read, its qualities offered for the stone's and the reserves' own", qualities, said());
+  for (const [k, value] of [['ash', '78'], ['sulphur', '0.1'], ['csn', '0']] as const) {
+    await type(line('stone qualities')?.querySelector<HTMLInputElement>(`input[aria-label="The stone's ${k}"]`), value);
+    await wait(350);
+  }
+  choose(line('raw')?.querySelector<HTMLSelectElement>('select[aria-label="The reserves\' field of ash"]'), ASH);
+  await wait(400);
+  await picture('blend-1-feed');
+  const feed = (await scheduleSetup(id)).tables.find((t) => t.part === 'feed');
+  const cell = (name: string) => feed?.rows[0]?.[feed.columns.findIndex((c) => c.name === name)];
+  expect('the feed written as the engine reads it', cell('stone qualities') === 'ash: 78; sulphur: 0.1; csn: 0' && cell('raw') === `ash: ${ASH}` && cell('stone') === STONE, feed);
+
+  // Run, and blended by itself as one undo with the run.
+  showBlendSheet('result');
+  await until(() => page().sheet === 'result');
+  expect('not run: it says so', /has not been run/.test(q('[data-slot="blend-page"]')?.textContent ?? ''));
+  await until(() => !q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled);
+  const before = await undoMark();
+  let t0 = performance.now();
+  q<HTMLButtonElement>('[data-slot="schedule-run"]')?.click();
+  await settled();
+  results.run_and_blend_ms = Math.round(performance.now() - t0);
+  await wait(300);
+  expect('a run is blended by itself, the page still on Blend, one undo with it', page().blended === 'yes' && (await undoMark()) === before + 1 && mark() === 'Blend✓', { page: { ...page() }, mark: mark(), undo: (await undoMark()) - before, said: said() });
+
+  let view = await scheduleBlend(id);
+  results.periods = view.periods.length;
+  const coal = view.periods.reduce((a, p) => a + p.coal.reduce((b, c) => b + c.tonnes, 0), 0);
+  const inProducts = view.periods.reduce((a, p) => a + p.made.reduce((b, m) => b + m.tonnes, 0), 0);
+  const shown = result();
+  expect("the whole run shown is the engine's, and adds up", Math.abs(Number(shown.coal) - coal) < 0.1 && Math.abs(Number(shown.inProducts) - inProducts) < 0.1 && Math.abs(Number(shown.coal) - Number(shown.inProducts) - Number(shown.rejects) - Number(shown.notPlaced)) < 1, shown);
+  expect('every check passes', all('[data-slot="blend-check"]').length >= 3 && all('[data-slot="blend-check"]').every((c) => c.dataset.ok === 'yes'), all('[data-slot="blend-check"]').map((c) => c.textContent));
+  expect('the chart is drawn', !!q('[data-slot="blend-tonnes-chart"] canvas'));
+  await picture('blend-2-result');
+
+  // A limit eased on its card, the one that holds coking back: blended again by itself, one undo with it, and an undo leaves both as they were.
+  const was = tonnesOf('Hard coking');
+  const mark0 = await undoMark();
+  t0 = performance.now();
+  await type(spec('Hard coking', 'csn')?.querySelector('input'), '5.5');
+  await until(() => tonnesOf('Hard coking') !== was);
+  results.limit_ms = Math.round(performance.now() - t0);
+  await settled();
+  await wait(400);
+  const eased = tonnesOf('Hard coking');
+  expect('CSN eased to 5.5: more coking, one undo', eased > was + 500 && (await undoMark()) === mark0 + 1, { was, eased, undo: (await undoMark()) - mark0, said: said() });
+  expect('its card says how much more', /up .* since opened/.test(product('Hard coking')?.querySelector('[data-slot="blend-product-share"]')?.textContent ?? ''));
+  await picture('blend-3-eased');
+  await back(undo);
+  expect('undone in one, and not blended again behind it', Math.abs(tonnesOf('Hard coking') - was) < 0.1 && spec('Hard coking', 'csn')?.querySelector('input')?.value === '6' && (await undoMark()) === mark0 && page().changed === '', { now: tonnesOf('Hard coking'), was, page: { ...page() } });
+  await back(redo);
+  expect('redone in one', Math.abs(tonnesOf('Hard coking') - eased) < 0.1 && page().changed === '');
+  await back(undo);
+
+  // A highest cut.
+  await type(product('Thermal')?.querySelector<HTMLInputElement>('[data-slot="blend-cut"] input'), '1.5');
+  await until(() => /Read as 1.45/.test(product('Thermal')?.querySelector('[data-slot="blend-cut-said"]')?.textContent ?? ''));
+  await settled();
+  const cutSaid = product('Thermal')?.querySelector('[data-slot="blend-cut-said"]')?.textContent ?? '';
+  expect('a highest cut of 1.5 is read as 1.45 and holds thermal back', /Read as 1\.45: the washability has no cut at 1\.5/.test(cutSaid) && product('Thermal')?.querySelector<HTMLElement>('[data-slot="blend-cut"]')?.dataset.holds === 'yes', cutSaid);
+  await picture('blend-4-cut');
+  await back(undo);
+
+  // A period by a click on the chart, stepped on, then by the table; a quality's chart; a seam picked.
+  const third = view.periods[2]?.label ?? '';
+  const chart = q('[data-slot="blend-tonnes-chart"]');
+  const zr = chart ? echarts.getInstanceByDom(chart)?.getZr() : null;
+  if (chart && zr) {
+    const [x, y] = [52 + ((chart.clientWidth - 62) / view.periods.length) * 2.5, 100];
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) zr.handler.dispatch(type as 'click', { zrX: x, zrY: y, offsetX: x, offsetY: y, type, which: 1, preventDefault() {}, stopPropagation() {} } as unknown as Parameters<typeof zr.handler.dispatch>[1]);
+  }
+  await until(() => result().at === third, 3000);
+  expect('a click on the chart picks its month', result().at === third, { at: result().at, third });
+  await picture('blend-5-month');
+  q<HTMLButtonElement>('[data-slot="blend-after"]')?.click();
+  await until(() => result().at === view.periods[3]?.label, 3000);
+  expect('stepped on to the next', result().at === view.periods[3]?.label, result().at);
+  const month = view.periods[3];
+  const fed = month?.coal.reduce((a, c) => a + c.tonnes, 0) ?? 0;
+  expect("a month's coal is the engine's", Math.abs(Number(result().coal) - fed) < 0.1);
+  const last = all('[data-slot="blend-coal-row"]').at(-1);
+  last?.click();
+  await until(() => q('[data-slot="blend-source"] [data-source]')?.dataset.source === last?.dataset.source && Number(q('[data-slot="blend-fractions"]')?.dataset.rows) > 0, 5000);
+  const picked = month?.coal.find((c) => c.source === last?.dataset.source);
+  const parted = all('[data-slot="blend-fraction"]').reduce((a, f) => a + Number(f.dataset.tonnes), 0);
+  expect("a seam's fractions add up to its coal", !!picked && Math.abs(parted - picked.tonnes) < 1, { parted, tonnes: picked?.tonnes });
+  choice('blend-chart-or-table', 'Table')?.click();
+  await until(() => !!q('[data-slot="blend-period-table"]'), 3000);
+  expect('the table has a row a month', all('[data-slot="blend-period-row"]').length === view.periods.length);
+  await picture('blend-6-table');
+  all('[data-slot="blend-period-row"]')[0]?.click();
+  await until(() => result().at === view.periods[0].label, 3000);
+  expect('a row picks its month', result().at === view.periods[0].label);
+  q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
+  choice('blend-chart-or-table', 'Chart')?.click();
+  await until(() => !!choice('blend-chart-of', 'Ash'), 3000);
+  choice('blend-chart-of', 'Ash')?.click();
+  expect('ash by month is drawn', await until(() => !!q('[data-slot="blend-quality-chart"] canvas'), 3000));
+  await picture('blend-7-ash');
+  choice('blend-chart-of', 'Tonnes')?.click();
+
+  // What's under the fold, the cards above it put away for the picture; then the page dark.
+  if (pictures) {
+    const away = all('[data-slot="blend-by-period"], [data-slot="blend-product"]');
+    for (const el of away) el.style.display = 'none';
+    await picture('blend-12-coal');
+    for (const el of away) el.style.display = '';
+    const root = document.documentElement;
+    const was = root.classList.contains('dark');
+    root.classList.toggle('dark', !was);
+    choice('blend-chart-or-table', 'Table')?.click();
+    await wait(100);
+    choice('blend-chart-or-table', 'Chart')?.click();
+    await picture('blend-13-other-look');
+    root.classList.toggle('dark', was);
+    choice('blend-chart-or-table', 'Table')?.click();
+    await wait(100);
+    choice('blend-chart-or-table', 'Chart')?.click();
+  }
+
+  // By the quarter, and back.
+  const byMonth = tonnesOf('Hard coking');
+  choice('blend-by', 'Quarter')?.click();
+  await until(() => page().by === 'quarter');
+  await settled();
+  view = await scheduleBlend(id);
+  expect('by the quarter: fewer periods, no less of the first product', view.periods.every((p) => /Q[1-4]$/.test(p.label)) && tonnesOf('Hard coking') >= byMonth - 1, { byMonth, byQuarter: tonnesOf('Hard coking') });
+  await back(undo);
+  expect('undone, by the month again', page().by === 'month' && page().changed === '');
+
+  // By hand: a change leaves it out of date until Blend is pressed. Off: left out.
+  choice('blend-mode', 'By hand')?.click();
+  await until(() => q('[data-slot="blend-mode"]')?.dataset.on === 'by hand');
+  await type(spec('Hard coking', 'ash')?.querySelector('input'), '9');
+  await until(() => !!q('[data-slot="blend-old"]'));
+  await wait(500);
+  expect('by hand: out of date and said so, not blended', page().changed !== '' && mark() === 'Blendold', { changed: page().changed, mark: mark() });
+  await picture('blend-8-old');
+  q<HTMLButtonElement>('[data-slot="blend-again"]')?.click();
+  await settled();
+  expect('Blend brings it up to date', page().changed === '' && mark() === 'Blend✓');
+  choice('blend-mode', 'Off')?.click();
+  await until(() => !!q('[data-slot="blend-on"]'));
+  expect('off: left out of the scenario', mark() === 'Blendoff', mark());
+  q<HTMLButtonElement>('[data-slot="blend-on"]')?.click();
+  await until(() => q('[data-slot="blend-mode"]')?.dataset.on === 'automatic');
+  await settled();
+
+  // The products sheet: a fourth product, a spec more, the product renamed, then all of it taken back.
+  showBlendSheet('products');
+  await until(() => page().sheet === 'products');
+  const mark1 = await undoMark();
+  q<HTMLButtonElement>('[data-slot="blend-add-product"]')?.click();
+  await until(() => all('[data-slot="blend-product-row"][data-product="Product 4"]').length === 1);
+  await type(q<HTMLInputElement>('input[aria-label="Product 4\'s name"]'), 'Low ash');
+  await until(() => all('[data-slot="blend-product-row"][data-product="Low ash"]').length === 1);
+  q<HTMLButtonElement>('[data-slot="blend-add-spec"][data-product="Low ash"]')?.click();
+  await until(() => all('[data-slot="blend-product-row"][data-product="Low ash"]').length === 2);
+  await wait(800);
+  const added = all('[data-slot="blend-product-row"][data-product="Low ash"]').map((r) => r.dataset.quality).join();
+  expect('half typed in, it waits for a limit and refuses nothing', !!q('[data-slot="blend-waiting"]') && !page().refused && mark() === 'Blendold', { page: { ...page() }, mark: mark() });
+  expect('a product added, named and given another spec', added === 'ash,sulphur' || added === 'ash,csn', { added, said: said() });
+  await picture('blend-9-products');
+  for (let k = 0; (await undoMark()) > mark1 && k < 10; k++) await show(await undo());
+  await until(() => all('[data-slot="blend-product-row"]').length === 7);
+
+  // The washability's own page: a curve put out by five, refused in plain words, then put back.
+  q<HTMLButtonElement>('[data-slot="blend-washability"]')?.click();
+  await until(() => q('[data-slot="washability"]')?.dataset.curves === '4');
+  expect('Washability opens on its page, a curve a seam', q('[data-slot="washability"]')?.dataset.curve === 'Rider' && q('[data-slot="washability-sum"]')?.dataset.ok === 'yes', { ...q('[data-slot="washability"]')?.dataset });
+  await picture('blend-10-washability');
+  await type(q<HTMLInputElement>('[data-slot="washability-row"] input[aria-label$=", mass"]'), '27');
+  await until(() => q('[data-slot="washability-sum"]')?.dataset.ok === 'no');
+  await until(() => mark() === 'Blend!');
+  expect('a curve adding to 105: said there, and the tab says it was refused', /105\.0 %/.test(q('[data-slot="washability-sum"]')?.textContent ?? '') && mark() === 'Blend!', { sum: q('[data-slot="washability-sum"]')?.textContent, mark: mark(), said: said() });
+  await type(q<HTMLInputElement>('[data-slot="washability-row"] input[aria-label$=", mass"]'), '22');
+  await until(() => q('[data-slot="washability-sum"]')?.dataset.ok === 'yes');
+  expect('put right, it blends again from its own page', await until(() => mark() === 'Blend✓'), { mark: mark(), said: said() });
+  q<HTMLButtonElement>('[data-slot="washability-back"]')?.click();
+  showBlendSheet('result');
+  await settled();
+  expect('put back, it blends again', mark() === 'Blend✓', { mark: mark(), page: { ...page() }, said: said() });
+
+  // Another scenario with nothing to blend with: Base's products and feed copied, its washability read.
+  const other = (await runCommand('schedule.new', { name: 'Two loaders', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Two loaders')?.id ?? '';
+  await runCommand('schedule.run', { schedule: other });
+  await show(await projectSummary());
+  pickSchedule(other);
+  focusPart(other, 'blend');
+  const copy = () => q<HTMLButtonElement>('[data-slot="blend-copy-from"][data-from="Base"]');
+  await until(() => !!copy());
+  await picture('blend-11-second');
+  copy()?.click();
+  await settled();
+  const second = await scheduleSetup(other);
+  const first = await scheduleSetup(id);
+  const partId = (v: typeof first, p: string) => v.parts.find((x) => x.part === p)?.id;
+  expect("another scenario: Base's products copied as its own, the washability shared, and blended", !!partId(second, 'products') && partId(second, 'products') !== partId(first, 'products') && partId(second, 'washability') === partId(first, 'washability') && page().blended === 'yes', { page: { ...page() }, said: said() });
+
+  results.failed = failed;
+  log(`blend: ${JSON.stringify(results)}`);
+  return results;
+}

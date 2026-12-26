@@ -88,7 +88,7 @@ fn as_dug(name: &str, tonnes: f64, ash: f64) -> Source {
 }
 
 fn at_most(name: &str, rank: u32, ash: f64) -> Product {
-    Product { name: name.into(), rank, specs: vec![Spec { quality: 0, limit: Limit::AtMost(ash) }], most_tonnes: None }
+    Product { name: name.into(), rank, specs: vec![Spec { quality: 0, limit: Limit::AtMost(ash) }], most_tonnes: None, highest_cut: None }
 }
 
 /// Both solvers' answer to a case, HiGHS's given back: they must make the same tonnes of every product.
@@ -146,6 +146,51 @@ fn the_ideal_cuts_inside_the_sinks() {
     adds_up(&s, &b);
 }
 
+/// The plan's coal with a highest cut. No limit cuts inside the sinks: 71 kt at 10 %. At 1.60 the sinks are out: 70 kt at
+/// (40 x 5 + 30 x 15) / 70 = 9.286 %, the spec holding nothing. At 1.50 the 1.40 to 1.60 fraction is left out whole, as at
+/// 1.40: 40 kt at 5 %. At 1.30 nothing floats.
+#[test]
+fn a_highest_cut_keeps_heavier_coal_out() {
+    let s = [plan_coal(1)];
+    let cut = |x: f64| [Product { highest_cut: Some(x), ..at_most("Coking", 1, 10.0) }];
+    for (at, tonnes, ash, used) in [(1.8, 70_000.0, 650.0 / 70.0, 1.6), (1.6, 70_000.0, 650.0 / 70.0, 1.6), (1.5, 40_000.0, 5.0, 1.4), (1.4, 40_000.0, 5.0, 1.4)] {
+        let b = both(&s, &cut(at)).unwrap();
+        let m = &b.products[0];
+        near(m.tonnes, tonnes, 0.1);
+        near(m.qualities[0].unwrap(), ash, 1e-5);
+        assert_eq!((m.densest(&s), m.open), (Some(Some(used)), true));
+        near(m.cut_adds, 71_000.0 - tonnes, 0.2);
+        near(m.specs[0].worth, 0.0, 0.1);
+        adds_up(&s, &b);
+    }
+    let b = both(&s, &cut(1.3)).unwrap();
+    assert_eq!((b.products[0].tonnes, b.products[0].open, b.products[0].densest(&s)), (0.0, false, None));
+    near(b.products[0].cut_adds, 71_000.0, 0.2);
+    adds_up(&s, &b);
+    // With no limit it washes past every cut, and says so.
+    assert_eq!(both(&s, &[at_most("Coking", 1, 10.0)]).unwrap().products[0].densest(&s), Some(None));
+}
+
+/// A cut that isn't what holds a product back costs it nothing: at 5 % ash only the 1.40 floats fit, cut or no cut. A spec
+/// met only by coal the cut keeps out is named: 12 % at the least needs the coal over 1.60 (24.5 % raw; 9.29 % at 1.60).
+/// Coal past the plant isn't held to it.
+#[test]
+fn a_highest_cut_that_costs_nothing_says_so() {
+    let s = [plan_coal(1)];
+    let m = both(&s, &[Product { highest_cut: Some(1.6), ..at_most("Coking", 1, 5.0) }]).unwrap().products.remove(0);
+    near(m.tonnes, 40_000.0, 0.1);
+    assert_eq!(m.cut_adds, 0.0);
+    let least = Product { specs: vec![Spec { quality: 0, limit: Limit::AtLeast(12.0) }], highest_cut: Some(1.6), ..at_most("Thermal", 1, 0.0) };
+    let m = both(&s, std::slice::from_ref(&least)).unwrap().products.remove(0);
+    assert_eq!((m.tonnes, m.unmet), (0.0, vec![0]));
+    let past = [Source { bypass: true, ..plan_coal(1) }];
+    let b = both(&past, &[least]).unwrap();
+    // 100 kt at 24.5 % as dug.
+    near(b.products[0].tonnes, 100_000.0, 0.1);
+    near(b.products[0].qualities[0].unwrap(), 24.5, 1e-5);
+    adds_up(&past, &b);
+}
+
 #[test]
 fn a_spec_eased_a_little_gains_what_it_was_said_to_be_worth() {
     let s = [plan_coal(1), Source { name: "B".into(), tonnes: 60_000.0, ..plan_coal(1) }, as_dug("C", 40_000.0, 18.0)];
@@ -179,11 +224,11 @@ fn light_coal_is_not_thrown_away_to_reach_a_least_ash() {
     // At least 20 % ash: washed deeper and deeper it comes to 24.5 % with everything in, so 70 kt at 9.2857 % and x of
     // the sinks: 650 + 60 x = 20 (70 + x), x = 18.75 at the least. All 100 kt goes in, no light coal rejected.
     let s = [plan_coal(1)];
-    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(20.0) }], most_tonnes: None };
+    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(20.0) }], most_tonnes: None, highest_cut: None };
     let b = both(&s, &[p]).unwrap();
     near(b.products[0].tonnes, 100_000.0, 0.1);
     // At least 30 %: only by throwing light coal away, so none is made; the sinks alone would have been 60 %.
-    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(30.0) }], most_tonnes: None };
+    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(30.0) }], most_tonnes: None, highest_cut: None };
     let b = both(&s, &[p]).unwrap();
     assert_eq!((b.products[0].tonnes, b.products[0].unmet.clone()), (0.0, vec![0]));
 }
@@ -242,7 +287,7 @@ fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
             if next() < 0.5 {
                 specs.push(Spec { quality: 1, limit: Limit::AtMost(0.5 + 0.5 * next()) });
             }
-            Product { name: format!("P{n}"), rank: 1 + (next() * 3.0) as u32, specs, most_tonnes: (next() < 0.3).then(|| 100_000.0 * next()) }
+            Product { name: format!("P{n}"), rank: 1 + (next() * 3.0) as u32, specs, most_tonnes: (next() < 0.3).then(|| 100_000.0 * next()), highest_cut: None }
         })
         .collect();
     (sources, products)
@@ -264,6 +309,32 @@ fn the_two_solvers_agree_on_made_up_coal() {
             }
         }
     }
+}
+
+/// The same made-up coal with a highest cut on the first product, by both solvers: nothing heavier goes into it, what it
+/// makes is never more than with no cut, and what the cut is said to cost its rank is what letting it go gains. Within a
+/// part in a million of the coal.
+#[test]
+fn a_highest_cut_on_made_up_coal() {
+    let mut held = 0;
+    for seed in 1..=150 {
+        let (sources, free) = made_up(seed);
+        let mut products = free.clone();
+        let cut = 1.3 + 0.1 * (seed % 4) as f64;
+        products[0].highest_cut = Some(cut);
+        let (with, without) = (both(&sources, &products).unwrap(), both(&sources, &free).unwrap());
+        adds_up(&sources, &with);
+        let total: f64 = sources.iter().map(|s| s.tonnes).sum();
+        let m = &with.products[0];
+        assert!(m.densest(&sources).is_none_or(|d| d.is_some_and(|d| d <= cut + SAME_CUT)), "seed {seed}");
+        // Where nothing is made before its rank, what the cut costs can be read off the two blends.
+        if products.iter().all(|p| p.rank >= products[0].rank) {
+            let rank = |b: &Blend| -> f64 { b.products.iter().zip(&free).filter(|(_, p)| p.rank == free[0].rank).map(|(m, _)| m.tonnes).sum() };
+            near(m.cut_adds, rank(&without) - rank(&with), total * 1e-6);
+            held += usize::from(m.cut_adds > 0.0);
+        }
+    }
+    assert!(held > 20, "the cut held back only {held}");
 }
 
 /// How long a big month takes: `cargo test -p zd-sched --release a_big_month -- --ignored --nocapture`.

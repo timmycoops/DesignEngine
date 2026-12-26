@@ -11,12 +11,10 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
+import { ranOf } from './scheduleRan';
 
-const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces' };
-const ROLES: readonly TreeInput['role'][] = ['deposit', 'calendars', 'downtime', 'parameters', 'surface'];
-
-/** A scenario's event log, if it has been run. */
-export const ranOf = (objects: readonly ObjectSummary[], name: string) => objects.find((o) => o.kind === 'table' && o.attributes.schedule === name && (o.attributes['schedule table'] === 'output' || o.attributes['schedule table'] === 'events'));
+const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces', washability: 'Washability' };
+const ROLES: readonly TreeInput['role'][] = ['deposit', 'calendars', 'downtime', 'parameters', 'surface', 'washability'];
 
 /** Whether a run's table has changed since it ran (SS3): its events table names the table and the revision it read. */
 const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
