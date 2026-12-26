@@ -107,6 +107,7 @@ fn main() {
             commands::schedule_results,
             commands::schedule_blend,
             commands::schedule_blend_fractions,
+            commands::write_csv,
             commands::schedule_task,
             commands::schedule_solid_leaves,
             commands::schedule_reach,

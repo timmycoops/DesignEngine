@@ -61,7 +61,8 @@ changes the map here first, in its own decision.
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
   Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
-  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dependencies, Groups, Reporting, Output, Play,
+  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dependencies, Groups, Reporting, Output, Blend,
+  Play,
   each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
   the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
   (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
@@ -81,8 +82,12 @@ changes the map here first, in its own decision.
   **Dependencies** (0134) has three sheets, Lines, Table and Release logic. Lines (`DependencyPad.tsx`) is text in the
   path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
+  **Blend** (0135, CB2; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested) has three sheets, Result,
+  Products and Feed (`workspace/blendSheet.ts`); Washability is a shared input with a page of its own. `useBlend` is held by
+  the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
+  alone says when, and an undo must never set it off.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
-  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with
+  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces, Washability; Dumps later), each with
   how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).
   Equipment (Paths opens its Across units, 0132 decision 8): its units by class down the page's left, the unit's Path,
   Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path

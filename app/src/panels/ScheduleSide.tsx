@@ -15,7 +15,7 @@ import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
+import { blendNow, onBlend, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
@@ -25,7 +25,8 @@ import { finishMoved } from './runAgain';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
-import { ranOf, ScenarioTree, type TreeForm } from './ScenarioTree';
+import { ScenarioTree, type TreeForm } from './ScenarioTree';
+import { isBlend, ranOf } from './scheduleRan';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
@@ -109,7 +110,7 @@ export function ScheduleSidePanel() {
   // change; stopped as the side goes, so Design shows the solids as they are.
   const runKey = schedule
     ? objects
-        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name)
+        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name && !isBlend(o))
         .map((o) => `${o.id}:${o.revision}`)
         .join(',')
     : '';
@@ -277,12 +278,13 @@ export function ScheduleSidePanel() {
 function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | null; results: ScheduleResultsView | null; ran: boolean }) {
   const focus = useSyncExternalStore(onPicked, focusNow);
   const check = useSyncExternalStore(onCheck, checkNow);
+  const blend = useSyncExternalStore(onBlend, blendNow);
   const lines = schedule && check?.id === schedule.id ? check.lines : [];
   const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
   return (
     <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
       {SCHEDULE_TABS.map((t) => {
-        const m = schedule ? tabMark(t.id, lines, results, ran) : { mark: '' as const, words: '', tip: '' };
+        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null) : { mark: '' as const, words: '', tip: '' };
         const lit = t.id === on;
         return (
           <button

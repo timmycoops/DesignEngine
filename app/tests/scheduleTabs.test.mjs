@@ -9,7 +9,7 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'reporting', 'output', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'reporting', 'output', 'blend', 'play'],
   );
 });
 

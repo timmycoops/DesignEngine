@@ -1,0 +1,17 @@
+// Which sheet the Blend page is on (decision 0135, CB2): what the coal came to, the products and their specs, or what
+// feeds the plant. Kept here so Settings and a check line can open one, and remembered from page to page.
+export type BlendSheet = 'result' | 'products' | 'feed';
+let sheet: BlendSheet = 'result';
+const listeners = new Set<() => void>();
+export const blendSheet = () => sheet;
+export const onBlendSheet = (f: () => void) => {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+};
+export function showBlendSheet(next: BlendSheet) {
+  if (next === sheet) return;
+  sheet = next;
+  for (const f of listeners) f();
+}
