@@ -40,6 +40,7 @@ fn main() {
             commands::solid_table,
             commands::run_workflow,
             commands::add_waste_allocation,
+            commands::add_washability,
             commands::parameters_read_by,
             commands::table_setup_view,
             commands::objects_calculated,

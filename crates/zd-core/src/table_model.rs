@@ -982,6 +982,25 @@ impl Table {
         self.fraction_sets.push(set);
         Ok(())
     }
+
+    /// Keeps a fraction set whose columns a step writes (0135): no columns are added. One already on the table is taken
+    /// over where it has nothing in it, its empty columns taken off for the step to write; one with values is refused.
+    pub fn keep_fraction_set(&mut self, set: FractionSet) -> Result<(), String> {
+        set.check()?;
+        let its = |c: &TableColumn| c.name.split('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(&set.name));
+        let filled = |c: &TableColumn| match &c.values {
+            ColumnValues::Number(v) => v.iter().any(Option::is_some),
+            ColumnValues::Text(v) => v.iter().any(Option::is_some),
+        };
+        let named = self.fraction_sets.iter().any(|s| s.name.eq_ignore_ascii_case(&set.name));
+        if self.columns.iter().any(|c| its(c) && (!named || filled(c))) {
+            return Err(format!("the table already has {} with values in it: give this one another name", set.name));
+        }
+        self.columns.retain(|c| !its(c));
+        self.fraction_sets.retain(|s| !s.name.eq_ignore_ascii_case(&set.name));
+        self.fraction_sets.push(set);
+        Ok(())
+    }
 }
 
 /// A field's values added up over some rows by a rule (decision 3), over the rows with a value: summed; weighted by its

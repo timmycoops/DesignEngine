@@ -643,6 +643,20 @@ impl PySession {
         to_py(py, &json!({ "tables": tables.iter().map(|t| t.to_string()).collect::<Vec<_>>(), "dataflow": flow.to_string() }))
     }
 
+    /// Fills a table's washability from its seam model's grids (decision 0135): `cuts` lightest first, each `(density, yield
+    /// grid, ash grid)` by code, cumulative floats, and the raw ash's grid. Run the table to fill it in. Gives back the id of
+    /// the row dataflow whose formula makes the fractions.
+    #[pyo3(signature = (table, cuts, raw_ash, name="Wash"))]
+    fn add_washability(&mut self, py: Python<'_>, table: &str, cuts: Vec<(f64, String, String)>, raw_ash: &str, name: &str) -> PyResult<String> {
+        let id = object_id(table)?;
+        let grids = zd_commands::builtin::WashGrids {
+            name: name.to_string(),
+            cuts: cuts.into_iter().map(|(density, floats, ash)| zd_commands::builtin::WashCut { density, floats, ash }).collect(),
+            raw_ash: raw_ash.to_string(),
+        };
+        py.detach(|| self.inner.add_washability(id, &grids)).map(|id| id.to_string()).map_err(|e| CommandError::new_err(e.to_string()))
+    }
+
     /// One block's column after each of a dataflow's steps (decision 0072): `params` as `reserves.run` takes them, the block
     /// by case and its values of the dataflow's levels above the seam (`["Pit", "3", "B1"]` by default, decision 0074). A
     /// list of steps, each with its units and their values by field.

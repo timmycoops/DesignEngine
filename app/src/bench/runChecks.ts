@@ -35,6 +35,7 @@ import { checkLibrary } from './libraryCheck';
 import { checkRanges } from './rangesCheck';
 import { checkAnalyse } from './analyseCheck';
 import { checkChecks } from './checksCheck';
+import { checkWashability } from './washabilityCheck';
 import { checkPathPad } from './pathPadCheck';
 import { checkReady } from './readyCheck';
 import { checkDependencyPad } from './dependencyPadCheck';
@@ -107,7 +108,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -150,6 +151,8 @@ export async function runChecks(
       results.csv_mapping = await checkCsvMapping(config.csv_mapping, log, show, dock, config.pictures ? viewport : null);
     } else if (config.take_in_again) {
       results.take_in_again = await checkTakeInAgain(config.take_in_again, log, show, dock, pick, config.pictures ? viewport : null);
+    } else if (config.washability) {
+      results.washability = await checkWashability(config.washability, log, show, dock, config.pictures ? viewport : null);
     } else if (config.checks) {
       results.checks = await checkChecks(config.checks, log, show, dock, config.pictures ? viewport : null);
     } else if (config.analyse) {

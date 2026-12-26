@@ -552,6 +552,22 @@ export const addWasteAllocation = async (dataflow: string): Promise<ProjectSumma
   }
 };
 
+/** Where a table's washability comes from (0135): a yield and an ash grid a cut, cumulative floats, and the raw ash's. */
+export interface WashGrids {
+  cuts: { density: number; yield: string; ash: string }[];
+  raw_ash: string;
+}
+
+/** Fills a table's fraction set from its seam model's grids: its dataflows, set, weights and step, one undo; Run fills it. */
+export const addWashability = async (table: string, grids: WashGrids): Promise<ProjectSummary> => {
+  if (!running.start('add washability', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
+  try {
+    return await summaryAfter(await invoke<ProjectChanges>('add_washability', { table, grids }));
+  } finally {
+    running.end();
+  }
+};
+
 /** Every case of a workflow, Base first, as one undo; `from` carries on after a pause: that case from that step, then the rest. */
 export const runAllCases = async (workflow: string, from?: { case: string; step: number }): Promise<{ records: WorkflowRecord[]; summary: ProjectSummary }> => {
   if (!running.start('workflow', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
@@ -2111,7 +2127,7 @@ export interface LevelFill {
 
 /** A step of a table's list as `table.add_step` and `table.set_step` take it. */
 export type RunStep =
-  | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; prefix?: string }
+  | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; weights?: Record<string, string[]>; prefix?: string }
   | { kind: 'reserves'; dataflow: string; add_ons?: string[]; tables?: string[]; model?: string; stack?: string[]; parameters?: ParameterTable; sources?: Record<string, FieldSource> }
   | { kind: 'rows'; dataflow: string; tables?: string[]; range?: Record<string, string> }
   | { kind: 'script'; script: string; parameters?: string[] };
@@ -3205,6 +3221,8 @@ export interface BenchConfig {
   analyse: string | null;
   /** With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b). */
   checks: string | null;
+  /** With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135). */
+  washability: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
   csv_mapping: string | null;

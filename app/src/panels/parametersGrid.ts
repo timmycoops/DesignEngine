@@ -315,12 +315,14 @@ export const ADD_UP_LABELS: Record<AddUpChoice, string> = {
   by_area: "a block's own, by area",
 };
 
-/** The choice a field's rule is; none for a rule a dataflow can't hold (the engine refuses it on save). */
-export function addUpChoice(rule: FieldRule): AddUpChoice | undefined {
+/** The choice a field's rule is; none for a rule a dataflow can't hold (the engine refuses it on save), or one weighted by a
+ * field other than the dataflow's volume, as a row dataflow's may be: it shows in its own words. */
+export function addUpChoice(rule: FieldRule, volume = 'volume'): AddUpChoice | undefined {
   switch (rule.by) {
     case 'sum':
       return 'sum';
     case 'weighted_by':
+      if (rule.field !== volume) return undefined;
       return rule.times ? 'mass' : 'volume';
     case 'same':
       return rule.total === 'largest' ? 'max' : rule.total === 'smallest' ? 'min' : undefined;

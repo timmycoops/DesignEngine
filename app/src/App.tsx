@@ -33,7 +33,9 @@ import { concealed,
   type ModelLinks,
   runCommand,
   runWorkflow as runWorkflowCall,
+  addWashability as addWashabilityCall,
   addWasteAllocation as addWasteAllocationCall,
+  type WashGrids,
   runAllCases as runAllCasesCall,
   captureWorkflow as captureWorkflowCall,
   addWorkflowStep,
@@ -547,6 +549,21 @@ export default function App() {
       try {
         show(await addWasteAllocationCall(dataflow));
         setStatus({ text: 'Added waste allocation: its parameter tables, schedule fields, allocation steps and checks' });
+        void runLog().then(setLog);
+        return {};
+      } catch (e) {
+        setStatus({ text: String(e), error: true });
+        return { error: String(e) };
+      }
+    },
+    [show],
+  );
+  // A table's washability filled from its seam model's grids (0135), shown as any run is.
+  const addWashability = useCallback(
+    async (table: string, grids: WashGrids) => {
+      try {
+        show(await addWashabilityCall(table, grids));
+        setStatus({ text: 'Added washability: run the table to fill it in' });
         void runLog().then(setLog);
         return {};
       } catch (e) {
@@ -1470,6 +1487,7 @@ export default function App() {
       runWorkflow,
       runAllCases,
       addWasteAllocation,
+      addWashability,
       captureWorkflow,
       addingTo,
       setAddingTo,

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Colouring, Contours, Dataflow, LogEntry, ParameterTable, ProjectSummary, ReservesFilter, RunRecord, Vec3, WorkflowRecord } from '@/bridge';
+import type { Colouring, Contours, Dataflow, LogEntry, ParameterTable, ProjectSummary, ReservesFilter, RunRecord, Vec3, WashGrids, WorkflowRecord } from '@/bridge';
 import type { Bands } from '@/viewport/rlColour';
 import type { RlShown, SeamShown } from '@/viewport/sceneSync';
 import type { WorksOn } from '@/panels/worksOn';
@@ -165,6 +165,8 @@ export interface Workspace {
   runAllCases: (workflow: string, from?: { case: string; step: number }) => Promise<{ records?: WorkflowRecord[]; error?: string }>;
   /** Adds waste allocation to a saved dataflow (Waste allocation plan, decision 7); the refusal, if any. */
   addWasteAllocation: (dataflow: string) => Promise<{ error?: string }>;
+  /** Fills a table's washability from its seam model's yield and ash grids (0135); the refusal, if any. */
+  addWashability: (table: string, grids: WashGrids) => Promise<{ error?: string }>;
   /** Captures runs from the run log as a new workflow, and opens the Workflow panel on it. */
   captureWorkflow: (name: string, runs: string[]) => Promise<{ record?: RunRecord; error?: string }>;
   /** The workflow and case the Workflow panel and the canvas show (decision 0067); a null id is the last one made. */
