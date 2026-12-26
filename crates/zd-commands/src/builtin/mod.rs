@@ -59,6 +59,7 @@ mod table_fields;
 mod table_import;
 mod schedule;
 mod schedule_blend;
+mod schedule_blend_run;
 mod schedule_blend_view;
 mod schedule_ground;
 mod schedule_groups;
@@ -140,8 +141,8 @@ pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetT
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview, csv_preview_for};
 pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
-pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, blend_table, blend_tables, schedule_blend_state};
-pub use schedule_blend_view::{BlendCampaign, BlendCoal, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPlanned, BlendProduct, BlendQuality, BlendSpec, BlendView, schedule_blend_fractions, schedule_blend_view};
+pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
+pub use schedule_blend_view::{BlendBalance, BlendCampaign, BlendCoal, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPile, BlendPlanned, BlendProduct, BlendQuality, BlendRun, BlendSpec, BlendView, schedule_blend_fractions, schedule_blend_view};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_dependency_pad::{LoopView, SetDependencies, SetDependenciesParams, schedule_loop, schedule_places};
 pub use schedule_fields::ReportFieldView;

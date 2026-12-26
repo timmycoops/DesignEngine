@@ -218,17 +218,20 @@ test('the CSV has the plan after the ideal', () => {
 
 const PLANT = { columns: ['density', 'shortest campaign', 'most changes', 'products a wash', 'note'].map((name) => ({ name })), rows: [['1.45', '1', '4', '1', 'site']] };
 
+// With no feed rate, no calendar and no moistures.
+const NO_RATE = { rate: '', calendar: '', rom: '', product: '', rejects: '' };
+
 test('the plant is its densities, lightest first, with its rules on the first', () => {
-  assert.deepEqual(plantOf(PLANT), { densities: ['1.45'], shortest: '1', changes: '4', two: false });
+  assert.deepEqual(plantOf(PLANT), { densities: ['1.45'], shortest: '1', changes: '4', two: false, ...NO_RATE });
   const three = { ...PLANT, rows: addDensity({ ...PLANT, rows: addDensity(PLANT, '1.6') }, '1.35') };
   assert.deepEqual(three.rows, [['1.35', '1', '4', '1', ''], ['1.45', '', '', '', 'site'], ['1.6', '', '', '', '']]);
   const two = { ...PLANT, rows: setPlant(three, { two: true, changes: '' }) };
-  assert.deepEqual(plantOf(two), { densities: ['1.35', '1.45', '1.6'], shortest: '1', changes: '', two: true });
+  assert.deepEqual(plantOf(two), { densities: ['1.35', '1.45', '1.6'], shortest: '1', changes: '', two: true, ...NO_RATE });
   // One taken out, its rules kept; down to one, a wash makes one product; the last stays.
   const less = { ...PLANT, rows: setDensity(two, 0, '') };
   assert.deepEqual(less.rows[0], ['1.45', '1', '', '2', 'site']);
   const one = { ...PLANT, rows: setDensity(less, 1, '') };
-  assert.deepEqual(plantOf(one), { densities: ['1.45'], shortest: '1', changes: '', two: false });
+  assert.deepEqual(plantOf(one), { densities: ['1.45'], shortest: '1', changes: '', two: false, ...NO_RATE });
   assert.deepEqual(setDensity(one, 0, ''), one.rows);
   assert.deepEqual(plantOf({ ...PLANT, rows: setDensity(one, 0, '1.5') }).densities, ['1.5']);
   // Its rules on a row of their own are read, and move to the first density's.

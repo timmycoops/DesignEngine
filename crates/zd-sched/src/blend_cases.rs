@@ -114,12 +114,12 @@ pub fn fraction(to: Option<f64>, mass: f64, ash: f64) -> Fraction {
 
 /// The plan's coal: 40 % floats at RD 1.40 at 5 % ash, 30 % from 1.40 to 1.60 at 15 %, 30 % sinks at 60 %.
 pub fn plan_coal(products: usize) -> Source {
-    Source { name: "A".into(), tonnes: 100_000.0, fractions: vec![fraction(Some(1.4), 0.4, 5.0), fraction(Some(1.6), 0.3, 15.0), fraction(None, 0.3, 60.0)], bypass: false, efficiency: vec![1.0; products] }
+    Source { name: "A".into(), tonnes: 100_000.0, fractions: vec![fraction(Some(1.4), 0.4, 5.0), fraction(Some(1.6), 0.3, 15.0), fraction(None, 0.3, 60.0)], bypass: false, efficiency: vec![1.0; products], water: Water::default() }
 }
 
 /// Coal sold as dug, all of one ash.
 pub fn as_dug(name: &str, tonnes: f64, ash: f64) -> Source {
-    Source { name: name.into(), tonnes, fractions: vec![fraction(None, 1.0, ash)], bypass: true, efficiency: vec![1.0] }
+    Source { name: name.into(), tonnes, fractions: vec![fraction(None, 1.0, ash)], bypass: true, efficiency: vec![1.0], water: Water::default() }
 }
 
 pub fn at_most(name: &str, rank: u32, ash: f64) -> Product {
@@ -313,7 +313,7 @@ pub fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
             let sum: f64 = mass.iter().sum();
             let last = mass.len() - 1;
             let fractions = mass.iter().enumerate().map(|(k, m)| Fraction { to: (k < last).then_some(1.3 + 0.1 * k as f64), mass: m / sum, qualities: vec![4.0 + 9.0 * k as f64 + 4.0 * next(), 0.3 + next()] }).collect();
-            Source { name: format!("S{n}"), tonnes: 10_000.0 + 200_000.0 * next(), fractions, bypass: next() < 0.3, efficiency: (0..products).map(|_| 0.85 + 0.15 * next()).collect() }
+            Source { name: format!("S{n}"), tonnes: 10_000.0 + 200_000.0 * next(), fractions, bypass: next() < 0.3, efficiency: (0..products).map(|_| 0.85 + 0.15 * next()).collect(), water: Water::default() }
         })
         .collect();
     let products = (0..products)

@@ -439,7 +439,8 @@ impl PySession {
     /// A scenario's blend (decision 0135), as `run("schedule.blend", schedule=...)` last wrote it: `blended` (false, and
     /// nothing else, until it has been), the periods it was `by`, what has `changed` since (None while it's as it was),
     /// how it's blended (`mode`: empty as things change, `by hand` or `off`), and its tables as `object` gives them:
-    /// `products`, `specs`, `coal` and `fractions`, and `campaigns` where it has a plant.
+    /// `products`, `specs`, `coal` and `fractions`, `campaigns` where it has a plant, and `plant`, `piles` and `balance`
+    /// where that has a feed rate.
     fn blend(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
@@ -448,8 +449,8 @@ impl PySession {
             return to_py(py, &json!({ "blended": false }));
         }
         let mut v = json!(state);
-        let campaigns = zd_commands::builtin::blend_table(project, id, zd_commands::builtin::CAMPAIGNS_TABLE).map(|t| (zd_commands::builtin::CAMPAIGNS_TABLE, t));
-        for (what, t) in zd_commands::builtin::blend_tables(project, id).into_iter().chain(campaigns) {
+        let plan = std::iter::once(zd_commands::builtin::CAMPAIGNS_TABLE).chain(zd_commands::builtin::RUN_TABLES).filter_map(|what| Some((what, zd_commands::builtin::blend_table(project, id, what)?)));
+        for (what, t) in zd_commands::builtin::blend_tables(project, id).into_iter().chain(plan) {
             v[what.trim_start_matches("blend ")] = table_json(t);
         }
         to_py(py, &v)

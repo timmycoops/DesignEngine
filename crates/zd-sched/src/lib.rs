@@ -59,6 +59,9 @@ mod deps_cases;
 mod before_cases;
 pub mod inputs;
 pub mod periods;
+pub mod plant_run;
+#[cfg(test)]
+mod plant_run_cases;
 pub mod release;
 pub mod sequence;
 pub mod setup;

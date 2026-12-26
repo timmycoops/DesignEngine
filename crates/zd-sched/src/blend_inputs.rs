@@ -15,7 +15,14 @@
 //!   words, may be sold past the plant).
 //! - **Plant** (CB3), a row a standard density: `density`; and on any one of its rows `shortest campaign` (days, none
 //!   with none given), `most changes` (of density a month, any number with none given) and `products a wash` (1, or 2
-//!   where the sinks are washed again at a heavier density).
+//!   where the sinks are washed again at a heavier density). With a `feed rate` (t of coal fed an operating hour, CB4) it
+//!   washes only what its hours allow: `calendar` is one of the scenario's (the only one with none given), and downtime
+//!   that names it, or `Plant`, comes off. `rom moisture`, `product moisture` and `reject moisture` (total, %) put products
+//!   and rejects in tonnes at their own.
+//! - **Stockpiles** (CB4), a row a pile: `pile`, a feed group or a source of one (a ROM pile) or a product; `kind` (`ROM`
+//!   or `product`), needed only where a name is both; `start`, the tonnes on it as the run starts, 0 with none given;
+//!   `room`, the most it holds, any with none given; and on any one row `trains`, the most railed a month, all products
+//!   together.
 //! - **Washability**, a row a density fraction, lightest first: the columns before `density` say which coal a curve is
 //!   for, `density` is what the fraction floats at (none for the sinks, which end every curve), `mass` its % of the
 //!   curve, and each column after it is a quality. Read top down, the first curve that fits a block is its; a curve for
@@ -25,15 +32,19 @@ use std::collections::BTreeMap;
 
 use zd_core::{ColumnValues, Table};
 
-use crate::blend::{Fraction, Limit, SAME_CUT};
+use crate::blend::{Fraction, Limit, SAME_CUT, Water};
 use crate::campaign::Plant;
 use crate::inputs::{optional, words_or_empty};
 
 pub const PRODUCT_COLUMNS: [&str; 8] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#", "note"];
 pub const FEED_COLUMNS: [&str; 10] = ["process", "tonnes", "raw", "stone", "stone qualities", "clean", "source", "feed group", "bypass", "note"];
-pub const PLANT_COLUMNS: [&str; 5] = ["density#", "shortest campaign#", "most changes#", "products a wash#", "note"];
-/// What a new Plant table starts with (Tim, 26 December 2026): one density, a day's campaign, four changes a month.
-pub const PLANT_ROW: [&str; 5] = ["1.45", "1", "4", "1", ""];
+pub const PLANT_COLUMNS: [&str; 10] = ["density#", "shortest campaign#", "most changes#", "products a wash#", "feed rate#", "calendar", "rom moisture#", "product moisture#", "reject moisture#", "note"];
+/// What a new Plant table starts with (Tim, 26 December 2026): one density, a day's campaign, four changes a month, 800 t/h
+/// and usual moistures.
+pub const PLANT_ROW: [&str; 10] = ["1.45", "1", "4", "1", "800", "", "9", "10", "20", ""];
+pub const STOCKPILE_COLUMNS: [&str; 6] = ["pile", "kind", "start#", "room#", "trains#", "note"];
+/// What downtime names for the plant alone, where others share its calendar.
+pub const PLANT_WHO: &str = "Plant";
 /// A new Washability table's: a site puts its own levels before `density` where it would rather, and more qualities after.
 pub const WASHABILITY_COLUMNS: [&str; 4] = ["where", "density#", "mass#", "ash#"];
 
@@ -77,11 +88,40 @@ fn density(x: f64) -> bool {
     (1.0..=3.0).contains(&x)
 }
 
+/// Total moistures as fractions: of the coal fed, the products and the rejects.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Moisture {
+    pub rom: f64,
+    pub product: f64,
+    pub rejects: f64,
+}
+
+impl Moisture {
+    /// What the same solids weigh in the products and in the rejects, for a tonne of the coal fed.
+    pub fn water(&self) -> Water {
+        Water { product: (1.0 - self.rom) / (1.0 - self.product), rejects: (1.0 - self.rom) / (1.0 - self.rejects) }
+    }
+}
+
+/// The Plant table: what it's set to, and how fast it runs, when, and how wet its coal is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlantRows {
+    pub plant: Plant,
+    /// Tonnes fed an operating hour; none, and it washes a period's coal evenly through it.
+    pub rate: Option<f64>,
+    /// Its calendar's name; empty, the only one there is.
+    pub calendar: String,
+    /// None given, and tonnes are the coal's own moisture throughout.
+    pub moisture: Option<Moisture>,
+}
+
 /// The Plant table read, empty rows passed over.
-pub fn plant_from_table(table: &Table) -> Result<Plant, String> {
+pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
     let mut densities: Vec<f64> = Vec::new();
-    let mut once: [(&str, Option<f64>); 3] = [("shortest campaign", None), ("most changes", None), ("products a wash", None)];
-    for r in 0..table.rows() {
+    let mut once: [(&str, Option<f64>); 7] = [("shortest campaign", None), ("most changes", None), ("products a wash", None), ("feed rate", None), ("rom moisture", None), ("product moisture", None), ("reject moisture", None)];
+    let calendars = words_or_empty(table, "calendar");
+    let mut calendar = String::new();
+    for (r, named) in calendars.iter().enumerate() {
         let at = format!("plant row {}", r + 1);
         if let Some(d) = number(table, "density", r, &at)? {
             if !density(d) {
@@ -99,12 +139,17 @@ pub fn plant_from_table(table: &Table) -> Result<Plant, String> {
                 _ => {}
             }
         }
+        match named.as_str() {
+            "" => {}
+            c if calendar.is_empty() || c.eq_ignore_ascii_case(&calendar) => calendar = c.to_string(),
+            c => return Err(format!("{at}: calendar is {c}, and {calendar} on a row above")),
+        }
     }
     if densities.is_empty() {
         return Err("the plant table has no densities: a row a standard density, like 1.45".into());
     }
     densities.sort_by(f64::total_cmp);
-    let [(_, shortest), (_, changes), (_, two)] = once;
+    let [(_, shortest), (_, changes), (_, two), (_, rate), rom, product, rejects] = once;
     if let Some(x) = shortest.filter(|x| *x < 0.0) {
         return Err(format!("the plant's shortest campaign is {x}: days, 0 or more"));
     }
@@ -119,7 +164,82 @@ pub fn plant_from_table(table: &Table) -> Result<Plant, String> {
     if two && densities.len() < 2 {
         return Err("the plant makes 2 products a wash and has one density: the second wash needs a heavier one".into());
     }
-    Ok(Plant { densities, two, shortest: shortest.unwrap_or(0.0), most_changes: changes.map(|x| x as u32) })
+    if let Some(x) = rate.filter(|x| *x <= 0.0) {
+        return Err(format!("the plant's feed rate is {x}: tonnes of coal fed an hour, like 800"));
+    }
+    // 0.09 meant as 9 % would be next to none without a word.
+    if let Some((name, Some(x))) = [rom, product, rejects].into_iter().find(|(_, x)| x.is_some_and(|x| !(x == 0.0 || (1.0..=60.0).contains(&x)))) {
+        return Err(format!("the plant's {name} is {x}: a percentage up to 60, like 9"));
+    }
+    let moisture = match (rom.1, product.1, rejects.1) {
+        (None, None, None) => None,
+        (Some(rom), Some(product), Some(rejects)) => Some(Moisture { rom: rom / 100.0, product: product / 100.0, rejects: rejects / 100.0 }),
+        _ => return Err("the plant's moistures are needed together: rom moisture, product moisture and reject moisture, or none of them".into()),
+    };
+    Ok(PlantRows { plant: Plant { densities, two, shortest: shortest.unwrap_or(0.0), most_changes: changes.map(|x| x as u32) }, rate, calendar, moisture })
+}
+
+/// What a pile holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PileKind {
+    Rom,
+    Product,
+}
+
+/// A row of the Stockpiles table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PileRow {
+    /// Its row, from 1.
+    pub row: usize,
+    pub name: String,
+    /// None, where the name says which it is.
+    pub kind: Option<PileKind>,
+    pub start: f64,
+    pub room: Option<f64>,
+}
+
+/// The Stockpiles table: its piles, and the most railed a month.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stockpiles {
+    pub piles: Vec<PileRow>,
+    pub trains: Option<f64>,
+}
+
+/// The Stockpiles table read, empty rows passed over.
+pub fn stockpiles_from_table(table: &Table) -> Result<Stockpiles, String> {
+    let (names, kinds) = (words_or_empty(table, "pile"), words_or_empty(table, "kind"));
+    let mut out = Stockpiles::default();
+    for r in 0..table.rows() {
+        let at = format!("stockpiles row {}", r + 1);
+        let get = |name: &str| match number(table, name, r, &at)? {
+            Some(x) if x < 0.0 => Err(format!("{at}: {name} is {x}: tonnes, 0 or more")),
+            x => Ok(x),
+        };
+        let (start, room, trains) = (get("start")?, get("room")?, get("trains")?);
+        match (trains, out.trains) {
+            (Some(x), Some(h)) if x != h => return Err(format!("{at}: trains is {x}, and {h} on a row above: it's one limit for every product")),
+            (Some(_), _) => out.trains = trains,
+            _ => {}
+        }
+        let kind = match kinds[r].to_ascii_lowercase().as_str() {
+            "" => None,
+            "rom" => Some(PileKind::Rom),
+            "product" => Some(PileKind::Product),
+            w => return Err(format!("{at}: kind is {w:?}: ROM or product")),
+        };
+        let name = &names[r];
+        if name.is_empty() {
+            if start.or(room).is_some() {
+                return Err(format!("{at}: say which pile it is, a feed group or a product"));
+            }
+            continue;
+        }
+        if let Some(p) = out.piles.iter().find(|p| p.name.eq_ignore_ascii_case(name) && (p.kind == kind || p.kind.is_none() || kind.is_none())) {
+            return Err(format!("{at}: {name} is on row {} too", p.row));
+        }
+        out.piles.push(PileRow { row: r + 1, name: name.clone(), kind, start: start.unwrap_or(0.0), room });
+    }
+    Ok(out)
 }
 
 /// The Products table read, empty rows passed over.
@@ -515,7 +635,7 @@ mod tests {
     #[test]
     fn the_plant_is_its_densities_and_rules() {
         let columns = ["density#", "shortest campaign#", "most changes#", "products a wash#"];
-        let read = |rows: &[&[&str]]| plant_from_table(&table(&columns, rows));
+        let read = |rows: &[&[&str]]| plant_from_table(&table(&columns, rows)).map(|p| p.plant);
         // What a new one starts with.
         assert_eq!(read(&[&PLANT_ROW[..4]]).unwrap(), Plant { densities: vec![1.45], two: false, shortest: 1.0, most_changes: Some(4) });
         // Any order, its rules on any row; none given is no rule.
@@ -529,6 +649,40 @@ mod tests {
         assert_eq!(refused(&[&["1.4", "", "1.5"]]), "the plant's most changes is 1.5: how many times a month its density may change, like 4");
         assert_eq!(refused(&[&["1.4", "", "", "3"]]), "the plant's products a wash is 3: 1 or 2");
         assert!(refused(&[&["1.4", "", "", "2"]]).contains("has one density"));
+    }
+
+    /// 9 % in the coal has 0.91 t of solids a tonne, which weigh 0.91 / 0.9 at 10 % and 0.91 / 0.8 at 20 %.
+    #[test]
+    fn the_plant_s_rate_calendar_and_moistures() {
+        let read = |rows: &[&[&str]]| plant_from_table(&table(&PLANT_COLUMNS, rows));
+        let new = read(&[&PLANT_ROW]).unwrap();
+        assert_eq!((new.rate, new.calendar.as_str(), new.moisture), (Some(800.0), "", Some(Moisture { rom: 0.09, product: 0.1, rejects: 0.2 })));
+        let w = new.moisture.unwrap().water();
+        assert!((w.product - 0.91 / 0.9).abs() < 1e-12 && (w.rejects - 0.91 / 0.8).abs() < 1e-12);
+        // On any row, as its other rules; none given is as it was before there was a rate.
+        let p = read(&[&["1.4"], &["1.6", "", "", "", "650", "Wash plant"]]).unwrap();
+        assert_eq!((p.rate, p.calendar.as_str(), p.moisture), (Some(650.0), "Wash plant", None));
+        assert_eq!(read(&[&["1.4"]]).unwrap().rate, None);
+        let refused = |rows: &[&[&str]]| read(rows).unwrap_err();
+        assert_eq!(refused(&[&["1.4", "", "", "", "0"]]), "the plant's feed rate is 0: tonnes of coal fed an hour, like 800");
+        assert_eq!(refused(&[&["1.4", "", "", "", "", "Site"], &["", "", "", "", "", "Night"]]), "plant row 2: calendar is Night, and Site on a row above");
+        assert_eq!(refused(&[&["1.4", "", "", "", "", "", "0.09", "10", "20"]]), "the plant's rom moisture is 0.09: a percentage up to 60, like 9");
+        assert!(refused(&[&["1.4", "", "", "", "", "", "9", "10"]]).contains("needed together"));
+    }
+
+    #[test]
+    fn stockpiles_are_a_row_a_pile_and_one_limit_on_the_trains() {
+        let read = |rows: &[&[&str]]| stockpiles_from_table(&table(&STOCKPILE_COLUMNS, rows));
+        let s = read(&[&["Rider + Upper", "", "5000", "60000"], &[], &["Coking", "product", "", "", "240000"], &["Lower", "ROM"], &["Lower", "Product", "10"]]).unwrap();
+        assert_eq!(s.trains, Some(240_000.0));
+        assert_eq!(s.piles.iter().map(|p| (p.row, p.name.as_str(), p.kind, p.start, p.room)).collect::<Vec<_>>(), [(1, "Rider + Upper", None, 5_000.0, Some(60_000.0)), (3, "Coking", Some(PileKind::Product), 0.0, None), (4, "Lower", Some(PileKind::Rom), 0.0, None), (5, "Lower", Some(PileKind::Product), 10.0, None)]);
+        assert_eq!(read(&[&["", "", "", "", "9"]]).unwrap(), Stockpiles { piles: Vec::new(), trains: Some(9.0) });
+        let refused = |rows: &[&[&str]]| read(rows).unwrap_err();
+        assert_eq!(refused(&[&["Lower"], &["lower", "ROM"]]), "stockpiles row 2: lower is on row 1 too");
+        assert_eq!(refused(&[&["Lower", "", "-5"]]), "stockpiles row 1: start is -5: tonnes, 0 or more");
+        assert_eq!(refused(&[&["Lower", "coal"]]), "stockpiles row 1: kind is \"coal\": ROM or product");
+        assert!(refused(&[&["", "", "5"]]).contains("say which pile it is"));
+        assert!(refused(&[&["A", "", "", "", "5"], &["B", "", "", "", "6"]]).contains("one limit for every product"));
     }
 
     #[test]

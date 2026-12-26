@@ -62,6 +62,8 @@ export interface MadeSum {
 /** A product in the campaign plan: at the plant's densities alone, then with its campaign rules. */
 export interface PlanSum {
   atDensities: number;
+  /** By its campaign rules too, before its hours, piles and trains; none with no feed rate, as `tonnes` is that. */
+  byRules: number | null;
   tonnes: number;
   qualities: (number | null)[];
   /** The densest it was washed at; none with none washed. */
@@ -108,6 +110,8 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
   });
   const bySource = new Map<string, BlendCoal[]>();
   for (const p of periods) for (const c of p.coal) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
+  // What's on its pile is as it was when the first period starts and the last ends, not added up.
+  const on = (p: BlendView['periods'][number] | undefined, source: string, of: 'start' | 'end') => p?.coal.find((c) => c.source === source)?.plan?.[of] ?? 0;
   const coal = [...bySource].map(([source, rows]): CoalSum => {
     const add = (of: (c: BlendCoal) => number) => rows.reduce((a, c) => a + of(c), 0);
     const average = (of: (c: BlendCoal) => (number | null)[]) => view.qualities.map((_, q) => weighted(rows.map((c) => ({ tonnes: c.tonnes, value: of(c)[q] ?? null }))));
@@ -121,8 +125,9 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
       into: view.products.map((_, k) => add((c) => c.into[k] ?? 0)),
       rejects: add((c) => c.rejects),
       not_placed: add((c) => c.not_placed),
+      water: add((c) => c.water),
       clean: rows.some((c) => c.clean !== null) ? add((c) => c.clean ?? 0) : null,
-      plan: view.planned ? { group: rows.find((c) => c.plan)?.plan?.group ?? '', into: view.products.map((_, k) => add((c) => c.plan?.into[k] ?? 0)), rejects: add((c) => c.plan?.rejects ?? 0), not_placed: add((c) => c.plan?.not_placed ?? 0) } : null,
+      plan: view.planned ? { group: rows.find((c) => c.plan)?.plan?.group ?? '', into: view.products.map((_, k) => add((c) => c.plan?.into[k] ?? 0)), rejects: add((c) => c.plan?.rejects ?? 0), not_placed: add((c) => c.plan?.not_placed ?? 0), water: add((c) => c.plan?.water ?? 0), start: on(periods[0], source, 'start'), end: on(periods.at(-1), source, 'end') } : null,
     };
   });
   const add = (of: (c: CoalSum) => number) => coal.reduce((a, c) => a + of(c), 0);
@@ -139,6 +144,7 @@ function planOf(view: BlendView, periods: BlendView['periods'], k: number): Plan
   const cuts = periods.flatMap((p) => p.campaigns).flatMap((c) => c.lots.flatMap((l, j) => (l.product === view.products[k].name ? [cutOf(c, j)] : [])));
   return {
     atDensities: each.reduce((a, m) => a + m.at_densities, 0),
+    byRules: view.rated ? each.reduce((a, m) => a + (m.by_rules ?? 0), 0) : null,
     tonnes: each.reduce((a, m) => a + m.tonnes, 0),
     qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
     densest: cuts.length ? Math.max(...cuts) : null,
@@ -321,23 +327,37 @@ export interface PlantSheet {
   shortest: string;
   changes: string;
   two: boolean;
+  /** Tonnes of coal fed an hour; empty, the plant takes all of a period's coal in it. */
+  rate: string;
+  calendar: string;
+  rom: string;
+  product: string;
+  rejects: string;
 }
+type PlantRules = Omit<PlantSheet, 'densities'>;
+const RULE_COLUMNS: Record<Exclude<keyof PlantRules, 'two'>, string> = { shortest: 'shortest campaign', changes: 'most changes', rate: 'feed rate', calendar: 'calendar', rom: 'rom moisture', product: 'product moisture', rejects: 'reject moisture' };
 
 /** Its rows, by the density each holds, one with rules alone passed over. */
 const densityRows = (t: Rows) => t.rows.map((_, r) => r).filter((r) => cell(t, r, 'density'));
 export function plantOf(t: Rows): PlantSheet {
   const once = (name: string) => t.rows.map((_, r) => cell(t, r, name)).find(Boolean) ?? '';
-  return { densities: densityRows(t).map((r) => cell(t, r, 'density')), shortest: once('shortest campaign'), changes: once('most changes'), two: Number(once('products a wash')) === 2 };
+  const rules = Object.fromEntries(Object.entries(RULE_COLUMNS).map(([key, name]) => [key, once(name)])) as Omit<PlantRules, 'two'>;
+  return { densities: densityRows(t).map((r) => cell(t, r, 'density')), ...rules, two: Number(once('products a wash')) === 2 };
 }
 /** The rows laid out again: lightest first, the rules on the first; two products a wash need two densities. */
-function plantLaid(t: Rows, rows: string[][], rules: Pick<PlantSheet, 'shortest' | 'changes' | 'two'>): string[][] {
+function plantLaid(t: Rows, rows: string[][], rules: PlantRules): string[][] {
   const at = place(t, 'density');
   const sorted = [...rows].sort((a, b) => (Number(a[at]) || 0) - (Number(b[at]) || 0));
-  const set: [string, string][] = [['shortest campaign', rules.shortest], ['most changes', rules.changes], ['products a wash', rules.two && sorted.length > 1 ? '2' : '1']];
+  const set: [string, string][] = [...Object.entries(RULE_COLUMNS).map(([key, name]): [string, string] => [name, rules[key as keyof typeof RULE_COLUMNS]]), ['products a wash', rules.two && sorted.length > 1 ? '2' : '1']];
   return sorted.map((row, k) => set.reduce((r, [name, value]) => withCell(t, r, name, k === 0 ? value : ''), row));
 }
 /** A rule of the plant's changed. */
-export const setPlant = (t: Rows, change: Partial<Pick<PlantSheet, 'shortest' | 'changes' | 'two'>>) => plantLaid(t, densityRows(t).map((r) => t.rows[r]), { ...plantOf(t), ...change });
+export const setPlant = (t: Rows, change: Partial<PlantRules>) => plantLaid(t, densityRows(t).map((r) => t.rows[r]), { ...plantOf(t), ...change });
+/** What a plant half typed in still needs: its moistures are read together or not at all. */
+export function plantUnfinished(p: PlantSheet): string | null {
+  const given = [p.rom, p.product, p.rejects].filter(Boolean).length;
+  return given === 0 || given === 3 ? null : "The plant's moisture needs all three, the ROM coal's, the products' and the rejects'";
+}
 /** A density changed, by its place; emptied, taken out, unless it's the only one. */
 export function setDensity(t: Rows, k: number, value: string): string[][] {
   const rows = densityRows(t).map((r) => t.rows[r]);
@@ -526,12 +546,17 @@ export function curvesOf(t: Rows): CurveSheet[] {
   return out;
 }
 
+/** The plant's hours, its piles and the trains, after the plan's columns where it has a feed rate. */
+const pilesIn = (view: BlendView) => view.periods.find((p) => p.run)?.run?.piles ?? [];
+const runHead = (view: BlendView) => (view.rated ? ['Plant hours', 'Its hours could wash, t', 'Washed, t', 'Held back by', 'Most railed, t', 'Railed, t', ...pilesIn(view).map((p) => `${p.name} ${p.kind} pile at the end, t`)] : []);
+const runCells = (view: BlendView, { run }: BlendView['periods'][number]) => (view.rated ? [run?.hours ?? '', run?.could_wash ?? '', run?.washed ?? '', run?.held ?? '', run?.trains ?? '', run?.railed ?? '', ...pilesIn(view).map((p) => run?.piles.find((x) => x.kind === p.kind && x.name === p.name)?.end ?? '')] : []);
+
 /** The by-period table's rows, full numbers: a header, then a row a period. */
 export function periodRows(view: BlendView): (string | number)[][] {
-  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t', ...(view.planned ? [...view.products.flatMap((p) => [`${p.name} at the plant's densities, t`, `${p.name} planned, t`, ...view.qualities.map((q) => `${p.name} planned ${q.name}`)]), 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes'] : [])];
+  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t', ...(view.planned ? [...view.products.flatMap((p) => [`${p.name} at the plant's densities, t`, `${p.name} planned, t`, ...view.qualities.map((q) => `${p.name} planned ${q.name}`)]), 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes'] : []), ...runHead(view)];
   const lines = view.periods.map((p, k) => {
     const s = sumOf(view, k);
-    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced, ...(s.plan ? [...s.made.flatMap((m) => [m.plan?.atDensities ?? 0, m.plan?.tonnes ?? 0, ...(m.plan?.qualities ?? []).map((q) => q ?? '')]), s.plan.rejects, s.plan.notPlaced, s.plan.campaigns, s.plan.changes] : [])];
+    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced, ...(s.plan ? [...s.made.flatMap((m) => [m.plan?.atDensities ?? 0, m.plan?.tonnes ?? 0, ...(m.plan?.qualities ?? []).map((q) => q ?? '')]), s.plan.rejects, s.plan.notPlaced, s.plan.campaigns, s.plan.changes] : []), ...runCells(view, p)];
   });
   return [head, ...lines];
 }

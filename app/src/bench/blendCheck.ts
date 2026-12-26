@@ -2,7 +2,8 @@
 // commands: 48 blocks dug by one loader over some 17 months. First with nothing to blend with: products read from a CSV,
 // the feed typed, the washability read from a CSV, and the blend made by itself. Then the result against the engine's
 // own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
-// chart and the table; a seam picked; by the quarter; by hand and off; a plant added, its campaigns beside the ideal, a
+// chart and the table; a seam picked; by the quarter; by hand and off; a plant added with its feed rate: its hours, piles,
+// trains and mass balance, a shutdown, piles given and washed apart (CB4); with no rate, its campaigns beside the ideal, a
 // seam too small for the shortest campaign washed with another, two densities and two products a wash, and the plant taken
 // off (CB3); the products sheet; a washability curve broken and
 // put back; a run blended by itself; and another scenario's products copied. With `--pictures <folder>`, stills. Counts and
@@ -135,7 +136,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     equipment: await table('Equipment', 'unit,calendar\nLD1,Site\n'),
     calendars: await table('Site calendar', 'calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,85,72\n'),
   };
-  id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
+  // A shutdown the plant alone takes: no unit's, so the pit digs through it.
+  const downtime = await table('Site downtime', 'who,from,to,hours,reason\nPlant,2027-07-01,2027-07-10,,yearly shutdown\n');
+  id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts, downtime })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
   await show(await projectSummary());
 
   showPanel(api, 'schedule');
@@ -339,6 +342,150 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   expect('the ideal and the plan both add up', ['adds up', 'plan adds up'].every((c) => q(`[data-slot="blend-check"][data-check="${c}"]`)?.dataset.ok === 'yes'));
   await picture('blend-14-plan');
 
+  // Its hours, piles and trains (CB4): a new plant has a feed rate, and runs on until its piles are empty.
+  /** A picture with the cards above what it's of put away. */
+  const without = async (slots: string[], name: string) => {
+    if (!pictures) return;
+    const away = slots.flatMap((s) => all(`[data-slot="${s}"]`));
+    for (const el of away) el.style.display = 'none';
+    await picture(name);
+    for (const el of away) el.style.display = '';
+    await wait(100); // A chart put back takes its width again before it's clicked.
+  };
+  const runs = (v: typeof view) => v.periods.flatMap((p) => p.run ?? []);
+  const romEnds = (v: typeof view) => runs(v).map((r) => r.piles.filter((p) => p.kind === 'ROM').reduce((a, p) => a + p.end, 0));
+  const lead = () => q('[data-slot="blend-lead"]')?.textContent ?? '';
+  const balanced = () => q('[data-slot="blend-balance"] table')?.dataset.ok;
+  results.rated_periods = view.periods.length;
+  expect('with a feed rate, its hours and what waits are said and drawn', view.rated && /short of hours in \d+ of \d+ months/.test(lead()) && !!q('[data-slot="blend-run-chart"] canvas'), { rated: view.rated, lead: lead() });
+  expect("what it washed is the engine's, within its hours", Math.abs(Number(result().washed) - runs(view).reduce((a, r) => a + r.washed, 0)) < 0.1 && runs(view).every((r) => r.washed <= r.could_wash * (1 + 1e-6)), { ...result() });
+  expect('it runs on past the pit until the piles are empty', (romEnds(view).at(-1) ?? 1) < 1 && /until the piles are empty/.test(lead()), { ends: romEnds(view).slice(-3), lead: lead() });
+  expect('its solids add up over the run', balanced() === 'yes' && /Solids add up/.test(q('[data-slot="blend-balance-said"]')?.textContent ?? ''));
+  const july = view.periods.find((p) => p.label === '2027-07');
+  expect('the shutdown is on the Gantt', july?.run?.shut.length === 1 && Number(gantt().shut) === 1, { shut: july?.run?.shut, gantt: { ...gantt() } });
+  await without(['blend-by-period', 'blend-run'], 'blend-25-gantt');
+  await without(['blend-by-period', 'blend-run', 'blend-plant', 'blend-product'], 'blend-26-balance');
+
+  // Piles given: the first makes the table, one undo with it.
+  showBlendSheet('stockpiles');
+  const piles = () => q('[data-slot="blend-stockpiles-sheet"]')?.dataset ?? ({} as DOMStringMap);
+  await until(() => all('[data-slot="blend-pile"]').length === 7);
+  expect('a pile a feed group and a product', all('[data-slot="blend-pile"][data-kind="ROM"]').length === 4 && all('[data-slot="blend-pile"][data-kind="Product"]').length === 3, all('[data-slot="blend-pile"]').map((p) => p.dataset.pile));
+  const pileBox = (name: string, what: string) => q<HTMLInputElement>(`input[aria-label="${name} ${what}, tonnes"]`);
+  const pileRow = (name: string) => q(`[data-slot="blend-pile"][data-pile="${name}"]`)?.dataset ?? ({} as DOMStringMap);
+  const mark3 = await undoMark();
+  await type(pileBox('Lower', 'room'), '60000');
+  await until(() => pileRow('Lower').room === '60000');
+  await kept();
+  expect('the first room typed makes the Stockpiles table, one undo', (await undoMark()) === mark3 + 1 && !page().refused, { undo: (await undoMark()) - mark3, refused: page().refused, said: said() });
+  for (const [name, what, value] of [['Rider', 'room', '60000'], ['Upper', 'room', '60000'], ['Upper', 'on it at the start', '20000'], ['Middle', 'room', '60000'], ['Hard coking', 'on it at the start', '40000'], ['Hard coking', 'room', '120000'], ['Semi-soft', 'room', '120000'], ['Thermal', 'room', '100000']] as const) {
+    await type(pileBox(name, what), value);
+    await until(() => pileRow(name)[what === 'room' ? 'room' : 'start'] === value);
+    await kept();
+  }
+  await type(q<HTMLInputElement>('input[aria-label="The most railed a month, tonnes"]'), '240000');
+  await until(() => piles().trains === '240000');
+  t0 = performance.now();
+  await kept();
+  view = await scheduleBlend(id);
+  expect('piles and trains written, and planned with', !page().refused && runs(view)[0]?.trains === 240_000 && runs(view)[0]?.piles.find((p) => p.name === 'Upper' && p.kind === 'ROM')?.start === 20_000 && runs(view).every((r) => r.railed <= 240_000.5), { refused: page().refused, first: runs(view)[0] });
+  expect("no product pile is over its room", runs(view).every((r) => r.piles.every((p) => p.kind === 'ROM' || p.room === null || p.end <= p.room + 1)));
+  await until(() => all('[data-slot="blend-pile-chart"]').length === 7);
+  expect("each pile's chart is drawn", all('[data-slot="blend-pile-chart"]').length === 7, all('[data-slot="blend-pile-chart"]').length);
+  const over = all('[data-slot="blend-pile-chart"][data-kind="ROM"]').some((p) => p.dataset.over === 'yes');
+  expect('a pile over its room is said', over === !!q('[data-slot="blend-over-room"]'), q('[data-slot="blend-over-room"]')?.textContent);
+  await picture('blend-27-stockpiles');
+  await without(['blend-rom-piles'], 'blend-28-product-piles');
+  showBlendSheet('result');
+  await settled();
+  await until(() => balanced() === 'yes');
+  expect('with piles, it still adds up', balanced() === 'yes' && q('[data-slot="blend-check"][data-check="plan adds up"]')?.dataset.ok === 'yes', q('[data-slot="blend-balance-said"]')?.textContent);
+  expect('each product says its pile, and it adds up', all('[data-slot="blend-product-pile"]').length === 3 && all('[data-slot="blend-product-pile"]').every((p) => Math.abs(Number(p.dataset.start) + Number(p.dataset.made) - Number(p.dataset.railed) - Number(p.dataset.left)) < 1), all('[data-slot="blend-product-pile"]').map((p) => ({ ...p.dataset })));
+  await picture('blend-29-rated');
+  await without(['blend-run', 'blend-by-period', 'blend-plant'], 'blend-30-cards');
+  // The month of the shutdown, closer.
+  const runChart = q('[data-slot="blend-run-chart"]');
+  const runZr = runChart ? echarts.getInstanceByDom(runChart)?.getZr() : null;
+  const seventh = view.periods.findIndex((p) => p.label === '2027-07');
+  if (runChart && runZr) {
+    const [x, y] = [118 + ((runChart.clientWidth - 128) / view.periods.length) * (seventh + 0.5), 60];
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) runZr.handler.dispatch(type as 'click', { zrX: x, zrY: y, offsetX: x, offsetY: y, type, which: 1, preventDefault() {}, stopPropagation() {} } as unknown as Parameters<typeof runZr.handler.dispatch>[1]);
+  }
+  await until(() => result().at === '2027-07', 3000);
+  expect("a click on the plant's chart picks its month, the shutdown on its Gantt", result().at === '2027-07' && Number(gantt().shut) === 1, { at: result().at, gantt: { ...gantt() } });
+  expect("a month's solids add up", balanced() === 'yes');
+  await without(['blend-run', 'blend-by-period'], 'blend-31-shutdown');
+  if (pictures) {
+    const root = document.documentElement;
+    const was = root.classList.contains('dark');
+    root.classList.toggle('dark', !was);
+    choice('blend-show', 'Plan')?.click();
+    await wait(100);
+    choice('blend-show', 'Both')?.click();
+    await picture('blend-32-rated-other-look');
+    root.classList.toggle('dark', was);
+    const wide = q('[data-slot="blend-result"]');
+    if (wide) wide.style.maxWidth = '520px';
+    choice('blend-show', 'Plan')?.click();
+    await wait(100);
+    choice('blend-show', 'Both')?.click();
+    await picture('blend-33-rated-narrow');
+    if (wide) wide.style.maxWidth = '';
+  }
+  q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
+  await until(() => result().at === 'whole');
+  choice('blend-chart-or-table', 'Table')?.click();
+  await until(() => all('[data-slot="blend-period-row"]').length === view.periods.length, 3000);
+  expect('the table says what held it back, a row a month', all('[data-slot="blend-period-row"]').every((r) => /Hours|Coal|Trains/.test(r.textContent ?? '')));
+  await without(['blend-run'], 'blend-34-rated-table');
+  choice('blend-chart-or-table', 'Chart')?.click();
+
+  // Seams piled together, then washed apart: the pile that's neither's is said, taken out, and it plans again.
+  showBlendSheet('plant');
+  await until(() => all('[data-slot="blend-wash-with"]').length === 4);
+  await picture('blend-35-plant-hours');
+  choose(q<HTMLSelectElement>('[data-slot="blend-wash-with"][data-source="Rider"]'), 'Upper');
+  await until(() => q('[data-slot="blend-feed-group"]')?.dataset.group === 'Rider + Upper');
+  await kept();
+  showBlendSheet('stockpiles');
+  await until(() => pileRow('Rider + Upper').room === '120000');
+  expect('washed together, their piles are one: rooms and what was on them added', pileRow('Rider + Upper').room === '120000' && pileRow('Rider + Upper').start === '20000' && !page().refused, { ...pileRow('Rider + Upper'), refused: page().refused });
+  await type(pileBox('Rider + Upper', 'room'), '150000');
+  await until(() => pileRow('Rider + Upper').room === '150000');
+  await kept();
+  showBlendSheet('plant');
+  await until(() => all('[data-slot="blend-wash-with"]').length === 4);
+  choose(q<HTMLSelectElement>('[data-slot="blend-wash-with"][data-source="Rider"]'), '');
+  await until(() => q('[data-slot="blend-feed-group"]')?.dataset.group === '');
+  showBlendSheet('stockpiles');
+  await until(() => !!page().refused && !!q('[data-slot="blend-remove-pile"]'));
+  expect('washed apart again, their one pile is refused and offered to be taken out', /two feed groups/.test(page().refused ?? '') && all('[data-slot="blend-remove-pile"]').length === 1, { refused: page().refused });
+  await picture('blend-36-stray');
+  q<HTMLButtonElement>('[data-slot="blend-remove-pile"]')?.click();
+  await until(() => !page().refused && !q('[data-slot="blend-stray-piles"]'));
+  await kept();
+  expect('taken out, it plans again', !page().refused && (await scheduleBlend(id)).state.changed === null, { refused: page().refused, said: said() });
+
+  // With no feed rate, all of a month's coal is washed in it, and nothing waits.
+  showBlendSheet('plant');
+  await until(() => !!q('input[aria-label="The feed rate, t/h"]'));
+  expect('its hours a day are its calendar', /24 h a day, 85 % available, 72 % used: 14.7 h a day/.test(q('[data-slot="blend-plant-line"][data-line="calendar"]')?.textContent ?? '') && /1 to 10 Jul 2027, yearly shutdown/.test(q('[data-slot="blend-plant-line"][data-line="shutdowns"]')?.textContent ?? ''), q('[data-slot="blend-plant-hours"]')?.textContent);
+  await type(q<HTMLInputElement>('input[aria-label="The rejects\' moisture, %"]'), '');
+  await until(() => !!q('[data-slot="blend-waiting"]'));
+  expect('a moisture short, it waits and refuses nothing', /needs all three/.test(q('[data-slot="blend-waiting"]')?.textContent ?? '') && !page().refused, { ...page() });
+  await type(q<HTMLInputElement>('input[aria-label="The rejects\' moisture, %"]'), '20');
+  await until(() => !q('[data-slot="blend-waiting"]'));
+  await kept();
+  await type(q<HTMLInputElement>('input[aria-label="The feed rate, t/h"]'), '');
+  await until(() => q('[data-slot="blend-plant-sheet"]')?.dataset.rate === '');
+  await kept();
+  showBlendSheet('stockpiles');
+  await until(() => !!q('[data-slot="blend-no-stockpiles"]'));
+  expect('with no rate, nothing waits, and Stockpiles says so', !!q('[data-slot="blend-give-rate"]') && !(await scheduleBlend(id)).rated);
+  showBlendSheet('result');
+  await settled();
+  expect('and Result is the campaign plan alone', !q('[data-slot="blend-run-chart"]') && !q('[data-slot="blend-balance"]') && !!q('[data-slot="blend-plant-gantt"]'));
+
   // Its rules on the Plant sheet: a longer shortest campaign leaves the Rider unwashed, then it's washed with the Upper.
   showBlendSheet('plant');
   const sheet = () => q('[data-slot="blend-plant-sheet"]')?.dataset ?? ({} as DOMStringMap);
@@ -436,7 +583,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await settled();
   view = await scheduleBlend(id);
   expect('the plant taken off: the ideal alone', !view.planned && !q('[data-slot="blend-plant-gantt"]') && !!q('[data-slot="blend-plant-offer"]'));
-  for (let k = 0; (await undoMark()) > mark2 && k < 20; k++) await back(undo);
+  // All but the last undone at once, the page told with it.
+  for (let k = 0; (await undoMark()) > mark2 + 1 && k < 60; k++) await undo();
+  await back(undo);
   expect('undone back to before the plant', (await undoMark()) === mark2 && !(await scheduleBlend(id)).planned && page().changed === '');
 
   // The products sheet: a fourth product, a spec more, the product renamed, then all of it taken back.

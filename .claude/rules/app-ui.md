@@ -83,8 +83,10 @@ changes the map here first, in its own decision.
   path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
-  `blendKit.tsx`) has four sheets, Result, Products, Feed and Plant (`workspace/blendSheet.ts`); the campaign plan and the
-  Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan; Washability is a shared input with a page of its own. `useBlend` is held by
+  `blendKit.tsx`) has five sheets, Result, Products, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
+  and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
+  its hours, piles, trains and mass balance and the Stockpiles sheet are `BlendRun.tsx`, their sums `runSums.ts` (pure and
+  tested), shown only with a feed rate; Washability is a shared input with a page of its own. `useBlend` is held by
   the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
   alone says when, and an undo must never set it off.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):

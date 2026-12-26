@@ -2,16 +2,19 @@
  * What the Blend page's parts share (decision 0135): its cards, boxes, swatches and table looks, and a setup part read
  * with the columns a blend may write on it.
  */
-import { type ReactNode, useEffect, useState } from 'react';
-import type { ScheduleSetupView, SetupTableView } from '@/bridge';
+import type { ECharts, EChartsCoreOption } from 'echarts/core';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import type { BlendView, ScheduleSetupView, SetupTableView } from '@/bridge';
 import { CellInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type BlendColours, COLOURS_DARK, COLOURS_LIGHT, type Rows } from './blendSums';
 import { fmt } from './format';
+import { useChart } from './ScheduleResults';
 
 export const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'note'];
 export const FEED_COLUMNS = ['process', 'tonnes', 'raw', 'stone', 'stone qualities', 'clean', 'source', 'feed group', 'bypass', 'note'];
-export const PLANT_COLUMNS = ['density', 'shortest campaign', 'most changes', 'products a wash', 'note'];
+export const PLANT_COLUMNS = ['density', 'shortest campaign', 'most changes', 'products a wash', 'feed rate', 'calendar', 'rom moisture', 'product moisture', 'reject moisture', 'note'];
+export const STOCKPILE_COLUMNS = ['pile', 'kind', 'start', 'room', 'trains', 'note'];
 export const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export const partOf = (view: ScheduleSetupView, part: string) => view.tables.find((t) => t.part === part) ?? null;
 /** A table with the columns a blend may write on it, those it hasn't yet after its own as the write adds them. */
@@ -82,3 +85,40 @@ export const escaped = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;
 /** A period chart's room at its left and right. */
 export const LEFT = 52;
 export const RIGHT = 10;
+
+/** A chart a period along its foot: a click anywhere over a period picks it, the picked one under a band. */
+export function PeriodChart({ blend, at, onPick, height, option, slot, left = LEFT, label = 'The blend by period; Table shows the same as rows' }: { blend: BlendView; at: number | null; onPick: (k: number) => void; height: number; option: (el: HTMLElement) => EChartsCoreOption; slot: string; left?: number; label?: string }) {
+  const band = useRef<HTMLDivElement>(null);
+  const now = useRef({ at, onPick, n: blend.periods.length });
+  now.current = { at, onPick, n: blend.periods.length };
+  const place = (c: ECharts) => {
+    const b = band.current;
+    if (!b) return;
+    const width = (c.getWidth() - left - RIGHT) / Math.max(1, now.current.n);
+    b.style.display = now.current.at === null ? 'none' : '';
+    b.style.left = `${left + width * (now.current.at ?? 0)}px`;
+    b.style.width = `${width}px`;
+  };
+  const { box, chart } = useChart((c) => {
+    c.getZr().on('click', (e: { offsetX: number }) => {
+      const width = (c.getWidth() - left - RIGHT) / Math.max(1, now.current.n);
+      const k = Math.floor((e.offsetX - left) / width);
+      if (k >= 0 && k < now.current.n) now.current.onPick(k);
+    });
+    c.on('finished', () => place(c));
+  });
+  useEffect(() => {
+    if (!chart.current || !box.current) return;
+    chart.current.resize();
+    chart.current.setOption({ animation: false, ...option(box.current) }, { notMerge: true });
+  }, [option, height]);
+  useEffect(() => {
+    if (chart.current) place(chart.current);
+  }, [at, blend]);
+  return (
+    <div className="relative w-full cursor-pointer">
+      <div ref={band} className="pointer-events-none absolute inset-y-0 rounded-sm bg-primary/15" data-slot="blend-band" />
+      <div ref={box} className="relative w-full" style={{ height }} role="img" aria-label={label} data-slot={slot} data-periods={blend.periods.length} />
+    </div>
+  );
+}
