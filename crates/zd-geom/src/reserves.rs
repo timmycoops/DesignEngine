@@ -360,13 +360,15 @@ pub struct Composite {
     pub values: Vec<Option<f64>>,
     /// For each variable, nodes left out for want of its value or one of its weights. They still count in the volume.
     pub nodes_without: Vec<usize>,
+    /// For each variable, the block's volume in the cells of the nodes it was averaged from (m³).
+    pub volume_with: Vec<f64>,
 }
 
 /// Averages each variable over a block's samples by its weighting. A node is left out of a variable where it has no
 /// value for it, or none for a variable it's weighted by, and counted.
 pub fn composite(samples: &[Sample], variables: &[Variable<'_>]) -> Composite {
     let n = variables.len();
-    let (mut weights, mut weighted, mut nodes_without) = (vec![0.0; n], vec![0.0; n], vec![0; n]);
+    let (mut weights, mut weighted, mut nodes_without, mut volume_with) = (vec![0.0; n], vec![0.0; n], vec![0; n], vec![0.0; n]);
     for sample in samples {
         for (k, v) in variables.iter().enumerate() {
             let value = v.grid[sample.node];
@@ -374,6 +376,7 @@ pub fn composite(samples: &[Sample], variables: &[Variable<'_>]) -> Composite {
             if value.is_finite() && weight.is_finite() {
                 weights[k] += weight;
                 weighted[k] += weight * value;
+                volume_with[k] += sample.volume;
             } else {
                 nodes_without[k] += 1;
             }
@@ -385,5 +388,6 @@ pub fn composite(samples: &[Sample], variables: &[Variable<'_>]) -> Composite {
         volume: samples.iter().map(|s| s.volume).sum(),
         values: (0..n).map(|k| (weights[k] > 0.0).then(|| weighted[k] / weights[k])).collect(),
         nodes_without,
+        volume_with,
     }
 }

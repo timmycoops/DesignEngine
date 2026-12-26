@@ -203,6 +203,30 @@ fn a_block_off_the_grid_and_one_smaller_than_a_cell() {
     near(number(&s, ids[0], "as").unwrap(), held(ash_cu(4.0 * STEP)), "the node's ash");
 }
 
+/// A quality grid that stops part way over a block: what's written is the rest of the block's, and it's said with how much
+/// is missing. Two variables missing the same part are one line.
+#[test]
+fn a_block_partly_past_a_quality_s_data_is_averaged_over_the_rest_and_said() {
+    let t = TempDir::new("part");
+    let inside = |name, x| (name, vec![seam("cu")], cuboid(x, 37.5, 50.0, 50.0, 96.0, 100.0));
+    // The last node with ash is at 75 m, its cell ending at 87.5: half of `over`, all of `whole`, and all but 0.4 m of `just`.
+    let (mut s, model, ids) = project(&t, vec![inside("whole", 12.5), inside("over", 62.5), inside("just", 37.9)]);
+    std::fs::write(t.0.join("grncu.asg"), vulcan_grid(|x, _| if x > 87.0 { f32::NAN } else { 12.0 })).unwrap();
+    let record = interrogate(&mut s, model, &ids, json!({})).unwrap();
+    near(number(&s, ids[1], "as").unwrap(), 12.0, "the rest of the block's");
+    near(number(&s, ids[1], "rd").unwrap(), held(1.4), "its RD is whole");
+    let said: Vec<_> = record.notes.iter().filter(|n| n.text.contains("no value over")).collect();
+    // `just` has 0.4 of its 50 m past the edge, under the hundredth that's said.
+    assert_eq!(said.len(), 1, "{:?}", record.messages);
+    assert_eq!(said[0].text, "as: no value over part of 1 block, so averaged over the rest of its coal. The most is 50 % of 'over'");
+    assert_eq!(said[0].object, Some(ids[1]));
+
+    // The RD stopping there too: two variables, one line. Density is by volume, so only its own grid counts.
+    std::fs::write(t.0.join("grncu.rdg"), vulcan_grid(|x, _| if x > 87.0 { f32::NAN } else { 1.4 })).unwrap();
+    let again = interrogate(&mut s, model, &ids, json!({})).unwrap();
+    assert!(again.messages.iter().any(|m| m.starts_with("as, rd: no value over part of 1 block")), "{:?}", again.messages);
+}
+
 #[test]
 fn blocks_with_no_seam_or_an_unknown_one_are_left_as_they_were_and_said() {
     let t = TempDir::new("unknown");

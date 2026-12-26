@@ -245,6 +245,9 @@ fn nodes_with_no_value_or_no_weight_are_left_out_and_counted() {
     let c = composite(&cells_in_solid(&flat(), &lattice), &[by(&rd, &[]), by(&ash, &[0])]);
     assert_eq!(c.nodes, 240);
     assert_eq!(c.nodes_without, vec![12, 12 + 19], "ash by tonnes wants the RD too");
+    // 75 m³ a cell: 228 cells with RD, 209 with both.
+    near(c.volume_with[0], 17_100.0, 1e-6, "the volume with an RD");
+    near(c.volume_with[1], 15_675.0, 1e-6, "and with an ash and its weight");
     near(c.values[1].unwrap(), 12.0, 1e-12, "ash where it's known");
     near(c.volume, 18_000.0, 1e-6, "every cell still counts in the volume");
 }

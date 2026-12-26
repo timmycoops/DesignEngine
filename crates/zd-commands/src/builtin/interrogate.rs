@@ -32,6 +32,10 @@ pub const COLUMN_DELTA: &str = "column_delta";
 /// Blocks listed by name in a note, before the rest are counted.
 const NAMED: usize = 5;
 
+/// The part of a block a variable may have no value over before it's said: a hundredth, as a block's edge may just touch
+/// the cell of a node past the data.
+const PART_WITHOUT: f64 = 0.01;
+
 pub struct Interrogate;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,9 +100,14 @@ struct SeamGrids<'a> {
 /// A block whose volume differs from its column: by what share, its name, id and middle, and the two volumes.
 type Differs = (f64, String, ObjectId, [f64; 3], f64, f64);
 
+/// Blocks a variable has no value over part of: each by its place in the list, and the part.
+type PartBlocks = Vec<(usize, f64)>;
+
 /// What the run found for one block.
 struct BlockResult {
     values: Vec<(String, Option<f64>)>,
+    /// For each value, the part of the block its grid, or one it's weighted by, says nothing over (0 to 1).
+    without: Vec<f64>,
     /// Its share between its seam's roof and floor, where its nodes say.
     in_seam: Option<f64>,
     volume: f64,
@@ -310,14 +319,16 @@ impl Command for Interrogate {
             };
             let (share, whole_plan) = column_of(EVERY_RL);
             let column = if within == EVERY_RL { share } else { column_of(within).0 };
+            let own = solid.volume();
             BlockResult {
+                without: averaged.volume_with.iter().map(|v| if own > 0.0 { (1.0 - v / own).clamp(0.0, 1.0) } else { 0.0 }).collect(),
                 values: g.codes.iter().cloned().zip(averaged.values).collect(),
                 in_seam: (all > 0.0).then_some(inside / all),
                 volume: averaged.volume,
                 column,
                 share,
                 whole_plan,
-                own: solid.volume(),
+                own,
             }
         })?;
 
@@ -345,13 +356,14 @@ impl Command for Interrogate {
         // The values onto the blocks.
         let mut outcome = Outcome::default();
         let mut no_value: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut part_value: BTreeMap<String, PartBlocks> = BTreeMap::new();
         let mut outside: Vec<(f64, &str, ObjectId, [f64; 3])> = Vec::new();
         let mut differs: Vec<Differs> = Vec::new();
         let mut written_codes: BTreeSet<String> = BTreeSet::new();
         for ((object, solid, seam), result) in blocks.iter().zip(&results) {
             let keep: BTreeSet<&String> = wanted[seam].iter().collect();
             let mut attributes = object.attributes.clone();
-            for (code, value) in &result.values {
+            for ((code, value), without) in result.values.iter().zip(&result.without) {
                 if !keep.contains(code) {
                     continue;
                 }
@@ -360,6 +372,9 @@ impl Command for Interrogate {
                     Some(v) => {
                         attributes.insert(name, AttrValue::Number(*v));
                         written_codes.insert(code.clone());
+                        if *without > PART_WITHOUT {
+                            part_value.entry(code.clone()).or_default().push((outcome.changes.len(), *without));
+                        }
                     }
                     None => {
                         attributes.remove(&name);
@@ -432,6 +447,7 @@ impl Command for Interrogate {
                     .measured(holders.len() as f64, "blocks"),
             );
         }
+        outcome.notes.extend(part_value_notes(part_value, &p.prefix, |k| (blocks[k].0.name.as_str(), blocks[k].0.id)));
         outside.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (share, name, id, at) in outside.iter().take(NAMED) {
             outcome.notes.push(
@@ -506,6 +522,33 @@ pub fn names_seam(horizon: &zd_core::Horizon, named: &str) -> bool {
         name.rsplit_once('.').map_or(name.clone(), |(stem, _)| stem.to_string())
     };
     horizon.code.eq_ignore_ascii_case(named) || stem(&horizon.roof.file).eq_ignore_ascii_case(named)
+}
+
+/// A line for the variables with no value over part of a block, those missing over the same blocks said together, the
+/// worst block named: what's written there is the rest of the block's, and two variables missing different parts (the
+/// cuts of a washability, say) are averages of different ground.
+fn part_value_notes<'a>(part_value: BTreeMap<String, PartBlocks>, prefix: &str, block: impl Fn(usize) -> (&'a str, ObjectId)) -> Vec<Note> {
+    let mut same: Vec<(Vec<String>, PartBlocks)> = Vec::new();
+    for (code, holders) in part_value {
+        let alike = |other: &PartBlocks| other.len() == holders.len() && other.iter().zip(&holders).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-6);
+        match same.iter_mut().find(|(_, other)| alike(other)) {
+            Some((codes, _)) => codes.push(format!("{prefix}{code}")),
+            None => same.push((vec![format!("{prefix}{code}")], holders)),
+        }
+    }
+    same.into_iter()
+        .map(|(codes, holders)| {
+            let (worst, share) = holders.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).expect("a block");
+            let (name, id) = block(worst);
+            let (n, s, s_over) = (holders.len(), if holders.len() == 1 { "" } else { "s" }, if holders.len() == 1 { "its" } else { "their" });
+            Note::warning(
+                Code::InterrogatePartValue,
+                format!("{}: no value over part of {n} block{s}, so averaged over the rest of {s_over} coal. The most is {:.0} % of '{name}'", codes.join(", "), share * 100.0),
+            )
+            .measured(n as f64, "blocks")
+            .on(id)
+        })
+        .collect()
 }
 
 /// The first few, and how many more.
