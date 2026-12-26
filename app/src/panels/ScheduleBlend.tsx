@@ -21,6 +21,8 @@ import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusPart, onTree, publishBlend, treeNow } from '@/workspace/scheduleSide';
 import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
+import { CompareSheet } from './BlendCompare';
+import { FlowSheet } from './BlendFlow';
 import { MassBalance, OverRoom, ProductPile, RunLead, RunPanels, StockpilesSheet } from './BlendRun';
 import { balanceOf, pilesOf, runSum } from './runSums';
 import { AddPlant, Campaigns, hasPlant, NotWashed, PlanSteps, PlantGantt, PlantSheet } from './BlendPlan';
@@ -38,6 +40,7 @@ import {
   BY_WORDS,
   bypassTicks,
   bypassWords,
+  changeCell,
   csvOf,
   curvesOf,
   cutWords,
@@ -221,11 +224,15 @@ export interface BlendLook {
   source: string | null;
   /** With a plant: the ideal beside the plan, or one of them. */
   show: PlanShow;
+  /** The box picked on the Flow sheet, and on Compare the scenario the others are set against and the one drawn over it. */
+  box: string | null;
+  base: string | null;
+  against: string | null;
 }
 export type PlanShow = 'both' | 'ideal' | 'plan';
 const SHOWS = ['both', 'ideal', 'plan'] as const;
 const SHOW_WORDS: Record<PlanShow, string> = { both: 'Both', ideal: 'Ideal', plan: 'Plan' };
-export const NEW_BLEND_LOOK: BlendLook = { table: false, chart: '', period: null, source: null, show: 'both' };
+export const NEW_BLEND_LOOK: BlendLook = { table: false, chart: '', period: null, source: null, show: 'both', box: null, base: null, against: null };
 
 /** Each product's tonnes when the page first showed a blend by these periods this session, for "up 3 kt since opened". */
 const opened = new Map<string, Map<string, (number | undefined)[]>>();
@@ -233,8 +240,8 @@ const openedKey = (id: string, by: string, planned: boolean) => `${id}|${by}|${p
 
 const MODES = ['', 'by hand', 'off'] as const;
 const MODE_WORDS: Record<(typeof MODES)[number], string> = { '': 'Automatic', 'by hand': 'By hand', off: 'Off' };
-const SHEETS = ['result', 'products', 'feed', 'plant', 'stockpiles'] as const;
-const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', products: 'Products', feed: 'Feed', plant: 'Plant', stockpiles: 'Stockpiles' };
+const SHEETS = ['result', 'flow', 'compare', 'products', 'feed', 'plant', 'stockpiles'] as const;
+const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', flow: 'Flow', compare: 'Compare', products: 'Products', feed: 'Feed', plant: 'Plant', stockpiles: 'Stockpiles' };
 
 /** The Blend tab's ribbon groups. */
 export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView; held: BlendHeld; ran: boolean; edit: PathEdit }) {
@@ -281,7 +288,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
       <RibbonGroup name="Show">
         <RibbonRow>
           <span className="self-center" data-slot="blend-sheets" data-on={sheet}>
-            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, the products and their specs, what feeds the plant, the plant, or its stockpiles and trains" />
+            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, where it goes, the scenarios side by side, the products and their specs, what feeds the plant, the plant, or its stockpiles and trains" />
           </span>
         </RibbonRow>
       </RibbonGroup>
@@ -344,6 +351,8 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   const b = held.view;
   const mode = b?.state.mode ?? '';
   const LINES = {
+    flow: b?.rated ? 'Where the coal goes, from the pit to the trains.' : b?.planned ? 'Where the coal goes, from the pit to product.' : 'Where the most product the coal allows comes from.',
+    compare: 'What each scenario makes, side by side.',
     result: b?.rated ? 'What the plant can run with its hours, its piles and the trains.' : b?.planned ? 'The ideal is the most product the coal allows, first by rank. The plan is what the plant can run.' : 'The most product the coal allows at these specs, so no plant makes more.',
     products: 'What is made, and the specs each must meet.',
     feed: 'Which coal goes to the plant.',
@@ -368,7 +377,7 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   );
   const products = partOf(view, 'products');
   const feed = partOf(view, 'feed');
-  if (!products || !feed || (!held.given && sheet === 'result')) return head('What products its coal makes, against your specs.', <FirstProducts view={view} held={held} missing={!products || !feed} />);
+  if (!products || !feed || (!held.given && (sheet === 'result' || sheet === 'flow' || sheet === 'compare'))) return head('What products its coal makes, against your specs.', <FirstProducts view={view} held={held} missing={!products || !feed} />);
   if (sheet === 'products') return head(LINES.products, <ProductsSheet view={view} t={products} edit={edit} blend={b} />);
   if (sheet === 'feed') return head(LINES.feed, <FeedSheet view={view} t={feed} edit={edit} blend={b} held={held} />);
   if (sheet === 'plant') return head(LINES.plant, <PlantSheet view={view} blend={mode === 'off' ? null : b} ran={ran} edit={edit} />);
@@ -401,14 +410,15 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
       </div>,
     );
   if (!ran) return head(`${view.name} has not been run, so there is no coal to blend.`, <p>Run it, on the ribbon, and its coal is blended with it.</p>);
-  if (!b) return head(LINES.result, !held.refused && <p className="text-muted-foreground">Reading its blend…</p>);
+  const line = sheet === 'flow' ? LINES.flow : sheet === 'compare' ? LINES.compare : LINES.result;
+  if (!b) return head(line, !held.refused && <p className="text-muted-foreground">Reading its blend…</p>);
   if (!b.state.blended)
     return head(
-      LINES.result,
+      line,
       !held.refused && !held.waiting && <p className="text-muted-foreground">{held.busy ? 'Blending…' : 'Not blended yet: Blend, on the ribbon, makes the most of its coal.'}</p>,
     );
   return head(
-    LINES.result,
+    line,
     <>
       {b.state.changed && !held.busy && !held.refused && !(held.waiting && mode === '') && (
         <div className="flex items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-old">
@@ -418,7 +428,13 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
           </PanelButton>
         </div>
       )}
-      <Result id={view.id} view={view} blend={b} products={products} edit={edit} look={look} onLook={onLook} />
+      {sheet === 'flow' ? (
+        <FlowSheet blend={b} look={look} onLook={onLook} />
+      ) : sheet === 'compare' ? (
+        <CompareSheet id={view.id} name={view.name} blend={b} look={look} onLook={onLook} />
+      ) : (
+        <Result id={view.id} view={view} blend={b} products={products} edit={edit} look={look} onLook={onLook} />
+      )}
     </>,
   );
 }
@@ -1223,6 +1239,7 @@ function FeedSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t:
   const col = (name: string) => w.columns.findIndex((c) => alike(c.name, name));
   const get = (r: number, name: string) => (t.rows[r]?.[col(name)] ?? '').trim();
   const set = (r: number, name: string, value: string) => void edit.write(t, (rows) => setCell({ columns: w.columns, rows }, r, name, value), FEED_COLUMNS);
+  const change = (r: number, name: string, to: (now: string) => string) => void edit.write(t, (rows) => changeCell({ columns: w.columns, rows }, r, name, to), FEED_COLUMNS);
   const procs = partOf(view, 'processes');
   const pc = procs?.columns.findIndex((c) => alike(c.name, 'process')) ?? -1;
   const processes = procs?.rows.map((r) => r[pc] ?? '').filter(Boolean) ?? [];
@@ -1304,7 +1321,7 @@ function FeedSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t:
                         <label key={q} className="inline-flex items-center gap-1 text-muted-foreground">
                           {qualityWords(q)}
                           <span className="w-16 text-foreground">
-                            <Box value={stone.get(q.toLowerCase()) ?? ''} label={`The stone's ${q}`} onCommit={(v) => set(r, 'stone qualities', withPair(get(r, 'stone qualities'), q, v))} />
+                            <Box value={stone.get(q.toLowerCase()) ?? ''} label={`The stone's ${q}`} onCommit={(v) => change(r, 'stone qualities', (now) => withPair(now, q, v))} />
                           </span>
                         </label>
                       ))
@@ -1340,7 +1357,7 @@ function FeedSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t:
                   'bypass',
                   ticks ? (
                     seams.map((s) => (
-                      <Check key={s} checked={ticks.includes(s)} onChange={(on) => set(r, 'bypass', bypassWords(level, seams.filter((x) => (x === s ? on : ticks.includes(x))), seams))} label={`${s} may be sold as dug, at its raw qualities`} slot="blend-bypass">
+                      <Check key={s} checked={ticks.includes(s)} onChange={(on) => change(r, 'bypass', (now) => bypassWords(level, seams.filter((x) => (x === s ? on : (bypassTicks(now, level, seams) ?? ticks).includes(x))), seams))} label={`${s} may be sold as dug, at its raw qualities`} slot="blend-bypass">
                         <span>{s}</span>
                       </Check>
                     ))
@@ -1358,7 +1375,10 @@ function FeedSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t:
                     qualities.map((q) => (
                       <label key={q} className="flex items-center gap-1 text-muted-foreground">
                         <span className="w-20 truncate">{qualityWords(q)}</span>
-                        <Select className="h-6 w-64 text-foreground" aria-label={`The reserves' field of ${q}`} value={raw.get(q.toLowerCase()) ?? ''} onChange={(e) => set(r, 'raw', withPair(get(r, 'raw'), q, e.target.value))}>
+                        <Select className="h-6 w-64 text-foreground" aria-label={`The reserves' field of ${q}`} value={raw.get(q.toLowerCase()) ?? ''} onChange={(e) => {
+                          const field = e.target.value;
+                          change(r, 'raw', (now) => withPair(now, q, field));
+                        }}>
                           <option value="">not checked</option>
                           {[...new Set([raw.get(q.toLowerCase()) ?? '', ...fields])].filter(Boolean).map((f) => (
                             <option key={f} value={f}>

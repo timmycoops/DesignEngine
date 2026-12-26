@@ -2,7 +2,7 @@
 // the Products and Washability tables as rows, and when a scenario blends by itself. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, costWords, csvOf, curvesOf, cutWords, dayWords, densityRuns, groupsWashed, kt, notWashed, notWashedWords, periodRows, periodWords, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
+import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, dayWords, densityRuns, groupsWashed, kt, notWashed, notWashedWords, periodRows, periodWords, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
 import { tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
 
 const near = (got, want, within = 1e-9) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
@@ -113,6 +113,10 @@ test('bypass and pairs go to and from the filters words', () => {
   assert.equal(withPair('ash: 78; sulphur: 0.1', 'Ash', '80'), 'ash: 80; sulphur: 0.1');
   assert.equal(withPair('ash: 78', 'sulphur', '0.1'), 'ash: 78; sulphur: 0.1');
   assert.equal(withPair('ash: 78; sulphur: 0.1', 'ash', ''), 'sulphur: 0.1');
+  // Two boxes of one cell typed before the page shows the first: the second adds to what's written, not to what was shown.
+  const shown = { columns: [{ name: 'process' }, { name: 'stone qualities' }], rows: [['Dig', '']] };
+  const typed = (rows, q, v) => changeCell({ ...shown, rows }, 0, 'stone qualities', (now) => withPair(now, q, v));
+  assert.deepEqual(typed(typed(shown.rows, 'ash', '78'), 'sulphur', '0.1'), [['Dig', 'ash: 78; sulphur: 0.1']]);
 });
 
 test('its CSV is a row a period with full numbers, a name with a comma quoted', () => {

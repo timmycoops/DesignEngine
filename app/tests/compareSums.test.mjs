@@ -1,0 +1,62 @@
+// The Blend page's Compare sheet (decision 0135, CB5): each scenario's figures and their differences by hand, what sets two
+// apart besides their digging, and a product by period on the same dates. Run with `pnpm test`.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { apart, byPeriod, compareRows, figure, productsIn, unlike } from '../src/panels/compareSums.ts';
+
+const near = (got, want, within = 1e-6) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
+const spec = (quality, most) => ({ quality, least: null, most });
+const PRODUCTS = [{ name: 'Thermal', rank: 2, highest_cut: null, cut_read_as: null, specs: [] }, { name: 'Coking', rank: 1, highest_cut: null, cut_read_as: null, specs: [spec('ash', 10)] }];
+/** A month: dug, washed, and made of each product; what waits is what's dug less what's washed. */
+const month = (label, days, dug, washed, made, waits, could = 100_000) => ({
+  label, from: `${label}-01`, to: `${label}-${days}`,
+  made: made.map((t) => ({ tonnes: t * 1.2, qualities: [], densest: null, cut_costs: 0, why: '', specs: [], plan: { at_densities: t, by_rules: t, tonnes: t, qualities: [], why: '', specs: [] } })),
+  coal: [{ source: 'U', tonnes: dug, stone: 0, on_default: 0, raw: [], reserves: [], into: made, rejects: 0, not_placed: 0, water: 0, clean: null, plan: null }],
+  campaigns: washed ? [{ group: 'U', density: 1.4, second_density: null, from: `${label}-01 00:00`, to: `${label}-02 00:00`, starts: 0, days: 1, fed: washed, lots: made.map((tonnes, k) => ({ product: PRODUCTS[k].name, tonnes, qualities: [] })) }] : [],
+  run: { hours: 500, could_wash: could, washed, held: 'Hours', shut: [], trains: null, railed: 0, piles: [{ kind: 'ROM', name: 'U', start: 0, into: dug, out: washed, end: waits, room: null }, { kind: 'ROM', name: 'L', start: 0, into: 0, out: 0, end: 1_000, room: null }], balance: [] },
+});
+const view = (periods, more = {}) => ({ state: { blended: true, by: 'month', changed: null, mode: '' }, planned: true, rated: true, qualities: [], products: PRODUCTS, periods, ...more });
+const BASE = { id: 'a', name: 'Base', view: view([month('2027-11', 30, 100_000, 80_000, [10_000, 40_000], 20_000), month('2027-12', 31, 100_000, 100_000, [12_000, 50_000], 20_000), month('2028-01', 31, 0, 20_000, [2_000, 10_000], 0)]) };
+const FAST = { id: 'b', name: 'Two loaders', view: view([month('2027-11', 30, 200_000, 100_000, [10_000, 55_000], 100_000), month('2027-12', 31, 0, 100_000, [15_000, 47_000], 0)]) };
+const row = (rows, key) => rows.find((r) => r.key === key);
+
+test('a column a scenario, by hand', () => {
+  const rows = compareRows([BASE, FAST], 0);
+  assert.deepEqual(rows.map((r) => r.words), ['Coal dug', 'Thermal', 'Coking', 'Product in all', 'Product from what was washed', 'Plant hours used', 'Most coal waiting', 'Months to wash it all', 'Coking by 31 Dec 2027']);
+  assert.deepEqual(['coal', 'product:Thermal', 'product:Coking', 'all', 'waiting', 'periods', 'early'].map((k) => row(rows, k).values), [[200_000, 200_000], [24_000, 25_000], [100_000, 102_000], [124_000, 127_000], [21_000, 101_000], [3, 2], [90_000, 102_000]]);
+  near(row(rows, 'yield').values[0], 62);
+  near(row(rows, 'yield').values[1], 63.5);
+  near(row(rows, 'hours').values[0], 200 / 3);
+  assert.equal(row(rows, 'product:Coking').product, 1, 'its own colour, whichever is first by rank');
+});
+
+test('figures and differences as the table has them', () => {
+  assert.deepEqual([figure('kt', 124_400), figure('kt', 2_340), figure('%', 62), figure('', 17), figure('kt', null)], ['124', '2.3', '62.0', '17', '–']);
+  assert.deepEqual([apart('kt', 127_000, 124_000), apart('kt', 100_000, 124_000), apart('kt', 124_020, 124_000), apart('%', 63.5, 62), apart('', 15, 17), apart('kt', null, 3)], ['+3.0', '−24', 'same', '+1.5', '−2', '']);
+});
+
+test("what isn't the digging's is said", () => {
+  assert.deepEqual(unlike(BASE, FAST), []);
+  const ideal = { ...FAST, view: { ...FAST.view, planned: false, rated: false, state: { ...FAST.view.state, by: 'quarter' }, periods: FAST.view.periods.map((p) => ({ ...p, run: null, campaigns: [] })) } };
+  assert.deepEqual(unlike(BASE, ideal), ['Two loaders is the most its coal allows, Base by its plant hours', 'Two loaders is blended by quarter, Base by month']);
+  const [thermal, coking] = PRODUCTS;
+  const sold = (products) => ({ ...FAST, view: { ...FAST.view, products } });
+  assert.deepEqual(unlike(BASE, sold([{ ...thermal, rank: 1 }, { ...coking, rank: 2, specs: [spec('ash', 9.5)] }])), ['Two loaders has other limits on Coking', 'Two loaders ranks its products otherwise']);
+  assert.deepEqual(unlike(BASE, sold([thermal, { ...coking, name: 'PCI' }])), ["Two loaders doesn't make Coking", "Base doesn't make PCI"]);
+  assert.deepEqual(productsIn([BASE, sold([thermal, { ...coking, name: 'PCI' }])], 1), ['Thermal', 'PCI', 'Coking']);
+  assert.deepEqual(row(compareRows([BASE, sold([thermal, { ...coking, name: 'PCI' }])], 0), 'product:Coking').values, [100_000, null], "not one of its products isn't nought");
+  // With no plant hours in either there's nothing said of them.
+  assert.equal(row(compareRows([ideal], 0), 'hours'), undefined);
+});
+
+test('a product by period on the same dates, blank before one starts and after it ends', () => {
+  const later = { ...FAST.view, periods: FAST.view.periods.slice(1) };
+  assert.deepEqual(byPeriod(BASE.view, later, 'coking'), { labels: ['Nov 2027', 'Dec 2027', 'Jan 2028'], base: [40_000, 50_000, 10_000], other: [null, 47_000, null] });
+  assert.equal(byPeriod(BASE.view, { ...later, state: { ...later.state, by: 'year' } }, 'Coking'), null);
+  assert.equal(byPeriod(BASE.view, later, 'PCI'), null);
+});
+
+test("by a day inside a period isn't guessed at", () => {
+  const year = { ...FAST, view: { ...FAST.view, periods: [{ ...FAST.view.periods[0], label: 'FY28', from: '2027-07-01', to: '2028-06-30' }] } };
+  assert.deepEqual(row(compareRows([BASE, year], 0), 'early').values, [90_000, null]);
+});

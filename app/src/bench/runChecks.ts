@@ -81,7 +81,7 @@ type Show = (summary: ProjectSummary) => Promise<void> | undefined;
 export async function runChecks(
   viewport: Viewport,
   config: BenchConfig,
-  log: (line: string) => void,
+  say: (line: string) => void,
   show: Show,
   section: () => SectionView | null,
   strings: () => StringLayer | null,
@@ -89,6 +89,12 @@ export async function runChecks(
   dock: () => DockviewApi | null,
   pick: (ids: string[]) => void = () => {},
 ): Promise<void> {
+  // A check that stops says after which step, as its own findings are lost with it.
+  const lines: string[] = [];
+  const log = (line: string) => {
+    lines.push(line);
+    say(line);
+  };
   const tool = new PolylineTool(viewport);
   const canvas = viewport.renderer.domElement;
   const results: Record<string, unknown> = {
@@ -183,7 +189,8 @@ export async function runChecks(
       results.check4 = await checkDrag(viewport, tool, config.drag_updates, log);
     }
   } catch (e) {
-    results.error = String(e);
+    results.error = `${String(e)}, after ${lines.at(-1) ?? 'nothing'}`;
+    results.failed_before = lines.filter((l) => l.includes('FAILED'));
     log(`error: ${String(e)}`);
   }
 

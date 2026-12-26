@@ -3,11 +3,11 @@
 // the feed typed, the washability read from a CSV, and the blend made by itself. Then the result against the engine's
 // own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
 // chart and the table; a seam picked; by the quarter; by hand and off; a plant added with its feed rate: its hours, piles,
-// trains and mass balance, a shutdown, piles given and washed apart (CB4); with no rate, its campaigns beside the ideal, a
-// seam too small for the shortest campaign washed with another, two densities and two products a wash, and the plant taken
-// off (CB3); the products sheet; a washability curve broken and
-// put back; a run blended by itself; and another scenario's products copied. With `--pictures <folder>`, stills. Counts and
-// timings only.
+// trains and mass balance, a shutdown, its coal from pit to trains with every ribbon against the engine's own (CB5), piles
+// given and washed apart (CB4); with no rate, its campaigns beside the ideal, a seam too small for the shortest campaign
+// washed with another, two densities and two products a wash, and the plant taken off (CB3); the products sheet; a
+// washability curve broken and put back; a run blended by itself; another scenario's products copied, and the two set side
+// by side (CB5). With `--pictures <folder>`, stills. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
 import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, undo, undoMark, writePicture } from '../bridge';
@@ -173,9 +173,10 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   const qualities = await until(() => (line('stone qualities')?.querySelectorAll('input').length ?? 0) === 3);
   expect("the washability read, its qualities offered for the stone's and the reserves' own", qualities, said());
   for (const [k, value] of [['ash', '78'], ['sulphur', '0.1'], ['csn', '0']] as const) {
+    // One after another, as they're tabbed through: none may be lost to the one after it.
     await type(line('stone qualities')?.querySelector<HTMLInputElement>(`input[aria-label="The stone's ${k}"]`), value);
-    await wait(350);
   }
+  await until(() => ['ash', 'sulphur', 'csn'].every((k) => !!line('stone qualities')?.querySelector<HTMLInputElement>(`input[aria-label="The stone's ${k}"]`)?.value));
   choose(line('raw')?.querySelector<HTMLSelectElement>('select[aria-label="The reserves\' field of ash"]'), ASH);
   await wait(400);
   await picture('blend-1-feed');
@@ -314,7 +315,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   expect('Blend brings it up to date', page().changed === '' && mark() === 'Blend✓');
   choice('blend-mode', 'Off')?.click();
   await until(() => !!q('[data-slot="blend-on"]'));
-  expect('off: left out of the scenario', mark() === 'Blendoff', mark());
+  expect('off: left out of the scenario', await until(() => mark() === 'Blendoff'), mark());
   q<HTMLButtonElement>('[data-slot="blend-on"]')?.click();
   await until(() => q('[data-slot="blend-mode"]')?.dataset.on === 'automatic');
   await settled();
@@ -439,6 +440,81 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   expect('the table says what held it back, a row a month', all('[data-slot="blend-period-row"]').every((r) => /Hours|Coal|Trains/.test(r.textContent ?? '')));
   await without(['blend-run'], 'blend-34-rated-table');
   choice('blend-chart-or-table', 'Chart')?.click();
+
+  // Where the coal goes (CB5): every ribbon against the engine's own piles, plant and coal, over the run and a month.
+  view = await scheduleBlend(id);
+  const flowed = () => q('[data-slot="blend-flow"]')?.dataset ?? ({} as DOMStringMap);
+  const ribbons = (test: (from: string, to: string) => boolean) => all<SVGPathElement & HTMLElement>('[data-slot="flow-link"]').filter((l) => test(l.dataset.from ?? '', l.dataset.to ?? '')).reduce((a, l) => a + Number(l.dataset.tonnes), 0);
+  const flows = (periods: typeof view.periods) => {
+    const add = (of: (r: NonNullable<(typeof view.periods)[number]['run']>) => number) => periods.reduce((a, p) => a + (p.run ? of(p.run) : 0), 0);
+    const piled = (kind: string, of: 'into' | 'out') => add((r) => r.piles.filter((x) => x.kind === kind).reduce((a, x) => a + x[of], 0));
+    const want = {
+      dug: periods.reduce((a, p) => a + p.coal.reduce((b, c) => b + c.tonnes, 0), 0),
+      off: piled('ROM', 'out'),
+      washed: add((r) => r.washed),
+      made: piled('Product', 'into'),
+      railed: add((r) => r.railed),
+      rejects: add((r) => r.balance.find((b) => b.what === 'Rejects')?.tonnes ?? 0),
+    };
+    const got = {
+      dug: ribbons((a) => a.startsWith('coal:')),
+      off: ribbons((a) => a.startsWith('pile:')),
+      washed: ribbons((_, b) => b === 'plant'),
+      made: ribbons((_, b) => b.startsWith('product:')),
+      railed: ribbons((_, b) => b === 'trains'),
+      rejects: ribbons((_, b) => b === 'rejects'),
+    };
+    // A ribbon under a tonne isn't drawn, and there are at most a dozen of them a column.
+    return { ok: (Object.keys(want) as (keyof typeof want)[]).every((k) => Math.abs(want[k] - got[k]) < 12), want, got };
+  };
+  showBlendSheet('flow');
+  await until(() => flowed().at === 'whole');
+  expect('Flow over the run is what the engine dug, washed, made and railed', flows(view.periods).ok && flows(view.periods).want.railed > 0, flows(view.periods));
+  await picture('blend-40-flow-run');
+  all<HTMLButtonElement>('[data-slot="flow-what"] button')[0]?.click();
+  await until(() => flowed().at === view.periods[0].label);
+  let months = 0;
+  const scales = new Set<string>();
+  for (let k = 0; k < view.periods.length; k++) {
+    await until(() => flowed().at === view.periods[k].label, 3000);
+    if (flows(view.periods.slice(k, k + 1)).ok) months++;
+    const l = all<SVGPathElement & HTMLElement>('[data-slot="flow-link"]').find((x) => Number(x.dataset.wide) > 3);
+    if (l) scales.add((Number(l.dataset.wide) / Number(l.dataset.tonnes)).toExponential(4));
+    if (k === 6) {
+      await picture('blend-41-flow-month');
+      for (const b of all<SVGGElement & HTMLElement>('[data-slot="flow-node"]')) {
+        const name = b.dataset.box ?? '';
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await until(() => q('[data-slot="flow-facts"]')?.dataset.box === name, 3000);
+        const words = q('[data-slot="flow-facts"]')?.textContent ?? '';
+        expect(`${name} picked, its figures said`, q('[data-slot="flow-facts"]')?.dataset.box === name && words.length > 10 && !/NaN|undefined|Infinity/.test(words), words);
+      }
+      q('[data-slot="flow-node"][data-box="product:Hard coking"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => q('[data-slot="flow-facts"]')?.dataset.box === 'product:Hard coking', 3000);
+      expect('Enter picks one too', q('[data-slot="flow-facts"]')?.dataset.box === 'product:Hard coking');
+      if (pictures) {
+        const root = document.documentElement;
+        const was = root.classList.contains('dark');
+        root.classList.toggle('dark', !was);
+        await picture('blend-42-flow-other-look');
+        root.classList.toggle('dark', was);
+        const narrow = q('[data-slot="blend-flow"]');
+        if (narrow) narrow.style.maxWidth = '520px';
+        await picture('blend-43-flow-narrow');
+        if (narrow) narrow.style.maxWidth = '';
+      }
+    }
+    if (k < view.periods.length - 1) q<HTMLButtonElement>('[data-slot="flow-after"]')?.click();
+  }
+  expect("every month's ribbons are the engine's, all to one scale", months === view.periods.length && scales.size === 1, { months, of: view.periods.length, scales: [...scales] });
+  t0 = performance.now();
+  for (let k = view.periods.length - 1; k > 0; k--) {
+    q<HTMLButtonElement>('[data-slot="flow-before"]')?.click();
+    await until(() => flowed().at === view.periods[k - 1].label, 3000);
+  }
+  results.flow_step_ms = Math.round((performance.now() - t0) / Math.max(1, view.periods.length - 1));
+  choice('flow-what', 'Whole run')?.click();
+  await until(() => flowed().at === 'whole');
 
   // Seams piled together, then washed apart: the pile that's neither's is said, taken out, and it plans again.
   showBlendSheet('plant');
@@ -638,6 +714,46 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   const first = await scheduleSetup(id);
   const partId = (v: typeof first, p: string) => v.parts.find((x) => x.part === p)?.id;
   expect("another scenario: Base's products copied as its own, the washability shared, and blended", !!partId(second, 'products') && partId(second, 'products') !== partId(first, 'products') && partId(second, 'washability') === partId(first, 'washability') && page().blended === 'yes', { page: { ...page() }, said: said() });
+
+  // The two side by side (CB5), the second to a higher CSN, which is what holds its coking coal back: its own limit is said, and every figure is the engine's.
+  await type(spec('Hard coking', 'csn')?.querySelector('input'), '6.5');
+  for (let k = 0; k < 200 && (await scheduleBlend(other)).state.changed !== null; k++) await wait(30);
+  await until(() => page().busy === 'no' && page().changed === '');
+  showBlendSheet('compare');
+  const compared = () => q('[data-slot="blend-compare"]')?.dataset ?? ({} as DOMStringMap);
+  await until(() => compared().columns === '2' && /other limits/.test(q('[data-slot="compare-said"]')?.textContent ?? ''));
+  await wait(300);
+  const both = await Promise.all([id, other].map((s) => scheduleBlend(s)));
+  const cells = (row: string) => [...(q(`[data-slot="compare-row"][data-row="${row}"]`)?.querySelectorAll<HTMLElement>('td[data-value]') ?? [])].map((c) => ({ value: Number(c.dataset.value), apart: c.dataset.apart }));
+  const makes = (name: string) => both.map((v) => v.periods.reduce((a, p) => a + (p.made[v.products.findIndex((x) => x.name === name)]?.tonnes ?? 0), 0));
+  const same = (row: string, want: number[]) => cells(row).length === 2 && cells(row).every((c, k) => Math.abs(c.value - want[k]) < 0.01);
+  const sorts = both[0].products.map((p) => p.name);
+  expect('Compare: a column a scenario, each product the engine made', compared().base === 'Base' && compared().against === 'Two loaders' && sorts.every((p) => same(`product:${p}`, makes(p))), { compared: { ...compared() }, rows: sorts.map((p) => [cells(`product:${p}`), makes(p)]) });
+  expect('its higher CSN makes less hard coking, and says so', makes('Hard coking')[1] < makes('Hard coking')[0] - 1000 && cells('product:Hard coking')[1]?.apart?.startsWith('−') === true && /Two loaders has other limits on Hard coking/.test(q('[data-slot="compare-said"]')?.textContent ?? ''), { made: makes('Hard coking'), said: q('[data-slot="compare-said"]')?.textContent });
+  expect('a chart a product', all('[data-slot="compare-chart"]').length === sorts.length && all('[data-slot="compare-chart"]').every((c) => Number(c.dataset.periods) === both[0].periods.length));
+  await picture('blend-44-compare');
+  choose(q<HTMLSelectElement>('[data-slot="compare-base"]'), other);
+  await until(() => compared().base === 'Two loaders');
+  expect('set against the other, the signs turn', cells('product:Hard coking')[0]?.apart?.startsWith('+') === true && compared().against === 'Base', cells('product:Hard coking'));
+  if (pictures) {
+    const root = document.documentElement;
+    const was = root.classList.contains('dark');
+    root.classList.toggle('dark', !was);
+    showBlendSheet('flow');
+    await until(() => !!q('[data-slot="blend-flow"]'));
+    await picture('blend-45-flow-ideal-other-look');
+    showBlendSheet('compare');
+    await until(() => compared().columns === '2');
+    await picture('blend-46-compare-other-look');
+    root.classList.toggle('dark', was);
+  }
+  // One left unblended has no column, and that's said.
+  await runCommand('schedule.set', { schedule: id, blend: 'off' });
+  await show(await projectSummary());
+  await until(() => compared().columns === '1');
+  expect('one with its blend off has no column, and is named', compared().columns === '1' && /Base: its blend is off/.test(q('[data-slot="compare-said"]')?.textContent ?? '') && !!q('[data-slot="compare-one"]'), { compared: { ...compared() }, said: q('[data-slot="compare-said"]')?.textContent });
+  await show(await undo());
+  await until(() => compared().columns === '2');
 
   results.failed = failed;
   log(`blend: ${JSON.stringify(results)}`);

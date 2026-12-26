@@ -1,0 +1,149 @@
+/**
+ * Scenarios' products beside each other for the Blend page's Compare sheet (decision 0135, CB5), kept free of React: a row a
+ * figure and a column a scenario, a product a period in each, and whatever sets two blends apart besides their digging. A
+ * scenario is what its plant can run where it has one, else its ideal, and the page says which.
+ */
+import type { BlendView } from '@/bridge';
+import { campaignsOf, dayWords, oneOf, periodWords, sumOf, when } from './blendSums.ts';
+import { pilesOf, runSum } from './runSums.ts';
+
+const EMPTY = 1;
+const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export interface Compared {
+  id: string;
+  name: string;
+  view: BlendView;
+}
+export interface CompareRow {
+  key: string;
+  words: string;
+  /** Its product's place in `productsIn`, for its colour. */
+  product: number | null;
+  unit: '' | 'kt' | '%';
+  /** A scenario each, in tonnes where the unit is kt; none where it has no such figure. */
+  values: (number | null)[];
+  strong?: boolean;
+}
+
+/** Every product of any of them, each once, the base's first and in its order. */
+export function productsIn(all: readonly Compared[], base: number): string[] {
+  const out: string[] = [];
+  for (const c of [all[base], ...all.filter((_, k) => k !== base)]) for (const p of c?.view.products ?? []) if (!out.some((n) => alike(n, p.name))) out.push(p.name);
+  return out;
+}
+const placeOf = (view: BlendView, product: string) => view.products.findIndex((p) => alike(p.name, product));
+/** A product's tonnes a period: planned where there's a plant, else the ideal; none where it's not one of the scenario's. */
+export function madeBy(view: BlendView, product: string): number[] | null {
+  const k = placeOf(view, product);
+  return k < 0 ? null : view.periods.map((p) => p.made[k]?.plan?.tonnes ?? p.made[k]?.tonnes ?? 0);
+}
+const add = (v: readonly number[]) => v.reduce((a, x) => a + x, 0);
+
+/** The tonnes washed a period, or taken by the ideal. */
+const washedBy = (view: BlendView) => view.periods.map((p) => (view.planned ? add(p.campaigns.map((c) => c.fed)) : add(p.coal.map((c) => c.tonnes - c.not_placed))));
+/** Product as a share of the coal washed for it. */
+function yieldOf(view: BlendView): number | null {
+  const washed = add(washedBy(view));
+  const made = view.planned ? add(campaignsOf(view, null).flatMap((c) => c.lots.map((l) => l.tonnes))) : sumOf(view, null).inProducts;
+  return washed > EMPTY ? (100 * made) / washed : null;
+}
+/** The most on all its ROM piles at a period's end. */
+function mostWaiting(view: BlendView): number | null {
+  if (!view.rated) return null;
+  const piles = pilesOf(view, null, 'ROM');
+  return Math.max(0, ...(piles[0]?.ends ?? []).map((_, k) => add(piles.map((p) => p.ends[k] ?? 0))));
+}
+/** Periods from the first with coal washed to the last. */
+function periodsWashing(view: BlendView): number {
+  const washed = washedBy(view);
+  const [a, b] = [washed.findIndex((t) => t > EMPTY), washed.findLastIndex((t) => t > EMPTY)];
+  return a < 0 ? 0 : b - a + 1;
+}
+/** What was made of a product by the end of a day; none where a period runs over it, as how much of it was before isn't known. */
+function madeByDay(view: BlendView, product: string, day: string): number | null {
+  const made = madeBy(view, product);
+  if (!made || view.periods.some((p) => p.from <= day && p.to > day)) return null;
+  return add(made.filter((_, k) => view.periods[k].to <= day));
+}
+
+export function compareRows(all: readonly Compared[], base: number): CompareRow[] {
+  const views = all.map((c) => c.view);
+  const from = views[base];
+  if (!from) return [];
+  const products = productsIn(all, base);
+  const row = (key: string, words: string, unit: CompareRow['unit'], of: (v: BlendView) => number | null, more: Partial<CompareRow> = {}): CompareRow => ({ key, words, unit, product: null, values: views.map(of), ...more });
+  const total = (v: BlendView, p: string) => {
+    const made = madeBy(v, p);
+    return made && add(made);
+  };
+  const rows = [
+    row('coal', 'Coal dug', 'kt', (v) => sumOf(v, null).total),
+    ...products.map((p, k) => row(`product:${p}`, p, 'kt', (v) => total(v, p), { product: k })),
+    row('all', 'Product in all', 'kt', (v) => add(products.map((p) => total(v, p) ?? 0)), { strong: true }),
+    row('yield', 'Product from what was washed', '%', yieldOf),
+    row('hours', 'Plant hours used', '%', (v) => runSum(v, null)?.used ?? null),
+    row('waiting', 'Most coal waiting', 'kt', mostWaiting),
+  ];
+  const by = from.state.by;
+  if (views.every((v) => v.state.by === by)) rows.push(row('periods', `${by === 'reporting' ? 'Periods' : `${oneOf(by).charAt(0).toUpperCase()}${oneOf(by).slice(1)}s`} to wash it all`, '', periodsWashing));
+  // The first of the base's products by rank, by the end of its first year.
+  const first = [...from.products].sort((a, b) => a.rank - b.rank)[0];
+  const year = from.periods[0]?.from.slice(0, 4);
+  if (first && year) rows.push(row('early', `${first.name} by ${dayWords(when(`${year}-12-31`))}`, 'kt', (v) => madeByDay(v, first.name, `${year}-12-31`), { product: products.findIndex((p) => alike(p, first.name)) }));
+  return rows.filter((r) => r.values.some((v) => v !== null));
+}
+
+/** A figure as the table has it: kt to a tenth under ten, a share to a tenth, a count whole. */
+export function figure(unit: CompareRow['unit'], value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '–';
+  if (unit === '%') return value.toFixed(1);
+  const n = unit === 'kt' ? value / 1000 : value;
+  return n.toLocaleString('en-AU', unit === 'kt' && Math.abs(n) < 10 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 });
+}
+/** Its difference from the base's, `+12` or `−3`; `same` where it would read as none. */
+export function apart(unit: CompareRow['unit'], value: number | null, base: number | null): string {
+  if (value === null || base === null) return '';
+  const words = figure(unit, Math.abs(value - base));
+  return /[1-9]/.test(words) ? `${value < base ? '−' : '+'}${words}` : 'same';
+}
+
+/** What a scenario's figures are. */
+export const basisWords = (view: BlendView) => (view.rated ? 'by its plant hours' : view.planned ? 'by its campaigns' : 'the most its coal allows');
+
+/** What sets a scenario apart from the base besides its digging, so a difference isn't taken for the digging's. */
+export function unlike(base: Compared, other: Compared): string[] {
+  const out: string[] = [];
+  const [a, b] = [base.view, other.view];
+  if (basisWords(a) !== basisWords(b)) out.push(`${other.name} is ${basisWords(b)}, ${base.name} ${basisWords(a)}`);
+  if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
+  const said = (view: BlendView, k: number) => {
+    const p = view.products[k];
+    return JSON.stringify([p.highest_cut, p.specs.map((s) => [s.quality.trim().toLowerCase(), s.least, s.most]).sort()]);
+  };
+  const shared = a.products.flatMap((p, k) => (placeOf(b, p.name) < 0 ? [] : [{ name: p.name, a: k, b: placeOf(b, p.name) }]));
+  const limits = shared.filter((p) => said(a, p.a) !== said(b, p.b)).map((p) => p.name);
+  if (limits.length) out.push(`${other.name} has other limits on ${limits.join(', ')}`);
+  const ranks = (view: BlendView, of: 'a' | 'b') => [...shared].sort((x, y) => view.products[x[of]].rank - view.products[y[of]].rank).map((p) => p.name).join();
+  if (ranks(a, 'a') !== ranks(b, 'b')) out.push(`${other.name} ranks its products otherwise`);
+  const [gone, more] = [a.products.filter((p) => placeOf(b, p.name) < 0), b.products.filter((p) => placeOf(a, p.name) < 0)];
+  if (gone.length) out.push(`${other.name} doesn't make ${gone.map((p) => p.name).join(', ')}`);
+  if (more.length) out.push(`${base.name} doesn't make ${more.map((p) => p.name).join(', ')}`);
+  return out;
+}
+
+export interface ByPeriod {
+  labels: string[];
+  base: (number | null)[];
+  other: (number | null)[];
+}
+/** A product a period in two scenarios on the same dates; none where they're blended by different periods, or neither makes it. */
+export function byPeriod(base: BlendView, other: BlendView, product: string): ByPeriod | null {
+  if (base.state.by !== other.state.by) return null;
+  const [a, b] = [madeBy(base, product), madeBy(other, product)];
+  if (!a && !b) return null;
+  const periods = new Map([...base.periods, ...other.periods].map((p) => [p.from, p.label]));
+  const starts = [...periods.keys()].sort();
+  const on = (view: BlendView, made: number[] | null) => starts.map((s) => made?.[view.periods.findIndex((p) => p.from === s)] ?? null);
+  return { labels: starts.map((s) => periodWords(periods.get(s) as string)), base: on(base, a), other: on(other, b) };
+}
