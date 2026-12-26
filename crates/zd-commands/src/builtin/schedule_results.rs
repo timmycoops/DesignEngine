@@ -143,14 +143,14 @@ fn table_of(project: &Project, id: ObjectId) -> Option<&Table> {
     }
 }
 
-fn numbers(t: &Table, name: &str) -> Vec<f64> {
+pub(crate) fn numbers(t: &Table, name: &str) -> Vec<f64> {
     match t.column(name).map(|c| &c.values) {
         Some(ColumnValues::Number(v)) => v.iter().map(|x| x.unwrap_or(0.0)).collect(),
         _ => vec![0.0; t.rows()],
     }
 }
 
-fn words(t: &Table, name: &str) -> Vec<String> {
+pub(crate) fn words(t: &Table, name: &str) -> Vec<String> {
     match t.column(name).map(|c| &c.values) {
         Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
         Some(ColumnValues::Number(v)) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
@@ -198,7 +198,7 @@ pub(crate) fn output_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a
 }
 
 /// The schedule's first day, from a task's start in words (to the minute) and in clock hours from that day's midnight.
-fn first_day(log: &Table) -> Option<chrono::NaiveDate> {
+pub(crate) fn first_day(log: &Table) -> Option<chrono::NaiveDate> {
     let starts = words(log, "Start");
     let hours = numbers(log, "Start hour");
     let r = (0..log.rows()).min_by(|a, b| hours[*a].total_cmp(&hours[*b]))?;
@@ -209,7 +209,7 @@ fn first_day(log: &Table) -> Option<chrono::NaiveDate> {
 
 /// Each unit's clock, in `units`' order: as the run kept them, else as the setup gives them now (an output from before
 /// clocks were kept, its setup checking still), else none and periods split by clock hours.
-fn unit_clocks(project: &Project, id: ObjectId, output: &zd_core::Object, units: &[String]) -> Vec<Option<UnitClock>> {
+pub(crate) fn unit_clocks(project: &Project, id: ObjectId, output: &zd_core::Object, units: &[String]) -> Vec<Option<UnitClock>> {
     let kept: Vec<(String, UnitClock)> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
         Some(AttrValue::Text(w)) => zd_sched::clocks_from_words(w),
         _ => match super::schedule_setup::checked_setup(&super::schedule_held::SetupCache::default(), project, id) {

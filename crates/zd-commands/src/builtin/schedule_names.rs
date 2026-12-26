@@ -190,7 +190,7 @@ impl Naming<'_> {
 
 /// Where a scenario's own tables name a grouping: the part, the column and how. A groups row's `value` names one only
 /// for a way that reads filter words or a field, so it's read by its `how`.
-const GROUPING_NAMED_IN: [(&str, &str, Naming); 15] = [
+const GROUPING_NAMED_IN: [(&str, &str, Naming); 17] = [
     ("paths", "place", Naming::Filter),
     ("paths", "order", Naming::Order),
     ("paths", "group", Naming::Strokes),
@@ -206,6 +206,8 @@ const GROUPING_NAMED_IN: [(&str, &str, Naming); 15] = [
     ("names", "where", Naming::Filter),
     ("groups", "where", Naming::Filter),
     ("groups", "value", Naming::Filter),
+    ("feed", "source", Naming::List),
+    ("feed", "bypass", Naming::Filter),
 ];
 
 /// Where a sort is named: a path line's order.
@@ -238,7 +240,7 @@ impl<'a> Setup<'a> {
         let Body::Schedule(s) = &o.body else {
             return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() });
         };
-        let parts = ["paths", "sorts", "rates", "dependencies", "groups", "sets", "names"].into_iter().map(|p| PartRows::read(inputs, &o.name, s, p)).collect::<Result<Vec<_>, _>>()?;
+        let parts = ["paths", "sorts", "rates", "dependencies", "groups", "sets", "names", "feed"].into_iter().map(|p| PartRows::read(inputs, &o.name, s, p)).collect::<Result<Vec<_>, _>>()?;
         let params = inputs
             .objects()
             .filter(|t| matches!(t.body, Body::ParameterTable(_)) && reads_table(inputs, s, t))

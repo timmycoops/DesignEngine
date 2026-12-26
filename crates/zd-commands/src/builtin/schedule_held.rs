@@ -407,7 +407,7 @@ impl SetupCache {
                 (sum[0], sum[1], *n) = (sum[0] + s.top[0], sum[1] + s.top[1], *n + 1);
             }
             *placed.borrow_mut() = Some(leaves);
-            sums.into_iter().map(|(s, n)| (n > 0).then(|| [s[0] / n as f64, s[1] / n as f64])).collect()
+            sums.into_iter().map(|(s, n)| (n > 0).then_some([s[0] / n as f64, s[1] / n as f64])).collect()
         };
         let given = worked.tables(given);
         let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), PathTables { paths: given.paths, sorts: given.sorts, centres: Some(&centres) });

@@ -556,6 +556,38 @@ def a_scenario_is_read_by_name():
         assert "Base has no part trucks" in str(e), e
 
 
+def a_scenario_is_blended():
+    """The blender (0135) from Python: 10,000 t of a seam that floats 70 % at 8 % ash and sinks 30 % at 48 %, to 10 %.
+    The floats are 14 kt.% under and each tonne of sinks 38 over: 7,000 + 368.4 = 7,368.4 t, within 0.1 t."""
+    s = zd.Session()
+    coal = r"Scheduled\Coal\tonnes"
+    table = s.run("table.import", name="Reserves", csv=f"Strip,Block,Seam,{coal} (t)\nS1,B1,U,6000\nS1,B2,U,4000\n")["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    processes = s.run("table.import", name="Processes", csv=f"process,field,order\nCoal dig,{coal},1\n")["outputs"][0]["id"]
+    rates = s.run("table.import", name="Rates", csv="unit,process,rate\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendars = s.run("table.import", name="Calendars", csv="calendar,from,hours\nSite,2027-03-01,20\n")["outputs"][0]["id"]
+    equipment = s.run("table.import", name="Equipment", csv="unit,calendar\nLD1,Site\n")["outputs"][0]["id"]
+    made = s.run("schedule.new", name="Base", table=table, processes=processes, rates=rates, equipment=equipment, calendars=calendars)
+    scenario = next(o["id"] for o in made["outputs"] if o["name"] == "Base")
+    s.run("schedule.run", schedule=scenario)
+    assert s.blend("base") == {"blended": False}
+    parts = {
+        "feed": "process\nCoal dig\n",
+        "products": "product,quality,at most\nCoking,ash,10\n",
+        "washability": "Seam,density,mass,ash\nU,1.4,70,8\n,,30,48\n",
+    }
+    parts = {k: s.run("table.import", name=k, csv=csv)["outputs"][0]["id"] for k, csv in parts.items()}
+    s.run("schedule.set", schedule=scenario, parts=parts)
+    s.run("schedule.blend", schedule=scenario)
+    blend = s.blend("Base")
+    assert blend["blended"] and blend["changed"] is None and blend["by"] == "reporting", blend
+    made = blend["products"]["columns"]
+    assert made["Period"] == ["2027-03"] and abs(made["Tonnes"][0] - (7000 + 14000 / 38)) < 0.1, made
+    assert abs(made["ash"][0] - 10) < 1e-5 and made["Why"] == ["held back by ash at most 10"], made
+    coal = blend["coal"]["columns"]
+    assert abs(coal["Into Coking"][0] + coal["Rejects"][0] + coal["Not placed"][0] - 10000) < 1e-5, coal
+
+
 def a_csv_is_read_through_a_mapping_seen_first():
     """CSV mapping plan, ws3 (0124): the preview guesses strip > block > seam with their nodes and coal adding up; a
     column left out; table.import with the mapping makes the levels, the coal under Imported; without
@@ -600,6 +632,7 @@ def main():
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
+    a_scenario_is_blended()
     a_csv_is_read_through_a_mapping_seen_first()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 

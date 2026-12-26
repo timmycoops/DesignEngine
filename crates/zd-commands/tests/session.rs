@@ -82,6 +82,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "range.save",
             "reserves.run",
             "schedule.add_to_path",
+            "schedule.blend",
             "schedule.bring_up_results",
             "schedule.copy",
             "schedule.copy_path",

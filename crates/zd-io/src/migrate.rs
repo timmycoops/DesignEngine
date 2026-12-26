@@ -22,7 +22,7 @@ pub(crate) mod one_rule;
 mod setup_from_the_log;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 8;
+pub const ZDP_VERSION: u32 = 9;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -70,6 +70,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 7,
         what: "A scenario may have sets of dependencies and shared names, and a dependency may finish one place before another (decision 0134): an older build would drop the sets and names and refuse the rest.",
+        rewrite: None,
+    },
+    Migration {
+        from: 8,
+        what: "A scenario may have products, a feed and washability for the blender (decision 0135): an older build would drop them when it saved.",
         rewrite: None,
     },
 ];

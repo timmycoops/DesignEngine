@@ -38,6 +38,11 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: command -v cmake || (sudo apt-get update && sudo apt-get install -y cmake)
+      # HiGHS, the blender's solver (0135), makes its bindings with libclang as it builds; Windows runners have LLVM.
+      - name: Install libclang (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: ls /usr/lib/llvm-*/lib/libclang*.so* || (sudo apt-get update && sudo apt-get install -y libclang-dev)
       - name: Test engine crates
         run: cargo test --workspace --exclude zd-app --exclude bench --exclude zd-py
       - name: Lint
@@ -69,6 +74,11 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: command -v cmake || (sudo apt-get update && sudo apt-get install -y cmake)
+      # HiGHS, the blender's solver (0135), makes its bindings with libclang as it builds; Windows runners have LLVM.
+      - name: Install libclang (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: ls /usr/lib/llvm-*/lib/libclang*.so* || (sudo apt-get update && sudo apt-get install -y libclang-dev)
       - name: Lint the bindings
         run: cargo clippy -p zd-py -- -D warnings
       - name: Build, install and test the module

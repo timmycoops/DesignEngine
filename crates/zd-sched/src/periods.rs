@@ -321,6 +321,20 @@ fn until(w: &str) -> Option<Until> {
     (g != Grain::Shift && g != Grain::Quarter).then_some(Until::After(n, g))
 }
 
+/// A scenario's reporting periods as the blender takes them (0135): shifts, days and weeks are too short for a blend to
+/// mean much, so they're months; two rows of months running on are one, so no month is cut in two between them.
+pub fn a_month_at_the_least(rows: &[ReportingRow]) -> Vec<ReportingRow> {
+    let mut out: Vec<ReportingRow> = Vec::new();
+    for r in rows {
+        let r = if matches!(r.grain, Grain::Shift | Grain::Day | Grain::Week) { ReportingRow { grain: Grain::Month, length: 1.0, to: r.to } } else { *r };
+        match out.last_mut() {
+            Some(l) if l.grain == Grain::Month && r.grain == Grain::Month => l.to = r.to,
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 /// The periods a set of rows cuts a schedule into, from its start to its end: each period's first clock hour, its name
 /// and when it runs from and to, as a planner reads them.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -500,42 +514,45 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     Cut { done, worked, operating, dug }
 }
 
-/// Amounts each task carries (`amounts[set][task]`, a reporting field's parts, 0130 S4) cut into periods as [`cut`] cuts
-/// what it dug: a task across an edge shared by its unit's operating hours either side. `amounts[set][period]` back.
-pub fn cut_amounts(tasks: TaskSpans<'_>, amounts: &[Vec<f64>], edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+/// The part of each task dug in each period, a task across an edge split by its unit's operating hours: `to` is given the
+/// task, the period and the part, for the tasks `takes` keeps.
+pub fn each_share(tasks: TaskSpans<'_>, edges: &[f64], clocks: &[Option<UnitClock>], takes: impl Fn(usize) -> bool, mut to: impl FnMut(usize, usize, f64)) {
     let periods = edges.len();
-    let mut out = vec![vec![0.0; periods]; amounts.len()];
     if periods == 0 {
-        return out;
+        return;
     }
     let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
     let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
-    for r in 0..tasks.start.len() {
-        if amounts.iter().all(|a| a[r] == 0.0) {
-            continue;
-        }
+    for r in (0..tasks.start.len()).filter(|r| takes(*r)) {
         let u = tasks.unit[r] as usize;
         let (start, finish) = (tasks.start[r], tasks.finish[r]);
         let span = op(u, finish) - op(u, start);
         let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
         if span <= 0.0 {
-            for (o, a) in out.iter_mut().zip(amounts) {
-                o[k] += a[r];
-            }
+            to(r, k, 1.0);
             continue;
         }
         while k < periods && edges[k] < finish {
-            let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
-            let (a, b) = (start.max(edges[k]), finish.min(to));
+            let end = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
+            let (a, b) = (start.max(edges[k]), finish.min(end));
             let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
             if overlap > 0.0 {
-                for (o, x) in out.iter_mut().zip(amounts) {
-                    o[k] += x[r] * overlap / span;
-                }
+                to(r, k, overlap / span);
             }
             k += 1;
         }
     }
+}
+
+/// Amounts each task carries (`amounts[set][task]`, a reporting field's parts, 0130 S4) cut into periods as [`cut`] cuts
+/// what it dug: a task across an edge shared by its unit's operating hours either side. `amounts[set][period]` back.
+pub fn cut_amounts(tasks: TaskSpans<'_>, amounts: &[Vec<f64>], edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+    let mut out = vec![vec![0.0; edges.len()]; amounts.len()];
+    each_share(tasks, edges, clocks, |r| amounts.iter().any(|a| a[r] != 0.0), |r, k, share| {
+        for (o, a) in out.iter_mut().zip(amounts) {
+            o[k] += a[r] * share;
+        }
+    });
     out
 }
 

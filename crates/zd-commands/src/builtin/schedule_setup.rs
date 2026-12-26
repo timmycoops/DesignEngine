@@ -19,7 +19,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 13] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 16] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -33,6 +33,9 @@ pub const SETUP_PARTS: [(&str, &[&str]); 13] = [
     ("sorts", &zd_sched::sorts::COLUMNS),
     ("periods", &zd_sched::periods::REPORTING_COLUMNS),
     ("fields", &zd_sched::fields::COLUMNS),
+    ("products", &zd_sched::blend_inputs::PRODUCT_COLUMNS),
+    ("feed", &zd_sched::blend_inputs::FEED_COLUMNS),
+    ("washability", &zd_sched::blend_inputs::WASHABILITY_COLUMNS),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -55,6 +58,9 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "periods" => s.periods,
         "fields" => s.fields,
         "surface" => s.surface,
+        "products" => s.products,
+        "feed" => s.feed,
+        "washability" => s.washability,
         _ => None,
     }
 }
@@ -76,7 +82,10 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "periods" => s.periods = id,
         "fields" => s.fields = id,
         "surface" => s.surface = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields or surface")),
+        "products" => s.products = id,
+        "feed" => s.feed = id,
+        "washability" => s.washability = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, feed or washability")),
     }
     Ok(())
 }
@@ -350,7 +359,8 @@ impl Command for NewSchedule {
         let mut made = Vec::new();
         let mut said_parts = Vec::new();
         let mut reads = Vec::new();
-        for (part, columns) in SETUP_PARTS {
+        // The blender's tables are made when a scenario is blended, not with every one (0135).
+        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| !zd_core::BLEND_PARTS.contains(part)) {
             let given = match part {
                 "processes" => p.processes,
                 "rates" => p.rates,
@@ -530,7 +540,7 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; and its starting surface",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, feed and washability",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
@@ -591,7 +601,7 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups` or `sorts`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `feed` or `washability`.
     pub part: String,
 }
 
@@ -604,7 +614,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups or sorts")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, feed or washability")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -627,6 +637,7 @@ impl Command for MakePart {
         let name = match (owned, part) {
             (true, _) => free_name(inputs, &format!("{} {part}", o.name)),
             (false, "calendars") => free_name(inputs, "Site calendar"),
+            (false, "washability") => free_name(inputs, "Site washability"),
             (false, _) => free_name(inputs, "Site downtime"),
         };
         let id = ObjectId::new();
