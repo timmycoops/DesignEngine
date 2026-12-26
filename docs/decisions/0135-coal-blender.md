@@ -148,3 +148,49 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - Made-up coal only, still.
   - Three densities with two products a wash and four products is slow, as above.
   - A campaign's dates are the plant's. They don't wait for its coal to be dug within the month.
+
+- **CB4, the plant's hours, its piles and the trains** (branch `schedule/plant-stockpiles`; the page's picture agreed on 26
+  December: "build CB4 as pictured, run on until piles are empty").
+  - **On the Plant table**: a feed rate in t/h, a calendar picked from the shared ones as a digger's is, and the moisture of
+    the ROM coal, the products and the rejects. A new plant has 800 t/h, 9 %, 10 % and 20 %. Shared downtime that names
+    `Plant`, or its calendar, takes its days. With no feed rate the plan is CB3's, and nothing here is worked out.
+  - **A Stockpiles table**, the scenario's own: a pile a feed group (ROM) and a pile a product, each with what's on it at the
+    start and its room, blank for none and no limit, and one figure for the most railed a month, all products together. A ROM pile
+    may be named by its group or by the coal in it. File version 12.
+  - **Months are worked in order**, each starting with what the last left. A group's coal is mixed on its pile. Coal the
+    hours can't wash waits. A pile over its room is washed first, before better coal elsewhere; the pit isn't held back, so
+    a pile may end over its room and it's said.
+  - **Trains** take first what a product's pile has no room for, then by rank. No more is made than the piles and trains take.
+  - **After the pit** the plant runs on until the piles are empty. From the last period coal is dug in, the last of a pile is
+    washed however little there is. Coal that meets no spec stays, and is what's left at the end.
+  - **Moisture** goes on tonnes, not on qualities. The ideal's tonnes are at the same moistures.
+  - **Three more tables**: `blend plant` (hours, washed, what held it back: Hours, Coal or Trains), `blend piles`, and `blend
+    balance`, every tonne in and out with its solids and water.
+  - **On the Blend page** (`BlendRun.tsx`, sums in `runSums.ts`): coal washed against its hours, the ROM and product piles, and
+    what held it back, by period; piles over their room; what hours, piles and trains cost each product after its
+    campaigns; each product's pile; the mass balance; shutdowns on the Gantt. A *Stockpiles* sheet, and the rate, calendar
+    and moistures on *Plant*. The CSV has them after the plan. A pile whose coal is now washed apart is refused by name and
+    offered to be taken out.
+
+  Tests: 10 in `zd-sched`, 1 through the commands and 9 of the page's own sums, by hand: 100 kt then 20 kt dug at 72 kt a
+  month washes 72 then 48; ten days down leave 48 kt; 70 kt a month of product behind 20 kt of trains takes four months; 10
+  kt of coal at 10 % moisture makes 7.2 kt at 12.5 % and 3.6 at 25 %. Tonnes are held to 0.1 t, or 13 t where the choice of
+  campaign is within its part in ten thousand.
+
+  `--bench --blend` gives its pit an 800 t/h plant and a shutdown (planned and shown in 0.5 s, 21 months, 4 of them past the
+  pit), gives it piles and trains, washes two seams together and apart, and takes the rate off again.
+
+  | Made-up, 1 day the shortest | Result |
+  |---|---|
+  | The big mine, 12 groups, one density: 4,500 t/h | ideal and plan written in 4 s |
+  | The same at 800 t/h, which runs on to 2055 | 6 s |
+  | 60 months with piles, 4 groups, 1 density | 2.0 s |
+  | 60 months with piles, 8 groups, 1 density | 4.1 s |
+  | 60 months with piles, 8 groups, 3 densities | about 31 s |
+
+  Known limits:
+  - Made-up coal only, still.
+  - Each month is worked on its own, with no look ahead. Where a better product's pile is full and a lower one's has room, coal is
+    washed into the lower one rather than kept.
+  - Many groups with several densities is slow, as above: months follow each other, so they can't be worked side by side.
+  - A period's coal is all there from its start, and coal on a pile at the start is taken to be as the first of that coal dug is.

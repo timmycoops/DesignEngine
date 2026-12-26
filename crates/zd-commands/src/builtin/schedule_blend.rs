@@ -9,7 +9,9 @@
 //!
 //! With a Plant table it works out the campaign plan too (CB3): what the plant can run at its standard densities, beside the
 //! ideal in the first three (their `Plan` columns), and `blend campaigns`, a row a campaign in the order they run. The coal
-//! of a period is washed evenly through it, so a campaign's dates are the plant's, not when its coal was dug.
+//! of a period is washed evenly through it, so a campaign's dates are the plant's, not when its coal was dug. With a feed rate
+//! on that table the plan is what its hours, its piles and the trains allow, one period after another (CB4,
+//! `schedule_blend_run.rs`), and the evenly washed one stays beside it, for what the campaign rules alone cost.
 //!
 //! They keep a mark of what they were worked from, so [`schedule_blend_state`] can say what has changed since.
 
@@ -19,14 +21,16 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::leaves::rows_fitting;
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, FieldRule, Object, ObjectId, ObjectKind, Project, Schedule, Table, TableColumn, TableLevel, WeightBy};
-use zd_sched::blend::{Blend, Limit, Product, SAME_CUT, Source, Spec, ideal};
+use zd_sched::blend::{Blend, Left, Limit, Made, Product, SAME_CUT, Source, Spec, Water, ideal};
 use zd_sched::blend_highs::Highs;
-use zd_sched::blend_inputs::{Bypass, Curve, Feed, ProductRows, Washability, approximate, feed_from_table, mix, plant_from_table, products_from_table, washability_from_table};
-use zd_sched::campaign::{Dug, Plan, Plant, campaign_plans};
+use zd_sched::blend_inputs::{Bypass, Curve, Feed, Moisture, PlantRows, ProductRows, Washability, approximate, feed_from_table, mix, plant_from_table, products_from_table, washability_from_table};
+use zd_sched::campaign::{Dug, Plan, campaign_plans};
 use zd_sched::periods::{PeriodEdges, PeriodKind, TaskSpans, a_month_at_the_least, each_share};
 use zd_sched::paths::Mark;
+use zd_sched::plant_run::{Heap, Held, Ran};
 use zd_sched::{Timeline, amount};
 
+use super::schedule_blend_run::{BALANCE_TABLE, PILES_TABLE, PLANT_RUN_TABLE, RUN_ON, Rated, ran, rated, run_said, run_written, water_added};
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 use super::schedule_results::{ScheduleResultsView, first_day, numbers, output_of, reporting_rows, result_tables, schedule_results, unit_clocks, words};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -35,6 +39,8 @@ use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcom
 pub const BLEND_TABLES: [&str; 4] = ["blend products", "blend specs", "blend coal", "blend fractions"];
 /// The table of the campaign plan's campaigns, written where the scenario has a plant.
 pub const CAMPAIGNS_TABLE: &str = "blend campaigns";
+/// The tables of what its hours, piles and trains allow, written where its plant has a feed rate.
+pub const RUN_TABLES: [&str; 3] = [PLANT_RUN_TABLE, PILES_TABLE, BALANCE_TABLE];
 /// The attribute on each keeping what it was worked from: a line a thing read, its id and its mark.
 const BLEND_READ_ATTRIBUTE: &str = "blend read";
 /// The attribute on each keeping the periods it was blended by.
@@ -56,7 +62,7 @@ fn by_reporting() -> String {
 }
 
 /// A table of a scenario's part, its calculated columns worked out.
-fn part_table(project: &Project, id: Option<ObjectId>) -> Result<Option<Table>, String> {
+pub(super) fn part_table(project: &Project, id: Option<ObjectId>) -> Result<Option<Table>, String> {
     let Some(o) = id.and_then(|id| project.object(id)) else { return Ok(None) };
     let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
     let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, project).map_err(|e| format!("{}: {e}", o.name))?;
@@ -68,12 +74,12 @@ fn part_table(project: &Project, id: Option<ObjectId>) -> Result<Option<Table>, 
 
 /// Coal of one source in one period, added up from what was dug.
 #[derive(Debug, Clone, Default)]
-struct Fed {
+pub(super) struct Fed {
     /// Tonnes of coal, without its stone, on each curve.
-    coal: BTreeMap<usize, f64>,
-    stone: f64,
+    pub(super) coal: BTreeMap<usize, f64>,
+    pub(super) stone: f64,
     /// Everything fed, stone and all.
-    tonnes: f64,
+    pub(super) tonnes: f64,
     on_default: f64,
     /// The reserves' own value of each quality times its tonnes, and the tonnes that have one.
     raw: Vec<(f64, f64)>,
@@ -81,29 +87,38 @@ struct Fed {
     clean: Option<f64>,
 }
 
+impl Fed {
+    pub(super) fn heap(&self) -> Heap {
+        Heap { coal: self.coal.clone(), stone: self.stone }
+    }
+}
+
 /// A source: which row of Feed it's from, its words, and whether it may be sold past the plant.
-struct Apart {
+pub(super) struct Apart {
     feed: usize,
-    name: String,
+    pub(super) name: String,
+    /// Its name before two of one name were told apart.
+    pub(super) own: String,
     bypass: bool,
     /// Its feed group, by its place in the coal's.
-    group: usize,
+    pub(super) group: usize,
     /// Its first row of the table, which orders the sources as the table does.
     first: usize,
 }
 
 /// Everything the blend is worked from.
-struct Coal {
+pub(super) struct Coal {
     /// The qualities blended: those the specs name, then those every curve used has.
     qualities: Vec<String>,
     curves: Vec<Curve>,
-    sources: Vec<Apart>,
+    pub(super) sources: Vec<Apart>,
     /// The feed groups the plant washes together, by name.
-    groups: Vec<String>,
-    line: Timeline,
+    pub(super) groups: Vec<String>,
+    pub(super) line: Timeline,
     /// What each source has in each period.
-    fed: BTreeMap<(usize, usize), Fed>,
-    periods: PeriodEdges,
+    pub(super) fed: BTreeMap<(usize, usize), Fed>,
+    /// The run's periods, and past them more for a plant to run on in.
+    pub(super) periods: PeriodEdges,
     said: Vec<String>,
 }
 
@@ -118,7 +133,7 @@ fn number_field<'a>(t: &'a Table, name: &str) -> Option<&'a Vec<Option<f64>>> {
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(super) fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
@@ -268,15 +283,17 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, feeds:
 
     // The periods, a month at the shortest.
     let line = Timeline { start: first_day(log).ok_or_else(|| format!("{name}'s output has no dates"))? };
+    // The run's own are the first of them, the same however far they go on.
+    let until = results.end_hour + RUN_ON;
     let periods = match by {
         "reporting" => {
             let (rows, why) = reporting_rows(project, schedule.id);
             said.extend(why.map(|w| format!("{w}: the usual reporting periods are used")));
-            zd_sched::period_edges(&a_month_at_the_least(&rows), &line, results.end_hour)
+            zd_sched::period_edges(&a_month_at_the_least(&rows), &line, until)
         }
         w => {
             let kind = [("month", PeriodKind::Month), ("quarter", PeriodKind::Quarter), ("year", PeriodKind::Year)].into_iter().find(|(k, _)| *k == w).ok_or_else(|| format!("blend by {w:?}: reporting, month, quarter or year"))?.1;
-            zd_sched::kind_edges(kind, &line, results.end_hour)
+            zd_sched::kind_edges(kind, &line, until)
         }
     };
     let clocks = unit_clocks(project, schedule.id, output, &results.units);
@@ -338,7 +355,7 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, feeds:
                 groups.len() - 1
             });
             let s = *found.entry((k, n.clone(), passes[r], group)).or_insert_with(|| {
-                sources.push(Apart { feed: k, name: n, bypass: passes[r], group, first: r });
+                sources.push(Apart { feed: k, own: n.clone(), name: n, bypass: passes[r], group, first: r });
                 sources.len() - 1
             });
             sources[s].first = sources[s].first.min(r);
@@ -385,18 +402,55 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, feeds:
 }
 
 /// One period blended: which source each of its rows is, the coal and the answer.
-struct Month {
-    period: usize,
-    of: Vec<usize>,
+pub(super) struct Month {
+    pub(super) period: usize,
+    /// The sources dug in it, and with a feed rate those on a pile.
+    pub(super) of: Vec<usize>,
+    /// Each as dug in it: none of its tonnes where it's only on a pile.
     sources: Vec<Source>,
     blend: Blend,
     cuts_lost: usize,
     /// What the plant can run of it, where the scenario has one.
-    plan: Option<Plan>,
+    pub(super) plan: Option<Plan>,
+    /// With a feed rate, the plan its hours and piles allow is `plan`, and this one is a period's coal washed evenly
+    /// through it, by the campaign rules alone.
+    even: Option<Plan>,
+    pub(super) ran: Option<Ran>,
+}
+
+impl Month {
+    fn dug(&self) -> bool {
+        self.sources.iter().any(|s| s.tonnes > 0.0)
+    }
+
+    /// Room made for sources on a pile and not dug in it: `of` has every one of its own, in the same order.
+    fn with(mut self, of: Vec<usize>, sources: &[Source]) -> Month {
+        let at: Vec<usize> = self.of.iter().map(|s| of.iter().position(|x| x == s).expect("dug, so on the pile")).collect();
+        let spread = |b: &mut Blend| {
+            b.products.iter_mut().flat_map(|p| &mut p.parts).for_each(|a| a.source = at[a.source]);
+            let mut left = vec![Left { rejects: 0.0, not_placed: 0.0 }; of.len()];
+            at.iter().zip(&b.sources).for_each(|(k, l)| left[*k] = *l);
+            b.sources = left;
+        };
+        spread(&mut self.blend);
+        self.even.iter_mut().for_each(|p| spread(&mut p.blend));
+        let mut dug: Vec<Source> = sources.iter().map(|s| Source { tonnes: 0.0, ..s.clone() }).collect();
+        at.iter().zip(self.sources).for_each(|(k, s)| dug[*k] = s);
+        Month { of, sources: dug, ..self }
+    }
+
+    fn holding(self, ran: Ran) -> Month {
+        Month { ran: Some(ran), ..self }
+    }
+
+    /// Its plan with its coal washed evenly through it; none where none was dug.
+    fn evenly(&self) -> Option<&Plan> {
+        self.even.as_ref().or(self.plan.as_ref().filter(|_| self.ran.is_none()))
+    }
 }
 
 /// Every period's blend. Periods are solved side by side, a thread each up to the machine's: each is its own programme.
-fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], plant: Option<&Plant>) -> Result<Vec<Month>, String> {
+fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], plant: Option<&PlantRows>, rated: Option<&Rated>) -> Result<Vec<Month>, String> {
     let q_of = |n: &str| coal.qualities.iter().position(|q| same(q, n)).ok_or_else(|| format!("no curve gives {n}"));
     let products: Vec<Product> = rows
         .iter()
@@ -405,16 +459,23 @@ fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], plant: Option<&Pla
     let stone: Vec<Vec<f64>> = feeds.iter().map(|f| coal.qualities.iter().map(|q| f.stone_qualities.iter().find(|(k, _)| same(k, q)).map_or(0.0, |(_, x)| *x)).collect()).collect();
     let mut order: Vec<usize> = (0..coal.sources.len()).collect();
     order.sort_by_key(|s| (coal.sources[*s].first, coal.sources[*s].feed, coal.sources[*s].bypass));
+    let water = plant.and_then(|p| p.moisture).map_or_else(Water::default, |m| m.water());
+    // A source's coal as it's blended, and whether some of its curves' cuts were lost to mixing them.
+    let source = |s: usize, coal_of: &BTreeMap<usize, f64>, dirt: f64, tonnes: f64| -> (Source, bool) {
+        let a = &coal.sources[s];
+        let curves: Vec<(f64, &Curve)> = coal_of.iter().map(|(c, t)| (*t, &coal.curves[*c])).collect();
+        let (fractions, lost) = mix(&curves, Some((dirt, stone[a.feed].as_slice())), coal.qualities.len());
+        (Source { name: a.name.clone(), tonnes, fractions, bypass: a.bypass, efficiency: rows.iter().map(|p| p.efficiency).collect(), water }, lost > 0)
+    };
+    let empty = |period: usize| Month { period, of: Vec::new(), sources: Vec::new(), blend: Blend { products: Vec::new(), sources: Vec::new() }, cuts_lost: 0, plan: None, even: None, ran: None };
     let one = |period: usize| -> Result<Option<Month>, String> {
-        let mut m = Month { period, of: Vec::new(), sources: Vec::new(), blend: Blend { products: Vec::new(), sources: Vec::new() }, cuts_lost: 0, plan: None };
+        let mut m = empty(period);
         for &s in &order {
             let Some(fed) = coal.fed.get(&(period, s)) else { continue };
-            let a = &coal.sources[s];
-            let curves: Vec<(f64, &Curve)> = fed.coal.iter().map(|(c, t)| (*t, &coal.curves[*c])).collect();
-            let (fractions, lost) = mix(&curves, Some((fed.stone, stone[a.feed].as_slice())), coal.qualities.len());
-            m.cuts_lost += usize::from(lost > 0);
+            let (its, lost) = source(s, &fed.coal, fed.stone, fed.tonnes);
+            m.cuts_lost += usize::from(lost);
             m.of.push(s);
-            m.sources.push(Source { name: a.name.clone(), tonnes: fed.tonnes, fractions, bypass: a.bypass, efficiency: rows.iter().map(|p| p.efficiency).collect() });
+            m.sources.push(its);
         }
         if m.sources.is_empty() {
             return Ok(None);
@@ -422,14 +483,32 @@ fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], plant: Option<&Pla
         m.blend = ideal(&m.sources, &products, &Highs).map_err(|e| format!("{}: {e}", coal.periods.labels[period]))?;
         Ok(Some(m))
     };
-    let mut months: Vec<Month> = zd_sched::side_by_side(coal.periods.edges.len(), one).into_iter().filter_map(Result::transpose).collect::<Result<_, _>>()?;
-    if let Some(plant) = plant {
-        let days = |p: usize| (coal.periods.ends[p] - coal.periods.edges[p]) / 24.0;
-        let dug: Vec<Dug> = months.iter().map(|m| Dug { sources: m.sources.clone(), group: m.of.iter().map(|s| coal.sources[*s].group).collect(), days: days(m.period) }).collect();
-        let plans = campaign_plans(&dug, &products, plant, &Highs).map_err(|(n, e)| format!("{}: {e}", coal.periods.labels[months[n].period]))?;
+    let mut months: Vec<Month> = zd_sched::side_by_side(coal.fed.keys().next_back().map_or(0, |k| k.0 + 1), one).into_iter().filter_map(Result::transpose).collect::<Result<_, _>>()?;
+    let Some(plant) = plant else { return Ok(months) };
+    let days = |p: usize| (coal.periods.ends[p] - coal.periods.edges[p]) / 24.0;
+    let dug: Vec<Dug> = months.iter().map(|m| Dug { sources: m.sources.clone(), group: m.of.iter().map(|s| coal.sources[*s].group).collect(), days: days(m.period), limits: None }).collect();
+    let even = || campaign_plans(&dug, &products, &plant.plant, &Highs).map_err(|(n, e)| format!("{}: {e}", coal.periods.labels[months[n].period]));
+    let Some(rated) = rated else {
+        let plans = even()?;
         months.iter_mut().zip(plans).for_each(|(m, p)| m.plan = Some(p));
-    }
-    Ok(months)
+        return Ok(months);
+    };
+    // The two side by side: the run goes a period after another, so it's the longer.
+    let (evens, runs) = std::thread::scope(|scope| {
+        let evens = scope.spawn(even);
+        let runs = ran(coal, &order, &products, plant, rated, &|s, h| source(s, &h.coal, h.stone, h.tonnes()).0);
+        (evens.join().expect("a plan's thread"), runs)
+    });
+    months.iter_mut().zip(evens?).for_each(|(m, p)| m.even = Some(p));
+    let mut dug: BTreeMap<usize, Month> = months.into_iter().map(|m| (m.period, m)).collect();
+    let nothing = || rows.iter().map(|_| Made { tonnes: 0.0, qualities: vec![None; coal.qualities.len()], parts: Vec::new(), specs: Vec::new(), unmet: Vec::new(), cut_adds: 0.0, open: true }).collect();
+    Ok(runs?
+        .into_iter()
+        .map(|r| {
+            let m = dug.remove(&r.period).unwrap_or_else(|| Month { blend: Blend { products: nothing(), sources: Vec::new() }, ..empty(r.period) });
+            Month { plan: Some(r.plan.clone()), ran: None, ..m }.with(r.of.iter().map(|k| order[*k]).collect(), &r.sources).holding(r)
+        })
+        .collect())
 }
 
 /// A spec in words: `ash at most 10`.
@@ -480,11 +559,11 @@ const NONE_LEFT: &str = "none made: the coal went to products before it, or meet
 /// A spec holds a product back where easing it by one unit is worth this part of the product, at the least.
 const HOLDS: f64 = 1e-6;
 
-fn some(w: String) -> Option<String> {
+pub(super) fn some(w: String) -> Option<String> {
     Some(w).filter(|w| !w.is_empty())
 }
 
-fn table_of(columns: Vec<TableColumn>, levels: usize) -> Result<Table, String> {
+pub(super) fn table_of(columns: Vec<TableColumn>, levels: usize) -> Result<Table, String> {
     let levels = columns.iter().take(levels).map(|c| TableLevel::new(&c.name)).collect();
     let mut t = Table { columns, ..Table::default() };
     t.start_levels(levels);
@@ -492,20 +571,36 @@ fn table_of(columns: Vec<TableColumn>, levels: usize) -> Result<Table, String> {
     Ok(t)
 }
 
-/// What held a product back, or why none was made; `none` says the last.
-fn why_so(m: &zd_sched::blend::Made, p: &ProductRows, none: impl Fn() -> String) -> String {
+/// What held a product back, or why none was made; `none` says the last, and `all` that no spec did.
+fn why_so(m: &zd_sched::blend::Made, p: &ProductRows, none: impl Fn() -> String, all: &str) -> String {
     if m.tonnes <= 0.0 {
         return none();
     }
     let mut held: Vec<String> = m.specs.iter().filter(|s| s.worth > m.tonnes * HOLDS).map(|s| spec_words(&p.specs[s.spec])).collect();
     held.extend(p.highest_cut.filter(|_| m.cut_adds > 0.0).map(cut_words));
-    if held.is_empty() { "all the coal there was for it".into() } else { format!("held back by {}", held.join(", ")) }
+    if held.is_empty() { all.into() } else { format!("held back by {}", held.join(", ")) }
+}
+
+/// No spec holds a product back.
+const ALL_THERE_WAS: &str = "all the coal there was for it";
+
+/// The same in the plant's run, where its hours or the trains may be what stops it.
+fn all_run(ran: Option<&Ran>) -> &'static str {
+    match ran.map(|r| r.held) {
+        Some(Held::Hours) => "the plant ran every hour it had",
+        Some(Held::Trains) => "product piles full, waiting for trains",
+        _ => ALL_THERE_WAS,
+    }
 }
 
 /// Why the campaign plan makes none of a product.
-fn none_planned(m: &zd_sched::blend::Made, p: &ProductRows, plan: &Plan) -> String {
+fn none_planned(m: &zd_sched::blend::Made, p: &ProductRows, plan: &Plan, ran: Option<&Ran>) -> String {
     let unmet: Vec<String> = m.unmet.iter().map(|s| spec_words(&p.specs[*s])).collect();
-    if !m.open && !plan.too_little.is_empty() {
+    if ran.is_some_and(|r| r.of.is_empty()) {
+        "none made: no coal waiting".into()
+    } else if ran.is_some_and(|r| r.hours <= 0.0) {
+        "none made: the plant had no hours".into()
+    } else if !m.open && !plan.too_little.is_empty() {
         "none made: no feed group has a shortest campaign's coal that floats at the plant's densities for it".into()
     } else if !m.open {
         "none made: nothing floats at the plant's densities for it".into()
@@ -539,16 +634,21 @@ fn written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Result<[Table
     products.push(TableColumn::number("Highest cut", "", made().map(|(_, p)| p.highest_cut).collect()));
     products.push(TableColumn::number("Densest cut used", "", densest().collect()));
     products.push(TableColumn::adding("Highest cut costs", "t", FieldRule::AddsUp, made().map(|(m, _)| Some(m.cut_adds)).collect()));
-    products.push(TableColumn::text("Why", made().map(|(m, p)| Some(why_so(m, p, || none_made(m, p)))).collect()));
+    products.push(TableColumn::text("Why", months.iter().flat_map(|n| n.blend.products.iter().zip(rows).map(|(m, p)| Some(why_so(m, p, || if n.dug() { none_made(m, p) } else { "none made: no coal dug".into() }, ALL_THERE_WAS)))).collect()));
     let planned = months.iter().all(|m| m.plan.is_some());
     if planned {
         let plans = || months.iter().filter_map(|m| m.plan.as_ref()).flat_map(|plan| rows.iter().enumerate().map(move |(k, p)| (plan, k, p, &plan.blend.products[k])));
-        products.push(TableColumn::adding("At plant densities", "t", FieldRule::AddsUp, plans().map(|(plan, k, ..)| Some(plan.at_densities[k])).collect()));
+        // By its densities, then its campaign rules too, both with every period's coal washed evenly through it.
+        let evenly = |f: &dyn Fn(&Plan, usize) -> f64| months.iter().flat_map(|m| (0..rows.len()).map(move |k| (m, k))).map(|(m, k)| Some(m.evenly().map_or(0.0, |p| f(p, k)))).collect();
+        products.push(TableColumn::adding("At plant densities", "t", FieldRule::AddsUp, evenly(&|p, k| p.at_densities[k])));
+        if months.iter().any(|m| m.ran.is_some()) {
+            products.push(TableColumn::adding("With its campaigns", "t", FieldRule::AddsUp, evenly(&|p, k| p.blend.products[k].tonnes)));
+        }
         products.push(TableColumn::adding("Plan tonnes", "t", FieldRule::AddsUp, plans().map(|(.., m)| Some(m.tonnes)).collect()));
         for (q, name) in coal.qualities.iter().enumerate() {
             products.push(TableColumn::adding(&format!("Plan {name}"), "", FieldRule::WeightedBy(WeightBy::field("Plan tonnes")), plans().map(|(.., m)| m.qualities[q]).collect()));
         }
-        products.push(TableColumn::text("Plan why", plans().map(|(plan, _, p, m)| Some(why_so(m, p, || none_planned(m, p, plan)))).collect()));
+        products.push(TableColumn::text("Plan why", months.iter().flat_map(|n| n.plan.iter().flat_map(move |plan| plan.blend.products.iter().zip(rows).map(move |(m, p)| Some(why_so(m, p, || none_planned(m, p, plan, n.ran.as_ref()), all_run(n.ran.as_ref())))))).collect()));
     }
 
     type Of<'a> = (usize, &'a ProductRows, usize, &'a zd_sched::blend::Made);
@@ -614,6 +714,10 @@ fn written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Result<[Table
     }
     sources.push(adds("Rejects", &|m, k| m.blend.sources[k].rejects));
     sources.push(adds("Not placed", &|m, k| m.blend.sources[k].not_placed));
+    let wet = months.iter().flat_map(|m| &m.sources).any(|s| s.water != Water::default());
+    if wet {
+        sources.push(adds("Water added", &|m, k| water_added(&m.blend, &m.sources, k)));
+    }
     if coal.fed.values().any(|f| f.clean.is_some()) {
         sources.push(TableColumn::adding("Reserves clean coal", "t", FieldRule::AddsUp, coal_rows.iter().map(|(m, k)| fed(m, *k).clean).collect()));
     }
@@ -626,7 +730,23 @@ fn written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Result<[Table
             sources.push(adds(&format!("Plan into {}", row.name), &|m, k| into(of(m), p, k)));
         }
         sources.push(adds("Plan rejects", &|m, k| of(m).sources[k].rejects));
-        sources.push(adds("Plan not placed", &|m, k| of(m).sources[k].not_placed));
+        if months.iter().any(|m| m.ran.is_some()) {
+            // What a pile has waits for the next period, so only what's there at the end isn't placed.
+            let last = months.last().map(|m| m.period);
+            let run = |m: &Month, f: fn(&Ran) -> &Vec<f64>, k: usize| m.ran.as_ref().map_or(0.0, |r| f(r)[k]);
+            sources.push(adds("Plan not placed", &|m, k| if Some(m.period) == last { run(m, |r| &r.end, k) } else { 0.0 }));
+            if wet {
+                sources.push(adds("Plan water added", &|m, k| m.ran.as_ref().map_or(0.0, |r| water_added(of(m), &r.sources, k))));
+            }
+            for (name, f) in [("On its pile at the start", (|r| &r.start) as fn(&Ran) -> &Vec<f64>), ("On its pile at the end", |r| &r.end)] {
+                sources.push(TableColumn::number(name, "t", coal_rows.iter().map(|(m, k)| Some(run(m, f, *k))).collect()));
+            }
+        } else {
+            sources.push(adds("Plan not placed", &|m, k| of(m).sources[k].not_placed));
+            if wet {
+                sources.push(adds("Plan water added", &|m, k| water_added(of(m), &m.sources, k)));
+            }
+        }
     }
     Ok([table_of(products, 2)?, table_of(specs, 3)?, table_of(sources, 2)?, fractions_written(coal, rows, months)?])
 }
@@ -666,26 +786,29 @@ fn campaigns_written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Res
 
 /// What the campaign plan came to in words: each product beside the ideal, what the densities and the rules cost, and what
 /// the plant couldn't wash.
-fn plan_said(coal: &Coal, rows: &[ProductRows], months: &[Month], plant: &Plant) -> Vec<String> {
+fn plan_said(coal: &Coal, rows: &[ProductRows], months: &[Month], given: &PlantRows) -> Vec<String> {
+    let plant = &given.plant;
     let plans: Vec<(&Month, &Plan)> = months.iter().filter_map(|m| m.plan.as_ref().map(|p| (m, p))).collect();
     let s = |n: usize| if n == 1 { "" } else { "s" };
     let campaigns: usize = plans.iter().map(|p| p.1.campaigns.len()).sum();
     let changes: usize = plans.iter().map(|p| p.1.changes).sum();
     let densities: Vec<String> = plant.densities.iter().map(f64::to_string).collect();
     let mut out = vec![format!(
-        "the campaign plan, at {}{}: {campaigns} campaign{}, {changes} density change{}{}; a period's coal is washed evenly through it",
+        "the campaign plan, at {}{}: {campaigns} campaign{}, {changes} density change{}{}{}",
         densities.join(", "),
         if plant.two { ", two products a wash" } else { "" },
         s(campaigns),
         s(changes),
-        if plant.shortest > 0.0 { format!(", none under {} day{}", plant.shortest, if plant.shortest == 1.0 { "" } else { "s" }) } else { String::new() }
+        if plant.shortest > 0.0 { format!(", none under {} day{}", plant.shortest, if plant.shortest == 1.0 { "" } else { "s" }) } else { String::new() },
+        if given.rate.is_some() { "" } else { "; a period's coal is washed evenly through it" }
     )];
     for (k, row) in rows.iter().enumerate() {
         let sum = |f: &dyn Fn(&Month, &Plan) -> f64| plans.iter().map(|(m, p)| f(m, p)).fold(0.0, |a, b| a + b);
-        let (ideal, at, plan) = (sum(&|m, _| m.blend.products[k].tonnes), sum(&|_, p| p.at_densities[k]), sum(&|_, p| p.blend.products[k].tonnes));
+        let evenly = |f: &dyn Fn(&Plan) -> f64| sum(&|m, _| m.evenly().map_or(0.0, f));
+        let (ideal, at, rules, plan) = (sum(&|m, _| m.blend.products[k].tonnes), evenly(&|p| p.at_densities[k]), evenly(&|p| p.blend.products[k].tonnes), sum(&|_, p| p.blend.products[k].tonnes));
         // Under half a tonne is the solver's.
         let apart = |more: f64, less: f64| if more - less > 0.5 { format!("{} t less", amount(more - less)) } else if less - more > 0.5 { format!("{} t more", amount(less - more)) } else { "no change".into() };
-        out.push(format!("{} in the plan: {} t, against {} t; the plant's densities {}, its campaign rules {}", row.name, amount(plan), amount(ideal), apart(ideal, at), apart(at, plan)));
+        out.push(format!("{} in the plan: {} t, against {} t; the plant's densities {}, its campaign rules {}{}", row.name, amount(plan), amount(ideal), apart(ideal, at), apart(at, rules), if given.rate.is_some() { format!(", its hours, piles and trains {}", apart(rules, plan)) } else { String::new() }));
     }
     for d in &plant.densities {
         match cut_read_as(*d, months) {
@@ -713,8 +836,9 @@ fn plan_said(coal: &Coal, rows: &[ProductRows], months: &[Month], plant: &Plant)
 
 /// `blend fractions`: a row a density fraction of each source in each period, its tonnes adding up to the source's.
 fn fractions_written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Result<Table, String> {
-    let at: Vec<(&Month, usize, usize)> = months.iter().flat_map(|m| m.sources.iter().enumerate().flat_map(move |(k, s)| (0..s.fractions.len()).map(move |f| (m, k, f)))).collect();
-    let names: Vec<String> = months.iter().flat_map(|m| m.sources.iter().enumerate().flat_map(move |(k, s)| bands(s, coal.fed[&(m.period, m.of[k])].stone > 0.0))).collect();
+    // What was dug: a source only on a pile has none.
+    let at: Vec<(&Month, usize, usize)> = months.iter().flat_map(|m| m.sources.iter().enumerate().filter(|(_, s)| s.tonnes > 0.0).flat_map(move |(k, s)| (0..s.fractions.len()).map(move |f| (m, k, f)))).collect();
+    let names: Vec<String> = months.iter().flat_map(|m| m.sources.iter().enumerate().filter(|(_, s)| s.tonnes > 0.0).flat_map(move |(k, s)| bands(s, coal.fed[&(m.period, m.of[k])].stone > 0.0))).collect();
     let part = |m: &Month, k: usize, f: usize| (m.sources[k].tonnes * m.sources[k].fractions[f].mass, m.sources[k].fractions[f].mass);
     let into = |m: &Month, k: usize, f: usize, p: usize| m.blend.products[p].parts.iter().filter(|a| a.source == k).map(|a| a.washed[f] + a.bypassed * part(m, k, f).1).fold(0.0, |x, y| x + y);
     let adds = |name: &str, get: &dyn Fn(&Month, usize, usize) -> f64| TableColumn::adding(name, "t", FieldRule::AddsUp, at.iter().map(|(m, k, f)| Some(get(m, *k, *f))).collect());
@@ -732,8 +856,9 @@ fn fractions_written(coal: &Coal, rows: &[ProductRows], months: &[Month]) -> Res
     for (p, row) in rows.iter().enumerate() {
         out.push(adds(&format!("Into {}", row.name), &|m, k, f| into(m, k, f, p)));
     }
-    // What's washed and not in a product: the plant's losses with it.
-    out.push(adds("Rejects", &|m, k, f| part(m, k, f).0 - left(m, k, f) - (0..rows.len()).map(|p| into(m, k, f, p)).sum::<f64>()));
+    // What's washed and not in a product: the plant's losses with it, at the rejects' own moisture.
+    let taken = |m: &Month, k: usize, f: usize| m.blend.products.iter().flat_map(|p| &p.parts).filter(|a| a.source == k).map(|a| a.washed[f] / m.sources[k].water.product + a.bypassed * part(m, k, f).1).sum::<f64>();
+    out.push(adds("Rejects", &|m, k, f| (part(m, k, f).0 - left(m, k, f) - taken(m, k, f)) * m.sources[k].water.rejects));
     out.push(adds("Not placed", &left));
     table_of(out, 3)
 }
@@ -749,10 +874,10 @@ fn none_made(m: &zd_sched::blend::Made, p: &ProductRows) -> String {
     }
 }
 
-/// The reserves' own value of a quality over a source's tonnes; none unless all of them have one.
+/// The reserves' own value of a quality over a source's tonnes; none unless all of them have one, or none was dug.
 fn reserves_of(f: &Fed, q: usize) -> Option<f64> {
     let (sum, tonnes) = f.raw[q];
-    (tonnes >= f.tonnes * (1.0 - 1e-9)).then_some(sum / tonnes)
+    (tonnes > 0.0 && tonnes >= f.tonnes * (1.0 - 1e-9)).then_some(sum / tonnes)
 }
 
 /// What a blend came to in words.
@@ -764,8 +889,8 @@ fn said(name: &str, coal: &Coal, wash: &Washability, rows: &[ProductRows], month
         amount(fed),
         coal.sources.len(),
         s(coal.sources.len()),
-        months.len(),
-        s(months.len())
+        months.iter().filter(|m| m.dug()).count(),
+        s(months.iter().filter(|m| m.dug()).count())
     )];
     let mut sold = 0.0;
     for (p, row) in rows.iter().enumerate() {
@@ -805,7 +930,10 @@ fn said(name: &str, coal: &Coal, wash: &Washability, rows: &[ProductRows], month
     }
     let left = |f: fn(&zd_sched::blend::Left) -> f64| months.iter().flat_map(|m| &m.blend.sources).map(f).fold(0.0, |a, b| a + b);
     let (rejects, over) = (left(|l| l.rejects), left(|l| l.not_placed));
-    let adds = if (sold + rejects + over - fed).abs() <= fed * 1e-9 { "adding up to the coal fed".to_string() } else { format!("{} t from the coal fed", amount(sold + rejects + over - fed)) };
+    let water = months.iter().flat_map(|m| (0..m.sources.len()).map(|k| water_added(&m.blend, &m.sources, k))).fold(0.0, |a, b| a + b);
+    let with = if water.abs() > 0.05 { format!(" and {} t of water the plant adds", amount(water)) } else { String::new() };
+    let out_by = sold + rejects + over - fed - water;
+    let adds = if out_by.abs() <= fed * 1e-9 { format!("adding up to the coal fed{with}") } else { format!("{} t from the coal fed{with}", amount(out_by)) };
     out.push(format!("{} t in products, {} t rejects, {} t not placed, {adds}", amount(sold), amount(rejects), amount(over)));
     let on_default: f64 = coal.fed.values().map(|f| f.on_default).sum();
     if on_default > 0.0 {
@@ -854,7 +982,10 @@ fn read_marks<'a>(project: &'a Project, schedule: &Object, s: &Schedule, by: &st
     let output = output_of(project, &schedule.name).map(|(o, _)| o);
     out.extend(output.into_iter().chain(s.table.and_then(|id| project.object(id)).map(|o| &**o)).filter_map(|o| if let Body::Table(t) = &o.body { Some((o, table_mark(t))) } else { None }));
     let periods = s.periods.filter(|_| by == "reporting");
-    for id in [s.feed, s.products, s.plant, s.washability, periods].into_iter().flatten() {
+    // The plant's hours and piles, read only where it has a rate.
+    let rate = part_table(project, s.plant).ok().flatten().is_some_and(|t| plant_from_table(&t).is_ok_and(|p| p.rate.is_some()));
+    let [stockpiles, calendars, downtime] = [s.stockpiles, s.calendars, s.downtime].map(|id| id.filter(|_| rate));
+    for id in [s.feed, s.products, s.plant, s.washability, periods, stockpiles, calendars, downtime].into_iter().flatten() {
         let Some(o) = project.object(id) else { continue };
         if let Body::Table(t) = &o.body {
             // Worked out, so a parameter its calculated columns read is part of what it says.
@@ -929,6 +1060,9 @@ impl Command for BlendSchedule {
                 Field::object("coal", ObjectKind::Table, "A row a source a period: into each product, rejects and not placed"),
                 Field::object("fractions", ObjectKind::Table, "The same a row a density fraction of each source"),
                 Field::object("campaigns", ObjectKind::Table, "With a plant: a row a campaign, its feed group, density, days and what it made"),
+                Field::object("plant", ObjectKind::Table, "With a feed rate: a row a period, the plant's hours, what they allow, what it washed and what held it back"),
+                Field::object("piles", ObjectKind::Table, "With a feed rate: a row a ROM or product pile a period, what went on, came off and is left"),
+                Field::object("balance", ObjectKind::Table, "With a feed rate: every tonne in and out a period, its solids and its water"),
             ],
         }
     }
@@ -945,19 +1079,31 @@ impl Command for BlendSchedule {
         let rows = products_from_table(&needs(s.products, "products")?).map_err(invalid)?;
         // Without one, the reserves table's own fraction sets are all there is.
         let wash = part_table(project, s.washability).and_then(|t| t.map_or_else(|| Ok(Washability::default()), |t| washability_from_table(&t))).map_err(invalid)?;
-        let coal = coal_dug(project, o, s, &by, &feeds, &rows, &wash).map_err(invalid)?;
+        let mut coal = coal_dug(project, o, s, &by, &feeds, &rows, &wash).map_err(invalid)?;
         let plant = part_table(project, s.plant).and_then(|t| t.map(|t| plant_from_table(&t)).transpose()).map_err(invalid)?;
-        let months = blended(&coal, &feeds, &rows, plant.as_ref()).map_err(invalid)?;
+        let run = plant.as_ref().map(|p| rated(project, s, p, &coal, &rows)).transpose().map_err(invalid)?.flatten();
+        let months = blended(&coal, &feeds, &rows, plant.as_ref(), run.as_ref()).map_err(invalid)?;
+        // A source on a pile and not dug in a period has a row in it, of nothing dug.
+        let none = Fed { raw: vec![(0.0, 0.0); coal.qualities.len()], ..Fed::default() };
+        for m in &months {
+            for s in &m.of {
+                coal.fed.entry((m.period, *s)).or_insert_with(|| none.clone());
+            }
+        }
+        let moisture: Option<Moisture> = plant.as_ref().and_then(|p| p.moisture);
         let mut tables: Vec<(&str, Table)> = BLEND_TABLES.into_iter().zip(written(&coal, &rows, &months).map_err(invalid)?).collect();
         if plant.is_some() {
             tables.push((CAMPAIGNS_TABLE, campaigns_written(&coal, &rows, &months).map_err(invalid)?));
+        }
+        if let Some(w) = &run {
+            tables.extend(run_written(&coal, &rows, &months, w, moisture).map_err(invalid)?);
         }
         let read = read_marks(project, o, s, &by).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect::<Vec<_>>().join("\n");
 
         let earlier = result_tables(inputs.objects(), &o.name);
         let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
-        // With its plant taken off, the campaigns of the blend before go.
-        let gone = earlier.iter().filter(|r| r.what == CAMPAIGNS_TABLE && plant.is_none()).filter_map(|r| project.object(r.id)).map(|o| Change::Delete { id: o.id, base: o.revision });
+        // With its plant or its rate taken off, what the blend before wrote for them goes.
+        let gone = earlier.iter().filter(|r| r.what == CAMPAIGNS_TABLE && plant.is_none() || RUN_TABLES.contains(&r.what.as_str()) && run.is_none()).filter_map(|r| project.object(r.id)).map(|o| Change::Delete { id: o.id, base: o.revision });
         let mut changes: Vec<Change> = gone.collect();
         let kept = tables
             .into_iter()
@@ -975,6 +1121,7 @@ impl Command for BlendSchedule {
         let mut outcome = Outcome::new(changes);
         let mut lines = said(&o.name, &coal, &wash, &rows, &months, started.elapsed().as_secs_f64() * 1e3);
         lines.extend(plant.iter().flat_map(|p| plan_said(&coal, &rows, &months, p)));
+        lines.extend(run.iter().flat_map(|w| run_said(&coal, &rows, &months, w, moisture)));
         lines.extend(coal.said.iter().cloned());
         outcome.said(lines);
         Ok(outcome)

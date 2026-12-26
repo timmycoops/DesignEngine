@@ -358,13 +358,13 @@ impl CheckBase {
             _ => Err((Part::Rates, String::new())),
         };
 
-        // Calendars and downtime: read, and every downtime row naming a calendar, class or unit.
+        // Calendars and downtime: read, and every downtime row naming a calendar, class or unit, or the plant.
         let cal_line = match (&calendars, &downtime) {
             (Err(e), _) => Err((Part::Calendars, e.clone())),
             (_, Err(e)) => Err((Part::Downtime, e.clone())),
             (Ok(cals), Ok(down)) => {
                 let stray: Vec<String> = match &fleet {
-                    Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !f.units.iter().any(|u| u.is(&d.who))).map(|d| d.who.clone()).collect(),
+                    Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !d.who.eq_ignore_ascii_case(crate::blend_inputs::PLANT_WHO) && !f.units.iter().any(|u| u.is(&d.who))).map(|d| d.who.clone()).collect(),
                     Err(_) => Vec::new(),
                 };
                 if stray.is_empty() {

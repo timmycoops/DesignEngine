@@ -1377,10 +1377,10 @@ function DowntimeCard({ view, edit, picked = null, onPick }: { view: ScheduleSet
   const t = view.tables.find((x) => x.part === 'downtime');
   if (!t) return <Empty words="No downtime table: make or pick one in its Settings." />;
   const units = unitsOf(view);
-  const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name)])];
+  const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name), ...(view.tables.some((x) => x.part === 'plant') ? ['Plant'] : [])])];
   return (
     <div className="flex flex-col gap-1" data-slot="downtime-body">
-      <p className="text-muted-foreground">Each row to a calendar (every unit on it), a class or a unit, from and to a day (both in), hours lost a day or empty for the whole day.</p>
+      <p className="text-muted-foreground">Each row to a calendar (every unit on it), a class, a unit or the wash plant, from and to a day (both in), hours lost a day or empty for the whole day.</p>
       <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ who: ['', ...who] }} addLabel="+ Downtime" picked={picked} onPick={onPick} />
     </div>
   );
@@ -2639,7 +2639,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
     products: 'product, rank, quality, at least, at most, efficiency, highest cut: what its coal is blended into, a row a spec (optional)',
     feed: 'process, tonnes, stone, source, feed group, bypass: which coal goes to the plant (optional)',
-    plant: 'density, shortest campaign, most changes, products a wash: what the plant can run, for the campaign plan (optional)',
+    plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture: what the plant can run, for the campaign plan (optional)',
+    stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
@@ -2687,10 +2688,10 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
-                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed' || p.part === 'plant') && (
+                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed' || p.part === 'plant' || p.part === 'stockpiles') && (
                     <TextButton
                       onClick={() => {
-                        showBlendSheet(p.part as 'products' | 'feed' | 'plant');
+                        showBlendSheet(p.part as 'products' | 'feed' | 'plant' | 'stockpiles');
                         focusPart(view.id, 'blend');
                       }}
                       title="Its rows, on the Blend page"

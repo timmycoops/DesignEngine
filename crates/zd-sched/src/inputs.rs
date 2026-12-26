@@ -329,7 +329,7 @@ pub fn equipment_from_table(table: &Table, calendars: &Calendars) -> Result<Vec<
 }
 
 /// A calendar by name, or the only one when no name is given.
-fn only_calendar(name: &str, calendars: &Calendars) -> Result<String, String> {
+pub fn only_calendar(name: &str, calendars: &Calendars) -> Result<String, String> {
     if name.is_empty() {
         return match calendars.list.as_slice() {
             [one] => Ok(one.name.clone()),

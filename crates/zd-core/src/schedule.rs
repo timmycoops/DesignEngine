@@ -68,6 +68,10 @@ pub struct Schedule {
     /// What its plant can run (0135, CB3): its standard densities and campaign rules. None, and only the ideal is worked out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant: Option<ObjectId>,
+    /// Its ROM and product piles and the trains (0135, CB4), read where its plant has a feed rate. None, and every pile is
+    /// empty at the start with room for any amount, and everything made is railed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stockpiles: Option<ObjectId>,
     /// How the coal washes (0135): curves by seam or place. An input, as the coal is the same in every scenario.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub washability: Option<ObjectId>,
@@ -80,11 +84,11 @@ pub struct Schedule {
 }
 
 /// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
-pub const OWNED_PARTS: [&str; 14] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "feed", "plant"];
+pub const OWNED_PARTS: [&str; 15] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "feed", "plant", "stockpiles"];
 /// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
 pub const SHARED_PARTS: [&str; 5] = ["table", "calendars", "downtime", "surface", "washability"];
 /// The parts the blender reads (0135): none of them changes what a schedule digs or when.
-pub const BLEND_PARTS: [&str; 4] = ["products", "feed", "plant", "washability"];
+pub const BLEND_PARTS: [&str; 5] = ["products", "feed", "plant", "stockpiles", "washability"];
 
 /// Whether a part is one a schedule owns.
 pub fn is_owned_part(part: &str) -> bool {
@@ -99,7 +103,7 @@ impl Schedule {
 
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields), ("products", self.products), ("feed", self.feed), ("plant", self.plant), ("washability", self.washability)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields), ("products", self.products), ("feed", self.feed), ("plant", self.plant), ("stockpiles", self.stockpiles), ("washability", self.washability)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

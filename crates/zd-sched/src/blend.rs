@@ -14,7 +14,8 @@
 //! held to it.
 //!
 //! **Coal adds up by construction.** Only what goes into products comes from the solver; rejects and coal not placed
-//! are what's left of each source, so products, rejects and coal not placed are the source's tonnes.
+//! are what's left of each source, so products, rejects and coal not placed are the source's tonnes. Where the
+//! plant's moistures are given (CB4) products and rejects are in tonnes at theirs, and it's the solids that add up.
 
 /// A density fraction of a source: what floats at `to` and sinks at the fraction before it.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +39,8 @@ pub struct Source {
     pub bypass: bool,
     /// The part of what floats that the plant recovers into each product, over 0 to 1. Coal past the plant loses none.
     pub efficiency: Vec<f64>,
+    /// What washing it does to its tonnes; coal past the plant keeps its own moisture.
+    pub water: Water,
 }
 
 impl Source {
@@ -53,6 +56,20 @@ pub struct Spec {
     /// The quality, in the blend's order.
     pub quality: usize,
     pub limit: Limit,
+}
+
+/// What the plant's water does to its tonnes: how many of product and of rejects, at their own moisture, a tonne of solids
+/// weighing what it does in the coal fed comes to. 1 and 1 where moisture isn't given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Water {
+    pub product: f64,
+    pub rejects: f64,
+}
+
+impl Default for Water {
+    fn default() -> Self {
+        Water { product: 1.0, rejects: 1.0 }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -173,7 +190,7 @@ impl Made {
     }
 }
 
-/// Where a source's coal went: these and its parts in products add up to its tonnes.
+/// Where a source's coal went: these and its parts in products add up to its tonnes, and the water the plant adds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Left {
     pub rejects: f64,
@@ -188,6 +205,23 @@ pub struct Blend {
 
 /// Below this part of the period's coal a flow is the solver's rounding, not coal: a tenth of a tonne in a million.
 pub(crate) const NOTHING: f64 = 1e-7;
+
+/// What a rank already made is held less this, in parts of the period's coal.
+pub(crate) const HAIR: f64 = NOTHING * 1e-2;
+
+/// The most of a programme some of whose rows hold what was made before (`held`). A hair is as fine as the solver works to,
+/// so where it finds no answer they're let go ten hairs, then a hundred: a hundredth of a tonne in 100 kt.
+pub(crate) fn most_held(solver: &dyn Solver, lp: &mut Lp, held: &[usize]) -> Result<Solved, String> {
+    let mut found = solver.most(lp);
+    for hairs in [10.0, 100.0] {
+        if found.is_ok() || held.is_empty() {
+            break;
+        }
+        held.iter().for_each(|r| lp.rows[*r].1 += HAIR * hairs);
+        found = solver.most(lp);
+    }
+    found
+}
 
 /// A flow a source may send into a product: a fraction of it washed, or the whole of it past the plant.
 #[derive(Clone, Copy)]
@@ -241,10 +275,11 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
         let mut ranks: Vec<u32> = products.iter().map(|p| p.rank).collect();
         ranks.sort_unstable();
         ranks.dedup();
+        let mut holds: Vec<usize> = Vec::new();
         for rank in ranks {
             let gain: Vec<f64> = flows.iter().map(|f| if products[f.product].rank == rank { f.gives } else { 0.0 }).collect();
-            let lp = Lp { gain, rows: rows.clone() };
-            let solved = solver.most(&lp)?;
+            let mut lp = Lp { gain, rows: rows.clone() };
+            let solved = most_held(solver, &mut lp, &holds)?;
             if solved.x.len() != flows.len() || solved.x.iter().any(|v| !v.is_finite()) {
                 return Err("the solver gave no answer to the blend".into());
             }
@@ -263,7 +298,8 @@ pub fn ideal(sources: &[Source], products: &[Product], solver: &dyn Solver) -> R
                 cut_adds[p] = if most - held > NOTHING { (most - held) * total } else { 0.0 };
             }
             let terms = flows.iter().enumerate().filter(|(_, f)| products[f.product].rank == rank).map(|(i, f)| (i, -f.gives)).collect();
-            rows.push((terms, -(held - NOTHING * 1e-2).max(0.0)));
+            holds.push(rows.len());
+            rows.push((terms, -(held - HAIR).max(0.0)));
             x = solved.x;
         }
         x.iter_mut().for_each(|v| *v = if *v < NOTHING { 0.0 } else { *v * total });
@@ -296,6 +332,9 @@ pub(crate) fn check(sources: &[Source], products: &[Product]) -> Result<usize, S
         if (mass - 1.0).abs() > 1e-9 {
             return Err(format!("{name}'s fractions add up to {} % of it, not 100 %", mass * 100.0));
         }
+        if ![s.water.product, s.water.rejects].iter().all(|w| w.is_finite() && *w > 0.0) {
+            return Err(format!("{name}'s moistures leave no solids"));
+        }
         if s.efficiency.len() != products.len() || s.efficiency.iter().any(|e| !(*e > 0.0 && *e <= 1.0)) {
             return Err(format!("{name} needs a plant efficiency over 0 and up to 1 for each product"));
         }
@@ -318,7 +357,7 @@ fn flows(sources: &[Source], products: &[Product]) -> Vec<Flow> {
     let mut out = Vec::new();
     for (source, s) in sources.iter().enumerate().filter(|(_, s)| s.tonnes > 0.0) {
         for product in 0..products.len() {
-            out.extend(s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0).map(|(k, f)| Flow { source, fraction: Some(k), product, gives: f.mass * s.efficiency[product] }));
+            out.extend(s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0).map(|(k, f)| Flow { source, fraction: Some(k), product, gives: f.mass * s.efficiency[product] * s.water.product }));
             if s.bypass {
                 out.push(Flow { source, fraction: None, product, gives: 1.0 });
             }
@@ -378,7 +417,7 @@ pub(crate) fn told(sources: &[Source], products: &[Product], qualities: usize, f
         .map(|(n, s)| {
             let bypassed: f64 = flows.iter().zip(x).filter(|(f, _)| f.source == n && f.fraction.is_none()).map(|(_, v)| v).sum();
             let sold: f64 = made.iter().flat_map(|m| &m.parts).filter(|a| a.source == n).map(|a| a.washed.iter().sum::<f64>()).sum();
-            Left { rejects: washed[n] - sold, not_placed: s.tonnes - bypassed - washed[n] }
+            Left { rejects: (washed[n] - sold / s.water.product) * s.water.rejects, not_placed: s.tonnes - bypassed - washed[n] }
         })
         .collect();
     Blend { products: made, sources: left }
