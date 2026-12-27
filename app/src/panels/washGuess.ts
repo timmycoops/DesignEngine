@@ -36,12 +36,15 @@ export function rawAshOf(codes: string[]): string {
   return names.map((n) => codes.find((c) => c.toLowerCase() === n)).find(Boolean) ?? '';
 }
 
+/** Picked in place of a raw ash grid: the heaviest cut floats nearly all the coal, so its ash is the raw coal's. */
+export const NO_RAW_ASH = 'none';
+
 /** What's still to pick, in words; empty when it can be added. */
 export function washMissing(rows: WashRow[], raw: string): string {
   const row = rows.find((r) => !r.yield || !r.ash);
   if (row) return `F${row.density.toFixed(2)} needs its ${!row.yield ? 'yield' : 'ash'} grid`;
   if (!raw) return "pick the raw ash: the sinks' ash is worked out from it";
-  const all = [...rows.flatMap((r) => [r.yield, r.ash]), raw];
+  const all = [...rows.flatMap((r) => [r.yield, r.ash]), ...(raw === NO_RAW_ASH ? [] : [raw])];
   const twice = all.find((c, i) => all.indexOf(c) !== i);
   return twice ? `${twice} is picked twice` : '';
 }

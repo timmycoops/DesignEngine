@@ -125,7 +125,7 @@ pub fn compile<'a>(table: &Table, column: &'a CalculatedColumn, lookup: Paramete
         }
     }
     // A name read in a way the source scan can't see (built up in a loop): every number column, to be safe.
-    if reads.is_empty() {
+    if reads.is_empty() || row_units::reads_names_worked_out(&column.script) {
         reads = numbers.iter().map(|n| n.to_string()).collect();
     }
     let keys = row_units::filter_keys(&parameters);
@@ -346,6 +346,17 @@ mod tests {
             Some(Cell::Number(x)) => Some(*x),
             _ => None,
         }).collect()
+    }
+
+    /// Strip 1's waste over its coal again, the coal named as the formula runs beside the waste written out: 400 / 60.
+    #[test]
+    fn a_column_named_as_the_formula_runs_is_read() {
+        let mut t = made_up();
+        let script = "def formula(row):\n    what = \"tonnes\"\n    row.strip_ratio = row[\"Insitu\\\\Waste\\\\volume\"] / row[\"Insitu\\\\Coal\\\\\" + what]\n";
+        t.calculated.push(calc("strip_ratio", script, zd_core::FieldRule::FromInputs));
+        let g = grid_with(&t, &GridAsk { group: vec!["strip".into()], columns: vec!["strip_ratio".into()], ..Default::default() }, &none).unwrap();
+        let strip = g.rows.iter().find(|r| r.label == "1").expect("strip 1");
+        assert_eq!(numbers(&strip.cells)[0], Some(400.0 / 60.0));
     }
 
     #[test]

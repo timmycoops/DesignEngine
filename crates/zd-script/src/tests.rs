@@ -95,6 +95,24 @@ fn the_library_gives_known_answers() {
     assert_eq!(library::weighted(&[10.0], &[0.0]), None);
 }
 
+/// A plant's partition curve, 1 / (1 + e^(ln 3 x (rd - cut) / Ep)): at the cut a half floats, an Ep lighter three quarters
+/// and an Ep heavier a quarter, by what Ep is; ln of 0 is refused.
+#[test]
+fn a_partition_curve_is_written_with_exp_and_ln() {
+    let fields = ["rd", "floats"].map(|n| FieldDecl::number(n, "")).to_vec();
+    let script = "def formula(unit):\n    unit.floats = 1 / (1 + exp(ln(3) * (unit.rd - 1.5) / 0.04))\n";
+    let f = Formula::compile(script, Declared { fields: fields.clone(), ..Default::default() }).expect("it compiles");
+    let unit = |rd: f64| UnitInput { fields: values([("rd", ScriptValue::Number(rd)), ("floats", ScriptValue::None)]), block: values([]), parameters: values([]), section: None, rom_coal: None };
+    let column = ColumnInput { units: [1.46, 1.5, 1.54, 40.0].map(unit).to_vec(), ..Default::default() };
+    let sets = f.run(&column, &[0, 1, 2, 3]).unwrap();
+    for (s, want) in sets.iter().zip([0.75, 0.5, 0.25, 0.0]) {
+        let ScriptValue::Number(x) = s.sets[0].1 else { panic!("a number") };
+        assert!((x - want).abs() < 1e-12, "{x}, not {want}");
+    }
+    let f = Formula::compile("def formula(unit):\n    unit.floats = ln(unit.rd - 1.5)\n", Declared { fields, ..Default::default() }).unwrap();
+    assert!(f.run(&column, &[1]).unwrap_err().message.contains("ln of a number not over 0"));
+}
+
 #[test]
 fn a_formula_runs_on_a_column_as_worked_by_hand() {
     let f = Formula::compile(IN_SITU, declared()).expect("it compiles");

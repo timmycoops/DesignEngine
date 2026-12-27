@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cutsFrom, rawAshOf, washMissing, washRows } from '../src/panels/washGuess.ts';
+import { cutsFrom, NO_RAW_ASH, rawAshOf, washMissing, washRows } from '../src/panels/washGuess.ts';
 
 test('cuts are densities that rise, typed with or without the F', () => {
   assert.deepEqual(cutsFrom('1.30 1.40, F1.50'), [1.3, 1.4, 1.5]);
@@ -26,4 +26,11 @@ test('what is still to pick is said, a grid picked twice too', () => {
   assert.equal(washMissing([{ ...row, ash: '' }], 'as'), 'F1.30 needs its ash grid');
   assert.match(washMissing([row], ''), /raw ash/);
   assert.equal(washMissing([row], 'a130'), 'a130 is picked twice');
+});
+
+test('a curve to nearly all the coal can go without a raw ash grid, once that is picked', () => {
+  const rows = [{ density: 2, yield: 'y200', ash: 'a200' }];
+  assert.match(washMissing(rows, ''), /raw ash/);
+  assert.equal(washMissing(rows, NO_RAW_ASH), '');
+  assert.equal(washMissing(rows, 'as'), '');
 });
