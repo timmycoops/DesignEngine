@@ -26,6 +26,9 @@ async function until<T>(get: () => T | null | undefined | false, ms = 20_000): P
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const words = (sel: string) => q(sel)?.textContent?.trim() ?? '';
 const sheet = () => q('[data-slot="plant-sheet"]');
+// Whether its numbers are up to date, as said on its tab, and in Design's own panel of it, which waits out of sight (0133).
+const dateOnTab = () => words('[data-slot="tables-item-view"] [data-slot="table-date"]');
+const dateOnDesign = () => [...document.querySelectorAll('[data-slot="table-date"]')].find((e) => !e.closest('[data-slot="tables-item-view"]'))?.textContent?.trim() ?? '';
 const press = async (sel: string) => (await until(() => q<HTMLButtonElement>(`${sel}:not(:disabled)`)))?.click();
 const rows = () => [...document.querySelectorAll<HTMLElement>('[data-slot="plant-density"]')].map((r) => r.dataset.density);
 
@@ -61,6 +64,9 @@ export async function checkPlant(path: string, log: (line: string) => void, show
   const table = summary.objects.find((o) => o.kind === 'table');
   expect('the project holds a table', !!table);
   if (!table) return { failures };
+  // The table open on Design too, behind the Tables side while the plant goes on.
+  showPanel(api, 'restable');
+  expect('the table is open on Design', !!(await until(() => dateOnDesign() === 'Up to date')), dateOnDesign());
   showPanel(api, 'case');
   openItem('case', table.id);
   setTableView('table', table.id);
@@ -79,8 +85,12 @@ export async function checkPlant(path: string, log: (line: string) => void, show
   await until(() => add()?.disabled === false);
   add()?.click();
   expect('added: its step has What it makes, Plant numbers and Densities…', !!(await until(() => q('[data-slot="build-plant-makes"]') && q('[data-slot="build-plant-numbers"]') && q('[data-slot="build-plant-densities"]'))));
-  expect('the table is out of date till it runs', !!(await until(() => words('[data-slot="table-date"]') === 'Out of date')), words('[data-slot="table-date"]'));
+  expect('the table is out of date till it runs', !!(await until(() => dateOnTab() === 'Out of date')), { tab: dateOnTab(), design_behind: dateOnDesign() });
   await picture('plant-2-added');
+  showPanel(api, 'restable');
+  expect("Design's panel of it says so once it's back in sight", !!(await until(() => dateOnDesign() === 'Out of date')), dateOnDesign());
+  showPanel(api, 'case');
+  openItem('case', table.id);
 
   await press('[data-slot="build-plant-makes"]');
   await until(() => sheet()?.dataset.ran === 'no');
@@ -128,11 +138,11 @@ export async function checkPlant(path: string, log: (line: string) => void, show
   await press('[data-slot="plant-densities-change"]');
   await until(() => rows().length === 5);
   expect('off at once; the new one waits for Run', rows()[0] === '1.40' && rows().length === 5 && /1\.70 not worked out yet/.test(words('[data-slot="plant-checks"]')), words('[data-slot="plant-said"]'));
-  expect('out of date till it runs, said there and on the table', !!(await until(() => q('[data-slot="plant-stale"]') && words('[data-slot="table-date"]') === 'Out of date')));
+  expect('out of date till it runs, said there and on the table', !!(await until(() => q('[data-slot="plant-stale"]') && dateOnTab() === 'Out of date')));
   await picture('plant-5-densities');
   await press('[data-slot="sheet-run"]');
   await until(() => rows().includes('1.70') && !q('[data-slot="plant-stale"]'), 60_000);
-  expect('and the table is up to date again', !!(await until(() => words('[data-slot="table-date"]') === 'Up to date')), words('[data-slot="table-date"]'));
+  expect('and the table is up to date again', !!(await until(() => dateOnTab() === 'Up to date')), dateOnTab());
   expect('Run works it out', rows().includes('1.70') && !/not worked out/.test(words('[data-slot="plant-checks"]')), rows());
 
   const densities = rows();
