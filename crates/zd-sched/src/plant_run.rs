@@ -13,14 +13,19 @@
 //! washed however little there is, as no more is coming; what meets no spec, washed or not, stays, and is what's left at the end.
 //!
 //! Periods are worked in order, as each starts with what the last one left.
+//!
+//! **By price** (PC1) each pile's coal is given a value for later from the whole run first (`campaign::ahead`), and a period
+//! washes what makes more now than that. The plant may then have hours left and coal waiting: it's kept. The run is worked by
+//! rank too, beside it, and the better is given back: the fewer tonnes short of the least wanted, then the more it's worth.
+//! Trains take the dearest product first, after what a pile has no room for.
 
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, Months, NaiveDate};
 
-use crate::blend::{Product, Solver, Source};
+use crate::blend::{Product, Solver, Source, by_price};
 use crate::calendar::{Timeline, UnitClock};
-use crate::campaign::{Dug, Limits, Plan, Plant, in_order, may_end, plan_from};
+use crate::campaign::{Ahead, Coming, Dug, Limits, NEAR, Plan, Plant, in_order, may_end, plan_from, worth_kept};
 
 /// Coal on a pile or dug: the tonnes on each washability curve, and the stone in it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -103,7 +108,7 @@ pub struct Supply<'a> {
     /// The periods, on past the pit's last for the plant to run on in.
     pub periods: Vec<Stretch>,
     /// A source's coal as the blend takes it, from what's on its pile.
-    pub source: &'a dyn Fn(usize, &Heap) -> Source,
+    pub source: &'a (dyn Fn(usize, &Heap) -> Source + Sync),
 }
 
 /// A product's pile over a period, in tonnes.
@@ -124,6 +129,8 @@ pub enum Held {
     Coal,
     /// Its product piles are full, waiting for trains.
     Trains,
+    /// Coal that could be washed is worth more later.
+    Kept,
 }
 
 impl Held {
@@ -132,6 +139,7 @@ impl Held {
             Held::Hours => "Hours",
             Held::Coal => "Coal",
             Held::Trains => "Trains",
+            Held::Kept => "Kept",
         }
     }
 }
@@ -157,6 +165,34 @@ pub struct Ran {
     /// The most the trains could take.
     pub trains: Option<f64>,
     pub held: Held,
+    /// Tonnes the plant had hours for and kept for later, as they're worth more then.
+    pub kept: f64,
+}
+
+/// A whole run's product, by one way of choosing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Total {
+    pub made: Vec<f64>,
+    /// Products at their prices, less what washing cost.
+    pub worth: f64,
+    /// Tonnes short of the least wanted, every product and period together.
+    pub short: f64,
+}
+
+/// A run by price beside the same by rank.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub by_price: Total,
+    pub by_rank: Total,
+    /// The run by rank was the better, and is the one given.
+    pub rank_kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    pub ran: Vec<Ran>,
+    /// Where products are made by price.
+    pub beside: Option<Beside>,
 }
 
 /// Under this many tonnes a pile is empty: what's left is the solver's rounding.
@@ -165,7 +201,77 @@ pub const EMPTY: f64 = 0.5;
 pub const DUST: f64 = 1e-4;
 
 /// Every period run, on until the piles are empty or nothing more can be done with them; a refusal names its period.
-pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: &Works<'_>, solver: &dyn Solver) -> Result<Vec<Ran>, (usize, String)> {
+/// `products` is each period's, as prices and tonnes may change from one to the next.
+pub fn plant_run(coal: &Supply<'_>, products: &[Vec<Product>], plant: &Plant, works: &Works<'_>, solver: &(dyn Solver + Sync)) -> Result<Run, (usize, String)> {
+    if !products.iter().any(|p| by_price(p)) {
+        return Ok(Run { ran: run(coal, products, plant, works, solver, None)?, beside: None });
+    }
+    let ranked: Vec<Vec<Product>> = products.iter().map(|p| p.iter().map(|p| Product { price: None, ..p.clone() }).collect()).collect();
+    let (priced, ranked) = std::thread::scope(|scope| {
+        let rank = scope.spawn(|| run(coal, &ranked, plant, works, solver, None));
+        let price = coming(coal, products, plant, works, solver).map_err(|e| (0, e)).and_then(|ahead| run(coal, products, plant, works, solver, Some(&ahead)));
+        (price, rank.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+    });
+    let (priced, ranked) = (priced?, ranked?);
+    let (by_price, by_rank) = (total(&priced, products), total(&ranked, products));
+    // Two runs are as short as each other within what the campaigns are chosen to.
+    let near = NEAR * coal.start.iter().chain(coal.dug.iter().flat_map(|d| d.values())).map(Heap::tonnes).sum::<f64>();
+    let rank_kept = if (by_price.short - by_rank.short).abs() > near { by_rank.short < by_price.short } else { by_rank.worth > by_price.worth };
+    Ok(Run { ran: if rank_kept { ranked } else { priced }, beside: Some(Beside { by_price, by_rank, rank_kept }) })
+}
+
+/// What a run made, what it's worth at each period's prices, and what it's short of.
+fn total(ran: &[Ran], products: &[Vec<Product>]) -> Total {
+    let mut out = Total { made: vec![0.0; products[0].len()], worth: 0.0, short: 0.0 };
+    for r in ran {
+        let products = &products[r.period];
+        out.worth += r.plan.blend.worth(&r.sources, products);
+        for ((made, m), p) in out.made.iter_mut().zip(&r.plan.blend.products).zip(products) {
+            *made += m.tonnes;
+            out.short += (p.least_tonnes.unwrap_or(0.0) - m.tonnes).max(0.0);
+        }
+    }
+    out
+}
+
+/// What the plant can feed in a period, by its hours.
+fn most_in(works: &Works<'_>, when: &Stretch) -> f64 {
+    works.rate * (works.clock.op_at(when.to) - works.clock.op_at(when.from))
+}
+
+/// What each pile's coal is worth kept, from the whole run: on past the pit until the hours and the trains could be through
+/// all its coal.
+fn coming(coal: &Supply<'_>, products: &[Vec<Product>], plant: &Plant, works: &Works<'_>, solver: &dyn Solver) -> Result<Ahead, String> {
+    let mut all = coal.start.clone();
+    let mut dug: Vec<Vec<f64>> = Vec::new();
+    let mut waiting = 0.0;
+    for (n, when) in coal.periods.iter().enumerate() {
+        if n >= coal.dug.len() && waiting < EMPTY {
+            break;
+        }
+        let mut of: Vec<f64> = if n == 0 { coal.start.iter().map(Heap::tonnes).collect() } else { vec![0.0; all.len()] };
+        for (s, h) in coal.dug.get(n).into_iter().flatten() {
+            of[*s] += h.tonnes();
+            all[*s].add(h);
+        }
+        let through = works.trains.map_or(f64::INFINITY, |t| t * when.months).min(most_in(works, when));
+        waiting = (waiting + of.iter().sum::<f64>() - through).max(0.0);
+        dug.push(of);
+    }
+    let when = &coal.periods[..dug.len()];
+    let c = Coming {
+        sources: all.iter().enumerate().map(|(s, h)| (coal.source)(s, h)).collect(),
+        group: coal.group.clone(),
+        most: when.iter().map(|w| most_in(works, w)).collect(),
+        trains: when.iter().map(|w| works.trains.map(|t| t * w.months)).collect(),
+        stock: works.products.iter().map(|p| (p.start, p.room)).collect(),
+        dug,
+    };
+    worth_kept(&c, products, plant, solver)
+}
+
+/// One run, its products by rank or by price as they say; `ahead` is what coal is worth kept.
+fn run(coal: &Supply<'_>, products: &[Vec<Product>], plant: &Plant, works: &Works<'_>, solver: &dyn Solver, ahead: Option<&Ahead>) -> Result<Vec<Ran>, (usize, String)> {
     let washes = plant.washes().len();
     let mut from: Vec<usize> = (0..washes).collect();
     let mut heaps = coal.start.clone();
@@ -176,6 +282,7 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
     let (mut still, mut tried) = (0, 0);
     let nothing = BTreeMap::new();
     for (n, when) in coal.periods.iter().enumerate() {
+        let products = &products[n];
         // No more is coming once the last is dug.
         let (last, past) = (n + 1 >= coal.dug.len(), n >= coal.dug.len());
         if past && heaps.iter().map(Heap::tonnes).sum::<f64>() < EMPTY && stock.iter().sum::<f64>() < EMPTY {
@@ -197,13 +304,14 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
         let trains = works.trains.map(|t| t * when.months);
         let limits = Limits {
             a_day,
-            most: works.rate * hours,
+            most: most_in(works, when),
             over: works.rooms.iter().enumerate().filter_map(|(g, room)| Some((g, on(g) - (*room)?))).filter(|o| o.1 > EMPTY).collect(),
             room: works.products.iter().zip(&stock).map(|(p, s)| p.room.map(|r| r - s)).collect(),
             trains,
             last,
+            kept: ahead.map_or(Vec::new(), |a| a.at(n, &of)),
         };
-        let most = limits.most;
+        let (most, kept) = (limits.most, limits.kept.clone());
         let d = Dug { group: of.iter().map(|s| coal.group[*s]).collect(), sources, days: (when.to - when.from) / 24.0, limits: Some(limits) };
         let (plan, at) = plan_from(&d, products, plant, &from, solver).map_err(|e| (n, e))?;
         from = may_end(&at, &from);
@@ -225,13 +333,21 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
         let waiting = (0..works.rooms.len()).any(|g| left(g) >= if last { EMPTY } else { (plant.shortest * a_day).max(EMPTY) });
         let full = works.products.iter().zip(&stock).any(|(p, s)| p.room.is_some_and(|r| *s >= r - r.max(1.0) * 1e-4));
         let all_railed = trains.is_some_and(|t| railed >= t * (1.0 - 1e-6));
+        // Coal with a value for later, but for what no wash of makes its cost back.
+        let for_later: f64 = of.iter().zip(&kept).filter(|(s, v)| **v > 0.0 && !plan.at_a_loss.contains(&coal.group[**s])).map(|(s, _)| heaps[*s].tonnes()).sum();
+        let mut for_later = for_later.min(most - washed);
         let held = if washed >= most * (1.0 - 1e-6) && !of.is_empty() {
             Held::Hours
         } else if waiting && full && all_railed {
             Held::Trains
+        } else if waiting && for_later >= EMPTY {
+            Held::Kept
         } else {
             Held::Coal
         };
+        if held != Held::Kept {
+            for_later = 0.0;
+        }
         out.push(Ran {
             period: n,
             start: of.iter().map(|s| start[*s]).collect(),
@@ -246,6 +362,7 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
             washed,
             trains,
             held,
+            kept: for_later,
         });
         plans.push((plan, at));
         if past {
@@ -255,8 +372,9 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
             }
             still += 1;
             tried += usize::from(hours > 0.0);
-            // Twice with hours and nothing done, or never any more hours: nothing will be.
-            if tried >= 2 || works.clock.next_working(when.to).is_none() {
+            // Twice with hours and nothing done, or never any more hours: nothing will be, unless coal is kept for a period
+            // still to come.
+            if (tried >= 2 && ahead.is_none_or(|a| n >= a.periods())) || works.clock.next_working(when.to).is_none() {
                 break;
             }
         }
@@ -285,7 +403,7 @@ fn running_days(clock: &UnitClock, when: &Stretch) -> f64 {
     days
 }
 
-/// Trains loaded: what each pile has no room for, then the rest by rank.
+/// Trains loaded: what each pile has no room for, then the rest by rank, or the dearest first where products have prices.
 fn rail(list: &mut [Stock], products: &[Product], works: &Works<'_>, trains: Option<f64>) {
     let mut there = trains.unwrap_or(f64::INFINITY);
     let mut load = |s: &mut Stock, want: f64| {
@@ -295,7 +413,8 @@ fn rail(list: &mut [Stock], products: &[Product], works: &Works<'_>, trains: Opt
         s.end = (s.end - t).max(0.0);
     };
     let mut order: Vec<usize> = (0..list.len()).collect();
-    order.sort_by_key(|p| products[*p].rank);
+    let price = |p: usize| products[p].price.as_ref().map_or(0.0, |x| x.tonne);
+    order.sort_by(|a, b| price(*b).total_cmp(&price(*a)).then(products[*a].rank.cmp(&products[*b].rank)));
     for &p in &order {
         if let Some(room) = works.products[p].room {
             let over = list[p].end - room;

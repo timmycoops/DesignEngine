@@ -19,7 +19,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 18] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 19] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -34,6 +34,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 18] = [
     ("periods", &zd_sched::periods::REPORTING_COLUMNS),
     ("fields", &zd_sched::fields::COLUMNS),
     ("products", &zd_sched::blend_inputs::PRODUCT_COLUMNS),
+    ("prices", &zd_sched::price_inputs::PRICE_COLUMNS),
     ("feed", &zd_sched::blend_inputs::FEED_COLUMNS),
     ("plant", &zd_sched::blend_inputs::PLANT_COLUMNS),
     ("stockpiles", &zd_sched::blend_inputs::STOCKPILE_COLUMNS),
@@ -61,6 +62,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "fields" => s.fields,
         "surface" => s.surface,
         "products" => s.products,
+        "prices" => s.prices,
         "feed" => s.feed,
         "plant" => s.plant,
         "stockpiles" => s.stockpiles,
@@ -87,11 +89,12 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "fields" => s.fields = id,
         "surface" => s.surface = id,
         "products" => s.products = id,
+        "prices" => s.prices = id,
         "feed" => s.feed = id,
         "plant" => s.plant = id,
         "stockpiles" => s.stockpiles = id,
         "washability" => s.washability = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, feed, plant, stockpiles or washability")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles or washability")),
     }
     Ok(())
 }
@@ -540,10 +543,15 @@ pub struct SetScheduleParams {
     /// How it's blended (0135): `automatic`, `by hand` or `off`.
     #[serde(default)]
     pub blend: Option<String>,
+    /// What its products are made by (0135, PC1): `rank` or `price`.
+    #[serde(default)]
+    pub made_by: Option<String>,
 }
 
 /// How a scenario may be blended, as a schedule holds it and in words.
 pub(crate) const BLEND_MODES: [(&str, &str); 3] = [("", "automatic"), ("by hand", "by hand"), ("off", "off")];
+/// What a scenario's products may be made by, the same way.
+pub(crate) const MADE_BY: [(&str, &str); 2] = [("", "rank"), ("price", "price")];
 
 impl Command for SetSchedule {
     type Params = SetScheduleParams;
@@ -552,9 +560,9 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, feed, plant, stockpiles and washability",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, prices, feed, plant, stockpiles and washability",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off")],
+            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off"), Field::new("made_by", FieldType::Text, "What its products are made by: rank (1 first), or price (the most money, by its prices)")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
         }
     }
@@ -601,6 +609,11 @@ impl Command for SetSchedule {
             next.blend = held.into();
             said.push(format!("blended {words}").replace("blended off", "not blended"));
         }
+        if let Some(w) = &p.made_by {
+            let (held, words) = MADE_BY.into_iter().find(|(_, words)| w.trim().eq_ignore_ascii_case(words)).ok_or_else(|| CommandError::Invalid(format!("made by {w:?}: rank or price")))?;
+            next.made_by = held.into();
+            said.push(format!("products made by {words}"));
+        }
         if next == **s {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
         }
@@ -621,7 +634,7 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `feed`, `plant`, `stockpiles` or `washability`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles` or `washability`.
     pub part: String,
 }
 
@@ -634,7 +647,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, feed, plant, stockpiles or washability")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles or washability")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -1111,7 +1124,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "feed", "plant", "stockpiles", "washability"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });

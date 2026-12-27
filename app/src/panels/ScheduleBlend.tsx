@@ -111,6 +111,14 @@ export interface BlendHeld {
   asOne: (work: (run: RunOne) => Promise<string>) => Promise<boolean>;
 }
 
+/** Whether a scenario has products and a feed to blend with, and what one half typed in still needs. */
+function readyToBlend(view: ScheduleSetupView | null): { given: boolean; waiting: string | null } {
+  const [products, feed, plant] = ['products', 'feed', 'plant'].map((p) => (view ? partOf(view, p) : null));
+  const filled = (t: SetupTableView | null) => !!t && t.rows.some((r) => r.some((w) => w.trim()));
+  if (!products || !filled(products) || !filled(feed)) return { given: false, waiting: null };
+  return { given: true, waiting: unfinished(productsOf(wide(products, PRODUCT_COLUMNS))) ?? (plant && plantUnfinished(plantOf(wide(plant, PLANT_COLUMNS)))) };
+}
+
 /**
  * The open scenario's blend, read again as anything it reads changes, and blended by itself where the scenario says so:
  * joined into one undo with the run or the edit that put it out of date (`blendNext` says when). It waits its turn
@@ -124,15 +132,10 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
   const [refusal, setRefusal] = useState<{ key: string; words: string } | null>(null);
   const last = useRef<Looked | null>(null);
   const held = useRef<string | null>(null);
-  const products = view ? partOf(view, 'products') : null;
-  const feed = view ? partOf(view, 'feed') : null;
-  const plant = view ? partOf(view, 'plant') : null;
-  const filled = (t: SetupTableView | null) => !!t && t.rows.some((r) => r.some((w) => w.trim()));
-  const given = filled(products) && filled(feed);
-  const waiting = products && given ? (unfinished(productsOf(wide(products, PRODUCT_COLUMNS))) ?? (plant && plantUnfinished(plantOf(wide(plant, PLANT_COLUMNS))))) : null;
+  const { given, waiting } = readyToBlend(view);
 
   // What a blend reads, by revision: a change to any of it may put it out of date.
-  const reads = new Set([id, view?.table?.id, ...(view?.parts ?? []).filter((p) => ['products', 'feed', 'plant', 'stockpiles', 'calendars', 'downtime', 'washability'].includes(p.part)).map((p) => p.id)]);
+  const reads = new Set([id, view?.table?.id, ...(view?.parts ?? []).filter((p) => ['products', 'prices', 'feed', 'plant', 'stockpiles', 'calendars', 'downtime', 'washability'].includes(p.part)).map((p) => p.id)]);
   const objects = summary?.objects ?? [];
   // Its table's plant is by its numbers, one of the parameter tables.
   const key = objects.filter((o) => reads.has(o.id) || o.kind === 'parameter_table' || (o.kind === 'table' && o.attributes.schedule === view?.name)).map((o) => `${o.id}:${o.revision}`).join(',');
@@ -169,11 +172,12 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
     let live = true;
     void inTurn(async () => {
       if (!live) return false;
-      const [read, mark] = await Promise.all([scheduleBlend(id), undoMark()]);
+      // Its tables as they are now: the ones on the page may be from before the edit that brought this.
+      const [read, mark, setup] = await Promise.all([scheduleBlend(id), undoMark(), scheduleSetup(id)]);
       if (!live) return false;
       setBlend(read);
       // A product half typed in isn't blended, and isn't refused either: the edit that finishes it is the one joined.
-      if (waiting) {
+      if (readyToBlend(setup).waiting) {
         last.current = { mark, stale: false };
         return false;
       }
@@ -614,7 +618,7 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
           const none = by_.tonnes <= 0;
           const unmet = p.specs.filter((_, j) => at !== null && m.specs[j].unmet > 0);
           const limit = (s: (typeof p.specs)[number]) => [s.least !== null ? `at least ${s.least}` : '', s.most !== null ? `at most ${s.most}` : ''].filter(Boolean).join(', ');
-          const cutSaid = cutWords(p, m, sum.periods, by);
+          const cutSaid = cutWords(p, m, sum.periods, by, blend.by_price);
           return (
             <BlendCard
               key={p.name}
@@ -692,7 +696,7 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                         {(holds || approximate) && (
                           <span className="col-span-full text-muted-foreground" data-slot="blend-worth">
                             {several && holds && <Pill tone="hold">holds {plant ? inWords.plant : inWords.ideal} back</Pill>}{' '}
-                            {holds && worthWords(met, sum.periods, by)} {approximate && 'Averaged by mass, so approximate.'}
+                            {holds && worthWords(met, sum.periods, by, blend.by_price)} {approximate && 'Averaged by mass, so approximate.'}
                           </span>
                         )}
                       </div>

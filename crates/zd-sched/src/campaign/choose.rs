@@ -1,4 +1,5 @@
-//! Which campaigns run (decision 0135): the most of each rank in turn, then the fewest campaigns and densities that make it.
+//! Which campaigns run (decision 0135): the most of each rank in turn, or by price the most they're worth, then the fewest
+//! campaigns and densities that make it.
 //!
 //! Whether a campaign runs is a whole number, and whole numbers are slow, so an answer is worked out first with campaigns
 //! in parts, which is quick and never less than the best there is. Its parts are made whole, and only where that falls
@@ -8,8 +9,8 @@
 //! rest, so what isn't needed is taken away instead: a campaign, a density, and a density whose campaigns can move to
 //! another in use. What's made stays within [`NEAR`] of the best; there may be a campaign or a density change more.
 
-use super::{Could, NEAR, NOTHING, Programme, Ready, hold, sound};
-use crate::blend::{Lp, Solver};
+use super::{Could, NEAR, NOTHING, Programme, Ready, sound};
+use crate::blend::{Lp, Solver, hold};
 
 type Row = (Vec<(usize, f64)>, f64);
 
@@ -18,6 +19,9 @@ pub(super) const PROVEN: usize = 32;
 
 /// A part of the shortest campaign under this is the solver's rounding.
 const PART: f64 = 1e-6;
+
+/// How near the most a product's least tonnes are chosen: 1 t in 100 kt, as they're promised.
+const PROMISED: f64 = 1e-5;
 
 /// An answer: the flows, then whether each campaign runs, whether each wash is used, and whether the period starts at one
 /// the last may have ended at.
@@ -57,18 +61,19 @@ impl<'a, 'b> Choosing<'a, 'b> {
         let free = self.p.most(&[], self.solver)?.0;
         let mut x = self.as_they_are(&free).unwrap_or_else(|| vec![0.0; self.same() + 1]);
         let mut to_spare = Vec::new();
-        for gain in self.gains() {
+        for (gain, near) in self.gains() {
             let most;
-            (x, most) = self.better(&gain, &rows, x, NEAR)?;
+            (x, most) = self.better(&gain, &rows, x, near)?;
             rows.push(hold(&gain, &x, NOTHING * 10.0));
             // What it may give up and still be within the tolerance of the most there is, where that's known.
-            to_spare.push(most.map_or(0.0, |most| (total(&gain, &x) - (most - NEAR)).max(0.0)));
+            to_spare.push(most.filter(|_| near == NEAR).map_or(0.0, |most| (total(&gain, &x) - (most - NEAR)).max(0.0)));
         }
         if self.list.len() <= self.ready.proven {
             // Campaigns and densities are counted, so within one of the fewest is the fewest.
             x = self.better(&self.fewest(), &rows, x, 0.99)?.0;
         } else {
-            rows[rules..].iter_mut().zip(to_spare).for_each(|(row, spare)| row.1 = (row.1 + spare).min(0.0));
+            // A row of tonnes is never let under none; one of money may be, where a promise costs more than it makes.
+            rows[rules..].iter_mut().zip(to_spare).for_each(|(row, spare)| row.1 = if row.1 > 0.0 { row.1 + spare } else { (row.1 + spare).min(0.0) });
             x = self.fewer(&rows, x);
         }
         let runs = self.running(&x);
@@ -95,11 +100,13 @@ impl<'a, 'b> Choosing<'a, 'b> {
         rows
     }
 
-    /// What's made the most of, in turn: coal off piles that are full, then each rank.
-    fn gains(&self) -> Vec<Vec<f64>> {
-        let full = self.p.first.iter().any(|f| *f > 0.0).then(|| self.p.first.clone());
-        let mut gains: Vec<Vec<f64>> = full.into_iter().chain(self.p.ranks().into_iter().map(|rank| self.p.gain(rank))).collect();
-        gains.iter_mut().for_each(|g| g.resize(self.same() + 1, 0.0));
+    /// What's made the most of, in turn, and how near the most: coal off piles that are full, the least of each product, then
+    /// each rank or what they're worth.
+    fn gains(&self) -> Vec<(Vec<f64>, f64)> {
+        let full = self.p.first.iter().any(|f| *f > 0.0).then(|| (self.p.first.clone(), NEAR));
+        let least = self.p.least.iter().map(|g| (g.clone(), PROMISED));
+        let mut gains: Vec<(Vec<f64>, f64)> = full.into_iter().chain(least).chain(self.p.aims().into_iter().map(|a| (a.0, NEAR))).collect();
+        gains.iter_mut().for_each(|g| g.0.resize(self.same() + 1, 0.0));
         gains
     }
 

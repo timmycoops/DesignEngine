@@ -38,7 +38,7 @@ pub struct BlendProduct {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BlendMet {
     pub came_to: Option<f64>,
-    /// Tonnes easing it by one adds; none where nothing was made.
+    /// Tonnes easing it by one adds, or $ by price; none where nothing was made.
     pub worth: Option<f64>,
     /// Whether no coal there meets it.
     pub unmet: bool,
@@ -139,7 +139,7 @@ pub struct BlendRun {
     pub hours: f64,
     pub could_wash: f64,
     pub washed: f64,
-    /// `Hours`, `Coal` or `Trains`.
+    /// `Hours`, `Coal`, `Trains` or `Kept`.
     pub held: String,
     /// The first and last day of each run of days with no hours.
     pub shut: Vec<(String, String)>,
@@ -218,6 +218,10 @@ pub struct BlendView {
     pub planned: bool,
     /// Whether that plan is what the plant's hours, its piles and the trains allow.
     pub rated: bool,
+    /// Whether its products were made by price: what easing a spec or a highest cut adds is then in $, not tonnes.
+    pub by_price: bool,
+    /// The same of the plan, one by rank being kept where that's worth more.
+    pub plan_by_price: bool,
     /// The plant on its table, whether or not the blend is of its yields.
     pub plant: Option<BlendPlant>,
     pub qualities: Vec<BlendQuality>,
@@ -398,7 +402,9 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
     if let Some(p) = &mut plant {
         (p.used, p.washes) = (on_plant, washes);
     }
-    Ok(BlendView { state, planned, rated, plant, qualities, products, periods })
+    let in_money = |t: &Read<'_>, name: &str| t.0.columns.iter().any(|c| c.name == name && c.unit == "$");
+    let (by_price, plan_by_price) = (in_money(&p, "Highest cut costs"), in_money(&s, "Plan worth of easing by one"));
+    Ok(BlendView { state, planned, rated, by_price, plan_by_price, plant, qualities, products, periods })
 }
 
 /// The plant's run written, a period each.

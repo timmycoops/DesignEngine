@@ -2637,9 +2637,10 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     sorts: 'sort, by: a name a path line\'s order may use, and what it goes by, like waste / coal_t down, strip (optional)',
     periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
-    products: 'product, rank, quality, at least, at most, efficiency, highest cut: what its coal is blended into, a row a spec (optional)',
+    products: 'product, rank, quality, at least, at most, efficiency, highest cut, least tonnes, most tonnes: what its coal is blended into, a row a spec; tonnes are a month (optional)',
+    prices: 'product, from, price, quality, base, off per 1: what a tonne of each product sells for after rail, port and royalties, a row a product and a start date (optional)',
     feed: 'process, tonnes, stone, source, feed group, bypass: which coal goes to the plant (optional)',
-    plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture: what the plant can run, for the campaign plan (optional)',
+    plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture, wash cost: what the plant can run, for the campaign plan (optional)',
     stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
   };
   return (

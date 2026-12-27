@@ -586,7 +586,14 @@ def a_scenario_is_blended():
     assert abs(made["ash"][0] - 10) < 1e-5 and made["Why"] == ["held back by ash at most 10"], made
     coal = blend["coal"]["columns"]
     assert abs(coal["Into Coking"][0] + coal["Rejects"][0] + coal["Not placed"][0] - 10000) < 1e-5, coal
-    assert "campaigns" not in blend
+    assert "campaigns" not in blend and "Value" not in made
+    # By price (PC1): at $100 a tonne, $1 off for each 1 % of ash over 9, it's $99 at 10 %.
+    prices = s.run("table.import", name="prices", csv="product,price,quality,base,off per 1\nCoking,100,ash,9,1\n")["outputs"][0]["id"]
+    s.run("schedule.set", schedule=scenario, parts={"prices": prices}, made_by="price")
+    s.run("schedule.blend", schedule=scenario)
+    made = s.blend("Base")["products"]["columns"]
+    assert made["Price"] == [100] and abs(made["Value"][0] - (7000 + 14000 / 38) * 99) < 10, made
+    s.run("schedule.set", schedule=scenario, made_by="rank")
     # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %. A new one runs at
     # 800 t/h (CB4), so it's done in 12.5 of March's 620 hours, and its products are railed at 10 % moisture, not 9.
     s.run("schedule.make_part", schedule=scenario, part="plant")

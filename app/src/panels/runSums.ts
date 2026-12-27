@@ -10,7 +10,7 @@ import { dayWords, kt, oneOf, periodWords, type Rows, togetherOf, when } from '.
 const EMPTY = 1;
 const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export const HELD_WORDS: Record<string, string> = { Hours: 'the plant ran every hour it had', Coal: 'it washed all it could make product of, then waited', Trains: 'product piles full, waiting for trains' };
+export const HELD_WORDS: Record<string, string> = { Hours: 'the plant ran every hour it had', Coal: 'it washed all it could make product of, then waited', Trains: 'product piles full, waiting for trains', Kept: "coal kept for later, when it's worth more" };
 
 /** The runs of a period, or of all of them; a blend's periods before the plant starts have none. */
 const runsOf = (view: BlendView, at: number | null): BlendRun[] => (at === null ? view.periods : view.periods.slice(at, at + 1)).flatMap((p) => p.run ?? []);
@@ -82,9 +82,10 @@ export function leadWords(view: BlendView): string {
   const by = oneOf(view.state.by);
   const s = (n: number) => `${by}${n === 1 ? '' : 's'}`;
   const held = (h: string) => at.filter((p) => p.run.held === h).length;
-  const [hours, trains] = [held('Hours'), held('Trains')];
+  const [hours, trains, kept] = [held('Hours'), held('Trains'), held('Kept')];
   const waits = trains ? `, and waits for trains in ${trains}` : '';
   const out = [hours === at.length && at.length > 1 ? `The plant is short of hours every ${by}.` : hours ? `The plant is short of hours in ${hours} of ${at.length} ${s(at.length)}${waits}.` : trains ? `The plant is never short of hours, and waits for trains in ${trains} of ${at.length} ${s(at.length)}.` : 'The plant is never short of hours.'];
+  if (kept) out.push(`It keeps coal for later, when it's worth more, in ${kept} of ${at.length} ${s(at.length)}.`);
   const most = at.reduce((a, p) => (romOf(p.run) > romOf(a.run) ? p : a));
   if (romOf(most.run) > EMPTY) out.push(`The most coal waiting is ${kt(romOf(most.run))}, at the end of ${periodWords(most.label)}.`);
   const last = at[at.length - 1];

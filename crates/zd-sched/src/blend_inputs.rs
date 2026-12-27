@@ -3,8 +3,9 @@
 //!
 //! - **Products**, a row a spec: `product`, `rank` (1 made first; products of one rank made together; none given
 //!   anywhere, the order they're listed), `quality`, `at least`, `at most`, `efficiency` (the % of what floats that the
-//!   plant recovers, 100 with none given), `highest cut` (the densest it may be washed at, any with none given). A
-//!   product's rank, efficiency and highest cut go on any one of its rows.
+//!   plant recovers, 100 with none given), `highest cut` (the densest it may be washed at, any with none given), `least
+//!   tonnes` and `most tonnes` (a month: the least made before anything else, the most that can be sold; none with none
+//!   given). A product's rank, efficiency, highest cut and tonnes go on any one of its rows.
 //! - **Feed**, a row a process that digs coal: `process`, `tonnes` (the field fed, the process's own with none given),
 //!   `raw` (the fields holding the reserves' own qualities of it, `ash: rom_ash`, to check the curves by), `stone` (the
 //!   field of dilution within those tonnes) and `stone qualities` (`ash: 80`), `clean` (the field of the reserves' own clean
@@ -18,7 +19,8 @@
 //!   where the sinks are washed again at a heavier density). With a `feed rate` (t of coal fed an operating hour, CB4) it
 //!   washes only what its hours allow: `calendar` is one of the scenario's (the only one with none given), and downtime
 //!   that names it, or `Plant`, comes off. `rom moisture`, `product moisture` and `reject moisture` (total, %) put products
-//!   and rejects in tonnes at their own.
+//!   and rejects in tonnes at their own. `wash cost` is $ a tonne of coal fed, for products made by price.
+//! - **Prices** are read by `price_inputs`.
 //! - **Stockpiles** (CB4), a row a pile: `pile`, a feed group or a source of one (a ROM pile) or a product; `kind` (`ROM`
 //!   or `product`), needed only where a name is both; `start`, the tonnes on it as the run starts, 0 with none given;
 //!   `room`, the most it holds, any with none given; and on any one row `trains`, the most railed a month, all products
@@ -36,12 +38,12 @@ use crate::blend::{Fraction, Limit, SAME_CUT, Water};
 use crate::campaign::Plant;
 use crate::inputs::{optional, words_or_empty};
 
-pub const PRODUCT_COLUMNS: [&str; 8] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#", "note"];
+pub const PRODUCT_COLUMNS: [&str; 10] = ["product", "rank#", "quality", "at least#", "at most#", "efficiency#", "highest cut#", "least tonnes#", "most tonnes#", "note"];
 pub const FEED_COLUMNS: [&str; 10] = ["process", "tonnes", "raw", "stone", "stone qualities", "clean", "source", "feed group", "bypass", "note"];
-pub const PLANT_COLUMNS: [&str; 10] = ["density#", "shortest campaign#", "most changes#", "products a wash#", "feed rate#", "calendar", "rom moisture#", "product moisture#", "reject moisture#", "note"];
+pub const PLANT_COLUMNS: [&str; 11] = ["density#", "shortest campaign#", "most changes#", "products a wash#", "feed rate#", "calendar", "rom moisture#", "product moisture#", "reject moisture#", "wash cost#", "note"];
 /// What a new Plant table starts with (Tim, 26 December 2026): one density, a day's campaign, four changes a month, 800 t/h
 /// and usual moistures.
-pub const PLANT_ROW: [&str; 10] = ["1.45", "1", "4", "1", "800", "", "9", "10", "20", ""];
+pub const PLANT_ROW: [&str; 11] = ["1.45", "1", "4", "1", "800", "", "9", "10", "20", "", ""];
 pub const STOCKPILE_COLUMNS: [&str; 6] = ["pile", "kind", "start#", "room#", "trains#", "note"];
 /// What downtime names for the plant alone, where others share its calendar.
 pub const PLANT_WHO: &str = "Plant";
@@ -68,11 +70,14 @@ pub struct ProductRows {
     pub efficiency: f64,
     /// The densest it may be washed at; none, any.
     pub highest_cut: Option<f64>,
+    /// The least of it wanted a month and the most that can be sold; none, no limit.
+    pub least: Option<f64>,
+    pub most: Option<f64>,
     pub specs: Vec<(String, Limit)>,
 }
 
 /// A cell read as a number; `what` names it where it's words.
-fn number(table: &Table, name: &str, r: usize, what: &str) -> Result<Option<f64>, String> {
+pub(crate) fn number(table: &Table, name: &str, r: usize, what: &str) -> Result<Option<f64>, String> {
     let Some(c) = optional(table, name) else { return Ok(None) };
     match &c.values {
         ColumnValues::Number(v) => Ok(v[r]),
@@ -113,12 +118,14 @@ pub struct PlantRows {
     pub calendar: String,
     /// None given, and tonnes are the coal's own moisture throughout.
     pub moisture: Option<Moisture>,
+    /// $ a tonne of coal fed; 0 with none given.
+    pub wash_cost: f64,
 }
 
 /// The Plant table read, empty rows passed over.
 pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
     let mut densities: Vec<f64> = Vec::new();
-    let mut once: [(&str, Option<f64>); 7] = [("shortest campaign", None), ("most changes", None), ("products a wash", None), ("feed rate", None), ("rom moisture", None), ("product moisture", None), ("reject moisture", None)];
+    let mut once: [(&str, Option<f64>); 8] = [("shortest campaign", None), ("most changes", None), ("products a wash", None), ("feed rate", None), ("rom moisture", None), ("product moisture", None), ("reject moisture", None), ("wash cost", None)];
     let calendars = words_or_empty(table, "calendar");
     let mut calendar = String::new();
     for (r, named) in calendars.iter().enumerate() {
@@ -149,7 +156,7 @@ pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
         return Err("the plant table has no densities: a row a standard density, like 1.45".into());
     }
     densities.sort_by(f64::total_cmp);
-    let [(_, shortest), (_, changes), (_, two), (_, rate), rom, product, rejects] = once;
+    let [(_, shortest), (_, changes), (_, two), (_, rate), rom, product, rejects, (_, cost)] = once;
     if let Some(x) = shortest.filter(|x| *x < 0.0) {
         return Err(format!("the plant's shortest campaign is {x}: days, 0 or more"));
     }
@@ -167,6 +174,9 @@ pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
     if let Some(x) = rate.filter(|x| *x <= 0.0) {
         return Err(format!("the plant's feed rate is {x}: tonnes of coal fed an hour, like 800"));
     }
+    if let Some(x) = cost.filter(|x| *x < 0.0) {
+        return Err(format!("the plant's wash cost is {x}: $ a tonne of coal fed, 0 or more"));
+    }
     // 0.09 meant as 9 % would be next to none without a word.
     if let Some((name, Some(x))) = [rom, product, rejects].into_iter().find(|(_, x)| x.is_some_and(|x| !(x == 0.0 || (1.0..=60.0).contains(&x)))) {
         return Err(format!("the plant's {name} is {x}: a percentage up to 60, like 9"));
@@ -176,7 +186,7 @@ pub fn plant_from_table(table: &Table) -> Result<PlantRows, String> {
         (Some(rom), Some(product), Some(rejects)) => Some(Moisture { rom: rom / 100.0, product: product / 100.0, rejects: rejects / 100.0 }),
         _ => return Err("the plant's moistures are needed together: rom moisture, product moisture and reject moisture, or none of them".into()),
     };
-    Ok(PlantRows { plant: Plant { densities, two, shortest: shortest.unwrap_or(0.0), most_changes: changes.map(|x| x as u32) }, rate, calendar, moisture })
+    Ok(PlantRows { plant: Plant { densities, two, shortest: shortest.unwrap_or(0.0), most_changes: changes.map(|x| x as u32) }, rate, calendar, moisture, wash_cost: cost.unwrap_or(0.0) })
 }
 
 /// What a pile holds.
@@ -250,23 +260,27 @@ pub fn products_from_table(table: &Table) -> Result<Vec<ProductRows>, String> {
         let at = format!("products row {}", r + 1);
         let get = |name: &str| number(table, name, r, &at);
         let (rank, least, most, efficiency, cut) = (get("rank")?, get("at least")?, get("at most")?, get("efficiency")?, get("highest cut")?);
+        let (made, sold) = (get("least tonnes")?, get("most tonnes")?);
         let (name, quality) = (&names[r], &qualities[r]);
         if name.is_empty() {
-            if quality.is_empty() && [rank, least, most, efficiency, cut].iter().all(Option::is_none) {
+            if quality.is_empty() && [rank, least, most, efficiency, cut, made, sold].iter().all(Option::is_none) {
                 continue;
             }
             return Err(format!("{at}: say which product it's a spec of"));
         }
         let k = out.iter().position(|(p, ..)| p.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
-            out.push((ProductRows { name: name.clone(), row: r + 1, rank: 0, efficiency: 1.0, highest_cut: None, specs: Vec::new() }, None, None));
+            out.push((ProductRows { name: name.clone(), row: r + 1, rank: 0, efficiency: 1.0, highest_cut: None, least: None, most: None, specs: Vec::new() }, None, None));
             out.len() - 1
         });
         let (p, ranked, efficient) = &mut out[k];
         if let Some(x) = cut.filter(|x| !density(*x)) {
             return Err(format!("{at}: {name}'s highest cut is {x}: a density from 1 to 3, like 1.6"));
         }
-        // Its rank, efficiency and highest cut on any one of its rows; two that differ are refused.
-        for (what, given, held) in [("rank", rank, ranked), ("efficiency", efficiency, efficient), ("highest cut", cut, &mut p.highest_cut)] {
+        if let Some((what, x)) = [("least", made), ("most", sold)].into_iter().find_map(|(w, x)| Some((w, x.filter(|x| *x < 0.0)?))) {
+            return Err(format!("{at}: {name}'s {what} tonnes is {x}: tonnes a month, 0 or more"));
+        }
+        // What's said once for a product, on any one of its rows; two that differ are refused.
+        for (what, given, held) in [("rank", rank, ranked), ("efficiency", efficiency, efficient), ("highest cut", cut, &mut p.highest_cut), ("least tonnes", made, &mut p.least), ("most tonnes", sold, &mut p.most)] {
             match (given, *held) {
                 (Some(x), Some(h)) if x != h => return Err(format!("{at}: {name}'s {what} is {x}, and {h} on a row above")),
                 (Some(x), _) => *held = Some(x),
@@ -304,6 +318,11 @@ pub fn products_from_table(table: &Table) -> Result<Vec<ProductRows>, String> {
                 None if none_ranked => k as u32 + 1,
                 None => return Err(format!("{at}: {} has no rank and other products have: give it one too", p.name)),
             };
+            if let (Some(least), Some(most)) = (p.least, p.most)
+                && least > most
+            {
+                return Err(format!("{at}: {}'s least tonnes is {least}, over its most of {most}", p.name));
+            }
             p.efficiency = match efficiency {
                 None => 1.0,
                 // 0.95 meant as 95 % would lose nearly all of it without a word.
@@ -582,6 +601,10 @@ mod tests {
         assert_eq!(p[1].specs, [("ash".to_string(), Limit::AtLeast(12.0)), ("ash".to_string(), Limit::AtMost(25.0))]);
         assert_eq!((p[1].rank, p[1].efficiency, p[1].row), (2, 1.0, 4));
         assert_eq!((p[0].highest_cut, p[1].highest_cut), (Some(1.6), None), "on any one of its rows");
+        assert_eq!((p[0].least, p[0].most), (None, None));
+        // Tonnes a month on any one of its rows, and on one with no spec.
+        let p = products_from_table(&table(&["product", "quality", "at most#", "least tonnes#", "most tonnes#"], &[&["A", "ash", "10", "", "50000"], &["A", "", "", "20000"], &["B", "ash", "20"]])).unwrap();
+        assert_eq!(p.iter().map(|p| (p.least, p.most)).collect::<Vec<_>>(), [(Some(20_000.0), Some(50_000.0)), (None, None)]);
         // No ranks anywhere: the order they're listed.
         let p = products_from_table(&table(&["product", "quality", "at most#"], &[&["B", "ash", "10"], &["A", "ash", "20"]])).unwrap();
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.rank)).collect::<Vec<_>>(), [("B", 1), ("A", 2)]);
@@ -589,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_product_row_that_does_not_read_is_refused_by_its_row() {
-        let refused = |rows: &[&[&str]]| products_from_table(&table(&["product", "rank", "quality", "at least", "at most", "efficiency", "highest cut"], rows)).unwrap_err();
+        let refused = |rows: &[&[&str]]| products_from_table(&table(&["product", "rank", "quality", "at least", "at most", "efficiency", "highest cut", "least tonnes", "most tonnes"], rows)).unwrap_err();
         assert!(refused(&[]).contains("has no products"));
         assert_eq!(refused(&[&["", "", "ash", "", "10"]]), "products row 1: say which product it's a spec of");
         assert_eq!(refused(&[&["A", "", "ash"]]), "products row 1: A's ash has no limit: give it an at least or an at most");
@@ -600,6 +623,9 @@ mod tests {
         assert_eq!(refused(&[&["A", "", "ash", "", "10", "0.95"]]), "products row 1: A's efficiency is 0.95: a percentage, like 95");
         assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "1600"]]), "products row 1: A's highest cut is 1600: a density from 1 to 3, like 1.6");
         assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "1.6"], &["A", "", "s", "", "1", "", "1.7"]]), "products row 2: A's highest cut is 1.7, and 1.6 on a row above");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "", "-1"]]), "products row 1: A's least tonnes is -1: tonnes a month, 0 or more");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "", "5", ""], &["A", "", "s", "", "1", "", "", "6", ""]]), "products row 2: A's least tonnes is 6, and 5 on a row above");
+        assert_eq!(refused(&[&["A", "", "ash", "", "10", "", "", "5"], &["A", "", "s", "", "1", "", "", "", "4"]]), "products row 1: A's least tonnes is 5, over its most of 4");
     }
 
     #[test]
@@ -663,11 +689,13 @@ mod tests {
         let p = read(&[&["1.4"], &["1.6", "", "", "", "650", "Wash plant"]]).unwrap();
         assert_eq!((p.rate, p.calendar.as_str(), p.moisture), (Some(650.0), "Wash plant", None));
         assert_eq!(read(&[&["1.4"]]).unwrap().rate, None);
+        assert_eq!((new.wash_cost, read(&[&["1.4"], &["1.6", "", "", "", "", "", "", "", "", "8.5"]]).unwrap().wash_cost), (0.0, 8.5));
         let refused = |rows: &[&[&str]]| read(rows).unwrap_err();
         assert_eq!(refused(&[&["1.4", "", "", "", "0"]]), "the plant's feed rate is 0: tonnes of coal fed an hour, like 800");
         assert_eq!(refused(&[&["1.4", "", "", "", "", "Site"], &["", "", "", "", "", "Night"]]), "plant row 2: calendar is Night, and Site on a row above");
         assert_eq!(refused(&[&["1.4", "", "", "", "", "", "0.09", "10", "20"]]), "the plant's rom moisture is 0.09: a percentage up to 60, like 9");
         assert!(refused(&[&["1.4", "", "", "", "", "", "9", "10"]]).contains("needed together"));
+        assert_eq!(refused(&[&["1.4", "", "", "", "", "", "", "", "", "-8"]]), "the plant's wash cost is -8: $ a tonne of coal fed, 0 or more");
     }
 
     #[test]

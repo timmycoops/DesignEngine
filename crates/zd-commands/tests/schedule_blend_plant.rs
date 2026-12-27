@@ -132,8 +132,8 @@ fn plant_is(s: &mut Session, id: ObjectId, densities: &[&str], changes: &str, ra
         let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
         sc.plant.unwrap()
     });
-    let rows: Vec<Vec<&str>> = densities.iter().enumerate().map(|(k, d)| if k == 0 { vec![*d, "1", changes, "1", rate, "", moistures[0], moistures[1], moistures[2], ""] } else { vec![*d, "", "", "", "", "", "", "", "", ""] }).collect();
-    let columns = ["density", "shortest campaign", "most changes", "products a wash", "feed rate", "calendar", "rom moisture", "product moisture", "reject moisture", "note"];
+    let rows: Vec<Vec<&str>> = densities.iter().enumerate().map(|(k, d)| if k == 0 { vec![*d, "1", changes, "1", rate, "", moistures[0], moistures[1], moistures[2], "8", ""] } else { vec![*d, "", "", "", "", "", "", "", "", "", ""] }).collect();
+    let columns = ["density", "shortest campaign", "most changes", "products a wash", "feed rate", "calendar", "rom moisture", "product moisture", "reject moisture", "wash cost", "note"];
     s.run("table.set_rows", json!({ "table": plant, "columns": columns, "rows": rows })).unwrap();
 }
 
@@ -415,14 +415,22 @@ fn a_big_mine_on_its_plant() {
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
     given(&mut s, id, "process,source,feed group\nCoal dig,\"Pit, Seam\",Seam\n", "product,rank,quality,at least,at most\nHard coking,1,ash,,8.5\nSemi soft,2,ash,,10\nThermal,3,ash,,16\n");
-    for (on, flow) in [("its plant", Some(flow)), ("perfect cuts", None)] {
+    let thermal = std::env::var("THERMAL").unwrap_or_else(|_| "160".into());
+    let prices = import(&mut s, "Prices by hand", &format!("product,price,quality,base,off per 1\nHard coking,200,,,\nSemi soft,180,,,\nThermal,{thermal},ash,16,1.5\n"));
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "prices": prices } })).unwrap();
+    for (on, flow) in [("its plant", Some(flow)), ("perfect cuts", None)].into_iter().filter(|o| std::env::var("ON").map_or(true, |w| w == o.0)) {
         s.run("test.put_plant", json!({ "table": t, "flow": flow })).unwrap();
-        for (rate, moistures) in [("", [""; 3]), ("4500", ["9", "10", "20"])] {
+        let only = std::env::var("RATE").ok();
+        for (rate, moistures) in [("", [""; 3]), ("4500", ["9", "10", "20"]), ("3500", ["9", "10", "20"])].into_iter().filter(|r| only.as_ref().is_none_or(|o| o == r.0)) {
             plant_is(&mut s, id, &["1.4", "1.5", "1.6"], "4", rate, moistures);
-            let started = std::time::Instant::now();
-            let r = blend(&mut s, id);
-            println!("{} records on {on} at {rate:?} t/h: {:.1?}\n{}\n", table(&s, "Reserves").rows(), started.elapsed(), r.messages.join("\n"));
-            assert!(r.messages.iter().any(|m| m.contains("adding up to the coal fed")));
+            for by in ["rank", "price"] {
+                // The one it's on already is no change.
+                let _ = s.run("schedule.set", json!({ "schedule": id, "made_by": by }));
+                let started = std::time::Instant::now();
+                let r = blend(&mut s, id);
+                println!("{} records on {on} at {rate:?} t/h, by {by}: {:.1?}\n{}\n", table(&s, "Reserves").rows(), started.elapsed(), r.messages.join("\n"));
+                assert!(r.messages.iter().any(|m| m.contains("adding up to the coal fed")));
+            }
         }
     }
 }

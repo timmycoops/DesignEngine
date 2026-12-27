@@ -35,7 +35,7 @@ fn best(sources: &[Source], products: &[Product], densities: &[f64], two: bool) 
 }
 
 fn planned(d: &Dug, products: &[Product], plant: &Plant) -> Plan {
-    let [highs, plain] = [&Highs as &(dyn Solver + Sync), &Plain].map(|s| campaign_plans(std::slice::from_ref(d), products, plant, s).expect("a plan").remove(0));
+    let [highs, plain] = [&Highs as &(dyn Solver + Sync), &Plain].map(|s| campaign_plans(std::slice::from_ref(d), &[products.to_vec()], plant, s).expect("a plan").remove(0));
     let total: f64 = d.sources.iter().map(|s| s.tonnes).sum();
     highs.blend.products.iter().zip(&plain.blend.products).for_each(|(a, b)| near(a.tonnes, b.tonnes, total * 2.0 * NEAR));
     adds_up(&d.sources, &highs.blend);
