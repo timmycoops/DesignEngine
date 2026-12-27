@@ -9,8 +9,8 @@
 //! period: a day is a day's share of the period's tonnes. A group with less than the shortest campaign's coal isn't washed.
 //! With a rate, `plant_run` gives each period its [`Limits`]: what the hours allow, the piles' room and the trains.
 //!
-//! **Which campaigns run** is a whole-number programme, products in rank order as the ideal's are, then the fewest
-//! campaigns and densities that make the same. Which run is within a ten-thousandth of the period's coal of the best.
+//! **Which campaigns run** is a whole-number programme (`choose`), products in rank order as the ideal's are, then the
+//! fewest campaigns and densities that make the same, or near it where very many could run. Which run is within a ten-thousandth of the period's coal of the best.
 //! The tonnes, and what easing a spec is worth, come from a linear programme with those campaigns held. Every campaign is a
 //! blend the ideal could have made, so the first rank never makes more here.
 //!
@@ -22,6 +22,8 @@
 //!
 //! **Density changes** count one into a period unless it starts at the density the last one ended on. Where the plant has
 //! more densities than it may change to, a period knows where the one before may have ended.
+
+mod choose;
 
 use crate::blend::{AtSet, Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, most_held, told};
 
@@ -296,6 +298,8 @@ struct Ready<'a> {
     /// The shortest campaign, in parts of the period's coal.
     shortest: f64,
     changes: Option<usize>,
+    /// With this many campaigns that could run or fewer, the fewest are proven.
+    proven: usize,
 }
 
 impl<'a> Ready<'a> {
@@ -320,7 +324,7 @@ impl<'a> Ready<'a> {
             piles[k].1.tonnes += s.tonnes;
         }
         let piles: Vec<Pile> = piles.into_iter().map(|p| p.1).collect();
-        let mut out = Ready { dug, products, qualities, total: piles.iter().map(|p| p.tonnes).sum(), piles, washes: plant.washes(), could: Vec::new(), shortest: plant.shortest / dug.days, changes: plant.changes_in(dug.days) };
+        let mut out = Ready { dug, products, qualities, total: piles.iter().map(|p| p.tonnes).sum(), piles, washes: plant.washes(), could: Vec::new(), shortest: plant.shortest / dug.days, changes: plant.changes_in(dug.days), proven: choose::PROVEN };
         if let Some(l) = &dug.limits {
             out.shortest = if out.total > 0.0 { plant.shortest * l.a_day / out.total } else { 0.0 };
         }
@@ -438,81 +442,10 @@ impl<'a> Ready<'a> {
         self.changes.is_some_and(|n| self.washes.len() > n)
     }
 
-    /// The campaigns that run: the most of each rank in turn, then the fewest campaigns and densities that make it. `from`
-    /// is which washes the period before may have ended at.
+    /// The campaigns that run. `from` is which washes the period before may have ended at.
     fn chosen(&self, from: &[usize], solver: &dyn Solver) -> Result<Vec<Could>, String> {
         let list: Vec<Could> = self.could.iter().filter(|c| self.enough(c.group)).copied().collect();
-        if list.is_empty() {
-            return Ok(list);
-        }
-        let p = self.programme(&list);
-        let (ways, runs) = (p.ways.len(), list.len());
-        let (run, set, same) = (|c: usize| ways + c, |w: usize| ways + runs + w, ways + runs + self.washes.len());
-        let mut rows = p.rows.clone();
-        for (c, could) in list.iter().enumerate() {
-            let fed = |sign: f64| p.ways.iter().enumerate().filter(move |(_, w)| w.campaign == Some(c)).map(move |(i, _)| (i, sign));
-            rows.push((fed(1.0).chain([(run(c), -self.group_tonnes(could.group) / self.total)]).collect(), 0.0));
-            if self.shortest > 0.0 {
-                rows.push((fed(-1.0).chain([(run(c), self.least(could.group))]).collect(), 0.0));
-            }
-            rows.push((vec![(run(c), 1.0), (set(could.wash), -1.0)], 0.0));
-        }
-        if let Some(n) = self.changes.filter(|_| self.counts_changes()) {
-            // A period's changes are its washes, less one where it starts at the last one's.
-            rows.push(((0..self.washes.len()).map(|w| (set(w), 1.0)).chain([(same, -1.0)]).collect(), n as f64));
-            rows.push((from.iter().map(|w| (set(*w), -1.0)).chain([(same, 1.0)]).collect(), 0.0));
-        }
-        let whole: Vec<usize> = (ways..=same).collect();
-        let columns = same + 1;
-        let gain_of = |gain: &[f64], x: &[f64]| -> f64 { gain.iter().zip(x).map(|(g, v)| g * v).sum() };
-        // Whole numbers are slow, so first what each rank could come to with the campaigns in parts: where that's no more
-        // than there is already, there's nothing to choose.
-        let better = |gain: Vec<f64>, rows: &[(Vec<(usize, f64)>, f64)], x: Vec<f64>, near: f64| -> Result<Vec<f64>, String> {
-            let mut lp = Lp { gain, rows: rows.to_vec() };
-            let kept = lp.rows.len();
-            lp.rows.extend(whole.iter().map(|k| (vec![(*k, 1.0)], 1.0)));
-            if let Ok(parts) = solver.most(&lp)
-                && gain_of(&lp.gain, &parts.x) <= gain_of(&lp.gain, &x) + near
-            {
-                return Ok(x);
-            }
-            lp.rows.truncate(kept);
-            let x = solver.most_whole(&lp, &whole, &x, near)?;
-            sound(&x, columns)?;
-            Ok(x)
-        };
-        // The most with no campaign rules, where it keeps them all the same; else nothing washed, which always does.
-        let free = p.most(&[], solver)?.0;
-        let mut x = self.with_runs(&p, &list, &free, from).unwrap_or_else(|| vec![0.0; columns]);
-        let full = p.first.iter().any(|f| *f > 0.0).then(|| p.first.clone());
-        for mut gain in full.into_iter().chain(p.ranks().into_iter().map(|rank| p.gain(rank))) {
-            gain.resize(columns, 0.0);
-            x = better(gain.clone(), &rows, x, NEAR)?;
-            rows.push(hold(&gain, &x, NOTHING * 10.0));
-        }
-        // Campaigns and densities are counted, so within one of the fewest is the fewest.
-        let mut fewest = vec![0.0; columns];
-        fewest[ways..same].fill(-1.0);
-        x = better(fewest, &rows, x, 0.99)?;
-        Ok(list.into_iter().enumerate().filter(|(c, _)| x[run(*c)] > 0.5).map(|(_, c)| c).collect())
-    }
-
-    /// An answer for `chosen` from flows that keep the campaign rules as they are; none where they break one.
-    fn with_runs(&self, p: &Programme<'_>, list: &[Could], flows: &[f64], from: &[usize]) -> Option<Vec<f64>> {
-        let flows: Vec<f64> = flows.iter().map(|v| if *v < NOTHING { 0.0 } else { *v }).collect();
-        let fed = |c: usize| -> f64 { p.ways.iter().zip(&flows).filter(|(w, _)| w.campaign == Some(c)).map(|(_, v)| v).sum() };
-        let runs: Vec<bool> = (0..list.len()).map(|c| fed(c) > 0.0).collect();
-        if (0..list.len()).any(|c| runs[c] && fed(c) < self.least(list[c].group)) {
-            return None;
-        }
-        let set: Vec<bool> = (0..self.washes.len()).map(|w| list.iter().zip(&runs).any(|(c, r)| *r && c.wash == w)).collect();
-        let same = from.iter().any(|w| set[*w]);
-        let used = set.iter().filter(|s| **s).count();
-        if self.counts_changes() && self.changes.is_some_and(|n| used > n + usize::from(same)) {
-            return None;
-        }
-        let part = |b: bool| if b { 1.0 } else { 0.0 };
-        Some(flows.into_iter().chain(runs.into_iter().chain(set).map(part)).chain([part(same)]).collect())
+        if list.is_empty() { Ok(list) } else { choose::Choosing::new(self, list, from, solver).chosen() }
     }
 
     /// The plan with its campaigns chosen, not yet in order.
@@ -642,6 +575,18 @@ pub fn at_the_plant(sources: &[Source], products: &[Product], densities: &[f64],
 /// One period's campaigns, not yet in order, and the wash each is at; `from` is which the plant may be at as it starts.
 pub(crate) fn plan_from(dug: &Dug, products: &[Product], plant: &Plant, from: &[usize], solver: &dyn Solver) -> Result<(Plan, Vec<usize>), String> {
     Ready::new(dug, products, plant)?.plan(from, solver)
+}
+
+/// One period's plan with the fewest campaigns proven to be, or not, for the tests to set one beside the other.
+#[cfg(test)]
+pub(crate) fn plan_proven(dug: &Dug, products: &[Product], plant: &Plant, solver: &dyn Solver, proven: bool) -> Result<Plan, String> {
+    let mut ready = Ready::new(dug, products, plant)?;
+    ready.proven = if proven { usize::MAX } else { 0 };
+    let all: Vec<usize> = (0..ready.washes.len()).collect();
+    let mut one = [ready.plan(&all, solver)?];
+    in_order(&mut one, all.len());
+    let [(plan, _)] = one;
+    Ok(plan)
 }
 
 /// Every period's campaign plan, in order; a refusal names its period by place. Periods are worked side by side, and one

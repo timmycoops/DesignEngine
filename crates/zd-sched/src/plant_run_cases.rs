@@ -243,29 +243,44 @@ fn a_stretch_s_months() {
     near(months_in(&line, 0.0, at(2027, 3, 8)), 2.0 / 31.0 + 1.0 + 7.0 / 31.0, 1e-12);
 }
 
+/// A made-up mine dug over so many months on its plant, piles and trains, its coal adding up in every one.
+fn mine_with_piles(months: usize, seams: usize, groups: usize, made: usize, densities: &[f64], two: bool) -> Vec<Ran> {
+    let c = clock(None);
+    let coal: Vec<Source> = (0..seams)
+        .map(|n| {
+            let by = 1.0 + ((n * 5) % 7) as f64 * 0.05;
+            let fractions = (0..12).map(|k| Fraction { to: (k < 11).then_some(1.3 + 0.05 * k as f64), mass: 1.0 / 12.0, qualities: vec![(3.0 + 5.0 * k as f64) * by] }).collect();
+            Source { fractions, ..plan_coal(made) }
+        })
+        .collect();
+    let dug: Vec<Vec<f64>> = (0..months).map(|m| (0..seams).map(|n| 5_000.0 + 900.0 * ((n * 7 + m) % 13) as f64).collect()).collect();
+    let a_month = dug.iter().flatten().sum::<f64>() / months as f64;
+    let mine = Mine { dug, start: vec![5_000.0; seams], group: (0..seams).map(|n| n % groups).collect(), coal };
+    let products: Vec<Product> = (0..made).map(|n| at_most(&format!("P{n}"), n as u32 + 1, 8.0 + 4.0 * n as f64)).collect();
+    let w = Works { rooms: vec![Some(60_000.0); groups], products: vec![ProductPile { start: 0.0, room: Some(a_month * 0.4) }; made], trains: Some(a_month * 0.6), ..works(a_month / 740.0, &c, groups, made) };
+    let source = |s: usize, h: &Heap| Source { tonnes: h.tonnes(), ..mine.coal[s].clone() };
+    let supply = Supply { group: mine.group.clone(), start: mine.start.iter().enumerate().map(|(s, t)| heap(s, *t)).collect(), dug: mine.dug.iter().map(|m| m.iter().enumerate().map(|(s, t)| (s, heap(s, *t))).collect()).collect(), periods: (0..200).map(|n| Stretch { from: 720.0 * f64::from(n), to: 720.0 * f64::from(n + 1), months: 1.0 }).collect(), source: &source };
+    let ran = plant_run(&supply, &products, &Plant { densities: densities.to_vec(), two, ..plant() }, &w, &Highs).unwrap();
+    adds_up(&mine, &w, &ran, a_month * months as f64);
+    ran
+}
+
+/// Too many campaigns could run for the fewest to be proven (5 groups, 3 products, 3 densities): every tonne is still
+/// accounted for in every month, and the changes are no more than the plant's.
+#[test]
+fn piles_with_many_campaigns_to_choose_from() {
+    let ran = mine_with_piles(5, 5, 5, 3, &[1.4, 1.5, 1.6], false);
+    assert!(ran.len() >= 5 && ran.iter().all(|r| r.plan.changes <= 4) && ran.iter().any(|r| !r.plan.campaigns.is_empty()));
+    assert!(ran.last().unwrap().end.iter().all(|t| *t < EMPTY), "{:?}", ran.last().unwrap().end);
+}
+
 /// How long a mine takes: `cargo test -p zd-sched --release a_mine_with_piles -- --ignored --nocapture`.
 #[test]
 #[ignore = "a timing"]
 fn a_mine_with_piles() {
-    let c = clock(None);
     for (seams, groups, made, densities, two) in [(4, 4, 3, vec![1.45], false), (4, 4, 3, vec![1.4, 1.6], true), (4, 2, 3, vec![1.4, 1.6], true), (8, 8, 4, vec![1.45], false), (8, 8, 4, vec![1.4, 1.5, 1.6], false), (24, 24, 4, vec![1.45], false)] {
-        let coal: Vec<Source> = (0..seams)
-            .map(|n| {
-                let by = 1.0 + ((n * 5) % 7) as f64 * 0.05;
-                let fractions = (0..12).map(|k| Fraction { to: (k < 11).then_some(1.3 + 0.05 * k as f64), mass: 1.0 / 12.0, qualities: vec![(3.0 + 5.0 * k as f64) * by] }).collect();
-                Source { fractions, ..plan_coal(made) }
-            })
-            .collect();
-        let dug: Vec<Vec<f64>> = (0..60).map(|m| (0..seams).map(|n| 5_000.0 + 900.0 * ((n * 7 + m) % 13) as f64).collect()).collect();
-        let a_month = dug.iter().flatten().sum::<f64>() / 60.0;
-        let mine = Mine { dug, start: vec![5_000.0; seams], group: (0..seams).map(|n| n % groups).collect(), coal };
-        let products: Vec<Product> = (0..made).map(|n| at_most(&format!("P{n}"), n as u32 + 1, 8.0 + 4.0 * n as f64)).collect();
-        let w = Works { rooms: vec![Some(60_000.0); groups], products: vec![ProductPile { start: 0.0, room: Some(a_month * 0.4) }; made], trains: Some(a_month * 0.6), ..works(a_month / 740.0, &c, groups, made) };
-        let source = |s: usize, h: &Heap| Source { tonnes: h.tonnes(), ..mine.coal[s].clone() };
-        let supply = Supply { group: mine.group.clone(), start: mine.start.iter().enumerate().map(|(s, t)| heap(s, *t)).collect(), dug: mine.dug.iter().map(|m| m.iter().enumerate().map(|(s, t)| (s, heap(s, *t))).collect()).collect(), periods: (0..200).map(|n| Stretch { from: 720.0 * f64::from(n), to: 720.0 * f64::from(n + 1), months: 1.0 }).collect(), source: &source };
         let at = std::time::Instant::now();
-        let ran = plant_run(&supply, &products, &Plant { densities: densities.clone(), two, ..plant() }, &w, &Highs).unwrap();
-        adds_up(&mine, &w, &ran, a_month * 60.0);
-        println!("60 months, {seams} seams in {groups} groups, {made} products, {} densities{}: {:.0} ms, {} periods, {} campaigns", densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, ran.len(), ran.iter().map(|r| r.plan.campaigns.len()).sum::<usize>());
+        let ran = mine_with_piles(60, seams, groups, made, &densities, two);
+        println!("60 months, {seams} seams in {groups} groups, {made} products, {} densities{}: {:.0} ms, {} periods, {} campaigns, {} changes", densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, ran.len(), ran.iter().map(|r| r.plan.campaigns.len()).sum::<usize>(), ran.iter().map(|r| r.plan.changes).sum::<usize>());
     }
 }
