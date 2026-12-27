@@ -217,17 +217,20 @@ pub fn unit_of(fields: Vec<(&str, ScriptValue)>, parameters: Values) -> UnitInpu
     UnitInput { fields: zd_script::values(fields), block: zd_script::values([]), parameters, section: None, rom_coal: None }
 }
 
-/// A formula run on every unit of `input`, a batch at a time, and only a batch it stops in a unit at a time, so many
-/// stopped units stay quick: what each unit that ran set, and each unit it stopped on with why. The rest go on.
+/// A formula run on every unit of `input`, a batch at a time on every core, and only a batch it stops in a unit at a time,
+/// so many stopped units stay quick: what each unit that ran set, and each unit it stopped on with why, in the units'
+/// order. The rest go on.
 pub fn run_in_batches(formula: &Formula, input: &ColumnInput) -> (Vec<UnitSets>, Vec<(usize, Problem)>) {
     let all: Vec<usize> = (0..input.units.len()).collect();
     let mut sets = Vec::with_capacity(all.len());
     let mut stopped = Vec::new();
-    for batch in all.chunks(BATCH) {
-        match formula.run(input, batch) {
+    let batches: Vec<&[usize]> = all.chunks(BATCH).collect();
+    let jobs: Vec<(&ColumnInput, &[usize])> = batches.iter().map(|b| (input, *b)).collect();
+    for (batch, ran) in batches.iter().zip(formula.run_many(&jobs)) {
+        match ran {
             Ok(ran) => sets.extend(ran),
             Err(_) => {
-                for &u in batch {
+                for &u in *batch {
                     match formula.run(input, &[u]) {
                         Ok(ran) => sets.extend(ran),
                         Err(p) => stopped.push((u, p)),

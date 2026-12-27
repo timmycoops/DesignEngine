@@ -69,7 +69,7 @@ fn ash_field(density: f64) -> String {
 }
 
 /// Text as a Starlark string.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

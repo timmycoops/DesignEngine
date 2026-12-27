@@ -43,6 +43,7 @@ mod surface_merge;
 mod trim_in_plan;
 mod surface_triangulate;
 mod starter;
+mod plant;
 mod washability;
 mod waste_allocation;
 mod table_setup;
@@ -165,6 +166,7 @@ pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, Ca
 pub use schedule_trace::{LeafProcessView, LeafTraceView, PeriodLeafView, PeriodTraceView, TraceCheckView, TraceSolidView, TraceCache, TraceTaskView, schedule_leaf_trace, schedule_period_trace};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
+pub use plant::PlantStep;
 pub use washability::{CARRY_STEP as WASHABILITY_CARRY_STEP, WashCut, WashGrids};
 pub use waste_allocation::{ADD_ON as WASTE_ALLOCATION_ADD_ON, PROCESSES as WASTE_PROCESSES, schedule_fields as waste_schedule_fields, tables as waste_allocation_tables, waste_allocation_add_on};
 pub(crate) use starter::plain_name;

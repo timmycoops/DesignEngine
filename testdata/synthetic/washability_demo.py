@@ -8,10 +8,12 @@ out the same whichever way they are averaged, if they are averaged by the tonnes
     .venv\\Scripts\\python testdata/synthetic/washability_demo.py [folder]
 
 Writes the grids, "Washability demo.zdp" (washability not added yet, for the app's `--washability` check) and "Washability
-filled.zdp" (added and run) to testdata/synthetic/reserves/washability demo, or the folder given. Checks every record filled
-against its own raw ash, and each fraction's ash against the made-up coal's, to a millionth and to the grids' f32.
+filled.zdp" (added and run) and "Plant.zdp" (a plant on it) to testdata/synthetic/reserves/washability demo, or the folder
+given. Checks every record filled against its own raw ash, and each fraction's ash against the made-up coal's, to a
+millionth and to the grids' f32; and the plant's yields against its sums written out here, to a part in a billion.
 """
 
+import math
 import pathlib
 import sys
 import time
@@ -29,6 +31,8 @@ CUTS = [1.30, 1.40, 1.50, 1.60, 1.70, 1.80]
 SHARE = [0.45, 0.30, 0.12, 0.06, 0.04, 0.03]
 ASH = [2.5, 5.0, 10.0, 20.0, 30.0, 40.0]
 SINKS = 70.0
+# What the plant can be set to.
+DENSITIES = [1.30, 1.35, 1.40, 1.45, 1.50, 1.55, 1.60]
 
 
 def write_washability(folder, definition):
@@ -74,6 +78,52 @@ def check(s, table):
     print(f"   {rows} records with coal, each with {len(labels)} fractions; worst raw ash put back together {worst:.2g} % out")
 
 
+def plant_makes(p, rom, clean, tonnes, ash, density):
+    """What a plant of these numbers makes of a record, worked out apart from the step's own formula: % of the ROM and ash."""
+    stone = (rom - clean) / rom if clean is not None and clean < rom * (1 - 1e-9) else p["dilution"] / 100
+    middles = [p["lightest_rd"], *((a + b) / 2 for a, b in zip(CUTS, CUTS[1:])), p["sinks_rd"]]
+    feed = [(t / sum(tonnes) * (1 - stone), a or 0.0, d) for t, a, d in zip(tonnes, ash, middles)] + [(stone, p["stone_ash"], p["sinks_rd"])]
+    cut = min(max(density + p["offset"], p["lowest_cut"]), p["highest_cut"])
+    kept = [(m / (1 + math.exp(math.log(3) * (d - cut) / p["ep"])), a) for m, a, d in feed]
+    floats = sum(m for m, _ in kept)
+    fed_ash = sum(m * a for m, a, _ in feed)
+    fines = min(max((p["tailings_ash"] - fed_ash) / (p["tailings_ash"] - p["fines_ash"]), 0), 1)
+    coarse, fine = floats * p["coarse_share"] / 100, fines * (1 - p["coarse_share"] / 100)
+    made = (coarse * sum(m * a for m, a in kept) / floats + fine * min(fed_ash, p["fines_ash"])) / (coarse + fine)
+    reaches = 1 - p["breaker_reject"] / 100
+    return 100 * min((coarse + fine) * p["yield_factor"], 1) * reaches, made
+
+
+def add_a_plant(s, table):
+    """A plant at its starting numbers on the filled table ("Plant step plan"): every record's yield and ash at every
+    density against `plant_makes`, and its product and rejects adding up to its ROM coal."""
+    started = time.perf_counter()
+    numbers = s.add_plant(table, DENSITIES)["numbers"]
+    added = time.perf_counter() - started
+    p = s.object(numbers)["parameters"]["rows"][0]["values"]
+    started = time.perf_counter()
+    s.run_table(table)
+    ran = time.perf_counter() - started
+    cols = s.object(table)["columns"]
+    labels = ["F1.30", *(f"{a:.2f}-{b:.2f}" for a, b in zip(CUTS, CUTS[1:])), "S1.80"]
+    rows, worst, pit = 0, 0.0, {d: [0.0, 0.0, 0.0] for d in DENSITIES}
+    for r, rom in enumerate(cols["ROM\\Coal\\tonnes_ad"]):
+        tonnes = [cols[f"Wash\\{label}\\tonnes"][r] for label in labels]
+        if not rom or None in tonnes:
+            continue
+        ash = [cols[f"Wash\\{label}\\ash"][r] for label in labels]
+        for d in DENSITIES:
+            of = {what: cols[f"Plant\\{d:.2f}\\{what}"][r] for what in ("yield", "ash", "product", "rejects")}
+            for got, want in zip((of["yield"], of["ash"]), plant_makes(p, rom, cols["ROM\\Clean coal\\tonnes_ad"][r], tonnes, ash, d)):
+                worst = max(worst, abs(got - want) / max(1.0, want))
+            assert abs(of["product"] + of["rejects"] - rom) <= 1e-9 * rom, (r, d, of)
+            pit[d] = [x + y for x, y in zip(pit[d], (rom, of["product"], of["product"] * of["ash"]))]
+        rows += 1
+    assert rows and worst <= 1e-9, (rows, worst)
+    print(f"   a plant added in {added * 1000:.0f} ms; the table run in {ran:.2f} s with it; {rows} records at {len(DENSITIES)} densities, worst {worst:.2g} out")
+    print("   " + "; ".join(f"{d:.2f}: {100 * made / rom:.1f} % at {ash / made:.2f}" for d, (rom, made, ash) in pit.items()))
+
+
 def main():
     folder = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "reserves" / "washability demo"
     definition = write_grids(folder)
@@ -98,6 +148,8 @@ def main():
     print(f"   washability added in {added * 1000:.0f} ms; the table run in {before:.2f} s without it and {time.perf_counter() - started:.2f} s with it")
     check(s, table)
     s.save(folder / "Washability filled.zdp")
+    add_a_plant(s, table)
+    s.save(folder / "Plant.zdp")
     print(f"Saved {folder}")
 
 

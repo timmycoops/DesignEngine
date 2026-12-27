@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{WashCut, WashGrids};
+use zd_commands::builtin::{PlantStep, WashCut, WashGrids};
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, ObjectId, Project, RunId, RunStep, Solid, Table, TriMesh};
 use zd_io::ProjectStore;
 
@@ -355,4 +355,95 @@ fn floats_that_get_cleaner_are_said() {
     let (t, said) = ran("cleaner", &model, &[(1.3, "y130", "a130"), (1.4, "y140", "a140")]);
     assert!(said.contains("the floats' ash falls at 1.30-1.40"), "{said}");
     near(by_strip(&t, "Wash\\1.30-1.40\\ash")[1], 3.0, "(60 x 4 - 30 x 5) / 30");
+}
+
+/// A plant on the washability just filled ("Plant step plan", PL1), fed the coal in place: `changed` put in its numbers.
+fn plant_on(s: &mut Session, id: ObjectId, step: &PlantStep, changed: &[(&str, f64)]) -> (ObjectId, ObjectId) {
+    let (flow, numbers) = s.add_plant(id, step).unwrap();
+    let object = s.project().object(numbers).unwrap().clone();
+    let Body::ParameterTable(p) = &object.body else { panic!("a parameter table") };
+    let mut p = (**p).clone();
+    for (name, x) in changed {
+        assert!(p.rows[0].values.insert(name.to_string(), zd_core::ParamValue::Number(*x)).is_some(), "no {name}");
+    }
+    s.run("parameters.save", json!({ "table": numbers, "name": object.name, "content": p })).unwrap();
+    (flow, numbers)
+}
+
+fn fed_in_place(densities: &[f64]) -> PlantStep {
+    PlantStep { feed: "Insitu\\Coal\\tonnes".into(), clean: "Insitu\\Coal\\tonnes".into(), ..PlantStep::at(densities) }
+}
+
+/// Cut perfectly at 1.40 with nothing taken off, strip 1's 3,750 t makes 50 % at 9.6 % and strip 2's 1,875 t 60 % at 8 %:
+/// 3,000 t of 5,625 at (1,875 x 9.6 + 1,125 x 8) / 3,000 = 9 %. The washability runs first, then the plant, in one run.
+#[test]
+fn a_plant_washes_what_the_grids_gave() {
+    let t = TempDir::new("plant");
+    write_model(&t.0, &CUMULATIVE);
+    let (mut s, id, _) = case(&t.0);
+    s.run_table(id, &[]).unwrap();
+    let rows = s.add_washability(id, &both()).unwrap();
+    let (before, steps, objects) = (table(&s, id), s.undo_steps(), s.project().objects().count());
+    s.add_plant(id, &fed_in_place(&[1.4])).unwrap();
+    assert_eq!(s.undo_steps(), steps + 1, "one undo");
+    s.undo();
+    assert_eq!((table(&s, id), s.project().objects().count()), (before, objects), "taken back whole");
+
+    let perfect = [("offset", 0.0), ("ep", 0.0), ("coarse_share", 100.0), ("dilution", 0.0), ("yield_factor", 1.0), ("breaker_reject", 0.0)];
+    let (flow, numbers) = plant_on(&mut s, id, &fed_in_place(&[1.3, 1.4]), &perfect);
+    let added = table(&s, id);
+    assert!(matches!(&added.steps[..], [_, RunStep::Reserves(_), RunStep::Rows(w), RunStep::Rows(p)] if w.dataflow == rows && p.dataflow == flow));
+    let named = |id: ObjectId| s.project().object(id).unwrap().name.clone();
+    assert_eq!((named(flow).as_str(), named(numbers).as_str()), ("Plant", "Plant numbers"));
+    s.run_table(id, &[]).unwrap();
+    let ran = table(&s, id);
+    for (d, yields, ash) in [("1.30", [20.0, 30.0], [6.25, 5.0]), ("1.40", [50.0, 60.0], [9.6, 8.0])] {
+        let (y, a) = (by_strip(&ran, &format!("Plant\\{d}\\yield")), by_strip(&ran, &format!("Plant\\{d}\\ash")));
+        for k in 0..2 {
+            near(y[k], yields[k], &format!("strip {} yield at {d}", k + 1));
+            near(a[k], ash[k], &format!("strip {} ash at {d}", k + 1));
+        }
+    }
+    let all: Vec<usize> = (0..ran.rows()).collect();
+    for (column, want) in [("yield", 100.0 * 3000.0 / 5625.0), ("ash", 9.0), ("product", 3000.0), ("rejects", 2625.0)] {
+        near(zd_commands::reserves_view::add_up_column(&ran, &format!("Plant\\1.40\\{column}"), &all), want, column);
+    }
+
+    // The same number changed and run again is the plant's new answer; the washability is as it was.
+    let Body::ParameterTable(p) = &s.project().object(numbers).unwrap().body else { unreachable!() };
+    let mut p = (**p).clone();
+    assert_eq!(p.filters, ["seam"], "a seam's own row fits on its level");
+    p.rows[0].values.insert("yield_factor".into(), zd_core::ParamValue::Number(0.9));
+    s.run("parameters.save", json!({ "table": numbers, "name": "Plant numbers", "content": p })).unwrap();
+    s.run_table(id, &[]).unwrap();
+    near(by_strip(&table(&s, id), "Plant\\1.40\\yield")[0], 45.0, "by the yield factor");
+    holds_the_answer(&table(&s, id));
+}
+
+#[test]
+fn a_plant_that_can_t_be_put_on_is_refused_whole() {
+    let t = TempDir::new("plant-refused");
+    write_model(&t.0, &CUMULATIVE);
+    let (mut s, id, _) = case(&t.0);
+    let refused = |s: &mut Session, step: PlantStep, why: &str| {
+        let (before, objects, steps) = (table(s, id), s.project().objects().count(), s.undo_steps());
+        let e = s.add_plant(id, &step).unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+        assert_eq!((table(s, id), s.project().objects().count(), s.undo_steps()), (before, objects, steps), "nothing kept: {e}");
+    };
+    refused(&mut s, fed_in_place(&[1.4]), "has no washability, which the plant's yields");
+    s.add_washability(id, &both()).unwrap();
+    refused(&mut s, fed_in_place(&[1.4]), "run the table if it hasn't been");
+    s.run_table(id, &[]).unwrap();
+    refused(&mut s, PlantStep::at(&[1.4]), "no column of numbers ROM\\Coal\\tonnes_ad");
+    refused(&mut s, fed_in_place(&[]), "needs a density");
+    refused(&mut s, fed_in_place(&[1.5, 1.4]), "rise from the lightest");
+    refused(&mut s, PlantStep { wash: Some("Lab".into()), ..fed_in_place(&[1.4]) }, "no washability called Lab");
+    s.add_plant(id, &fed_in_place(&[1.4])).unwrap();
+    refused(&mut s, fed_in_place(&[1.5]), "has a Plant already");
+    // Another plant under a name of its own is a step of its own.
+    s.add_plant(id, &PlantStep { name: "Plant B".into(), wash: Some("wash".into()), ..fed_in_place(&[1.5]) }).unwrap();
+    s.run_table(id, &[]).unwrap();
+    let ran = table(&s, id);
+    assert!(by_strip(&ran, "Plant\\1.40\\yield")[0].is_some() && by_strip(&ran, "Plant B\\1.50\\yield")[0].is_some());
 }

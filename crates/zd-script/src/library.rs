@@ -39,6 +39,36 @@ pub fn weighted(values: &[f64], weights: &[f64]) -> Option<f64> {
     Some(values.iter().zip(weights).map(|(v, w)| v * w).sum::<f64>() / total)
 }
 
+/// What floats at a cut, from fractions of these tonnes and densities (Tromp's partition curve): of a fraction at density d,
+/// 1 ÷ (1 + 3^((d − cut) ÷ Ep)), so half at the cut, three quarters an Ep lighter and a quarter an Ep heavier. An Ep of 0
+/// is a perfect cut: all of what's at the cut or lighter. Gives the tonnes, and their average of `values` by those tonnes,
+/// none where nothing floats.
+pub fn floats_at(tonnes: &[f64], values: &[f64], densities: &[f64], cut: f64, ep: f64) -> (f64, Option<f64>) {
+    let (mut floats, mut held) = (0.0, 0.0);
+    for ((t, v), d) in tonnes.iter().zip(values).zip(densities) {
+        let part = if ep > 0.0 {
+            1.0 / (1.0 + (3f64.ln() * (d - cut) / ep).clamp(-700.0, 700.0).exp())
+        } else if *d <= cut {
+            1.0
+        } else {
+            0.0
+        };
+        floats += t * part;
+        held += t * part * v;
+    }
+    (floats, (floats > 0.0).then_some(held / floats))
+}
+
+/// The tonnes within `within` of a cut: near-gravity coal, which a small change in the cut moves.
+pub fn near_cut(tonnes: &[f64], densities: &[f64], cut: f64, within: f64) -> f64 {
+    // A fraction right at the edge is in, whichever way its density rounds.
+    tonnes.iter().zip(densities).filter(|(_, d)| (*d - cut).abs() <= within + 1e-9).map(|(t, _)| t).sum()
+}
+
+fn numbers(items: UnpackList<UnpackFloat>) -> Vec<f64> {
+    items.items.iter().map(|x| x.0).collect()
+}
+
 /// The library as Starlark sees it, with the few maths functions Starlark leaves out.
 #[starlark::starlark_module]
 pub(crate) fn library(builder: &mut GlobalsBuilder) {
@@ -106,6 +136,34 @@ pub(crate) fn library(builder: &mut GlobalsBuilder) {
             anyhow::bail!("ln of a number not over 0 ({})", x.0);
         }
         Ok(x.0.ln())
+    }
+
+    /// What floats at a cut spread by Ep, and its average of `values` by tonnes (None where nothing floats).
+    fn floats_at(
+        tonnes: UnpackList<UnpackFloat>,
+        values: UnpackList<UnpackFloat>,
+        densities: UnpackList<UnpackFloat>,
+        cut: UnpackFloat,
+        ep: UnpackFloat,
+    ) -> anyhow::Result<(f64, NoneOr<f64>)> {
+        let (t, v, d) = (numbers(tonnes), numbers(values), numbers(densities));
+        if t.len() != v.len() || t.len() != d.len() {
+            anyhow::bail!("floats_at: {} tonnes, {} values and {} densities", t.len(), v.len(), d.len());
+        }
+        if ep.0 < 0.0 {
+            anyhow::bail!("floats_at: an Ep of {} is under 0", ep.0);
+        }
+        let (floats, held) = crate::library::floats_at(&t, &v, &d, cut.0, ep.0);
+        Ok((floats, held.map_or(NoneOr::None, NoneOr::Other)))
+    }
+
+    /// The tonnes whose density is within so much of a cut.
+    fn near_cut(tonnes: UnpackList<UnpackFloat>, densities: UnpackList<UnpackFloat>, cut: UnpackFloat, within: UnpackFloat) -> anyhow::Result<f64> {
+        let (t, d) = (numbers(tonnes), numbers(densities));
+        if t.len() != d.len() {
+            anyhow::bail!("near_cut: {} tonnes and {} densities", t.len(), d.len());
+        }
+        Ok(crate::library::near_cut(&t, &d, cut.0, within.0))
     }
 
     /// The square root; refused for a negative number.
