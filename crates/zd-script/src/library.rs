@@ -56,7 +56,7 @@ pub fn floats_at(tonnes: &[f64], values: &[f64], densities: &[f64], cut: f64, ep
         floats += t * part;
         held += t * part * v;
     }
-    (floats, (floats > 0.0).then(|| held / floats))
+    (floats, (floats > 0.0).then_some(held / floats))
 }
 
 /// The tonnes within `within` of a cut: near-gravity coal, which a small change in the cut moves.
