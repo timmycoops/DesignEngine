@@ -122,7 +122,7 @@ fn clean_to(name: &str, by: [f64; 3]) -> Source {
     let mut fractions: Vec<Fraction> = steps.iter().map(|(d, to, from)| fraction(Some(*d), (to - from).abs(), if to > from { 10.0 } else { 90.0 })).collect();
     let rest = 1.0 - fractions.iter().map(|f| f.mass).sum::<f64>();
     fractions.push(fraction(None, rest, 90.0));
-    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0], water: Water::default() }
+    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0], water: Water::default(), plant: None }
 }
 
 /// Three coals best at 1.3, 1.4 and 1.5, 15 kt each there. A: half floats at 1.3 and stone comes in past it. B: a fifth at

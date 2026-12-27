@@ -14,10 +14,16 @@
 //! The tonnes, and what easing a spec is worth, come from a linear programme with those campaigns held. Every campaign is a
 //! blend the ideal could have made, so the first rank never makes more here.
 //!
+//! **A site's own plant.** Where a source says what the plant makes of it at each density (`Source::plant`), that is what a
+//! wash gives, in place of what floats there: losses, fines and stone are in it. A second product is what the denser density
+//! makes beyond the lighter one, so the fines go with the first. [`at_the_plant`] is the best of those densities with no
+//! campaigns: any source's coal may be split between them. A plant's yields come from its own numbers, so nothing keeps
+//! them under the perfect cut's.
+//!
 //! **Density changes** count one into a period unless it starts at the density the last one ended on. Where the plant has
 //! more densities than it may change to, a period knows where the one before may have ended.
 
-use crate::blend::{Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, most_held, told};
+use crate::blend::{AtSet, Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, most_held, told};
 
 /// A plant as a scenario's Plant table says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +153,29 @@ struct Pile {
     tonnes: f64,
 }
 
+/// A plant's own yield at a density, by its place.
+fn made_at(made: &[AtSet], density: f64) -> Option<usize> {
+    made.iter().position(|m| (m.density - density).abs() <= SAME_CUT)
+}
+
+/// What a wash's first or second lot takes of a source: each fraction that floats in it, or a density of the plant's own
+/// yields (true), with the part of the source it is. The second lot is the denser setting's less the lighter one's, and
+/// nothing where that makes no more coal, or coal of a quality there can't be.
+fn lot_of(s: &Source, wash: &Wash, lot: usize) -> Vec<(usize, bool, f64)> {
+    let Some(made) = &s.plant else {
+        return s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0 && Ready::floats(wash, lot, f.to)).map(|(k, f)| (k, false, f.mass)).collect();
+    };
+    let at = |d: f64| made_at(made, d).expect("checked as the period was made ready");
+    let first = at(wash.first);
+    if lot == 0 {
+        return vec![(first, true, made[first].part)];
+    }
+    let Some(second) = wash.second.map(at) else { return Vec::new() };
+    let (light, dense) = (&made[first], &made[second]);
+    let more = dense.part > light.part && dense.qualities.iter().zip(&light.qualities).all(|(d, l)| dense.part * d >= light.part * l);
+    if more { vec![(second, true, dense.part), (first, true, -light.part)] } else { Vec::new() }
+}
+
 /// What a tonne of a pile gives a product.
 struct Gives {
     product: usize,
@@ -273,6 +302,11 @@ impl<'a> Ready<'a> {
     fn new(dug: &'a Dug, products: &'a [Product], plant: &Plant) -> Result<Self, String> {
         plant.check()?;
         let qualities = check(&dug.sources, products)?;
+        for s in &dug.sources {
+            if let Some(d) = plant.densities.iter().find(|d| s.plant.as_ref().is_some_and(|made| made_at(made, **d).is_none())) {
+                return Err(format!("the plant's yield of {} at {d} isn't given", s.name));
+            }
+        }
         if dug.group.len() != dug.sources.len() || !(dug.days.is_finite() && dug.days > 0.0) {
             return Err("a period for the plant needs a feed group for each source and its days".into());
         }
@@ -340,10 +374,10 @@ impl<'a> Ready<'a> {
     fn gives(&self, pile: &Pile, wash: &Wash, lot: usize, product: usize) -> Gives {
         let mut g = Gives { product, tonnes: 0.0, sums: vec![0.0; self.qualities] };
         for s in pile.sources.iter().map(|n| &self.dug.sources[*n]) {
-            for f in s.fractions.iter().filter(|f| Self::floats(wash, lot, f.to)) {
-                let t = s.tonnes / pile.tonnes * f.mass * s.efficiency[product] * s.water.product;
+            for (k, set, part) in lot_of(s, wash, lot) {
+                let t = s.tonnes / pile.tonnes * part * s.efficiency[product] * s.water.product;
                 g.tonnes += t;
-                g.sums.iter_mut().zip(&f.qualities).for_each(|(sum, q)| *sum += t * q);
+                g.sums.iter_mut().zip(s.qualities(k, set)).for_each(|(sum, q)| *sum += t * q);
             }
         }
         g
@@ -483,6 +517,20 @@ impl<'a> Ready<'a> {
 
     /// The plan with its campaigns chosen, not yet in order.
     fn planned(&self, list: &[Could], solver: &dyn Solver) -> Result<(Plan, Vec<usize>), String> {
+        let (blend, campaigns, washes) = self.placed(list, solver)?;
+        // With a rate its coal waits for more to come, and what the densities allow is asked of the coal as it was dug.
+        let (at_densities, too_little) = if self.dug.limits.is_some() {
+            (vec![0.0; self.products.len()], Vec::new())
+        } else {
+            let free = self.programme(&self.could);
+            let (most, _) = free.most(&[], solver)?;
+            ((0..self.products.len()).map(|k| free.made(&most, k) * self.total).collect(), self.groups().into_iter().filter(|g| !self.enough(*g)).collect())
+        };
+        Ok((Plan { blend, campaigns, changes: 0, at_densities, too_little }, washes))
+    }
+
+    /// Where the coal goes with these campaigns, each one and the wash it's at.
+    fn placed(&self, list: &[Could], solver: &dyn Solver) -> Result<(Blend, Vec<Campaign>, Vec<usize>), String> {
         let p = self.programme(list);
         // Chosen to the choosing's tolerance in every row, which together may come to more than one hair: then ten, and at
         // the most a hundred, a part in five thousand of the coal.
@@ -500,12 +548,12 @@ impl<'a> Ready<'a> {
                 let s = &sources[n];
                 let sent = v * s.tonnes / pile.tonnes;
                 match way.campaign {
-                    None => flows.push((Flow { source: n, fraction: None, product: way.gives[0].product, gives: 1.0 }, sent)),
+                    None => flows.push((Flow { source: n, fraction: None, set: false, product: way.gives[0].product, gives: 1.0 }, sent)),
                     Some(c) => {
                         washed[n] += sent;
                         for (lot, product) in list[c].into.iter().enumerate().filter_map(|(l, p)| p.map(|p| (l, p))) {
-                            let floats = s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0 && Self::floats(&self.washes[list[c].wash], lot, f.to));
-                            flows.extend(floats.map(|(k, f)| (Flow { source: n, fraction: Some(k), product, gives: f.mass * s.efficiency[product] * s.water.product }, sent)));
+                            let takes = lot_of(s, &self.washes[list[c].wash], lot);
+                            flows.extend(takes.into_iter().map(|(k, set, part)| (Flow { source: n, fraction: Some(k), set, product, gives: part * s.efficiency[product] * s.water.product }, sent)));
                         }
                     }
                 }
@@ -533,15 +581,7 @@ impl<'a> Ready<'a> {
             campaigns.push(Campaign { group: could.group, wash: self.washes[could.wash], fed, starts: 0.0, days: fed / rate, lots: could.into.iter().flatten().map(|p| lot(*p)).collect() });
             washes.push(could.wash);
         }
-        // With a rate its coal waits for more to come, and what the densities allow is asked of the coal as it was dug.
-        let (at_densities, too_little) = if self.dug.limits.is_some() {
-            (vec![0.0; self.products.len()], Vec::new())
-        } else {
-            let free = self.programme(&self.could);
-            let (most, _) = free.most(&[], solver)?;
-            ((0..self.products.len()).map(|k| free.made(&most, k) * self.total).collect(), self.groups().into_iter().filter(|g| !self.enough(*g)).collect())
-        };
-        Ok((Plan { blend, campaigns, changes: 0, at_densities, too_little }, washes))
+        Ok((blend, campaigns, washes))
     }
 
     /// Where none of a product was made: the specs no campaign here, nor coal past the plant, meets on its own.
@@ -567,6 +607,16 @@ impl<'a> Ready<'a> {
         }
         self.planned(&self.chosen(from, solver)?, solver)
     }
+}
+
+/// The best a plant's densities make of a period's coal, with no campaigns: any source's coal may be split between them.
+/// `two` lets a wash make two products.
+pub fn at_the_plant(sources: &[Source], products: &[Product], densities: &[f64], two: bool, solver: &dyn Solver) -> Result<Blend, String> {
+    // Each source a feed group of its own, no campaign too short and no limit on changes.
+    let plant = Plant { densities: densities.to_vec(), two, shortest: 0.0, most_changes: None };
+    let d = Dug { sources: sources.to_vec(), group: (0..sources.len()).collect(), days: 1.0, limits: None };
+    let r = Ready::new(&d, products, &plant)?;
+    if r.total <= 0.0 { Ok(r.nothing().blend) } else { Ok(r.placed(&r.could, solver)?.0) }
 }
 
 /// One period's campaigns, not yet in order, and the wash each is at; `from` is which the plant may be at as it starts.

@@ -276,7 +276,7 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - The fractions are of the coal in place, and the blend takes their proportions for the ROM coal: stone put in by dilution
     goes in by Feed's `stone`, as for any curve.
 - **A plant on a table** (branch `tables/plant-step`, the Build Plan's "Plant step plan", agreed 27 December, PL1). The engine
-  half: the form came next (PL2, below), and the blender's use of it follows (PL3, PL4). The blend is as it was until PL3.
+  half: the form came next (PL2, below), then the blender's use of it (PL3, below).
   - **What it makes of each record** at each density it can be set to, under `Plant\1.40`: `yield` (% of the ROM coal, air
     dried), `ash`, `product` and `product_ar` (tonnes air dried and as sold), `rejects`, and `near_gravity` (% of the feed
     within 0.1 of the cut).
@@ -305,7 +305,7 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Known limits: ash only; one fines circuit; never compared with a run in Spry itself, nor tried on real washability.
   The product's moisture is taken as the total and breaker reject only ever lowers a yield, as recommended in the plan:
   Tim hasn't confirmed either.
-- **The plant in the app** (branch `tables/plant-form`, "Plant step plan" PL2). The blend is as it was until PL3.
+- **The plant in the app** (branch `tables/plant-form`, "Plant step plan" PL2).
   - **+ Plant** on a table's Dataflow sheet (`PlantForm.tsx`): the densities it can run, the washability, the ROM coal and the coal
     without its stone, filled in where the table has them by their usual names. Its step then has What it makes, Plant
     numbers and Densities….
@@ -331,3 +331,32 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   What it makes is read in 13 ms on 48,000 records, the perfect cut and seven fractions with it (release build).
 
   Known limits: as the plant's above. A dataflow holds one plant; another is another step.
+- **The blender on the plant's yields** (branch `schedule/plant-yields`, "Plant step plan" PL3). Where the table scheduled has a
+  plant on its steps, the blend is worked from it (`schedule_blend_plant.rs`); with none it blends as it did.
+  - **Three answers, of the same coal.** The perfect cut stays. Beside it, *the best at the plant's densities*: the most product
+    its own yields allow, a source split between densities where that's best, with no campaigns (`at_the_plant`, `campaign.rs`;
+    the `Plant` columns of `blend products`, `specs` and `coal`). Then the campaign plan and the piles, now from those yields too.
+  - **One list of densities.** The scenario's Plant table picks from those the step was worked at. One that wasn't is refused
+    with the list, as is a plant that hasn't run. With no Plant table every density worked out is used, for the best answer only.
+  - **Nothing twice.** Feed's stone and the products' efficiency aren't put on again, and the blend says so where they're typed.
+    So the perfect cut is of the same ROM coal, each record's washability is taken with the stone the plant was fed, in its sinks:
+    a record is a curve of its own.
+  - **Two products a wash:** the second is what the denser setting makes past the lighter. None where that is no more, or would
+    be of an ash that can't be.
+  - **Coal the plant gives no yield is left out** of the perfect cut as well, so the two compare like for like. It is not placed, has its own column
+    and its own row in `blend fractions` and `blend balance`, never goes on a pile, and is said with the first record.
+  - **Said:** a product moisture in Plant numbers other than the scenario's, which rules; qualities left out; more than one
+    plant, the first used. A limit on anything but ash can't use the plant, so that scenario is blended by perfect cuts and says so.
+  - **Nothing new is saved**, and the file version stays at 12: the plant is found by what its row dataflow writes. A change to
+    Plant numbers marks a blend as out of date.
+
+  Tests, by hand, tonnes to 0.1 and ash to 1e-5: 100 kt on a plant of two densities, by both solvers; a plant that cuts perfectly
+  gives the perfect cut's answer on 60 made-up cases; and through the command, U with a fifth stone and L with no washability:
+  27,057 t at 9 % by a perfect cut, 24,351 t by a plant that loses a tenth, 24,000 t not placed, with piles, every
+  period's tonnes, solids and water the same in as out.
+  Timings, release: the best at seven densities over 60 months takes 0.13 s for 8 sources and 1.6 s for 100. 48,000 records
+  over 60 months at three densities take 14 s, and 77 s with hours and piles; by perfect cuts 10 s and 53 s. Making the
+  sources is 23 ms of it: the rest is choosing campaigns, which three densities make slow with or without a plant.
+
+  Known limits: ash alone; choosing campaigns, as above; the page shows the perfect cut and the plan until PL4; never tried on
+  real washability.

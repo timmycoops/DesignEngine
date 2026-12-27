@@ -28,6 +28,17 @@ pub struct Fraction {
     pub qualities: Vec<f64>,
 }
 
+/// What a site's own plant makes of a source at one of the densities it can be set to (0135, "Plant step plan" PL3), its
+/// losses, its fines and the stone in the coal all in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtSet {
+    pub density: f64,
+    /// The part of the coal fed that's product, 0 to 1, before the water the plant adds.
+    pub part: f64,
+    /// That product's value of each quality.
+    pub qualities: Vec<f64>,
+}
+
 /// Coal the blend may use: one seam's in one period, unless grouped another way.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -41,12 +52,23 @@ pub struct Source {
     pub efficiency: Vec<f64>,
     /// What washing it does to its tonnes; coal past the plant keeps its own moisture.
     pub water: Water,
+    /// What the plant makes of it at each density, lightest first; none, and the plant cuts perfectly at its densities.
+    /// The ideal never reads it: that's the perfect cut.
+    pub plant: Option<Vec<AtSet>>,
 }
 
 impl Source {
     /// The whole of it unwashed: a quality's average by mass.
     pub fn raw(&self, quality: usize) -> f64 {
         self.fractions.iter().map(|f| f.mass * f.qualities[quality]).sum()
+    }
+
+    /// The qualities of a fraction, or with `set` of what the plant makes at a density, by its place.
+    pub(crate) fn qualities(&self, k: usize, set: bool) -> &[f64] {
+        match &self.plant {
+            Some(made) if set => &made[k].qualities,
+            _ => &self.fractions[k].qualities,
+        }
     }
 }
 
@@ -151,7 +173,9 @@ pub trait Solver {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub source: usize,
-    /// Tonnes of each fraction in the product, after the plant's losses.
+    /// Tonnes of each fraction in the product, after the plant's losses. By the plant's own yields, tonnes at each density
+    /// it was set to instead: a second product is what the denser one makes less what the lighter did, so that one's is
+    /// under 0. Either way they add up to what was washed into it.
     pub washed: Vec<f64>,
     /// Tonnes sold as dug.
     pub bypassed: f64,
@@ -229,6 +253,8 @@ pub(crate) struct Flow {
     pub source: usize,
     /// None for coal past the plant.
     pub fraction: Option<usize>,
+    /// Whether that's a density of the plant's own yields and not a fraction.
+    pub set: bool,
     pub product: usize,
     /// Tonnes of product a tonne of the source gives through this flow.
     pub gives: f64,
@@ -335,6 +361,9 @@ pub(crate) fn check(sources: &[Source], products: &[Product]) -> Result<usize, S
         if ![s.water.product, s.water.rejects].iter().all(|w| w.is_finite() && *w > 0.0) {
             return Err(format!("{name}'s moistures leave no solids"));
         }
+        if s.plant.iter().flatten().any(|m| !(0.0..=1.0 + 1e-9).contains(&m.part) || m.qualities.len() != qualities || m.qualities.iter().any(|q| !q.is_finite())) {
+            return Err(format!("the plant's yield of {name} isn't from 0 to 100 % with its qualities"));
+        }
         if s.efficiency.len() != products.len() || s.efficiency.iter().any(|e| !(*e > 0.0 && *e <= 1.0)) {
             return Err(format!("{name} needs a plant efficiency over 0 and up to 1 for each product"));
         }
@@ -357,9 +386,9 @@ fn flows(sources: &[Source], products: &[Product]) -> Vec<Flow> {
     let mut out = Vec::new();
     for (source, s) in sources.iter().enumerate().filter(|(_, s)| s.tonnes > 0.0) {
         for product in 0..products.len() {
-            out.extend(s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0).map(|(k, f)| Flow { source, fraction: Some(k), product, gives: f.mass * s.efficiency[product] * s.water.product }));
+            out.extend(s.fractions.iter().enumerate().filter(|(_, f)| f.mass > 0.0).map(|(k, f)| Flow { source, fraction: Some(k), set: false, product, gives: f.mass * s.efficiency[product] * s.water.product }));
             if s.bypass {
-                out.push(Flow { source, fraction: None, product, gives: 1.0 });
+                out.push(Flow { source, fraction: None, set: false, product, gives: 1.0 });
             }
         }
     }
@@ -387,11 +416,13 @@ fn tonnes_of(flows: &[Flow], product: usize, sign: f64) -> Vec<(usize, f64)> {
 /// product's flows come a source at a time.
 pub(crate) fn told(sources: &[Source], products: &[Product], qualities: usize, flows: &[Flow], x: &[f64], worth: &[Vec<f64>], washed: &[f64]) -> Blend {
     let mut made = Vec::new();
+    let by_set = flows.iter().any(|f| f.set);
+    let kinds = |s: &Source| if by_set { s.plant.as_ref().map_or(s.fractions.len(), Vec::len) } else { s.fractions.len() };
     for (p, product) in products.iter().enumerate() {
         let mut parts: Vec<Part> = Vec::new();
         for (f, v) in flows.iter().zip(x).filter(|(f, v)| f.product == p && **v > 0.0) {
             if parts.last().is_none_or(|l| l.source != f.source) {
-                parts.push(Part { source: f.source, washed: vec![0.0; sources[f.source].fractions.len()], bypassed: 0.0 });
+                parts.push(Part { source: f.source, washed: vec![0.0; kinds(&sources[f.source])], bypassed: 0.0 });
             }
             let part = parts.last_mut().expect("just pushed");
             match f.fraction {
@@ -402,7 +433,7 @@ pub(crate) fn told(sources: &[Source], products: &[Product], qualities: usize, f
         // From 0, as an empty sum is -0.
         let tonnes = parts.iter().map(|a| a.washed.iter().sum::<f64>() + a.bypassed).fold(0.0, |x, y| x + y);
         let of = |q: usize| {
-            let sum: f64 = parts.iter().map(|a| a.washed.iter().zip(&sources[a.source].fractions).map(|(t, f)| t * f.qualities[q]).sum::<f64>() + a.bypassed * sources[a.source].raw(q)).sum();
+            let sum: f64 = parts.iter().map(|a| a.washed.iter().enumerate().map(|(k, t)| t * sources[a.source].qualities(k, by_set)[q]).sum::<f64>() + a.bypassed * sources[a.source].raw(q)).sum();
             (tonnes > 0.0).then_some(sum / tonnes)
         };
         let qualities: Vec<Option<f64>> = (0..qualities).map(of).collect();

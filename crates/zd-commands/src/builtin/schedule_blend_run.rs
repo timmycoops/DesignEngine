@@ -111,7 +111,7 @@ fn piles_found(stock: &Stockpiles, coal: &Coal, rows: &[ProductRows], out: &mut 
                 }
                 if p.start > 0.0 {
                     // Taken to be as the first of its coal dug is, as nothing says what's in it.
-                    let first = coal.fed.keys().find(|(_, s)| rom.contains(s)).ok_or_else(|| format!("{at}: this run digs no coal of {}, so how what's on its pile washes isn't known", p.name))?.0;
+                    let first = coal.fed.iter().find(|((_, s), f)| rom.contains(s) && f.tonnes > f.no_yield).map(|f| f.0).ok_or_else(|| format!("{at}: this run digs no coal of {}, so how what's on its pile washes isn't known", p.name))?.0;
                     let dug = |s: usize| coal.fed.get(&(first, s)).map(|f| f.heap()).unwrap_or_default();
                     let all: f64 = rom.iter().map(|s| dug(*s).tonnes()).sum();
                     rom.iter().for_each(|s| out.start[*s] = dug(*s).part(p.start / all));
@@ -182,10 +182,12 @@ struct Balance {
     water: Option<f64>,
 }
 
-fn balance_of(rows: &[ProductRows], m: &Month, r: &Ran, plan: &Plan, moisture: Option<Moisture>) -> Vec<Balance> {
+fn balance_of(coal: &Coal, rows: &[ProductRows], m: &Month, r: &Ran, plan: &Plan, moisture: Option<Moisture>) -> Vec<Balance> {
     let sum = |v: &[f64]| v.iter().fold(0.0, |a, b| a + b);
     let row = |side, what: &str, tonnes: f64, of: fn(Moisture) -> f64| Balance { side, what: what.into(), tonnes, water: moisture.map(|x| tonnes * of(x)) };
-    let mut into = vec![row("In", "ROM piles at the start", sum(&r.start), |x| x.rom), row("In", "Coal dug", sum(&r.dug), |x| x.rom)];
+    // Coal the table's plant gives no yield never goes on a pile.
+    let none: f64 = m.of.iter().filter_map(|s| coal.fed.get(&(m.period, *s))).map(|f| f.no_yield).sum();
+    let mut into = vec![row("In", "ROM piles at the start", sum(&r.start), |x| x.rom), row("In", "Coal dug", sum(&r.dug) + none, |x| x.rom)];
     if moisture.is_some() {
         let added = (0..m.of.len()).map(|k| water_added(&plan.blend, &r.sources, k)).fold(0.0, |a, b| a + b);
         into.push(Balance { side: "In", what: "Water the plant adds".into(), tonnes: added, water: Some(added) });
@@ -196,6 +198,9 @@ fn balance_of(rows: &[ProductRows], m: &Month, r: &Ran, plan: &Plan, moisture: O
         into.push(Balance { side: "Out", what: p.name.clone(), tonnes: made.tonnes, water: moisture.map(|x| (made.tonnes - past) * x.product + past * x.rom) });
     }
     into.push(row("Out", "Rejects", plan.blend.sources.iter().map(|s| s.rejects).fold(0.0, |a, b| a + b), |x| x.rejects));
+    if none > 0.0 {
+        into.push(row("Out", "Coal with no plant yield", none, |x| x.rom));
+    }
     into.push(row("Out", "ROM piles at the end", sum(&r.end), |x| x.rom));
     into
 }
@@ -253,7 +258,7 @@ pub(super) fn run_written(coal: &Coal, rows: &[ProductRows], months: &[Month], w
     let moved = |name: &str, f: &dyn Fn(&Pile<'_>) -> f64| TableColumn::adding(name, "t", FieldRule::AddsUp, piles.iter().map(|(_, p)| Some(f(p))).collect());
     // What's on a pile isn't added up over periods: only what goes on and comes off is.
     let piles = table_of(vec![word("Period", &|m, _| edges.labels[m.period].clone()), word("Kind", &|_, p| p.kind.into()), word("Pile", &|_, p| p.name.into()), number("Start", &|p| Some(p.start)), moved("In", &|p| p.into), moved("Out", &|p| p.out), number("End", &|p| Some(p.end)), number("Room", &|p| p.room)], 3)?;
-    let balance: Vec<(&Month, Balance)> = at.iter().flat_map(|(m, r, p)| balance_of(rows, m, r, p, moisture).into_iter().map(move |b| (*m, b))).collect();
+    let balance: Vec<(&Month, Balance)> = at.iter().flat_map(|(m, r, p)| balance_of(coal, rows, m, r, p, moisture).into_iter().map(move |b| (*m, b))).collect();
     let word = |name: &str, f: &dyn Fn(&Month, &Balance) -> String| TableColumn::text(name, balance.iter().map(|(m, b)| some(f(m, b))).collect());
     let number = |name: &str, f: &dyn Fn(&Balance) -> Option<f64>| TableColumn::adding(name, "t", FieldRule::AddsUp, balance.iter().map(|(_, b)| f(b)).collect());
     let mut columns = vec![word("Period", &|m, _| edges.labels[m.period].clone()), word("Side", &|_, b| b.side.into()), word("What", &|_, b| b.what.clone()), number("Tonnes", &|b| Some(b.tonnes))];
@@ -313,7 +318,7 @@ pub(super) fn run_said(coal: &Coal, rows: &[ProductRows], months: &[Month], w: &
     // In is what was there and dug, and the water; out is products, rejects and what's left.
     let mut sums = [0.0; 4];
     for (n, (m, r, p)) in at.iter().enumerate() {
-        for b in balance_of(rows, m, r, p, moisture) {
+        for b in balance_of(coal, rows, m, r, p, moisture) {
             let counts = !(b.what == "ROM piles at the start" && n > 0 || b.what == "ROM piles at the end" && n + 1 < at.len());
             if counts {
                 let k = usize::from(b.side == "Out");
