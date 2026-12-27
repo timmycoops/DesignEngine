@@ -447,3 +447,102 @@ fn a_plant_that_can_t_be_put_on_is_refused_whole() {
     let ran = table(&s, id);
     assert!(by_strip(&ran, "Plant\\1.40\\yield")[0].is_some() && by_strip(&ran, "Plant B\\1.50\\yield")[0].is_some());
 }
+
+/// The same two strips beside a perfect cut: a plant with nothing between it and the coal is on the perfect cut's line, at
+/// 1,312.5 t of 5,625 (23.33 %) at 5.71 % ash and 3,000 t (53.33 %) at 9 %, and keeps all of what's lighter and none of the
+/// rest. Strip 1 alone is its own 50 % at 9.6 %. Densities are changed after, one undo, the formula and the numbers kept.
+#[test]
+fn what_a_plant_makes_is_beside_a_perfect_cut_and_its_densities_change() {
+    use zd_commands::builtin::{plant_made, plants_on};
+    let t = TempDir::new("plant-made");
+    write_model(&t.0, &CUMULATIVE);
+    let (mut s, id, _) = case(&t.0);
+    s.run_table(id, &[]).unwrap();
+    s.add_washability(id, &both()).unwrap();
+    assert!(plants_on(s.project(), &table(&s, id)).is_empty(), "washability is no plant");
+    let perfect = [("offset", 0.0), ("ep", 0.0), ("coarse_share", 100.0), ("dilution", 0.0), ("yield_factor", 1.0), ("breaker_reject", 0.0)];
+    let (flow, numbers) = plant_on(&mut s, id, &fed_in_place(&[1.3, 1.4]), &perfect);
+    let made = |s: &Session, node: &[&str]| plant_made(s.project(), id, flow, &node.iter().map(|w| w.to_string()).collect::<Vec<_>>(), &Default::default()).unwrap();
+    let on = plants_on(s.project(), &table(&s, id));
+    assert_eq!((on.len(), on[0].name.as_str(), on[0].numbers, &on[0].densities[..]), (1, "Plant", Some(numbers), &[1.3, 1.4][..]));
+    let m = made(&s, &[]);
+    assert!(!m.ran && m.waiting == [1.3, 1.4] && m.at.is_empty(), "not run yet");
+    let changed = |s: &Session| zd_commands::builtin::changed_since(s.project(), s.log(), id).unwrap();
+    assert_eq!(changed(&s).not_run, ["Wash from grids", "Plant"], "out of date till both have run");
+    s.run_table(id, &[]).unwrap();
+    assert!(changed(&s).is_empty(), "{:?}", changed(&s));
+
+    let m = made(&s, &[]);
+    assert!(m.ran && m.waiting.is_empty() && m.said.is_none() && m.without == 0, "{m:?}");
+    near(Some(m.rom), 5625.0, "fed");
+    let first = (750.0 * 6.25 + 562.5 * 5.0) / 1312.5;
+    for (k, (y, ash)) in [(100.0 * 1312.5 / 5625.0, first), (100.0 * 3000.0 / 5625.0, 9.0)].into_iter().enumerate() {
+        near(m.at[k].yields, y, "the plant");
+        near(m.at[k].ash, ash, "the plant's ash");
+        near(Some(m.perfect[k].yields), y, "a perfect cut");
+        near(Some(m.perfect[k].ash), ash, "a perfect cut's ash");
+    }
+    let shares: f64 = m.fractions.iter().map(|f| f.share).sum();
+    near(Some(shares), 100.0, "the fractions are all of the feed");
+    assert_eq!(m.at[1].cuts, Some([1.4, 1.4]));
+    for (k, kept) in m.at[1].kept.iter().enumerate().filter(|(_, k)| k.is_some()) {
+        near(*kept, if k < 2 { 100.0 } else { 0.0 }, &m.fractions[k].label);
+    }
+    let strip = m_strip(&table(&s, id));
+    let one = made(&s, &strip.iter().map(String::as_str).collect::<Vec<_>>());
+    near(one.at[1].yields, 50.0, "strip 1 alone");
+    near(one.at[1].ash, 9.6, "strip 1 alone's ash");
+    near(Some(one.perfect[1].ash), 9.6, "strip 1 alone, cut perfectly");
+
+    // The densities changed: one undo, a site's own line and number kept, the new one worked out by the next run.
+    let script = |s: &Session| {
+        let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
+        ((**d).clone(), d.steps[0].script().unwrap().to_string())
+    };
+    let (mut d, was) = script(&s);
+    let ours = was.replace("def formula(row, p):\n", "def formula(row, p):\n    # checked against the plant in June\n");
+    d.steps[0].formula.as_mut().unwrap().script = ours.clone();
+    s.run("dataflow.save", json!({ "dataflow": flow, "name": "Plant", "content": d })).unwrap();
+    let set = |s: &mut Session, flow: ObjectId, d: &[f64]| s.run("table.plant_densities", json!({ "table": id, "dataflow": flow, "densities": d })).map_err(|e| e.to_string());
+    let steps = s.undo_steps();
+    set(&mut s, flow, &[1.35, 1.4]).unwrap();
+    assert_eq!(s.undo_steps(), steps + 1, "one undo");
+    assert!(script(&s).1.contains("checked against the plant in June"));
+    assert_eq!(made(&s, &[]).waiting, [1.35], "worked out by the next run");
+    assert!(!table(&s, id).columns.iter().any(|c| c.name.starts_with("Plant\\1.30\\")), "1.30 is off the table at once");
+    assert_eq!((changed(&s).others, changed(&s).not_run.len()), (vec!["Plant".to_string()], 0), "out of date till it's run");
+    s.run_table(id, &[]).unwrap();
+    assert!(changed(&s).is_empty(), "{:?}", changed(&s));
+    let m = made(&s, &[]);
+    assert_eq!(m.at.iter().map(|a| a.density).collect::<Vec<_>>(), [1.35, 1.4]);
+    near(m.at[1].yields, 100.0 * 3000.0 / 5625.0, "1.40 is as it was");
+    // 1.35 takes what's lighter than it: the first fraction, and the second as it's taken at 1.35 itself.
+    near(m.at[0].yields, 100.0 * 3000.0 / 5625.0, "1.35 cuts at the middle of 1.30 to 1.40");
+    s.undo();
+    s.undo();
+    assert!(table(&s, id).column("Plant\\1.30\\yield").is_some() && script(&s).1 == ours, "taken back whole");
+    set(&mut s, flow, &[1.35, 1.4]).unwrap();
+    set(&mut s, flow, &[1.3, 1.4]).unwrap();
+    assert_eq!(script(&s).1, ours, "and back, word for word");
+
+    for (densities, why) in [(&[][..], "needs a density"), (&[1.4, 1.3], "rise from the lightest")] {
+        assert!(set(&mut s, flow, densities).unwrap_err().contains(why));
+    }
+    assert!(set(&mut s, numbers, &[1.4]).unwrap_err().contains("isn't a plant of this table"));
+    // Something else of the table reading a density keeps it on.
+    s.run_table(id, &[]).unwrap();
+    s.run("table.calculate", json!({ "table": id, "column": { "name": "best", "rule": { "by": "same", "total": "largest" }, "script": "def formula(row):\n    row.best = row[\"Plant\\\\1.40\\\\yield\"]\n" } })).unwrap();
+    let (before, steps) = (table(&s, id), s.undo_steps());
+    let why = set(&mut s, flow, &[1.3]).unwrap_err();
+    assert!(why.contains("best's formula reads Plant\\1.40\\"), "{why}");
+    assert!(table(&s, id) == before && s.undo_steps() == steps, "nothing changed");
+}
+
+/// The node of strip 1: the words above it, then its own.
+fn m_strip(t: &zd_core::Table) -> Vec<String> {
+    let levels = t.level_names();
+    let strip = levels.iter().position(|l| l == "strip").unwrap();
+    let words = |l: &str| if let zd_core::ColumnValues::Text(v) = &t.column(l).unwrap().values { v.clone() } else { panic!("words") };
+    let row = words("strip").iter().position(|w| w.as_deref() == Some("1")).unwrap();
+    levels[..=strip].iter().map(|l| words(l)[row].clone().unwrap_or_default()).collect()
+}

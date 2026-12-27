@@ -59,7 +59,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   its fraction set, which the blend reads before the Washability table. A curve that can't be is left empty and said.
 - **A plant on a table** (`builtin/plant.rs`, `Session::add_plant`, 0135) is a row dataflow and its Plant numbers, a folder a set
   density (`Plant\1.40\yield`). Its order of sums is in the formula and every number in the table; `floats_at` in `zd-script`
-  is only the spread cut. The blend doesn't read it until PL3.
+  is only the spread cut. A plant is known by the columns its dataflow writes (`plants_on`, `builtin/plant_made.rs`), never by a
+  flag; its densities change by `table.plant_densities`, which edits the formula's lines and takes the columns off. The blend
+  doesn't read it until PL3.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

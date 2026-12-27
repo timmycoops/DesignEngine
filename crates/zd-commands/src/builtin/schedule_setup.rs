@@ -1240,7 +1240,14 @@ pub fn schedule_table_state(project: &Project, log: &[crate::LogEntry], id: Obje
     if changed.gone > 0 {
         what.push(format!("{} of what it read {} gone", changed.gone, if changed.gone == 1 { "is" } else { "are" }));
     }
-    Some(format!("{} is out of date: {} since it ran. Run it on the Tables side, then Run again to schedule it as it is.", table.name, what.join(", ")))
+    let mut why = Vec::new();
+    if !what.is_empty() {
+        why.push(format!("{} since it ran", what.join(", ")));
+    }
+    if !changed.not_run.is_empty() {
+        why.push(format!("{} {} run yet", changed.not_run.join(", "), if changed.not_run.len() == 1 { "hasn't" } else { "haven't" }));
+    }
+    Some(format!("{} is out of date: {}. Run it on the Tables side, then Run again to schedule it as it is.", table.name, why.join("; ")))
 }
 
 /// The table a run scheduled (its id) and the revision it read, from one of its tables; none for a run before 0123's SS3.

@@ -851,11 +851,13 @@ pub struct ChangedSince {
     pub blocks: usize,
     pub others: Vec<String>,
     pub gone: usize,
+    /// Row dataflows put on its steps since, by name, which haven't run.
+    pub not_run: Vec<String>,
 }
 
 impl ChangedSince {
     pub fn is_empty(&self) -> bool {
-        self.blocks == 0 && self.others.is_empty() && self.gone == 0
+        self.blocks == 0 && self.others.is_empty() && self.gone == 0 && self.not_run.is_empty()
     }
 }
 

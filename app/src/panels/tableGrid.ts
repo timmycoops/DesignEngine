@@ -123,11 +123,11 @@ export function pastedLines(text: string): string[] {
 }
 
 /** What's changed since a table's run, in words; empty when nothing has (decision 4). */
-export function changedWords(c: { blocks: number; others: string[]; gone: number }): string {
+export function changedWords(c: { blocks: number; others: string[]; gone: number; not_run?: string[] }): string {
   const parts = [...(c.blocks ? [`${fmt(c.blocks)} block${c.blocks === 1 ? '' : 's'}`] : []), ...c.others, ...(c.gone ? [`${fmt(c.gone)} input${c.gone === 1 ? '' : 's'} deleted`] : [])];
-  if (parts.length === 0) return '';
-  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-  return `${list} changed since this table's run`;
+  const listed = (words: string[]) => (words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+  const waiting = c.not_run?.length ? `${listed(c.not_run)} ${c.not_run.length === 1 ? "hasn't" : "haven't"} run yet` : '';
+  return [...(parts.length ? [`${listed(parts)} changed since this table's run`] : []), ...(waiting ? [waiting] : [])].join('; ');
 }
 
 /**

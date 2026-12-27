@@ -552,6 +552,72 @@ export const addWasteAllocation = async (dataflow: string): Promise<ProjectSumma
   }
 };
 
+/** A plant put on a table (Plant step plan, 0135): the densities it can be set to, the washability it washes, the coal it's fed. */
+export interface PlantStep {
+  name: string;
+  densities: number[];
+  wash: string;
+  feed: string;
+  clean: string;
+}
+
+/** Puts a plant on a table: its numbers and its formula, after its steps, one undo; Run works its yields out. */
+export const addPlant = async (table: string, step: PlantStep): Promise<ProjectSummary> => {
+  if (!running.start('add a plant', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
+  try {
+    return await summaryAfter(await invoke<ProjectChanges>('add_plant', { table, step }));
+  } finally {
+    running.end();
+  }
+};
+
+/** A plant on a table: its step's dataflow, its numbers and the densities it can be set to. */
+export interface PlantOn {
+  name: string;
+  dataflow: string;
+  numbers: string | null;
+  densities: number[];
+}
+
+/** The plants on a table, in its steps' order. */
+export const tablePlants = (table: string) => invoke<PlantOn[]>('table_plants', { table });
+
+/** What a plant makes of the coal under a node, a density at a time, beside a perfect cut of the same coal. */
+export interface PlantMade {
+  plant: PlantOn;
+  /** Records with ROM coal, and its air-dried tonnes; those given no yield. */
+  records: number;
+  rom: number;
+  without: number;
+  without_tonnes: number;
+  /** Records with no dilution of their own, the plant's used. */
+  undiluted: number;
+  /** Whether the table has been run with it, and the densities put on since. */
+  ran: boolean;
+  waiting: number[];
+  at: {
+    density: number;
+    /** The lightest and densest it cuts at, as seams' numbers differ; the records whose cut a limit holds. */
+    cuts: [number, number] | null;
+    held: number;
+    yield: number | null;
+    ash: number | null;
+    product: number | null;
+    product_ar: number | null;
+    rejects: number | null;
+    near_gravity: number | null;
+    /** How much of each of `fractions` the coarse circuit keeps, %. */
+    kept: (number | null)[];
+  }[];
+  perfect: { density: number; yield: number; ash: number }[];
+  /** Each density fraction's share of the feed, %, the stone with the sinks. */
+  fractions: { label: string; share: number }[];
+  /** Why there's no perfect cut beside it, where its formula was changed past following. */
+  said: string | null;
+}
+
+export const plantMade = (table: string, dataflow: string, node: string[], when: Record<string, string>) => invoke<PlantMade>('plant_made', { table, dataflow, node, when });
+
 /** Where a table's washability comes from (0135): a yield and an ash grid a cut, cumulative floats, and the raw ash's. */
 export interface WashGrids {
   cuts: { density: number; yield: string; ash: string }[];
@@ -768,6 +834,8 @@ export interface ChangedSince {
   blocks: number;
   others: string[];
   gone: number;
+  /** Row dataflows put on its steps since, by name, which haven't run. */
+  not_run: string[];
 }
 
 export const reservesChanged = (object: string) => invoke<ChangedSince>('reserves_changed', { object });
@@ -3223,6 +3291,8 @@ export interface BenchConfig {
   checks: string | null;
   /** With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135). */
   washability: string | null;
+  /** With `--plant <project.zdp>`, a plant put on a table that has washability, run and looked at (0135). */
+  plant: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
   csv_mapping: string | null;

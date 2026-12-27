@@ -60,30 +60,35 @@ impl PlantStep {
         if self.name.trim().is_empty() || self.name.contains('\\') {
             return Err("a plant needs a name without a \\".into());
         }
-        if self.densities.is_empty() {
-            return Err("a plant needs a density it can be set to, such as 1.40".into());
-        }
-        if let Some(d) = self.densities.iter().find(|d| !(1.0..=3.0).contains(*d)) {
-            return Err(format!("{d} isn't a density a plant can be set to: they run from 1 to 3"));
-        }
-        if let Some(d) = self.densities.iter().find(|d| (*d * 1000.0 - (*d * 1000.0).round()).abs() > 1e-6) {
-            return Err(format!("{d} has more than three decimals, finer than a plant can be set"));
-        }
-        if self.densities.windows(2).any(|w| w[1] <= w[0]) {
-            return Err("the plant's densities must rise from the lightest, each once".into());
-        }
-        Ok(())
+        check_densities(&self.densities)
     }
 }
 
+/// Densities a plant can be set to: rising, each with a name of its own.
+pub(super) fn check_densities(densities: &[f64]) -> Result<(), String> {
+    if densities.is_empty() {
+        return Err("a plant needs a density it can be set to, such as 1.40".into());
+    }
+    if let Some(d) = densities.iter().find(|d| !(1.0..=3.0).contains(*d)) {
+        return Err(format!("{d} isn't a density a plant can be set to: they run from 1 to 3"));
+    }
+    if let Some(d) = densities.iter().find(|d| (*d * 1000.0 - (*d * 1000.0).round()).abs() > 1e-6) {
+        return Err(format!("{d} has more than three decimals, finer than a plant can be set"));
+    }
+    if densities.windows(2).any(|w| w[1] <= w[0]) {
+        return Err("the plant's densities must rise from the lightest, each once".into());
+    }
+    Ok(())
+}
+
 /// A set density as its columns' folder has it: `1.40`, `1.425`.
-fn set_at(density: f64) -> String {
+pub(super) fn set_at(density: f64) -> String {
     let words = format!("{density:.3}");
     words.strip_suffix('0').map(str::to_string).unwrap_or(words)
 }
 
 /// What each density writes: its name, unit and how it adds up. Ash by the tonnes made, never by the coal fed.
-fn writes(feed: &str) -> [(&'static str, &'static str, FieldRule); 6] {
+pub(super) fn writes(feed: &str) -> [(&'static str, &'static str, FieldRule); 6] {
     let by = |field: &str| FieldRule::WeightedBy(WeightBy::field(field));
     [
         ("yield", "%", by(feed)),
@@ -129,30 +134,29 @@ fn numbers_table(cuts: &[f64], seam: Option<&str>) -> ParameterTable {
     }
 }
 
+/// The formula's lines for one density. A density put on or taken off later is these lines, the rest left as a site has them.
+pub(super) fn density_lines(name: &str, density: f64) -> String {
+    let own = |what: &str| format!("row[{}]", quoted(&format!("{name}\\{}\\{what}", set_at(density))));
+    format!(
+        "    {}, {}, {} = made({}, shares, ash, densities, fines, fines_ash, p)\n    {}, {}, {} = tonnes_of(rom, {}, p)\n",
+        own("yield"),
+        own("ash"),
+        own("near_gravity"),
+        set_at(density),
+        own("product"),
+        own("product_ar"),
+        own("rejects"),
+        own("yield")
+    )
+}
+
 /// The formula: what each density makes of a record.
 fn plant_script(step: &PlantStep, set: &FractionSet) -> String {
     let labels = set.fractions();
     let of = |label: &str, what: &str| format!("row[{}]", quoted(&format!("{}\\{label}\\{what}", set.name)));
     let list = |what: &str| labels.iter().map(|l| of(l, what)).collect::<Vec<_>>().join(", ");
     let between: String = set.cuts.windows(2).map(|w| format!("{:?}, ", ((w[0] + w[1]) / 2.0 * 1e6).round() / 1e6)).collect();
-    let made: String = step
-        .densities
-        .iter()
-        .map(|&d| {
-            let own = |what: &str| format!("row[{}]", quoted(&format!("{}\\{}\\{what}", step.name.trim(), set_at(d))));
-            format!(
-                "    {}, {}, {} = made({}, shares, ash, densities, fines, fines_ash, p)\n    {}, {}, {} = tonnes_of(rom, {}, p)\n",
-                own("yield"),
-                own("ash"),
-                own("near_gravity"),
-                set_at(d),
-                own("product"),
-                own("product_ar"),
-                own("rejects"),
-                own("yield")
-            )
-        })
-        .collect();
+    let made: String = step.densities.iter().map(|&d| density_lines(step.name.trim(), d)).collect();
     let named: String = numbers(&set.cuts).iter().map(|(n, ..)| quoted(n)).collect::<Vec<_>>().join(", ");
     format!(
         r#"# What the plant makes of each record's coal at each density it can be set to, from its washability. Every number is in
@@ -541,6 +545,24 @@ mod tests {
             let started = std::time::Instant::now();
             let (out, _) = ran(&t, &set, &[1.3, 1.35, 1.4, 1.45, 1.5, 1.55, 1.6], numbers_table(&set.cuts, Some("seam")));
             println!("48,000 records at 7 densities in {:.2} s; yield at 1.40 {:.2} %", started.elapsed().as_secs_f64(), total(&out, "1.40\\yield").unwrap());
+        }
+        // What it makes of them, as the app shows it: read again at every pick, so it has to be quick.
+        let densities = [1.3, 1.35, 1.4, 1.45, 1.5, 1.55, 1.6];
+        let (mut out, _) = ran(&t, &set, &densities, numbers_table(&set.cuts, Some("seam")));
+        let mut project = zd_core::Project::new();
+        let mut put = |name: &str, body: Body| {
+            project.apply(zd_core::RunId::new(), vec![zd_core::Change::Create { name: name.into(), layer: "tables".into(), attributes: Default::default(), body }]).unwrap();
+            project.objects().find(|o| o.name == name).unwrap().id
+        };
+        let numbers = put("Plant numbers", Body::ParameterTable(Arc::new(numbers_table(&set.cuts, Some("seam")))));
+        let flow = put("Plant", Body::Dataflow(Arc::new(plant_flow(&PlantStep::at(&densities), &set, numbers))));
+        out.fraction_sets = vec![set.clone()];
+        out.steps = vec![serde_json::from_value(json!({ "kind": "rows", "dataflow": flow })).unwrap()];
+        let id = put("Big", Body::Table(Arc::new(out)));
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let made = super::super::plant_made(&project, id, flow, &[], &BTreeMap::new()).unwrap();
+            println!("what it makes of {} records in {:.0} ms; {} fractions, {} of a perfect cut", made.records, started.elapsed().as_secs_f64() * 1e3, made.fractions.len(), made.perfect.len());
         }
     }
 }
