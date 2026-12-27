@@ -47,8 +47,20 @@ impl Goods {
 
 /// A scenario's prices, a product each at the least; none where it has none. Refused where they don't read or a product has
 /// none: a blend by rank then goes on without them.
-fn prices_of(project: &Project, s: &Schedule, rows: &[ProductRows]) -> Result<Option<Vec<PriceRow>>, String> {
-    let Some(prices) = part_table(project, s.prices)?.map(|t| prices_from_table(&t)).transpose()?.filter(|p| !p.is_empty()) else { return Ok(None) };
+///
+/// One tried is a product's by its place on every date it has, still moving with its quality as it does on each.
+fn prices_of(project: &Project, s: &Schedule, rows: &[ProductRows], tried: Option<(usize, f64)>) -> Result<Option<Vec<PriceRow>>, String> {
+    let mut prices = part_table(project, s.prices)?.map(|t| prices_from_table(&t)).transpose()?.unwrap_or_default();
+    if let Some((k, tonne)) = tried {
+        let name = &rows[k].name;
+        if !prices.iter().any(|p| same(&p.product, name)) {
+            prices.insert(0, PriceRow { product: name.clone(), row: 0, from: None, tonne, moves: Vec::new() });
+        }
+        prices.iter_mut().filter(|p| same(&p.product, name)).for_each(|p| p.tonne = tonne);
+    }
+    if prices.is_empty() {
+        return Ok(None);
+    }
     if let Some(p) = prices.iter().find(|p| !rows.iter().any(|r| same(&r.name, &p.product))) {
         return Err(format!("prices row {}: {} isn't one of the products", p.row, p.product));
     }
@@ -58,10 +70,11 @@ fn prices_of(project: &Project, s: &Schedule, rows: &[ProductRows]) -> Result<Op
     }
 }
 
-/// Each period's products. `first` is the first period anything is made in.
-pub(super) fn goods(project: &Project, s: &Schedule, coal: &mut Coal, rows: &[ProductRows], plant: Option<&PlantRows>, first: usize) -> Result<Goods, String> {
-    let by_price = s.made_by == BY_PRICE;
-    let priced = prices_of(project, s, rows).and_then(|p| p.map(|p| moves_of(coal, rows, &p, first)).transpose());
+/// Each period's products. `first` is the first period anything is made in. With a price `tried` for one of them, by its
+/// place, they're made by price whichever way the scenario's are.
+pub(super) fn goods(project: &Project, s: &Schedule, coal: &mut Coal, rows: &[ProductRows], plant: Option<&PlantRows>, first: usize, tried: Option<(usize, f64)>) -> Result<Goods, String> {
+    let by_price = tried.is_some() || s.made_by == BY_PRICE;
+    let priced = prices_of(project, s, rows, tried).and_then(|p| p.map(|p| moves_of(coal, rows, &p, first)).transpose());
     let priced = match priced {
         Err(e) if by_price => return Err(e),
         Ok(None) if by_price => return Err("its products are made by price, and it has no prices yet: give each product one in its prices table".into()),

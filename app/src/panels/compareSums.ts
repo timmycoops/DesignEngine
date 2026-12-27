@@ -6,6 +6,7 @@
  */
 import type { BlendView } from '@/bridge';
 import { answerWords, campaignsOf, dayWords, leadView, oneOf, periodWords, sumOf, when } from './blendSums.ts';
+import { tonnePrice, worthSum } from './priceSums.ts';
 import { pilesOf, runSum } from './runSums.ts';
 
 const EMPTY = 1;
@@ -21,8 +22,8 @@ export interface CompareRow {
   words: string;
   /** Its product's place in `productsIn`, for its colour. */
   product: number | null;
-  unit: '' | 'kt' | '%';
-  /** A scenario each, in tonnes where the unit is kt; none where it has no such figure. */
+  unit: '' | 'kt' | '%' | '$M' | '$';
+  /** A scenario each, in tonnes where the unit is kt and $ where it's $M; none where it has no such figure. */
   values: (number | null)[];
   strong?: boolean;
   /** Another answer of the row above it. */
@@ -95,6 +96,10 @@ export function compareRows(all: readonly Compared[], base: number): CompareRow[
     row('coal', 'Coal dug', 'kt', (v) => sumOf(v, null).total),
     ...products.flatMap((p, k) => [row(`product:${p}`, p, 'kt', (v) => total(v, p), { product: k }), ...under(p)]),
     row('all', 'Product in all', 'kt', (v) => add(products.map((p) => total(v, p) ?? 0)), { strong: true }),
+    row('sells', 'Products sell for', '$M', (v) => worthSum(v)?.sells ?? null),
+    row('washing', 'Washing costs', '$M', (v) => worthSum(v)?.washing ?? null),
+    row('worth', 'Worth', '$M', (v) => worthSum(v)?.worth ?? null, { strong: true }),
+    row('tonne', views.every((v) => v.planned) ? 'Worth a ROM tonne washed' : views.some((v) => v.planned) ? 'Worth a ROM tonne' : 'Worth a ROM tonne dug', '$', (v) => worthSum(v)?.tonne ?? null),
     row('yield', 'Product from what was washed', '%', yieldOf),
     row('hours', 'Plant hours used', '%', (v) => runSum(v, null)?.used ?? null),
     row('waiting', 'Most coal waiting', 'kt', mostWaiting),
@@ -108,10 +113,12 @@ export function compareRows(all: readonly Compared[], base: number): CompareRow[
   return rows.filter((r) => r.values.some((v) => v !== null));
 }
 
-/** A figure as the table has it: kt to a tenth under ten, a share to a tenth, a count whole. */
+/** A figure as the table has it: kt to a tenth under ten, $M under a hundred, a share to a tenth, $ to the cent, a count whole. */
 export function figure(unit: CompareRow['unit'], value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '–';
   if (unit === '%') return value.toFixed(1);
+  if (unit === '$') return value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (unit === '$M') return (value / 1e6).toLocaleString('en-AU', Math.abs(value) < 1e8 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 });
   const n = unit === 'kt' ? value / 1000 : value;
   return n.toLocaleString('en-AU', unit === 'kt' && Math.abs(n) < 10 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 });
 }
@@ -138,13 +145,22 @@ export function unlike(base: Compared, other: Compared): string[] {
   if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
   const said = (view: BlendView, k: number) => {
     const p = view.products[k];
-    return JSON.stringify([p.highest_cut, p.specs.map((s) => [s.quality.trim().toLowerCase(), s.least, s.most]).sort()]);
+    return JSON.stringify([p.highest_cut, p.least ?? null, p.most ?? null, p.specs.map((s) => [s.quality.trim().toLowerCase(), s.least, s.most]).sort()]);
   };
   const shared = a.products.flatMap((p, k) => (placeOf(b, p.name) < 0 ? [] : [{ name: p.name, a: k, b: placeOf(b, p.name) }]));
   const limits = shared.filter((p) => said(a, p.a) !== said(b, p.b)).map((p) => p.name);
   if (limits.length) out.push(`${other.name} has other limits on ${limits.join(', ')}`);
   const ranks = (view: BlendView, of: 'a' | 'b') => [...shared].sort((x, y) => view.products[x[of]].rank - view.products[y[of]].rank).map((p) => p.name).join();
   if (ranks(a, 'a') !== ranks(b, 'b')) out.push(`${other.name} ranks its products otherwise`);
+  // What sets their money apart; with no prices in either there's none.
+  const its = (name: string) => `${name}'${/s$/i.test(name) ? '' : 's'}`;
+  if (!!a.by_price !== !!b.by_price) out.push(`${its(other.name)} products are made by ${b.by_price ? 'price' : 'rank'}, ${its(base.name)} by ${a.by_price ? 'price' : 'rank'}`);
+  if (a.valued && b.valued) {
+    const sells = (view: BlendView, k: number) => JSON.stringify((view.products[k].prices ?? []).map((p) => [p.from, p.price, p.moves.map(([q, at, off]) => [q.trim().toLowerCase(), at, off]).sort()]));
+    const prices = shared.filter((p) => sells(a, p.a) !== sells(b, p.b)).map((p) => p.name);
+    if (prices.length) out.push(`${other.name} has other prices for ${prices.join(', ')}`);
+    if (a.wash_cost !== b.wash_cost) out.push(`Washing costs ${other.name} ${tonnePrice(b.wash_cost)} a ROM tonne, ${base.name} ${tonnePrice(a.wash_cost)}`);
+  } else if (a.valued !== b.valued && (a.valued || b.valued)) out.push(`${its((a.valued ? other : base).name)} products have no prices, so it has no worth to compare`);
   const [gone, more] = [a.products.filter((p) => placeOf(b, p.name) < 0), b.products.filter((p) => placeOf(a, p.name) < 0)];
   if (gone.length) out.push(`${other.name} doesn't make ${gone.map((p) => p.name).join(', ')}`);
   if (more.length) out.push(`${base.name} doesn't make ${more.map((p) => p.name).join(', ')}`);

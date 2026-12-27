@@ -5,7 +5,7 @@
 //! 1.4 and sinks 40 % at 50 %; L floats 50 % at 12 % and sinks 50 % at 40 %. Coking is ash at most 10, Thermal at most 42.
 
 use serde_json::json;
-use zd_commands::builtin::{schedule_blend_state, schedule_blend_view, schedule_setup};
+use zd_commands::builtin::{BlendWay, schedule_blend_state, schedule_blend_view, schedule_setup, schedule_try_prices};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -241,6 +241,77 @@ fn the_plan_by_price_pays_for_its_washing() {
     all_said(&blend(&mut s, id), &["the campaign plan is worth $0", "left unwashed, as what it makes is worth less than washing costs: U, 48,000 t; L, 24,000 t"]);
     // With no hours there's no plan by rank beside it.
     assert!(gone(&s) && schedule_blend_view(s.project(), id).unwrap().beside.is_none());
+}
+
+fn way_is(w: &BlendWay, made: &[f64], worth: f64, within: (f64, f64)) {
+    near(&w.made.iter().map(|x| Some(*x)).collect::<Vec<_>>(), made, within.0);
+    assert!((w.worth - worth).abs() <= within.1, "{w:?} is not worth {worth}");
+}
+
+/// Coking at $100. With thermal at $150 all 72 kt is thermal. At $90 what makes the most is all of it sold and as much of it
+/// coking as the ash allows: in January 10x + 42 (48 - x) = 1,204.8, so x = 25.35 kt, and in February 12.45. By rank it's
+/// 41.92 kt of coking and 13.6 of thermal whatever thermal sells for. The scenario's own thermal, $150 then $90 from February,
+/// gives way on both dates.
+#[test]
+fn prices_are_tried_and_nothing_is_written() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    given(&mut s, id, PRODUCTS, "product,from,price\nCoking,,100\nThermal,,150\nThermal,2027-02-01,90\n", "rank");
+    let before = (s.project().generation(), s.project().objects().count());
+    let t = schedule_try_prices(s.project(), id, "month", " thermal", &[90.0, 150.0]).unwrap();
+    assert_eq!((t.product, t.answer, t.by.as_str(), t.tries.len()), (1, "ideal", "month", 2));
+    assert_eq!(t.products, ["Coking", "Thermal"]);
+    let close = (0.1, DOLLARS);
+    way_is(&t.tries[0].by_price, &[37_800.0, 34_200.0], 6_858_000.0, close);
+    way_is(&t.tries[0].by_rank, &[41_920.0, 13_600.0], 5_416_000.0, close);
+    way_is(&t.tries[1].by_price, &[0.0, 72_000.0], 10_800_000.0, close);
+    way_is(&t.tries[1].by_rank, &[41_920.0, 13_600.0], 6_232_000.0, close);
+    assert_eq!((s.project().generation(), s.project().objects().count()), before);
+    assert!(!schedule_blend_state(s.project(), id).unwrap().blended);
+
+    // Still moving with its ash: $1 off for each one over 25 is $149.9 a tonne in January and $149.6 in February.
+    priced(&mut s, id, "product,price,quality,base,off per 1\nCoking,100,,,\nThermal,90,ash,25,1\n", "rank");
+    let t = schedule_try_prices(s.project(), id, "month", "Thermal", &[150.0]).unwrap();
+    way_is(&t.tries[0].by_price, &[0.0, 72_000.0], 48_000.0 * 149.9 + 24_000.0 * 149.6, close);
+
+    // One with no price of its own can be tried; the others need theirs.
+    priced(&mut s, id, "product,price\nCoking,100\n", "rank");
+    way_is(&schedule_try_prices(s.project(), id, "", "Thermal", &[150.0]).unwrap().tries[0].by_price, &[0.0, 72_000.0], 10_800_000.0, close);
+    let refused = |product: &str, prices: &[f64], why: &str| {
+        let e = schedule_try_prices(s.project(), id, "", product, prices).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    };
+    refused("Coking", &[100.0], "Thermal has no price and other products have: give it one too");
+    refused("PCI", &[100.0], "Base: PCI isn't one of its products");
+    refused("Thermal", &[], "try 1 to 9 prices at once, not 0");
+    refused("Thermal", &[1.0; 10], "try 1 to 9 prices at once, not 10");
+    refused("Thermal", &[-1.0], "a price tried is -1: $ a tonne, 0 or more");
+}
+
+/// A price tried comes to what the scenario's own blend does at it, with the plant's hours and piles and without. With them,
+/// by rank it's 28.8 kt of coking and 12 of thermal less $360,000 of washing: $2,760,000 with thermal at $20.
+#[test]
+fn a_price_tried_is_the_blend_at_it() {
+    let mut s = session();
+    let id = mine(&mut s, [""; 4]);
+    given(&mut s, id, PRODUCTS, "product,price\nCoking,100\nThermal,150\n", "price");
+    for rate in ["1000", ""] {
+        plant_is(&mut s, id, rate, "5");
+        blend(&mut s, id);
+        let v = schedule_blend_view(s.project(), id).unwrap();
+        assert_eq!((v.wash_cost, v.products[1].prices[0].price), (5.0, 150.0));
+        let t = schedule_try_prices(s.project(), id, "", "Thermal", &[20.0, 150.0]).unwrap();
+        assert_eq!((t.answer, t.by.as_str()), ("plan", v.state.by.as_str()));
+        let sum = |f: &dyn Fn(&zd_commands::builtin::BlendPeriod) -> f64| v.periods.iter().map(f).sum::<f64>();
+        let made: Vec<f64> = (0..2).map(|k| sum(&|p| p.made[k].plan.as_ref().unwrap().tonnes)).collect();
+        let worth = sum(&|p| p.made.iter().map(|m| m.plan.as_ref().unwrap().value).sum::<f64>() - p.washing.as_ref().unwrap().plan.unwrap());
+        way_is(&t.tries[1].by_price, &made, worth, (0.1, DOLLARS));
+        if let Some(b) = v.beside {
+            way_is(&t.tries[1].by_rank, &b.rank.made, b.rank.worth, (0.1, DOLLARS));
+            way_is(&t.tries[0].by_rank, &[28_800.0, 12_000.0], 2_760_000.0, (10.0, 1_000.0));
+            assert!(t.tries.iter().all(|t| t.rank_kept || t.by_price.worth >= t.by_rank.worth - DOLLARS));
+        }
+    }
 }
 
 #[test]

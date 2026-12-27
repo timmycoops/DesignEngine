@@ -3,9 +3,10 @@
 
 use serde::Serialize;
 use zd_core::{Body, ColumnValues, ObjectId, Project, Table};
-use zd_sched::blend_inputs::approximate;
+use zd_sched::blend_inputs::{approximate, plant_from_table, products_from_table};
+use zd_sched::price_inputs::prices_from_table;
 
-use super::schedule_blend::{BlendState, CAMPAIGNS_TABLE, EVEN_WASH_COST, PLANT_WASHED_AT, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
+use super::schedule_blend::{BlendState, CAMPAIGNS_TABLE, EVEN_WASH_COST, PLANT_WASHED_AT, RUN_TABLES, blend_table, blend_tables, part_table, same, schedule_blend_state};
 use super::schedule_blend_plant::{BlendPlant, plant_on};
 use super::schedule_blend_price::{WASHING, WORTH_TABLE};
 use super::schedule_results::{numbers, words};
@@ -33,6 +34,18 @@ pub struct BlendProduct {
     /// The cuts its coal is washed at give the highest one its cut lets in; none where its cut is under them all.
     pub cut_read_as: Option<f64>,
     pub specs: Vec<BlendSpec>,
+    /// The tonnes a month a contract wants of it and the most that sells, and its prices, as its tables have them now.
+    pub least: Option<f64>,
+    pub most: Option<f64>,
+    pub prices: Vec<BlendPrice>,
+}
+
+/// A product's price from a date, none from the start, and how it moves: each quality's name, base and $ off for each one over.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendPrice {
+    pub from: Option<String>,
+    pub price: f64,
+    pub moves: Vec<(String, f64, f64)>,
 }
 
 /// What a spec came to in a period.
@@ -269,6 +282,8 @@ pub struct BlendView {
     pub valued: bool,
     /// By price with a feed rate, the plan by price beside the same by rank.
     pub beside: Option<BlendBeside>,
+    /// $ a tonne of coal fed to the plant, as its table has it now.
+    pub wash_cost: f64,
     /// The plant on its table, whether or not the blend is of its yields.
     pub plant: Option<BlendPlant>,
     pub qualities: Vec<BlendQuality>,
@@ -331,10 +346,13 @@ fn once(names: &[String]) -> Vec<String> {
 /// A scenario's blend for the Blend page; with none, its state alone.
 pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView, String> {
     let state = schedule_blend_state(project, id)?;
-    let mut plant = match project.object(id).map(|o| &o.body) {
-        Some(Body::Schedule(s)) => s.table.and_then(|t| plant_on(project, t)),
-        _ => None,
-    };
+    let Some(Body::Schedule(schedule)) = project.object(id).map(|o| &o.body) else { return Err(format!("no schedule {id}")) };
+    let mut plant = schedule.table.and_then(|t| plant_on(project, t));
+    // What its tables say now, of what a blend doesn't write down; one that doesn't read is refused as it's blended.
+    let part = |id| part_table(project, id).ok().flatten();
+    let rows = part(schedule.products).and_then(|t| products_from_table(&t).ok()).unwrap_or_default();
+    let sells = part(schedule.prices).and_then(|t| prices_from_table(&t).ok()).unwrap_or_default();
+    let wash_cost = part(schedule.plant).and_then(|t| plant_from_table(&t).ok()).map_or(0.0, |p| p.wash_cost);
     let tables = blend_tables(project, id);
     let of = |what: &str| tables.iter().find(|t| t.0 == what).map(|t| Read(t.1));
     // One written by an older build is blended again before it's shown.
@@ -360,6 +378,9 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
             highest_cut: highest[k],
             cut_read_as: highest[k].and_then(read_as),
             specs: (0..s_quality.len()).filter(|r| s_period[*r] == first && s_product[*r] == *name).map(|r| BlendSpec { quality: s_quality[r].clone(), least: least[r], most: most[r] }).collect(),
+            least: rows.iter().find(|r| same(&r.name, name)).and_then(|r| r.least),
+            most: rows.iter().find(|r| same(&r.name, name)).and_then(|r| r.most),
+            prices: sells.iter().filter(|p| same(&p.product, name)).map(|p| BlendPrice { from: p.from.map(|d| d.to_string()), price: p.tonne, moves: p.moves.iter().map(|m| (m.quality.clone(), m.base, m.off)).collect() }).collect(),
         })
         .collect::<Vec<_>>();
 
@@ -468,7 +489,7 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
     }
     let in_money = |t: &Read<'_>, name: &str| t.0.columns.iter().any(|c| c.name == name && c.unit == "$");
     let (by_price, plan_by_price) = (in_money(&p, "Highest cut costs"), in_money(&s, "Plan worth of easing by one"));
-    Ok(BlendView { state, planned, rated, by_price, plan_by_price, valued, beside, plant, qualities, products, periods })
+    Ok(BlendView { state, planned, rated, by_price, plan_by_price, valued, beside, wash_cost, plant, qualities, products, periods })
 }
 
 /// The plan by price and the same by rank as written, by the products' order.

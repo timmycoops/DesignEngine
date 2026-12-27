@@ -593,6 +593,12 @@ def a_scenario_is_blended():
     s.run("schedule.blend", schedule=scenario)
     made = s.blend("Base")["products"]["columns"]
     assert made["Price"] == [100] and abs(made["Value"][0] - (7000 + 14000 / 38) * 99) < 10, made
+    # Tried at $50 and $200 (PC3), $49 and $199 at 10 %, and nothing written.
+    objects = len(s.objects())
+    tried = s.try_prices("Base", "coking", [50, 200])
+    assert [t["price"] for t in tried["tries"]] == [50, 200] and tried["answer"] == "ideal" and tried["by"] == "reporting", tried
+    assert all(abs(t["by_price"]["worth"] - (7000 + 14000 / 38) * net) < 10 for t, net in zip(tried["tries"], (49, 199))), tried
+    assert len(s.objects()) == objects and s.blend("Base")["products"]["columns"] == made
     s.run("schedule.set", schedule=scenario, made_by="rank")
     # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %. A new one runs at
     # 800 t/h (CB4), so it's done in 12.5 of March's 620 hours, and its products are railed at 10 % moisture, not 9.

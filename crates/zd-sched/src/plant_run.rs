@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use chrono::{Datelike, Months, NaiveDate};
 
-use crate::blend::{Product, Solver, Source, by_price};
+use crate::blend::{Blend, Product, Solver, Source, by_price};
 use crate::calendar::{Timeline, UnitClock};
 use crate::campaign::{Ahead, Coming, Dug, Limits, NEAR, Plan, Plant, in_order, may_end, plan_from, worth_kept};
 
@@ -217,27 +217,48 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Vec<Product>], plant: &Plant, wo
     if !products.iter().any(|p| by_price(p)) {
         return Ok(Run { ran: run(coal, products, plant, works, solver, None)?, beside: None });
     }
-    let ranked: Vec<Vec<Product>> = products.iter().map(|p| p.iter().map(|p| Product { price: None, ..p.clone() }).collect()).collect();
+    Ok(plant_runs(coal, &[products], plant, works, solver)?.swap_remove(0))
+}
+
+/// The same by price at each of several prices, side by side: `ways` are each period's products at each, alike but for
+/// their prices. By rank none of those has a say, so that run is worked once and valued at each.
+pub fn plant_runs(coal: &Supply<'_>, ways: &[&[Vec<Product>]], plant: &Plant, works: &Works<'_>, solver: &(dyn Solver + Sync)) -> Result<Vec<Run>, (usize, String)> {
+    let Some(first) = ways.first() else { return Ok(Vec::new()) };
+    let ranked = by_rank(first);
     let (priced, ranked) = std::thread::scope(|scope| {
         let rank = scope.spawn(|| run(coal, &ranked, plant, works, solver, None));
-        let price = coming(coal, products, plant, works, solver).map_err(|e| (0, e)).and_then(|ahead| run(coal, products, plant, works, solver, Some(&ahead)));
-        (price, rank.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+        let price = |products: &[Vec<Product>]| coming(coal, products, plant, works, solver).map_err(|e| (0, e)).and_then(|ahead| run(coal, products, plant, works, solver, Some(&ahead)));
+        let priced: Vec<_> = ways.iter().map(|products| scope.spawn(move || price(products))).collect();
+        let done = |e| std::panic::resume_unwind(e);
+        (priced.into_iter().map(|p| p.join().unwrap_or_else(done)).collect::<Result<Vec<_>, _>>(), rank.join().unwrap_or_else(done))
     });
     let (priced, ranked) = (priced?, ranked?);
-    let (by_price, by_rank) = (total(&priced, products), total(&ranked, products));
     // Two runs are as short as each other within what the campaigns are chosen to.
     let near = NEAR * coal.start.iter().chain(coal.dug.iter().flat_map(|d| d.values())).map(Heap::tonnes).sum::<f64>();
-    let rank_kept = if (by_price.all_short() - by_rank.all_short()).abs() > near { by_rank.all_short() < by_price.all_short() } else { by_rank.worth > by_price.worth };
-    Ok(Run { ran: if rank_kept { ranked } else { priced }, beside: Some(Beside { by_price, by_rank, rank_kept }) })
+    let better = |(priced, products): (Vec<Ran>, &&[Vec<Product>])| {
+        let (by_price, by_rank) = (total(&priced, products), total(&ranked, products));
+        let rank_kept = if (by_price.all_short() - by_rank.all_short()).abs() > near { by_rank.all_short() < by_price.all_short() } else { by_rank.worth > by_price.worth };
+        Run { ran: if rank_kept { ranked.clone() } else { priced }, beside: Some(Beside { by_price, by_rank, rank_kept }) }
+    };
+    Ok(priced.into_iter().zip(ways).map(better).collect())
+}
+
+/// Each period's products as they're made by rank: with no prices.
+pub fn by_rank(products: &[Vec<Product>]) -> Vec<Vec<Product>> {
+    products.iter().map(|p| p.iter().map(|p| Product { price: None, ..p.clone() }).collect()).collect()
 }
 
 /// What a run made, what it's worth at each period's prices, and what it's short of.
 fn total(ran: &[Ran], products: &[Vec<Product>]) -> Total {
-    let none = || vec![0.0; products[0].len()];
+    total_of(products[0].len(), ran.iter().map(|r| (&r.plan.blend, r.sources.as_slice(), products[r.period].as_slice())))
+}
+
+/// The same of any blends, a period each: what was made, of which sources, and its products with their prices.
+pub fn total_of<'a>(products: usize, periods: impl Iterator<Item = (&'a Blend, &'a [Source], &'a [Product])>) -> Total {
+    let none = || vec![0.0; products];
     let mut out = Total { made: none(), value: none(), washing: 0.0, worth: 0.0, short: none() };
-    for r in ran {
-        let (blend, products) = (&r.plan.blend, &products[r.period]);
-        out.washing += blend.washed(&r.sources).iter().zip(&r.sources).map(|(t, s)| t * s.wash_cost).sum::<f64>();
+    for (blend, sources, products) in periods {
+        out.washing += blend.washed(sources).iter().zip(sources).map(|(t, s)| t * s.wash_cost).sum::<f64>();
         for (k, value) in blend.sells_for(products).into_iter().enumerate() {
             out.value[k] += value;
             out.made[k] += blend.products[k].tonnes;

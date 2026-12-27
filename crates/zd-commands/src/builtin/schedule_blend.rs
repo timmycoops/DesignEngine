@@ -516,37 +516,73 @@ impl Month {
     }
 }
 
-/// Every period's blend, and a plan by price beside the same by rank. Periods are solved side by side, a thread each up to the machine's: each is its own programme.
-fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], goods: &Goods, plant: Option<&PlantRows>, rated: Option<&Rated>) -> Result<(Vec<Month>, Option<Beside>), String> {
-    let products = goods.chosen();
-    let stone: Vec<Vec<f64>> = feeds.iter().map(|f| coal.qualities.iter().map(|q| f.stone_qualities.iter().find(|(k, _)| same(k, q)).map_or(0.0, |(_, x)| *x)).collect()).collect();
-    let mut order: Vec<usize> = (0..coal.sources.len()).collect();
-    order.sort_by_key(|s| (coal.sources[*s].first, coal.sources[*s].feed, coal.sources[*s].bypass));
-    let water = plant.and_then(|p| p.moisture).map_or_else(Water::default, |m| m.water());
-    // A source's coal as it's blended, and whether some of its curves' cuts were lost to mixing them.
-    let source = |s: usize, coal_of: &BTreeMap<usize, f64>, dirt: f64, tonnes: f64| -> (Source, bool) {
+/// How a source's coal is mixed into what's blended, and the order sources are taken in.
+pub(super) struct Mixer<'a> {
+    coal: &'a Coal,
+    rows: &'a [ProductRows],
+    /// The stone's qualities, a feed each.
+    stone: Vec<Vec<f64>>,
+    pub(super) order: Vec<usize>,
+    water: Water,
+    wash_cost: f64,
+}
+
+impl<'a> Mixer<'a> {
+    pub(super) fn new(coal: &'a Coal, feeds: &[Feed], rows: &'a [ProductRows], plant: Option<&PlantRows>) -> Self {
+        let stone = feeds.iter().map(|f| coal.qualities.iter().map(|q| f.stone_qualities.iter().find(|(k, _)| same(k, q)).map_or(0.0, |(_, x)| *x)).collect()).collect();
+        let mut order: Vec<usize> = (0..coal.sources.len()).collect();
+        order.sort_by_key(|s| (coal.sources[*s].first, coal.sources[*s].feed, coal.sources[*s].bypass));
+        Mixer { coal, rows, stone, order, water: plant.and_then(|p| p.moisture).map_or_else(Water::default, |m| m.water()), wash_cost: plant.map_or(0.0, |p| p.wash_cost) }
+    }
+
+    /// A source's coal as it's blended, and whether some of its curves' cuts were lost to mixing them.
+    fn source(&self, s: usize, coal_of: &BTreeMap<usize, f64>, dirt: f64, tonnes: f64) -> (Source, bool) {
+        let coal = self.coal;
         let a = &coal.sources[s];
         let curves: Vec<(f64, &Curve)> = coal_of.iter().map(|(c, t)| (*t, &coal.curves[*c])).collect();
-        let (mut fractions, lost) = mix(&curves, Some((dirt, stone[a.feed].as_slice())), coal.qualities.len());
+        let (mut fractions, lost) = mix(&curves, Some((dirt, self.stone[a.feed].as_slice())), coal.qualities.len());
         if fractions.is_empty() {
             // All of it coal the plant gives no yield: a source of none.
             fractions.push(Fraction { to: None, mass: 1.0, qualities: vec![0.0; coal.qualities.len()] });
         }
         // A plant's yields have its losses in them, and a perfect cut has none.
         let own = coal.plant.as_ref();
-        let efficiency = rows.iter().map(|p| if own.is_some() { 1.0 } else { p.efficiency }).collect();
-        (Source { name: a.name.clone(), tonnes, fractions, bypass: a.bypass, efficiency, water, plant: own.map(|p| p.makes(coal_of.iter())), wash_cost: goods.wash_cost }, lost > 0)
-    };
+        let efficiency = self.rows.iter().map(|p| if own.is_some() { 1.0 } else { p.efficiency }).collect();
+        (Source { name: a.name.clone(), tonnes, fractions, bypass: a.bypass, efficiency, water: self.water, plant: own.map(|p| p.makes(coal_of.iter())), wash_cost: self.wash_cost }, lost > 0)
+    }
+
+    pub(super) fn on_pile(&self, s: usize, h: &Heap) -> Source {
+        self.source(s, &h.coal, h.stone, h.tonnes()).0
+    }
+
+    /// The sources dug in a period, which each is, and how many lost some of their curves' cuts.
+    pub(super) fn dug_in(&self, period: usize) -> (Vec<usize>, Vec<Source>, usize) {
+        let (mut of, mut sources, mut cuts_lost) = (Vec::new(), Vec::new(), 0);
+        for &s in &self.order {
+            let Some(fed) = self.coal.fed.get(&(period, s)) else { continue };
+            let (its, lost) = self.source(s, &fed.coal, fed.stone, fed.tonnes - fed.no_yield);
+            cuts_lost += usize::from(lost);
+            of.push(s);
+            sources.push(its);
+        }
+        (of, sources, cuts_lost)
+    }
+
+    /// The same as the plant's campaigns are planned from.
+    pub(super) fn to_plan(&self, period: usize, of: &[usize], sources: Vec<Source>) -> Dug {
+        let edges = &self.coal.periods;
+        Dug { sources, group: of.iter().map(|s| self.coal.sources[*s].group).collect(), days: (edges.ends[period] - edges.edges[period]) / 24.0, limits: None }
+    }
+}
+
+/// Every period's blend, and a plan by price beside the same by rank. Periods are solved side by side, a thread each up to the machine's: each is its own programme.
+fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], goods: &Goods, plant: Option<&PlantRows>, rated: Option<&Rated>) -> Result<(Vec<Month>, Option<Beside>), String> {
+    let products = goods.chosen();
+    let mixer = Mixer::new(coal, feeds, rows, plant);
     let empty = |period: usize| Month { period, of: Vec::new(), sources: Vec::new(), blend: Blend { products: Vec::new(), sources: Vec::new() }, best: None, cuts_lost: 0, plan: None, even: None, ran: None };
     let one = |period: usize| -> Result<Option<Month>, String> {
-        let mut m = empty(period);
-        for &s in &order {
-            let Some(fed) = coal.fed.get(&(period, s)) else { continue };
-            let (its, lost) = source(s, &fed.coal, fed.stone, fed.tonnes - fed.no_yield);
-            m.cuts_lost += usize::from(lost);
-            m.of.push(s);
-            m.sources.push(its);
-        }
+        let (of, sources, cuts_lost) = mixer.dug_in(period);
+        let mut m = Month { of, sources, cuts_lost, ..empty(period) };
         if m.sources.is_empty() {
             return Ok(None);
         }
@@ -558,8 +594,7 @@ fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], goods: &Goods, pla
     };
     let mut months: Vec<Month> = zd_sched::side_by_side(coal.fed.keys().next_back().map_or(0, |k| k.0 + 1), one).into_iter().filter_map(Result::transpose).collect::<Result<_, _>>()?;
     let Some(plant) = plant else { return Ok((months, None)) };
-    let days = |p: usize| (coal.periods.ends[p] - coal.periods.edges[p]) / 24.0;
-    let dug: Vec<Dug> = months.iter().map(|m| Dug { sources: m.sources.clone(), group: m.of.iter().map(|s| coal.sources[*s].group).collect(), days: days(m.period), limits: None }).collect();
+    let dug: Vec<Dug> = months.iter().map(|m| mixer.to_plan(m.period, &m.of, m.sources.clone())).collect();
     let of_dug: Vec<Vec<Product>> = months.iter().map(|m| products[m.period].clone()).collect();
     let even = || campaign_plans(&dug, &of_dug, &plant.plant, &Highs).map_err(|(n, e)| format!("{}: {e}", coal.periods.labels[months[n].period]));
     let Some(rated) = rated else {
@@ -570,20 +605,20 @@ fn blended(coal: &Coal, feeds: &[Feed], rows: &[ProductRows], goods: &Goods, pla
     // The two side by side: the run goes a period after another, so it's the longer.
     let (evens, runs) = std::thread::scope(|scope| {
         let evens = scope.spawn(even);
-        let runs = ran(coal, &order, &products, plant, rated, &|s, h| source(s, &h.coal, h.stone, h.tonnes()).0);
+        let runs = ran(coal, &mixer.order, &[&products], plant, rated, &|s, h| mixer.on_pile(s, h));
         (evens.join().expect("a plan's thread"), runs)
     });
     months.iter_mut().zip(evens?).for_each(|(m, p)| m.even = Some(p));
     let mut dug: BTreeMap<usize, Month> = months.into_iter().map(|m| (m.period, m)).collect();
     let nothing = || rows.iter().map(|_| Made { tonnes: 0.0, qualities: vec![None; coal.qualities.len()], parts: Vec::new(), specs: Vec::new(), unmet: Vec::new(), cut_adds: 0.0, open: true }).collect();
-    let runs = runs?;
+    let runs = runs?.swap_remove(0);
     let months = runs
         .ran
         .into_iter()
         .map(|r| {
             let none = || Blend { products: nothing(), sources: Vec::new() };
             let m = dug.remove(&r.period).unwrap_or_else(|| Month { blend: none(), best: coal.plant.as_ref().map(|_| AtDensities { blend: none(), washed: Vec::new() }), ..empty(r.period) });
-            Month { plan: Some(r.plan.clone()), ran: None, ..m }.with(r.of.iter().map(|k| order[*k]).collect(), &r.sources).holding(r)
+            Month { plan: Some(r.plan.clone()), ran: None, ..m }.with(r.of.iter().map(|k| mixer.order[*k]).collect(), &r.sources).holding(r)
         })
         .collect();
     Ok((months, runs.beside))
@@ -1284,6 +1319,33 @@ pub fn schedule_blend_state(project: &Project, id: ObjectId) -> Result<BlendStat
     Ok(BlendState { blended: true, by, changed, mode: s.blend.clone() })
 }
 
+/// Everything a scenario's blend is worked from, read.
+pub(super) struct Worked {
+    pub(super) feeds: Vec<Feed>,
+    pub(super) rows: Vec<ProductRows>,
+    wash: Washability,
+    pub(super) plant: Option<PlantRows>,
+    pub(super) coal: Coal,
+    /// The plant's hours, piles and trains, where it has a feed rate.
+    pub(super) run: Option<Rated>,
+    /// The first period anything is made in.
+    pub(super) first: usize,
+}
+
+pub(super) fn worked(project: &Project, o: &Object, s: &Schedule, by: &str) -> Result<Worked, String> {
+    let needs = |id: Option<ObjectId>, what: &str| part_table(project, id).and_then(|t| t.ok_or_else(|| format!("it has no {what} table yet")));
+    let feeds = feed_from_table(&needs(s.feed, "feed")?)?;
+    let rows = products_from_table(&needs(s.products, "products")?)?;
+    // Without one, the reserves table's own fraction sets are all there is.
+    let wash = part_table(project, s.washability)?.map_or_else(|| Ok(Washability::default()), |t| washability_from_table(&t))?;
+    let plant = part_table(project, s.plant)?.map(|t| plant_from_table(&t)).transpose()?;
+    let coal = coal_dug(project, o, s, by, &Given { feeds: &feeds, products: &rows, wash: &wash, plant: plant.as_ref() })?;
+    let run = plant.as_ref().map(|p| rated(project, s, p, &coal, &rows)).transpose()?.flatten();
+    // On from the first coal dug, or from the start where there's something on a pile.
+    let first = if run.as_ref().is_some_and(Rated::has_stock) { 0 } else { coal.fed.keys().next().map_or(0, |k| k.0) };
+    Ok(Worked { feeds, rows, wash, plant, coal, run, first })
+}
+
 impl Command for BlendSchedule {
     type Params = BlendScheduleParams;
     const NAME: &'static str = "schedule.blend";
@@ -1315,17 +1377,8 @@ impl Command for BlendSchedule {
         let project = inputs.project();
         let by = p.by.trim().to_lowercase();
         let invalid = |e: String| CommandError::Invalid(format!("{}: {e}", o.name));
-        let needs = |id: Option<ObjectId>, what: &str| part_table(project, id).and_then(|t| t.ok_or_else(|| format!("it has no {what} table yet"))).map_err(invalid);
-        let feeds = feed_from_table(&needs(s.feed, "feed")?).map_err(invalid)?;
-        let rows = products_from_table(&needs(s.products, "products")?).map_err(invalid)?;
-        // Without one, the reserves table's own fraction sets are all there is.
-        let wash = part_table(project, s.washability).and_then(|t| t.map_or_else(|| Ok(Washability::default()), |t| washability_from_table(&t))).map_err(invalid)?;
-        let plant = part_table(project, s.plant).and_then(|t| t.map(|t| plant_from_table(&t)).transpose()).map_err(invalid)?;
-        let mut coal = coal_dug(project, o, s, &by, &Given { feeds: &feeds, products: &rows, wash: &wash, plant: plant.as_ref() }).map_err(invalid)?;
-        let run = plant.as_ref().map(|p| rated(project, s, p, &coal, &rows)).transpose().map_err(invalid)?.flatten();
-        // On from the first coal dug, or from the start where there's something on a pile.
-        let first = if run.as_ref().is_some_and(Rated::has_stock) { 0 } else { coal.fed.keys().next().map_or(0, |k| k.0) };
-        let mut goods = goods(project, s, &mut coal, &rows, plant.as_ref(), first).map_err(invalid)?;
+        let Worked { feeds, rows, wash, plant, mut coal, run, first } = worked(project, o, s, &by).map_err(invalid)?;
+        let mut goods = goods(project, s, &mut coal, &rows, plant.as_ref(), first, None).map_err(invalid)?;
         let (months, beside) = blended(&coal, &feeds, &rows, &goods, plant.as_ref(), run.as_ref()).map_err(invalid)?;
         goods.beside = beside;
         // A source on a pile and not dug in a period has a row in it, of nothing dug.

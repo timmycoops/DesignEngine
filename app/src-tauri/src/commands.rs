@@ -360,6 +360,19 @@ pub async fn schedule_blend_fractions(schedule: ObjectId, source: String, period
     .await?
 }
 
+/// A scenario's coal blended at several prices of one product (decision 0135, PC3): nothing is written, and the project isn't
+/// held while it's worked, so the app goes on as it was.
+#[tauri::command]
+pub async fn schedule_try_prices(schedule: ObjectId, by: String, product: String, prices: Vec<f64>, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlendTries, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let project = app.lock().session.shared();
+        let tried = zd_commands::builtin::schedule_try_prices(&project, schedule, &by, &product, &prices);
+        tried.map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// Rows a page shows written as a CSV, to a path the save dialog gave (CB2), which has asked before replacing a file.
 #[tauri::command]
 pub async fn write_csv(path: String, text: String) -> Result<(), String> {

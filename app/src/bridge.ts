@@ -1183,6 +1183,10 @@ export interface BlendProduct {
   /** The highest cut the washability gives at or under its own; none where it's under them all. */
   cut_read_as: number | null;
   specs: { quality: string; least: number | null; most: number | null }[];
+  /** The tonnes a month a contract wants of it and the most that sells, and its prices, as its tables have them now; a move is a quality, its base and $ off for each one over. */
+  least: number | null;
+  most: number | null;
+  prices: { from: string | null; price: number; moves: [string, number, number][] }[];
 }
 /** A product in a period: its qualities by the view's, its specs by the product's; `worth` and `cut_costs` the
  * tonnes easing one by one, or no highest cut, adds; by price (`BlendView.by_price`), the money. */
@@ -1286,6 +1290,8 @@ export interface BlendView {
   /** Whether every product has a price, whichever way they're made; by price with a feed rate, the plan by price beside the same by rank. */
   valued: boolean;
   beside: { price: BlendWay; rank: BlendWay } | null;
+  /** $ a tonne of coal fed to the plant, as its table has it now. */
+  wash_cost: number;
   qualities: { name: string; approximate: boolean }[];
   products: BlendProduct[];
   /** `from` and `to` its first and last day; `washing` what it costs by each answer, `by_rules` the plan's campaigns alone, where products are valued. */
@@ -1301,6 +1307,19 @@ export interface BlendFraction {
   not_placed: number;
 }
 export const scheduleBlend = (schedule: string) => invoke<BlendView>('schedule_blend', { schedule });
+/** A scenario blended by price with one product at each of several prices, over the whole run; nothing is written. */
+export interface BlendTries {
+  /** Its place in `products`. */
+  product: number;
+  products: string[];
+  by: string;
+  /** What's counted: what the plant can run, the best of its table's plant, or the ideal. */
+  answer: 'plan' | 'plant' | 'ideal';
+  /** `rank_kept` where by rank is worth more, so it's what a blend by price would keep. */
+  tries: { price: number; by_price: BlendWay; by_rank: BlendWay; rank_kept: boolean }[];
+  ms: number;
+}
+export const scheduleTryPrices = (schedule: string, by: string, product: string, prices: number[]) => invoke<BlendTries>('schedule_try_prices', { schedule, by, product, prices });
 /** Rows as a CSV written to a path the save dialog gave. */
 export const writeCsv = (path: string, text: string) => invoke<void>('write_csv', { path, text });
 /** One source's coal by density, in a period by its label or, with none, over the run. */
