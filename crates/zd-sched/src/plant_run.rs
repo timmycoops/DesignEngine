@@ -186,7 +186,8 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Product], plant: &Plant, works: 
         for (s, h) in dug {
             heaps[*s].add(h);
         }
-        let of: Vec<usize> = (0..heaps.len()).filter(|s| heaps[*s].tonnes() > 0.0).collect();
+        // One dug and with nothing the plant can wash is kept with the others, as nothing.
+        let of: Vec<usize> = (0..heaps.len()).filter(|s| heaps[*s].tonnes() > 0.0 || dug.contains_key(s)).collect();
         let sources: Vec<Source> = of.iter().map(|s| (coal.source)(*s, &heaps[*s])).collect();
         let on = |g: usize| of.iter().zip(&sources).filter(|(s, _)| coal.group[**s] == g).map(|(_, x)| x.tonnes).sum::<f64>();
         let hours = works.clock.op_at(when.to) - works.clock.op_at(when.from);

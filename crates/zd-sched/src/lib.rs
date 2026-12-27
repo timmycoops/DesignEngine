@@ -37,6 +37,8 @@ pub mod calendar;
 pub mod campaign;
 #[cfg(test)]
 mod campaign_cases;
+#[cfg(test)]
+mod plant_yield_cases;
 pub mod deps;
 pub mod fields;
 pub mod groups;

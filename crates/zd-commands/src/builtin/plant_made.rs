@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::leaves::{levels, rows_fitting};
-use zd_core::{Body, Change, ColumnValues, Dataflow, DataflowField, FieldRule, FieldSource, FractionSet, Object, ObjectId, ObjectKind, ParameterTable, Project, RunStep, Table, WeightBy};
+use zd_core::{Body, Change, ColumnValues, Dataflow, DataflowField, FieldRule, FieldSource, FractionSet, Object, ObjectId, ObjectKind, ParamValue, ParameterTable, Project, RunStep, Table, WeightBy};
 use zd_reserves::{Field, FieldKind};
 
 use super::plant::{check_densities, set_at, writes};
@@ -371,6 +371,70 @@ pub fn plant_made(project: &Project, table: ObjectId, dataflow: ObjectId, node: 
     Ok(made)
 }
 
+/// A plant's numbers by row: rows alike in what they go by, a seam's, have the same.
+struct Numbers<'a> {
+    table: &'a Table,
+    tables: Vec<Arc<ParameterTable>>,
+    keys: HashSet<String>,
+    by: Vec<&'a ColumnValues>,
+}
+
+impl<'a> Numbers<'a> {
+    fn of(project: &Project, table: &'a Table, flow: &Dataflow) -> Self {
+        let tables: Vec<Arc<ParameterTable>> = flow.parameters.iter().filter_map(|&id| project.object(id)).filter_map(|o| if let Body::ParameterTable(p) = &o.body { Some(p.clone()) } else { None }).collect();
+        let keys: HashSet<String> = tables.iter().flat_map(|p| p.rows.iter().flat_map(|r| r.when.keys()).map(|k| k.to_lowercase())).collect();
+        let by = table.columns.iter().filter(|c| keys.contains(&c.name.to_lowercase())).map(|c| &c.values).collect();
+        Numbers { table, tables, keys, by }
+    }
+
+    /// What tells the rows of one lot from another's.
+    fn alike(&self, r: usize) -> Vec<Result<&'a str, u64>> {
+        let word = |v: &'a ColumnValues| match v {
+            ColumnValues::Text(v) => Ok(v[r].as_deref().unwrap_or("")),
+            ColumnValues::Number(v) => Err(v[r].map_or(u64::MAX, f64::to_bits)),
+        };
+        self.by.iter().map(|v| word(v)).collect()
+    }
+
+    /// Some of a row's numbers; none unless it has them all.
+    fn at<const N: usize>(&self, r: usize, names: [&str; N]) -> Option<[f64; N]> {
+        let values = parameters_for(&self.tables, &row_attributes(self.table, r, Some(&self.keys)));
+        let number = |name: &str| values.iter().find(|(n, _)| n == name).and_then(|(_, v)| if let zd_script::ScriptValue::Number(x) = v { Some(*x) } else { None });
+        let found: Option<Vec<f64>> = names.iter().map(|n| number(n)).collect();
+        found?.try_into().ok()
+    }
+}
+
+/// The part of a record's ROM coal that's stone, by its own clean coal; none where it has no dilution of its own.
+fn stone_in(rom: f64, clean: Option<f64>) -> Option<f64> {
+    clean.filter(|c| *c < rom * (1.0 - 1e-9)).map(|c| (rom - c.max(0.0)) / rom)
+}
+
+/// The fraction set a plant washes, and the stone in each row's feed as its formula takes it: the part of it, and its ash.
+/// None where the formula was changed past following or a number is missing.
+pub(super) fn stone_fed(project: &Project, t: &Table, plant: &PlantOn, rows: &[usize]) -> Option<(String, Vec<(f64, f64)>)> {
+    let Body::Dataflow(flow) = &project.object(plant.dataflow)?.body else { return None };
+    let feed = feed_of(flow, plant)?;
+    let (set, clean) = fed_from(t, flow, &feed)?;
+    let (rom, clean) = (numbers_in(t, &feed)?, numbers_in(t, &clean)?);
+    let numbers = Numbers::of(project, t, flow);
+    let mut lots: HashMap<Vec<Result<&str, u64>>, Option<[f64; 2]>> = HashMap::new();
+    let of = |r: usize| {
+        let [dilution, ash] = (*lots.entry(numbers.alike(r)).or_insert_with(|| numbers.at(r, ["dilution", "stone_ash"])))?;
+        Some((stone_in(rom[r]?, clean[r]).unwrap_or(dilution / 100.0), ash))
+    };
+    Some((set.name.clone(), rows.iter().copied().map(of).collect::<Option<Vec<_>>>()?))
+}
+
+/// The product moistures as sold a plant's numbers have, each once.
+pub(super) fn sold_at(project: &Project, plant: &PlantOn) -> Vec<f64> {
+    let Some(Body::ParameterTable(p)) = plant.numbers.and_then(|id| project.object(id)).map(|o| &o.body) else { return Vec::new() };
+    let mut out: Vec<f64> = p.rows.iter().filter_map(|r| if let Some(ParamValue::Number(x)) = r.values.get("moisture_ar") { Some(*x) } else { None }).collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
 /// The perfect cut, the feed's fractions and what the coarse circuit keeps of each, where the formula can still be followed.
 fn beside_a_perfect_cut(project: &Project, t: &Table, flow: &Dataflow, feed: &str, rows: &[usize], made: &mut PlantMade) {
     const CHANGED: &str = "the plant's formula was changed, so a perfect cut of the same coal can't be drawn beside it";
@@ -384,9 +448,7 @@ fn beside_a_perfect_cut(project: &Project, t: &Table, flow: &Dataflow, feed: &st
         made.said = Some(CHANGED.into());
         return;
     };
-    let tables: Vec<Arc<ParameterTable>> = flow.parameters.iter().filter_map(|&id| project.object(id)).filter_map(|o| if let Body::ParameterTable(p) = &o.body { Some(p.clone()) } else { None }).collect();
-    let keys: HashSet<String> = tables.iter().flat_map(|p| p.rows.iter().flat_map(|r| r.when.keys()).map(|k| k.to_lowercase())).collect();
-    let by: Vec<&ColumnValues> = t.columns.iter().filter(|c| keys.contains(&c.name.to_lowercase())).map(|c| &c.values).collect();
+    let numbers = Numbers::of(project, t, flow);
     const READ: [&str; 7] = ["offset", "ep", "lowest_cut", "highest_cut", "dilution", "lightest_rd", "sinks_rd"];
     let last = labels.len() - 1;
     // What a lot of rows alike in what the numbers go by, a seam's, are washed at: read and worked out once a lot.
@@ -397,10 +459,7 @@ fn beside_a_perfect_cut(project: &Project, t: &Table, flow: &Dataflow, feed: &st
     }
     let densities: Vec<f64> = made.at.iter().map(|s| s.density).collect();
     let lot_of = |r: usize| -> Option<Lot> {
-        let values = parameters_for(&tables, &row_attributes(t, r, Some(&keys)));
-        let number = |name: &str| values.iter().find(|(n, _)| n == name).and_then(|(_, v)| if let zd_script::ScriptValue::Number(x) = v { Some(*x) } else { None });
-        let found: Option<Vec<f64>> = READ.iter().map(|n| number(n)).collect();
-        let [offset, ep, lowest, highest, dilution, lightest, sinks]: [f64; 7] = found?.try_into().ok()?;
+        let [offset, ep, lowest, highest, dilution, lightest, sinks] = numbers.at(r, READ)?;
         let at = |k: usize| if k == 0 { lightest } else if k == last { sinks } else { (set.cuts[k - 1] + set.cuts[k]) / 2.0 };
         let cuts = densities.iter().map(|d| {
             let cut = (d + offset).clamp(lowest.min(highest), highest);
@@ -415,18 +474,11 @@ fn beside_a_perfect_cut(project: &Project, t: &Table, flow: &Dataflow, feed: &st
     for &r in rows {
         let (rom, coal) = (rom[r].unwrap_or(0.0), tonnes.iter().map(|v| v[r]).collect::<Option<Vec<f64>>>());
         let Some(coal) = coal.filter(|c| c.iter().any(|x| *x > 0.0)) else { continue };
-        let alike: Vec<Result<&str, u64>> = by.iter().map(|v| match v {
-            ColumnValues::Text(v) => Ok(v[r].as_deref().unwrap_or("")),
-            ColumnValues::Number(v) => Err(v[r].map_or(u64::MAX, f64::to_bits)),
-        }).collect();
-        let Some(lot) = lots.entry(alike).or_insert_with(|| lot_of(r)) else { continue };
-        let stone = match clean[r] {
-            Some(c) if c < rom * (1.0 - 1e-9) => (rom - c.max(0.0)) / rom,
-            _ => {
-                made.undiluted += 1;
-                lot.dilution / 100.0
-            }
-        };
+        let Some(lot) = lots.entry(numbers.alike(r)).or_insert_with(|| lot_of(r)) else { continue };
+        let stone = stone_in(rom, clean[r]).unwrap_or_else(|| {
+            made.undiluted += 1;
+            lot.dilution / 100.0
+        });
         let all: f64 = coal.iter().sum();
         let share = |k: usize| rom * (1.0 - stone) * coal[k] / all;
         fed_all += rom;
