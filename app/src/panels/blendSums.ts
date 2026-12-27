@@ -460,6 +460,9 @@ const withCell = (t: Rows, row: string[], name: string, value: string) => {
 export const setOnProduct = (t: Rows, name: string, column: string, value: string) => t.rows.map((row, r) => (alike(cell(t, r, 'product'), name) && row.some((w) => w.trim()) ? withCell(t, row, column, value) : row));
 /** One cell of a row. */
 export const setCell = (t: Rows, at: number, column: string, value: string) => t.rows.map((row, r) => (r === at ? withCell(t, row, column, value) : row));
+/** A cell changed from what it holds when it's written: one made of several boxes may have had another of them written since
+ * the page last showed it. */
+export const changeCell = (t: Rows, at: number, column: string, change: (now: string) => string) => setCell(t, at, column, change(cell(t, at, column)));
 
 /** A row added after a product's last, for another spec: what's said once a product on it too. */
 export function addSpec(t: Rows, p: ProductSheet, quality: string): string[][] {

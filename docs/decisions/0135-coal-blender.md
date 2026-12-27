@@ -194,6 +194,37 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
     washed into the lower one rather than kept.
   - Many groups with several densities is slow, as above: months follow each other, so they can't be worked side by side.
   - A period's coal is all there from its start, and coal on a pile at the start is taken to be as the first of that coal dug is.
+- **CB5, the flowsheet and comparing** (branch `schedule/flowsheet-compare`; the picture of 27 December). Two more sheets on
+  the Blend page, Flow and Compare. Nothing new in the engine: both are sums of what the page already reads back.
+  - **Flow** draws the coal from the pit to the trains over a period or the whole run: dug, ROM piles, washed, made and railed,
+    a ribbon as wide as its tonnes and every period to one scale. A pile says what's left on it. A picked box gives its
+    figures: a seam's products and rejects, a pile's start, in, out, end and room, the plant's hours and densities, a
+    product's qualities against its limits and which seams it came from. The period is the one Result is on.
+  - With no feed rate nothing waits, so it has feed groups in place of piles and ends at product; with no plant it's the ideal.
+  - **Coal sold past the plant** goes round it: what's off a pile less what its campaigns took, and what's made less what they
+    made. The ideal doesn't keep the two apart, so there it's all drawn through the plant.
+  - Past eight seams or feed groups, the seven biggest over the run are drawn and the rest as one, the same ones each period.
+  - **Compare** has a column a scenario and a row a figure: coal dug, each product, product in all, product from what was
+    washed, plant hours used, the most coal waiting, the periods to wash it all, and the first-ranked product by the end of the
+    first year. Under each is its difference from one scenario, the first unless another is picked. Then each product by
+    period, that scenario dashed under another.
+  - **What isn't the digging's is said**: one by its plant hours and another the ideal, other periods, limits, ranks or
+    products, a blend out of date. One not blended, or with its blend off, has no column and is named.
+  - **Fixed with it**, there since CB2: on Feed, a stone quality typed straight after another could lose the first, and so could a
+    raw quality's field, a bypass tick or a seam washed with another. Each now changes what's written, not what was last shown.
+  - A figure one of them can't have is a dash, not nought: a product it doesn't make, or tonnes by a day inside a period.
+
+  Tests, by hand: a month and a run with two seams on one pile and coal sold past the plant; the same without hours and without
+  a plant; twelve seams; ribbons no wider than their boxes and no box over another; two scenarios' figures and what sets them
+  apart. `--bench --blend` holds every ribbon to the engine's piles, plant and coal over the run and each of its months, picks
+  every box, and holds Compare's products to each scenario's own blend.
+
+  Known limits:
+  - Which of the coal on a pile went into a campaign isn't kept, so ribbons join a pile to the plant, never a seam to a product;
+    a picked seam's box says what it made.
+  - Compare reads each scenario's last blend; it doesn't blend one that's out of date, only says so.
+  - Prices are not in it: worth is for the step after.
+
 - **Washability from the seam grids** (branch `tables/washability-from-grids`). Tim, 27 December: standard data is "cut points
   with ash and yield. Floats 1.3-1.8 is standard", for each record, from the grids interrogated against the coal solids;
   they "are cumulative for the vast majority", and a formula in the table puts any other into the one form.

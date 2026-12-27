@@ -21,6 +21,7 @@ import {
   addDensity,
   type BlendColours,
   campaignsOf,
+  changeCell,
   costWords,
   cutOf,
   dayWords,
@@ -465,6 +466,7 @@ export function FeedGroup({ view, t, r, edit, blend }: { view: ScheduleSetupView
   const groups = togetherOf(words);
   const named = !words || groups.length > 0;
   const set = (value: string) => void edit.write(t, (rows) => setCell({ columns: w.columns, rows }, r, 'feed group', value), FEED_COLUMNS);
+  const change = (to: (now: string) => string) => void edit.write(t, (rows) => changeCell({ columns: w.columns, rows }, r, 'feed group', to), FEED_COLUMNS);
   const made = partOf(view, 'groups');
   const at = made?.columns.findIndex((c) => alike(c.name, 'grouping')) ?? -1;
   const groupings = made && at >= 0 ? made.rows.map((x) => (x[at] ?? '').trim()) : [];
@@ -506,7 +508,10 @@ export function FeedGroup({ view, t, r, edit, blend }: { view: ScheduleSetupView
                 <span className="w-24 truncate" title={s}>
                   {s}
                 </span>
-                <Select className="h-6 min-w-0 flex-1" aria-label={`What ${s} is washed with`} value={now} onChange={(e) => set(washWith(words, s, e.target.value || null, sources))} data-slot="blend-wash-with" data-source={s}>
+                <Select className="h-6 min-w-0 flex-1" aria-label={`What ${s} is washed with`} value={now} onChange={(e) => {
+                    const other = e.target.value || null;
+                    change((now) => washWith(now, s, other, sources));
+                  }} data-slot="blend-wash-with" data-source={s}>
                   <option value="">on its own</option>
                   {offered.map((o) => (
                     <option key={o.first} value={o.first}>
