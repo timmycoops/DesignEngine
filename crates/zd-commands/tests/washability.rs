@@ -249,3 +249,110 @@ fn an_empty_set_is_taken_over_and_what_can_t_be_filled_is_refused_whole() {
     holds_the_answer(&table(&s, id));
     assert!(s.add_washability(id, &both()).unwrap_err().to_string().contains("carries washability already"));
 }
+
+/// The model `write_model` writes, added, run, and what was said.
+fn ran(tag: &str, model: &[(&str, f32, f32)], cuts: &[(f64, &str, &str)]) -> (Table, String) {
+    let t = TempDir::new(tag);
+    write_model(&t.0, model);
+    let (mut s, id, _) = case(&t.0);
+    s.add_washability(id, &grids(cuts)).unwrap();
+    let said = serde_json::to_string(&s.run_table(id, &[]).unwrap()).unwrap();
+    (table(&s, id), said)
+}
+
+/// A site's yields may run from 0 to 1, with its ash the same or per cent: the same coal, the same answer.
+#[test]
+fn grids_from_0_to_1_are_put_to_per_cent() {
+    let cuts = [(1.3, "y130", "a130"), (1.4, "y140", "a140")];
+    for (tag, parts) in [("all", "ya"), ("yields", "y"), ("ash", "a")] {
+        let model = CUMULATIVE.map(|(code, west, east)| if parts.contains(&code[..1]) { (code, west / 100.0, east / 100.0) } else { (code, west, east) });
+        let (t, _) = ran(tag, &model, &cuts);
+        holds_the_answer(&t);
+        near(by_strip(&t, "Insitu\\Coal\\floats_140")[0], 50.0, "the yield on the table is per cent");
+    }
+}
+
+/// Two seams on two scales have no one formula: refused, naming them, and nothing kept.
+#[test]
+fn seams_on_two_scales_are_refused() {
+    let t = TempDir::new("scales");
+    write_model(&t.0, &CUMULATIVE);
+    for (name, bytes) in [("roof", grid(85.0, 85.0)), ("floor", grid(84.0, 84.0)), ("rd", grid(1.5, 1.5)), ("y130", grid(0.3, 0.1)), ("a130", grid(5.0, 10.0)), ("y140", grid(0.6, 0.4)), ("a140", grid(8.0, 12.0)), ("as", grid(25.0, 35.0))] {
+        std::fs::write(t.0.join(format!("dl_{name}.asg")), bytes).unwrap();
+    }
+    let stack = std::fs::read_to_string(t.0.join("stack.csv")).unwrap();
+    let second = stack.lines().nth(1).unwrap().replace("cl", "dl");
+    std::fs::write(t.0.join("stack.csv"), format!("{stack}{second}\n")).unwrap();
+    let (mut s, id, _) = case(&t.0);
+    let before = table(&s, id);
+    let e = s.add_washability(id, &both()).unwrap_err().to_string();
+    assert!(e.contains("the y140 grids aren't all on one scale: dl's runs from 0 to 1 and cl's is per cent"), "{e}");
+    assert_eq!(table(&s, id), before);
+}
+
+/// A yield of 0 after a cut with some isn't a reading: said, its fraction none and its coal in the next. At 1.35 the coal
+/// from 1.30 to 1.40 is all in 1.35 to 1.40; at 1.40, the last, it's in the sinks: strip 1's 80 % at (30 − 1.25) / 0.8.
+#[test]
+fn a_cut_never_measured_goes_into_the_next_fraction() {
+    let model = [&CUMULATIVE[..], &[("y135", 0.0, 0.0), ("a135", 0.0, 0.0)]].concat();
+    let (t, said) = ran("between", &model, &[(1.3, "y130", "a130"), (1.35, "y135", "a135"), (1.4, "y140", "a140")]);
+    assert_eq!(said.matches("no reading at the heavier cut of 1.30-1.35").count(), said.matches("in the fraction after it (2 times)").count(), "both records in one line: {said}");
+    assert!(said.contains("no reading at the heavier cut of 1.30-1.35"), "{said}");
+    for (label, want) in [("F1.30", (750.0, 6.25)), ("1.35-1.40", (1125.0, 355.0 / 30.0)), ("S1.40", (1875.0, 50.4))] {
+        near(by_strip(&t, &format!("Wash\\{label}\\tonnes"))[0], want.0, label);
+        near(by_strip(&t, &format!("Wash\\{label}\\ash"))[0], want.1, label);
+    }
+    near(by_strip(&t, "Wash\\1.30-1.35\\tonnes")[0], 0.0, "none there");
+    let none = CUMULATIVE.map(|(code, west, east)| if code.ends_with("140") { (code, 0.0, 0.0) } else { (code, west, east) });
+    let (t, said) = ran("last", &none, &[(1.3, "y130", "a130"), (1.4, "y140", "a140")]);
+    assert!(said.contains("no reading at the heavier cut of 1.30-1.40"), "{said}");
+    near(by_strip(&t, "Wash\\S1.40\\tonnes")[0], 3000.0, "the rest");
+    near(by_strip(&t, "Wash\\S1.40\\ash")[0], 28.75 / 0.8, "its ash");
+}
+
+/// Nothing floating at the lightest cut is a reading, and nothing at any is none.
+#[test]
+fn nothing_floating_at_the_lightest_cut_is_a_reading() {
+    let model = [&CUMULATIVE[..], &[("y125", 0.0, 0.0), ("a125", 0.0, 0.0)]].concat();
+    let (t, said) = ran("lightest", &model, &[(1.25, "y125", "a125"), (1.3, "y130", "a130"), (1.4, "y140", "a140")]);
+    assert!(!said.contains("no reading"), "{said}");
+    for (label, want) in [("1.25-1.30", (750.0, 6.25)), ("1.30-1.40", (1125.0, 355.0 / 30.0)), ("S1.40", (1875.0, 50.4))] {
+        near(by_strip(&t, &format!("Wash\\{label}\\tonnes"))[0], want.0, label);
+        near(by_strip(&t, &format!("Wash\\{label}\\ash"))[0], want.1, label);
+    }
+    near(by_strip(&t, "Wash\\F1.25\\tonnes")[0], 0.0, "none there");
+    let none = CUMULATIVE.map(|(code, west, east)| if code == "as" { (code, west, east) } else { (code, 0.0, 0.0) });
+    let (t, said) = ran("none", &none, &[(1.3, "y130", "a130"), (1.4, "y140", "a140")]);
+    assert!(said.contains("nothing floats at any cut"), "{said}");
+    assert!(t.column("Wash\\S1.40\\tonnes").is_none_or(|c| matches!(&c.values, ColumnValues::Number(v) if v.iter().all(Option::is_none))), "left empty, not all sinks");
+}
+
+/// With no raw ash grid, a curve that floats nearly all the coal at 2.00 gives it: 99 % there at the raw ash, so the last
+/// 1 % is at it too, and 1.40 to 2.00 is 39 % of strip 2's at (99 x 25 - 480) / 39. One that stops short is refused.
+#[test]
+fn a_curve_to_nearly_all_the_coal_needs_no_raw_ash_grid() {
+    let t = TempDir::new("no-raw");
+    write_model(&t.0, &[&CUMULATIVE[..4], &[("y200", 99.0, 99.0), ("a200", 25.0, 35.0)]].concat());
+    let (mut s, id, _) = case(&t.0);
+    let before = table(&s, id);
+    let none = |cuts: &[(f64, &str, &str)]| WashGrids { raw_ash: String::new(), ..grids(cuts) };
+    let short = s.add_washability(id, &none(&[(1.3, "y130", "a130"), (1.4, "y140", "a140")])).unwrap_err().to_string();
+    assert!(short.contains("y140 never passes 60.0 %"), "{short}");
+    assert_eq!(table(&s, id), before);
+    s.add_washability(id, &none(&[(1.3, "y130", "a130"), (1.4, "y140", "a140"), (2.0, "y200", "a200")])).unwrap();
+    s.run_table(id, &[]).unwrap();
+    let t = table(&s, id);
+    for (label, want) in [("F1.30", (562.5, 5.0)), ("1.30-1.40", (562.5, 11.0)), ("1.40-2.00", (1875.0 * 0.39, 1995.0 / 39.0)), ("S2.00", (18.75, 25.0))] {
+        near(by_strip(&t, &format!("Wash\\{label}\\tonnes"))[1], want.0, label);
+        near(by_strip(&t, &format!("Wash\\{label}\\ash"))[1], want.1, label);
+    }
+}
+
+/// Cumulative ash that falls as the cut rises is said, and the curve kept: 5 % at 1.30, 4 at 1.40, all on the west.
+#[test]
+fn floats_that_get_cleaner_are_said() {
+    let model = CUMULATIVE.map(|(code, west, east)| if code == "a140" { (code, 4.0, east) } else { (code, west, east) });
+    let (t, said) = ran("cleaner", &model, &[(1.3, "y130", "a130"), (1.4, "y140", "a140")]);
+    assert!(said.contains("the floats' ash falls at 1.30-1.40"), "{said}");
+    near(by_strip(&t, "Wash\\1.30-1.40\\ash")[1], 3.0, "(60 x 4 - 30 x 5) / 30");
+}

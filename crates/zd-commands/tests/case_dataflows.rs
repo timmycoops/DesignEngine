@@ -232,6 +232,33 @@ fn a_row_dataflow_runs_on_the_rows_in_its_range_from_its_own_settings() {
 
 /// Two dataflows writing one column, a dataflow reading a column of one below it, a column the reserves run writes, and
 /// a reserves dataflow listed as a row dataflow are each refused when saved, naming what (decision 5): exact.
+/// A column named as the formula runs is read as one written out is, beside others written out: once it read as empty
+/// with nothing said. The coal's tonnes both ways, and by a function its row is handed to: three times 22,500 t a block.
+#[test]
+fn a_column_named_as_the_formula_runs_is_read() {
+    let script = r#"def add_up(r, names):
+    total = 0
+    for n in names:
+        total += r[n] or 0
+    return total
+
+def formula(row, p):
+    row.distance = p.distance
+    folder = "Imported\\Coal"
+    row.tkm = (row["Imported\\Coal\\tonnes"] or 0) + (row[folder + "\\tonnes"] or 0) + add_up(row, [folder + "\\tonnes"])
+"#;
+    let mut s = session();
+    let (id, _) = case(&mut s);
+    let (haulage, _) = haulage(&mut s, script);
+    with_rows(&mut s, id, json!([{ "dataflow": haulage }])).unwrap();
+    run_table(&mut s, id).unwrap();
+    let t = table(&s, id);
+    let (coal, all) = (numbers(&t, COAL_TONNES), numbers(&t, "Haulage\\tkm"));
+    for (strip, r) in coal_rows(&t) {
+        assert!(close(coal[r].unwrap(), 22_500.0) && close(all[r].unwrap(), 67_500.0), "strip {strip}: {:?}", all[r]);
+    }
+}
+
 #[test]
 fn one_writer_a_column_and_reads_only_from_above() {
     let mut s = session();

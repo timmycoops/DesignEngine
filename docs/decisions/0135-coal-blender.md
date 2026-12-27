@@ -243,6 +243,16 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - **A curve that can't be is said and left empty**, never put right: a yield that falls from one cut to the next, a cut with no
     yield or ash, no raw ash, or a fraction whose ash works out under 0 or over 100 %. The other records fill and the
     reserves are untouched; the blend falls back to the Washability table there.
+  - **The shapes real curves come in** (branch `tables/washability-grid-shapes`, after a review of a Spry plant dataflow, 27
+    December). Before it, a cut with all zeros filled nothing and said so badly, and yields from 0 to 1 filled every record
+    wrongly with nothing said.
+    - *Yields or ash from 0 to 1* are told by the most their grids hold (at the heaviest cut) and put to per cent in the
+      formulas; seams on two scales are refused, naming them.
+    - *A yield of 0* is a reading at the lightest cuts, nothing floating there. After a cut with some, it isn't one, as
+      floats only add up: it is said, that fraction is none, and its coal is counted in the next. Zeros at every cut are no curve.
+    - *No raw ash grid* will do where the heaviest cut floats 98 % of the coal or more: its ash is taken for the raw coal's.
+      A heaviest cut that never reaches that is refused as it is added, and a record that doesn't is said and left empty.
+    - *A floats' ash that falls* as the cut rises is said, and the curve kept.
   - **Grids a fraction each**: one line of the formula, there already as a comment, adds them up.
   - **A block partly past the data** is averaged over the part the grids cover, and since 27 December Interrogate says so
     for any grid (`interrogate.part_value`): which, over how many blocks, and the worst, where more than a hundredth of a

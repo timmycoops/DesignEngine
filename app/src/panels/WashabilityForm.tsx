@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { objectDetails, type RunStep } from '../bridge';
 import { ok, PanelButton, refused, type Said, Select, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
-import { cutsFrom, rawAshOf, washMissing, type WashRow, washRows } from './washGuess';
+import { cutsFrom, NO_RAW_ASH, rawAshOf, washMissing, type WashRow, washRows } from './washGuess';
 
 /** The cuts a laboratory usually floats at (Tim, 27 December: "Floats 1.3-1.8 is standard"). */
 const USUAL_CUTS = '1.30 1.40 1.50 1.60 1.70 1.80';
@@ -41,13 +41,14 @@ export function WashabilityForm({ table, steps, onDone }: { table: { id: string;
   const missing = !cuts ? 'the cuts are densities, lightest first: 1.30 1.40 1.50' : washMissing(rows, raw);
   const add = async () => {
     setBusy(true);
-    const reply = await addWashability(table.id, { cuts: rows, raw_ash: raw });
+    const reply = await addWashability(table.id, { cuts: rows, raw_ash: raw === NO_RAW_ASH ? '' : raw });
     setBusy(false);
     onDone(reply.error ? refused(reply.error) : ok(`Washability added at ${rows.length} cuts: Run fills it in. Its formula is the last row dataflow step.`));
   };
-  const grid = (key: string, label: string, value: string) => (
+  const grid = (key: string, label: string, value: string, none?: string) => (
     <Select className="h-7 w-36" aria-label={label} value={value} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.value }))}>
       <option value="">pick a grid</option>
+      {none && <option value={NO_RAW_ASH}>{none}</option>}
       {(codes ?? []).map((c) => (
         <option key={c} value={c}>
           {c}
@@ -66,14 +67,14 @@ export function WashabilityForm({ table, steps, onDone }: { table: { id: string;
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-24 text-muted-foreground">Floats at</span>
         <TextInput className="h-7 w-64" label="The cut points, lightest first" value={cutText} onChange={setCutText} />
-        <span className="text-muted-foreground">Yield and ash are of everything that floats at each cut.</span>
+        <span className="text-muted-foreground">Yield and ash are of everything that floats at each cut, in % or from 0 to 1.</span>
       </div>
       <table className="w-fit">
         <thead>
           <tr className="text-left text-muted-foreground">
             <th className="w-24 font-normal">Cut</th>
-            <th className="pr-2 font-normal">Yield grid, %</th>
-            <th className="font-normal">Ash grid, %</th>
+            <th className="pr-2 font-normal">Yield grid</th>
+            <th className="font-normal">Ash grid</th>
           </tr>
         </thead>
         <tbody>
@@ -87,7 +88,7 @@ export function WashabilityForm({ table, steps, onDone }: { table: { id: string;
           <tr>
             <td>Raw coal</td>
             <td className="text-muted-foreground">100</td>
-            <td className="py-0.5">{grid('raw', 'Raw ash grid', raw)}</td>
+            <td className="py-0.5">{grid('raw', 'Raw ash grid', raw, rows.length ? `no grid: F${rows[rows.length - 1].density.toFixed(2)}'s` : undefined)}</td>
           </tr>
         </tbody>
       </table>

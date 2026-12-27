@@ -381,3 +381,9 @@ the reference or the engine that breaks what an AI writes from it shows. One dif
 
 The app check passes 26 of 26 on the regenerated demo. Workstream 7 is done: formulas in Starlark, in the dataflow,
 the starter's Spry arithmetic as formulas, the formula panel, and a reference an AI writes them from.
+
+**A column named as the formula runs, 27 December** (branch `tables/washability-grid-shapes`). A row dataflow's formula or a
+calculated column is given only the columns its source names, for speed. One that also read a column by a name put together
+as it runs (`row["Wash\\" + name + "\\tonnes"]`), or handed its row to a function, read that column as empty with nothing
+said. It is now given every column (`row_units::reads_names_worked_out`). `exp(x)` and `ln(x)` joined the library, for a
+plant's partition curve.

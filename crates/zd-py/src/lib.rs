@@ -644,7 +644,8 @@ impl PySession {
     }
 
     /// Fills a table's washability from its seam model's grids (decision 0135): `cuts` lightest first, each `(density, yield
-    /// grid, ash grid)` by code, cumulative floats, and the raw ash's grid. Run the table to fill it in. Gives back the id of
+    /// grid, ash grid)` by code, cumulative floats, and the raw ash's grid, blank where the
+    /// heaviest cut floats nearly all the coal. Run the table to fill it in. Gives back the id of
     /// the row dataflow whose formula makes the fractions.
     #[pyo3(signature = (table, cuts, raw_ash, name="Wash"))]
     fn add_washability(&mut self, py: Python<'_>, table: &str, cuts: Vec<(f64, String, String)>, raw_ash: &str, name: &str) -> PyResult<String> {

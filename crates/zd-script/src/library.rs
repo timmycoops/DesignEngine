@@ -86,7 +86,6 @@ pub(crate) fn library(builder: &mut GlobalsBuilder) {
         Ok((x.0 * scale).round() / scale)
     }
 
-    /// The square root; refused for a negative number.
     /// A number in words to so many decimals, `fixed(16.3245, 2)` is "16.32" and `fixed(15, 2)` "15.00": for what a step
     /// says (decision 0115), as Starlark's `%` has no `%.2f`.
     fn fixed(x: UnpackFloat, #[starlark(default = 0)] places: i32) -> anyhow::Result<String> {
@@ -96,6 +95,20 @@ pub(crate) fn library(builder: &mut GlobalsBuilder) {
         Ok(format!("{:.*}", places as usize, x.0))
     }
 
+    /// e to the power x: what a plant's partition curve is written with.
+    fn exp(x: UnpackFloat) -> anyhow::Result<f64> {
+        Ok(x.0.exp())
+    }
+
+    /// The natural logarithm; refused for a number not over 0.
+    fn ln(x: UnpackFloat) -> anyhow::Result<f64> {
+        if x.0 <= 0.0 {
+            anyhow::bail!("ln of a number not over 0 ({})", x.0);
+        }
+        Ok(x.0.ln())
+    }
+
+    /// The square root; refused for a negative number.
     fn sqrt(x: UnpackFloat) -> anyhow::Result<f64> {
         if x.0 < 0.0 {
             anyhow::bail!("sqrt of a negative number ({})", x.0);

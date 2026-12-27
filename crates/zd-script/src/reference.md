@@ -98,7 +98,7 @@ on their own basis**, settings by their largest or smallest.
 - `moisture_factor(from, to)`: (100 − to) ÷ (100 − from), from one moisture basis to another.
 - `to_basis(value, from, to)`: a value on one moisture basis put on another.
 - `weighted(values, weights)`: an average weighted by the weights; `None` where they add to nothing.
-- `abs(x)`, `round(x, digits)`, `sqrt(x)`, `clamp(x, low, high)`, `min`, `max`, `len`, `str`, `float`, `int`, `range`,
+- `abs(x)`, `round(x, digits)`, `sqrt(x)`, `exp(x)`, `ln(x)`, `clamp(x, low, high)`, `min`, `max`, `len`, `str`, `float`, `int`, `range`,
   `sorted`, `enumerate`, `zip`, `any`, `all`.
 - `print(…)`: said after a run with the step's name, counted over the units that printed it.
 - `fail("why")`: stops the block, said with the line. Use it for data that can't be reserved.
