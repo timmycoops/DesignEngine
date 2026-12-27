@@ -387,3 +387,8 @@ calculated column is given only the columns its source names, for speed. One tha
 as it runs (`row["Wash\\" + name + "\\tonnes"]`), or handed its row to a function, read that column as empty with nothing
 said. It is now given every column (`row_units::reads_names_worked_out`). `exp(x)` and `ln(x)` joined the library, for a
 plant's partition curve.
+
+**What floats at a cut, 27 December** (branch `tables/plant-step`). `floats_at(tonnes, values, densities, cut, ep)` and
+`near_cut(tonnes, densities, cut, within)` joined the library: a partition curve over density fractions in one call, for the plant step
+(0135). A row's formula is run on every core, a batch of 256 rows at a time (`row_units::run_in_batches`), the results in
+the rows' order as before.

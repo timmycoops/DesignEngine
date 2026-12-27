@@ -603,6 +603,22 @@ def a_scenario_is_blended():
     assert set(blend["piles"]["columns"]["Pile"]) == {"U", "Coking"}
 
 
+def a_plant_needs_washability():
+    """+ Plant ("Plant step plan", PL1) from Python: refused whole on a table without washability, or at densities a plant
+    can't be set to. What it makes is checked by testdata/synthetic/washability_demo.py, on a whole pit."""
+    s = zd.Session()
+    table = s.run("table.import", name="Pit", csv="Strip,Seam,ROM (t)\nS1,U,100\n")["outputs"][0]["id"]
+    objects = len(s.objects())
+    for densities, why in (([1.4], "has no washability"), ([1.5, 1.4], "rise from the lightest"), ([], "needs a density")):
+        try:
+            s.add_plant(table, densities)
+        except zd.CommandError as e:
+            assert why in str(e), e
+        else:
+            raise AssertionError(f"{densities} wasn't refused")
+    assert len(s.objects()) == objects
+
+
 def a_csv_is_read_through_a_mapping_seen_first():
     """CSV mapping plan, ws3 (0124): the preview guesses strip > block > seam with their nodes and coal adding up; a
     column left out; table.import with the mapping makes the levels, the coal under Imported; without
@@ -648,6 +664,7 @@ def main():
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
     a_scenario_is_blended()
+    a_plant_needs_washability()
     a_csv_is_read_through_a_mapping_seen_first()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 

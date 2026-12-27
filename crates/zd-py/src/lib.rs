@@ -658,6 +658,19 @@ impl PySession {
         py.detach(|| self.inner.add_washability(id, &grids)).map(|id| id.to_string()).map_err(|e| CommandError::new_err(e.to_string()))
     }
 
+    /// Puts a plant on a table that has washability ("Plant step plan", 0135): the yield and ash it makes of each record at
+    /// each of `densities`, from a parameter table of the plant's numbers. `wash` names the fraction set where there are
+    /// several; `feed` and `clean` are the columns of the ROM coal fed and of it without its stone, in air-dried tonnes.
+    /// Change the numbers, then run the table. Gives back the ids: `dataflow` and `numbers`.
+    #[pyo3(signature = (table, densities, name="Plant", wash=None, feed="ROM\\Coal\\tonnes_ad", clean="ROM\\Clean coal\\tonnes_ad"))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_plant(&mut self, py: Python<'_>, table: &str, densities: Vec<f64>, name: &str, wash: Option<String>, feed: &str, clean: &str) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        let step = zd_commands::builtin::PlantStep { name: name.to_string(), densities, wash, feed: feed.to_string(), clean: clean.to_string() };
+        let (flow, numbers) = py.detach(|| self.inner.add_plant(id, &step)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &json!({ "dataflow": flow.to_string(), "numbers": numbers.to_string() }))
+    }
+
     /// One block's column after each of a dataflow's steps (decision 0072): `params` as `reserves.run` takes them, the block
     /// by case and its values of the dataflow's levels above the seam (`["Pit", "3", "B1"]` by default, decision 0074). A
     /// list of steps, each with its units and their values by field.

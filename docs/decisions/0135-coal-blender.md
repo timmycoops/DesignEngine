@@ -275,3 +275,33 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - Ash alone: sulphur or energy a fraction would each need grids of their own.
   - The fractions are of the coal in place, and the blend takes their proportions for the ROM coal: stone put in by dilution
     goes in by Feed's `stone`, as for any curve.
+- **A plant on a table** (branch `tables/plant-step`, the Build Plan's "Plant step plan", agreed 27 December, PL1). The engine
+  half: Python adds it, and the form and the blender's use of it follow (PL2 to PL4). The blend is as it was until PL3.
+  - **What it makes of each record** at each density it can be set to, under `Plant\1.40`: `yield` (% of the ROM coal, air
+    dried), `ash`, `product` and `product_ar` (tonnes air dried and as sold), `rejects`, and `near_gravity` (% of the feed
+    within 0.1 of the cut).
+  - **It is made of what a table already has** (`Session::add_plant`, `builtin/plant.rs`): a parameter table, *Plant numbers*,
+    and a row dataflow of one formula, run after the table's other steps. One undo. The file version stays at 12. It needs a
+    fraction set with ash, and the ROM coal and Clean coal columns, so a table is run before it is added.
+  - **The sums.** The coarse coal is cut at the set density plus the offset, held inside the plant's lowest and highest cut, and
+    each fraction gives 1 ÷ (1 + 3^((density − cut) ÷ Ep)) of itself. The fines' yield is what makes the feed's ash out of the
+    fines product's and the tailings'. The stone is the record's own ROM less its clean coal, washed as a fraction with the
+    sinks' density and its own ash. Then the yield factor and the breaker's reject come off.
+  - **Every number is a row of Plant numbers**, a seam's own where it differs. Besides those in the picture: the density
+    the lightest coal and the sinks are taken at, and how wide near gravity is.
+  - **Said, never put right:** a density cut at a limit of the plant's; a yield the factor takes past the coal that reaches the
+    plant, held there; a record with no dilution of its own, on the plant's; one with no washability, left empty. A number missing,
+    or tailings no dirtier than the fines product, stops the record.
+  - **Totals.** Ash is averaged by the tonnes made and yield by the ROM tonnes, so a block or a strip shows what it would make.
+  - **`floats_at` and `near_cut`** are in every formula's library: general calls, the order and the numbers in the formula. A row
+    formula now runs on every core, which any row dataflow and calculated column gains by.
+
+  Tests, by hand to a part in a billion: 100 t cut at 1.50 with an Ep of 0.05 gives 53.572 t at 7.800 %, and with 30 % fines
+  57.981 t; an Ep of 0 gives the blender's own 70 t at 9.29 %; 10 % at 10 % ash with 30 % at 5 % rolls up to 6.25 %; 100 t at 2 %
+  moisture sells as 108.89 t at 10 %. On the made-up pit 459 records at seven densities match sums written apart in
+  `washability_demo.py`, and a copy of the Spry dataflow reviewed on 27 December, all to rounding. 48,000
+  records on a table of 77 columns take 1.0 s in a release build, against a target of 5 s.
+
+  Known limits: ash only; one fines circuit; never compared with a run in Spry itself, nor tried on real washability.
+  The product's moisture is taken as the total and breaker reject only ever lowers a yield, as recommended in the plan:
+  Tim hasn't confirmed either.
