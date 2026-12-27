@@ -12,7 +12,13 @@
 //! that, or a share of it done (by its unit's operating hours), and no sooner than any hold on it. So every placement can
 //! say why it started when it did: at the start, right after the task (and the rule) that released it, at the end of a
 //! hold, or later because no unit that may do it was free.
+//!
+//! With a truck limit (0136, [`crate::trucks`]) a unit loading trucks digs at its rate for the share of its hours its fleet
+//! can give it and waits the rest. The shares are made again whenever a job on the fleet starts or finishes, or the hours
+//! of the fleet or of a unit on it change; each job's finish, and what its share releases, move with them. With no limit
+//! none of that runs.
 
+use std::cell::Cell;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
@@ -20,6 +26,7 @@ use crate::calendar::{Timeline, UnitClock};
 use crate::deps::Lag;
 use crate::paths::{Pick as PathPick, Reach};
 use crate::tasks::Plan;
+use crate::trucks::{Haul, Haulage, how_far, share_at};
 
 /// What released a task.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +63,10 @@ pub struct Event {
     /// The paths row (from 1) whose line it was taken from; none where its process is open to every unit.
     pub line: Option<usize>,
     pub why: Why,
+    /// The trucks it wanted, where its unit loaded any and the time of their cycle is known (0136).
+    pub haul: Option<Haul>,
+    /// Operating hours its unit waited for trucks between its start and its finish, over those it worked.
+    pub waited: f64,
 }
 
 impl Event {
@@ -72,6 +83,10 @@ pub struct Sequenced {
     pub events: Vec<Event>,
     pub undone: Vec<usize>,
     pub waits: Vec<StayWait>,
+    /// How far down the line each truck fleet went ([`how_far`]), from each clock hour it changed at; empty with no limit.
+    pub far: Vec<Vec<(f64, f64)>>,
+    /// Units that passed over work they'd have left unfinished, short of trucks, when they or the trucks left.
+    pub short: Vec<usize>,
 }
 
 /// A unit waiting in a piece it stays in, with nothing there released for it (decision 0133).
@@ -124,6 +139,12 @@ enum Wake {
     Hours,
     /// The unit has waited in a piece as long as its line lets it: it looks again.
     Look,
+    /// The unit's task is done at the share of trucks it had at this turn; passed over once that's changed.
+    Dug(u32),
+    /// A share of the unit's task another waits for is dug, the same way.
+    Part(u32),
+    /// The hours of this fleet, or of a unit loading it, change: its trucks are shared again. The turn, then the fleet.
+    Share(u32, usize),
 }
 
 impl Eq for Due {}
@@ -147,9 +168,171 @@ struct Pick {
     finish: f64,
 }
 
-/// Every task placed that can be. A unit per clock in `clocks`, as the paths' units; `line` puts the holds' days on the
-/// clock.
+/// A unit loading trucks, its fleet limited.
+struct Job {
+    /// Its event and what it wants of its fleet.
+    event: usize,
+    haul: Haul,
+    /// Its operating hours at its rate, those dug to clock hour `at`, and the share of its trucks it has from there.
+    work: f64,
+    dug: f64,
+    at: f64,
+    share: f64,
+    /// Whether it'll finish at that share: not where its unit or the trucks would be gone first.
+    finishes: bool,
+    /// Whether it ever had less than the trucks it wants.
+    short: bool,
+    /// The unit's turn when its finish was last worked out, so what was due before is passed over.
+    turn: u32,
+    /// What waits for a share of it done: the hours dug that takes, the task and its wait, and when that's due.
+    parts: Vec<(f64, usize, usize, f64)>,
+}
+
+/// A fleet being shared.
+#[derive(Default)]
+struct Sharing {
+    /// The units loading it.
+    units: BTreeSet<usize>,
+    /// Whether one started or finished since it was last shared.
+    changed: bool,
+    turn: u32,
+    far: Vec<(f64, f64)>,
+}
+
+/// A unit that would leave, or whose trucks would, with a task unfinished for want of them: when it started it and the
+/// hours it dug.
+struct Unfinished {
+    unit: usize,
+    start: f64,
+    dug: f64,
+}
+
+/// The trucks of a limited run: the jobs, the fleets and when their hours change.
+struct Hauling<'a> {
+    haulage: &'a Haulage,
+    clocks: &'a [UnitClock],
+    jobs: Vec<Option<Job>>,
+    /// Each unit's turns, moved on each time a finish of its is worked out and never back: a job's own count would let
+    /// something due from the job before pass for its own.
+    turns: Vec<u32>,
+    fleets: Vec<Sharing>,
+    /// For each unit's clock and each fleet's, when its hours next change, a day each.
+    unit_changes: Vec<Vec<Option<f64>>>,
+    fleet_changes: Vec<Vec<Option<f64>>>,
+}
+
+fn next_change(changes: &[Option<f64>], t: f64) -> Option<f64> {
+    changes.get((t.max(0.0) / 24.0).floor() as usize).copied().flatten()
+}
+
+impl<'a> Hauling<'a> {
+    fn new(haulage: &'a Haulage, clocks: &'a [UnitClock]) -> Hauling<'a> {
+        Hauling {
+            haulage,
+            clocks,
+            jobs: clocks.iter().map(|_| None).collect(),
+            turns: vec![0; clocks.len()],
+            fleets: haulage.fleets.iter().map(|_| Sharing::default()).collect(),
+            unit_changes: clocks.iter().map(UnitClock::changes).collect(),
+            fleet_changes: haulage.fleets.iter().map(|f| f.clock.changes()).collect(),
+        }
+    }
+
+    /// Whether something due is from before a share changed.
+    fn passed(&self, due: &Due) -> bool {
+        match due.2 {
+            Wake::Dug(turn) | Wake::Part(turn) => self.jobs[due.1].as_ref().is_none_or(|j| j.turn != turn),
+            Wake::Share(turn, f) => self.fleets[f].turn != turn,
+            _ => false,
+        }
+    }
+
+    /// Each fleet that changed shared again at clock hour `now`, and the jobs whose share is another worked out again.
+    fn share(&mut self, now: f64, events: &mut [Event], due: &mut BinaryHeap<Reverse<Due>>) -> Result<(), Unfinished> {
+        for f in 0..self.fleets.len() {
+            if !std::mem::take(&mut self.fleets[f].changed) {
+                continue;
+            }
+            self.fleets[f].turn += 1;
+            let trucks = &self.haulage.fleets[f].clock;
+            let units: Vec<usize> = self.fleets[f].units.iter().copied().collect();
+            if units.is_empty() {
+                continue;
+            }
+            let wants: Vec<(usize, f64)> = units.iter().map(|&u| (self.jobs[u].as_ref().expect("loading").haul, self.clocks[u].an_hour_at(now))).map(|(h, hour)| (h.place, h.trucks * hour)).collect();
+            let far = how_far(&wants, self.haulage.places.len(), trucks.an_hour_at(now));
+            if self.fleets[f].far.last().is_none_or(|l| l.1 != far) {
+                self.fleets[f].far.push((now, far));
+            }
+            let mut change = next_change(&self.fleet_changes[f], now);
+            for u in units {
+                let clock = &self.clocks[u];
+                let next = next_change(&self.unit_changes[u], now);
+                change = [change, next].into_iter().flatten().min_by(f64::total_cmp);
+                let job = self.jobs[u].as_mut().expect("loading");
+                let share = share_at(far, job.haul.place);
+                if share == job.share && job.finishes {
+                    continue;
+                }
+                job.dug += job.share * (clock.op_at(now) - clock.op_at(job.at));
+                (job.at, job.share) = (now, share);
+                job.short |= share < 1.0;
+                self.turns[u] += 1;
+                job.turn = self.turns[u];
+                let when = |hours: f64| if share > 0.0 { clock.time_after(now, (hours - job.dug) / share) } else { None };
+                let finish = when(job.work);
+                job.finishes = finish.is_some();
+                let Some(finish) = finish else {
+                    // It may have more later; not once it, or the last truck, has gone.
+                    if clock.next_working(now).is_none() || trucks.next_working(now).is_none() {
+                        return Err(Unfinished { unit: u, start: events[job.event].start, dug: job.dug });
+                    }
+                    continue;
+                };
+                events[job.event].finish = finish;
+                due.push(Reverse(Due(finish, u, Wake::Dug(job.turn))));
+                let parts: Vec<f64> = job.parts.iter().map(|p| when(p.0).unwrap_or(finish).min(finish)).collect();
+                for (p, at) in job.parts.iter_mut().zip(parts) {
+                    p.3 = at;
+                    due.push(Reverse(Due(at, u, Wake::Part(job.turn))));
+                }
+            }
+            if let Some(t) = change {
+                due.push(Reverse(Due(t, usize::MAX, Wake::Share(self.fleets[f].turn, f))));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every task placed that can be, with no trucks. A unit per clock in `clocks`, as the paths' units; `line` puts the holds'
+/// days on the clock.
 pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline) -> Sequenced {
+    sequence_with(plan, reach, clocks, line, None, false)
+}
+
+/// Every task placed that can be, each with the trucks it wants where `haulage` says, and limited by them with `limit`.
+///
+/// A unit takes a task only if it can finish it before it leaves. How many trucks it'll have isn't known when it takes one,
+/// so where it's found to leave with a task unfinished the schedule is worked out again, the unit passing over from then on
+/// a task of more hours than it dug.
+pub fn sequence_with(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, haulage: Option<&Haulage>, limit: bool) -> Sequenced {
+    let mut most: Vec<Vec<(f64, f64)>> = vec![Vec::new(); reach.steps.len()];
+    loop {
+        match place_all(plan, reach, clocks, line, haulage, limit, &most) {
+            Ok(done) => return done,
+            Err(Unfinished { unit, start, dug }) => {
+                let mine = &mut most[unit];
+                // One it keeps leaving unfinished loads nothing more from a day before the last it couldn't finish.
+                let earliest = mine.iter().map(|m| m.0).fold(start, f64::min);
+                mine.push(if mine.len() < 4 { (start, dug) } else { ((earliest - 24.0).max(0.0), 0.0) });
+            }
+        }
+    }
+}
+
+/// One go at [`sequence_with`]. `most` is, for each unit, the most hours of work it may take on trucks from a clock hour on.
+fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, haulage: Option<&Haulage>, limit: bool, most: &[Vec<(f64, f64)>]) -> Result<Sequenced, Unfinished> {
     let tasks = &plan.tasks;
     let units = reach.steps.len();
 
@@ -208,6 +391,23 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
     let mut left: Vec<Vec<Vec<usize>>> = reach.steps.iter().map(|st| st.iter().map(|s| s.pieces.iter().map(|p| p.end - p.start).collect()).collect()).collect();
     let mut last: Vec<Option<usize>> = vec![None; units];
     let mut waits: Vec<StayWait> = Vec::new();
+    let mut hauling = haulage.filter(|_| limit).map(|h| Hauling::new(h, clocks));
+    // When a unit whose fleet has no trucks on site looks again, and when it was last told to.
+    let look: Vec<Cell<f64>> = vec![Cell::new(f64::INFINITY); units];
+    let mut looking = vec![f64::INFINITY; units];
+    let none_till = |u: usize, t: usize, now: f64| haulage.filter(|_| limit).and_then(|h| h.none_till(u, tasks[t].process, now));
+    // Whether a unit may start a task on trucks now: there are some, they could carry it before the last of them goes, and it isn't one of
+    // those it was found to leave unfinished.
+    let trucked = |u: usize, t: usize, now: f64, rate: f64| -> bool {
+        let Some(h) = haulage.filter(|_| limit) else { return true };
+        let Some(haul) = h.haul(u, &tasks[t], now, rate) else { return true };
+        if let Some(when) = none_till(u, t, now) {
+            look[u].set(look[u].get().min(when));
+            return false;
+        }
+        let work = tasks[t].quantity / rate;
+        most[u].iter().all(|&(from, hours)| now < from - 1e-9 || work <= hours + 1e-9) && h.fleets[haul.fleet].clock.time_after(now, work * haul.trucks).is_some()
+    };
     let give_up = |u: usize, stay: Stay, claimed: &mut Vec<usize>| {
         let step = &reach.steps[u][stay.step];
         let p = &step.pieces[stay.piece];
@@ -223,6 +423,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
             if !ready[u] {
                 continue;
             }
+            look[u].set(f64::INFINITY);
             // Free in a time with no hours: wait for them.
             match clocks[u].next_working(now) {
                 Some(t) if t <= now => {}
@@ -246,7 +447,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
             // The one a line's pick takes of some released tasks, by their places in it, that the unit can finish.
             let choose = |s: usize, among: &mut dyn Iterator<Item = usize>| -> Option<Pick> {
                 let step = &reach.steps[u][s];
-                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate);
+                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate).filter(|_| trucked(u, step.tasks[k], now, step.fits[k].rate));
                 let place = |t: usize| reach.centres.get(tasks[t].row).copied().flatten();
                 let from = last[u].and_then(place);
                 let weigh = |k: usize| -> f64 {
@@ -297,7 +498,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                     }
                     if pick.is_none() {
                         // Something is released there that it can't finish or another has claimed: no wait would help.
-                        let stuck = if step.advance { here.clone().next().is_some() } else { false };
+                        let stuck = step.advance && here.clone().any(|&k| none_till(u, step.tasks[k], now).is_none());
                         let since = *stays[u].as_mut().expect("staying").since.get_or_insert(now);
                         let most = step.stay.unwrap_or(f64::INFINITY);
                         if !stuck && now - since < most {
@@ -324,7 +525,7 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                 if staying {
                     break;
                 }
-                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate);
+                let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate).filter(|_| trucked(u, step.tasks[k], now, step.fits[k].rate));
                 if step.advance {
                     let open = || released[u][s].iter().copied().filter(|&k| may(step.tasks[k], &claimed));
                     pick = if step.pieces.is_empty() || step.pick == PathPick::First {
@@ -354,6 +555,10 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                         // One it can't finish before it leaves is passed over.
                         if let Some(finish) = finish_of(k) {
                             pick = Some(Pick { step: s, at: k, finish });
+                            break 'lines;
+                        }
+                        // One only waiting for trucks to come isn't.
+                        if none_till(u, t, now).is_some() {
                             break 'lines;
                         }
                     }
@@ -396,7 +601,16 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
             let worked = tasks[t].quantity / fit.rate;
             ready[u] = false;
             working[u] = Some(events.len());
-            events.push(Event { task: t, unit: u, start: now, finish, worked, rate: fit.rate, rate_row: fit.row, line: step.from[k], why });
+            let haul = haulage.and_then(|h| h.haul(u, &tasks[t], now, fit.rate));
+            events.push(Event { task: t, unit: u, start: now, finish, worked, rate: fit.rate, rate_row: fit.row, line: step.from[k], why, haul, waited: 0.0 });
+            if let (Some(h), Some(haul)) = (&mut hauling, haul) {
+                // Its finish comes with its share of the trucks, and what waits for it is released as it's dug.
+                let parts = after[t].iter().filter_map(|&(s, k)| if let Lag::Share(x) = tasks[s].waits_on[k].lag { Some((x * worked, s, k, 0.0)) } else { None }).collect();
+                h.jobs[u] = Some(Job { event: events.len() - 1, haul, work: worked, dug: 0.0, at: now, share: 0.0, finishes: false, short: false, turn: 0, parts });
+                h.fleets[haul.fleet].units.insert(u);
+                h.fleets[haul.fleet].changed = true;
+                continue;
+            }
             due.push(Reverse(Due(finish, u, Wake::Done)));
 
             // Its successors: each wait met at its finish, a lag after, or a share of it done.
@@ -420,6 +634,19 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                 }
             }
         }
+        for u in (0..units).filter(|&u| ready[u]) {
+            let when = look[u].get();
+            if when.is_finite() && when != looking[u] {
+                looking[u] = when;
+                due.push(Reverse(Due(when, u, Wake::Look)));
+            }
+        }
+        if let Some(h) = &mut hauling {
+            h.share(now, &mut events, &mut due)?;
+            while due.peek().is_some_and(|d| h.passed(&d.0)) {
+                due.pop();
+            }
+        }
         let Some(Reverse(Due(next, ..))) = due.peek().copied() else {
             // Nothing more to come, yet a unit waits in a piece: what it waits for is another unit's, waiting too, or no
             // one's. The first such stay is broken, and everyone looks again.
@@ -435,7 +662,55 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
                 break;
             }
             due.pop();
+            if hauling.as_ref().is_some_and(|h| h.passed(&Due(at, u, wake))) {
+                continue;
+            }
             match wake {
+                Wake::Share(_, f) => hauling.as_mut().expect("sharing trucks").fleets[f].changed = true,
+                Wake::Dug(_) | Wake::Part(_) => {
+                    let h = hauling.as_mut().expect("sharing trucks");
+                    // What waits for a share of it dug by now, or for the end of it; then the end of it.
+                    let finished = matches!(wake, Wake::Dug(_));
+                    let job = h.jobs[u].as_mut().expect("loading");
+                    let t = events[job.event].task;
+                    let mut met: Vec<(usize, usize, f64)> = Vec::new();
+                    job.parts.retain(|&(_, s, k, when)| {
+                        let dug = finished || when <= now;
+                        if dug {
+                            met.push((s, k, when.min(now)));
+                        }
+                        !dug
+                    });
+                    if finished {
+                        let job = h.jobs[u].take().expect("loading");
+                        h.fleets[job.haul.fleet].units.remove(&u);
+                        h.fleets[job.haul.fleet].changed = true;
+                        let e = &mut events[job.event];
+                        e.finish = now;
+                        e.waited = if job.short { Some(clocks[u].op_at(now) - clocks[u].op_at(e.start) - e.worked).filter(|w| *w > 1e-9).unwrap_or(0.0) } else { 0.0 };
+                        ready[u] = true;
+                        working[u] = None;
+                        done[t] = true;
+                        met.extend(after[t].iter().filter_map(|&(s, k)| match tasks[s].waits_on[k].lag {
+                            Lag::None => Some((s, k, now)),
+                            Lag::Hours(h) => Some((s, k, now + h)),
+                            Lag::Share(_) => None,
+                        }));
+                    }
+                    for (s, k, at) in met {
+                        if at > release[s].0 || matches!(release[s].1, Release::Start) {
+                            release[s] = (at.max(release[s].0), Release::After { task: t, rule: tasks[s].waits_on[k].rule });
+                        }
+                        waiting[s] -= 1;
+                        if waiting[s] == 0 {
+                            if release[s].0 <= now {
+                                free(s, &mut released, &mut is_released);
+                            } else {
+                                due.push(Reverse(Due(release[s].0, usize::MAX, Wake::Release(s))));
+                            }
+                        }
+                    }
+                }
                 Wake::Release(s) => free(s, &mut released, &mut is_released),
                 Wake::Hours => ready[u] = true,
                 Wake::Look => {}
@@ -449,7 +724,10 @@ pub fn sequence(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timelin
     }
 
     let undone = (0..tasks.len()).filter(|&t| !done[t]).collect();
-    Sequenced { events, undone, waits }
+    debug_assert!(hauling.as_ref().is_none_or(|h| h.jobs.iter().all(Option::is_none)), "a job on trucks never finished");
+    let far = hauling.map_or_else(Vec::new, |h| h.fleets.into_iter().map(|f| f.far).collect());
+    let short = (0..units).filter(|&u| !most[u].is_empty()).collect();
+    Ok(Sequenced { events, undone, waits, far, short })
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 19] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 21] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -39,6 +39,8 @@ pub const SETUP_PARTS: [(&str, &[&str]); 19] = [
     ("plant", &zd_sched::blend_inputs::PLANT_COLUMNS),
     ("stockpiles", &zd_sched::blend_inputs::STOCKPILE_COLUMNS),
     ("washability", &zd_sched::blend_inputs::WASHABILITY_COLUMNS),
+    ("trucks", &zd_sched::trucks::TRUCK_COLUMNS),
+    ("cycles", &zd_sched::trucks::CYCLE_COLUMNS),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -67,6 +69,8 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "plant" => s.plant,
         "stockpiles" => s.stockpiles,
         "washability" => s.washability,
+        "trucks" => s.trucks,
+        "cycles" => s.cycles,
         _ => None,
     }
 }
@@ -94,7 +98,9 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "plant" => s.plant = id,
         "stockpiles" => s.stockpiles = id,
         "washability" => s.washability = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles or washability")),
+        "trucks" => s.trucks = id,
+        "cycles" => s.cycles = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles, washability, trucks or cycles")),
     }
     Ok(())
 }
@@ -368,8 +374,9 @@ impl Command for NewSchedule {
         let mut made = Vec::new();
         let mut said_parts = Vec::new();
         let mut reads = Vec::new();
-        // The blender's tables are made when a scenario is blended, not with every one (0135).
-        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| !zd_core::BLEND_PARTS.contains(part)) {
+        // The blender's tables are made when a scenario is blended (0135) and its trucks' when it has some (0136), not with
+        // every one.
+        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| !zd_core::BLEND_PARTS.contains(part) && !zd_core::TRUCK_PARTS.contains(part)) {
             let given = match part {
                 "processes" => p.processes,
                 "rates" => p.rates,
@@ -546,6 +553,9 @@ pub struct SetScheduleParams {
     /// What its products are made by (0135, PC1): `rank` or `price`.
     #[serde(default)]
     pub made_by: Option<String>,
+    /// Whether its trucks limit it (0136), or are only counted.
+    #[serde(default)]
+    pub truck_limit: Option<bool>,
 }
 
 /// How a scenario may be blended, as a schedule holds it and in words.
@@ -560,9 +570,9 @@ impl Command for SetSchedule {
     fn spec(&self) -> CommandSpec {
         CommandSpec {
             name: Self::NAME,
-            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, prices, feed, plant, stockpiles and washability",
+            summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, prices, feed, plant, stockpiles and washability; and its trucks and cycle times, and whether they limit it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off"), Field::new("made_by", FieldType::Text, "What its products are made by: rank (1 first), or price (the most money, by its prices)")],
+            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off"), Field::new("made_by", FieldType::Text, "What its products are made by: rank (1 first), or price (the most money, by its prices)"), Field::new("truck_limit", FieldType::Text, "Whether its trucks limit it (true) or are only counted (false)")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
         }
     }
@@ -614,6 +624,10 @@ impl Command for SetSchedule {
             next.made_by = held.into();
             said.push(format!("products made by {words}"));
         }
+        if let Some(on) = p.truck_limit {
+            next.truck_limit = on;
+            said.push(format!("truck limit {}", if on { "on" } else { "off" }));
+        }
         if next == **s {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
         }
@@ -634,7 +648,7 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles` or `washability`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles`, `washability`, `trucks` or `cycles`.
     pub part: String,
 }
 
@@ -647,7 +661,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles or washability")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles, washability, trucks or cycles")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -668,6 +682,7 @@ impl Command for MakePart {
         // share (0130, decisions 1 and 2).
         let owned = is_owned_part(part);
         let name = match (owned, part) {
+            (true, "cycles") => free_name(inputs, &format!("{} cycle times", o.name)),
             (true, _) => free_name(inputs, &format!("{} {part}", o.name)),
             (false, "calendars") => free_name(inputs, "Site calendar"),
             (false, "washability") => free_name(inputs, "Site washability"),
@@ -1022,6 +1037,8 @@ pub struct ScheduleSetupView {
     pub layer: String,
     /// What its products are made by (0135, PC1): `rank` or `price`.
     pub made_by: String,
+    /// Whether its trucks limit it (0136).
+    pub truck_limit: bool,
     pub parts: Vec<SetupPartView>,
     pub table: Option<ScheduledView>,
     pub tables: Vec<SetupTableView>,
@@ -1126,7 +1143,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability", "trucks", "cycles"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1189,7 +1206,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
         let (e, d, k, g, pa, so) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"), get("sorts"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g };
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g, trucks: get("trucks"), cycles: get("cycles"), truck_limit: s.truck_limit };
         match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1233,7 +1250,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         })
         .collect();
     params.sort_by_key(|a| a.name.to_lowercase());
-    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
+    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), truck_limit: s.truck_limit, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of
@@ -1350,7 +1367,7 @@ pub(super) fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: Obj
     let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
     let (rates, paths) = instead.unwrap_or((r, pa));
-    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g };
+    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g, trucks: table_named(s.trucks), cycles: table_named(s.cycles), truck_limit: s.truck_limit };
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     Ok((o, table_object, t, checked))
 }

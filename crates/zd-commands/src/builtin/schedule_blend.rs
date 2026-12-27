@@ -342,7 +342,9 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, given:
     };
     let clocks = unit_clocks(project, schedule.id, output, &results.units);
     let hours = numbers(log, "Hours");
-    let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours };
+    // Coal kept waiting for trucks is fed as it was dug (0136).
+    let trucks = super::schedule_results::KeptTrucks::of(output, log);
+    let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours, trucks: trucks.as_ref().map(super::schedule_results::KeptTrucks::tasks) };
 
     let mut sources: Vec<Apart> = Vec::new();
     let mut groups: Vec<String> = Vec::new();

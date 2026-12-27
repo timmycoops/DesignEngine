@@ -1,0 +1,489 @@
+//! Trucks limiting a schedule (decision 0136), each case worked out by hand and run through the check as a run is. Round
+//! the clock from 1 January 2027, so a clock hour is an operating hour. EX1 and EX2 dig waste at 1,000 BCM/h and LD1 coal at
+//! 500 t/h. A truck carries 100 BCM or 100 t: on a 30 minute cycle EX1 keeps 1,000 / 100 × 30 / 60 = 5 busy, and on 24
+//! minutes LD1 keeps 500 / 100 × 24 / 60 = 2.
+//!
+//! Hours are held to a billionth of an hour and quantities to a millionth of a BCM or tonne.
+
+use zd_core::{Table, TableColumn, TableLevel};
+
+use crate::inputs::tests::{table, text};
+use crate::periods::{TaskSpans, cut};
+use crate::sequence::{Sequenced, sequence, sequence_with};
+use crate::setup::{Prepared, SetupTables, check};
+use crate::tasks::tests::strip_table;
+use crate::trucks::{TaskTrucks, TruckCut, TruckRun, cut_trucks, how_far, share_at};
+
+const HOUR: f64 = 1e-9;
+
+/// A scenario's tables; each case changes what it's about. Words, as they're typed: an empty number cell is empty.
+#[derive(Clone)]
+struct Case {
+    scheduled: Table,
+    /// `unit, truck fleet, truck priority, leaves`.
+    units: Vec<[&'static str; 4]>,
+    /// `unit, process, where, rate`.
+    rates: Vec<[&'static str; 4]>,
+    /// `fleet, from, trucks, calendar, waste, coal`.
+    trucks: Vec<[&'static str; 6]>,
+    /// `unit, process, where, from, to, minutes`.
+    cycles: Vec<[&'static str; 6]>,
+    /// `calendar, from, hours, availability`.
+    calendars: Vec<[&'static str; 4]>,
+    /// `process, truck load`.
+    loads: [&'static str; 2],
+    downtime: Vec<[&'static str; 3]>,
+    /// `rule, lag, where`, in place of the three every schedule has; none for those.
+    rules: Vec<[&'static str; 3]>,
+    limit: bool,
+}
+
+fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
+    let column = |(k, name): (usize, &&str)| {
+        let cells: Vec<&str> = rows.iter().map(|r| r[k]).collect();
+        if numbers.contains(name) { TableColumn::number(name, "", cells.iter().map(|w| w.parse().ok()).collect()) } else { text(name, &cells) }
+    };
+    table(names.iter().enumerate().map(column).collect())
+}
+
+/// Strips of one block and one seam, each its waste (BCM) and coal (t).
+fn strips(of: &[(f64, f64)]) -> Table {
+    let n = of.len();
+    let names: Vec<Option<String>> = (1..=n).map(|i| Some(i.to_string())).collect();
+    let mut t = Table {
+        columns: vec![
+            TableColumn::text("Strip", names),
+            TableColumn::text("Block", vec![Some("B1".into()); n]),
+            TableColumn::text("Seam", vec![Some("U".into()); n]),
+            TableColumn::number("Scheduled\\Waste\\volume", "m³", of.iter().map(|x| Some(x.0)).collect()),
+            TableColumn::number("Scheduled\\Coal\\tonnes", "t", of.iter().map(|x| Some(x.1)).collect()),
+        ],
+        ..Table::default()
+    };
+    t.levels = vec![TableLevel::new("Strip"), TableLevel::new("Block"), TableLevel::new("Seam")];
+    t
+}
+
+/// EX1 on strip 1's waste and LD1 on any coal, with a number of trucks.
+fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
+    Case {
+        scheduled: strips(of),
+        units: vec![["EX1", "", "", ""], ["LD1", "", "", ""]],
+        rates: vec![["EX1", "Waste dig", "", "1000"], ["LD1", "Coal dig", "", "500"]],
+        trucks: vec![["Trucks", "", trucks, "", "100", "100"]],
+        cycles: vec![["", "Waste dig", "", "", "", "30"], ["", "Coal dig", "", "", "", "24"]],
+        calendars: vec![["Site", "2027-01-01", "24", ""]],
+        loads: ["waste", "coal"],
+        downtime: Vec::new(),
+        rules: Vec::new(),
+        limit: true,
+    }
+}
+
+struct Ran {
+    at: Prepared,
+    s: Sequenced,
+    trucks: TruckRun,
+}
+
+impl Case {
+    fn check(&self) -> crate::setup::Check {
+        let processes = table(vec![
+            text("process", &["Waste dig", "Coal dig"]),
+            TableColumn::number("order", "", vec![Some(1.0), Some(2.0)]),
+            text("field", &["Scheduled\\Waste\\volume", "Scheduled\\Coal\\tonnes"]),
+            text("truck load", &self.loads),
+        ]);
+        let equipment = words(["unit", "truck fleet", "truck priority", "leaves"], &["truck priority"], &self.units);
+        let rates = words(["unit", "process", "where", "rate"], &["rate"], &self.rates);
+        let trucks = words(["fleet", "from", "trucks", "calendar", "waste", "coal"], &["trucks", "waste", "coal"], &self.trucks);
+        let cycles = words(["unit", "process", "where", "from", "to", "minutes"], &[], &self.cycles);
+        let calendars = words(["calendar", "from", "hours", "availability"], &["hours"], &self.calendars);
+        // Only every unit's own calendar where there are several: the site's.
+        let equipment = if self.calendars.iter().any(|c| c[0] != "Site") {
+            let mut e = equipment;
+            e.columns.push(text("calendar", &vec!["Site"; self.units.len()]));
+            e
+        } else {
+            equipment
+        };
+        let downtime = words(["who", "from", "to"], &[], &self.downtime);
+        let rules = words(["rule", "lag", "where"], &[], &self.rules);
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: None, sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit })
+    }
+
+    fn run(&self) -> Ran {
+        let c = self.check();
+        assert!(c.ready(), "{}", c.refusal());
+        let at = c.prepared.expect("ready");
+        let haulage = at.haulage.clone().expect("trucks read");
+        let mut s = sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, Some(&haulage), self.limit);
+        let trucks = TruckRun::new(&haulage, self.limit, std::mem::take(&mut s.far));
+        // Kept with the output and read back, it's the same to the last bit.
+        let back = TruckRun::from_words(&trucks.words()).expect("reads back");
+        assert_eq!((back.limited, &back.places, back.words()), (trucks.limited, &trucks.places, trucks.words()));
+        Ran { at, s, trucks: back }
+    }
+
+    fn refused(&self) -> String {
+        let c = self.check();
+        assert!(!c.ready(), "not refused");
+        c.refusal()
+    }
+}
+
+impl Ran {
+    /// When a unit's nth task starts and finishes, and how long it waited for trucks.
+    fn job(&self, unit: usize, n: usize) -> (f64, f64, f64) {
+        self.s.events.iter().filter(|e| e.unit == unit).nth(n).map(|e| (e.start, e.finish, e.waited)).expect("dug")
+    }
+
+    fn is(&self, unit: usize, n: usize, hand: (f64, f64, f64)) {
+        let got = self.job(unit, n);
+        assert!((got.0 - hand.0).abs() < HOUR && (got.1 - hand.1).abs() < HOUR && (got.2 - hand.2).abs() < HOUR, "unit {unit} task {n}: {got:?}, by hand {hand:?}");
+    }
+
+    /// Every task is dug, between its start and its finish, for the hours its work takes, waits the rest of its unit's
+    /// operating hours, and starts after its unit's last.
+    fn adds_up(&self) {
+        let e = &self.s.events;
+        let wanted: Vec<f64> = e.iter().map(|e| e.haul.map_or(0.0, |h| h.trucks)).collect();
+        let fleet: Vec<Option<usize>> = e.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
+        let place: Vec<usize> = e.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();
+        let trucks = TaskTrucks { run: &self.trucks, fleet: &fleet, place: &place, wanted: &wanted };
+        let mut free = vec![0.0; self.at.clocks.len()];
+        for (r, e) in e.iter().enumerate() {
+            let clock = &self.at.clocks[e.unit];
+            let there = clock.op_at(e.finish) - clock.op_at(e.start);
+            let dug = trucks.dug(r, clock, e.start, e.finish).unwrap_or(there);
+            assert!((dug - e.worked).abs() < 1e-6, "task {r} dug {dug} h of {}", e.worked);
+            assert!((there - e.worked - e.waited).abs() < 1e-6, "task {r}: {there} h, {} worked, {} waited", e.worked, e.waited);
+            assert!(e.start >= free[e.unit] - HOUR, "task {r} starts before its unit is free");
+            free[e.unit] = e.finish;
+        }
+    }
+
+    /// Its quantities a period and its trucks, cut at the hours given.
+    fn cut(&self, edges: &[f64]) -> (Vec<f64>, TruckCut) {
+        let e = &self.s.events;
+        let of = |f: &dyn Fn(&crate::sequence::Event) -> f64| e.iter().map(f).collect::<Vec<f64>>();
+        let (start, finish, hours, wanted) = (of(&|e| e.start), of(&|e| e.finish), of(&|e| e.worked), of(&|e| e.haul.map_or(0.0, |h| h.trucks)));
+        let done = of(&|e| self.at.plan.tasks[e.task].quantity);
+        let (unit, process): (Vec<u32>, Vec<u32>) = e.iter().map(|e| (e.unit as u32, self.at.plan.tasks[e.task].process as u32)).unzip();
+        let fleet: Vec<Option<usize>> = e.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
+        let place: Vec<usize> = e.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();
+        let trucks = TaskTrucks { run: &self.trucks, fleet: &fleet, place: &place, wanted: &wanted };
+        let leaf = vec![0u32; e.len()];
+        let spans = TaskSpans { start: &start, finish: &finish, unit: &unit, process: &process, leaf: &leaf, done: &done, hours: &hours, trucks: Some(trucks) };
+        let clocks: Vec<_> = self.at.clocks.iter().cloned().map(Some).collect();
+        let end = finish.iter().copied().fold(0.0, f64::max);
+        let c = cut(spans, 2, clocks.len(), edges, end, &clocks);
+        let done: Vec<f64> = (0..edges.len()).map(|k| c.done.iter().map(|p| p[k]).sum()).collect();
+        (done, cut_trucks(spans, clocks.len(), edges, end, &clocks).expect("trucks"))
+    }
+}
+
+#[test]
+fn a_fleet_is_shared_first_in_line_first_and_evenly_where_it_runs_out() {
+    // Coal wants 2 and is first, waste wants 5: of 4 trucks waste has 2 of its 5.
+    let far = how_far(&[(0, 2.0), (1, 5.0)], 2, 4.0);
+    assert!(share_at(far, 0) == 1.0 && (share_at(far, 1) - 0.4).abs() < 1e-12);
+    // One place: 4 of the 7 wanted, each short by the same proportion.
+    assert_eq!(share_at(how_far(&[(0, 2.0), (0, 5.0)], 1, 4.0), 0), 4.0 / 7.0);
+    // Enough, none wanted and none there.
+    assert_eq!(how_far(&[(0, 2.0), (1, 5.0)], 2, 7.0), 2.0);
+    assert_eq!(how_far(&[], 2, 0.0), 2.0);
+    let far = how_far(&[(0, 2.0), (1, 5.0)], 2, 0.0);
+    assert_eq!((share_at(far, 0), share_at(far, 1)), (0.0, 0.0));
+}
+
+/// 8,000 BCM: 8 h with the 5 it wants, no quicker with 9. With 4 it digs 4/5 of the time: 10 h, 2 of them waiting, and
+/// 8 h of digging × 5 trucks is 40 truck hours either way.
+#[test]
+fn a_digger_short_of_trucks_takes_longer_and_waits() {
+    for trucks in ["5", "9"] {
+        case(&[(8_000.0, 0.0)], trucks).run().is(0, 0, (0.0, 8.0, 0.0));
+    }
+    let r = case(&[(8_000.0, 0.0)], "4").run();
+    r.is(0, 0, (0.0, 10.0, 2.0));
+    let (done, t) = r.cut(&[0.0]);
+    assert!((done[0] - 8_000.0).abs() < 1e-6);
+    assert!((t.used[0][0] - 40.0).abs() < HOUR && (t.there[0][0] - 40.0).abs() < HOUR);
+    // The 2 h waited would have used 10 more; 50 truck hours in 10 h is the 5 trucks it wants.
+    assert!((t.short[0][0] - 10.0).abs() < HOUR && (t.waited[0][0] - 2.0).abs() < HOUR && (t.wanted[0][0].unwrap() - 5.0).abs() < HOUR);
+}
+
+/// Cut at 5 h, half of it is dug either side: 4,000 BCM and 20 truck hours each.
+#[test]
+fn a_task_kept_waiting_is_cut_by_the_hours_it_was_dug() {
+    let (done, t) = case(&[(8_000.0, 0.0)], "4").run().cut(&[0.0, 5.0]);
+    assert!(done.iter().all(|d| (d - 4_000.0).abs() < 1e-6), "{done:?}");
+    assert!(t.used[0].iter().all(|h| (h - 20.0).abs() < HOUR), "{:?}", t.used);
+}
+
+/// That waste and 2,000 t of coal on another strip, 4 trucks. Coal first: coal has its 2 and is done in 4 h; waste has 2 of 5
+/// till then (1.6 h dug), then 4 of 5: 6.4 / 0.8 = 8 h more, done at 12 h. Given the same place in line they share 4 for the
+/// 7 wanted: coal 4 / (4/7) = 7 h; waste has 4 h dug by then and 4 / 0.8 = 5 h more, 12 h again. Waste put first has 4 of
+/// 5 to 10 h and coal none, then its 4 h: 14 h.
+#[test]
+fn coal_goes_first_unless_a_unit_says_its_place() {
+    let mut c = case(&[(8_000.0, 0.0), (0.0, 2_000.0)], "4");
+    let r = c.run();
+    r.is(1, 0, (0.0, 4.0, 0.0));
+    r.is(0, 0, (0.0, 12.0, 4.0));
+    // Cut at 4 h: 1,600 BCM and all the coal, 16 truck hours, every one there was.
+    let (done, t) = r.cut(&[0.0, 4.0]);
+    assert!((done[0] - 3_600.0).abs() < 1e-6 && (done[1] - 6_400.0).abs() < 1e-6, "{done:?}");
+    assert!((t.used[0][0] - 16.0).abs() < HOUR && (t.used[0][1] - 32.0).abs() < HOUR, "{:?}", t.used);
+
+    c.units[0][2] = "1";
+    let r = c.run();
+    r.is(1, 0, (0.0, 7.0, 3.0));
+    r.is(0, 0, (0.0, 12.0, 4.0));
+
+    c.units[0][2] = "0";
+    let r = c.run();
+    r.is(0, 0, (0.0, 10.0, 2.0));
+    r.is(1, 0, (0.0, 14.0, 10.0));
+}
+
+/// Two on waste, 4,000 BCM each, on 60 and 30 minute cycles: they want 10 and 5. With 6 trucks each digs 6/15 of the time:
+/// 4 / 0.4 = 10 h, on 4 and 2 trucks.
+#[test]
+fn waste_diggers_are_short_by_the_same_proportion() {
+    let mut c = case(&[(4_000.0, 0.0), (4_000.0, 0.0)], "6");
+    c.units[1][0] = "EX2";
+    c.rates = vec![["EX1", "Waste dig", "strip: 1", "1000"], ["EX2", "Waste dig", "strip: 2", "1000"]];
+    c.cycles = vec![["EX1", "", "", "", "", "60"], ["", "", "", "", "", "30"]];
+    c.scheduled.columns.remove(4);
+    c.scheduled.columns.push(TableColumn::number("Scheduled\\Coal\\tonnes", "t", vec![None, None]));
+    let r = c.run();
+    for u in 0..2 {
+        r.is(u, 0, (0.0, 10.0, 6.0));
+    }
+    let on = |u: usize| r.s.events.iter().find(|e| e.unit == u).map(|e| e.worked * e.haul.unwrap().trucks / (e.finish - e.start)).unwrap();
+    assert!((on(0) - 4.0).abs() < HOUR && (on(1) - 2.0).abs() < HOUR);
+}
+
+/// 5 trucks at 80 % give what 4 do round the clock: 10 h. A digger at 80 % too is at its rate 4 trucks' worth a clock hour,
+/// so waits for none: 8 / 0.8 = 10 h.
+#[test]
+fn both_sides_availability_counts() {
+    let mut c = case(&[(8_000.0, 0.0)], "5");
+    c.trucks[0][3] = "Trucks 80";
+    c.calendars.push(["Trucks 80", "2027-01-01", "24", "80"]);
+    c.run().is(0, 0, (0.0, 10.0, 2.0));
+    let mut c = case(&[(8_000.0, 0.0)], "5");
+    c.calendars[0][3] = "80";
+    c.run().is(0, 0, (0.0, 10.0, 0.0));
+}
+
+/// 40,000 BCM, 4 trucks then 5 from the second day: 24 × 0.8 = 19.2 h dug the first day and 20.8 h more: 44.8 h.
+#[test]
+fn trucks_that_come_later_are_shared_from_their_day() {
+    let mut c = case(&[(40_000.0, 0.0)], "4");
+    c.trucks.push(["Trucks", "2027-01-02", "5", "", "", ""]);
+    c.run().is(0, 0, (0.0, 44.8, 4.8));
+    // None on the second and third: 24 h at the full 5, 48 h waiting, 16 h more.
+    c.trucks = vec![["Trucks", "", "5", "", "100", "100"], ["Trucks", "2027-01-02", "0", "", "", ""], ["Trucks", "2027-01-04", "5", "", "", ""]];
+    c.run().is(0, 0, (0.0, 88.0, 48.0));
+    // The same two days down.
+    c.trucks.truncate(1);
+    c.downtime = vec![["Trucks", "2027-01-02", "2027-01-03"]];
+    c.run().is(0, 0, (0.0, 88.0, 48.0));
+    // None till the third day: it's started when they come, not left waiting from the first.
+    c.downtime.clear();
+    c.trucks = vec![["Trucks", "2027-01-03", "5", "", "100", "100"]];
+    c.run().is(0, 0, (48.0, 88.0, 0.0));
+}
+
+/// EX1 leaves after its first day with 30,000 BCM and 20,000 BCM to dig, 20 h and 30 h of work: at its full rate it could
+/// dig the 20,000, with 4 trucks of 5 only 19,200 of it. It isn't started and left: it's passed over, and said.
+#[test]
+fn a_task_it_would_leave_unfinished_for_want_of_trucks_is_passed_over() {
+    let mut c = case(&[(20_000.0, 0.0), (15_000.0, 0.0)], "5");
+    c.units[0][3] = "2027-01-01";
+    let r = c.run();
+    r.is(0, 0, (0.0, 20.0, 0.0));
+    assert_eq!((r.s.events.len(), r.s.undone.len(), r.s.short.len()), (1, 1, 0));
+    c.trucks[0][2] = "4";
+    let r = c.run();
+    // The 15,000 waits for strip 1 no more than any strip does: 15 / 0.8 = 18.75 h.
+    r.is(0, 0, (0.0, 18.75, 3.75));
+    assert_eq!((r.s.events.len(), r.s.undone.len(), r.s.short.as_slice()), (1, 1, &[0][..]));
+}
+
+/// What waits on a task kept waiting follows its real finish: strip 1's coal after its waste, 10 h not 8.
+#[test]
+fn what_follows_waits_for_its_real_finish() {
+    let r = case(&[(8_000.0, 2_000.0)], "4").run();
+    r.is(0, 0, (0.0, 10.0, 2.0));
+    r.is(1, 0, (10.0, 14.0, 0.0));
+}
+
+/// With as many trucks as are ever wanted the schedule is the one with no limit, to the bit, on 4 strips of 10 blocks and 2
+/// seams with a digger and a loader; and with none of the tables it's the same again.
+#[test]
+fn enough_trucks_change_nothing() {
+    let mut c = case(&[], "7");
+    c.scheduled = strip_table(4, 10);
+    let limited = c.run();
+    c.limit = false;
+    let not = c.run();
+    let plain = sequence(&not.at.plan, &not.at.reach, &not.at.clocks, &not.at.line);
+    let of = |s: &Sequenced| s.events.iter().map(|e| (e.task, e.unit, e.start.to_bits(), e.finish.to_bits())).collect::<Vec<_>>();
+    assert_eq!(limited.s.events.len(), 160);
+    assert_eq!(of(&limited.s), of(&plain));
+    assert_eq!(of(&not.s), of(&plain));
+    assert!(limited.s.events.iter().all(|e| e.waited == 0.0));
+}
+
+/// Short of trucks by any amount, on calendars with downtime both sides: never more truck hours than there were, every BCM
+/// and tonne dug, each unit's waiting what its tasks say, cut into days.
+#[test]
+fn truck_hours_never_pass_what_there_were_and_quantities_add_back() {
+    let mut last = 0.0;
+    for trucks in ["7", "6", "5", "4", "3", "2", "1"] {
+        let mut c = case(&[], trucks);
+        c.scheduled = strip_table(3, 6);
+        c.calendars = vec![["Site", "2027-01-01", "20", "85"], ["Haul", "2027-01-01", "22", "90"]];
+        c.trucks[0][3] = "Haul";
+        c.downtime = vec![["EX1", "2027-01-05", "2027-01-06"], ["Trucks", "2027-01-09", "2027-01-09"]];
+        let r = c.run();
+        assert!(r.s.undone.is_empty());
+        let end = r.s.events.iter().map(|e| e.finish).fold(0.0, f64::max);
+        // Every task dug for just the hours its work takes, and all of it no sooner than the trucks could carry it.
+        r.adds_up();
+        let need: f64 = r.s.events.iter().map(|e| e.worked * e.haul.unwrap().trucks).sum();
+        let least = r.at.haulage.as_ref().unwrap().fleets[0].clock.time_after(0.0, need).unwrap();
+        assert!(end >= least - 1e-6, "{trucks} trucks: {end}, before the {least} they need");
+        assert!(end >= last - HOUR, "fewer trucks finished sooner: {end} after {last}");
+        last = end;
+        let edges: Vec<f64> = (0..).map(|d| 24.0 * d as f64).take_while(|t| *t < end).collect();
+        let (done, t) = r.cut(&edges);
+        assert!((done.iter().sum::<f64>() - 36.0 * 15_000.0).abs() < 1e-6 * 36.0);
+        for k in 0..edges.len() {
+            assert!(t.used[0][k] <= t.there[0][k] + 1e-6, "{trucks} trucks, day {k}: used {} of {}", t.used[0][k], t.there[0][k]);
+        }
+        let used: f64 = r.s.events.iter().map(|e| e.worked * e.haul.unwrap().trucks).sum();
+        assert!((t.used[0].iter().sum::<f64>() - used).abs() < 1e-6);
+        for u in 0..2 {
+            let waited: f64 = r.s.events.iter().filter(|e| e.unit == u).map(|e| e.waited).sum();
+            assert!((t.waited[u].iter().sum::<f64>() - waited).abs() < 1e-6, "{trucks} trucks, unit {u}");
+        }
+    }
+}
+
+/// With the limit off nothing waits, and what the trucks would have had to give is still counted: 40 h in 8 h is 5 trucks,
+/// 8 h more than 4 have.
+#[test]
+fn with_the_limit_off_the_trucks_wanted_are_still_counted() {
+    let mut c = case(&[(8_000.0, 0.0)], "4");
+    c.limit = false;
+    let r = c.run();
+    r.is(0, 0, (0.0, 8.0, 0.0));
+    let (_, t) = r.cut(&[0.0]);
+    assert!((t.used[0][0] - 40.0).abs() < HOUR && (t.there[0][0] - 32.0).abs() < HOUR && (t.short[0][0] - 8.0).abs() < HOUR);
+    assert!((t.wanted[0][0].unwrap() - 5.0).abs() < HOUR);
+}
+
+/// The first cycles row that fits: by place, by date, and by a field of the table a block at a time.
+#[test]
+fn a_cycle_time_is_the_first_row_that_fits() {
+    let mut c = case(&[(8_000.0, 0.0), (8_000.0, 0.0), (8_000.0, 0.0)], "99");
+    c.scheduled.columns.push(TableColumn::number("haul", "min", vec![Some(41.0), Some(42.0), Some(43.0)]));
+    c.cycles = vec![["", "", "strip: 1", "", "", "20"], ["EX1", "", "strip: 2", "2027-01-02", "", "25"], ["", "", "", "", "", "haul"]];
+    let took = |r: &Ran| r.s.events.iter().map(|e| e.haul.map(|h| (h.minutes, h.row)).unwrap()).collect::<Vec<_>>();
+    assert_eq!(took(&c.run()), [(20.0, 1), (42.0, 3), (43.0, 3)]);
+    c.cycles[1][3] = "2027-01-01";
+    assert_eq!(took(&c.run()), [(20.0, 1), (25.0, 2), (43.0, 3)]);
+}
+
+#[test]
+fn what_is_missing_refuses_a_limited_run_and_is_only_said_with_it_off() {
+    let base = case(&[(8_000.0, 0.0), (8_000.0, 2_000.0)], "4");
+    let with = |f: &dyn Fn(&mut Case)| {
+        let mut c = base.clone();
+        f(&mut c);
+        let said = c.refused();
+        c.limit = false;
+        assert!(c.check().ready(), "refused with the limit off: {}", c.check().refusal());
+        said
+    };
+    let said = with(&|c| c.cycles[0][2] = "strip: 1");
+    assert!(said.contains("Waste dig: 1 task with no cycle time (EX1)") && said.contains('2'), "{said}");
+    // A row that runs out leaves a gap from the day after.
+    let said = with(&|c| c.cycles[0][4] = "2027-03-31");
+    assert!(said.contains("Waste dig: 2 tasks with no cycle time from 2027-04-01 (EX1)"), "{said}");
+    let said = with(&|c| c.trucks[0][5] = "");
+    assert!(said.contains("Trucks has no coal load, and LD1 loads it on Coal dig."), "{said}");
+    let said = with(&|c| c.trucks.push(["Small", "", "2", "", "50", "50"]));
+    assert!(said.contains("EX1, LD1 name no truck fleet, and there are several."), "{said}");
+    let said = with(&|c| c.loads = ["", "no"]);
+    assert!(said.contains("no process loads trucks"), "{said}");
+    let said = with(&|c| c.loads = ["coal", "coal"]);
+    assert!(said.contains("Scheduled\\Waste\\volume is in m³, and a load of coal is in tonnes"), "{said}");
+    let said = with(&|c| c.trucks.push(["Trucks", "2027-02-01", "6", "", "150", ""]));
+    assert!(said.contains("Trucks that carry 150 are another fleet"), "{said}");
+    let said = with(&|c| c.cycles[0][5] = "0");
+    assert!(said.contains("cycles row 1"), "{said}");
+}
+
+/// A process that loads none, and a unit with no trucks, are dug at their rate whatever the fleet has.
+#[test]
+fn what_loads_no_trucks_is_not_held_up() {
+    let mut c = case(&[(8_000.0, 0.0), (0.0, 2_000.0)], "1");
+    c.loads = ["no", "coal"];
+    let r = c.run();
+    r.is(0, 0, (0.0, 8.0, 0.0));
+    r.is(1, 0, (0.0, 8.0, 4.0));
+    c.loads = ["waste", "coal"];
+    c.units[0][1] = "none";
+    c.run().is(0, 0, (0.0, 8.0, 0.0));
+}
+
+/// B2 may start with half of B1 dug, 8,000 BCM each, 4 trucks for the 5 each digger wants. EX1 has 4 of 5 till half of B1 is
+/// dug at 4 / 0.8 = 5 h; then EX2 starts and they share 4 for 10: the other 4 h of B1 takes 10, to 15 h, by when EX2 has 4 h
+/// dug and has 4 of 5 for the rest: 5 h more, 20 h.
+#[test]
+fn a_share_done_is_when_it_is_dug_not_when_it_would_have_been() {
+    let mut c = case(&[(8_000.0, 0.0), (8_000.0, 0.0)], "4");
+    c.scheduled.columns[0] = TableColumn::text("Strip", vec![Some("1".into()); 2]);
+    c.scheduled.columns[1] = TableColumn::text("Block", vec![Some("B1".into()), Some("B2".into())]);
+    c.units[1][0] = "EX2";
+    c.rates = vec![["EX1", "Waste dig", "block: B1", "1000"], ["EX2", "Waste dig", "block: B2", "1000"]];
+    c.rules = vec![["along the strip", "50 %", ""]];
+    let r = c.run();
+    r.is(0, 0, (0.0, 15.0, 7.0));
+    r.is(1, 0, (5.0, 20.0, 7.0));
+    r.adds_up();
+}
+
+/// Two fleets, three diggers and two loaders on different calendars, blocks half done letting the next start, trucks coming
+/// and going: on each fleet never more truck hours than there were on any day, and every task adds up.
+#[test]
+fn many_diggers_on_two_fleets_add_up() {
+    for (big, small) in [("30", "20"), ("9", "6"), ("5", "2"), ("2", "1")] {
+        let mut c = case(&[], big);
+        c.scheduled = strip_table(5, 8);
+        c.units = vec![["EX1", "Trucks", "", ""], ["EX2", "Trucks", "1.5", ""], ["EX3", "Small", "", ""], ["LD1", "Small", "", ""], ["LD2", "Trucks", "", ""]];
+        c.rates = vec![["EX1", "Waste dig", "", "1000"], ["EX2", "Waste dig", "", "700"], ["EX3", "Waste dig", "", "450"], ["LD1", "Coal dig", "", "500"], ["LD2", "Coal dig", "", "350"]];
+        c.trucks = vec![["Trucks", "", big, "Haul", "100", "100"], ["Small", "", small, "Site", "60", "50"], ["Trucks", "2027-01-06", "1", "", "", ""], ["Trucks", "2027-01-11", big, "", "", ""]];
+        c.cycles = vec![["EX2", "", "", "", "", "18"], ["", "Coal dig", "strip: 2", "", "", "47"], ["", "", "", "", "", "30"]];
+        c.calendars = vec![["Site", "2027-01-01", "20", "85"], ["Haul", "2027-01-01", "22", "90"]];
+        c.downtime = vec![["EX1", "2027-01-05", "2027-01-06"], ["Small", "2027-01-09", "2027-01-09"], ["Site", "2027-01-15", "2027-01-15"]];
+        c.rules = vec![["process order", "", ""], ["down the stack", "", ""], ["along the strip", "50 %", ""]];
+        let r = c.run();
+        assert!(r.s.undone.is_empty());
+        r.adds_up();
+        let end = r.s.events.iter().map(|e| e.finish).fold(0.0, f64::max);
+        let edges: Vec<f64> = (0..).map(|d| 24.0 * d as f64).take_while(|t| *t < end).collect();
+        let (done, t) = r.cut(&edges);
+        assert!((done.iter().sum::<f64>() - 80.0 * 15_000.0).abs() < 1e-4);
+        for f in 0..2 {
+            for k in 0..edges.len() {
+                assert!(t.used[f][k] <= t.there[f][k] + 1e-6, "fleet {f}, day {k}: used {} of {}", t.used[f][k], t.there[f][k]);
+            }
+        }
+    }
+}

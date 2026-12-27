@@ -487,6 +487,21 @@ impl TraceCache {
         let last = period + 1 == pv.labels.len();
         let (from_h, to_h) = (pv.edges[period], if last { f64::INFINITY } else { pv.edges[period + 1] });
         let instant = |r: usize| if log.start_h[r] >= from_h && log.start_h[r] < to_h { 1.0 } else { 0.0 };
+        // A run its trucks held up is split by the hours each task was dug (0136), as its periods are.
+        let output = super::schedule_results::output_of(project, &view.name);
+        if let Some(trucks) = output.and_then(|(o, t)| super::schedule_results::KeptTrucks::of(o, t)).filter(|t| t.run.limited) {
+            let (o, t) = output.expect("just read");
+            let (tasks, hours) = (&view.tasks, super::schedule_results::numbers(t, "Hours"));
+            let spans = zd_sched::periods::TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours, trucks: Some(trucks.tasks()) };
+            let clocks = super::schedule_results::unit_clocks(project, id, o, &view.units);
+            let mut shares = vec![0.0; log.rows()];
+            zd_sched::periods::each_share(spans, &pv.edges, &clocks, |r| log.process[r] == process, |r, k, share| {
+                if k == period {
+                    shares[r] = share;
+                }
+            });
+            return Ok(shares);
+        }
         if let Some((os, of)) = &log.op {
             let edges: HashMap<&str, (f64, f64)> = view
                 .units

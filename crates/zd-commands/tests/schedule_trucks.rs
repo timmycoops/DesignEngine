@@ -1,0 +1,268 @@
+//! A scenario limited by its trucks through the commands (decision 0136, TH1), against answers worked out by hand. Tonnes
+//! are held to a thousandth of a tonne and hours to a millionth.
+//!
+//! One block of 40,000 t dug by one loader at 1,000 t/h round the clock from 31 January 2027: 40 h. A truck carries 100 t on a
+//! 30 minute cycle, so the loader keeps 5 busy. There are 4 till 2 February and 5 from then: it digs 0.8 × 24 = 19.2 h on
+//! 31 January, 19.2 h on 1 February and the last 1.6 h at its full rate, done at 49.6 h. January has 19,200 t, where its
+//! hours alone would give 40,000 × 24 / 49.6 = 19,355.
+
+use serde_json::json;
+use zd_commands::Session;
+use zd_commands::builtin::{schedule_path_tasks, schedule_period_trace, schedule_results, schedule_setup};
+use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Table};
+
+const COAL: &str = "Scheduled\\Coal\\tonnes";
+
+fn session() -> Session {
+    Session::new(zd_commands::Registry::with_builtins())
+}
+
+fn import(s: &mut Session, name: &str, csv: &str) -> ObjectId {
+    s.run("table.import", json!({ "name": name, "csv": csv })).unwrap().outputs[0].id
+}
+
+fn named(s: &Session, name: &str) -> ObjectId {
+    s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn table(s: &Session, name: &str) -> Table {
+    let Body::Table(t) = &s.project().object(named(s, name)).unwrap().body else { panic!("{name} isn't a table") };
+    (**t).clone()
+}
+
+fn number(t: &Table, column: &str) -> f64 {
+    match &t.column(column).unwrap_or_else(|| panic!("no {column}")).values {
+        ColumnValues::Number(v) => v[0].unwrap(),
+        ColumnValues::Text(_) => panic!("{column} is words"),
+    }
+}
+
+fn near(got: f64, hand: f64, within: f64) {
+    assert!((got - hand).abs() <= within, "{got} against {hand} by hand");
+}
+
+fn rows(s: &mut Session, table: ObjectId, columns: &[&str], rows: &[&[&str]]) {
+    s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+}
+
+/// The mine above as the scenario Base, its truck tables made and filled, the limit still off.
+fn mine(s: &mut Session) -> ObjectId {
+    let t = import(s, "Reserves", &format!("Strip,Block,Seam,{COAL} (t)\nS1,B1,U,40000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let processes = import(s, "Processes", &format!("process,field,order,digs,truck load\nCoal dig,{COAL},1,yes,coal\n"));
+    let rates = import(s, "Rates", "unit,process,rate\nLD1,Coal dig,1000\n");
+    let equipment = import(s, "Equipment", "unit,calendar\nLD1,Site\n");
+    let calendars = import(s, "Calendars", "calendar,from,hours\nSite,2027-01-31,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(s, "Base");
+    assert!(!s.project().objects().any(|o| o.name == "Base trucks"), "made when asked for, not with every scenario");
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "trucks" })).unwrap();
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "cycles" })).unwrap();
+    let (trucks, cycles) = (named(s, "Base trucks"), named(s, "Base cycle times"));
+    rows(s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["793F", "", "4", "", "", "100"], &["793F", "2027-02-02", "5", "", "", ""]]);
+    rows(s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "", "", "", "30"]]);
+    id
+}
+
+fn limit(s: &mut Session, id: ObjectId, on: bool) {
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": on })).unwrap();
+}
+
+fn run(s: &mut Session, id: ObjectId) -> String {
+    s.run("schedule.run", json!({ "schedule": id })).unwrap().messages.join("\n")
+}
+
+#[test]
+fn a_scenario_is_limited_by_its_trucks_and_cut_by_the_hours_it_dug() {
+    let mut s = session();
+    let id = mine(&mut s);
+    limit(&mut s, id, true);
+    let view = schedule_setup(s.project(), id).unwrap();
+    assert!(view.ready && view.truck_limit, "{:?}", view.check);
+    let said = run(&mut s, id);
+    assert!(said.contains("793F: 200 truck hours used of 200 (100 %)") && said.contains("LD1: waited 10 operating hours for 793F"), "{said}");
+
+    let out = table(&s, "Base output");
+    near(number(&out, "Finish hour"), 49.6, 1e-6);
+    near(number(&out, "Hours"), 40.0, 1e-9);
+    near(number(&out, "Trucks wanted"), 5.0, 1e-9);
+    near(number(&out, "Truck hours"), 200.0, 1e-9);
+    near(number(&out, "Waiting for trucks"), 9.6, 1e-6);
+    near(number(&out, "Cycle time"), 30.0, 0.0);
+
+    let r = schedule_results(s.project(), id).unwrap().unwrap();
+    assert!(r.trucks.as_ref().is_some_and(|t| t.limited && t.fleets == ["793F"]));
+    let months = r.periods.iter().find(|p| p.what == "by month").unwrap();
+    near(months.done[0][0], 19_200.0, 1e-3);
+    near(months.done[0][1], 20_800.0, 1e-3);
+    near(months.worked[0][0], 19.2, 1e-6);
+    let t = months.trucks.as_ref().unwrap();
+    // January: 4 trucks for a day, all used; the 4.8 h waited would have used 24 more. 120 truck hours is 5 trucks.
+    for (got, hand) in [(t.there[0][0], 96.0), (t.used[0][0], 96.0), (t.short[0][0], 24.0), (t.wanted[0][0].unwrap(), 5.0), (t.waited[0][0], 4.8), (t.used[0][1], 104.0), (t.waited[0][1], 4.8)] {
+        near(got, hand, 1e-6);
+    }
+
+    // A figure traced down is the period's.
+    let trace = schedule_period_trace(s.project(), id, "by month", 0, "Coal dig").unwrap();
+    near(trace.in_period_table, 19_200.0, 1e-3);
+    near(trace.tasks[0].in_period, 19_200.0, 1e-3);
+    assert!(trace.checks[0].ok, "{:?}", trace.checks);
+}
+
+/// The blender is fed what was dug in each month: with one product anything makes, January's is its 19,200 t.
+#[test]
+fn the_blender_is_fed_as_the_trucks_let_it_be_dug() {
+    let mut s = session();
+    let id = mine(&mut s);
+    limit(&mut s, id, true);
+    run(&mut s, id);
+    let (f, p, w) = (import(&mut s, "F", "process\nCoal dig\n"), import(&mut s, "P", "product,rank,quality,at least,at most\nThermal,1,ash,,42\n"), import(&mut s, "W", "Seam,density,mass,ash\nU,1.4,60,8\n,,40,50\n"));
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "feed": f, "products": p, "washability": w } })).unwrap();
+    s.run("schedule.blend", json!({ "schedule": id })).unwrap();
+    let made = table(&s, "Base blend products");
+    let ColumnValues::Number(t) = &made.column("Tonnes").unwrap().values else { panic!("numbers") };
+    near(t[0].unwrap(), 19_200.0, 0.1);
+    near(t[1].unwrap(), 20_800.0, 0.1);
+}
+
+/// Off, it's the schedule it was with no trucks, to the bit, the trucks it wanted counted beside it. Switched on it says the
+/// run is out of date; the tables aren't read by a scenario that has none.
+#[test]
+fn with_the_limit_off_the_schedule_is_as_it_was() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let said = run(&mut s, id);
+    assert!(said.contains("793F: 200 truck hours wanted of 160 (125 %); the truck limit is off"), "{said}");
+    let counted = table(&s, "Base output");
+    let months = |s: &Session| schedule_results(s.project(), id).unwrap().unwrap().periods.into_iter().find(|p| p.what == "by month").unwrap();
+    let t = months(&s).trucks.unwrap();
+    // January: 24 h digging on 5 trucks is 120 hours of the 96 there are.
+    near(t.used[0][0], 120.0, 1e-6);
+    near(t.short[0][0], 24.0, 1e-6);
+    near(t.waited[0][0], 0.0, 0.0);
+
+    let stale = |s: &Session| schedule_path_tasks(s.setups(), s.project(), id, "LD1", None, None, 100).unwrap().stale;
+    assert_eq!(stale(&s), None);
+    limit(&mut s, id, true);
+    assert_eq!(stale(&s).as_deref(), Some("Base trucks has changed since"));
+    limit(&mut s, id, false);
+    assert_eq!(stale(&s), None);
+
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "trucks": null, "cycles": null } })).unwrap();
+    assert!(!s.project().objects().any(|o| o.name == "Base trucks"), "its own, so gone with it");
+    run(&mut s, id);
+    let plain = table(&s, "Base output");
+    let kept: Vec<_> = counted.columns.iter().take(plain.columns.len()).collect();
+    assert_eq!(kept, plain.columns.iter().collect::<Vec<_>>());
+    assert_eq!(counted.columns.len(), plain.columns.len() + 7);
+    let o = s.project().object(named(&s, "Base output")).unwrap();
+    assert!(!matches!(o.attributes.get("trucks ran"), Some(AttrValue::Text(_))));
+    assert!(schedule_results(s.project(), id).unwrap().unwrap().trucks.is_none());
+}
+
+/// A grouping a cycle time's place names is followed when it's renamed, and changing it marks the run as old.
+#[test]
+fn a_grouping_named_by_a_cycle_time_is_followed() {
+    let mut s = session();
+    let id = mine(&mut s);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Side", "rows": [{ "group": "East", "how": "range", "value": "block: B1" }] })).unwrap();
+    let cycles = named(&s, "Base cycle times");
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "Side: East", "", "", "30"], &["", "", "", "", "", "60"]]);
+    run(&mut s, id);
+    near(number(&table(&s, "Base output"), "Cycle time"), 30.0, 0.0);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Ramp", "was": "Side" })).unwrap();
+    let ColumnValues::Text(places) = &table(&s, "Base cycle times").column("where").unwrap().values.clone() else { panic!("words") };
+    assert_eq!(places[0].as_deref(), Some("Ramp: East"));
+
+    run(&mut s, id);
+    let stale = |s: &Session| schedule_path_tasks(s.setups(), s.project(), id, "LD1", None, None, 100).unwrap().stale;
+    assert_eq!(stale(&s), None);
+    s.run("schedule.save_grouping", json!({ "schedule": id, "name": "Ramp", "was": "Ramp", "rows": [{ "group": "East", "how": "range", "value": "block: B9" }] })).unwrap();
+    assert_eq!(stale(&s).as_deref(), Some("Base groups has changed since"));
+    run(&mut s, id);
+    near(number(&table(&s, "Base output"), "Cycle time"), 60.0, 0.0);
+}
+
+/// A block with no cycle time stops a limited run and is named; a copy has trucks of its own and the same switch.
+#[test]
+fn a_block_with_no_cycle_time_stops_the_run_and_a_copy_has_its_own_trucks() {
+    let mut s = session();
+    let id = mine(&mut s);
+    limit(&mut s, id, true);
+    s.run("schedule.copy", json!({ "schedule": id, "name": "More trucks" })).unwrap();
+    let copy = named(&s, "More trucks");
+    let Body::Schedule(c) = &s.project().object(copy).unwrap().body else { panic!("a schedule") };
+    assert!(c.truck_limit && c.trucks.is_some_and(|t| t != named(&s, "Base trucks")));
+    let cycles = c.cycles.unwrap();
+    assert_ne!(cycles, named(&s, "Base cycle times"));
+
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "seam: L", "", "", "30"]]);
+    let e = s.run("schedule.run", json!({ "schedule": copy })).unwrap_err().to_string();
+    assert!(e.contains("Coal dig: 1 task with no cycle time (LD1): strip: S1; block: B1."), "{e}");
+    limit(&mut s, copy, false);
+    run(&mut s, copy);
+    // Turned on for a run of it by hand, over its own switch.
+    assert!(s.run("schedule.run", json!({ "schedule": copy, "truck_limit": true })).is_err());
+    run(&mut s, id);
+}
+
+/// The size of the large made-up mine: 100 strips of 700 blocks and 2 seams, 280,000 tasks, 12 diggers and 4 loaders on two
+/// fleets, with the limit off, on with enough trucks and on with two thirds of them. Timings only: run by hand in release.
+#[test]
+#[ignore = "a timing"]
+fn timing_a_large_mine_on_its_trucks() {
+    let mut s = session();
+    let mut csv = format!("Strip,Block,Seam,Scheduled\\Waste\\volume (m3),{COAL} (t),haul (min)\n");
+    for i in 1..=100 {
+        for j in 1..=700 {
+            for (k, seam) in ["U", "L"].iter().enumerate() {
+                csv.push_str(&format!("S{i},B{j},{seam},{},{},{}\n", 8_000 + (i * 37 + j * 11) % 4_000, 3_000 + (i * 13 + j * 7 + k) % 2_000, 18 + (i + j / 50) % 20));
+            }
+        }
+    }
+    let t = import(&mut s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs,truck load\nWaste dig,Scheduled\\Waste\\volume,1,yes,waste\nCoal dig,{COAL},2,yes,coal\n"));
+    let units: Vec<(String, &str, usize)> = (1..=12).map(|n| (format!("EX{n}"), "Waste dig", 900 + n * 50)).chain((1..=4).map(|n| (format!("LD{n}"), "Coal dig", 1_100 + n * 60))).collect();
+    let rates: String = units.iter().map(|(u, p, r)| format!("{u},{p},{r}\n")).collect();
+    let equipment: String = units.iter().enumerate().map(|(k, (u, ..))| format!("{u},Site,{},\n", if k % 3 == 0 { "Small" } else { "Big" })).collect();
+    let rates = import(&mut s, "Rates", &format!("unit,process,rate\n{rates}"));
+    let equipment = import(&mut s, "Equipment", &format!("unit,calendar,truck fleet,leaves\n{equipment}"));
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,85,80\nHaul,2027-01-01,24,88,82\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    for part in ["trucks", "cycles"] {
+        s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
+    }
+    let (trucks, cycles) = (named(&s, "Base trucks"), named(&s, "Base cycle times"));
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "", "", "", "haul"]]);
+    let mut finish = Vec::new();
+    for (what, on, big, small) in [("off", false, "60", "60"), ("on, enough", true, "400", "400"), ("on, short", true, "22", "11")] {
+        rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["Big", "", big, "Haul", "120", "180"], &["Small", "", small, "Haul", "90", "130"]]);
+        let now = schedule_setup(s.project(), id).unwrap().truck_limit;
+        if now != on {
+            limit(&mut s, id, on);
+        }
+        let started = std::time::Instant::now();
+        let said = run(&mut s, id);
+        let ran = started.elapsed().as_millis();
+        let started = std::time::Instant::now();
+        let r = schedule_results(s.project(), id).unwrap().unwrap();
+        let shown = started.elapsed().as_millis();
+        let o = s.project().object(named(&s, "Base output")).unwrap();
+        let kept = match o.attributes.get("trucks ran") { Some(AttrValue::Text(w)) => w.len(), _ => 0 };
+        println!("trucks {what}: run {ran} ms, results {shown} ms, {} kept, {}", kept, said.lines().filter(|l| l.contains(" tasks on ") || l.starts_with("Big") || l.starts_with("Small")).collect::<Vec<_>>().join(" | "));
+        finish.push(r.end_hour);
+    }
+    assert!(finish[1] == finish[0] && finish[2] > finish[0], "{finish:?}");
+
+    // Three of them leaving short of trucks, each on its day: the run is worked out again for each it would leave unfinished.
+    let own = named(&s, "Equipment");
+    let leaving = [("EX2", "2030-06-30"), ("EX6", "2036-03-31"), ("LD3", "2041-12-31")];
+    let of = |u: &str| leaving.iter().find(|l| l.0 == u).map_or("", |l| l.1);
+    let cells: Vec<Vec<String>> = units.iter().enumerate().map(|(k, (u, ..))| vec![u.clone(), "Site".into(), if k % 3 == 0 { "Small" } else { "Big" }.into(), of(u).into()]).collect();
+    s.run("table.set_rows", json!({ "table": own, "columns": ["unit", "calendar", "truck fleet", "leaves"], "rows": cells })).unwrap();
+    let started = std::time::Instant::now();
+    let said = run(&mut s, id);
+    println!("trucks on, short, three leaving: run {} ms, {}", started.elapsed().as_millis(), said.lines().filter(|l| l.contains("passed over") || l.contains("not done")).collect::<Vec<_>>().join(" | "));
+}

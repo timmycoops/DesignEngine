@@ -429,7 +429,10 @@ impl PySession {
 
     /// A scenario's output cut into periods, `by` month, quarter, year or reporting (its reporting periods), as By period
     /// shows it: `labels`, `from`, `to`, each process's work (`processes[name]` with `unit` and `values`), each unit's
-    /// hours `worked` and `operating`, each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`.
+    /// hours `worked` and `operating`, each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`, and
+    /// `trucks` (None with no Trucks table, 0136): `limited`, each fleet's truck hours `there`, `used` and `short` and the
+    /// trucks `wanted`, and the operating hours each unit `waited`. `run("schedule.set", schedule=..., truck_limit=True)`
+    /// limits the runs from then on by the trucks; without it they're only counted.
     #[pyo3(signature = (scenario, by="reporting"))]
     fn output_periods(&self, py: Python<'_>, scenario: &str, by: &str) -> PyResult<Py<PyAny>> {
         let v = zd_commands::builtin::named_periods(self.inner.project(), scenario, by).map_err(CommandError::new_err)?;

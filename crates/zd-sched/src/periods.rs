@@ -442,6 +442,19 @@ pub struct TaskSpans<'a> {
     pub finish: &'a [f64],
     pub done: &'a [f64],
     pub hours: &'a [f64],
+    /// The trucks they were loaded into (0136), if any: one kept waiting for them is split by the hours it was dug.
+    pub trucks: Option<crate::trucks::TaskTrucks<'a>>,
+}
+
+impl TaskSpans<'_> {
+    /// The hours a task was dug between two clock hours in it: its unit's operating hours, less those it waited for trucks;
+    /// clock hours where its unit's clock wasn't kept.
+    fn dug(&self, clocks: &[Option<UnitClock>], r: usize, a: f64, b: f64) -> f64 {
+        match clocks.get(self.unit[r] as usize).and_then(Option::as_ref) {
+            Some(c) => self.trucks.and_then(|t| t.dug(r, c, a, b)).unwrap_or_else(|| c.op_at(b) - c.op_at(a)),
+            None => b - a,
+        }
+    }
 }
 
 /// The output cut into periods: what each process did in each period (`done[process][period]`), each unit's hours
@@ -455,7 +468,7 @@ pub struct Cut {
 }
 
 /// Cuts the tasks at the periods' edges (0125, point 2; 0130, S3): a task across an edge is shared by its unit's
-/// operating hours either side, so dated downtime takes its share and the pieces add back to the task exactly. A unit
+/// operating hours either side, less any it waited for trucks (0136), so dated downtime takes its share and the pieces add back to the task exactly. A unit
 /// with no clock kept (an output from before clocks were kept) shares by clock hours. Each unit's operating hours run
 /// to the schedule's end. A leaf is finished in the period its last task ends in, a finish on an edge the earlier one's.
 pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], end: f64, clocks: &[Option<UnitClock>]) -> Cut {
@@ -463,7 +476,6 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     let mut done = vec![vec![0.0; periods]; processes];
     let mut worked = vec![vec![0.0; periods]; units];
     let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
-    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
     let mut last_finish: Vec<f64> = Vec::new();
     for r in 0..tasks.start.len() {
         let (u, p) = (tasks.unit[r] as usize, tasks.process[r] as usize);
@@ -476,7 +488,7 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
         if periods == 0 || p >= processes {
             continue;
         }
-        let span = op(u, finish) - op(u, start);
+        let span = tasks.dug(clocks, r, start, finish);
         let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
         if span <= 0.0 {
             done[p][k] += tasks.done[r];
@@ -485,7 +497,7 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
         while k < periods && edges[k] < finish {
             let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
             let (a, b) = (start.max(edges[k]), finish.min(to));
-            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
+            let overlap = if b > a { tasks.dug(clocks, r, a, b) } else { 0.0 };
             if overlap > 0.0 {
                 done[p][k] += tasks.done[r] * overlap / span;
                 if u < units {
@@ -524,12 +536,9 @@ pub fn each_share(tasks: TaskSpans<'_>, edges: &[f64], clocks: &[Option<UnitCloc
     if periods == 0 {
         return;
     }
-    let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
-    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
     for r in (0..tasks.start.len()).filter(|r| takes(*r)) {
-        let u = tasks.unit[r] as usize;
         let (start, finish) = (tasks.start[r], tasks.finish[r]);
-        let span = op(u, finish) - op(u, start);
+        let span = tasks.dug(clocks, r, start, finish);
         let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
         if span <= 0.0 {
             to(r, k, 1.0);
@@ -538,7 +547,7 @@ pub fn each_share(tasks: TaskSpans<'_>, edges: &[f64], clocks: &[Option<UnitCloc
         while k < periods && edges[k] < finish {
             let end = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
             let (a, b) = (start.max(edges[k]), finish.min(end));
-            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
+            let overlap = if b > a { tasks.dug(clocks, r, a, b) } else { 0.0 };
             if overlap > 0.0 {
                 to(r, k, overlap / span);
             }
@@ -620,7 +629,7 @@ mod tests {
         }
 
         fn spans(&self) -> TaskSpans<'_> {
-            TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours }
+            TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours, trucks: None }
         }
     }
 
@@ -734,7 +743,7 @@ mod tests {
         let line = Timeline { start: day(2027, 3, 1) };
         let shifts = period_edges(&[ReportingRow { grain: Grain::Shift, length: 12.0, to: None }], &line, finish);
         assert_eq!(shifts.edges, vec![0.0, 6.0, 18.0, 30.0]);
-        let spans = TaskSpans { unit: &[0], process: &[0], leaf: &[0], start: &[0.0], finish: &[finish], done: &[3_000.0], hours: &[30.0] };
+        let spans = TaskSpans { unit: &[0], process: &[0], leaf: &[0], start: &[0.0], finish: &[finish], done: &[3_000.0], hours: &[30.0], trucks: None };
         let c = cut(spans, 1, 1, &shifts.edges, finish, &[Some(clock)]);
         // Operating hours in each: 4.5, 9, 4.5 + 6 = 10.5, then 6 to 36 h: 6. Each piece of 30 hours is 100 BCM an hour.
         let want = [450.0, 900.0, 1_050.0, 600.0];

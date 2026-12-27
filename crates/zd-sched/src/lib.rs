@@ -17,6 +17,7 @@
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
 //! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit goes along its path to the
 //!   earliest line with a released task, and every placement says why it started when it did.
+//! - [`trucks`]: truck fleets, their cycle times, and how a fleet is shared when there aren't enough (0136).
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
 //! - [`blend`]: the most product a period's coal allows at the specs, from its washability (0135); [`blend_inputs`], the
@@ -71,6 +72,9 @@ pub mod release;
 pub mod sequence;
 pub mod setup;
 pub mod tasks;
+pub mod trucks;
+#[cfg(test)]
+mod trucks_cases;
 
 /// Jobs worked out side by side, a thread each up to the machine's and eight at the most, their answers in order.
 pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -103,11 +107,12 @@ pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
 pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
-pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence};
+pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence, sequence_with};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check};
 pub use paths::{PathRow, Reach, Step, paths_from_table};
 pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
+pub use trucks::{Haul, Haulage, TaskTrucks, TruckCut, TruckRun, cut_trucks};
 pub use tasks::{Looped, Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};
