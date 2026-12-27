@@ -453,3 +453,28 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Known limits: looking ahead sees each pile at its average over the run and leaves its room out, so its plan isn't proven the
   best there is. A price is by the month a tonne is made in, so a pile waiting for trains doesn't chase a later one. What to dig is not chosen
   by price.
+- **Prices on the Blend page** (branch `schedule/prices-page`, PC2, as pictured on its prototype and agreed 28 December).
+  - **Made by**, Rank or Price, is on the ribbon. By price with a product not priced yet, the page waits for it, says which,
+    and keeps the last blend up; nothing is refused.
+  - **Prices**, a new sheet: a product a row and a date a column, a blank date showing the price it carries, how each moves with
+    a quality, what each sold for on average, and the wash cost, which is the same box as on Plant. The first price typed makes the
+    table, one undo with it. A new date takes on how the price before it moves, as each date's rows say that for themselves.
+    A product renamed or taken out takes its prices with it, one undo.
+  - **Products** has the least and the most tonnes a month; each product's card has its price and its least tonnes too.
+  - **Result** says what the plan is worth, against the same by rank, and where hours were left to keep coal for a later blend.
+    "What it's worth" goes from the perfect cut down to the plan and says what each step costs; "What price changed" sets
+    the two plans side by side. By period, the chart may be in value, a dashed line marks where a price changes, and the table and
+    its CSV have each product's money, washing and worth. With prices and by rank, all but the comparison is there.
+  - **The engine** writes a fourth table by price where there's a feed rate, `blend worth`: a row a product and one for washing, for the plan by
+    price and the one by rank, and which was kept. It gives the page what each answer sells for and washes at. The page adds up and words the engine's dollars; it works none out.
+
+  Tests: the engine's money by hand to $500 or better; the page's sums, words and Prices table rows in
+  `app/tests/priceSums.test.mjs`; and the Blend check in the app, which types prices, makes products by them, holds what the page says to
+  the engine's own to $1, and undoes all of it.
+
+  **Three lists that lost what was picked:** the quality a price moves with, and two there before this, a spec's quality on
+  Products and the calendar on Plant. The value was read as the write ran, after the list had gone back to what was kept. It's read as it's
+  picked now, and the Blend check picks from each.
+
+  Known limits: Compare says nothing of price yet, and trying a price without changing it is PC3. A price that moves otherwise from one date
+  to another is changed on Tables.

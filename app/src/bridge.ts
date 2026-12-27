@@ -984,6 +984,8 @@ export interface ScheduleSetupView {
   id: string;
   name: string;
   layer: string;
+  /** What its products are made by (0135). */
+  made_by: 'rank' | 'price';
   parts: SetupPartView[];
   table: ScheduledView | null;
   tables: SetupTableView[];
@@ -1191,11 +1193,17 @@ export interface BlendMade {
   cut_costs: number;
   why: string;
   specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
+  /** Its price a tonne as the period starts, before its quality moves it, and what it sells for: none, and 0, with no prices. */
+  price: number | null;
+  value: number;
+  /** The least a contract wants of it and the most that sells, for the period. */
+  least_tonnes: number | null;
+  most_tonnes: number | null;
   /** The best at the densities of its table's own plant, with no campaigns, where the blend is of its yields. */
-  plant: { tonnes: number; qualities: (number | null)[]; densest: number | null; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
+  plant: { tonnes: number; qualities: (number | null)[]; densest: number | null; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[]; value: number } | null;
   /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, by its rules too
    * (`by_rules`, given only with a feed rate), then planned. */
-  plan: { at_densities: number; by_rules: number | null; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
+  plan: { at_densities: number; by_rules: number | null; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[]; value: number; by_rules_value: number | null } | null;
 }
 /** A campaign of the plan: one feed group at one density, its times `2027-01-30 14:30`; `lots` the first wash's, then the second's. */
 export interface BlendCampaign {
@@ -1240,6 +1248,8 @@ export interface BlendRun {
   shut: [string, string][];
   trains: number | null;
   railed: number;
+  /** Tonnes it had hours for and kept for later, as they're worth more then. */
+  kept: number;
   piles: { kind: string; name: string; start: number; into: number; out: number; end: number; room: number | null }[];
   balance: { side: string; what: string; tonnes: number; solids: number | null; water: number | null }[];
 }
@@ -1254,6 +1264,15 @@ export interface BlendPlant {
   used: boolean;
   washes: string[];
 }
+/** A plan over the whole run by one way of choosing: a product each, then what washing costs and what it's worth, $. */
+export interface BlendWay {
+  made: number[];
+  value: number[];
+  /** Tonnes each is short of the least wanted. */
+  short: number[];
+  washing: number;
+  worth: number;
+}
 export interface BlendView {
   state: BlendState;
   plant: BlendPlant | null;
@@ -1264,10 +1283,13 @@ export interface BlendView {
   /** Whether its products were made by price, and the same of the plan: one by rank is kept where that's worth more. */
   by_price: boolean;
   plan_by_price: boolean;
+  /** Whether every product has a price, whichever way they're made; by price with a feed rate, the plan by price beside the same by rank. */
+  valued: boolean;
+  beside: { price: BlendWay; rank: BlendWay } | null;
   qualities: { name: string; approximate: boolean }[];
   products: BlendProduct[];
-  /** `from` and `to` its first and last day. */
-  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[]; run: BlendRun | null }[];
+  /** `from` and `to` its first and last day; `washing` what it costs by each answer, `by_rules` the plan's campaigns alone, where products are valued. */
+  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[]; run: BlendRun | null; washing: { ideal: number; plant: number | null; by_rules: number | null; plan: number | null } | null }[];
 }
 export interface BlendFraction {
   fraction: string;

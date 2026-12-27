@@ -1,7 +1,7 @@
 // Which sheet the Blend page is on (decision 0135): what the coal came to, where it goes, the scenarios beside each other,
-// the products and their specs, what feeds the plant, the plant, or its stockpiles. Kept here so Settings and a check line
+// the products and their specs, what they sell for, what feeds the plant, the plant, or its stockpiles. Kept here so Settings and a check line
 // can open one, and remembered from page to page.
-export type BlendSheet = 'result' | 'flow' | 'compare' | 'products' | 'feed' | 'plant' | 'stockpiles';
+export type BlendSheet = 'result' | 'flow' | 'compare' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles';
 let sheet: BlendSheet = 'result';
 const listeners = new Set<() => void>();
 export const blendSheet = () => sheet;

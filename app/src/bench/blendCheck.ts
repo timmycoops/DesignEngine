@@ -3,7 +3,8 @@
 // the feed typed, the washability read from a CSV, and the blend made by itself. Then the result against the engine's
 // own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
 // chart and the table; a seam picked; by the quarter; by hand and off; a plant added with its feed rate: its hours, piles,
-// trains and mass balance, a shutdown, its coal from pit to trains with every ribbon against the engine's own (CB5), piles
+// trains and mass balance, a shutdown, its coal from pit to trains with every ribbon against the engine's own (CB5), prices
+// typed and its products made by them, with what the plan is worth against the engine's own (product pricing, PC2), piles
 // given and washed apart (CB4); with no rate, its campaigns beside the ideal, a seam too small for the shortest campaign
 // washed with another, two densities and two products a wash, and the plant taken off (CB3); the products sheet; a
 // washability curve broken and put back; a run blended by itself; another scenario's products copied, and the two set side
@@ -89,7 +90,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   const results: Record<string, unknown> = {};
   const failed: string[] = [];
   const expect = (what: string, good: boolean, got?: unknown) => {
-    if (!good) failed.push(what);
+    if (!good) failed.push(got === undefined ? what : `${what}: ${JSON.stringify(got)?.slice(0, 600)}`);
     log(`blend: ${good ? 'ok' : 'FAILED'}: ${what}${good || got === undefined ? '' : ` ${JSON.stringify(got)}`}`);
   };
   const until = async (test: () => boolean, ms = 6_000) => {
@@ -367,6 +368,123 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await without(['blend-by-period', 'blend-run'], 'blend-25-gantt');
   await without(['blend-by-period', 'blend-run', 'blend-plant', 'blend-product'], 'blend-26-balance');
 
+  // What it's worth (product pricing, PC2): by price with none typed it waits and says so; typed, by rank they only value
+  // the plan; by price the plan beside the same by rank, a contract's least tonnes, then all of it undone.
+  {
+    const markP = await undoMark();
+    const worth = () => q('[data-slot="blend-worth-figure"][data-figure="worth"]')?.textContent ?? '';
+    const step = (key: string) => Number(q(`[data-slot="blend-worth-step"][data-step="${key}"]`)?.dataset.worth);
+    const box = (label: string) => q<HTMLInputElement>(`input[aria-label="${label}"]`);
+    const priced = () => q('[data-slot="blend-prices-sheet"]')?.dataset ?? ({} as DOMStringMap);
+    const sells = (v: typeof view) => v.periods.reduce((a, p) => a + p.made.reduce((b, m) => b + (m.plan?.value ?? 0), 0) - (p.washing?.plan ?? 0), 0);
+    expect('with no prices, no worth is said', !view.valued && !q('[data-slot="blend-worth-card"]'));
+    choice('blend-made-by', 'Price')?.click();
+    await until(() => q('[data-slot="blend-unpriced"]')?.dataset.products === 'Hard coking,Semi-soft,Thermal');
+    expect('by price with none typed: it waits, the last blend still shown, nothing refused', /have no price yet\. It's blended by price once each has one; this is the last blend, by rank/.test(q('[data-slot="blend-unpriced"]')?.textContent ?? '') && !!q('[data-slot="blend-result"]') && !page().refused, { said: q('[data-slot="blend-unpriced"]')?.textContent, refused: page().refused });
+    await picture('blend-50-unpriced');
+    q<HTMLButtonElement>('[data-slot="blend-type-prices"]')?.click();
+    await until(() => page().sheet === 'prices' && !!q('[data-slot="blend-no-prices"]'));
+    choice('blend-made-by', 'Rank')?.click();
+    await until(() => q('[data-slot="blend-made-by"]')?.dataset.on === 'rank');
+    // One straight after another, before the page has the first: one table is made, and none is lost.
+    for (const [name, value] of [['Hard coking', '$300'], ['Semi-soft', '200'], ['Thermal', '120']]) await type(box(`${name} price from the start`), value);
+    expect('three prices typed, all kept', await until(() => priced().priced === '3'), { ...priced(), said: said() });
+    q<HTMLButtonElement>('[data-slot="blend-add-date"]')?.click();
+    await until(() => !!box('A date prices change from'));
+    await type(box('A date prices change from'), 'Jan 2028');
+    await until(() => !!box('Thermal price from Jan 2028'));
+    expect('a blank date carries the price before it', box('Thermal price from Jan 2028')?.placeholder === '120', box('Thermal price from Jan 2028')?.placeholder);
+    choose(q<HTMLSelectElement>('select[aria-label="The quality Thermal\'s price moves with"]'), 'ash');
+    await until(() => !!box('Thermal base ash'));
+    expect('a quality its price moves with is picked', !!box('Thermal base ash'), { said: said(), rows: (await scheduleSetup(id)).tables.find((t) => t.part === 'prices') });
+    await type(box('Thermal base ash'), '18');
+    await until(() => box('Thermal base ash')?.value === '18');
+    await type(box('Thermal $ off for each 1 ash over'), '1.5');
+    await until(() => q('[data-slot="blend-price-row"][data-product="Thermal"]')?.dataset.off === '1.5');
+    await type(box('Thermal price from Jan 2028'), '240');
+    await until(() => priced().dates === '2028-01-01' && box('Thermal price from Jan 2028')?.value === '240');
+    await type(box('What washing a ROM tonne costs, $'), '8');
+    await until(() => box('What washing a ROM tonne costs, $')?.value === '8');
+    await kept();
+    const table = (await scheduleSetup(id)).tables.find((t) => t.part === 'prices');
+    const thermal = table?.rows.filter((r) => r[0] === 'Thermal').map((r) => ['from', 'price', 'quality', 'base', 'off per 1'].map((c) => r[table.columns.findIndex((x) => x.name === c)]).join('|'));
+    expect('a later date says how it moves for itself', thermal?.join(' ; ') === '|120|ash|18|1.5 ; 2028-01-01|240|ash|18|1.5', { thermal, said: said() });
+    view = await scheduleBlend(id);
+    expect('by rank, prices only say what the plan is worth', view.valued && !view.by_price && view.beside === null && !!q('[data-slot="blend-prices-by-rank"]') && !page().refused, { valued: view.valued, refused: page().refused });
+    await until(() => !!q('[data-slot="blend-prices-worth"]'));
+    await picture('blend-51-prices');
+    showBlendSheet('result');
+    await until(() => !!q('[data-slot="blend-worth-card"]'));
+    expect("by rank, its worth is the engine's", /Made by rank, this plan is worth/.test(q('[data-slot="blend-worth-lead"]')?.textContent ?? '') && Math.abs(step('plan') - sells(view)) < 1 && !q('[data-slot="blend-price-changed"]'), { step: step('plan'), engine: sells(view) });
+    await picture('blend-52-worth-by-rank');
+    const byRank = sells(view);
+    t0 = performance.now();
+    choice('blend-made-by', 'Price')?.click();
+    await until(() => q('[data-slot="blend-made-by"]')?.dataset.on === 'price');
+    await kept();
+    results.by_price_ms = Math.round(performance.now() - t0);
+    view = await scheduleBlend(id);
+    await until(() => !!q('[data-slot="blend-price-changed"]'));
+    expect('by price it is worth no less than by rank, beside it', view.by_price && !!view.beside && sells(view) >= byRank - 1 && Math.abs(view.beside.rank.worth - byRank) < 1 && Math.abs(step('plan') - sells(view)) < 1 && all('[data-slot="blend-changed-row"]').length === 5, { byRank, byPrice: sells(view), beside: view.beside, step: step('plan') });
+    const steps = all('[data-slot="blend-worth-step"]').map((s) => s.dataset.step).join();
+    expect('from the perfect cut to its campaigns to the plan', steps === 'ideal,even,plan' && !/NaN|undefined|Infinity/.test(q('[data-slot="blend-result"]')?.textContent ?? ''), { steps, worth: worth() });
+    await picture('blend-53-by-price');
+    choice('blend-chart-of', 'Value')?.click();
+    await until(() => q('[data-slot="blend-chart-of"]')?.dataset.on === 'value');
+    await without(['blend-worth-card', 'blend-price-changed', 'blend-run'], 'blend-54-value');
+    choice('blend-chart-or-table', 'Table')?.click();
+    await until(() => all('[data-slot="blend-period-money"]').length > 0, 3000);
+    expect('the table has each product, washing and worth in $M', all('[data-slot="blend-period-money"]').length === view.periods.length * 5, all('[data-slot="blend-period-money"]').length);
+    await without(['blend-worth-card', 'blend-price-changed', 'blend-run'], 'blend-55-money-table');
+    choice('blend-chart-or-table', 'Chart')?.click();
+    await until(() => !!choice('blend-chart-of', 'Tonnes'), 3000);
+    choice('blend-chart-of', 'Tonnes')?.click();
+    await without(['blend-worth-card', 'blend-price-changed', 'blend-run', 'blend-by-period', 'blend-plant'], 'blend-56-price-cards');
+
+    // A contract: more a month than there's coal for, so it's said to fall short.
+    const semi = (v: typeof view) => v.periods.reduce((a, p) => a + (p.made[1]?.plan?.tonnes ?? 0), 0);
+    const before = semi(view);
+    await type(box('Semi-soft least tonnes a month'), '40,000');
+    await until(() => box('Semi-soft least tonnes a month')?.value === '40000');
+    await kept();
+    view = await scheduleBlend(id);
+    const short = view.periods.filter((p) => (p.made[1]?.plan?.tonnes ?? 0) < (p.made[1]?.least_tonnes ?? 0) - 10).length;
+    const leastSaid = product('Semi-soft')?.querySelector('[data-slot="blend-least-said"]')?.textContent ?? '';
+    expect('its least tonnes come before price, and what falls short is said', view.periods.slice(0, 6).every((p) => (p.made[1]?.plan?.tonnes ?? 0) > 39_000 || short > 0) && Math.abs(semi(view) - before) > 1000 && leastSaid === (short ? `short in ${short} month${short === 1 ? '' : 's'}` : 'made every month'), { before, now: semi(view), short, leastSaid });
+    showBlendSheet('products');
+    await until(() => page().sheet === 'products');
+    expect('the same box is on Products', box('Semi-soft least tonnes a month')?.value === '40000' && !!box('Semi-soft most tonnes a month') && /rank only says whose least tonnes/.test(q('[data-slot="blend-page"]')?.textContent ?? ''));
+    await picture('blend-57-products');
+    // Renamed, its price goes with it, one undo.
+    const markN = await undoMark();
+    await type(box("Product 2's name"), 'PCI');
+    await until(() => all('[data-slot="blend-product-row"][data-product="PCI"]').length === 2);
+    await kept();
+    const named = (await scheduleSetup(id)).tables.find((t) => t.part === 'prices')?.rows.map((r) => r[0]) ?? [];
+    expect('a product renamed takes its prices with it, one undo', named.includes('PCI') && !named.includes('Semi-soft') && (await undoMark()) === markN + 1 && !page().refused, { named, undo: (await undoMark()) - markN, refused: page().refused, said: said() });
+    showBlendSheet('plant');
+    await until(() => page().sheet === 'plant');
+    expect('the wash cost is on Plant too', q('[data-slot="blend-plant-sheet"]')?.dataset.cost === '8');
+    await picture('blend-58-plant-cost');
+    if (pictures) {
+      showBlendSheet('result');
+      await settled();
+      const root = document.documentElement;
+      const was = root.classList.contains('dark');
+      root.classList.toggle('dark', !was);
+      await picture('blend-59-by-price-other-look');
+      root.classList.toggle('dark', was);
+      const narrow = q('[data-slot="blend-result"]');
+      if (narrow) narrow.style.maxWidth = '520px';
+      await picture('blend-60-by-price-narrow');
+      if (narrow) narrow.style.maxWidth = '';
+    }
+    for (let k = 0; (await undoMark()) > markP + 1 && k < 60; k++) await undo();
+    await back(undo);
+    view = await scheduleBlend(id);
+    expect('undone back to no prices, by rank', (await undoMark()) === markP && !view.valued && !view.by_price && page().changed === '', { undo: (await undoMark()) - markP, valued: view.valued, changed: page().changed });
+  }
+
   // Piles given: the first makes the table, one undo with it.
   showBlendSheet('stockpiles');
   const piles = () => q('[data-slot="blend-stockpiles-sheet"]')?.dataset ?? ({} as DOMStringMap);
@@ -545,6 +663,14 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   // With no feed rate, all of a month's coal is washed in it, and nothing waits.
   showBlendSheet('plant');
   await until(() => !!q('input[aria-label="The feed rate, t/h"]'));
+  choose(q<HTMLSelectElement>('select[aria-label="The plant\'s calendar"]'), 'Site');
+  const plantCalendar = async () => {
+    const t = (await scheduleSetup(id)).tables.find((x) => x.part === 'plant');
+    return t?.rows[0]?.[t.columns.findIndex((c) => c.name === 'calendar')];
+  };
+  for (let k = 0; k < 100 && (await plantCalendar()) !== 'Site'; k++) await wait(30);
+  expect('a calendar picked for the plant is kept', (await plantCalendar()) === 'Site', { calendar: await plantCalendar(), said: said() });
+  await kept();
   expect('its hours a day are its calendar', /24 h a day, 85 % available, 72 % used: 14.7 h a day/.test(q('[data-slot="blend-plant-line"][data-line="calendar"]')?.textContent ?? '') && /1 to 10 Jul 2027, yearly shutdown/.test(q('[data-slot="blend-plant-line"][data-line="shutdowns"]')?.textContent ?? ''), q('[data-slot="blend-plant-hours"]')?.textContent);
   await type(q<HTMLInputElement>('input[aria-label="The rejects\' moisture, %"]'), '');
   await until(() => !!q('[data-slot="blend-waiting"]'));
@@ -674,6 +800,12 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await until(() => all('[data-slot="blend-product-row"][data-product="Low ash"]').length === 1);
   q<HTMLButtonElement>('[data-slot="blend-add-spec"][data-product="Low ash"]')?.click();
   await until(() => all('[data-slot="blend-product-row"][data-product="Low ash"]').length === 2);
+  // Another quality picked from its list, then put back: a pick is read as it's made, not as it's written.
+  const pick = async (quality: string) => {
+    choose(q<HTMLSelectElement>('select[aria-label="Low ash quality, spec 1"]'), quality);
+    return until(() => all('[data-slot="blend-product-row"][data-product="Low ash"]')[0]?.dataset.quality === quality, 3000);
+  };
+  expect('a quality picked for a spec is kept', (await pick('csn')) && (await pick('ash')), { said: said() });
   await wait(800);
   const added = all('[data-slot="blend-product-row"][data-product="Low ash"]').map((r) => r.dataset.quality).join();
   expect('half typed in, it waits for a limit and refuses nothing', !!q('[data-slot="blend-waiting"]') && !page().refused && mark() === 'Blendold', { page: { ...page() }, mark: mark() });

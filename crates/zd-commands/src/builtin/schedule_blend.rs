@@ -3,7 +3,7 @@
 //! coal, the reserves table's own fraction sets or the Washability table how it washes, the Products table what each
 //! product must be. A source is the coal of one seam (or whatever Feed keeps apart) in one period.
 //!
-//! It writes three tables the scenario owns: `blend products`, a row a product a period; `blend specs`, a row a spec of
+//! It writes four tables the scenario owns: `blend products`, a row a product a period; `blend specs`, a row a spec of
 //! each, what it came to and what easing it is worth; `blend coal`, a row a source a period and where its coal went; and
 //! `blend fractions`, the same a density fraction (CB2).
 //!
@@ -16,6 +16,9 @@
 //! Where the table scheduled has a plant on its steps ("Plant step plan", PL3; `schedule_blend_plant.rs`) the plan is worked
 //! from that plant's own yields, and the best they allow with no campaigns is written beside the perfect cut (the `Plant`
 //! columns). Coal the plant gives no yield is not placed, in the perfect cut either, so the two are of the same coal.
+//!
+//! With prices and a feed rate, `blend worth` has the plan by price and the same by rank, whichever was kept
+//! (`schedule_blend_price.rs`).
 //!
 //! They keep a mark of what they were worked from, so [`schedule_blend_state`] can say what has changed since.
 
@@ -36,7 +39,7 @@ use zd_sched::{Timeline, amount};
 
 use super::plant::set_at;
 use super::schedule_blend_plant::{ASH, Asked, PlantYields, no_yield_said, plant_numbers, plant_yields};
-use super::schedule_blend_price::{BY_PRICE, Goods, goods, money, worth_said};
+use super::schedule_blend_price::{BY_PRICE, Goods, WORTH_TABLE, goods, money, worth_said, worth_written};
 use super::schedule_blend_run::{BALANCE_TABLE, PILES_TABLE, PLANT_RUN_TABLE, RUN_ON, Rated, ran, rated, run_said, run_written, water_added};
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
 use super::schedule_results::{ScheduleResultsView, first_day, numbers, output_of, reporting_rows, result_tables, schedule_results, unit_clocks, words};
@@ -48,6 +51,8 @@ pub const BLEND_TABLES: [&str; 4] = ["blend products", "blend specs", "blend coa
 pub const CAMPAIGNS_TABLE: &str = "blend campaigns";
 /// The tables of what its hours, piles and trains allow, written where its plant has a feed rate.
 pub const RUN_TABLES: [&str; 3] = [PLANT_RUN_TABLE, PILES_TABLE, BALANCE_TABLE];
+/// What washing costs with each period's coal washed evenly through it, beside its products' `With its campaigns value`.
+pub(super) const EVEN_WASH_COST: &str = "With its campaigns wash cost";
 /// The attribute on each keeping what it was worked from: a line a thing read, its id and its mark.
 const BLEND_READ_ATTRIBUTE: &str = "blend read";
 /// The attribute on each keeping the periods it was blended by.
@@ -914,6 +919,9 @@ fn written(coal: &Coal, rows: &[ProductRows], months: &[Month], goods: &Goods) -
         }
         sources.push(adds("Plan rejects", &|m, k| of(m).sources[k].rejects));
         if goods.valued {
+            if months.iter().any(|m| m.ran.is_some()) {
+                sources.push(costs(EVEN_WASH_COST, &|m| m.evenly().map_or_else(|| vec![0.0; m.sources.len()], |p| p.blend.washed(&m.sources))));
+            }
             sources.push(costs("Plan wash cost", &|m| of(m).washed(m.ran.as_ref().map_or(&m.sources, |r| &r.sources))));
         }
         if months.iter().any(|m| m.ran.is_some()) {
@@ -1267,7 +1275,11 @@ pub fn schedule_blend_state(project: &Project, id: ObjectId) -> Result<BlendStat
         None if s.made_by != BY_PRICE && was.contains_key(id.to_string().as_str()) => Some("its products are made by rank now".into()),
         None if now.len() != was.len() => Some(format!("what {} reads has changed since", o.name)),
         // One written before there was a table a fraction hasn't all of what's shown.
-        None => (blend_tables(project, id).len() < BLEND_TABLES.len()).then(|| "it was blended by an older build".to_string()),
+        None => {
+            let has = |what: &str, column: &str| blend_table(project, id, what).is_some_and(|t| t.column(column).is_some());
+            let older = blend_tables(project, id).len() < BLEND_TABLES.len() || has(BLEND_TABLES[0], "With its campaigns value") && !has(BLEND_TABLES[2], EVEN_WASH_COST);
+            older.then(|| "it was blended by an older build".to_string())
+        }
     };
     Ok(BlendState { blended: true, by, changed, mode: s.blend.clone() })
 }
@@ -1291,6 +1303,7 @@ impl Command for BlendSchedule {
                 Field::object("plant", ObjectKind::Table, "With a feed rate: a row a period, the plant's hours, what they allow, what it washed and what held it back"),
                 Field::object("piles", ObjectKind::Table, "With a feed rate: a row a ROM or product pile a period, what went on, came off and is left"),
                 Field::object("balance", ObjectKind::Table, "With a feed rate: every tonne in and out a period, its solids and its water"),
+                Field::object("worth", ObjectKind::Table, "By price with a feed rate: the plan by price and the same by rank, each product's tonnes and what it sells for, and what washing costs"),
             ],
         }
     }
@@ -1330,12 +1343,16 @@ impl Command for BlendSchedule {
         if let Some(w) = &run {
             tables.extend(run_written(&coal, &rows, &months, w, moisture).map_err(invalid)?);
         }
+        if let Some(b) = &goods.beside {
+            tables.push((WORTH_TABLE, worth_written(&rows, b).map_err(invalid)?));
+        }
         let read = read_marks(project, o, s, &by).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect::<Vec<_>>().join("\n");
 
         let earlier = result_tables(inputs.objects(), &o.name);
         let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
-        // With its plant or its rate taken off, what the blend before wrote for them goes.
-        let gone = earlier.iter().filter(|r| r.what == CAMPAIGNS_TABLE && plant.is_none() || RUN_TABLES.contains(&r.what.as_str()) && run.is_none()).filter_map(|r| project.object(r.id)).map(|o| Change::Delete { id: o.id, base: o.revision });
+        // With its plant or its rate taken off, or made by rank again, what the blend before wrote for them goes.
+        let over = |what: &str| what == CAMPAIGNS_TABLE && plant.is_none() || RUN_TABLES.contains(&what) && run.is_none() || what == WORTH_TABLE && goods.beside.is_none();
+        let gone = earlier.iter().filter(|r| over(&r.what)).filter_map(|r| project.object(r.id)).map(|o| Change::Delete { id: o.id, base: o.revision });
         let mut changes: Vec<Change> = gone.collect();
         let kept = tables
             .into_iter()

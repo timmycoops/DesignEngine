@@ -35,7 +35,7 @@ const runColours = (colours: BlendColours) => (colours === COLOURS_DARK ? DARK :
 
 export const RunLead = ({ blend }: { blend: BlendView }) => (
   <p className="max-w-[78ch] text-sm" data-slot="blend-lead">
-    {leadWords(blend)}
+    {leadWords(blend, !blend.valued)}
   </p>
 );
 

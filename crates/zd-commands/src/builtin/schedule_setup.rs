@@ -1020,6 +1020,8 @@ pub struct ScheduleSetupView {
     pub id: ObjectId,
     pub name: String,
     pub layer: String,
+    /// What its products are made by (0135, PC1): `rank` or `price`.
+    pub made_by: String,
     pub parts: Vec<SetupPartView>,
     pub table: Option<ScheduledView>,
     pub tables: Vec<SetupTableView>,
@@ -1231,7 +1233,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         })
         .collect();
     params.sort_by_key(|a| a.name.to_lowercase());
-    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
+    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of

@@ -2689,10 +2689,10 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
-                  {p.id && !p.gone && (p.part === 'products' || p.part === 'feed' || p.part === 'plant' || p.part === 'stockpiles') && (
+                  {p.id && !p.gone && (p.part === 'products' || p.part === 'prices' || p.part === 'feed' || p.part === 'plant' || p.part === 'stockpiles') && (
                     <TextButton
                       onClick={() => {
-                        showBlendSheet(p.part as 'products' | 'feed' | 'plant' | 'stockpiles');
+                        showBlendSheet(p.part as 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles');
                         focusPart(view.id, 'blend');
                       }}
                       title="Its rows, on the Blend page"

@@ -390,7 +390,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
   const on = blend?.plant && !(products && pastAsh(productsOf(wide(products, PRODUCT_COLUMNS)))) ? blend.plant : null;
   const listed = (d: string) => !!on?.densities.some((x) => Math.abs(x - Number(d)) < 1e-6);
   const otherSold = on?.sold.filter((x) => plant.product && Math.abs(x - Number(plant.product)) > 0.005) ?? [];
-  const box = (key: 'rate' | 'rom' | 'product' | 'rejects', label: string, placeholder: string, unit: string) => (
+  const box = (key: 'rate' | 'rom' | 'product' | 'rejects' | 'cost', label: string, placeholder: string, unit: string) => (
     <>
       <span className="w-20">
         <Box value={plant[key]} label={label} placeholder={placeholder} onCommit={(w) => write((r) => setPlant(r, { [key]: w }))} />
@@ -399,7 +399,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
     </>
   );
   return (
-    <div ref={root} className="flex flex-col gap-3" data-slot="blend-plant-sheet" data-densities={plant.densities.join()} data-shortest={plant.shortest} data-changes={plant.changes} data-two={plant.two ? 'yes' : 'no'} data-rate={plant.rate} data-calendar={calendar ?? ''} data-moisture={[plant.rom, plant.product, plant.rejects].join()}>
+    <div ref={root} className="flex flex-col gap-3" data-slot="blend-plant-sheet" data-densities={plant.densities.join()} data-shortest={plant.shortest} data-changes={plant.changes} data-two={plant.two ? 'yes' : 'no'} data-rate={plant.rate} data-cost={plant.cost} data-calendar={calendar ?? ''} data-moisture={[plant.rom, plant.product, plant.rejects].join()}>
       {t.own_rows && (
         <BlendCard slot="blend-plant-hours" title="Rate and hours" small={`belongs to ${view.name}, copied with it`} flush>
           <Line label="Feed rate" small="coal fed an hour it runs" slot="rate">
@@ -409,7 +409,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
           {rated && (
             <>
               <Line label="Calendar" small="picked from the shared ones, as a digger's is" slot="calendar">
-                <Select className="h-6 w-56" aria-label="The plant's calendar" value={calendars && calendarsIn(calendars).find((c) => alike(c, plant.calendar)) ? calendar ?? '' : plant.calendar} onChange={(e) => write((r) => setPlant(r, { calendar: e.target.value }))}>
+                <Select className="h-6 w-56" aria-label="The plant's calendar" value={calendars && calendarsIn(calendars).find((c) => alike(c, plant.calendar)) ? calendar ?? '' : plant.calendar} onChange={({ target: { value } }) => write((r) => setPlant(r, { calendar: value }))}>
                   <option value="">{calendar && !plant.calendar ? `${calendar || 'the calendar'}, the only one` : 'pick a calendar'}</option>
                   {[...new Set([...(calendars ? calendarsIn(calendars) : []), ...(plant.calendar && !calendar ? [plant.calendar] : [])])].filter(Boolean).map((c) => (
                     <option key={c} value={c}>
@@ -432,6 +432,9 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
               )}
             </>
           )}
+          <Line label="Wash cost" small="$ a tonne of ROM coal fed" slot="cost">
+            {box('cost', 'What washing a ROM tonne costs, $', '0', '$ a ROM tonne')}
+          </Line>
         </BlendCard>
       )}
       {t.own_rows ? (

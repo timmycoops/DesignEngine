@@ -12,6 +12,7 @@ import { fmt } from './format';
 import { useChart } from './ScheduleResults';
 
 export const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'least tonnes', 'most tonnes', 'note'];
+export const PRICE_COLUMNS = ['product', 'from', 'price', 'quality', 'base', 'off per 1', 'note'];
 export const FEED_COLUMNS = ['process', 'tonnes', 'raw', 'stone', 'stone qualities', 'clean', 'source', 'feed group', 'bypass', 'note'];
 export const PLANT_COLUMNS = ['density', 'shortest campaign', 'most changes', 'products a wash', 'feed rate', 'calendar', 'rom moisture', 'product moisture', 'reject moisture', 'wash cost', 'note'];
 export const STOCKPILE_COLUMNS = ['pile', 'kind', 'start', 'room', 'trains', 'note'];
@@ -22,6 +23,14 @@ export const wide = (t: SetupTableView, columns: readonly string[]): Rows => ({
   columns: [...t.columns, ...columns.filter((c) => !t.columns.some((x) => alike(x.name, c))).map((name) => ({ name }))],
   rows: t.rows,
 });
+
+/** What `table.set_rows` takes to write a table's rows as `next` makes them, those columns with it; what it calculates is left out. */
+export function rowsFor(t: SetupTableView, columns: readonly string[], next: (t: Rows) => string[][]) {
+  const all = wide(t, columns).columns;
+  const rows = next({ columns: all, rows: t.rows.map((r) => all.map((_, i) => r[i] ?? '')) });
+  const own = all.map((_, i) => i).filter((i) => !t.columns[i]?.calculated);
+  return { table: t.id, columns: own.map((i) => all[i].name), rows: rows.map((r) => own.map((i) => r[i] ?? '')) };
+}
 
 export function BlendCard({ title, small, slot, children, flush = false }: { title: ReactNode; small?: ReactNode; slot: string; children: ReactNode; flush?: boolean }) {
   return (

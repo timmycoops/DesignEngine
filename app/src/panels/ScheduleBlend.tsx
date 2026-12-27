@@ -26,8 +26,10 @@ import { CompareSheet } from './BlendCompare';
 import { FlowSheet } from './BlendFlow';
 import { MassBalance, OverRoom, ProductPile, RunLead, RunPanels, StockpilesSheet } from './BlendRun';
 import { balanceOf, pilesOf, runSum } from './runSums';
+import { pricesHeld, PricesSheet, Unpriced, WorthCards, WorthLead } from './BlendPrices';
+import { fromWords, givePrices, leastWords, moneyAt, millions, movesOf, noPriceWords, periodRowsMoney, plainNumber, priceCell, priceChanges, priceLeftOut, pricesFor, pricesOf, pricesUnfinished, renamePrices, setPrice, soldAt, tonnePrice, unpriced } from './priceSums';
 import { AddPlant, Campaigns, hasPlant, noPlantWords, NotWashed, PlanSteps, PlantGantt, PlantSheet, WashedAt } from './BlendPlan';
-import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRODUCT_COLUMNS, RIGHT, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
+import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, RIGHT, rowsFor, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
 import { fmt } from './format';
 import {
   addProduct,
@@ -60,7 +62,6 @@ import {
   pairsOf,
   pastAsh,
   pasteOf,
-  periodRows,
   periodWords,
   plannedWords,
   plantLeftOut,
@@ -107,16 +108,24 @@ export interface BlendHeld {
   blend: (by?: BlendBy) => Promise<void>;
   /** What a product being typed in still needs: it's blended by itself once it has it. */
   waiting: string | null;
+  /** The products it waits for a price of, to be made by price. */
+  unpriced: string[];
   /** Several commands as one undo, all taken back if one is refused. */
   asOne: (work: (run: RunOne) => Promise<string>) => Promise<boolean>;
 }
 
 /** Whether a scenario has products and a feed to blend with, and what one half typed in still needs. */
-function readyToBlend(view: ScheduleSetupView | null): { given: boolean; waiting: string | null } {
-  const [products, feed, plant] = ['products', 'feed', 'plant'].map((p) => (view ? partOf(view, p) : null));
+function readyToBlend(view: ScheduleSetupView | null): { given: boolean; waiting: string | null; unpriced: string[] } {
+  const [products, feed, plant, prices] = ['products', 'feed', 'plant', 'prices'].map((p) => (view ? partOf(view, p) : null));
   const filled = (t: SetupTableView | null) => !!t && t.rows.some((r) => r.some((w) => w.trim()));
-  if (!products || !filled(products) || !filled(feed)) return { given: false, waiting: null };
-  return { given: true, waiting: unfinished(productsOf(wide(products, PRODUCT_COLUMNS))) ?? (plant && plantUnfinished(plantOf(wide(plant, PLANT_COLUMNS)))) };
+  if (!products || !filled(products) || !filled(feed)) return { given: false, waiting: null, unpriced: [] };
+  const sheets = productsOf(wide(products, PRODUCT_COLUMNS));
+  const names = sheets.map((p) => p.name);
+  const waiting = unfinished(sheets) ?? (plant && plantUnfinished(plantOf(wide(plant, PLANT_COLUMNS))));
+  if (waiting || view?.made_by !== 'price') return { given: true, waiting, unpriced: [] };
+  const from = prices ? pricesOf(wide(prices, PRICE_COLUMNS)) : [];
+  const none = unpriced(from, names);
+  return { given: true, waiting: none.length ? noPriceWords(none) : pricesUnfinished(from, names), unpriced: none };
 }
 
 /**
@@ -132,7 +141,7 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
   const [refusal, setRefusal] = useState<{ key: string; words: string } | null>(null);
   const last = useRef<Looked | null>(null);
   const held = useRef<string | null>(null);
-  const { given, waiting } = readyToBlend(view);
+  const { given, waiting, unpriced: noPrice } = readyToBlend(view);
 
   // What a blend reads, by revision: a change to any of it may put it out of date.
   const reads = new Set([id, view?.table?.id, ...(view?.parts ?? []).filter((p) => ['products', 'prices', 'feed', 'plant', 'stockpiles', 'calendars', 'downtime', 'washability'].includes(p.part)).map((p) => p.id)]);
@@ -206,6 +215,7 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
     busy,
     refused: words,
     waiting,
+    unpriced: noPrice,
     blend: async (by) => void (await inTurn(() => run(by ?? (blend?.state.by || 'month'), null, key))),
     asOne: (work) =>
       inTurn(async () => {
@@ -235,7 +245,7 @@ export function useBlend(view: ScheduleSetupView | null, onPage: boolean, ran: b
 /** What the Result sheet shows: the chart or the table by period, tonnes or a quality, the period and the source picked. */
 export interface BlendLook {
   table: boolean;
-  /** Tonnes, or a quality by its name. */
+  /** Tonnes, `$` what they sell for, or a quality by its name. */
   chart: string;
   period: string | null;
   source: string | null;
@@ -255,8 +265,8 @@ const openedKey = (id: string, by: string, lead: Answer) => `${id}|${by}|${lead}
 
 const MODES = ['', 'by hand', 'off'] as const;
 const MODE_WORDS: Record<(typeof MODES)[number], string> = { '': 'Automatic', 'by hand': 'By hand', off: 'Off' };
-const SHEETS = ['result', 'flow', 'compare', 'products', 'feed', 'plant', 'stockpiles'] as const;
-const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', flow: 'Flow', compare: 'Compare', products: 'Products', feed: 'Feed', plant: 'Plant', stockpiles: 'Stockpiles' };
+const SHEETS = ['result', 'flow', 'compare', 'products', 'prices', 'feed', 'plant', 'stockpiles'] as const;
+const SHEET_WORDS: Record<(typeof SHEETS)[number], string> = { result: 'Result', flow: 'Flow', compare: 'Compare', products: 'Products', prices: 'Prices', feed: 'Feed', plant: 'Plant', stockpiles: 'Stockpiles' };
 
 /** The Blend tab's ribbon groups. */
 export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView; held: BlendHeld; ran: boolean; edit: PathEdit }) {
@@ -273,7 +283,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
     const path = await save({ title: 'Write the blend by period to a CSV', defaultPath: `${view.name} blend.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] });
     if (!path) return;
     try {
-      await writeCsv(path, csvOf(periodRows(shown)));
+      await writeCsv(path, csvOf(periodRowsMoney(shown)));
       edit.say(ok(`${shown.periods.length} periods written to ${path}`));
     } catch (e) {
       edit.say(refused(String(e)));
@@ -282,7 +292,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
   const copy = async () => {
     if (!shown) return;
     try {
-      await navigator.clipboard.writeText(pasteOf(periodRows(shown)));
+      await navigator.clipboard.writeText(pasteOf(periodRowsMoney(shown)));
       edit.say(ok(`${shown.periods.length} periods copied, a row each: paste them into Excel`));
     } catch (e) {
       edit.say(refused(`The clipboard wasn't given: ${String(e)}`));
@@ -300,10 +310,17 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
           </span>
         </RibbonRow>
       </RibbonGroup>
+      <RibbonGroup name="Made by">
+        <RibbonRow>
+          <span className="self-center" data-slot="blend-made-by" data-on={view.made_by}>
+            <Choice value={view.made_by} options={['rank', 'price'] as const} labels={{ rank: 'Rank', price: 'Price' }} onChange={(by) => by !== view.made_by && void edit.run('schedule.set', { schedule: view.id, made_by: by })} label="Rank: 1 is made the most of first, then 2 from the coal left. Price: each month makes the most money it can, after any least tonnes" />
+          </span>
+        </RibbonRow>
+      </RibbonGroup>
       <RibbonGroup name="Show">
         <RibbonRow>
           <span className="self-center" data-slot="blend-sheets" data-on={sheet}>
-            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, where it goes, the scenarios side by side, the products and their specs, what feeds the plant, the plant, or its stockpiles and trains" />
+            <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showBlendSheet} label="What the coal came to, where it goes, the scenarios side by side, the products and their specs, what they sell for, what feeds the plant, the plant, or its stockpiles and trains" />
           </span>
         </RibbonRow>
       </RibbonGroup>
@@ -323,7 +340,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
       </RibbonGroup>
       <RibbonGroup name="Share">
         <RibbonRow>
-          <RibbonButton icon={<FileDown />} disabled={!shown} onClick={() => void write()} title="A row a period: the coal fed, each product's tonnes and qualities, rejects and coal not placed, the same at the best of its table's plant, then the plan's with a plant, and its hours, piles and trains" slot="blend-csv">
+          <RibbonButton icon={<FileDown />} disabled={!shown} onClick={() => void write()} title="A row a period: the coal fed, each product's tonnes and qualities, rejects and coal not placed, the same at the best of its table's plant, then the plan's with a plant, and its hours, piles and trains; with prices, what each sells for, washing and worth" slot="blend-csv">
             Write a CSV
           </RibbonButton>
           <RibbonButton icon={<ClipboardCopy />} disabled={!shown} onClick={() => void copy()} title="The same rows on the clipboard, to paste into Excel" slot="blend-copy">
@@ -366,13 +383,15 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   const b = held.view;
   const mode = b?.state.mode ?? '';
   const on = b?.plant?.used ? b.plant.name : null;
+  const most = b?.by_price ? 'is worth' : 'allows, first by rank';
   const LINES = {
     flow: b?.rated ? 'Where the coal goes, from the pit to the trains.' : b?.planned ? 'Where the coal goes, from the pit to product.' : on ? `Where the most product ${on}'s densities allow comes from.` : 'Where the most product the coal allows comes from.',
     compare: 'What each scenario makes, side by side.',
     result: on
-      ? `The perfect cut is the most the coal allows, first by rank. The plant's best is the most ${on}'s densities make of it.${b?.rated ? ' The plan is what it can run with its hours, its piles and the trains.' : b?.planned ? ' The plan is what it can run.' : ''}`
-      : b?.rated ? 'What the plant can run with its hours, its piles and the trains.' : b?.planned ? 'The ideal is the most product the coal allows, first by rank. The plan is what the plant can run.' : 'The most product the coal allows at these specs, so no plant makes more.',
+      ? `The perfect cut is the most the coal ${most}. The plant's best is the most ${on}'s densities make of it.${b?.rated ? ' The plan is what it can run with its hours, its piles and the trains.' : b?.planned ? ' The plan is what it can run.' : ''}`
+      : b?.rated ? 'What the plant can run with its hours, its piles and the trains.' : b?.planned ? `The ideal is the most the coal ${most}. The plan is what the plant can run.` : b?.by_price ? 'The most the coal is worth at these specs and prices, so no plant makes more of it.' : 'The most product the coal allows at these specs, so no plant makes more.',
     products: 'What is made, and the specs each must meet.',
+    prices: 'What each product sells for, and what washing costs.',
     feed: 'Which coal goes to the plant.',
     plant: 'What the plant can run, and when.',
     stockpiles: 'Coal waiting for the plant, and product waiting for a train.',
@@ -385,7 +404,8 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
           {held.refused}
         </p>
       )}
-      {!held.refused && held.waiting && ran && mode === '' && (
+      {held.unpriced.length > 0 && mode !== 'off' && !(sheet === 'prices' && !partOf(view, 'prices')?.rows.some((r) => r.some((w) => w.trim()))) && <Unpriced names={held.unpriced} blend={b} byItself={mode === ''} open={sheet !== 'prices'} />}
+      {!held.refused && held.waiting && !held.unpriced.length && ran && mode === '' && (
         <p className="rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-waiting">
           {held.waiting}: it's blended again once it has one.
         </p>
@@ -396,7 +416,22 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   const products = partOf(view, 'products');
   const feed = partOf(view, 'feed');
   if (!products || !feed || (!held.given && (sheet === 'result' || sheet === 'flow' || sheet === 'compare'))) return head('What products its coal makes, against your specs.', <FirstProducts view={view} held={held} missing={!products || !feed} />);
-  if (sheet === 'products') return head(LINES.products, <ProductsSheet view={view} t={products} edit={edit} blend={b} />);
+  if (sheet === 'products') return head(LINES.products, <ProductsSheet view={view} t={products} edit={edit} blend={b} held={held} />);
+  if (sheet === 'prices')
+    return head(
+      LINES.prices,
+      <PricesSheet
+        view={view}
+        blend={mode === 'off' ? null : b}
+        held={held}
+        edit={edit}
+        csv={
+          <CsvButton onRead={readPart(held, view.id, 'prices')} slot="blend-read-prices" title={PRICES_TIP}>
+            Read prices from a CSV…
+          </CsvButton>
+        }
+      />,
+    );
   if (sheet === 'feed') return head(LINES.feed, <FeedSheet view={view} t={feed} edit={edit} blend={b} held={held} />);
   if (sheet === 'plant') return head(LINES.plant, <PlantSheet view={view} blend={mode === 'off' ? null : b} ran={ran} edit={edit} />);
   if (sheet === 'stockpiles') {
@@ -438,7 +473,7 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   return head(
     line,
     <>
-      {b.state.changed && !held.busy && !held.refused && !(held.waiting && mode === '') && (
+      {b.state.changed && !held.busy && !held.refused && !held.unpriced.length && !(held.waiting && mode === '') && (
         <div className="flex items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-old">
           <span className="flex-1">Out of date: {b.state.changed}.</span>
           <PanelButton variant="default" onClick={() => void held.blend()} data-slot="blend-again">
@@ -451,18 +486,20 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
       ) : sheet === 'compare' ? (
         <CompareSheet id={view.id} name={view.name} blend={b} look={look} onLook={onLook} />
       ) : (
-        <Result id={view.id} view={view} blend={b} products={products} edit={edit} look={look} onLook={onLook} />
+        <Result id={view.id} view={view} blend={b} products={products} held={held} edit={edit} look={look} onLook={onLook} />
       )}
     </>,
   );
 }
 
+/** The by-period chart in money, where a quality's name would be. */
+const VALUE = '$';
 const SPEC_GRID = 'grid grid-cols-[5.5rem_4rem_4rem_minmax(0,1fr)] items-center gap-x-2';
 /** With more than one answer they stand side by side, so what holds it back goes underneath. */
 const LIMIT_GRID = 'grid grid-cols-[minmax(0,1fr)_4rem_3.25rem_3.25rem] items-center gap-x-2';
 const LIMIT_GRID_3 = 'grid grid-cols-[minmax(0,1fr)_3.75rem_3.25rem_3.25rem_3.25rem] items-center gap-x-2';
 
-function Result({ id, view, blend, products, edit, look, onLook }: { id: string; view: ScheduleSetupView; blend: BlendView; products: SetupTableView; edit: PathEdit; look: BlendLook; onLook: (look: BlendLook) => void }) {
+function Result({ id, view, blend, products, held, edit, look, onLook }: { id: string; view: ScheduleSetupView; blend: BlendView; products: SetupTableView; held: BlendHeld; edit: PathEdit; look: BlendLook; onLook: (look: BlendLook) => void }) {
   const [root, colours] = useColours();
   const by = blend.state.by;
   const found = look.period === null ? -1 : blend.periods.findIndex((p) => p.label === look.period);
@@ -495,11 +532,55 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
   const since = (name: string) => opened.get(was)?.get(name)?.[at === null ? 0 : at + 1] ?? null;
   const sheets = useMemo(() => productsOf(wide(products, PRODUCT_COLUMNS)), [products]);
   const quality = blend.qualities.some((q) => q.name === look.chart) ? look.chart : '';
+  const money = blend.valued && look.chart === VALUE;
+  const prices = pricesHeld(view, held, edit);
+  const pricing = view.made_by === 'price' || prices.sheets.length > 0;
+  const unvalued = blend.valued || view.made_by === 'price' ? '' : givePrices(unpriced(prices.sheets, sheets.map((p) => p.name)), sheets.length);
+  // One by rank kept where it's worth more: its ranks count.
+  const ranked = !blend.by_price || (!!blend.beside && !blend.plan_by_price);
   const specced = blend.qualities.filter((q) => blend.products.some((p) => p.specs.some((s) => alike(s.quality, q.name)))).map((q) => q.name);
   const source = sum.coal.find((c) => c.source === look.source) ?? sum.coal[0] ?? null;
   const share = (t: number) => (sum.total > 0 ? Math.round((100 * t) / sum.total) : 0);
   const spec = (row: number, column: string, value: string) => void edit.write(products, (rows) => setCell({ columns: wide(products, PRODUCT_COLUMNS).columns, rows }, row, column, value), PRODUCT_COLUMNS);
   const once = (name: string, column: string, value: string) => void edit.write(products, (rows) => setOnProduct({ columns: wide(products, PRODUCT_COLUMNS).columns, rows }, name, column, value), PRODUCT_COLUMNS);
+  const soldFor = (name: string, m: { tonnes: number; value: number; qualities: (number | null)[] }) => {
+    const move = movesOf(pricesFor(prices.sheets, name)).moves[0];
+    const q = move ? blend.qualities.findIndex((x) => alike(x.name, move.quality)) : -1;
+    return soldAt(m.value, m.tonnes, move ? { name: move.quality, value: m.qualities[q] ?? null } : null);
+  };
+  const line = (words: string, small: ReactNode, box: ReactNode, slot: string) => (
+    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-2 py-1" data-slot={slot}>
+      <span>
+        {words} {small}
+      </span>
+      {box}
+    </div>
+  );
+  /** Its price from the start, with any later one beside it: those are on the Prices sheet. */
+  const priceLine = (name: string) => {
+    const p = pricesFor(prices.sheets, name);
+    const next = p?.from.find((f) => f.from && f.price);
+    const { price } = priceCell(p, '');
+    return line(
+      'Price, $',
+      next && <span className="text-muted-foreground">{`${tonnePrice(Number(next.price))} from ${fromWords(next.from)}`}</span>,
+      prices.editable ? <Box value={price} label={`${name} price`} placeholder="none" onCommit={(w) => prices.write((rows) => setPrice(rows, name, '', plainNumber(w)))} /> : <span className="text-right tabular-nums">{price}</span>,
+      'blend-price-line',
+    );
+  };
+  const leastLine = (name: string, k: number, least: string) => {
+    const said = leastWords(blend, at, k);
+    return line(
+      'Least, t a month',
+      least && said.words && (
+        <span className={said.short ? 'text-warning' : 'text-muted-foreground'} data-slot="blend-least-said">
+          {said.words}
+        </span>
+      ),
+      products.own_rows ? <Box value={least} label={`${name} least tonnes a month`} placeholder="none" onCommit={(w) => once(name, 'least tonnes', plainNumber(w))} /> : <span className="text-right tabular-nums">{least}</span>,
+      'blend-least-line',
+    );
+  };
 
   return (
     <div ref={root} className="flex flex-col gap-3" data-slot="blend-result" data-at={at === null ? 'whole' : blend.periods[at].label} data-coal={sum.total} data-in-products={sum.inProducts} data-rejects={sum.rejects} data-not-placed={sum.notPlaced} data-plant={sum.plant ? sum.plant.inProducts : ''} data-planned={sum.plan ? sum.plan.inProducts : ''} data-campaigns={sum.plan?.campaigns ?? ''} data-changes={sum.plan?.changes ?? ''} data-washed={run?.washed ?? ''} data-could={run?.could ?? ''} data-railed={run?.railed ?? ''}>
@@ -515,6 +596,13 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
         </p>
       )}
       {blend.planned && <NotWashed view={view} blend={blend} at={at} />}
+      {unvalued && (
+        <p className="max-w-[78ch] text-muted-foreground" data-slot="blend-give-prices">
+          {unvalued}
+        </p>
+      )}
+      <WorthLead blend={blend} />
+      <WorthCards blend={blend} colours={colours} />
       {blend.rated && (
         <>
           <RunLead blend={blend} />
@@ -555,8 +643,8 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
             <Choice value={look.table ? 'table' : 'chart'} options={['chart', 'table'] as const} labels={{ chart: 'Chart', table: 'Table' }} onChange={(v) => onLook({ ...look, table: v === 'table' })} label="A chart, or a row a period" />
           </span>
           {!look.table && (
-            <span data-slot="blend-chart-of" data-on={quality || 'tonnes'}>
-              <Choice value={quality} options={['', ...specced]} labels={Object.fromEntries([['', 'Tonnes'], ...specced.map((q) => [q, qualityWords(q)])])} onChange={(chart) => onLook({ ...look, chart })} label="Tonnes, or a quality against its limits" />
+            <span data-slot="blend-chart-of" data-on={money ? 'value' : quality || 'tonnes'}>
+              <Choice value={money ? VALUE : quality} options={['', ...(blend.valued ? [VALUE] : []), ...specced]} labels={Object.fromEntries([['', 'Tonnes'], [VALUE, 'Value'], ...specced.map((q) => [q, qualityWords(q)])])} onChange={(chart) => onLook({ ...look, chart })} label={blend.valued ? 'Tonnes, what they sell for, or a quality against its limits' : 'Tonnes, or a quality against its limits'} />
             </span>
           )}
           {!look.table && several && (
@@ -564,10 +652,10 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
               <Choice value={show} options={['both', ...all] as const} labels={{ both: all.length === 3 ? 'All' : 'Both', ...words }} onChange={(show) => onLook({ ...look, show })} label="Every answer beside each other, or one of them" />
             </span>
           )}
-          {!look.table && !quality && <span className="text-muted-foreground">{several ? `kt. ${shadeWords}` : 'kt. The full height is the coal fed.'}</span>}
+          {!look.table && !quality && <span className="text-muted-foreground">{money ? `$M, before washing.${several ? ` ${shadeWords}` : ''}` : several ? `kt. ${shadeWords}` : 'kt. The full height is the coal fed.'}</span>}
           {!look.table && quality && <span className="text-muted-foreground">Each product with a limit on it, the limit dashed.{several && ` ${shadeWords}`}</span>}
         </div>
-        {look.table ? <PeriodTable blend={blend} by={by} at={at} onPick={pick} colours={colours} /> : quality ? <QualityChart key="quality" blend={blend} quality={quality} drawn={drawn} at={at} onPick={pick} colours={colours} /> : <TonnesChart key="tonnes" blend={blend} drawn={drawn} at={at} onPick={pick} colours={colours} />}
+        {look.table ? <PeriodTable blend={blend} by={by} at={at} onPick={pick} colours={colours} /> : quality ? <QualityChart key="quality" blend={blend} quality={quality} drawn={drawn} at={at} onPick={pick} colours={colours} /> : <TonnesChart key="tonnes" blend={blend} money={money} drawn={drawn} at={at} onPick={pick} colours={colours} />}
       </BlendCard>
 
       <div className="flex flex-wrap items-center gap-3" data-slot="blend-where">
@@ -629,7 +717,7 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                   {p.name}
                 </span>
               }
-              small={`rank ${p.rank}`}
+              small={ranked ? `rank ${p.rank}` : undefined}
             >
               <div className="pb-2">
                 <span className="text-2xl font-semibold tabular-nums">{kt(madeAt(m, lead).tonnes)}</span>{' '}
@@ -638,6 +726,21 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                   {changed && ` · ${changed}`}
                 </span>
               </div>
+              {blend.valued && (
+                <div className="pb-2" data-slot="blend-sells" data-value={madeAt(m, lead).value}>
+                  {madeAt(m, lead).tonnes > 0.5 ? (
+                    <>
+                      <b>{millions(madeAt(m, lead).value)}</b>, {soldFor(p.name, madeAt(m, lead))}
+                    </>
+                  ) : priceLeftOut(blend, k) ? (
+                    'None made: its coal is worth more in the others.'
+                  ) : (
+                    'None to sell.'
+                  )}
+                </div>
+              )}
+              {pricing && priceLine(p.name)}
+              {leastLine(p.name, k, live?.leastTonnes ?? '')}
               <PlanSteps blend={blend} made={m} k={k} colours={colours} />
               {plant && densitiesRunOut(p, plant, settings) && (
                 <p className="pb-1.5 text-muted-foreground" data-slot="blend-densities-run-out">
@@ -645,7 +748,7 @@ function Result({ id, view, blend, products, edit, look, onLook }: { id: string;
                 </p>
               )}
               {blend.rated && <ProductPile blend={blend} at={at} name={p.name} />}
-              {none && (
+              {none && !(at === null && priceLeftOut(blend, k)) && (
                 <p className="pb-1.5 text-muted-foreground" data-slot="blend-none">
                   {plan && !plant && 'In the ideal: '}
                   {plant ? (plant.why ? whyWords(blend, plant.why) : "None made at the plant's densities.") : unmet.length ? `No coal here meets ${unmet.map((s) => `${qualityWords(s.quality)} ${limit(s)}`).join(' or ')}, even washed.` : m.why ? `${m.why.charAt(0).toUpperCase()}${m.why.slice(1)}.` : 'None made.'}
@@ -754,6 +857,10 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
   const all = answersOf(blend);
   const lead = all[all.length - 1];
   const words = answerWords(blend);
+  const inMoney = (k: number) => {
+    const m = moneyAt(blend, k, lead);
+    return m ? [...m.sells, m.washing, m.worth] : [];
+  };
   return (
     <>
       <div className="max-h-[21rem] overflow-auto">
@@ -789,6 +896,18 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
               ])}
               <th className={THN}>Rejects, t</th>
               {blend.rated ? <th className={THN}>Railed, t</th> : <th className={THN}>Not placed, t</th>}
+              {blend.valued && (
+                <>
+                  {blend.products.map((p, k) => (
+                    <th key={`${p.name}:$`} className={THN}>
+                      <Swatch colour={productColour(colours, k)} />
+                      {p.name}, $M
+                    </th>
+                  ))}
+                  <th className={THN}>Washing, $M</th>
+                  <th className={THN}>Worth, $M</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -830,6 +949,11 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
                 ])}
                 <td className={TDN}>{tonnes(allAt(s, lead).rejects)}</td>
                 <td className={TDN}>{tonnes(blend.rated ? (blend.periods[k].run?.railed ?? 0) : allAt(s, lead).notPlaced)}</td>
+                {inMoney(k).map((v, n) => (
+                  <td key={`$${n}`} className={TDN} data-slot="blend-period-money">
+                    {fmt(v / 1e6, 1)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -846,45 +970,79 @@ function periodHtml(blend: BlendView, k: number, quality: string | null): string
   const q = quality === null ? -1 : blend.qualities.findIndex((x) => x.name === quality);
   const all = answersOf(blend);
   const words = answerIn(blend);
+  const m = moneyAt(blend, k, all[all.length - 1]);
+  const sells = (n: number) => (m ? `, ${millions(m.sells[n])}` : '');
+  const money = m ? [`Washing ${millions(m.washing)}`, `Worth ${millions(m.worth)}`] : [];
   if (all.length > 1)
     return [
       `<b>${escaped(periodWords(blend.periods[k].label))}</b>: ${fmt(s.total)} t of coal`,
       ...blend.products.map((p, n) => {
         const of = (t: number, values: (number | null)[], what: string) => `${kt(t)} ${what}${q >= 0 && values[q] != null ? ` at ${qualityText(quality as string, values[q])}` : ''}`;
-        return `${escaped(p.name)}: ${all.map((a) => of(madeAt(s.made[n], a).tonnes, madeAt(s.made[n], a).qualities, words[a].replace('the ', ''))).join(', ')}`;
+        return `${escaped(p.name)}: ${all.map((a) => of(madeAt(s.made[n], a).tonnes, madeAt(s.made[n], a).qualities, words[a].replace('the ', ''))).join(', ')}${sells(n)}`;
       }),
+      ...money,
     ].join('<br/>');
   return [
     `<b>${escaped(periodWords(blend.periods[k].label))}</b>: ${fmt(s.total)} t of coal`,
-    ...blend.products.map((p, n) => `${escaped(p.name)} ${fmt(s.made[n].tonnes)} t${q >= 0 && s.made[n].qualities[q] != null ? `, ${escaped(qualityWords(quality as string))} ${qualityText(quality as string, s.made[n].qualities[q])}` : ''}`),
+    ...blend.products.map((p, n) => `${escaped(p.name)} ${fmt(s.made[n].tonnes)} t${q >= 0 && s.made[n].qualities[q] != null ? `, ${escaped(qualityWords(quality as string))} ${qualityText(quality as string, s.made[n].qualities[q])}` : ''}${sells(n)}`),
     `Rejects ${fmt(s.rejects)} t`,
     ...(s.notPlaced > 0.5 ? [`Not placed ${fmt(s.notPlaced)} t`] : []),
+    ...money,
   ].join('<br/>');
 }
 
-function TonnesChart({ blend, drawn, at, onPick, colours }: { blend: BlendView; drawn: readonly Answer[]; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
+/** Each period's products in tonnes, or by what they sell for, with a dashed line where a price changes. */
+function TonnesChart({ blend, money, drawn, at, onPick, colours }: { blend: BlendView; money: boolean; drawn: readonly Answer[]; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
   const option = useMemo(
     () => (el: HTMLElement) => {
       const muted = cssColour(el, '--muted-foreground', '#777');
       const line = cssColour(el, '--border', '#ddd');
       const surface = cssColour(el, '--background', '#fff');
+      const ink = cssColour(el, '--foreground', '#222');
+      const changes = priceChanges(blend);
       const sums = blend.periods.map((_, k) => sumOf(blend, k));
       const all = answersOf(blend);
       // With more than one answer the products alone, a stack an answer, the ideal's pale; without, everything fed.
       const bars = all.length > 1
-        ? drawn.flatMap((a) => blend.products.map((p, k) => ({ name: `${p.name}, ${a}`, stack: a, colour: answerColour(colours, k, all, a), of: (s: BlendSum) => madeAt(s.made[k], a).tonnes })))
-        : [...blend.products.map((p, k) => ({ name: p.name, stack: 'coal', colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].tonnes })), { name: 'Rejects', stack: 'coal', colour: colours.rejects, of: (s: BlendSum) => s.rejects }, { name: 'Not placed', stack: 'coal', colour: colours.notPlaced, of: (s: BlendSum) => s.notPlaced }];
+        ? drawn.flatMap((a) => blend.products.map((p, k) => ({ name: `${p.name}, ${a}`, stack: a, colour: answerColour(colours, k, all, a), of: (s: BlendSum) => (money ? madeAt(s.made[k], a).value : madeAt(s.made[k], a).tonnes) })))
+        : money
+          ? blend.products.map((p, k) => ({ name: p.name, stack: 'coal', colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].value }))
+          : [...blend.products.map((p, k) => ({ name: p.name, stack: 'coal', colour: productColour(colours, k), of: (s: BlendSum) => s.made[k].tonnes })), { name: 'Rejects', stack: 'coal', colour: colours.rejects, of: (s: BlendSum) => s.rejects }, { name: 'Not placed', stack: 'coal', colour: colours.notPlaced, of: (s: BlendSum) => s.notPlaced }];
       return {
         tooltip: { trigger: 'axis', axisPointer: { type: 'none' }, formatter: (p: { dataIndex: number }[]) => (p[0] ? periodHtml(blend, p[0].dataIndex, null) : '') },
         grid: { left: LEFT, right: RIGHT, top: 10, bottom: 24 },
         xAxis: { type: 'category', data: blend.periods.map((p) => periodWords(p.label)), axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisTick: { show: false }, axisLine: { lineStyle: { color: line } } },
-        yAxis: { type: 'value', axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
-        series: bars.map((b) => ({ type: 'bar', stack: b.stack, name: b.name, barMaxWidth: [46, 46, 24, 18][drawn.length], barGap: '6%', barCategoryGap: '28%', data: sums.map((s) => b.of(s)), itemStyle: { color: b.colour, borderColor: surface, borderWidth: 1 } })),
+        yAxis: { type: 'value', axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => fmt(v / (money ? 1e6 : 1000), v !== 0 && Math.abs(v) < (money ? 5e6 : 5000) ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
+        series: [...bars.map((b) => ({ type: 'bar', stack: b.stack, name: b.name, barMaxWidth: [46, 46, 24, 18][drawn.length], barGap: '6%', barCategoryGap: '28%', data: sums.map((s) => b.of(s)), itemStyle: { color: b.colour, borderColor: surface, borderWidth: 1 } })), priceMarks(changes, muted, ink, surface)],
       };
     },
-    [blend, drawn.join(), colours],
+    [blend, money, drawn.join(), colours],
   );
   return <PeriodChart blend={blend} at={at} onPick={onPick} height={220} option={option} slot="blend-tonnes-chart" />;
+}
+
+/** A dashed line at the start of each period a price changes in, with the new price beside it. */
+function priceMarks(changes: { at: number; words: string }[], line: string, ink: string, surface: string) {
+  return {
+    type: 'custom',
+    name: 'Prices',
+    silent: true,
+    z: 5,
+    data: changes.map((c) => [c.at, 0]),
+    renderItem: (params: { dataIndex: number; coordSys: { y: number; height: number; x: number; width: number } }, api: { value: (i: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
+      const { y, height, x: left, width } = params.coordSys;
+      const x = api.coord([api.value(0), 0])[0] - api.size([1, 0])[0] / 2;
+      // Beside the line, on the side with room for it.
+      const right = x > left + width * 0.75;
+      return {
+        type: 'group',
+        children: [
+          { type: 'line', shape: { x1: x, x2: x, y1: y, y2: y + height }, style: { stroke: line, lineDash: [3, 3], lineWidth: 1 } },
+          { type: 'text', style: { text: changes[params.dataIndex].words, x: right ? x - 5 : x + 5, y, align: right ? 'right' : 'left', fill: ink, fontSize: 11, stroke: surface, lineWidth: 4 } },
+        ],
+      };
+    },
+  };
 }
 
 function QualityChart({ blend, quality, drawn: answers, at, onPick, colours }: { blend: BlendView; quality: string; drawn: readonly Answer[]; at: number | null; onPick: (k: number) => void; colours: BlendColours }) {
@@ -1120,7 +1278,7 @@ function CsvButton({ children, onRead, slot, title, ribbon }: { children: ReactN
 }
 
 /** A CSV made a table and picked as a part, the one before taken out with it where the scenario owned it. */
-const readPart = (held: BlendHeld, schedule: string, part: 'products' | 'feed' | 'washability') => (name: string, csv: string) =>
+const readPart = (held: BlendHeld, schedule: string, part: 'products' | 'prices' | 'feed' | 'washability') => (name: string, csv: string) =>
   void held.asOne(async (run) => {
     const made = await run('table.import', { name, csv });
     const id = made.record?.outputs[0]?.id;
@@ -1128,7 +1286,8 @@ const readPart = (held: BlendHeld, schedule: string, part: 'products' | 'feed' |
     return set.record?.messages[0] ?? 'Read in';
   });
 
-const PRODUCTS_TIP = 'A header of product, rank, quality, at least, at most, efficiency, highest cut; a row a spec. It takes the place of the products there now';
+const PRICES_TIP = 'A header of product, from, price, quality, base, off per 1; a row a product and a date, like 2028-01-01, none for from the start. It takes the place of the prices there now';
+const PRODUCTS_TIP = 'A header of product, rank, quality, at least, at most, efficiency, highest cut, least tonnes, most tonnes; a row a spec. It takes the place of the products there now';
 const WASH_TIP = 'A header of the levels it goes by (Seam), density, mass, then the qualities; a row a fraction, lightest first, a curve ending with a row with no density, its sinks';
 
 /** Nothing to blend with yet: another scenario's products and feed copied, a CSV read, or typed from a first row. */
@@ -1191,7 +1350,7 @@ function FirstProducts({ view, held, missing }: { view: ScheduleSetupView; held:
 
 // ---- Products and Feed -----------------------------------------------------------------------------------------------
 
-function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: SetupTableView; edit: PathEdit; blend: BlendView | null }) {
+function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t: SetupTableView; edit: PathEdit; blend: BlendView | null; held: BlendHeld }) {
   const [root, colours] = useColours();
   const columns = wide(t, PRODUCT_COLUMNS).columns;
   const sheets = useMemo(() => productsOf(wide(t, PRODUCT_COLUMNS)), [t]);
@@ -1199,10 +1358,23 @@ function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: S
   const known = [...new Set([...(wash ? washQualities(wash) : []), ...(blend?.qualities.map((q) => q.name) ?? []), ...sheets.flatMap((p) => p.specs.map((s) => s.quality))].filter(Boolean))];
   const write = (next: (rows: Rows) => string[][]) => void edit.write(t, (rows) => next({ columns, rows }), PRODUCT_COLUMNS);
   const once = (p: ProductSheet, column: string, value: string) => write((rows) => setOnProduct(rows, p.name, column, value));
+  const prices = partOf(view, 'prices');
+  /** Its prices named for it again, or gone with it, one undo with the product's own change. */
+  const withPrices = (p: ProductSheet, name: string | null, next: (rows: Rows) => string[][]) => {
+    if (!prices?.own_rows || !pricesFor(pricesOf(wide(prices, PRICE_COLUMNS)), p.name)) return write(next);
+    void held.asOne(async (run) => {
+      const now = await scheduleSetup(view.id);
+      const [own, its] = [partOf(now, 'products'), partOf(now, 'prices')];
+      if (!own || !its) throw new Error('Its products or prices are gone');
+      await run('table.set_rows', rowsFor(own, PRODUCT_COLUMNS, next));
+      await run('table.set_rows', rowsFor(its, PRICE_COLUMNS, (rows) => renamePrices(rows, p.name, name)));
+      return name === null ? `${p.name} and its prices taken out` : `${p.name} is ${name} now, its prices with it`;
+    });
+  };
   const rename = (p: ProductSheet, name: string) => {
     if (!name) return edit.say(refused('A product needs a name'));
     if (sheets.some((x) => x !== p && alike(x.name, name))) return edit.say(refused(`${name} is a product already`));
-    once(p, 'product', name);
+    withPrices(p, name, (rows) => setOnProduct(rows, p.name, 'product', name));
   };
   const past = blend?.plant ? pastAsh(sheets) : null;
   const unused = (p: ProductSheet) => known.find((q) => !p.specs.some((s) => alike(s.quality, q))) ?? '';
@@ -1213,7 +1385,7 @@ function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: S
         <table className="w-full text-xs" data-products={sheets.length}>
           <thead>
             <tr className="border-b border-border">
-              {['Product', 'Rank', 'Efficiency, %', 'Highest cut', 'Quality', 'At least', 'At most', ''].map((h) => (
+              {['Product', 'Rank', 'Efficiency, %', 'Highest cut', 'Least, t a month', 'Most, t a month', 'Quality', 'At least', 'At most', ''].map((h) => (
                 <th key={h} className={['Product', 'Quality', ''].includes(h) ? TH : THN}>
                   {h}
                 </th>
@@ -1241,13 +1413,19 @@ function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: S
                       <td className="w-24 px-2 py-1">
                         <Box value={p.highestCut} label={`${p.name} highest cut`} placeholder="no limit" onCommit={(w) => once(p, 'highest cut', w)} />
                       </td>
+                      <td className="w-24 px-2 py-1">
+                        <Box value={p.leastTonnes} label={`${p.name} least tonnes a month`} placeholder="none" onCommit={(w) => once(p, 'least tonnes', plainNumber(w))} />
+                      </td>
+                      <td className="w-24 px-2 py-1">
+                        <Box value={p.mostTonnes} label={`${p.name} most tonnes a month`} placeholder="no limit" onCommit={(w) => once(p, 'most tonnes', plainNumber(w))} />
+                      </td>
                     </>
                   ) : (
-                    <td colSpan={4} />
+                    <td colSpan={6} />
                   )}
-                  <td className="w-36 px-2 py-1">
+                  <td className="w-36 min-w-32 px-2 py-1">
                     {known.length ? (
-                      <Select className="h-6 w-full" aria-label={`${p.name} quality, spec ${j + 1}`} value={s.quality} onChange={(e) => write((rows) => setCell(rows, s.row, 'quality', e.target.value))}>
+                      <Select className="h-6 w-full" aria-label={`${p.name} quality, spec ${j + 1}`} value={s.quality} onChange={({ target: { value } }) => write((rows) => setCell(rows, s.row, 'quality', value))}>
                         <option value="">no spec</option>
                         {known.map((q) => (
                           <option key={q} value={q}>
@@ -1271,7 +1449,7 @@ function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: S
                         <Plus className="size-3" /> Spec
                       </TextButton>
                     )}
-                    <TextButton tone="danger" className="ml-2" onClick={() => write((rows) => rows.rows.filter((_, r) => r !== s.row))} title={p.specs.length === 1 ? `Takes ${p.name} out` : `Takes this spec off ${p.name}`} data-slot="blend-remove-spec">
+                    <TextButton tone="danger" className="ml-2" onClick={() => (p.specs.length === 1 ? withPrices(p, null, (rows) => rows.rows.filter((_, r) => r !== s.row)) : write((rows) => rows.rows.filter((_, r) => r !== s.row)))} title={p.specs.length === 1 ? `Takes ${p.name} out` : `Takes this spec off ${p.name}`} data-slot="blend-remove-spec">
                       <X className="size-3" />
                     </TextButton>
                   </td>
@@ -1287,7 +1465,7 @@ function ProductsSheet({ view, t, edit, blend }: { view: ScheduleSetupView; t: S
         </div>
       </BlendCard>
       <p className="max-w-[75ch] text-muted-foreground">
-        Rank says the order: 1 is made the most of first, then 2 from the coal left. Give two products the same rank to make the most of them together. Highest cut is the highest density a product may be washed at; leave it blank for no limit. It doesn't apply to coal that bypasses the plant.
+        {view.made_by === 'price' ? 'By price, rank only says whose least tonnes are made first. After that each month makes the most money it can.' : 'Rank says the order: 1 is made the most of first, then 2 from the coal left. Give two products the same rank to make the most of them together.'} The least is made before anything else, by rank or by price, while the pit has coal; any month it falls short is said. Highest cut is the highest density a product may be washed at; leave it blank for no limit. It doesn't apply to coal that bypasses the plant.
       </p>
       {blend?.plant &&
         (past ? (
