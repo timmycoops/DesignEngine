@@ -550,10 +550,44 @@ def a_scenario_is_read_by_name():
     checked = s.scenario("Base", check=True)
     assert checked["ready"], checked
     try:
-        s.scenario_table("Base", "trucks")
+        s.scenario_table("Base", "haulage")
         raise AssertionError("a part there isn't")
     except zd.CommandError as e:
-        assert "Base has no part trucks" in str(e), e
+        assert "Base has no part haulage" in str(e), e
+
+
+def a_scenario_is_limited_by_its_trucks():
+    """Trucks (0136) from Python: 40,000 t at 1,000 t/h from 31 January, 100 t trucks on a 30 minute cycle, so 5 wanted.
+    With 4 the loader digs 0.8 of the time: 19.2 h and 19,200 t in January, done at 50 h, within 1e-6 h and 0.001 t."""
+    s = zd.Session()
+    coal = r"Scheduled\Coal\tonnes"
+    made = lambda name, csv: s.run("table.import", name=name, csv=csv)["outputs"][0]["id"]
+    table = made("Reserves", f"Strip,Block,Seam,{coal} (t)\nS1,B1,U,40000\n")
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    parts = {
+        "processes": made("Processes", f"process,field,order,truck load\nCoal dig,{coal},1,coal\n"),
+        "rates": made("Rates", "unit,process,rate\nLD1,Coal dig,1000\n"),
+        "equipment": made("Equipment", "unit,calendar\nLD1,Site\n"),
+        "calendars": made("Calendars", "calendar,from,hours\nSite,2027-01-31,24\n"),
+    }
+    outputs = s.run("schedule.new", name="Base", table=table, **parts)["outputs"]
+    scenario = next(o["id"] for o in outputs if o["name"] == "Base")
+    trucks = made("Fleets", "fleet,trucks,coal\n793F,4,100\n")
+    cycles = made("Cycles", "process,minutes\nCoal dig,30\n")
+    s.run("schedule.set", schedule=scenario, parts={"trucks": trucks, "cycles": cycles})
+    s.run("schedule.run", schedule=scenario)
+    counted = s.output_periods("Base", "month")["trucks"]
+    assert not counted["limited"] and abs(counted["used"]["793F"][0] - 120) < 1e-6 and abs(counted["short"]["793F"][0] - 24) < 1e-6, counted
+    assert abs(s.output("Base")["columns"]["Finish hour"][0] - 40) < 1e-6
+
+    s.run("schedule.set", schedule=scenario, truck_limit=True)
+    s.run("schedule.run", schedule=scenario)
+    january = s.output_periods("Base", "month")
+    limited = january["trucks"]
+    assert abs(january["processes"]["Coal dig"]["values"][0] - 19_200) < 1e-3, january
+    assert limited["limited"] and abs(limited["waited"]["LD1"][0] - 4.8) < 1e-6 and abs(limited["wanted"]["793F"][0] - 5) < 1e-6, limited
+    columns = s.output("Base")["columns"]
+    assert abs(columns["Finish hour"][0] - 50) < 1e-6 and abs(columns["Waiting for trucks"][0] - 10) < 1e-6, columns
 
 
 def a_scenario_is_blended():
@@ -676,6 +710,7 @@ def main():
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
+    a_scenario_is_limited_by_its_trucks()
     a_scenario_is_blended()
     a_plant_needs_washability()
     a_csv_is_read_through_a_mapping_seen_first()

@@ -38,6 +38,9 @@ pub(crate) struct SetupParts {
     pub sets: Option<Arc<Table>>,
     pub names: Option<Arc<Table>>,
     pub groups: Option<Arc<Table>>,
+    pub trucks: Option<Arc<Table>>,
+    pub cycles: Option<Arc<Table>>,
+    pub truck_limit: bool,
 }
 
 impl SetupParts {
@@ -57,6 +60,9 @@ impl SetupParts {
             groups: self.groups.as_deref(),
             places,
             params: Some(params),
+            trucks: self.trucks.as_deref(),
+            cycles: self.cycles.as_deref(),
+            truck_limit: self.truck_limit,
         }
     }
 
@@ -72,6 +78,9 @@ impl SetupParts {
             && same_table(&self.sets, &o.sets)
             && same_table(&self.names, &o.names)
             && same_table(&self.groups, &o.groups)
+            && same_table(&self.trucks, &o.trucks)
+            && same_table(&self.cycles, &o.cycles)
+            && self.truck_limit == o.truck_limit
     }
 }
 

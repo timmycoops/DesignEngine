@@ -11,7 +11,7 @@ use zd_core::{Body, Object, ObjectId, Project, is_owned_part};
 use super::schedule_results::output_of;
 
 /// Each part a scenario names, its key, the app's words and whether it's an input, in the tree's order; then its output.
-pub const PART_WORDS: [(&str, &str); 22] = [
+pub const PART_WORDS: [(&str, &str); 24] = [
     ("table", "Deposit"),
     ("surface", "Starting surface"),
     ("calendars", "Calendars"),
@@ -33,6 +33,8 @@ pub const PART_WORDS: [(&str, &str); 22] = [
     ("plant", "Plant"),
     ("stockpiles", "Stockpiles"),
     ("washability", "Washability"),
+    ("trucks", "Trucks"),
+    ("cycles", "Cycle times"),
     ("output", "Output schedule"),
 ];
 
@@ -191,6 +193,21 @@ pub struct NamedPeriodsView {
     pub fields: std::collections::BTreeMap<String, FieldSeries>,
     /// How many leaves were finished a period.
     pub dug: Vec<usize>,
+    /// Its trucks a period (0136), none for a run with no Trucks table.
+    pub trucks: Option<NamedTrucksView>,
+}
+
+/// Each fleet's truck hours there, used and short a period and the trucks wanted, by fleet; the operating hours each unit
+/// waited for trucks, by unit.
+#[derive(Debug, Clone, Serialize)]
+pub struct NamedTrucksView {
+    /// Whether the trucks limited the run, or were only counted.
+    pub limited: bool,
+    pub there: std::collections::BTreeMap<String, Vec<f64>>,
+    pub used: std::collections::BTreeMap<String, Vec<f64>>,
+    pub short: std::collections::BTreeMap<String, Vec<f64>>,
+    pub wanted: std::collections::BTreeMap<String, Vec<Option<f64>>>,
+    pub waited: std::collections::BTreeMap<String, Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -229,5 +246,16 @@ pub fn named_periods(project: &Project, scenario: &str, by: &str) -> Result<Name
     let worked = r.units.iter().cloned().zip(p.worked.iter().cloned()).collect();
     let operating = r.units.iter().cloned().zip(p.operating.iter().cloned()).collect();
     let fields = r.fields.iter().zip(&p.fields).map(|(f, v)| (f.name.clone(), FieldSeries { unit: f.unit.clone(), rule: f.rule.clone(), values: v.clone() })).collect();
-    Ok(NamedPeriodsView { scenario: o.name.clone(), what: what.into(), labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), processes, worked, operating, fields, dug: p.dug.clone() })
+    let trucks = r.trucks.as_ref().zip(p.trucks.as_ref()).map(|(ran, t)| {
+        let by_fleet = |v: &[Vec<f64>]| ran.fleets.iter().cloned().zip(v.iter().cloned()).collect();
+        NamedTrucksView {
+            limited: ran.limited,
+            there: by_fleet(&t.there),
+            used: by_fleet(&t.used),
+            short: by_fleet(&t.short),
+            wanted: ran.fleets.iter().cloned().zip(t.wanted.iter().cloned()).collect(),
+            waited: r.units.iter().cloned().zip(t.waited.iter().cloned()).collect(),
+        }
+    });
+    Ok(NamedPeriodsView { scenario: o.name.clone(), what: what.into(), labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), processes, worked, operating, fields, dug: p.dug.clone(), trucks })
 }

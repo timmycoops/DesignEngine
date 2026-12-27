@@ -61,6 +61,8 @@ pub struct ScheduleResultsView {
     pub fields_said: Vec<String>,
     /// Its reporting fields part, none until one is made.
     pub fields_part: Option<ObjectId>,
+    /// Its trucks (0136), where the run had any.
+    pub trucks: Option<TrucksRanView>,
     pub tasks: TasksView,
     /// Each leaf's words at each level, a task's `leaf` an index into these.
     pub leaves: Vec<Vec<String>>,
@@ -107,6 +109,49 @@ pub struct PeriodsView {
     pub dug: Vec<usize>,
     /// Each reporting field's value in each period, by its rule: `fields[field][period]`.
     pub fields: Vec<Vec<Option<f64>>>,
+    /// Its trucks (0136), where it has any: `[fleet][period]`, and what each unit waited for them, `waited[unit][period]`.
+    pub trucks: Option<PeriodTrucksView>,
+}
+
+/// The trucks of a period: the hours each fleet had, used and was short of, how many would have kept every unit going
+/// (none in a period they work no hours), and the operating hours each unit waited.
+#[derive(Debug, Clone, Serialize)]
+pub struct PeriodTrucksView {
+    pub there: Vec<Vec<f64>>,
+    pub used: Vec<Vec<f64>>,
+    pub short: Vec<Vec<f64>>,
+    pub wanted: Vec<Vec<Option<f64>>>,
+    pub waited: Vec<Vec<f64>>,
+}
+
+/// A run's truck fleets, and whether they limited it or were only counted.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrucksRanView {
+    pub limited: bool,
+    pub fleets: Vec<String>,
+}
+
+/// What a run's output keeps of its trucks, a row a task as its other columns.
+pub(crate) struct KeptTrucks {
+    pub run: zd_sched::TruckRun,
+    fleet: Vec<Option<usize>>,
+    place: Vec<usize>,
+    wanted: Vec<f64>,
+}
+
+impl KeptTrucks {
+    /// None for a run with no trucks.
+    pub(crate) fn of(output: &zd_core::Object, log: &Table) -> Option<KeptTrucks> {
+        let Some(AttrValue::Text(w)) = output.attributes.get(super::schedule::TRUCKS_RAN_ATTRIBUTE) else { return None };
+        let run = zd_sched::TruckRun::from_words(w)?;
+        let fleet = words(log, zd_sched::trucks::FLEET).iter().map(|n| run.fleets.iter().position(|f| f.name == *n)).collect();
+        let place = numbers(log, zd_sched::trucks::PLACE).iter().map(|x| run.places.iter().position(|p| p == x).unwrap_or(0)).collect();
+        Some(KeptTrucks { fleet, place, wanted: numbers(log, zd_sched::trucks::WANTED), run })
+    }
+
+    pub(crate) fn tasks(&self) -> zd_sched::TaskTrucks<'_> {
+        zd_sched::TaskTrucks { run: &self.run, fleet: &self.fleet, place: &self.place, wanted: &self.wanted }
+    }
 }
 
 /// Every task the run placed, a column each, in the event log's order.
@@ -231,8 +276,9 @@ pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingR
 }
 
 /// A set of periods and the output cut into them, as the view has them.
-fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>>) -> PeriodsView {
-    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug, fields }
+fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
+    let trucks = trucks.map(|t| PeriodTrucksView { there: t.there, used: t.used, short: t.short, wanted: t.wanted, waited: t.waited });
+    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug, fields, trucks }
 }
 
 /// The Results tab's view of a schedule; none until it's run.
@@ -308,7 +354,8 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
     let clocks = unit_clocks(project, id, output, &units);
     let by_operating_hours = clocks.iter().all(Option::is_some);
     let hours = numbers(log, "Hours");
-    let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours };
+    let trucks = KeptTrucks::of(output, log);
+    let spans = TaskSpans { unit: &tasks.unit, process: &tasks.process, leaf: &tasks.leaf, start: &tasks.start, finish: &tasks.finish, done: &tasks.done, hours: &hours, trucks: trucks.as_ref().map(KeptTrucks::tasks) };
     let (reporting, reporting_said) = reporting_rows(project, id);
     let reported = super::schedule_fields::reported(project, id, output, &levels, &leaves, &tasks, &process_names);
     // Every field's parts in one list, to be cut in one pass; each field's back by where its parts start.
@@ -329,16 +376,16 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
                     zd_sched::fields::period_values(f.how, mine)
                 })
                 .collect();
-            (c, fields)
+            (c, fields, zd_sched::cut_trucks(spans, units.len(), &p.edges, end_hour, &clocks))
         };
         for kind in PeriodKind::ALL {
             let p = zd_sched::kind_edges(kind, &line, end_hour);
-            let (c, fields) = cut_into(&p);
-            periods.push(periods_view(kind.words(), p, c, fields));
+            let (c, fields, trucks) = cut_into(&p);
+            periods.push(periods_view(kind.words(), p, c, fields, trucks));
         }
         let p = zd_sched::period_edges(&reporting, &line, end_hour);
-        let (c, fields) = cut_into(&p);
-        periods.push(periods_view("reporting", p, c, fields));
+        let (c, fields, trucks) = cut_into(&p);
+        periods.push(periods_view("reporting", p, c, fields, trucks));
     }
     let fields_part = match &o.body {
         Body::Schedule(s) => s.fields,
@@ -370,6 +417,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         fields: reported.views,
         fields_said: reported.said,
         fields_part,
+        trucks: trucks.map(|t| TrucksRanView { limited: t.run.limited, fleets: t.run.fleets.into_iter().map(|f| f.name).collect() }),
         tasks,
         leaves,
         output: output.id,

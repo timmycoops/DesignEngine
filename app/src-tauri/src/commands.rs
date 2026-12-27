@@ -187,7 +187,8 @@ pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<
             id,
             name: object.name.clone(),
             layer,
-            attributes: object.attributes.clone(),
+            // All but how a run's trucks were shared, hour by hour (0136): megabytes on a large mine, read by the engine alone.
+            attributes: object.attributes.iter().filter(|(name, _)| *name != zd_commands::builtin::TRUCKS_RAN_ATTRIBUTE).map(|(name, value)| (name, value.clone())).collect(),
             bounds: bounds(&object).map(|b| [b.min, b.max]),
             history,
             measures: measure(&object.body),

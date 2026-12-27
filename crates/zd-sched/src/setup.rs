@@ -18,6 +18,7 @@ use crate::params::Params;
 use crate::before::Gaps;
 use crate::names::name_rows_from_table;
 use crate::sets::set_rows_from_table;
+use crate::trucks::{Haulage, TruckTables, fleet_names};
 use crate::tasks::{Looped, Naming, Plan, plan_tasks_checked, refused_by_dependencies};
 
 /// The tables a schedule reads.
@@ -44,6 +45,10 @@ pub struct SetupTables<'a> {
     pub places: Option<&'a Places>,
     /// The project's parameter tables, for setup cells naming a parameter's column (0122, D2b).
     pub params: Option<&'a Params>,
+    /// The truck fleets and their cycle times (0136), if any, and whether they limit the schedule.
+    pub trucks: Option<&'a Table>,
+    pub cycles: Option<&'a Table>,
+    pub truck_limit: bool,
 }
 
 /// The part of the setup a check line is about.
@@ -60,6 +65,8 @@ pub enum Part {
     Sets,
     Names,
     Groups,
+    Trucks,
+    Cycles,
 }
 
 impl Part {
@@ -76,6 +83,8 @@ impl Part {
             Part::Sets => "sets",
             Part::Names => "names",
             Part::Groups => "groups",
+            Part::Trucks => "trucks",
+            Part::Cycles => "cycles",
         }
     }
 }
@@ -102,6 +111,9 @@ pub struct Prepared {
     pub reach: Reach,
     pub line: Timeline,
     pub clocks: Vec<UnitClock>,
+    /// Its trucks (0136), where it has fleets and cycle times that read, and whether they limit it.
+    pub haulage: Option<Arc<Haulage>>,
+    pub truck_limit: bool,
 }
 
 /// A process's capacity in the first year: its hours of work at the fastest unit that may do each task, against the
@@ -300,6 +312,7 @@ const GROUPS: &str = "Groups made";
 const NAMES: &str = "Shared names";
 const IDLE: &str = "Units no row gives a task";
 const CAPACITY: &str = "Capacity, the first year";
+const TRUCKS: &str = "Trucks and cycle times";
 
 /// Where each row of the scheduled table is in plan, asked for once its tasks are made.
 pub type Centres<'a> = dyn Fn(&Plan) -> Vec<Option<[f64; 2]>> + 'a;
@@ -334,6 +347,14 @@ pub struct CheckBase {
     looped: Option<Arc<Looped>>,
     /// None where the plan or the fleet stops it.
     assign: Result<Option<Arc<Assign>>, (Part, String)>,
+    /// None where there are no trucks tables or something above stops them being read.
+    haulage: Option<Result<Arc<Haulage>, (Part, String)>>,
+    truck_limit: bool,
+}
+
+/// A schedule's first day: the earliest of the calendars its units use.
+fn first_day(fleet: &Fleet, cals: &Calendars) -> NaiveDate {
+    fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar")
 }
 
 impl CheckBase {
@@ -363,8 +384,9 @@ impl CheckBase {
             (Err(e), _) => Err((Part::Calendars, e.clone())),
             (_, Err(e)) => Err((Part::Downtime, e.clone())),
             (Ok(cals), Ok(down)) => {
+                let trucks = s.trucks.map(fleet_names).unwrap_or_default();
                 let stray: Vec<String> = match &fleet {
-                    Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !d.who.eq_ignore_ascii_case(crate::blend_inputs::PLANT_WHO) && !f.units.iter().any(|u| u.is(&d.who))).map(|d| d.who.clone()).collect(),
+                    Ok(f) => down.iter().filter(|d| cals.named(&d.who).is_none() && !d.who.eq_ignore_ascii_case(crate::blend_inputs::PLANT_WHO) && !f.units.iter().any(|u| u.is(&d.who)) && !trucks.iter().any(|t| t.eq_ignore_ascii_case(&d.who))).map(|d| d.who.clone()).collect(),
                     Err(_) => Vec::new(),
                 };
                 if stray.is_empty() {
@@ -447,7 +469,21 @@ impl CheckBase {
             }
         });
 
-        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, plan, looped, assign }
+        // The trucks: with the limit on, both tables are needed; with it off, they're read once there are both.
+        let haulage = match (s.trucks, s.cycles) {
+            (Some(trucks), Some(cycles)) if s.truck_limit || (trucks.rows() > 0 && cycles.rows() > 0) => match (&processes, &plan, &fleet, &calendars, &downtime) {
+                (Ok((_, off, _)), Ok(plan), Ok(fleet), Ok(cals), Ok(down)) => {
+                    let tables = TruckTables { trucks, cycles, processes: s.processes, equipment: s.equipment };
+                    Some(Haulage::read(tables, table, plan, off, fleet, cals, down, first_day(fleet, cals)).map(Arc::new))
+                }
+                _ => None,
+            },
+            (None, _) if s.truck_limit => Some(Err((Part::Trucks, "the truck limit is on and there's no trucks table: give the fleets, or switch the limit off.".into()))),
+            (_, None) if s.truck_limit => Some(Err((Part::Cycles, "the truck limit is on and there's no cycles table: give the cycle times, or switch the limit off.".into()))),
+            _ => None,
+        };
+
+        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, plan, looped, assign, haulage, truck_limit: s.truck_limit }
     }
 
     /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
@@ -541,8 +577,20 @@ impl CheckBase {
             said: if idle.is_empty() { "every unit has work it may do.".into() } else { format!("{} would never work: no task on {} path has a rate for {}.", and(&idle), if idle.len() == 1 { "its" } else { "their" }, if idle.len() == 1 { "it" } else { "them" }) },
         });
 
-        // Each unit's clock from the schedule's start: the earliest first day of the calendars its units use.
-        let start: NaiveDate = fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar");
+        // Its trucks: with the limit on anything missing refuses a run; with it off it's only said.
+        let haulage = self.haulage.as_ref().map(|h| {
+            h.clone().and_then(|h| h.missing(plan, fleet, &reach, |tasks| where_tasks(scheduled, plan, tasks).unwrap_or_else(|| format!("first {}", plan.task_words(tasks[0])))).map(|()| h))
+        });
+        if let Some(h) = &haulage {
+            let limited = if self.truck_limit { "The trucks limit the schedule." } else { "The truck limit is off, so they're only counted." };
+            lines.push(match h {
+                Ok(h) => CheckLine { part: Part::Trucks, title: TRUCKS, ok: true, refuses: self.truck_limit, said: format!("{limited} {}", h.said(plan)) },
+                Err((part, e)) => CheckLine { part: *part, title: TRUCKS, ok: false, refuses: self.truck_limit, said: if self.truck_limit { e.clone() } else { format!("{e} The truck limit is off, so a run goes ahead without them.") } },
+            });
+        }
+
+        // Each unit's clock from the schedule's start.
+        let start = first_day(fleet, cals);
         let clocks: Vec<UnitClock> = fleet.units.iter().map(|u| UnitClock::new(start, cals.named(&u.calendar).expect("read with its calendar"), &own(down, u), u.arrives, u.leaves, u.count)).collect();
 
         // Capacity: each process's hours of work at the fastest unit that may do each task, against its units' operating
@@ -570,7 +618,7 @@ impl CheckBase {
         lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
         let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
-        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks };
+        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks, haulage: haulage.and_then(Result::ok), truck_limit: self.truck_limit };
         let rules = rule_links(Some(&prepared.plan));
         Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), looped: None, capacity, unit_hours, rules }
     }
@@ -620,7 +668,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -643,16 +691,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

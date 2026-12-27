@@ -933,7 +933,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'washability' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -986,6 +986,8 @@ export interface ScheduleSetupView {
   layer: string;
   /** What its products are made by (0135). */
   made_by: 'rank' | 'price';
+  /** Whether its trucks limit it, or are only counted (0136). */
+  truck_limit: boolean;
   parts: SetupPartView[];
   table: ScheduledView | null;
   tables: SetupTableView[];
@@ -1109,6 +1111,20 @@ export interface PeriodsView {
   dug: number[];
   /** Each reporting field's value in each period, by its rule: `fields[field][period]` (0130, S4). */
   fields: (number | null)[][];
+  /** The run's trucks in each period, none for a run with no Trucks table. */
+  trucks: PeriodTrucksView | null;
+}
+
+/**
+ * A period's trucks (0136): the truck hours each fleet had, used and was short of, and how many trucks would have kept every
+ * unit going, `[fleet][period]`; the operating hours each unit waited, `[unit][period]`.
+ */
+export interface PeriodTrucksView {
+  there: number[][];
+  used: number[][];
+  short: number[][];
+  wanted: (number | null)[][];
+  waited: number[][];
 }
 
 /** A reporting field (0130, S4): a field of the scheduled table carried by a process's tasks, totalled by its rule. */
@@ -1144,6 +1160,8 @@ export interface ScheduleResultsView {
   fields: ReportFieldView[];
   fields_said: string[];
   fields_part: string | null;
+  /** Its truck fleets, and whether they limited the run or were only counted; none for a run with no Trucks table. */
+  trucks: { limited: boolean; fleets: string[] } | null;
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];

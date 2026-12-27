@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic), 0135 (the coal blender).
+(release logic), 0135 (the coal blender), 0136 (trucks).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -44,6 +44,13 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, the parts a run marks
   itself by (`setup` in `schedule.rs`, or its dates read as out of date at once), and the app's `OWNED_PARTS` and
   `partOfCheck`; and it moves the file version (`exchange.md`).
+- **Trucks** (`trucks.rs`, `Sharing` in `sequence.rs`, 0136). Trucks and Cycle times are the scenario's own (`TRUCK_PARTS`), made when
+  asked for; `Schedule.truck_limit` is the switch. Off, the schedule is to the bit what it is with no trucks, and the trucks wanted are
+  counted beside it: anything new must keep both true (`enough_trucks_change_nothing`). On, a fleet is shared again at every start, finish
+  and change in hours. A unit's `turns` never goes back, or a finish timed for its last job passes for this one's. A task's quantity
+  is cut by the hours it was **dug**, never by its unit's operating hours: use `TaskSpans::dug`, `cut` or `each_share`, and nothing
+  else, wherever a task is split by date. How far each fleet was shared is kept on the output (`trucks ran`), and is left out of
+  Properties for its size. A grouping may be named in a cycle time's `where`.
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.

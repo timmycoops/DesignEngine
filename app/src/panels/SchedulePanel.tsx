@@ -2642,6 +2642,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     feed: 'process, tonnes, stone, source, feed group, bypass: which coal goes to the plant (optional)',
     plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture, wash cost: what the plant can run, for the campaign plan (optional)',
     stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
+    trucks: 'fleet, from, trucks, calendar, waste, coal: how many trucks there are from each date and what one carries (optional)',
+    cycles: 'unit, process, where, from, to, minutes: a truck\'s cycle time, the first row that fits (optional)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">

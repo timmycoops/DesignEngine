@@ -150,7 +150,7 @@ impl<'a> Dug<'a> {
 }
 
 /// Everything else a schedule's dates hang on besides its table and its paths, with a mark of what each says: its
-/// processes, units, rates, calendars, downtime and dependencies, the groups the rates and dependencies name (another
+/// processes, units, rates, calendars, downtime and dependencies, the groups the rates, cycle times and dependencies name (another
 /// made for a path is the path's), the parameter tables any of them reads, and what the table's own formulas read.
 fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, String)> {
     let parts: Vec<(&str, &Object, &Table)> = s
@@ -160,7 +160,7 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         .filter_map(|(part, id)| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((part, &**o, &**t)) } else { None }))
         .collect();
     let said: Vec<(Vec<String>, Vec<Vec<String>>)> = parts.iter().map(|(.., t)| words_table(t)).collect();
-    let rules: String = parts.iter().zip(&said).filter(|((part, ..), _)| ["rates", "dependencies"].contains(part)).flat_map(|(_, (_, rows))| rows.iter().flatten()).flat_map(|w| [w.to_lowercase(), "\n".into()]).collect();
+    let rules: String = parts.iter().zip(&said).filter(|((part, ..), _)| ["rates", "dependencies", "cycles"].contains(part)).flat_map(|(_, (_, rows))| rows.iter().flatten()).flat_map(|w| [w.to_lowercase(), "\n".into()]).collect();
     let mut out: Vec<(&Object, String)> = Vec::new();
     for ((part, o, t), (columns, rows)) in parts.iter().zip(&said) {
         let grouping = (*part == "groups").then(|| columns.iter().position(|c| c.eq_ignore_ascii_case("grouping"))).flatten();
@@ -168,6 +168,10 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         columns.iter().for_each(|c| mark.word(c));
         for row in rows.iter().filter(|r| grouping.is_none_or(|g| rules.contains(&r[g].trim().to_lowercase()))) {
             row.iter().for_each(|w| mark.word(w));
+        }
+        // The same trucks limiting it or only counted are two schedules (0136).
+        if *part == "trucks" {
+            mark.word(if s.truck_limit { "limit" } else { "count" });
         }
         t.calculated.iter().for_each(|c| (mark.word(&c.name), mark.word(&c.script)).0);
         out.push((o, mark.hex()));

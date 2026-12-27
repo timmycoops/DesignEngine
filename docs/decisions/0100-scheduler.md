@@ -80,7 +80,8 @@ Until now CLAUDE.md said scheduling stays in Spry, and v1 had no scheduling. The
     (first row that fits, so a block's own value beats its period's); truck hours a period come from truck classes and
     the calendar; truck-loaded digging waits when a period's hours run out, and the report says where and by how much.
     No haul or dump calculation in the first build. Worked-out haul profiles and haulage as an output come later and
-    fill the same cycle time column.
+    fill the same cycle time column. *Settled in 0136: trucks are shared again whenever something changes, not taken from
+    a period's pool.*
 
 ### Dependencies (Dependencies plan tab)
 

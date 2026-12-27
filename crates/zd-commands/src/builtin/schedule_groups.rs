@@ -128,6 +128,9 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         groups: Some(&groups_table),
         places: Some(&places),
         params: Some(&params),
+        trucks: None,
+        cycles: None,
+        truck_limit: false,
     };
     let worked = match work_out(given, project) {
         Ok(w) => w,

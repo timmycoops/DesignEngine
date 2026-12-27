@@ -414,7 +414,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let id = s.project().objects().find(|o| o.name == "Base").unwrap().id;
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     let names: Vec<String> = view.parts.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
-    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base sets", "Base names", "Base groups", "Base sorts", "Base periods", "Base fields", "", "", "", "", "", "", ""], "its tables, nothing to blend with (0135) and no starting surface yet");
+    assert_eq!(names, ["Reserves", "Base processes", "Base equipment", "Base rates", "Base paths", "Site calendar", "Site downtime", "Base dependencies", "Base sets", "Base names", "Base groups", "Base sorts", "Base periods", "Base fields", "", "", "", "", "", "", "", "", ""], "its tables, nothing to blend with (0135), no trucks (0136) and no starting surface yet");
     let deps = view.tables.iter().find(|t| t.part == "dependencies").unwrap();
     assert_eq!(deps.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["process order", "down the stack", "along the strip"], "the three rules a schedule has with none");
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
@@ -1687,6 +1687,8 @@ fn the_tree_lists_each_scenario_s_parts_and_each_input_with_who_reads_it() {
             ("feed", None, true),
             ("plant", None, true),
             ("stockpiles", None, true),
+            ("trucks", None, true),
+            ("cycles", None, true),
             ("washability", None, false),
         ]
     );
@@ -2176,7 +2178,7 @@ fn a_scenario_s_parts_and_its_output_are_found_by_name() {
     let (output, rows, _) = part_named(s.project(), "Base", "Output schedule").unwrap();
     assert_eq!(rows.rows(), 20, "a row a unit on a task");
     assert_eq!(part_named(s.project(), "base", "output").unwrap().0.id, output.id);
-    assert!(part_named(s.project(), "Base", "trucks").unwrap_err().starts_with("Base has no part trucks: its parts are Deposit, Starting surface"));
+    assert!(part_named(s.project(), "Base", "haulage").unwrap_err().starts_with("Base has no part haulage: its parts are Deposit, Starting surface"));
     assert_eq!(scenario_named(s.project(), "Dry").unwrap_err(), "the project has no scenario named Dry: it has Base, Wet");
     assert!(part_named(s.project(), "Wet", "output").unwrap_err().contains("Wet has no output schedule yet"), "a copy isn't run");
     let wet_rates = part_named(s.project(), "Wet", "rates").unwrap().0.id;
