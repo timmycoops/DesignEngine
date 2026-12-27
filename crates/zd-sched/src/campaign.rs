@@ -609,14 +609,34 @@ impl<'a> Ready<'a> {
     }
 }
 
+/// The best a plant's densities make of a period's coal, and what of each source is washed at each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtDensities {
+    pub blend: Blend,
+    /// A source, the wash it's at and the tonnes of it washed so. What's left of it is sold as dug or not placed.
+    pub washed: Vec<(usize, Wash, f64)>,
+}
+
 /// The best a plant's densities make of a period's coal, with no campaigns: any source's coal may be split between them.
 /// `two` lets a wash make two products.
-pub fn at_the_plant(sources: &[Source], products: &[Product], densities: &[f64], two: bool, solver: &dyn Solver) -> Result<Blend, String> {
+pub fn at_the_plant(sources: &[Source], products: &[Product], densities: &[f64], two: bool, solver: &dyn Solver) -> Result<AtDensities, String> {
     // Each source a feed group of its own, no campaign too short and no limit on changes.
     let plant = Plant { densities: densities.to_vec(), two, shortest: 0.0, most_changes: None };
     let d = Dug { sources: sources.to_vec(), group: (0..sources.len()).collect(), days: 1.0, limits: None };
     let r = Ready::new(&d, products, &plant)?;
-    if r.total <= 0.0 { Ok(r.nothing().blend) } else { Ok(r.placed(&r.could, solver)?.0) }
+    if r.total <= 0.0 {
+        return Ok(AtDensities { blend: r.nothing().blend, washed: Vec::new() });
+    }
+    let (blend, washes, _) = r.placed(&r.could, solver)?;
+    // One of each way into the products, so a source may be at the same wash more than once.
+    let mut washed: Vec<(usize, Wash, f64)> = Vec::new();
+    for c in washes {
+        match washed.iter_mut().find(|w| w.0 == c.group && w.1 == c.wash) {
+            Some(w) => w.2 += c.fed,
+            None => washed.push((c.group, c.wash, c.fed)),
+        }
+    }
+    Ok(AtDensities { blend, washed })
 }
 
 /// One period's campaigns, not yet in order, and the wash each is at; `from` is which the plant may be at as it starts.

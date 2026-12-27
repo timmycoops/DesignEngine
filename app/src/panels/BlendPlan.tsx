@@ -9,17 +9,21 @@
 import { Plus, SquareArrowOutUpRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BlendView, ScheduleSetupView, SetupTableView } from '@/bridge';
-import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { Check, Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { focusInput } from '@/workspace/scheduleSide';
 import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
 import { Line, Makes } from './BlendRun';
 import { calendarOf, calendarsIn, hoursOf, hoursWords, shutdownsOf } from './runSums';
-import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PLANT_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PLANT_COLUMNS, PRODUCT_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import {
   addDensity,
+  answerColour,
+  answersOf,
+  answerWords,
   type BlendColours,
+  type BlendSum,
   campaignsOf,
   changeCell,
   costWords,
@@ -34,8 +38,11 @@ import {
   notWashedWords,
   oneOf,
   paleColour,
+  pastAsh,
+  pickDensity,
   plantOf,
   productColour,
+  productsOf,
   qualityText,
   qualityWords,
   type Ran,
@@ -45,6 +52,7 @@ import {
   setTo,
   sourcesOf,
   togetherOf,
+  washedAt,
   washWith,
   when,
 } from './blendSums';
@@ -59,12 +67,17 @@ const plantRowsOf = (view: ScheduleSetupView) => {
 };
 export const hasPlant = (view: ScheduleSetupView) => !!partOf(view, 'plant');
 
-/** A plant added: its own table with a first row. */
-export const AddPlant = ({ view, edit }: { view: ScheduleSetupView; edit: PathEdit }) => (
-  <PanelButton variant="default" onClick={() => void edit.run('schedule.make_part', { schedule: view.id, part: 'plant' })} title="One density of 1.45, a day the shortest campaign, 4 density changes a month, 800 t/h: change them on Plant" data-slot="blend-add-plant">
-    Add a plant
+/** What a new Plant table starts with: a density its table's plant was worked at, where it has one. */
+const startsWith = (blend: BlendView | null) => (blend?.plant?.densities.length ? `one of ${blend.plant.name}'s densities` : 'one density of 1.45');
+/** A plant added: its own table with a first row. On a table with a plant of its own, that's what it runs by. */
+export const AddPlant = ({ view, blend, edit }: { view: ScheduleSetupView; blend: BlendView | null; edit: PathEdit }) => (
+  <PanelButton variant="default" onClick={() => void edit.run('schedule.make_part', { schedule: view.id, part: 'plant' })} title={`Starts with ${startsWith(blend)}, a day the shortest campaign, 4 density changes a month and 800 t/h: change them on Plant`} data-slot="blend-add-plant">
+    {blend?.plant ? 'Plan its campaigns' : 'Add a plant'}
   </PanelButton>
 );
+/** What the scenario has with no Plant table of its own. */
+export const noPlantWords = (view: ScheduleSetupView, blend: BlendView | null) =>
+  blend?.plant?.used ? `This is the most ${blend.plant.name}'s densities make. ${view.name} has no feed rate or campaign rules yet, so it isn't what it can run.` : `${view.name} has no plant, so this is only the most its coal allows.`;
 
 // ---- On Result -------------------------------------------------------------------------------------------------------
 
@@ -219,12 +232,16 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
 }
 
 /** What a product loses on the way from the ideal to the plan: to the plant's densities, to its campaign rules, then, with a
- * feed rate, to its hours, its piles and the trains. */
-export function PlanSteps({ made, k, colours }: { made: MadeSum; k: number; colours: BlendColours }) {
-  const plan = made.plan;
-  if (!plan) return null;
-  const rules = plan.byRules;
-  const top = Math.max(made.tonnes, plan.atDensities, rules ?? 0, plan.tonnes, 1);
+ * feed rate, to its hours, its piles and the trains. On its table's plant, the first is to the best that plant makes. */
+export function PlanSteps({ blend, made, k, colours }: { blend: BlendView; made: MadeSum; k: number; colours: BlendColours }) {
+  const { plan, plant } = made;
+  const all = answersOf(blend);
+  const words = answerWords(blend);
+  // None by any of them is said once, under it.
+  if ((!plan && !plant) || Math.max(made.tonnes, plant?.tonnes ?? 0, plan?.tonnes ?? 0) <= 0) return null;
+  const rules = plan?.byRules ?? null;
+  const top = Math.max(made.tonnes, plant?.tonnes ?? 0, plan?.atDensities ?? 0, rules ?? 0, plan?.tonnes ?? 0, 1);
+  const before = plant?.tonnes ?? plan?.atDensities ?? 0;
   const bar = (words: string, t: number, colour: string) => (
     <>
       <span>{words}</span>
@@ -234,15 +251,36 @@ export function PlanSteps({ made, k, colours }: { made: MadeSum; k: number; colo
   );
   const cost = (words: string) => <span className="col-start-2 col-end-4 text-muted-foreground">{words}</span>;
   return (
-    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)_4rem] items-center gap-x-2 gap-y-0.5 pb-2.5" data-slot="blend-plan-steps" data-ideal={made.tonnes} data-at-densities={plan.atDensities} data-by-rules={rules ?? ''} data-plan={plan.tonnes}>
-      {bar('Ideal', made.tonnes, paleColour(colours, k))}
-      {cost(costWords('The densities', made.tonnes, plan.atDensities))}
-      {bar('Its densities', plan.atDensities, paleColour(colours, k))}
-      {cost(costWords('The campaign rules', plan.atDensities, rules ?? plan.tonnes))}
+    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)_4rem] items-center gap-x-2 gap-y-0.5 pb-2.5" data-slot="blend-plan-steps" data-ideal={made.tonnes} data-plant={plant?.tonnes ?? ''} data-at-densities={plan?.atDensities ?? ''} data-by-rules={rules ?? ''} data-plan={plan?.tonnes ?? ''}>
+      {bar(words.ideal, made.tonnes, paleColour(colours, k))}
+      {cost(costWords(plant ? "The plant's cuts and losses" : 'The densities', made.tonnes, before))}
+      {plant ? bar(words.plant, plant.tonnes, answerColour(colours, k, all, 'plant')) : bar('Its densities', before, paleColour(colours, k))}
+      {plan && cost(costWords('The campaign rules', before, rules ?? plan.tonnes))}
       {rules !== null && bar('Its campaigns', rules, paleColour(colours, k))}
-      {rules !== null && cost(costWords('Hours, piles and trains', rules, plan.tonnes))}
-      {bar('Plan', plan.tonnes, productColour(colours, k))}
+      {plan && rules !== null && cost(costWords('Hours, piles and trains', rules, plan.tonnes))}
+      {plan && bar(words.plan, plan.tonnes, productColour(colours, k))}
     </div>
+  );
+}
+
+/** What of the coal the plant's best washes at each density, as a share of what was dug. */
+export function WashedAt({ blend, sum }: { blend: BlendView; sum: BlendSum }) {
+  const rows = washedAt(blend, sum);
+  if (!rows.length) return null;
+  const top = Math.max(1, ...rows.map((r) => r.share));
+  return (
+    <BlendCard slot="blend-washed-at" title="Densities it would wash at" small="share of the coal">
+      <div className="grid grid-cols-[6.25rem_minmax(0,1fr)_3rem] items-center gap-x-2 gap-y-1.5">
+        {rows.map((r) => (
+          <div key={r.words} className="contents" title={`${kt(r.tonnes)} of coal`} data-slot="blend-washed-row" data-at={r.words} data-tonnes={r.tonnes}>
+            <span className="tabular-nums">{r.words}</span>
+            <i className={`block h-3 min-w-px rounded-sm ${r.washed ? 'bg-primary' : 'bg-muted-foreground/40'}`} style={{ width: `${(100 * r.share) / top}%` }} />
+            <span className="text-right tabular-nums">{r.share > 0 && r.share < 0.5 ? 'under 1' : Math.round(r.share)} %</span>
+          </div>
+        ))}
+      </div>
+      <p className="pt-2.5 text-muted-foreground">Each source is split between them where that makes the most.</p>
+    </BlendCard>
   );
 }
 
@@ -319,8 +357,10 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
     return (
       <BlendCard slot="blend-no-plant" title="The plant">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="min-w-60 flex-1">{view.name} has no plant. A new one is one density of 1.45, a day the shortest campaign, 4 density changes a month and 800 t/h.</span>
-          <AddPlant view={view} edit={edit} />
+          <span className="min-w-60 flex-1">
+            {blend?.plant ? `${view.name} has no feed rate or campaign rules for ${blend.plant.name}.` : `${view.name} has no plant.`} A new one starts with {startsWith(blend)}, a day the shortest campaign, 4 density changes a month and 800 t/h.
+          </span>
+          <AddPlant view={view} blend={blend} edit={edit} />
         </div>
       </BlendCard>
     );
@@ -345,6 +385,11 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
       </TextButton>
     ) : null;
   };
+  // On its table's own plant the densities are picked from those it was worked at, unless a limit leaves that plant out.
+  const products = partOf(view, 'products');
+  const on = blend?.plant && !(products && pastAsh(productsOf(wide(products, PRODUCT_COLUMNS)))) ? blend.plant : null;
+  const listed = (d: string) => !!on?.densities.some((x) => Math.abs(x - Number(d)) < 1e-6);
+  const otherSold = on?.sold.filter((x) => plant.product && Math.abs(x - Number(plant.product)) > 0.005) ?? [];
   const box = (key: 'rate' | 'rom' | 'product' | 'rejects', label: string, placeholder: string, unit: string) => (
     <>
       <span className="w-20">
@@ -391,7 +436,27 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
       )}
       {t.own_rows ? (
         <BlendCard slot="blend-plant-rules" title="Campaigns" flush>
-          <Line label="Standard densities" small="what it can be set to" slot="densities">
+          {on && (
+            <Line label="Standard densities" small={`those ${on.name} was worked at`} slot="densities">
+              {on.densities.map((d) => {
+                const ticked = plant.densities.some((x) => Math.abs(Number(x) - d) < 1e-6);
+                return (
+                  <Check key={d} checked={ticked} disabled={ticked && plant.densities.filter(listed).length < 2} onChange={(yes) => write((r) => pickDensity(r, on.densities, d, yes))} label={`The plant may be set to ${d}`}>
+                    <span className="tabular-nums" data-slot="blend-density" data-density={d} data-on={ticked ? 'yes' : 'no'}>
+                      {d.toFixed(2)}
+                    </span>
+                  </Check>
+                );
+              })}
+              {plant.densities.filter((d) => !listed(d)).map((d) => (
+                <span key={d} className="text-warning" data-slot="blend-density-unlisted">
+                  {d} isn't one of them: tick those to use.
+                </span>
+              ))}
+              {on.waiting.length > 0 && <span className="text-muted-foreground">{on.waiting.map((d) => d.toFixed(2)).join(', ')} once its table is run again.</span>}
+            </Line>
+          )}
+          {!on && <Line label="Standard densities" small="what it can be set to" slot="densities">
             {plant.densities.map((d, k) => (
               <span key={`${k}:${d}`} className="w-20">
                 <Box value={d} label={`Density ${k + 1}`} onCommit={(w) => write((r) => setDensity(r, k, w))} />
@@ -407,7 +472,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
               </PanelButton>
             )}
             {!one && <span className="text-muted-foreground">Empty one to take it out.</span>}
-          </Line>
+          </Line>}
           <Line label="Shortest campaign" small={rated ? 'running days' : 'days'} slot="shortest">
             <span className="w-20">
               <Box value={plant.shortest} label="The shortest campaign, days" placeholder="none" onCommit={(w) => write((r) => setPlant(r, { shortest: w }))} />
@@ -437,6 +502,11 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
           </Line>
           <Line label="Products" small="as railed" slot="product">
             {box('product', "The products' moisture, %", '10', '%')}
+            {on && otherSold.length > 0 && (
+              <span className="text-muted-foreground" data-slot="blend-moisture-other">
+                {on.name}'s numbers have {otherSold.join(' and ')} %. This one is used.
+              </span>
+            )}
           </Line>
           <Line label="Rejects" small="" slot="rejects">
             {box('rejects', "The rejects' moisture, %", '20', '%')}
@@ -446,8 +516,8 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
       {blend?.planned && blend.state.blended && <Makes blend={blend} colours={colours} />}
       {!ran && <p className="text-muted-foreground">{view.name} has not been run, so there is no coal to plan yet.</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <PanelButton onClick={() => void edit.run('schedule.set', { schedule: view.id, parts: { plant: null } })} title={`${view.name} goes back to the ideal alone; one undo puts the plant back`} data-slot="blend-remove-plant">
-          Take the plant off
+        <PanelButton onClick={() => void edit.run('schedule.set', { schedule: view.id, parts: { plant: null } })} title={`${view.name} goes back to ${blend?.plant?.used ? "the best of its plant's densities" : 'the ideal alone'}; one undo puts it back`} data-slot="blend-remove-plant">
+          {on ? 'Take its rate and rules off' : 'Take the plant off'}
         </PanelButton>
         <TextButton onClick={() => openItem('case', t.id)} title="Its rows in a tab of its own on the Tables side">
           <SquareArrowOutUpRight className="size-3" /> Open {t.name} on Tables

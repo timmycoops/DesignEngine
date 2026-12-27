@@ -194,6 +194,36 @@ fn a_scenario_is_blended_on_its_table_s_plant() {
     near(&[l[0].tonnes, l[0].not_placed], &[24_000.0; 2], 0.1);
     let v = schedule_blend_view(s.project(), id).unwrap();
     assert!(v.state.changed.is_none() && !v.planned && v.periods[0].coal.len() == 2);
+    // The plant and its answer beside the perfect cut's.
+    let on = v.plant.as_ref().unwrap();
+    assert_eq!((on.name.as_str(), on.used, &on.densities, &on.waiting, &on.sold), ("Plant", true, &vec![1.4, 1.5, 1.6], &vec![], &vec![10.0]));
+    // A sharp cut at 1.50 floats all of the coal between 1.40 and 1.60, whose middle it is, so it makes what 1.60 does and
+    // either will do: 54 % at 7 of the clean coal, or 63 % at 10.
+    let mined = table(&s, "Reserves");
+    let row = words(mined, "seam").iter().position(|w| w == "U").unwrap();
+    let share = numbers(mined, "Coal\\Clean")[row] / numbers(mined, COAL)[row];
+    for (d, y, ash) in [("1.40", 54.0, 7.0), ("1.50", 63.0, 10.0), ("1.60", 63.0, 10.0)] {
+        near(&[numbers(mined, &format!("Plant\\{d}\\yield"))[row], numbers(mined, &format!("Plant\\{d}\\ash"))[row]], &[y * share, ash], 1e-5);
+    }
+    let makes = |w: &String| if w == "1.40" { (0.54, 7.0) } else { (0.63, 10.0) };
+    for (p, (dug, fed)) in v.periods.iter().zip([(36_000.0, 28_800.0), (12_000.0, 12_000.0)]) {
+        let made = p.made[0].plant.as_ref().unwrap();
+        near(&[p.made[0].tonnes, made.tonnes], &[fed * PERFECT, fed * PERFECT * 0.9], 0.1);
+        near(&[made.qualities[0].unwrap(), made.specs[0].came_to.unwrap(), ], &[9.0; 2], 1e-5);
+        assert!(made.specs[0].worth.unwrap() > 0.0 && made.why == "held back by ash at most 9" && made.densest.is_some_and(|d| d > 1.4));
+        let [u, l] = [0, 1].map(|k| p.coal[k].plant.as_ref().unwrap());
+        let sum = |f: &dyn Fn((f64, f64)) -> f64| on.washes.iter().zip(&u.washed).map(|(w, t)| t * fed / dug * f(makes(w))).sum::<f64>();
+        near(&[u.washed.iter().sum(), sum(&|(y, _)| y), sum(&|(y, a)| y * a) / made.tonnes], &[dug, made.tonnes, 9.0], 0.1);
+        near(&[u.into[0] + u.rejects, u.not_placed, p.coal[0].no_yield], &[dug, 0.0, 0.0], 0.1);
+        near(&[l.into[0], l.rejects, l.not_placed, p.coal[1].no_yield], &[0.0, 0.0, 12_000.0, 12_000.0], 0.1);
+        assert!(l.washed.iter().all(|t| *t == 0.0));
+    }
+
+    // A Plant table starts at the density nearest 1.45 the step was worked at, the lighter of two as near, so it blends.
+    let made = s.run("schedule.make_part", json!({ "schedule": id, "part": "plant" })).unwrap();
+    assert!(made.messages.join("\n").contains("at 1.4, one of the densities Plant was worked at"), "{:?}", made.messages);
+    near(&numbers(table(&s, "Base plant"), "density"), &[1.4], 1e-9);
+    blend(&mut s, id);
 
     // With a Plant table: densities picked from the step's, and one density a period.
     plant_is(&mut s, id, &["1.4", "1.6"], "0", "", [""; 3]);
@@ -208,6 +238,11 @@ fn a_scenario_is_blended_on_its_table_s_plant() {
     near(&numbers(t, "Plan rejects"), &[36_000.0 - 28_800.0 * 0.54, 0.0, 12_000.0 * 0.46, 0.0], 0.1);
     near(&numbers(t, "Plan not placed"), &[0.0, 12_000.0, 0.0, 12_000.0], 0.1);
     assert_eq!(numbers(table(&s, "Base blend campaigns"), "Density"), [1.4, 1.4]);
+    // At those two alone there's one split: 63 y x 1 = 54 (1 - y) x 2, y the part at 1.60.
+    let dense = 108.0 / 171.0;
+    near(&numbers(t, "Plant washed at 1.60"), &[36_000.0 * dense, 0.0, 12_000.0 * dense, 0.0], 0.1);
+    near(&numbers(t, "Plant washed at 1.40"), &[36_000.0 * (1.0 - dense), 0.0, 12_000.0 * (1.0 - dense), 0.0], 0.1);
+    near(&numbers(table(&s, "Base blend products"), "Plant densest cut used"), &[1.6; 2], 1e-9);
     // With two densities to change between, two campaigns a month make the blend.
     plant_is(&mut s, id, &["1.4", "1.6"], "4", "", [""; 3]);
     s.run("schedule.blend", json!({ "schedule": id, "by": "year" })).unwrap();
@@ -256,6 +291,15 @@ fn its_yields_go_through_the_piles() {
     let at = |name: &str| what.iter().zip(numbers(t, "Tonnes")).filter(|(w, _)| *w == name).map(|w| w.1).collect::<Vec<_>>();
     near(&at("Coal with no plant yield"), &[12_000.0; 2], 0.1);
     near(&at("Coal dug"), &[48_000.0, 24_000.0], 0.1);
+    // The page's three answers a month: the plant's best is of the coal dug in it, whatever its hours leave on the pile.
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    assert!(v.planned && v.rated && v.plant.as_ref().is_some_and(|p| p.used && p.washes == ["1.40"]));
+    for (p, dug) in v.periods.iter().zip([36_000.0, 12_000.0]) {
+        let u = p.coal.iter().find(|c| c.source == "U").unwrap();
+        near(&u.plant.as_ref().unwrap().washed, &[dug], 0.1);
+        let made = &p.made[0];
+        assert!(made.tonnes > made.plant.as_ref().unwrap().tonnes && made.plan.is_some());
+    }
 }
 
 /// Densities the plant wasn't worked at are refused with the list, as is a plant not worked out yet. A limit on what it
@@ -272,6 +316,8 @@ fn what_the_plant_can_t_answer_is_said() {
     s.run("table.plant_densities", json!({ "table": t, "dataflow": flow, "densities": [1.4, 1.45, 1.5, 1.6] })).unwrap();
     let e = refused(&mut s, id);
     assert!(e.contains("Plant hasn't been worked out at 1.45, only at 1.40, 1.50, 1.60: run Reserves to work it out there"), "{e}");
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    assert!(v.plant.is_some_and(|p| p.densities == [1.4, 1.5, 1.6] && p.waiting == [1.45] && !p.used), "said before anything is blended");
     s.run_table(t, &[]).unwrap();
     blend(&mut s, id);
 
@@ -287,6 +333,9 @@ fn what_the_plant_can_t_answer_is_said() {
     let said = blend(&mut s, id).messages.join("\n");
     assert!(said.contains("Coking has a limit on sulphur, and Reserves's plant gives a yield and an ash alone: this is blended by perfect cuts, without the plant"), "{said}");
     assert!(table(&s, "Base blend products").column("Plant tonnes").is_none());
+    // The page still knows of the plant, to say why it isn't used.
+    let v = schedule_blend_view(s.project(), id).unwrap();
+    assert!(v.plant.as_ref().is_some_and(|p| !p.used && p.densities == [1.4, 1.5, 1.6]) && v.periods.iter().all(|p| p.made.iter().all(|m| m.plant.is_none())));
 }
 
 /// Puts a plant's columns, its washability and its step on a table made without solids, for the timing.

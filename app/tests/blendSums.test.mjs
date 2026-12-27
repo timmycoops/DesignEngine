@@ -2,12 +2,13 @@
 // the Products and Washability tables as rows, and when a scenario blends by itself. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { answersOf, answerWords, coalAt, densitiesRunOut, leadView, madeAt, pastAsh, pickDensity, plantLeftOut, plantWords, washedAt } from '../src/panels/blendSums.ts';
 import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, dayWords, densityRuns, groupsWashed, kt, notWashed, notWashedWords, periodRows, periodWords, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
 import { tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
 
 const near = (got, want, within = 1e-9) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
 const made = (tonnes, ash, spec, more = {}) => ({ tonnes, qualities: [ash], densest: 1.4, cut_costs: 0, why: '', specs: [spec], ...more });
-const coal = (source, tonnes, raw, into, rejects, more = {}) => ({ source, tonnes, stone: 0, on_default: 0, raw: [raw], reserves: [null], into: [into], rejects, not_placed: 0, clean: null, ...more });
+const coal = (source, tonnes, raw, into, rejects, more = {}) => ({ source, tonnes, stone: 0, on_default: 0, raw: [raw], reserves: [null], into: [into], rejects, not_placed: 0, clean: null, no_yield: 0, ...more });
 const VIEW = {
   state: { blended: true, by: 'month', changed: null, mode: '' },
   qualities: [{ name: 'ash', approximate: false }],
@@ -256,4 +257,97 @@ test('seams are washed together by name', () => {
   assert.deepEqual(togetherOf('Pit, Seam'), []);
   const view = { periods: [{ coal: ['Rider (Coal dig, may bypass)', 'Rider (Coal dig)', 'Upper (south)'].map((source) => ({ source })) }] };
   assert.deepEqual(sourcesOf(view, 'Coal dig'), ['Rider', 'Upper (south)']);
+});
+
+// On a table's own plant: U washed at 1.40 and 1.60, L with no yield. January 60 kt dug, 10 of it L's.
+const at = (tonnes, ash, worth) => ({ tonnes, qualities: [ash], densest: 1.6, why: 'held back by ash at most 10', specs: [{ came_to: ash, worth, unmet: false }] });
+const ON = {
+  ...VIEW,
+  planned: false,
+  rated: false,
+  plant: { name: 'Plant', densities: [1.4, 1.5, 1.6], waiting: [], sold: [10], used: true, washes: ['1.40', '1.60'] },
+  periods: [
+    { label: '2027-01', made: [made(30_000, 10, { came_to: 10, worth: 5_000, unmet: false }, { plant: at(27_000, 10, 4_000) })], coal: [coal('U', 50_000, 20, 30_000, 20_000, { plant: { into: [27_000], rejects: 23_000, not_placed: 0, water: 0, washed: [20_000, 30_000] } }), coal('L', 10_000, 26, 0, 0, { not_placed: 10_000, no_yield: 10_000, plant: { into: [0], rejects: 0, not_placed: 10_000, water: 0, washed: [0, 0] } })] },
+    { label: '2027-02', made: [made(10_000, 8, { came_to: 8, worth: 0, unmet: false }, { plant: at(9_000, 8, 0) })], coal: [coal('U', 20_000, 23, 10_000, 10_000, { plant: { into: [9_000], rejects: 11_000, not_placed: 0, water: 0, washed: [20_000, 0] } })] },
+  ],
+};
+
+test("the plant's best is added up beside the perfect cut", () => {
+  assert.deepEqual([answersOf(VIEW), answersOf(ON), answersOf({ ...ON, planned: true })], [['ideal'], ['ideal', 'plant'], ['ideal', 'plant', 'plan']]);
+  assert.deepEqual([answerWords(VIEW).ideal, answerWords(ON).ideal, answerWords(ON).plant], ['Ideal', 'Perfect cut', "Plant's best"]);
+  const s = sumOf(ON, null);
+  assert.deepEqual([s.total, s.inProducts, s.noYield], [80_000, 40_000, 10_000]);
+  assert.deepEqual(s.plant, { inProducts: 36_000, rejects: 34_000, notPlaced: 10_000, water: 0, washed: [40_000, 30_000] });
+  near(s.total, s.plant.inProducts + s.plant.rejects + s.plant.notPlaced);
+  // (27 x 10 + 9 x 8) / 36 = 9.5.
+  const m = madeAt(s.made[0], 'plant');
+  near(m.qualities[0], 9.5);
+  assert.deepEqual([m.tonnes, m.densest, m.specs[0].worth, m.specs[0].held], [36_000, 1.6, 4_000, 1]);
+  assert.deepEqual([coalAt(s.coal[0], 'plant').rejects, coalAt(s.coal[0], 'ideal').rejects], [34_000, 30_000]);
+  assert.equal(sumOf(VIEW, null).plant, null);
+  assert.equal(plantWords(36_000, 40_000), "at the plant's best, 90 % of the perfect cut");
+  assert.equal(plantWords(41_000, 40_000), "at the plant's best");
+  assert.equal(plantWords(0, 40_000), "none at the plant's densities");
+});
+
+test('the densities it washes at are shares of all the coal, what is not washed with them', () => {
+  assert.deepEqual(washedAt(ON, sumOf(ON, null)).map((r) => [r.words, r.tonnes, r.share, r.washed]), [['1.40', 40_000, 50, true], ['1.60', 30_000, 37.5, true], ['Not washed', 10_000, 12.5, false]]);
+  assert.deepEqual(washedAt(VIEW, sumOf(VIEW, null)), []);
+});
+
+test('coal with no yield is not short of a campaign', () => {
+  const plan = (into, not_placed) => ({ group: 'U', into: [into], rejects: 0, not_placed, start: 0, end: 0 });
+  const planned = { ...ON, planned: true, periods: [{ ...ON.periods[0], campaigns: [], coal: [{ ...ON.periods[0].coal[0], plan: plan(50_000, 0) }, { ...ON.periods[0].coal[1], plan: { ...plan(0, 10_000), group: 'L' } }] }] };
+  assert.deepEqual(notWashed(planned), []);
+});
+
+test("where nothing is planned the plant's best stands in for the ideal", () => {
+  const v = leadView(ON);
+  assert.deepEqual(answersOf(v), ['ideal']);
+  const s = sumOf(v, null);
+  assert.deepEqual([s.inProducts, s.rejects, s.notPlaced], [36_000, 34_000, 10_000]);
+  assert.equal(leadView(VIEW), VIEW);
+  const planned = { ...ON, planned: true };
+  assert.equal(leadView(planned), planned);
+});
+
+test('a limit on what the plant does not give leaves it out, and says so', () => {
+  const spec = (quality, most) => ({ quality, least: null, most });
+  assert.equal(pastAsh([{ name: 'Coking', specs: [spec('Ash', 9), spec('csn', null), spec('sulphur', '')] }]), null);
+  const products = [{ name: 'Coking', specs: [spec('ash', 9), spec('sulphur', 0.5)] }];
+  assert.deepEqual(pastAsh(products), { product: 'Coking', quality: 'sulphur' });
+  assert.equal(plantLeftOut(ON), null);
+  assert.equal(plantLeftOut({ ...ON, products, plant: { ...ON.plant, used: false } }), "Plant isn't used: Coking has a limit on sulphur, and it gives a yield and an ash alone. This is blended by perfect cuts.");
+});
+
+test('a plant with nothing denser to go to says so', () => {
+  const p = ON.products[0];
+  const b = { tonnes: 9_000, qualities: [8], densest: 1.6, specs: [{ came_to: 8, worth: 0, held: 0 }], why: '' };
+  assert.equal(densitiesRunOut(p, b, [1.4, 1.6]), 'No limit holds it back: 1.60 is the densest the plant may be set to here. A denser one may make more.');
+  const quiet = [[p, { ...b, specs: [{ came_to: 10, worth: 5, held: 1 }] }, [1.4, 1.6]], [p, b, [1.4, 1.6, 1.7]], [{ ...p, highest_cut: 1.6 }, b, [1.4, 1.6]], [p, { ...b, tonnes: 0, densest: null }, [1.4, 1.6]], [p, b, []]];
+  assert.deepEqual(quiet.map((x) => densitiesRunOut(...x)), ['', '', '', '', '']);
+});
+
+test('densities are picked from those the plant was worked at, the last one kept', () => {
+  const columns = ['density', 'shortest campaign', 'most changes', 'products a wash', 'feed rate', 'calendar', 'rom moisture', 'product moisture', 'reject moisture', 'note'];
+  const t = (rows) => ({ columns: columns.map((name) => ({ name })), rows });
+  const worked = [1.4, 1.5, 1.6];
+  const first = ['1.4', '1', '4', '1', '800', '', '9', '10', '20', ''];
+  const two = pickDensity(t([first]), worked, 1.6, true);
+  assert.deepEqual(two.map((r) => r[0]), ['1.4', '1.6']);
+  assert.deepEqual(two[0].slice(1), first.slice(1));
+  // The first taken off: its rules go on the row that's first now.
+  const left = pickDensity(t(two), worked, 1.4, false);
+  assert.deepEqual([left.length, ...left[0].slice(0, 5)], [1, '1.6', '1', '4', '1', '800']);
+  assert.deepEqual(pickDensity(t(left), worked, 1.6, false), left);
+  // One it wasn't worked at goes with the first tick.
+  assert.deepEqual(pickDensity(t([['1.45', ...first.slice(1)]]), worked, 1.5, true).map((r) => r.slice(0, 5)), [['1.5', '1', '4', '1', '800']]);
+});
+
+test("the CSV has the plant's best after the perfect cut", () => {
+  const rows = periodRows(ON);
+  const cell = (row, name) => row[rows[0].indexOf(name)];
+  assert.ok(rows.every((r) => r.length === rows[0].length));
+  assert.deepEqual(["Coking, t", "Coking at the plant's best, t", "Rejects at the plant's best, t", 'No plant yield, t'].map((n) => cell(rows[1], n)), [30_000, 27_000, 23_000, 10_000]);
+  assert.ok(!periodRows(VIEW)[0].some((h) => /plant/.test(h)));
 });

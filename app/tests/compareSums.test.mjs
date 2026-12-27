@@ -60,3 +60,18 @@ test("by a day inside a period isn't guessed at", () => {
   const year = { ...FAST, view: { ...FAST.view, periods: [{ ...FAST.view.periods[0], label: 'FY28', from: '2027-07-01', to: '2028-06-30' }] } };
   assert.deepEqual(row(compareRows([BASE, year], 0), 'early').values, [90_000, null]);
 });
+
+test("on its table's plant each product has its perfect cut and its plant's best under it", () => {
+  const on = (c, planned) => ({ ...c, view: { ...c.view, planned, rated: planned, plant: { name: 'Plant', densities: [1.4], waiting: [], sold: [], used: true, washes: [] }, periods: c.view.periods.map((p) => ({ ...p, made: p.made.map((m) => ({ ...m, tonnes: 60_000, plan: planned ? m.plan : null, plant: { tonnes: 55_000, qualities: [], densest: 1.4, why: '', specs: [] } })), coal: p.coal.map((x) => ({ ...x, plant: { into: [55_000, 55_000], rejects: 0, not_placed: 0, water: 0, washed: [] } })) })) } });
+  const rows = compareRows([on(BASE, true), FAST, on({ ...BASE, id: 'c', name: 'No rules' }, false)], 0);
+  // Three months of Base. FAST isn't on one; the third has nothing planned, so its own row is the plant's best.
+  assert.deepEqual(row(rows, 'ideal:Coking').values, [180_000, null, 180_000]);
+  assert.deepEqual(row(rows, 'plant:Coking').values, [165_000, null, 165_000]);
+  // None planned: the plant's best is each one's own row, so it isn't there twice.
+  const best = compareRows([on(BASE, false), on(FAST, false)], 0);
+  assert.deepEqual([row(best, 'plant:Coking'), row(best, 'ideal:Coking').values], [undefined, [180_000, 120_000]]);
+  assert.deepEqual(row(rows, 'product:Coking').values, [100_000, 102_000, 165_000]);
+  assert.deepEqual([row(rows, 'ideal:Coking').words, row(rows, 'plant:Coking').words], ['Perfect cut', "Plant's best"]);
+  assert.ok(!compareRows([BASE, FAST], 0).some((r) => r.under));
+  assert.ok(unlike(BASE, on(FAST, true)).includes("Two loaders's coal is washed on Plant's yields, Base's cut perfectly"));
+});

@@ -62,7 +62,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   is only the spread cut. A plant is known by the columns its dataflow writes (`plants_on`, `builtin/plant_made.rs`), never by a
   flag; its densities change by `table.plant_densities`, which edits the formula's lines and takes the columns off. The blend
   reads it for its yields (`schedule_blend_plant.rs`): stone, losses and fines are in them, so nothing puts those on again, and
-  coal it gives no yield is in `Fed.no_yield`, on no curve and no pile. Each record is then a curve of its own.
+  coal it gives no yield is in `Fed.no_yield`, on no curve and no pile. The page knows a blend was of a plant by `Plant tonnes` in
+  `blend products`, not by the table having one now. Each record is then a curve of its own.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

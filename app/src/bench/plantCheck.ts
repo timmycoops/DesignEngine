@@ -1,11 +1,14 @@
 // `--plant <project.zdp>`: a plant put on a table that has washability as a planner would (Plant step plan, 0135), on
 // "Washability filled.zdp" made by testdata/synthetic/washability_demo.py. The Dataflow sheet opened, + Plant pressed, a
 // density mistyped then put right, added; What it makes before Run and after it; a density, a seam and a node picked; its
-// densities changed and undone; its numbers opened. With `--pictures <folder>`, the window at each stage. Prints counts and
+// densities changed and undone; its numbers opened; then a scenario dug and blended on it: a perfect cut beside the plant's best,
+// its campaigns planned at densities ticked from the plant's own, Flow and Compare, against the engine's own figures. With `--pictures <folder>`, the window at each stage. Prints counts and
 // names only; nothing is saved.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, plantMade, type ProjectSummary, tableModel, tablePlants, writePicture } from '../bridge';
+import { openProject, plantMade, projectSummary, type ProjectSummary, runCommand, scheduleBlend, tableModel, tablePlants, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
+import { showBlendSheet } from '../workspace/blendSheet';
+import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { openSheet, setLook } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
@@ -155,5 +158,116 @@ export async function checkPlant(path: string, log: (line: string) => void, show
   await press('[data-slot="plant-numbers"]');
   expect('Plant numbers opens its parameters', !!(await until(() => /offset/i.test(words('[data-slot="table-sheet"][data-sheet="parameters"]')))));
   await picture('plant-7-numbers');
+
+  // A scenario on it: one loader digging the coal over some five months.
+  const read = async (name: string, csv: string) => (await runCommand('table.import', { name, csv })).record.outputs[0].id;
+  const hours = Math.max(1, all.rom / (150 * 24));
+  const parts = {
+    processes: await read('Processes', 'process,field,order,digs\nCoal dig,ROM\\Coal\\tonnes_ad,1,yes\n'),
+    rates: await read('Rates', `unit,process,rate\nLD1,Coal dig,${hours.toFixed(3)}\n`),
+    equipment: await read('Equipment', 'unit,calendar\nLD1,Site\n'),
+    calendars: await read('Site calendar', 'calendar,from,hours\nSite,2027-01-01,24\n'),
+  };
+  const id = (await runCommand('schedule.new', { name: 'Base', table: table.id, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
+  const given = {
+    feed: await read('Base feed', 'process,source\nCoal dig,seam\n'),
+    products: await read('Base products', 'product,rank,quality,at least,at most,efficiency\nCoking,1,ash,,7,97\nThermal,2,ash,,16,\n'),
+  };
+  await runCommand('schedule.set', { schedule: id, parts: given });
+  await runCommand('schedule.run', { schedule: id });
+  await runCommand('schedule.blend', { schedule: id });
+  await show(await projectSummary());
+  showPanel(api, 'schedule');
+  pickSchedule(id);
+  focusPart(id, 'blend');
+  showBlendSheet('result');
+  const result = () => q('[data-slot="blend-result"]')?.dataset ?? ({} as DOMStringMap);
+  const blendPage = () => q('[data-slot="blend-page"]')?.dataset ?? ({} as DOMStringMap);
+  const settled = async (planned: boolean) => {
+    for (let k = 0; k < 200; k++) {
+      const v = await scheduleBlend(id);
+      if (v.state.blended && v.state.changed === null && v.planned === planned) break;
+      await wait(50);
+    }
+    await until(() => blendPage().busy === 'no' && blendPage().changed === '' && (result().planned !== '') === planned);
+    await wait(200);
+  };
+  const sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+  const close = (shown: string | undefined, want: number) => !!shown && Math.abs(Number(shown) - want) < 0.5;
+  await settled(false);
+  let v = await scheduleBlend(id);
+  // The first by rank: more of it may leave less for the next.
+  const first_ = (what: 'ideal' | 'plant' | 'plan') => sum(v.periods.map((p) => (what === 'ideal' ? p.made[0]?.tonnes : p.made[0]?.[what]?.tonnes) ?? 0));
+  const best = () => sum(v.periods.flatMap((p) => p.made.map((m) => m.plant?.tonnes ?? 0)));
+  const perfect = () => sum(v.periods.flatMap((p) => p.made.map((m) => m.tonnes)));
+  expect("a scenario on it: the plant's best beside a perfect cut, as the engine has them", v.plant?.used === true && close(result().plant, best()) && first_('plant') > 0 && first_('plant') < first_('ideal') && /Plant's best/.test(words('[data-slot="blend-result"]')), { periods: v.periods.length, best: best(), perfect: perfect(), page: { ...result() } });
+  const at_ = [...document.querySelectorAll<HTMLElement>('[data-slot="blend-washed-row"]')];
+  expect('what it would wash at each density adds up to the coal, split between them', at_.length > 1 && close(`${sum(at_.map((r) => Number(r.dataset.tonnes)))}`, sum(v.periods.flatMap((p) => p.coal.map((c) => c.tonnes)))), at_.map((r) => r.dataset.at));
+  await picture('plant-8-blend');
+  const scrolled = async (sel: string, name: string) => {
+    const top = q('[data-slot="blend-result"]') as HTMLElement | null;
+    const to = q(sel);
+    if (!top || !to) return expect(`${name} has something to show`, false);
+    top.style.marginTop = `${top.getBoundingClientRect().top - to.getBoundingClientRect().top}px`;
+    await picture(name);
+    top.style.marginTop = '';
+  };
+  await scrolled('[data-slot="blend-coal"]', 'plant-9-blend-coal');
+  showBlendSheet('products');
+  expect('Products says its efficiency is in the yields already', !!(await until(() => q('[data-slot="blend-products-plant"]')?.dataset.used === 'yes')));
+  await picture('plant-10-products');
+
+  showBlendSheet('plant');
+  await press('[data-slot="blend-add-plant"]');
+  await settled(true);
+  v = await scheduleBlend(id);
+  const ticks = () => [...document.querySelectorAll<HTMLElement>('[data-slot="blend-density"]')];
+  const ticked = () => ticks().filter((t) => t.dataset.on === 'yes').map((t) => t.dataset.density).join();
+  await until(() => ticks().length === (v.plant?.densities.length ?? -1));
+  expect('its campaigns planned from one of its own densities, the list to pick from', v.planned && v.rated && ticked() === '1.45' && ticks().length === densities.length, { ticked: ticked(), listed: ticks().length });
+  const box_ = (d: string) => ticks().find((t) => t.dataset.density === d)?.closest('label')?.querySelector<HTMLElement>('input, button');
+  expect("the last one can't be taken off", !!box_('1.45')?.matches(':disabled'));
+  box_('1.6')?.click();
+  await until(() => ticked() === '1.45,1.6');
+  await settled(true);
+  expect('another ticked, and it blends again', ticked() === '1.45,1.6' && blendPage().changed === '', { ticked: ticked(), page: { ...blendPage() } });
+  await picture('plant-11-densities');
+  showBlendSheet('result');
+  await until(() => !!result().planned);
+  await wait(300);
+  v = await scheduleBlend(id);
+  const plan = sum(v.periods.flatMap((p) => p.made.map((m) => m.plan?.tonnes ?? 0)));
+  expect('all three answers, each no more than the one before', close(result().plant, best()) && close(result().planned, plan) && first_('plan') > 0 && first_('plan') <= first_('plant') + 1 && first_('plant') <= first_('ideal') + 1, { plan, best: best(), perfect: perfect(), page: { ...result() } });
+  await picture('plant-12-three');
+  await scrolled('[data-slot="blend-product"]', 'plant-13-three-cards');
+
+  // A second scenario with no rules of its own, beside it.
+  const other = (await runCommand('schedule.new', { name: 'No rules', table: table.id, ...parts })).record.outputs.find((o) => o.name === 'No rules')?.id ?? '';
+  const copy = {
+    feed: await read('Other feed', 'process,source\nCoal dig,seam\n'),
+    products: await read('Other products', 'product,rank,quality,at least,at most\nCoking,1,ash,,8.5\nThermal,2,ash,,16\n'),
+  };
+  await runCommand('schedule.set', { schedule: other, parts: copy });
+  await runCommand('schedule.run', { schedule: other });
+  await runCommand('schedule.blend', { schedule: other });
+  await show(await projectSummary());
+  showBlendSheet('compare');
+  const cellsOf = (key: string) => [...(q(`[data-slot="compare-row"][data-row="${key}"]`)?.querySelectorAll<HTMLElement>('td[data-value]') ?? [])].map((c) => c.dataset.value ?? '');
+  await until(() => q('[data-slot="blend-compare"]')?.dataset.columns === '2');
+  await wait(300);
+  const [a, b] = await Promise.all([id, other].map((s) => scheduleBlend(s)));
+  const of = (x: typeof a, what: 'ideal' | 'plant' | 'plan') => sum(x.periods.map((p) => (what === 'ideal' ? p.made[0]?.tonnes : p.made[0]?.[what]?.tonnes) ?? 0));
+  expect("Compare: the plan against the other's best, and under it each one's perfect cut", close(cellsOf('product:Coking')[0], of(a, 'plan')) && close(cellsOf('product:Coking')[1], of(b, 'plant')) && close(cellsOf('ideal:Coking')[1], of(b, 'ideal')) && close(cellsOf('plant:Coking')[0], of(a, 'plant')), { main: cellsOf('product:Coking'), perfect: cellsOf('ideal:Coking'), best: cellsOf('plant:Coking') });
+  await picture('plant-14-compare');
+  pickSchedule(other);
+  focusPart(other, 'blend');
+  showBlendSheet('flow');
+  await until(() => q('[data-slot="blend-flow"]'));
+  showBlendSheet('result');
+  expect('with room under its limit, it says its densities have run out', !!(await until(() => /1\.70 is the densest/.test(words('[data-slot="blend-densities-run-out"]')))), words('[data-slot="blend-product"]').slice(0, 200));
+  await picture('plant-16-run-out');
+  showBlendSheet('flow');
+  expect("Flow is of the plant's best where nothing's planned", !!(await until(() => q('[data-slot="blend-flow"]') && !!q('[data-slot="flow-drawn"]'))));
+  await picture('plant-15-flow');
   return { records: all.records, densities, failures };
 }

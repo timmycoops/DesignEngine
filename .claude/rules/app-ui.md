@@ -86,6 +86,8 @@ changes the map here first, in its own decision.
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
   `blendKit.tsx`) has seven sheets, Result, Flow, Compare, Products, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
   and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
+  on a table with a plant (`BlendView.plant`, PL4) the ideal reads as the perfect cut and the plant's best stands between: `answersOf`,
+  `madeAt`, `coalAt` and `leadView` in `blendSums.ts` say which answers there are and which counts, never the page itself;
   its hours, piles, trains and mass balance and the Stockpiles sheet are `BlendRun.tsx`, their sums `runSums.ts` (pure and
   tested), shown only with a feed rate; Flow and Compare are `BlendFlow.tsx` and `BlendCompare.tsx`, their sums `flowSums.ts`
   and `compareSums.ts` (pure and tested), and Compare says whatever sets two scenarios apart besides their digging; Washability is a shared input with a page of its own. `useBlend` is held by

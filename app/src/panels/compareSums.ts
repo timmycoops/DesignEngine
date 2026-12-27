@@ -1,10 +1,11 @@
 /**
  * Scenarios' products beside each other for the Blend page's Compare sheet (decision 0135, CB5), kept free of React: a row a
  * figure and a column a scenario, a product a period in each, and whatever sets two blends apart besides their digging. A
- * scenario is what its plant can run where it has one, else its ideal, and the page says which.
+ * scenario is what its plant can run where it has one, else the best its table's plant makes, else its ideal, and the page
+ * says which. Under a product on its table's plant are the perfect cut's tonnes of it and the plant's best.
  */
 import type { BlendView } from '@/bridge';
-import { campaignsOf, dayWords, oneOf, periodWords, sumOf, when } from './blendSums.ts';
+import { answerWords, campaignsOf, dayWords, leadView, oneOf, periodWords, sumOf, when } from './blendSums.ts';
 import { pilesOf, runSum } from './runSums.ts';
 
 const EMPTY = 1;
@@ -24,6 +25,8 @@ export interface CompareRow {
   /** A scenario each, in tonnes where the unit is kt; none where it has no such figure. */
   values: (number | null)[];
   strong?: boolean;
+  /** Another answer of the row above it. */
+  under?: boolean;
 }
 
 /** Every product of any of them, each once, the base's first and in its order. */
@@ -33,10 +36,10 @@ export function productsIn(all: readonly Compared[], base: number): string[] {
   return out;
 }
 const placeOf = (view: BlendView, product: string) => view.products.findIndex((p) => alike(p.name, product));
-/** A product's tonnes a period: planned where there's a plant, else the ideal; none where it's not one of the scenario's. */
+/** A product's tonnes a period: planned where there's a plant, else the best of its table's, else the ideal; none where it's not one of the scenario's. */
 export function madeBy(view: BlendView, product: string): number[] | null {
   const k = placeOf(view, product);
-  return k < 0 ? null : view.periods.map((p) => p.made[k]?.plan?.tonnes ?? p.made[k]?.tonnes ?? 0);
+  return k < 0 ? null : view.periods.map((p) => p.made[k]?.plan?.tonnes ?? (view.plant?.used ? p.made[k]?.plant?.tonnes : null) ?? p.made[k]?.tonnes ?? 0);
 }
 const add = (v: readonly number[]) => v.reduce((a, x) => a + x, 0);
 
@@ -68,7 +71,7 @@ function madeByDay(view: BlendView, product: string, day: string): number | null
 }
 
 export function compareRows(all: readonly Compared[], base: number): CompareRow[] {
-  const views = all.map((c) => c.view);
+  const views = all.map((c) => leadView(c.view));
   const from = views[base];
   if (!from) return [];
   const products = productsIn(all, base);
@@ -77,9 +80,20 @@ export function compareRows(all: readonly Compared[], base: number): CompareRow[
     const made = madeBy(v, p);
     return made && add(made);
   };
+  // On its table's plant, the answers its own is less than: what the plant costs, and its campaigns. With none planned the
+  // plant's best is the product's own row already.
+  const under = (p: string) =>
+    (all.some((c) => c.view.planned && c.view.plant?.used) ? (['ideal', 'plant'] as const) : (['ideal'] as const)).flatMap((a): CompareRow[] => {
+      const values = all.map(({ view }) => {
+        const k = placeOf(view, p);
+        return view.plant?.used && k >= 0 ? add(view.periods.map((x) => (a === 'plant' ? x.made[k]?.plant?.tonnes : x.made[k]?.tonnes) ?? 0)) : null;
+      });
+      const of = all.find((_, k) => values[k] !== null);
+      return of ? [{ key: `${a}:${p}`, words: answerWords(of.view)[a], unit: 'kt', product: null, values, under: true }] : [];
+    });
   const rows = [
     row('coal', 'Coal dug', 'kt', (v) => sumOf(v, null).total),
-    ...products.map((p, k) => row(`product:${p}`, p, 'kt', (v) => total(v, p), { product: k })),
+    ...products.flatMap((p, k) => [row(`product:${p}`, p, 'kt', (v) => total(v, p), { product: k }), ...under(p)]),
     row('all', 'Product in all', 'kt', (v) => add(products.map((p) => total(v, p) ?? 0)), { strong: true }),
     row('yield', 'Product from what was washed', '%', yieldOf),
     row('hours', 'Plant hours used', '%', (v) => runSum(v, null)?.used ?? null),
@@ -109,13 +123,18 @@ export function apart(unit: CompareRow['unit'], value: number | null, base: numb
 }
 
 /** What a scenario's figures are. */
-export const basisWords = (view: BlendView) => (view.rated ? 'by its plant hours' : view.planned ? 'by its campaigns' : 'the most its coal allows');
+export const basisWords = (view: BlendView) => (view.rated ? 'by its plant hours' : view.planned ? 'by its campaigns' : view.plant?.used ? "the most its plant's densities make" : 'the most its coal allows');
 
 /** What sets a scenario apart from the base besides its digging, so a difference isn't taken for the digging's. */
 export function unlike(base: Compared, other: Compared): string[] {
   const out: string[] = [];
   const [a, b] = [base.view, other.view];
   if (basisWords(a) !== basisWords(b)) out.push(`${other.name} is ${basisWords(b)}, ${base.name} ${basisWords(a)}`);
+  // Planned both, and only one from its table's plant: the other's coal is cut perfectly.
+  if (a.planned && b.planned && !!a.plant?.used !== !!b.plant?.used) {
+    const cuts = (c: Compared) => (c.view.plant?.used ? `washed on ${c.view.plant.name}'s yields` : 'cut perfectly');
+    out.push(`${other.name}'s coal is ${cuts(other)}, ${base.name}'s ${cuts(base)}`);
+  }
   if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
   const said = (view: BlendView, k: number) => {
     const p = view.products[k];

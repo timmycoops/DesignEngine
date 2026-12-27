@@ -1,6 +1,6 @@
 /**
  * What the Blend page works out from a blend read back (decision 0135), kept free of React: periods added up into
- * the whole run, the campaign plan beside the ideal, the page's words, the products, the plant and curves as their tables'
+ * the whole run, the plant's best and the campaign plan beside the ideal, the page's words, the products, the plant and curves as their tables'
  * rows hold them, and when a scenario blends by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
  */
 import type { BlendCampaign, BlendCoal, BlendMade, BlendView } from '@/bridge';
@@ -17,6 +17,45 @@ export const COLOURS_DARK: BlendColours = { products: ['#338ced', '#d28e05', '#9
 export const productColour = (colours: BlendColours, k: number) => colours.products[k] ?? '#64748b';
 /** The ideal beside the plan: the product's colour, pale. */
 export const paleColour = (colours: BlendColours, k: number) => `${productColour(colours, k)}66`;
+/** The plant's best between them. */
+export const midColour = (colours: BlendColours, k: number) => `${productColour(colours, k)}a8`;
+
+// ---- Which answers there are ---------------------------------------------------------------------------------------------
+
+/** What a blend answers: the most the coal allows, the best its table's plant makes of it, and what the plant can run. */
+export type Answer = 'ideal' | 'plant' | 'plan';
+/** Those a blend has, the most first and the one that counts last. */
+export const answersOf = (view: BlendView): Answer[] => ['ideal', ...(view.plant?.used ? (['plant'] as const) : []), ...(view.planned ? (['plan'] as const) : [])];
+/** Beside its table's plant the most the coal allows is a perfect cut, as that plant's own page says it. */
+export const answerWords = (view: BlendView): Record<Answer, string> => ({ ideal: view.plant?.used ? 'Perfect cut' : 'Ideal', plant: "Plant's best", plan: 'Plan' });
+/** The same inside a sentence. */
+export const answerIn = (view: BlendView): Record<Answer, string> => ({ ideal: view.plant?.used ? 'the perfect cut' : 'the ideal', plant: "the plant's best", plan: 'the plan' });
+/** Its colour among those drawn: the last full, the most pale. */
+export const answerColour = (colours: BlendColours, k: number, all: readonly Answer[], a: Answer) => (a === all.at(-1) ? productColour(colours, k) : a === 'ideal' ? paleColour(colours, k) : midColour(colours, k));
+
+/** The first limit on a quality its table's plant doesn't give, which leaves the plant out of the blend. */
+export function pastAsh(products: readonly { name: string; specs: readonly { quality: string; least: number | string | null; most: number | string | null }[] }[]): { product: string; quality: string } | null {
+  for (const p of products) for (const s of p.specs) if (s.quality.trim() && s.quality.trim().toLowerCase() !== 'ash' && [s.least, s.most].some((x) => x !== null && x !== '')) return { product: p.name, quality: s.quality };
+  return null;
+}
+/** Why its table's plant isn't in the blend, where it isn't. */
+export function plantLeftOut(view: BlendView): string | null {
+  const why = view.plant && !view.plant.used && view.state.blended ? pastAsh(view.products) : null;
+  return why && `${view.plant?.name} isn't used: ${why.product} has a limit on ${qualityIn(why.quality)}, and it gives a yield and an ash alone. This is blended by perfect cuts.`;
+}
+/** The blend as the answer that counts, for what shows one: the plant's best in the ideal's place where nothing's planned. */
+export function leadView(view: BlendView): BlendView {
+  if (view.planned || !view.plant?.used) return view;
+  return {
+    ...view,
+    plant: { ...view.plant, used: false },
+    periods: view.periods.map((p) => ({
+      ...p,
+      made: p.made.map((m) => (m.plant ? { ...m, ...m.plant, cut_costs: 0, plant: null } : m)),
+      coal: p.coal.map((c) => (c.plant ? { ...c, into: c.plant.into, rejects: c.plant.rejects, not_placed: c.plant.not_placed, water: c.plant.water, plant: null } : c)),
+    })),
+  };
+}
 
 export type BlendBy = 'month' | 'quarter' | 'year' | 'reporting';
 export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'reporting'];
@@ -56,8 +95,18 @@ export interface MadeSum {
   specs: { came_to: number | null; worth: number; held: number; unmet: number }[];
   /** Why none was made, or what held it back, in one period. */
   why: string;
+  /** The best its table's own plant makes of it; null where the blend isn't of its yields. */
+  plant: PlantBest | null;
   /** What the plant can run of it; null with no plant. */
   plan: PlanSum | null;
+}
+/** A product at the best of its table's plant's densities, with no campaigns. */
+export interface PlantBest {
+  tonnes: number;
+  qualities: (number | null)[];
+  densest: number | null;
+  specs: { came_to: number | null; worth: number; held: number }[];
+  why: string;
 }
 /** A product in the campaign plan: at the plant's densities alone, then with its campaign rules. */
 export interface PlanSum {
@@ -80,11 +129,24 @@ export interface BlendSum {
   notPlaced: number;
   made: MadeSum[];
   coal: CoalSum[];
+  /** Coal the table's plant gives no yield. */
+  noYield: number;
+  /** At the best of the plant's densities: `washed` the coal at each of the plant's `washes`. */
+  plant: { inProducts: number; rejects: number; notPlaced: number; water: number; washed: number[] } | null;
   plan: { inProducts: number; rejects: number; notPlaced: number; campaigns: number; changes: number } | null;
 }
 
 /** Under a tonne of room is a solver's rounding, not a product held back. */
 const HELD = 1;
+
+/** A product's specs over some periods: what each came to, what easing it adds and the periods it holds in. */
+const specsOf = (product: BlendView['products'][number], each: readonly { tonnes: number; specs: BlendMade['specs'] }[]) =>
+  product.specs.map((_, j) => ({
+    came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))),
+    worth: each.reduce((a, m) => a + (m.specs[j]?.worth ?? 0), 0),
+    held: each.filter((m) => (m.specs[j]?.worth ?? 0) > HELD).length,
+    unmet: each.filter((m) => m.specs[j]?.unmet).length,
+  }));
 
 /** A blend over one period, or over all of them. A product's worth of easing is its periods' added up. */
 export function sumOf(view: BlendView, at: number | null): BlendSum {
@@ -98,13 +160,9 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
       densest: some.length === 0 || some.some((m) => m.densest === null) ? null : Math.max(...some.map((m) => m.densest as number)),
       cutCosts: each.reduce((a, m) => a + m.cut_costs, 0),
       cutHeld: each.filter((m) => m.cut_costs > HELD).length,
-      specs: product.specs.map((_, j) => ({
-        came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))),
-        worth: each.reduce((a, m) => a + (m.specs[j]?.worth ?? 0), 0),
-        held: each.filter((m) => (m.specs[j]?.worth ?? 0) > HELD).length,
-        unmet: each.filter((m) => m.specs[j]?.unmet).length,
-      })),
+      specs: specsOf(product, each),
       why: each.length === 1 ? each[0].why : '',
+      plant: view.plant?.used ? bestOf(view, product, each) : null,
       plan: view.planned ? planOf(view, periods, k) : null,
     };
   });
@@ -127,17 +185,39 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
       not_placed: add((c) => c.not_placed),
       water: add((c) => c.water),
       clean: rows.some((c) => c.clean !== null) ? add((c) => c.clean ?? 0) : null,
+      no_yield: add((c) => c.no_yield),
+      plant: view.plant?.used ? { into: view.products.map((_, k) => add((c) => c.plant?.into[k] ?? 0)), rejects: add((c) => c.plant?.rejects ?? 0), not_placed: add((c) => c.plant?.not_placed ?? 0), water: add((c) => c.plant?.water ?? 0), washed: view.plant.washes.map((_, k) => add((c) => c.plant?.washed[k] ?? 0)) } : null,
       plan: view.planned ? { group: rows.find((c) => c.plan)?.plan?.group ?? '', into: view.products.map((_, k) => add((c) => c.plan?.into[k] ?? 0)), rejects: add((c) => c.plan?.rejects ?? 0), not_placed: add((c) => c.plan?.not_placed ?? 0), water: add((c) => c.plan?.water ?? 0), start: on(periods[0], source, 'start'), end: on(periods.at(-1), source, 'end') } : null,
     };
   });
   const add = (of: (c: CoalSum) => number) => coal.reduce((a, c) => a + of(c), 0);
-  return { periods: periods.length, total: add((c) => c.tonnes), inProducts: made.reduce((a, m) => a + m.tonnes, 0), rejects: add((c) => c.rejects), notPlaced: add((c) => c.not_placed), made, coal, plan: view.planned ? planned() : null };
+  return { periods: periods.length, total: add((c) => c.tonnes), inProducts: made.reduce((a, m) => a + m.tonnes, 0), rejects: add((c) => c.rejects), notPlaced: add((c) => c.not_placed), made, coal, noYield: add((c) => c.no_yield), plant: view.plant?.used ? atPlant(view.plant.washes) : null, plan: view.planned ? planned() : null };
 
+  function atPlant(washes: readonly string[]) {
+    return { inProducts: made.reduce((a, m) => a + (m.plant?.tonnes ?? 0), 0), rejects: add((c) => c.plant?.rejects ?? 0), notPlaced: add((c) => c.plant?.not_placed ?? 0), water: add((c) => c.plant?.water ?? 0), washed: washes.map((_, k) => add((c) => c.plant?.washed[k] ?? 0)) };
+  }
   function planned() {
     const ran = campaignsOf(view, at);
     return { inProducts: made.reduce((a, m) => a + (m.plan?.tonnes ?? 0), 0), rejects: add((c) => c.plan?.rejects ?? 0), notPlaced: add((c) => c.plan?.not_placed ?? 0), campaigns: ran.length, changes: ran.filter((c) => c.changed).length };
   }
 }
+
+function bestOf(view: BlendView, product: BlendView['products'][number], all: readonly BlendMade[]): PlantBest {
+  const each = all.flatMap((m) => m.plant ?? []);
+  const cuts = each.flatMap((m) => m.densest ?? []);
+  return {
+    tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+    qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
+    densest: cuts.length ? Math.max(...cuts) : null,
+    specs: specsOf(product, each),
+    why: each.length === 1 ? each[0].why : '',
+  };
+}
+
+/** A product, a source's coal, or all of it, as one of the answers has it. */
+export const madeAt = (m: MadeSum, a: Answer): { tonnes: number; qualities: (number | null)[]; densest: number | null; specs: { came_to: number | null }[] } => (a === 'plan' ? m.plan : a === 'plant' ? m.plant : null) ?? m;
+export const coalAt = (c: CoalSum, a: Answer): { into: number[]; rejects: number; not_placed: number } => (a === 'plan' ? c.plan : a === 'plant' ? c.plant : null) ?? c;
+export const allAt = (s: BlendSum, a: Answer): { inProducts: number; rejects: number; notPlaced: number } => (a === 'plan' ? s.plan : a === 'plant' ? s.plant : null) ?? s;
 
 function planOf(view: BlendView, periods: BlendView['periods'], k: number): PlanSum {
   const each = periods.flatMap((p) => p.made[k]?.plan ?? []);
@@ -209,14 +289,15 @@ export function notWashed(view: BlendView, at: number | null, shortest: number):
   const out = new Map<string, { group: string; periods: number; tonnes: number }>();
   view.periods.forEach((p, k) => {
     if (!view.planned || (at !== null && k !== at)) return;
-    const total = p.coal.reduce((a, c) => a + c.tonnes, 0);
+    // Coal its table's plant gives no yield isn't short of a campaign: it's said on its own.
+    const total = p.coal.reduce((a, c) => a + c.tonnes - c.no_yield, 0);
     // The days the coal was washed over, by a campaign's own; by its dates with none run.
     const c = p.campaigns.find((x) => x.fed > 0);
     const days = c ? (total * c.days) / c.fed : (when(p.to) - when(p.from)) / DAY + 1;
     const groups = new Map<string, { fed: number; left: number }>();
     for (const s of p.coal) {
       const g = groups.get(s.plan?.group ?? '') ?? { fed: 0, left: 0 };
-      groups.set(s.plan?.group ?? '', { fed: g.fed + s.tonnes, left: g.left + (s.plan?.not_placed ?? 0) });
+      groups.set(s.plan?.group ?? '', { fed: g.fed + s.tonnes - s.no_yield, left: g.left + (s.plan?.not_placed ?? 0) - s.no_yield });
     }
     for (const [group, g] of groups) {
       if (g.fed >= (total * shortest) / days - total * 1e-6 || g.left <= 0.5) continue;
@@ -242,9 +323,14 @@ export function costWords(what: string, from: number, to: number): string {
   return from > to ? `${what} cost ${kt(from - to)}` : `${what} add ${kt(to - from)}`;
 }
 /** What the plan makes against the ideal; a share only where it's no more, as more of one product comes from less of another. */
-export function plannedWords(plan: number, ideal: number): string {
+export function plannedWords(plan: number, ideal: number, of = 'the ideal'): string {
   if (plan < NOTHING) return 'none planned';
-  return ideal > NOTHING && plan <= ideal * (1 + 1e-9) ? `planned, ${Math.round((100 * plan) / ideal)} % of the ideal` : 'planned';
+  return ideal > NOTHING && plan <= ideal * (1 + 1e-9) ? `planned, ${Math.round((100 * plan) / ideal)} % of ${of}` : 'planned';
+}
+/** What the plant's best makes against a perfect cut. */
+export function plantWords(best: number, perfect: number): string {
+  if (best < NOTHING) return "none at the plant's densities";
+  return perfect > NOTHING && best <= perfect * (1 + 1e-9) ? `at the plant's best, ${Math.round((100 * best) / perfect)} % of the perfect cut` : "at the plant's best";
 }
 /** The engine's reason as a sentence, its qualities as the page names them. */
 export function whyWords(view: BlendView, why: string): string {
@@ -294,6 +380,15 @@ export function kt(tonnes: number): string {
   if (Math.abs(tonnes) < 1000) return `${Math.round(tonnes).toLocaleString('en-AU')} t`;
   const k = tonnes / 1000;
   return `${k.toLocaleString('en-AU', { maximumFractionDigits: k < 10 ? 1 : 0 })} kt`;
+}
+
+/** The coal the plant washes at each density, as shares of what was dug, with what's sold as dug and not washed. */
+export function washedAt(view: BlendView, sum: BlendSum): { words: string; tonnes: number; share: number; washed: boolean }[] {
+  if (!view.plant?.used || !sum.plant) return [];
+  const washed = sum.plant.washed;
+  const sold = sum.total - washed.reduce((a, t) => a + t, 0) - sum.plant.notPlaced;
+  const row = (words: string, t: number, is: boolean) => ({ words, tonnes: t, share: sum.total > 0 ? (100 * t) / sum.total : 0, washed: is });
+  return [...view.plant.washes.map((w, k) => row(w, washed[k], true)), ...(sold > HELD ? [row('Sold as dug', sold, false)] : []), ...(sum.plant.notPlaced > HELD ? [row('Not washed', sum.plant.notPlaced, false)] : [])];
 }
 
 /** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.` */
@@ -366,6 +461,23 @@ export function setDensity(t: Rows, k: number, value: string): string[][] {
   return plantLaid(t, next, plantOf(t));
 }
 export const addDensity = (t: Rows, value: string) => plantLaid(t, [...densityRows(t).map((r) => t.rows[r]), withCell(t, t.columns.map(() => ''), 'density', value.trim())], plantOf(t));
+
+/** Where a product's own limits have room left and the densest its plant may be set to is in use: what holds it back is the
+ * list of densities. Empty where a limit holds in any period, or its own highest cut is under the next. */
+export function densitiesRunOut(p: BlendView['products'][number], best: PlantBest, densities: readonly number[]): string {
+  const most = Math.max(...densities);
+  if (!densities.length || best.tonnes <= HELD || best.densest === null || best.densest < most - 1e-6) return '';
+  if (best.specs.some((s) => s.held > 0) || (p.highest_cut !== null && p.highest_cut <= most + 1e-6)) return '';
+  return `No limit holds it back: ${most.toFixed(2)} is the densest the plant may be set to here. A denser one may make more.`;
+}
+/** A density ticked or not among those its table's plant was worked at. One that isn't among them can't be washed at, so it
+ * goes with the first tick; the last one stays. */
+export function pickDensity(t: Rows, worked: readonly number[], d: number, on: boolean): string[][] {
+  const same = (words: string, x: number) => Math.abs(Number(words) - x) < 1e-6;
+  const kept = plantOf(t).densities.map((words, k) => ({ words, row: t.rows[densityRows(t)[k]] })).filter((x) => worked.some((w) => same(x.words, w)) && !same(x.words, d)).map((x) => x.row);
+  const next = on ? [...kept, withCell(t, t.columns.map(() => ''), 'density', `${d}`)] : kept;
+  return next.length ? plantLaid(t, next, plantOf(t)) : t.rows;
+}
 
 /** The coal washed together as Feed's cell names it (`Rider + Upper; Middle + Lower`), a list a feed group; none where it
  * names a level, a field or a grouping. */
@@ -556,10 +668,11 @@ const runCells = (view: BlendView, { run }: BlendView['periods'][number]) => (vi
 
 /** The by-period table's rows, full numbers: a header, then a row a period. */
 export function periodRows(view: BlendView): (string | number)[][] {
-  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t', ...(view.planned ? [...view.products.flatMap((p) => [`${p.name} at the plant's densities, t`, `${p.name} planned, t`, ...view.qualities.map((q) => `${p.name} planned ${q.name}`)]), 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes'] : []), ...runHead(view)];
+  const on = !!view.plant?.used;
+  const head = ['Period', 'Coal fed, t', ...view.products.flatMap((p) => [`${p.name}, t`, ...view.qualities.map((q) => `${p.name} ${q.name}`)]), 'Rejects, t', 'Not placed, t', ...(on ? [...view.products.flatMap((p) => [`${p.name} at the plant's best, t`, ...view.qualities.map((q) => `${p.name} at the plant's best ${q.name}`)]), "Rejects at the plant's best, t", "Not placed at the plant's best, t", 'No plant yield, t'] : []), ...(view.planned ? [...view.products.flatMap((p) => [`${p.name} at the plant's densities, t`, `${p.name} planned, t`, ...view.qualities.map((q) => `${p.name} planned ${q.name}`)]), 'Planned rejects, t', 'Not washed or placed, t', 'Campaigns', 'Density changes'] : []), ...runHead(view)];
   const lines = view.periods.map((p, k) => {
     const s = sumOf(view, k);
-    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced, ...(s.plan ? [...s.made.flatMap((m) => [m.plan?.atDensities ?? 0, m.plan?.tonnes ?? 0, ...(m.plan?.qualities ?? []).map((q) => q ?? '')]), s.plan.rejects, s.plan.notPlaced, s.plan.campaigns, s.plan.changes] : []), ...runCells(view, p)];
+    return [p.label, s.total, ...s.made.flatMap((m) => [m.tonnes, ...m.qualities.map((q) => q ?? '')]), s.rejects, s.notPlaced, ...(s.plant ? [...s.made.flatMap((m) => [m.plant?.tonnes ?? 0, ...(m.plant?.qualities ?? []).map((q) => q ?? '')]), s.plant.rejects, s.plant.notPlaced, s.noYield] : []), ...(s.plan ? [...s.made.flatMap((m) => [m.plan?.atDensities ?? 0, m.plan?.tonnes ?? 0, ...(m.plan?.qualities ?? []).map((q) => q ?? '')]), s.plan.rejects, s.plan.notPlaced, s.plan.campaigns, s.plan.changes] : []), ...runCells(view, p)];
   });
   return [head, ...lines];
 }
