@@ -10,7 +10,8 @@ out the same whichever way they are averaged, if they are averaged by the tonnes
 Writes the grids, "Washability demo.zdp" (washability not added yet, for the app's `--washability` check) and "Washability
 filled.zdp" (added and run) and "Plant.zdp" (a plant on it) to testdata/synthetic/reserves/washability demo, or the folder
 given. Checks every record filled against its own raw ash, and each fraction's ash against the made-up coal's, to a
-millionth and to the grids' f32; and the plant's yields against its sums written out here, to a part in a billion.
+millionth and to the grids' f32; and the plant's yields, and what the app shows of
+it, against its sums written out here, to a part in a billion.
 """
 
 import math
@@ -98,7 +99,8 @@ def add_a_plant(s, table):
     """A plant at its starting numbers on the filled table ("Plant step plan"): every record's yield and ash at every
     density against `plant_makes`, and its product and rejects adding up to its ROM coal."""
     started = time.perf_counter()
-    numbers = s.add_plant(table, DENSITIES)["numbers"]
+    ids = s.add_plant(table, DENSITIES)
+    numbers = ids["numbers"]
     added = time.perf_counter() - started
     p = s.object(numbers)["parameters"]["rows"][0]["values"]
     started = time.perf_counter()
@@ -122,6 +124,59 @@ def add_a_plant(s, table):
     assert rows and worst <= 1e-9, (rows, worst)
     print(f"   a plant added in {added * 1000:.0f} ms; the table run in {ran:.2f} s with it; {rows} records at {len(DENSITIES)} densities, worst {worst:.2g} out")
     print("   " + "; ".join(f"{d:.2f}: {100 * made / rom:.1f} % at {ash / made:.2f}" for d, (rom, made, ash) in pit.items()))
+    what_it_makes(s, table, ids["dataflow"], p)
+
+
+def what_it_makes(s, table, flow, p):
+    """What the app shows of a plant, for all the coal and each seam: its yields and ash added up, a perfect cut of the same
+    coal at the washability's cuts, and how much of each fraction it keeps, against the same worked out here."""
+    cols = s.object(table)["columns"]
+    labels = ["F1.30", *(f"{a:.2f}-{b:.2f}" for a, b in zip(CUTS, CUTS[1:])), "S1.80"]
+    middles = [p["lightest_rd"], *((a + b) / 2 for a, b in zip(CUTS, CUTS[1:])), p["sinks_rd"]]
+    worst, took = 0.0, 0.0
+
+    def near(got, want):
+        nonlocal worst
+        worst = max(worst, abs(got - want) / max(1.0, abs(want)))
+
+    seams = sorted({w for w, rom in zip(cols["seam"], cols["ROM\\Coal\\tonnes_ad"]) if w and rom})
+    for seam in [None, *seams]:
+        rows = [r for r, rom in enumerate(cols["ROM\\Coal\\tonnes_ad"]) if rom and seam in (None, cols["seam"][r]) and cols["Wash\\F1.30\\tonnes"][r] is not None]
+        started = time.perf_counter()
+        made = s.plant_made(table, flow, [], {"seam": seam} if seam else {})
+        took = max(took, time.perf_counter() - started)
+        assert made["ran"] and made["said"] is None and made["records"] == len(rows) and made["without"] == 0, made
+        fed, perfect = [0.0] * len(labels), [[0.0, 0.0] for _ in CUTS]
+        for r in rows:
+            rom, clean = cols["ROM\\Coal\\tonnes_ad"][r], cols["ROM\\Clean coal\\tonnes_ad"][r]
+            stone = (rom - clean) / rom if clean is not None and clean < rom * (1 - 1e-9) else p["dilution"] / 100
+            tonnes = [cols[f"Wash\\{label}\\tonnes"][r] for label in labels]
+            coal = [rom * (1 - stone) * t / sum(tonnes) for t in tonnes]
+            for k, t in enumerate(coal):
+                fed[k] += t + (rom * stone if k == len(coal) - 1 else 0)
+                for n in range(k, len(CUTS)):
+                    perfect[n][0] += t
+                    perfect[n][1] += t * (cols[f"Wash\\{labels[k]}\\ash"][r] or 0.0)
+        rom = sum(cols["ROM\\Coal\\tonnes_ad"][r] for r in rows)
+        near(made["rom"], rom)
+        for got, want in zip(made["fractions"], fed, strict=True):
+            near(got["share"], 100 * want / rom)
+        for got, (floats, held) in zip(made["perfect"], perfect, strict=True):
+            near(got["yield"], 100 * floats / rom)
+            near(got["ash"], held / floats)
+        for got, d in zip(made["at"], DENSITIES, strict=True):
+            product = [cols[f"Plant\\{d:.2f}\\product"][r] for r in rows]
+            near(got["yield"], 100 * sum(product) / rom)
+            near(got["ash"], sum(m * cols[f"Plant\\{d:.2f}\\ash"][r] for m, r in zip(product, rows)) / sum(product))
+            cut = min(max(d + p["offset"], p["lowest_cut"]), p["highest_cut"])
+            for kept, middle in zip(got["kept"], middles, strict=True):
+                near(kept, 100 / (1 + math.exp(math.log(3) * (middle - cut) / p["ep"])))
+            # No plant beats a perfect cut of the same coal at the same ash.
+            for lighter, heavier in zip(made["perfect"], made["perfect"][1:]):
+                if lighter["ash"] <= got["ash"] <= heavier["ash"]:
+                    assert got["yield"] <= heavier["yield"] + 1e-9, (seam, d, got, heavier)
+    assert worst <= 1e-9, worst
+    print(f"   what it makes, for all the coal and {len(seams)} seams: worst {worst:.2g} out, {took * 1000:.1f} ms at most")
 
 
 def main():

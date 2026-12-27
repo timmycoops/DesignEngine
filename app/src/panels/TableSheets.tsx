@@ -9,6 +9,7 @@ import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
 import { Parameters, paramsAskOpen, takeParamsAsk } from './ParametersPanel';
+import { PlantSheet } from './PlantSheet';
 import { SchemaSheet } from './SchemaSheet';
 import { DataflowSteps, ParameterValues } from './SheetLists';
 import { RangesView } from './RangesView';
@@ -24,7 +25,7 @@ type Table = { id: string; name: string };
  * a dialog in front of the table. One at a time, the table still in
  * sight and still picked; its left edge dragged to widen it. Which one is open and how wide is kept with the project.
  */
-export function TableSheets({ table, onRun, running }: { table: Table; onRun: () => void; running: boolean }) {
+export function TableSheets({ table, onRun, running, stale }: { table: Table; onRun: () => void; running: boolean; stale: boolean }) {
   const look = useSyncExternalStore(onLook, () => lookOf(table.id));
   const ask = useSyncExternalStore(onLook, () => sheetAskOf(table.id));
   const sheet = look.sheet;
@@ -33,7 +34,7 @@ export function TableSheets({ table, onRun, running }: { table: Table; onRun: ()
   return (
     <aside className="relative flex min-h-0 max-w-[75%] shrink-0 flex-col border-l border-border bg-card" style={{ width }} data-slot="table-sheet" data-sheet={sheet} data-table={table.id}>
       <SheetEdge table={table.id} width={width} />
-      <SheetBody key={`${sheet}:${ask.n}`} table={table} sheet={sheet} ask={ask} onRun={onRun} running={running} />
+      <SheetBody key={`${sheet}:${ask.n}`} table={table} sheet={sheet} ask={ask} onRun={onRun} running={running} stale={stale} />
     </aside>
   );
 }
@@ -64,7 +65,7 @@ function SheetEdge({ table, width }: { table: string; width: number }) {
   );
 }
 
-function SheetBody({ table, sheet, ask, onRun, running }: { table: Table; sheet: Sheet; ask: SheetAsk; onRun: () => void; running: boolean }) {
+function SheetBody({ table, sheet, ask, onRun, running, stale }: { table: Table; sheet: Sheet; ask: SheetAsk; onRun: () => void; running: boolean; stale: boolean }) {
   const close = () => closeSheet(table.id);
   const run = (
     <PanelButton row variant="default" disabled={running} onClick={onRun} title="Runs the table's steps in order, one undo" data-slot="sheet-run">
@@ -95,6 +96,8 @@ function SheetBody({ table, sheet, ask, onRun, running }: { table: Table; sheet:
       return <ParametersSheet table={table} onClose={close} run={run} onRun={onRun} running={running} />;
     case 'dataflow':
       return <DataflowSheet table={table} onClose={close} run={run} settings={ask.form === 'settings'} />;
+    case 'plant':
+      return <PlantMakes table={table} onClose={close} run={run} stale={stale} focus={ask.focus} />;
     case 'inputs':
       return <InputsSheet table={table} onClose={close} opening={ask.form === 'solids' || ask.form === 'hand' ? ask.form : null} />;
     case 'checks':
@@ -126,6 +129,12 @@ function SheetBody({ table, sheet, ask, onRun, running }: { table: Table; sheet:
         </KitSheet>
       );
   }
+}
+
+/** What a plant on the table makes, its seams the table's own. */
+function PlantMakes(p: { table: Table; onClose: () => void; run: ReactNode; stale: boolean; focus?: string }) {
+  const { model } = useBuild(p.table.id);
+  return <PlantSheet {...p} model={model} />;
 }
 
 /** A sheet's contents under its title, scrolling inside it when long. */

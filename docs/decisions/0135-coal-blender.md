@@ -276,7 +276,7 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   - The fractions are of the coal in place, and the blend takes their proportions for the ROM coal: stone put in by dilution
     goes in by Feed's `stone`, as for any curve.
 - **A plant on a table** (branch `tables/plant-step`, the Build Plan's "Plant step plan", agreed 27 December, PL1). The engine
-  half: Python adds it, and the form and the blender's use of it follow (PL2 to PL4). The blend is as it was until PL3.
+  half: the form came next (PL2, below), and the blender's use of it follows (PL3, PL4). The blend is as it was until PL3.
   - **What it makes of each record** at each density it can be set to, under `Plant\1.40`: `yield` (% of the ROM coal, air
     dried), `ash`, `product` and `product_ar` (tonnes air dried and as sold), `rejects`, and `near_gravity` (% of the feed
     within 0.1 of the cut).
@@ -305,3 +305,29 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Known limits: ash only; one fines circuit; never compared with a run in Spry itself, nor tried on real washability.
   The product's moisture is taken as the total and breaker reject only ever lowers a yield, as recommended in the plan:
   Tim hasn't confirmed either.
+- **The plant in the app** (branch `tables/plant-form`, "Plant step plan" PL2). The blend is as it was until PL3.
+  - **+ Plant** on a table's Dataflow sheet (`PlantForm.tsx`): the densities it can run, the washability, the ROM coal and the coal
+    without its stone, filled in where the table has them by their usual names. Its step then has What it makes, Plant
+    numbers and Densities….
+  - **What it makes** (`PlantSheet.tsx`, a sheet beside the table): yield against ash at each density, beside a perfect cut of
+    the same coal at its washability's own cuts; the tonnes a density; and for the density picked, where it cuts and how much of
+    each fraction the coarse circuit keeps. It is of the node picked in the table, and one seam or all.
+  - **Nothing new is saved.** A plant is known by what its row dataflow writes (`plants_on`, `builtin/plant_made.rs`), so one
+    whose formula a site has changed is still a plant. Its yields are the table's own columns, added up as the table adds them; the
+    perfect cut and the fractions are worked out from the same washability and Plant numbers when they're looked at. Where
+    the formula was changed past following, the yields are shown and the perfect cut is said to be missing.
+  - **Densities change by a command**, `table.plant_densities`, one undo. One put on copies the lines of the nearest, so a site's
+    own changes go with it, and is worked out by the next run. One taken off goes at once, its columns with it, so no old
+    yield is left on the table. Refused where the formula can't be followed, or where another formula, a chart or a check reads it.
+  - **Said beside it:** densities cut at a limit, records with no yield, records on the plant's own dilution, densities waiting
+    for a run, and a table out of date. A table is now out of date as soon as a row dataflow is put on its steps, till
+    it runs: "Plant hasn't run yet", said on the table and on a schedule that uses it.
+  - **A fault found and fixed on the way:** taking a field in a folder off a table wasn't refused where a calculated column read it,
+    since a formula writes its backslashes doubled (`formula_reads`, `table_schema.rs`).
+
+  Tests: what it makes against sums written apart in `washability_demo.py`, for all the made-up pit's coal and each of its three
+  seams, to a part in a billion; densities put on, taken off, refused and undone through the command; the page's own sums.
+  `--bench --plant` drives the form, the sheet, a change of densities and the numbers in the app.
+  What it makes is read in 13 ms on 48,000 records, the perfect cut and seven fractions with it (release build).
+
+  Known limits: as the plant's above. A dataflow holds one plant; another is another step.

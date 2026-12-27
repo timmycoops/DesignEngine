@@ -33,8 +33,10 @@ import { concealed,
   type ModelLinks,
   runCommand,
   runWorkflow as runWorkflowCall,
+  addPlant as addPlantCall,
   addWashability as addWashabilityCall,
   addWasteAllocation as addWasteAllocationCall,
+  type PlantStep,
   type WashGrids,
   runAllCases as runAllCasesCall,
   captureWorkflow as captureWorkflowCall,
@@ -564,6 +566,21 @@ export default function App() {
       try {
         show(await addWashabilityCall(table, grids));
         setStatus({ text: 'Added washability: run the table to fill it in' });
+        void runLog().then(setLog);
+        return {};
+      } catch (e) {
+        setStatus({ text: String(e), error: true });
+        return { error: String(e) };
+      }
+    },
+    [show],
+  );
+  // A plant put on a table that has washability (Plant step plan, 0135), shown as any run is.
+  const addPlant = useCallback(
+    async (table: string, step: PlantStep) => {
+      try {
+        show(await addPlantCall(table, step));
+        setStatus({ text: 'Added the plant: run the table to work its yields out' });
         void runLog().then(setLog);
         return {};
       } catch (e) {
@@ -1488,6 +1505,7 @@ export default function App() {
       runAllCases,
       addWasteAllocation,
       addWashability,
+      addPlant,
       captureWorkflow,
       addingTo,
       setAddingTo,

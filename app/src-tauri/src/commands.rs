@@ -651,6 +651,46 @@ pub async fn add_washability(table: ObjectId, grids: zd_commands::builtin::WashG
     .await?
 }
 
+/// Puts a plant on a table that has washability (Plant step plan, 0135): Plant numbers and its formula, after the table's
+/// steps. One undo; Run works its yields out.
+#[tauri::command]
+pub async fn add_plant(table: ObjectId, step: zd_commands::builtin::PlantStep, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        app.idle()?;
+        app.session.add_plant(table, &step).map_err(|e| e.to_string())?;
+        Ok(changes(&mut app, false))
+    })
+    .await?
+}
+
+/// The plants on a table, in its steps' order.
+#[tauri::command]
+pub async fn table_plants(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::PlantOn>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        match &live(&app.session, table)?.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::builtin::plants_on(app.session.project(), t)),
+            _ => Err("not a table".to_string()),
+        }
+    })
+    .await?
+}
+
+/// What a table's plant makes of the coal under a node that fits a filter, a density at a time, beside a perfect cut.
+#[tauri::command]
+pub async fn plant_made(table: ObjectId, dataflow: ObjectId, node: Vec<String>, when: std::collections::BTreeMap<String, String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::PlantMade, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        live(&app.session, table)?;
+        zd_commands::builtin::plant_made(app.session.project(), table, dataflow, &node, &when)
+    })
+    .await?
+}
+
 /// A workflow run's record and what it changed.
 #[derive(Serialize)]
 pub struct WorkflowReply {
@@ -3065,6 +3105,8 @@ pub struct BenchConfig {
     checks: Option<String>,
     /// With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135).
     washability: Option<String>,
+    /// With `--plant <project.zdp>`, a plant put on a table that has washability, run and looked at (0135).
+    plant: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
     /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
@@ -3149,6 +3191,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
         washability: args.iter().position(|a| a == "--washability").and_then(|i| args.get(i + 1)).cloned(),
+        plant: args.iter().position(|a| a == "--plant").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),

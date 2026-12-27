@@ -12,7 +12,7 @@ export type Fields = 'key' | 'all';
  * A sheet docked on the right of the table: set-up (decision 7), Checks and Ready for a schedule, and Analyse's Saved
  * views, Ranges, Report and Compare with… (decision 10).
  */
-export type Sheet = 'levels' | 'fields' | 'parameters' | 'dataflow' | 'inputs' | 'checks' | 'ready' | 'views' | 'ranges' | 'report' | 'compare';
+export type Sheet = 'levels' | 'fields' | 'parameters' | 'dataflow' | 'plant' | 'inputs' | 'checks' | 'ready' | 'views' | 'ranges' | 'report' | 'compare';
 
 export interface TableLook {
   show: Show;
@@ -54,12 +54,12 @@ export function setLook(table: string, change: Partial<TableLook>) {
 }
 
 const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance', 'pivot', 'chart'];
-export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'inputs', 'checks', 'ready', 'views', 'ranges', 'report', 'compare'];
+export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'plant', 'inputs', 'checks', 'ready', 'views', 'ranges', 'report', 'compare'];
 
 /** Each sheet's width as it first opens: Levels shows its levels and a level's positions side by side. */
 // Narrow and against the right edge, the table filling the rest, as the prototype has them (Tim, 8 December). Levels,
 // Fields, Parameters and Dataflow stay wide till their insides are laid out for a narrow sheet.
-export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, inputs: 400, checks: 420, ready: 420, views: 360, ranges: 480, report: 360, compare: 480 };
+export const SHEET_WIDTH: Record<Sheet, number> = { levels: 760, fields: 680, parameters: 640, dataflow: 640, plant: 600, inputs: 400, checks: 420, ready: 420, views: 360, ranges: 480, report: 360, compare: 480 };
 
 /** A width dragged, kept between a narrow sheet and most of a wide screen. */
 export const sheetWidth = (px: number) => Math.round(Math.min(1600, Math.max(320, px)));

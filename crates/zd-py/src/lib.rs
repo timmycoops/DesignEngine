@@ -671,6 +671,24 @@ impl PySession {
         to_py(py, &json!({ "dataflow": flow.to_string(), "numbers": numbers.to_string() }))
     }
 
+    /// The plants on a table: each one's `name`, `dataflow`, `numbers` and `densities`. Change its densities with the command
+    /// `table.plant_densities`.
+    fn plants(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        match self.inner.project().object(id).map(|o| &o.body) {
+            Some(zd_core::Body::Table(t)) => to_py(py, &json!(zd_commands::builtin::plants_on(self.inner.project(), t))),
+            _ => Err(CommandError::new_err("not a table")),
+        }
+    }
+
+    /// What a table's plant (its `dataflow`) makes of the coal under `node`, a value a level from the top, that fits `when`: its
+    /// yield, ash and tonnes at each density, a perfect cut of the same coal, and what it keeps of each density fraction.
+    #[pyo3(signature = (table, dataflow, node=Vec::new(), when=std::collections::BTreeMap::new()))]
+    fn plant_made(&self, py: Python<'_>, table: &str, dataflow: &str, node: Vec<String>, when: std::collections::BTreeMap<String, String>) -> PyResult<Py<PyAny>> {
+        let made = zd_commands::builtin::plant_made(self.inner.project(), object_id(table)?, object_id(dataflow)?, &node, &when).map_err(CommandError::new_err)?;
+        to_py(py, &json!(made))
+    }
+
     /// One block's column after each of a dataflow's steps (decision 0072): `params` as `reserves.run` takes them, the block
     /// by case and its values of the dataflow's levels above the seam (`["Pit", "3", "B1"]` by default, decision 0074). A
     /// list of steps, each with its units and their values by field.

@@ -223,6 +223,14 @@ pub fn changed_since(project: &zd_core::Project, log: &[crate::LogEntry], table:
             ReadSince::Gone => changed.gone += 1,
         }
     }
+    // A row dataflow put on its steps since hasn't run: what it writes isn't there yet (a plant, 0135). One whose original
+    // the run read, before the table owned its recipe, has.
+    let copies = zd_core::recipe::copied_from(project, table);
+    let ran = |id: ObjectId| record.inputs.iter().any(|i| i.id == id || copies.get(&id) == Some(&i.id));
+    if let Body::Table(t) = &object.body {
+        let rows = t.steps.iter().filter_map(|s| if let zd_core::RunStep::Rows(r) = s { Some(r.dataflow) } else { None });
+        changed.not_run = rows.filter(|&id| !ran(id)).filter_map(|id| project.object(id)).map(|o| o.name.clone()).collect();
+    }
     Ok(changed)
 }
 
