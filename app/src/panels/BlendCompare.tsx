@@ -126,7 +126,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
             <tbody>
               {rows.map((r) => (
                 <tr key={r.key} className="border-b border-border/60 align-top last:border-0" data-slot="compare-row" data-row={r.key}>
-                  <td className={cn(TD, r.strong && 'font-semibold')}>
+                  <td className={cn(TD, r.strong && 'font-semibold', r.under && 'pl-7 text-muted-foreground')}>
                     {r.product !== null && <Swatch colour={productColour(colours, r.product)} />}
                     {r.words}
                     {r.unit && <span className="ml-1 font-normal text-muted-foreground">{r.unit}</span>}
@@ -134,7 +134,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
                   {r.values.map((v, k) => {
                     const d = k === base ? '' : apart(r.unit, v, r.values[base]);
                     return (
-                      <td key={all[k].id} className={cn(TDN, all[k].id === other?.id && 'bg-primary/10', r.strong && 'font-semibold')} data-value={v ?? ''} data-apart={d}>
+                      <td key={all[k].id} className={cn(TDN, all[k].id === other?.id && 'bg-primary/10', r.strong && 'font-semibold', r.under && 'text-muted-foreground')} data-value={v ?? ''} data-apart={d}>
                         {figure(r.unit, v)}
                         {all.length > 1 && <div className="h-4 text-[11px] font-normal text-muted-foreground">{d}</div>}
                       </td>

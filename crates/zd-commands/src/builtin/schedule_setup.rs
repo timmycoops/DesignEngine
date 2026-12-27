@@ -609,6 +609,9 @@ impl Command for SetSchedule {
     }
 }
 
+/// The density a new plant is set to, or the nearest its table's own has.
+const USUAL_DENSITY: f64 = 1.45;
+
 /// `schedule.make_part`: a setup table made for a part a schedule hasn't (a schedule made before dependencies, or one
 /// whose downtime was taken off), as `schedule.new` makes it (the dependencies with their three rules), and picked. One
 /// undo takes both back.
@@ -664,7 +667,14 @@ impl Command for MakePart {
         let attributes = if owned { owned_by(o.id, Default::default()) } else { Default::default() };
         // A plant's calendar needs no name where there's one; of several, it starts on the first.
         let calendars = s.calendars.and_then(|id| inputs.object(id).ok()).and_then(|o| if let Body::Table(t) = &o.body { zd_sched::inputs::calendars_from_table(t).ok() } else { None });
+        // Its densities are picked from those its table's plant was worked at: the nearest to the usual one to start with.
+        let usual = |d: &f64| ((d - USUAL_DENSITY).abs() * 1e6).round() as i64;
+        let on = (part == "plant").then(|| s.table.and_then(|t| super::schedule_blend_plant::plant_on(inputs.project(), t))).flatten();
+        let density = on.as_ref().and_then(|p| p.densities.iter().min_by_key(|d| usual(d))).map(f64::to_string);
         let mut rows = new_rows(part, columns, "");
+        if let (Some(at), Some(d)) = (columns.iter().position(|c| *c == "density#"), &density) {
+            rows[0][at] = d;
+        }
         if let (Some(at), Some([first, _, ..])) = (columns.iter().position(|c| part == "plant" && *c == "calendar"), calendars.as_ref().map(|c| c.list.as_slice())) {
             rows[0][at] = &first.name;
         }
@@ -673,7 +683,8 @@ impl Command for MakePart {
             Change::revise_body(o, Body::Schedule(Arc::new(next))),
         ];
         let whose = if owned { "its own" } else { "for any schedule to share" };
-        Ok(Outcome::new(changes).message(format!("{}: made {name}, {whose}, and picked it as its {part}", o.name)))
+        let from = on.zip(density).map(|(p, d)| format!(", at {d}, one of the densities {} was worked at", p.name)).unwrap_or_default();
+        Ok(Outcome::new(changes).message(format!("{}: made {name}, {whose}, and picked it as its {part}{from}", o.name)))
     }
 }
 

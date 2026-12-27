@@ -3,13 +3,14 @@
 //! blend says of it. Its yields are of the ROM coal with its losses, its fines and its stone in them, so the blend
 //! puts none of those on again.
 
+use serde::Serialize;
 use zd_core::{Body, ColumnValues, ObjectId, Project, Table};
 use zd_sched::amount;
 use zd_sched::blend::{AtSet, SAME_CUT};
 use zd_sched::blend_inputs::{Curve, Feed, PlantRows, ProductRows};
 
 use super::plant::set_at;
-use super::plant_made::{plants_on, sold_at, stone_fed};
+use super::plant_made::{PlantOn, plants_on, sold_at, stone_fed};
 use super::schedule_blend::same;
 
 /// What a plant's yields come with.
@@ -41,6 +42,36 @@ fn numbers_in<'a>(t: &'a Table, name: &str) -> Option<&'a Vec<Option<f64>>> {
     }
 }
 
+/// The densities a plant was worked out at when its table last ran.
+fn worked(t: &Table, on: &PlantOn) -> Vec<f64> {
+    let of = |d: f64, what: &str| numbers_in(t, &format!("{}\\{}\\{what}", on.name, set_at(d))).is_some();
+    on.densities.iter().copied().filter(|d| of(*d, "yield") && of(*d, ASH)).collect()
+}
+
+/// The plant a scenario's table has, for the Blend page and a new Plant table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendPlant {
+    pub name: String,
+    /// The densities it was worked out at, which the scenario's own are picked from.
+    pub densities: Vec<f64>,
+    /// Put on it since its table last ran.
+    pub waiting: Vec<f64>,
+    /// The product moistures its numbers have, %.
+    pub sold: Vec<f64>,
+    /// Whether the blend is of its yields: not where a product has a limit on what it doesn't give.
+    pub used: bool,
+    /// What the best at its densities washes at, by `BlendCoalAtPlant::washed`: `1.40`, `1.40 then 1.60`.
+    pub washes: Vec<String>,
+}
+
+pub(super) fn plant_on(project: &Project, table: ObjectId) -> Option<BlendPlant> {
+    let Body::Table(t) = &project.object(table)?.body else { return None };
+    let on = plants_on(project, t).into_iter().next()?;
+    let densities = worked(t, &on);
+    let waiting = on.densities.iter().copied().filter(|d| !densities.contains(d)).collect();
+    Some(BlendPlant { sold: sold_at(project, &on), name: on.name, densities, waiting, used: false, washes: Vec::new() })
+}
+
 /// What a scenario's table and its own tables say of a plant.
 pub(super) struct Asked<'a> {
     pub(super) table: &'a Table,
@@ -68,7 +99,7 @@ pub(super) fn plant_yields(project: &Project, asked: &Asked<'_>) -> Result<(Opti
         said.push(format!("{called} has {} plants, {}: the first, {}, is used", plants.len(), plants.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "), on.name));
     }
     let of = |d: f64, what: &str| numbers_in(table, &format!("{}\\{}\\{what}", on.name, set_at(d)));
-    let worked: Vec<f64> = on.densities.iter().copied().filter(|d| of(*d, "yield").is_some() && of(*d, ASH).is_some()).collect();
+    let worked = worked(table, on);
     if worked.is_empty() {
         return Err(format!("{called} has a plant, {}, that hasn't been worked out: run {called} first", on.name));
     }

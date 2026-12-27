@@ -1190,6 +1190,8 @@ export interface BlendMade {
   cut_costs: number;
   why: string;
   specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
+  /** The best at the densities of its table's own plant, with no campaigns, where the blend is of its yields. */
+  plant: { tonnes: number; qualities: (number | null)[]; densest: number | null; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
   /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, by its rules too
    * (`by_rules`, given only with a feed rate), then planned. */
   plan: { at_densities: number; by_rules: number | null; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[] } | null;
@@ -1220,6 +1222,10 @@ export interface BlendCoal {
   /** The water the plant adds to it. */
   water: number;
   clean: number | null;
+  /** Coal its table's plant gives no yield, so not placed by any of them. */
+  no_yield: number;
+  /** At the best of its table's plant; `washed` the tonnes of it at each of the plant's `washes`. */
+  plant: { into: number[]; rejects: number; not_placed: number; water: number; washed: number[] } | null;
   /** With a feed rate, `start` and `end` are what's on its pile, and `not_placed` what's left when the run ends. */
   plan: { group: string; into: number[]; rejects: number; not_placed: number; water: number; start: number; end: number } | null;
 }
@@ -1237,8 +1243,19 @@ export interface BlendRun {
   balance: { side: string; what: string; tonnes: number; solids: number | null; water: number | null }[];
 }
 /** A scenario's blend for its page (0135, CB2): with none, its state alone. */
+/** The plant on a scenario's table: the densities it was worked out at, those put on since, and the product moistures its
+ * numbers have. `used` is whether the blend is of its yields, `washes` what the best at them washes at. */
+export interface BlendPlant {
+  name: string;
+  densities: number[];
+  waiting: number[];
+  sold: number[];
+  used: boolean;
+  washes: string[];
+}
 export interface BlendView {
   state: BlendState;
+  plant: BlendPlant | null;
   /** Whether the plant's campaigns were worked out beside the ideal. */
   planned: boolean;
   /** Whether that plan is what the plant's hours, its piles and the trains allow. */

@@ -9,7 +9,7 @@ import type { BlendView } from '@/bridge';
 import { Choice, PanelButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { BlendCard, Swatch, useColours } from './blendKit';
-import { type BlendColours, COLOURS_DARK, kt, oneOf, periodWords, productColour } from './blendSums';
+import { type BlendColours, COLOURS_DARK, kt, leadView, oneOf, periodWords, productColour } from './blendSums';
 import { BOX, boxWords, drawFlow, factsOf, type Flow, type FlowBox, flowOf, type FlowSize, heldWords, sizeOf } from './flowSums';
 import { leadWords } from './runSums';
 import type { BlendLook } from './ScheduleBlend';
@@ -18,7 +18,9 @@ const WHAT = ['one', 'whole'] as const;
 /** The least it's drawn across: narrower and its names run into each other, so it's scrolled. */
 const LEAST = 620;
 
-export function FlowSheet({ blend, look, onLook }: { blend: BlendView; look: BlendLook; onLook: (look: BlendLook) => void }) {
+export function FlowSheet({ blend: whole, look, onLook }: { blend: BlendView; look: BlendLook; onLook: (look: BlendLook) => void }) {
+  // The answer that counts: with nothing planned, the best of its table's plant.
+  const blend = useMemo(() => leadView(whole), [whole]);
   const [root, colours] = useColours();
   const by = blend.state.by;
   const last = blend.periods.length - 1;

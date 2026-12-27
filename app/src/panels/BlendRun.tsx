@@ -14,7 +14,7 @@ import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
-import { type BlendColours, COLOURS_DARK, kt, oneOf, periodWords, productColour, productsOf, type Rows, sumOf } from './blendSums';
+import { answerIn, type BlendColours, COLOURS_DARK, kt, oneOf, periodWords, productColour, productsOf, type Rows, sumOf } from './blendSums';
 import { fmt } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
@@ -249,6 +249,7 @@ export function MassBalance({ blend, at, where, colours }: { blend: BlendView; a
 /** What each product comes to over the run, on the sheets that set up what makes it. */
 export function Makes({ blend, colours }: { blend: BlendView; colours: BlendColours }) {
   const sum = useMemo(() => sumOf(blend, null), [blend]);
+  const words = answerIn(blend);
   return (
     <BlendCard slot="blend-plant-makes" title="What the run makes with it">
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))' }}>
@@ -257,7 +258,10 @@ export function Makes({ blend, colours }: { blend: BlendView; colours: BlendColo
             <Swatch colour={productColour(colours, k)} />
             {p.name}
             <div className="text-2xl font-semibold tabular-nums">{kt(sum.made[k].plan?.tonnes ?? 0)}</div>
-            <span className="text-muted-foreground">the ideal makes {kt(sum.made[k].tonnes)}</span>
+            <span className="text-muted-foreground">
+              {words.ideal} makes {kt(sum.made[k].tonnes)}
+              {sum.made[k].plant && `, ${words.plant} ${kt(sum.made[k].plant.tonnes)}`}
+            </span>
           </div>
         ))}
       </div>

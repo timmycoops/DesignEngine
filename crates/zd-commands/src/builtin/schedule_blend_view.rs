@@ -2,10 +2,11 @@
 //! time, and one source's coal by density. Only sums and words from those tables: nothing is worked out again here.
 
 use serde::Serialize;
-use zd_core::{ColumnValues, ObjectId, Project, Table};
+use zd_core::{Body, ColumnValues, ObjectId, Project, Table};
 use zd_sched::blend_inputs::approximate;
 
-use super::schedule_blend::{BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
+use super::schedule_blend::{BlendState, CAMPAIGNS_TABLE, PLANT_WASHED_AT, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
+use super::schedule_blend_plant::{BlendPlant, plant_on};
 use super::schedule_results::{numbers, words};
 
 /// A quality blended, and whether averaging it by mass is only approximate.
@@ -54,8 +55,31 @@ pub struct BlendMade {
     pub cut_costs: f64,
     pub why: String,
     pub specs: Vec<BlendMet>,
+    /// The best at the densities of its table's own plant, with no campaigns, where the blend is of its yields.
+    pub plant: Option<BlendAtPlant>,
     /// The same as the plant can run it, where the scenario has one.
     pub plan: Option<BlendPlanned>,
+}
+
+/// A product in a period at the best of its table's plant.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendAtPlant {
+    pub tonnes: f64,
+    pub qualities: Vec<Option<f64>>,
+    pub densest: Option<f64>,
+    pub why: String,
+    pub specs: Vec<BlendMet>,
+}
+
+/// Where a source's coal goes at the best of its table's plant.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BlendCoalAtPlant {
+    pub into: Vec<f64>,
+    pub rejects: f64,
+    pub not_placed: f64,
+    pub water: f64,
+    /// Tonnes of it washed at each of `BlendPlant::washes`.
+    pub washed: Vec<f64>,
 }
 
 /// A product in a period of the campaign plan.
@@ -166,6 +190,9 @@ pub struct BlendCoal {
     /// The water the plant adds to it.
     pub water: f64,
     pub clean: Option<f64>,
+    /// Coal its table's plant gives no yield, so not placed by any of them.
+    pub no_yield: f64,
+    pub plant: Option<BlendCoalAtPlant>,
     pub plan: Option<BlendCoalPlanned>,
 }
 
@@ -191,6 +218,8 @@ pub struct BlendView {
     pub planned: bool,
     /// Whether that plan is what the plant's hours, its piles and the trains allow.
     pub rated: bool,
+    /// The plant on its table, whether or not the blend is of its yields.
+    pub plant: Option<BlendPlant>,
     pub qualities: Vec<BlendQuality>,
     pub products: Vec<BlendProduct>,
     pub periods: Vec<BlendPeriod>,
@@ -251,11 +280,15 @@ fn once(names: &[String]) -> Vec<String> {
 /// A scenario's blend for the Blend page; with none, its state alone.
 pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView, String> {
     let state = schedule_blend_state(project, id)?;
+    let mut plant = match project.object(id).map(|o| &o.body) {
+        Some(Body::Schedule(s)) => s.table.and_then(|t| plant_on(project, t)),
+        _ => None,
+    };
     let tables = blend_tables(project, id);
     let of = |what: &str| tables.iter().find(|t| t.0 == what).map(|t| Read(t.1));
     // One written by an older build is blended again before it's shown.
     let (Some(p), Some(s), Some(c), Some(f)) = (of("blend products"), of("blend specs"), of("blend coal"), of("blend fractions")) else {
-        return Ok(BlendView { state: BlendState { blended: false, ..state }, ..BlendView::default() });
+        return Ok(BlendView { state: BlendState { blended: false, ..state }, plant, ..BlendView::default() });
     };
     let qualities = p.between("Tonnes", "Highest cut");
     let (period, product) = (words(p.0, "Period"), words(p.0, "Product"));
@@ -288,6 +321,11 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
     let at = |columns: &[Vec<Option<f64>>], r: usize| columns.iter().map(|c| c[r]).collect::<Vec<_>>();
     let (tonnes, made_q, densest, costs, why) = (p.tonnes("Tonnes"), by_quality(&p, ""), p.numbers("Densest cut used"), p.tonnes("Highest cut costs"), words(p.0, "Why"));
     let planned = p.0.columns.iter().any(|c| c.name == "Plan tonnes");
+    // By its yields: the columns a blend of them has, not whether the table has a plant now.
+    let on_plant = p.0.columns.iter().any(|c| c.name == "Plant tonnes");
+    let (best_tonnes, best_q, best_densest) = (p.tonnes("Plant tonnes"), by_quality(&p, "Plant "), p.numbers("Plant densest cut used"));
+    let best_why = if on_plant { words(p.0, "Plant why") } else { Vec::new() };
+    let (best_came_to, best_worth) = (s.numbers("Plant came to"), s.numbers("Plant worth of easing by one"));
     let by_rules = p.numbers("With its campaigns");
     let (at_densities, plan_tonnes, plan_q) = (p.tonnes("At plant densities"), p.tonnes("Plan tonnes"), by_quality(&p, "Plan "));
     let plan_why = if planned { words(p.0, "Plan why") } else { Vec::new() };
@@ -295,12 +333,16 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
     for r in 0..period.len() {
         let Some(k) = place(&period[r]) else { continue };
         let plan = planned.then(|| BlendPlanned { at_densities: at_densities[r], by_rules: by_rules[r], tonnes: plan_tonnes[r], qualities: at(&plan_q, r), why: plan_why[r].clone(), specs: Vec::new() });
-        periods[k].made.push(BlendMade { tonnes: tonnes[r], qualities: at(&made_q, r), densest: densest[r], cut_costs: costs[r], why: why[r].clone(), specs: Vec::new(), plan });
+        let plant = on_plant.then(|| BlendAtPlant { tonnes: best_tonnes[r], qualities: at(&best_q, r), densest: best_densest[r], why: best_why[r].clone(), specs: Vec::new() });
+        periods[k].made.push(BlendMade { tonnes: tonnes[r], qualities: at(&made_q, r), densest: densest[r], cut_costs: costs[r], why: why[r].clone(), specs: Vec::new(), plant, plan });
     }
     for r in 0..s_period.len() {
         let (Some(k), Some(p)) = (place(&s_period[r]), names.iter().position(|n| *n == s_product[r])) else { continue };
         let made = &mut periods[k].made[p];
         made.specs.push(BlendMet { came_to: came_to[r], worth: worth[r], unmet: said[r].starts_with("no coal meets") });
+        if let Some(plant) = &mut made.plant {
+            plant.specs.push(BlendMet { came_to: best_came_to[r], worth: best_worth[r], unmet: false });
+        }
         if let Some(plan) = &mut made.plan {
             // Why none was made is in its own words; which spec no campaign meets isn't kept apart.
             plan.specs.push(BlendMet { came_to: plan_came_to[r], worth: plan_worth[r], unmet: false });
@@ -313,6 +355,11 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
     let plan_into: Vec<Vec<f64>> = names.iter().map(|n| c.tonnes(&format!("Plan into {n}"))).collect();
     let (plan_rejects, plan_left) = (c.tonnes("Plan rejects"), c.tonnes("Plan not placed"));
     let (water, plan_water, start, end) = (c.tonnes("Water added"), c.tonnes("Plan water added"), c.tonnes("On its pile at the start"), c.tonnes("On its pile at the end"));
+    let no_yield = c.tonnes("No plant yield");
+    let best_into: Vec<Vec<f64>> = names.iter().map(|n| c.tonnes(&format!("Plant into {n}"))).collect();
+    let (best_rejects, best_left, best_water) = (c.tonnes("Plant rejects"), c.tonnes("Plant not placed"), c.tonnes("Plant water added"));
+    let washes: Vec<String> = c.0.columns.iter().filter_map(|x| x.name.strip_prefix(PLANT_WASHED_AT)).map(String::from).collect();
+    let washed: Vec<Vec<f64>> = washes.iter().map(|w| c.tonnes(&format!("{PLANT_WASHED_AT}{w}"))).collect();
     let group = if planned { words(c.0, "Feed group") } else { Vec::new() };
     for r in 0..c_period.len() {
         let Some(k) = place(&c_period[r]) else { continue };
@@ -328,6 +375,8 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
             not_placed: left[r],
             water: water[r],
             clean: clean[r],
+            no_yield: no_yield[r],
+            plant: on_plant.then(|| BlendCoalAtPlant { into: best_into.iter().map(|v| v[r]).collect(), rejects: best_rejects[r], not_placed: best_left[r], water: best_water[r], washed: washed.iter().map(|v| v[r]).collect() }),
             plan: planned.then(|| BlendCoalPlanned { group: group[r].clone(), into: plan_into.iter().map(|v| v[r]).collect(), rejects: plan_rejects[r], not_placed: plan_left[r], water: plan_water[r], start: start[r], end: end[r] }),
         });
     }
@@ -346,7 +395,10 @@ pub fn schedule_blend_view(project: &Project, id: ObjectId) -> Result<BlendView,
         }
     }
     let qualities = qualities.into_iter().map(|name| BlendQuality { approximate: approximate(&name), name }).collect();
-    Ok(BlendView { state, planned, rated, qualities, products, periods })
+    if let Some(p) = &mut plant {
+        (p.used, p.washes) = (on_plant, washes);
+    }
+    Ok(BlendView { state, planned, rated, plant, qualities, products, periods })
 }
 
 /// The plant's run written, a period each.

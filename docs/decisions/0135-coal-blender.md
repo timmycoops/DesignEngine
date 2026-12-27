@@ -358,5 +358,24 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   over 60 months at three densities take 14 s, and 77 s with hours and piles; by perfect cuts 10 s and 53 s. Making the
   sources is 23 ms of it: the rest is choosing campaigns, which three densities make slow with or without a plant.
 
-  Known limits: ash alone; choosing campaigns, as above; the page shows the perfect cut and the plan until PL4; never tried on
-  real washability.
+  Known limits: ash alone; choosing campaigns, as above; never tried on real washability.
+- **The plant on the Blend page** (branch `schedule/blend-plant`, "Plant step plan" PL4). Where a scenario's table has a plant,
+  the page has up to three answers side by side: the *perfect cut*, the *plant's best* (PL3's best at its densities) and, with a
+  Plant table of the scenario's own, the *plan*. Without a plant on the table it reads "Ideal" and "Plan" as it did.
+  - **The last one counts.** It's the big figure, the full colour and what the coal table opens on; the others are paler. Each
+    product says what the plant's cuts and losses cost, then its campaign rules, then its hours, piles and trains. What holds a
+    product back, and what easing it adds, is by the plant's best.
+  - **Densities it would wash at:** with no Plant table, the share of the coal the best washes at each. `at_the_plant` gives the
+    ROM tonnes by source and wash (`AtDensities`), written as `Plant washed at 1.40` in `blend coal`. A product with room under
+    every limit, washed at the densest the plant may be set to, says that's what holds it.
+  - **Densities are ticked** from those the step was worked at; the last can't be taken off, and one put on since waits for
+    the table to run. A new Plant table starts at the one nearest 1.45, not at 1.45, which would be refused.
+  - **Said where it's typed:** stone and efficiency that aren't put on again, a product moisture other than the plant's numbers,
+    and a limit on anything but ash, which leaves the plant out.
+  - **Flow and Compare** are of the answer that counts, so of the plant's best where nothing is planned. Compare has each
+    product's perfect cut and plant's best under it, and says when only one of two scenarios is on a plant's yields.
+  - A blend made before this shows no densities it would wash at until it's blended again. The file version stays at 12.
+
+  Tests: the engine's by-hand case read back as the page has it, with the one split of 1.40 and 1.60 that makes 9 %; what's
+  washed, sold as dug and not placed adding up to each source in every hand case, to a part in a million; the page's sums,
+  picks, CSV and Compare rows by hand. `--bench --plant` blends a scenario on the plant it added, against the engine's figures.

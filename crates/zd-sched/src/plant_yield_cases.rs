@@ -22,8 +22,13 @@ fn month(sources: Vec<Source>, group: Vec<usize>) -> Dug {
 
 /// The best at a plant's densities by both solvers, HiGHS's given back, its coal adding up.
 fn best(sources: &[Source], products: &[Product], densities: &[f64], two: bool) -> Blend {
-    let [highs, plain] = [&Highs as &dyn Solver, &Plain].map(|s| at_the_plant(sources, products, densities, two, s).expect("an answer"));
+    let [AtDensities { blend: highs, washed }, AtDensities { blend: plain, .. }] = [&Highs as &dyn Solver, &Plain].map(|s| at_the_plant(sources, products, densities, two, s).expect("an answer"));
     let total: f64 = sources.iter().map(|s| s.tonnes).sum();
+    // What's washed, sold as dug and not placed is all of each source.
+    for (k, s) in sources.iter().enumerate() {
+        let sold: f64 = highs.products.iter().flat_map(|p| &p.parts).filter(|a| a.source == k).map(|a| a.bypassed).sum();
+        near(washed.iter().filter(|w| w.0 == k).map(|w| w.2).sum::<f64>() + sold + highs.sources[k].not_placed, s.tonnes, total * 1e-6);
+    }
     highs.products.iter().zip(&plain.products).for_each(|(a, b)| near(a.tonnes, b.tonnes, total * 1e-6));
     adds_up(sources, &highs);
     highs
@@ -52,6 +57,10 @@ fn a_blend_of_two_densities_and_a_campaign_of_one() {
     // Tonnes by the density they were washed at.
     near(b.products[0].parts[0].washed[0], 0.6 * 7e5 / 19.0, 0.1);
     near(b.products[0].parts[0].washed[1], 0.7 * 1.2e6 / 19.0, 0.1);
+    let fed = at_the_plant(&s, &products, &[1.4, 1.6], false, &Highs).unwrap().washed;
+    let of = |d: f64| fed.iter().filter(|w| w.1 == Wash { first: d, second: None }).map(|w| w.2).sum::<f64>();
+    near(of(1.4), 7e5 / 19.0, 0.1);
+    near(of(1.6), 1.2e6 / 19.0, 0.1);
     // Limits eased by one, m = 9: P = 1000 (60 a + 70 (1 - a)) with a = 70 (10 - m) / (60 (m - 7) + 70 (10 - m)).
     let at = |m: f64| { let a = 70.0 * (10.0 - m) / (60.0 * (m - 7.0) + 70.0 * (10.0 - m)); 1000.0 * (70.0 - 10.0 * a) };
     near(b.products[0].specs[0].worth, (at(9.0 + 1e-5) - at(9.0 - 1e-5)) / 2e-5, 1.0);
@@ -89,7 +98,7 @@ fn a_pile_s_ash_is_by_the_tonnes_made() {
 
     let water = Water { product: 0.9 / 0.875, rejects: 0.9 / 0.75 };
     let wet: Vec<Source> = s.into_iter().map(|s| Source { water, ..s }).collect();
-    let b = at_the_plant(&wet, &[at_most("Coking", 1, 6.3)], &[1.5], false, &Highs).unwrap();
+    let b = at_the_plant(&wet, &[at_most("Coking", 1, 6.3)], &[1.5], false, &Highs).unwrap().blend;
     near(b.products[0].tonnes, 40_000.0 * 0.9 / 0.875, 0.2);
     near(b.sources.iter().map(|s| s.rejects).sum(), 160_000.0 * 1.2, 0.2);
 }
@@ -179,7 +188,7 @@ fn a_mine_at_the_plant() {
             (0..seams).map(|n| Source { efficiency: vec![1.0; 4], ..made(5_000.0 + 900.0 * ((n * 7 + m) % 13) as f64, &std::array::from_fn::<_, 7, _>(|k| (all[k], 40.0 + 6.0 * k as f64 - (n % 5) as f64, 5.0 + 1.2 * k as f64 + (n % 7) as f64 * 0.4))) }).collect()
         };
         let at = std::time::Instant::now();
-        let made = crate::side_by_side(60, |m| at_the_plant(&period(m), &products, densities, two, &Highs).unwrap());
+        let made = crate::side_by_side(60, |m| at_the_plant(&period(m), &products, densities, two, &Highs).unwrap().blend);
         println!("60 months, {seams} sources, 4 products, {} densities{}: {:.0} ms, {:.0} t of the first", densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, made.iter().map(|b| b.products[0].tonnes).sum::<f64>());
     }
 }
