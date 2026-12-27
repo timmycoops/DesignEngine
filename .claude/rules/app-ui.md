@@ -84,13 +84,15 @@ changes the map here first, in its own decision.
   path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
-  `blendKit.tsx`) has seven sheets, Result, Flow, Compare, Products, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
+  `blendKit.tsx`) has eight sheets, Result, Flow, Compare, Products, Prices, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
   and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
   on a table with a plant (`BlendView.plant`, PL4) the ideal reads as the perfect cut and the plant's best stands between: `answersOf`,
   `madeAt`, `coalAt` and `leadView` in `blendSums.ts` say which answers there are and which counts, never the page itself;
   its hours, piles, trains and mass balance and the Stockpiles sheet are `BlendRun.tsx`, their sums `runSums.ts` (pure and
   tested), shown only with a feed rate; Flow and Compare are `BlendFlow.tsx` and `BlendCompare.tsx`, their sums `flowSums.ts`
-  and `compareSums.ts` (pure and tested), and Compare says whatever sets two scenarios apart besides their digging; Washability is a shared input with a page of its own. `useBlend` is held by
+  and `compareSums.ts` (pure and tested), and Compare says whatever sets two scenarios apart besides their digging; what the plan is worth and the Prices sheet are
+  `BlendPrices.tsx`, their sums and the Prices table's rows `priceSums.ts` (pure and tested), money shown only where `BlendView.valued`;
+  Washability is a shared input with a page of its own. `useBlend` is held by
   the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
   alone says when, and an undo must never set it off.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):

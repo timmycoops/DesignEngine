@@ -173,10 +173,21 @@ pub struct Ran {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Total {
     pub made: Vec<f64>,
+    /// What each sells for, $.
+    pub value: Vec<f64>,
+    /// What washing cost, $.
+    pub washing: f64,
     /// Products at their prices, less what washing cost.
     pub worth: f64,
-    /// Tonnes short of the least wanted, every product and period together.
-    pub short: f64,
+    /// Tonnes each is short of the least wanted, every period together.
+    pub short: Vec<f64>,
+}
+
+impl Total {
+    /// Tonnes short of the least wanted, every product together.
+    pub fn all_short(&self) -> f64 {
+        self.short.iter().sum()
+    }
 }
 
 /// A run by price beside the same by rank.
@@ -216,21 +227,24 @@ pub fn plant_run(coal: &Supply<'_>, products: &[Vec<Product>], plant: &Plant, wo
     let (by_price, by_rank) = (total(&priced, products), total(&ranked, products));
     // Two runs are as short as each other within what the campaigns are chosen to.
     let near = NEAR * coal.start.iter().chain(coal.dug.iter().flat_map(|d| d.values())).map(Heap::tonnes).sum::<f64>();
-    let rank_kept = if (by_price.short - by_rank.short).abs() > near { by_rank.short < by_price.short } else { by_rank.worth > by_price.worth };
+    let rank_kept = if (by_price.all_short() - by_rank.all_short()).abs() > near { by_rank.all_short() < by_price.all_short() } else { by_rank.worth > by_price.worth };
     Ok(Run { ran: if rank_kept { ranked } else { priced }, beside: Some(Beside { by_price, by_rank, rank_kept }) })
 }
 
 /// What a run made, what it's worth at each period's prices, and what it's short of.
 fn total(ran: &[Ran], products: &[Vec<Product>]) -> Total {
-    let mut out = Total { made: vec![0.0; products[0].len()], worth: 0.0, short: 0.0 };
+    let none = || vec![0.0; products[0].len()];
+    let mut out = Total { made: none(), value: none(), washing: 0.0, worth: 0.0, short: none() };
     for r in ran {
-        let products = &products[r.period];
-        out.worth += r.plan.blend.worth(&r.sources, products);
-        for ((made, m), p) in out.made.iter_mut().zip(&r.plan.blend.products).zip(products) {
-            *made += m.tonnes;
-            out.short += (p.least_tonnes.unwrap_or(0.0) - m.tonnes).max(0.0);
+        let (blend, products) = (&r.plan.blend, &products[r.period]);
+        out.washing += blend.washed(&r.sources).iter().zip(&r.sources).map(|(t, s)| t * s.wash_cost).sum::<f64>();
+        for (k, value) in blend.sells_for(products).into_iter().enumerate() {
+            out.value[k] += value;
+            out.made[k] += blend.products[k].tonnes;
+            out.short[k] += (products[k].least_tonnes.unwrap_or(0.0) - blend.products[k].tonnes).max(0.0);
         }
     }
+    out.worth = out.value.iter().sum::<f64>() - out.washing;
     out
 }
 

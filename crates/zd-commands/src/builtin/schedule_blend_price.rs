@@ -2,14 +2,14 @@
 //! products with the price in force as it starts and the tonnes a contract wants or a market takes, whether they're made by
 //! rank or by price, and what the blend is worth in words. Products are valued when they're made, not when they're railed.
 
-use zd_core::{Project, Schedule};
+use zd_core::{FieldRule, Project, Schedule, Table, TableColumn};
 use zd_sched::blend::{Blend, Move, Price, Product, Source, Spec};
 use zd_sched::blend_inputs::{PlantRows, ProductRows};
-use zd_sched::plant_run::{Beside, months_in};
+use zd_sched::plant_run::{Beside, Total, months_in};
 use zd_sched::price_inputs::{PriceRow, price_on, prices_from_table};
 use zd_sched::amount;
 
-use super::schedule_blend::{Coal, Month, part_table, same};
+use super::schedule_blend::{Coal, Month, part_table, same, table_of};
 
 /// `Schedule::made_by` where products are made for the most money.
 pub(super) const BY_PRICE: &str = "price";
@@ -149,6 +149,29 @@ pub(super) fn money(x: f64) -> String {
     if x < 0.0 && words != "0" { format!("-${words}") } else { format!("${words}") }
 }
 
+/// The table of a plan by price beside the same by rank, written where there are both: with hours and piles.
+pub const WORTH_TABLE: &str = "blend worth";
+/// What its row of what washing costs is called.
+pub(super) const WASHING: &str = "Washing";
+
+/// `blend worth`: each way's products over the whole run, then what washing costs it as money less, so its values add up to
+/// what it's worth.
+pub(super) fn worth_written(rows: &[ProductRows], b: &Beside) -> Result<Table, String> {
+    let ways = [("price", &b.by_price, !b.rank_kept), ("rank", &b.by_rank, b.rank_kept)];
+    // A row's product by its place, or none for the washing.
+    let at: Vec<(&str, &Total, bool, Option<usize>)> = ways.iter().flat_map(|(way, t, kept)| (0..rows.len()).map(Some).chain([None]).map(move |k| (*way, *t, *kept, k))).collect();
+    let tonnes = |name: &str, f: fn(&Total) -> &Vec<f64>| TableColumn::adding(name, "t", FieldRule::AddsUp, at.iter().map(|x| x.3.map(|k| f(x.1)[k])).collect());
+    let columns = vec![
+        TableColumn::text("Made by", at.iter().map(|x| Some(x.0.to_string())).collect()),
+        TableColumn::text("What", at.iter().map(|x| Some(x.3.map_or(WASHING.to_string(), |k| rows[k].name.clone()))).collect()),
+        tonnes("Tonnes", |t| &t.made),
+        TableColumn::adding("Value", "$", FieldRule::AddsUp, at.iter().map(|x| Some(x.3.map_or(-x.1.washing, |k| x.1.value[k]))).collect()),
+        tonnes("Short of its least", |t| &t.short),
+        TableColumn::text("Kept", at.iter().map(|x| Some(if x.2 { "yes" } else { "no" }.to_string())).collect()),
+    ];
+    table_of(columns, 2)
+}
+
 /// The answer that counts last for a period: its plan, else the best of its table's plant, else a perfect cut.
 fn counts(m: &Month) -> (&Blend, &[Source]) {
     match (&m.plan, &m.best) {
@@ -177,7 +200,7 @@ pub(super) fn worth_said(coal: &Coal, rows: &[ProductRows], months: &[Month], go
         out.push(line);
     }
     if let Some(b) = &goods.beside {
-        let short = |t: &zd_sched::plant_run::Total| if t.short >= 0.5 { format!(", {} t short of the least wanted", amount(t.short)) } else { String::new() };
+        let short = |t: &Total| if t.all_short() >= 0.5 { format!(", {} t short of the least wanted", amount(t.all_short())) } else { String::new() };
         out.push(format!("the plan by price is worth {}{} and by rank {}{}: the one by {} is kept", money(b.by_price.worth), short(&b.by_price), money(b.by_rank.worth), short(&b.by_rank), if b.rank_kept { "rank" } else { "price" }));
     }
     // By group, as no wash of any of one pays. With piles the same coal waits period after period: what's left at the end.

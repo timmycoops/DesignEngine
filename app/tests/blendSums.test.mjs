@@ -226,7 +226,7 @@ test('the CSV has the plan after the ideal', () => {
 const PLANT = { columns: ['density', 'shortest campaign', 'most changes', 'products a wash', 'note'].map((name) => ({ name })), rows: [['1.45', '1', '4', '1', 'site']] };
 
 // With no feed rate, no calendar and no moistures.
-const NO_RATE = { rate: '', calendar: '', rom: '', product: '', rejects: '' };
+const NO_RATE = { cost: '', rate: '', calendar: '', rom: '', product: '', rejects: '' };
 
 test('the plant is its densities, lightest first, with its rules on the first', () => {
   assert.deepEqual(plantOf(PLANT), { densities: ['1.45'], shortest: '1', changes: '4', two: false, ...NO_RATE });

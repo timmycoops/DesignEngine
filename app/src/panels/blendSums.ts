@@ -52,6 +52,7 @@ export function leadView(view: BlendView): BlendView {
     periods: view.periods.map((p) => ({
       ...p,
       made: p.made.map((m) => (m.plant ? { ...m, ...m.plant, cut_costs: 0, plant: null } : m)),
+      washing: p.washing && { ...p.washing, ideal: p.washing.plant ?? p.washing.ideal, plant: null },
       coal: p.coal.map((c) => (c.plant ? { ...c, into: c.plant.into, rejects: c.plant.rejects, not_placed: c.plant.not_placed, water: c.plant.water, plant: null } : c)),
     })),
   };
@@ -63,7 +64,7 @@ export const BY_WORDS: Record<BlendBy, string> = { month: 'Month', quarter: 'Qua
 /** One of them, in a sentence. */
 export const oneOf = (by: string) => (by === 'reporting' ? 'period' : by || 'month');
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** A period's label as the page says it: `2027-01` as Jan 2027, `2027 Q1` as Q1 2027, any other as it is. */
 export function periodWords(label: string): string {
   const month = label.match(/^(\d{4})-(\d{2})$/);
@@ -86,6 +87,8 @@ function weighted(parts: { tonnes: number; value: number | null }[]): number | n
 
 export interface MadeSum {
   tonnes: number;
+  /** What it sells for, $; 0 with no prices. */
+  value: number;
   qualities: (number | null)[];
   /** The densest cut used; with tonnes made and none, coal washed past every cut. */
   densest: number | null;
@@ -103,6 +106,7 @@ export interface MadeSum {
 /** A product at the best of its table's plant's densities, with no campaigns. */
 export interface PlantBest {
   tonnes: number;
+  value: number;
   qualities: (number | null)[];
   densest: number | null;
   specs: { came_to: number | null; worth: number; held: number }[];
@@ -114,6 +118,7 @@ export interface PlanSum {
   /** By its campaign rules too, before its hours, piles and trains; none with no feed rate, as `tonnes` is that. */
   byRules: number | null;
   tonnes: number;
+  value: number;
   qualities: (number | null)[];
   /** The densest it was washed at; none with none washed. */
   densest: number | null;
@@ -136,15 +141,16 @@ export interface BlendSum {
   plan: { inProducts: number; rejects: number; notPlaced: number; campaigns: number; changes: number } | null;
 }
 
-/** Under a tonne of room is a solver's rounding, not a product held back. */
+/** Under a tonne of room is a solver's rounding, not a product held back; by price, under the $100 a tonne may sell for. */
 const HELD = 1;
+const heldOver = (view: BlendView) => (view.by_price ? 100 * HELD : HELD);
 
 /** A product's specs over some periods: what each came to, what easing it adds and the periods it holds in. */
-const specsOf = (product: BlendView['products'][number], each: readonly { tonnes: number; specs: BlendMade['specs'] }[]) =>
+const specsOf = (product: BlendView['products'][number], each: readonly { tonnes: number; specs: BlendMade['specs'] }[], over: number) =>
   product.specs.map((_, j) => ({
     came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))),
     worth: each.reduce((a, m) => a + (m.specs[j]?.worth ?? 0), 0),
-    held: each.filter((m) => (m.specs[j]?.worth ?? 0) > HELD).length,
+    held: each.filter((m) => (m.specs[j]?.worth ?? 0) > over).length,
     unmet: each.filter((m) => m.specs[j]?.unmet).length,
   }));
 
@@ -156,11 +162,12 @@ export function sumOf(view: BlendView, at: number | null): BlendSum {
     const some = each.filter((m) => m.tonnes > 0);
     return {
       tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+      value: each.reduce((a, m) => a + m.value, 0),
       qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
       densest: some.length === 0 || some.some((m) => m.densest === null) ? null : Math.max(...some.map((m) => m.densest as number)),
       cutCosts: each.reduce((a, m) => a + m.cut_costs, 0),
-      cutHeld: each.filter((m) => m.cut_costs > HELD).length,
-      specs: specsOf(product, each),
+      cutHeld: each.filter((m) => m.cut_costs > heldOver(view)).length,
+      specs: specsOf(product, each, heldOver(view)),
       why: each.length === 1 ? each[0].why : '',
       plant: view.plant?.used ? bestOf(view, product, each) : null,
       plan: view.planned ? planOf(view, periods, k) : null,
@@ -207,15 +214,16 @@ function bestOf(view: BlendView, product: BlendView['products'][number], all: re
   const cuts = each.flatMap((m) => m.densest ?? []);
   return {
     tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+    value: each.reduce((a, m) => a + m.value, 0),
     qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
     densest: cuts.length ? Math.max(...cuts) : null,
-    specs: specsOf(product, each),
+    specs: specsOf(product, each, heldOver(view)),
     why: each.length === 1 ? each[0].why : '',
   };
 }
 
 /** A product, a source's coal, or all of it, as one of the answers has it. */
-export const madeAt = (m: MadeSum, a: Answer): { tonnes: number; qualities: (number | null)[]; densest: number | null; specs: { came_to: number | null }[] } => (a === 'plan' ? m.plan : a === 'plant' ? m.plant : null) ?? m;
+export const madeAt = (m: MadeSum, a: Answer): { tonnes: number; value: number; qualities: (number | null)[]; densest: number | null; specs: { came_to: number | null }[] } => (a === 'plan' ? m.plan : a === 'plant' ? m.plant : null) ?? m;
 export const coalAt = (c: CoalSum, a: Answer): { into: number[]; rejects: number; not_placed: number } => (a === 'plan' ? c.plan : a === 'plant' ? c.plant : null) ?? c;
 export const allAt = (s: BlendSum, a: Answer): { inProducts: number; rejects: number; notPlaced: number } => (a === 'plan' ? s.plan : a === 'plant' ? s.plant : null) ?? s;
 
@@ -226,6 +234,7 @@ function planOf(view: BlendView, periods: BlendView['periods'], k: number): Plan
     atDensities: each.reduce((a, m) => a + m.at_densities, 0),
     byRules: view.rated ? each.reduce((a, m) => a + (m.by_rules ?? 0), 0) : null,
     tonnes: each.reduce((a, m) => a + m.tonnes, 0),
+    value: each.reduce((a, m) => a + m.value, 0),
     qualities: view.qualities.map((_, q) => weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.qualities[q] ?? null })))),
     densest: cuts.length ? Math.max(...cuts) : null,
     specs: view.products[k].specs.map((_, j) => ({ came_to: weighted(each.map((m) => ({ tonnes: m.tonnes, value: m.specs[j]?.came_to ?? null }))) })),
@@ -315,7 +324,7 @@ export function notWashedWords(list: readonly { group: string; periods: number; 
 }
 
 /** Under half a kilotonne is nothing to a plan. */
-const NOTHING = 500;
+export const NOTHING = 500;
 /** What a step from one tonnage to the next costs: `The densities cost 12 kt`. One may add, as less of a product ranked
  * above it leaves more coal. */
 export function costWords(what: string, from: number, to: number): string {
@@ -436,9 +445,11 @@ export interface PlantSheet {
   rom: string;
   product: string;
   rejects: string;
+  /** $ a tonne of coal fed. */
+  cost: string;
 }
 type PlantRules = Omit<PlantSheet, 'densities'>;
-const RULE_COLUMNS: Record<Exclude<keyof PlantRules, 'two'>, string> = { shortest: 'shortest campaign', changes: 'most changes', rate: 'feed rate', calendar: 'calendar', rom: 'rom moisture', product: 'product moisture', rejects: 'reject moisture' };
+const RULE_COLUMNS: Record<Exclude<keyof PlantRules, 'two'>, string> = { shortest: 'shortest campaign', changes: 'most changes', rate: 'feed rate', calendar: 'calendar', rom: 'rom moisture', product: 'product moisture', rejects: 'reject moisture', cost: 'wash cost' };
 
 /** Its rows, by the density each holds, one with rules alone passed over. */
 const densityRows = (t: Rows) => t.rows.map((_, r) => r).filter((r) => cell(t, r, 'density'));
@@ -533,15 +544,18 @@ export interface Rows {
   columns: { name: string }[];
   rows: string[][];
 }
-const place = (t: Rows, name: string) => t.columns.findIndex((c) => c.name.trim().toLowerCase() === name.toLowerCase());
-const cell = (t: Rows, r: number, name: string) => (t.rows[r]?.[place(t, name)] ?? '').trim();
-const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const place = (t: Rows, name: string) => t.columns.findIndex((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+export const cell = (t: Rows, r: number, name: string) => (t.rows[r]?.[place(t, name)] ?? '').trim();
+export const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export interface ProductSheet {
   name: string;
   rank: string;
   efficiency: string;
   highestCut: string;
+  /** The least a contract wants of it and the most that sells, tonnes a month. */
+  leastTonnes: string;
+  mostTonnes: string;
   /** Its rows of the table, from 0: the first holds what is said once a product. */
   rows: number[];
   specs: { row: number; quality: string; least: string; most: string }[];
@@ -554,11 +568,13 @@ export function productsOf(t: Rows): ProductSheet[] {
     if (row.every((w) => !w.trim())) return;
     const name = cell(t, r, 'product');
     let p = out.find((x) => alike(x.name, name));
-    if (!p) out.push((p = { name, rank: '', efficiency: '', highestCut: '', rows: [], specs: [] }));
+    if (!p) out.push((p = { name, rank: '', efficiency: '', highestCut: '', leastTonnes: '', mostTonnes: '', rows: [], specs: [] }));
     p.rows.push(r);
     p.rank ||= cell(t, r, 'rank');
     p.efficiency ||= cell(t, r, 'efficiency');
     p.highestCut ||= cell(t, r, 'highest cut');
+    p.leastTonnes ||= cell(t, r, 'least tonnes');
+    p.mostTonnes ||= cell(t, r, 'most tonnes');
     const spec = { row: r, quality: cell(t, r, 'quality'), least: cell(t, r, 'at least'), most: cell(t, r, 'at most') };
     if (spec.quality || spec.least || spec.most || p.rows.length === 1) p.specs.push(spec);
   });
@@ -571,12 +587,13 @@ export function unfinished(sheets: readonly ProductSheet[]): string | null {
   return null;
 }
 
-const withCell = (t: Rows, row: string[], name: string, value: string) => {
+export const blankRow = (t: Rows) => t.columns.map(() => '');
+export const withCell = (t: Rows, row: string[], name: string, value: string) => {
   const i = place(t, name);
   return i < 0 ? row : row.map((w, j) => (j === i ? value : w));
 };
 
-/** What's said once a product (its name, rank, efficiency or highest cut) written on every one of its rows. */
+/** What's said once a product (its name, rank, efficiency, highest cut or tonnes a month) written on every one of its rows. */
 export const setOnProduct = (t: Rows, name: string, column: string, value: string) => t.rows.map((row, r) => (alike(cell(t, r, 'product'), name) && row.some((w) => w.trim()) ? withCell(t, row, column, value) : row));
 /** One cell of a row. */
 export const setCell = (t: Rows, at: number, column: string, value: string) => t.rows.map((row, r) => (r === at ? withCell(t, row, column, value) : row));
@@ -586,7 +603,7 @@ export const changeCell = (t: Rows, at: number, column: string, change: (now: st
 
 /** A row added after a product's last, for another spec: what's said once a product on it too. */
 export function addSpec(t: Rows, p: ProductSheet, quality: string): string[][] {
-  const row = t.columns.map((c) => ({ product: p.name, rank: p.rank, efficiency: p.efficiency, 'highest cut': p.highestCut, quality })[c.name.trim().toLowerCase()] ?? '');
+  const row = t.columns.map((c) => ({ product: p.name, rank: p.rank, efficiency: p.efficiency, 'highest cut': p.highestCut, 'least tonnes': p.leastTonnes, 'most tonnes': p.mostTonnes, quality })[c.name.trim().toLowerCase()] ?? '');
   const at = (p.rows.at(-1) ?? t.rows.length - 1) + 1;
   return [...t.rows.slice(0, at), row, ...t.rows.slice(at)];
 }

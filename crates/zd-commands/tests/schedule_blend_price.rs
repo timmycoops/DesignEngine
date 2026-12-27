@@ -5,7 +5,7 @@
 //! 1.4 and sinks 40 % at 50 %; L floats 50 % at 12 % and sinks 50 % at 40 %. Coking is ash at most 10, Thermal at most 42.
 
 use serde_json::json;
-use zd_commands::builtin::{schedule_blend_state, schedule_blend_view};
+use zd_commands::builtin::{schedule_blend_state, schedule_blend_view, schedule_setup};
 use zd_commands::{RunRecord, Session};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
@@ -141,11 +141,13 @@ fn a_blend_by_rank_is_valued_too() {
     near(&numbers(t, "Value"), &[2_864_000.0, 6_200.0 * 133.0, 1_328_000.0, 7_400.0 * 133.0], DOLLARS);
     assert_eq!(t.column("Highest cut costs").unwrap().unit, "t");
     assert!(!schedule_blend_view(s.project(), id).unwrap().by_price);
+    assert_eq!(schedule_setup(s.project(), id).unwrap().made_by, "rank");
     assert_eq!(schedule_blend_state(s.project(), id).unwrap().changed, None);
 
     // By price all of it's thermal, at 25.1 and 25.4 %. The change alone makes the blend old, and so does going back.
     s.run("schedule.set", json!({ "schedule": id, "made_by": "price" })).unwrap();
     assert_eq!(schedule_blend_state(s.project(), id).unwrap().changed.as_deref(), Some("its products are made by price now"));
+    assert_eq!(schedule_setup(s.project(), id).unwrap().made_by, "price");
     blend(&mut s, id);
     let t = table(&s, "Base blend products");
     near(&numbers(t, "Value"), &[0.0, 48_000.0 * 149.9, 0.0, 24_000.0 * 149.6], DOLLARS);
@@ -204,14 +206,41 @@ fn the_plan_by_price_pays_for_its_washing() {
     near(&numbers(t, "Wash cost"), &[180_000.0, 60_000.0, 60_000.0, 60_000.0], 1.0);
     near(&numbers(table(&s, "Base blend plant"), "Kept for later"), &[0.0, 0.0], 0.1);
     let v = schedule_blend_view(s.project(), id).unwrap();
-    assert!(v.by_price && v.plan_by_price);
+    assert!(v.by_price && v.plan_by_price && v.valued);
+    // The page has each answer's money: a perfect cut of 48 and 24 kt all sold as thermal, then what's planned.
+    let sum = |f: &dyn Fn(&zd_commands::builtin::BlendPeriod) -> f64| v.periods.iter().map(f).sum::<f64>();
+    let money = |got: f64, want: f64| assert!((got - want).abs() <= DOLLARS, "{got} is not {want}");
+    money(sum(&|p| p.made.iter().map(|m| m.value).sum()), 10_800_000.0);
+    money(sum(&|p| p.washing.as_ref().unwrap().ideal), 360_000.0);
+    money(sum(&|p| p.made.iter().map(|m| m.plan.as_ref().unwrap().value).sum()), 6_120_000.0);
+    money(sum(&|p| p.washing.as_ref().unwrap().plan.unwrap()), 360_000.0);
+    // Its campaigns alone wash each period's coal in it: January's two days have 12 kt of L, half a day of it, so 60 kt is
+    // washed. U floats 28.8 kt and February's L 6, all thermal.
+    money(sum(&|p| p.washing.as_ref().unwrap().by_rules.unwrap()), 300_000.0);
+    money(sum(&|p| p.made.iter().map(|m| m.plan.as_ref().unwrap().by_rules_value.unwrap()).sum()), 34_800.0 * 150.0);
+    assert_eq!(v.periods[0].made[1].price, Some(150.0));
+    assert_eq!((v.periods[0].made[1].least_tonnes, v.periods[0].run.as_ref().unwrap().kept), (None, 0.0));
+    // And the same by rank beside it: coking is all of U's 28.8 kt, at 8 % ash. L's 24 kt is one day's campaign, too short
+    // to split, and at 12 % all of its floats would take coking past 10 %, so its 12 kt is thermal: $4,680,000 less the
+    // washing. To 10 t, as campaigns are.
+    let b = v.beside.unwrap();
+    near(&b.price.made.iter().map(|x| Some(*x)).collect::<Vec<_>>(), &[0.0, 40_800.0], 0.1);
+    money(b.price.worth, 5_760_000.0);
+    money(b.price.washing, 360_000.0);
+    near(&b.rank.made.iter().map(|x| Some(*x)).collect::<Vec<_>>(), &[28_800.0, 12_000.0], 10.0);
+    assert!((b.rank.worth - 4_320_000.0).abs() <= 500.0 && b.rank.short == [0.0, 0.0], "{b:?}");
+    assert_eq!(words(table(&s, "Base blend worth"), "Kept"), ["yes", "yes", "yes", "no", "no", "no"]);
 
     // At $100 a tonne neither seam's floats pay for their washing, $90 and $75 of them a tonne: it's left, and said.
     plant_is(&mut s, id, "1000", "100");
     all_said(&blend(&mut s, id), &["the campaign plan is worth $0", "left unwashed, as what it makes is worth less than washing costs: U, 48,000 t; L, 24,000 t"]);
     // The same with no hours to run by, a period's coal at a time.
     plant_is(&mut s, id, "", "100");
+    let gone = |s: &Session| !s.project().objects().any(|o| o.name == "Base blend worth");
+    assert!(!gone(&s));
     all_said(&blend(&mut s, id), &["the campaign plan is worth $0", "left unwashed, as what it makes is worth less than washing costs: U, 48,000 t; L, 24,000 t"]);
+    // With no hours there's no plan by rank beside it.
+    assert!(gone(&s) && schedule_blend_view(s.project(), id).unwrap().beside.is_none());
 }
 
 #[test]

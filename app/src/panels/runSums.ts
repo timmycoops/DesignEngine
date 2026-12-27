@@ -75,8 +75,9 @@ export function overWords(view: BlendView): string {
 
 const romOf = (run: BlendRun) => run.piles.filter((p) => p.kind === 'ROM').reduce((a, p) => a + p.end, 0);
 
-/** What the run comes to in a few sentences: what holds the plant back, the most coal waiting, and how it ends. */
-export function leadWords(view: BlendView): string {
+/** What the run comes to in a few sentences: what holds the plant back, the most coal waiting, and how it ends. Coal kept
+ * for later is left out where what the plan is worth has said it. */
+export function leadWords(view: BlendView, saysKept = true): string {
   const at = view.periods.filter((p) => p.run) as (BlendView['periods'][number] & { run: BlendRun })[];
   if (!at.length) return '';
   const by = oneOf(view.state.by);
@@ -85,7 +86,7 @@ export function leadWords(view: BlendView): string {
   const [hours, trains, kept] = [held('Hours'), held('Trains'), held('Kept')];
   const waits = trains ? `, and waits for trains in ${trains}` : '';
   const out = [hours === at.length && at.length > 1 ? `The plant is short of hours every ${by}.` : hours ? `The plant is short of hours in ${hours} of ${at.length} ${s(at.length)}${waits}.` : trains ? `The plant is never short of hours, and waits for trains in ${trains} of ${at.length} ${s(at.length)}.` : 'The plant is never short of hours.'];
-  if (kept) out.push(`It keeps coal for later, when it's worth more, in ${kept} of ${at.length} ${s(at.length)}.`);
+  if (kept && saysKept) out.push(`It keeps coal for later, when it's worth more, in ${kept} of ${at.length} ${s(at.length)}.`);
   const most = at.reduce((a, p) => (romOf(p.run) > romOf(a.run) ? p : a));
   if (romOf(most.run) > EMPTY) out.push(`The most coal waiting is ${kt(romOf(most.run))}, at the end of ${periodWords(most.label)}.`);
   const last = at[at.length - 1];
