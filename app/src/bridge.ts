@@ -933,7 +933,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'feed' | 'plant' | 'stockpiles' | 'washability' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1182,7 +1182,8 @@ export interface BlendProduct {
   cut_read_as: number | null;
   specs: { quality: string; least: number | null; most: number | null }[];
 }
-/** A product in a period: its qualities by the view's, its specs by the product's; `worth` the tonnes easing one by one adds. */
+/** A product in a period: its qualities by the view's, its specs by the product's; `worth` and `cut_costs` the
+ * tonnes easing one by one, or no highest cut, adds; by price (`BlendView.by_price`), the money. */
 export interface BlendMade {
   tonnes: number;
   qualities: (number | null)[];
@@ -1229,7 +1230,7 @@ export interface BlendCoal {
   /** With a feed rate, `start` and `end` are what's on its pile, and `not_placed` what's left when the run ends. */
   plan: { group: string; into: number[]; rejects: number; not_placed: number; water: number; start: number; end: number } | null;
 }
-/** What the plant ran in a period, where it has a feed rate (0135, CB4): `held` is Hours, Coal or Trains; `shut` the first and
+/** What the plant ran in a period, where it has a feed rate (0135, CB4): `held` is Hours, Coal, Trains or Kept; `shut` the first and
  * last day of each run of days with no hours; solids and water none where no moistures are given. */
 export interface BlendRun {
   hours: number;
@@ -1260,6 +1261,9 @@ export interface BlendView {
   planned: boolean;
   /** Whether that plan is what the plant's hours, its piles and the trains allow. */
   rated: boolean;
+  /** Whether its products were made by price, and the same of the plan: one by rank is kept where that's worth more. */
+  by_price: boolean;
+  plan_by_price: boolean;
   qualities: { name: string; approximate: boolean }[];
   products: BlendProduct[];
   /** `from` and `to` its first and last day. */

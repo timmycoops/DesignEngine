@@ -407,3 +407,49 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   several products are short of the same coal the search is still needed, so it gains less: 8 groups, 4 products and 3
   densities on piles go from 30 to 24 s. With hours and piles a month starts from what the last left, so months can't be
   worked side by side.
+- **Products made by price** (branch `schedule/product-prices`, the Build Plan's "Product pricing plan", agreed 27 December,
+  PC1). The engine, the command and Python; the page's own prices, values and comparisons are PC2 and PC3. Tim's three answers: one
+  net price a product tonne, after rail, port and royalties; contract tonnes always before price; the plant may leave
+  hours unused to keep good coal for a later blend, said on the page.
+  - **By rank or by price** is the scenario's own choice (`Schedule.made_by`, `schedule.set` with `made_by`), rank unless
+    it says so. A blend by rank is as it was, and is valued too where every product has a price.
+  - **Prices** is a table of the scenario's own (`prices`): `product, from, price, quality, base, off per 1, note`, a row a product and a
+    start date, with more rows for more qualities. The price in force as a period starts holds for all of it, for what's made in it and
+    not what's railed. It moves with a quality in a straight line both ways from its base.
+  - **Products** has `least tonnes` and `most tonnes` a month, a part month's by its days; both hold by rank as well. The
+    least is made first, in rank order, and is wanted until the last coal is dug. **Plant** has a `wash cost` a ROM tonne;
+    bypass coal doesn't pay it, and it changes nothing by rank.
+  - **Looking ahead** (`campaign/ahead.rs`), where there's a feed rate: the whole run is first worked out at once, roughly, to value a
+    tonne of each pile kept at the end of each period. Each period's plan then weighs that against what the tonne makes
+    now. Every rule, pile and quality is still held to by the period's own plan.
+  - **The better is kept.** With hours and piles the run is worked out by price and by rank side by side, and the one worth more, less any
+    contract shortfall, is the plan. The run says both worths and which it kept.
+  - **Refused by price, said by rank:** no prices, a product without one, a name that isn't a product, no price in force when the
+    first period starts, or a price moved by a quality the coal's curves don't give. On a table's own plant, which gives
+    ash alone, a price moved by anything else is left as it is and said.
+  - **Written:** `Price`, `Value` and the plan's in `blend products`, wash costs in `blend coal`, `Kept for later` in `blend plant`. What easing a
+    spec or a highest cut adds is in $ by price: its column's unit says which, and the page reads that.
+  - The file version is 13.
+  - **Two faults on the Blend page put right**, both there before this and found as its check failed now and then: a blend made
+    from the products as they were before the last edit, so a product just added was refused and not waited for; and a box that lost
+    what was typed in the moment it first showed. With its read made 300 ms late the page's check passes.
+
+  Tests: each sum by hand, on both solvers where the solver is what's tested, tonnes to 0.1 t and money to $20. A price that changes
+  in February; 25.1 % ash thermal at $1 off for each 1 % over 25; 10 kt a month of coking wanted when thermal sells for
+  more; coal worth less than its washing left and named; a copy with prices of its own; every refusal by price and by rank.
+
+  Timings, release, 48,000 records over 60 months at three densities, hard coking at $200, semi soft at $180, $8 a ROM tonne to
+  wash, and thermal at $140 to $160. By price includes the plan by rank beside it:
+
+  | | By rank | By price |
+  |---|---|---|
+  | On the plant's yields, no feed rate | 2.2 s | 1.0 s |
+  | On the plant's yields, hours and piles at 4,500 t/h | 22.0 to 23.7 s | 18.9 to 22.2 s |
+  | By perfect cuts, hours and piles at 4,500 t/h | 17.9 to 18.9 s | 17.5 to 23.9 s |
+
+  Those with a feed rate were run four and six at once. The most by price is 1.3 times by rank, under the plan's one and a half. At
+  other prices with no wash cost, and no feed rate, it was 4.5 s against 2.2.
+
+  Known limits: looking ahead sees each pile at its average over the run and leaves its room out, so its plan isn't proven the
+  best there is. A price is by the month a tonne is made in, so a pile waiting for trains doesn't chase a later one. What to dig is not chosen
+  by price.

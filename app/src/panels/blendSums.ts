@@ -89,7 +89,7 @@ export interface MadeSum {
   qualities: (number | null)[];
   /** The densest cut used; with tonnes made and none, coal washed past every cut. */
   densest: number | null;
-  /** Tonnes more with its highest cut let go, and the periods it holds it back in. */
+  /** Tonnes more with its highest cut let go, or by price the money, and the periods it holds it back in. */
   cutCosts: number;
   cutHeld: number;
   specs: { came_to: number | null; worth: number; held: number; unmet: number }[];
@@ -391,18 +391,26 @@ export function washedAt(view: BlendView, sum: BlendSum): { words: string; tonne
   return [...view.plant.washes.map((w, k) => row(w, washed[k], true)), ...(sold > HELD ? [row('Sold as dug', sold, false)] : []), ...(sum.plant.notPlaced > HELD ? [row('Not washed', sum.plant.notPlaced, false)] : [])];
 }
 
-/** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.` */
-export function worthWords(spec: { worth: number; held: number }, periods: number, by: string): string {
+/** Money short: `$950`, `$12 k`, `$3.4 M`. */
+export function dollars(v: number): string {
+  const [x, sign] = [Math.abs(v), v < 0 ? '-' : ''];
+  const words = (n: number) => n.toLocaleString('en-AU', { maximumFractionDigits: n < 10 ? 1 : 0 });
+  return x < 999.5 ? `${sign}$${Math.round(x)}` : x < 999_500 ? `${sign}$${words(x / 1000)} k` : `${sign}$${words(x / 1e6)} M`;
+}
+
+/** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.`, or by price in dollars. */
+export function worthWords(spec: { worth: number; held: number }, periods: number, by: string, money = false): string {
   const where = periods > 1 ? `In ${spec.held} of ${periods} ${oneOf(by)}s. ` : '';
+  if (money) return `${where}0.1 easier adds about ${dollars(spec.worth * 0.1)}.`;
   return `${where}0.1 easier adds ${spec.worth * 0.1 < 1000 ? 'under 1 kt' : `about ${kt(spec.worth * 0.1)}`}.`;
 }
 
 /** What a highest cut does to its product: what it costs, and the cut it was read as where the washability has none there. */
-export function cutWords(product: { highest_cut: number | null; cut_read_as: number | null }, made: MadeSum, periods: number, by: string): string {
+export function cutWords(product: { highest_cut: number | null; cut_read_as: number | null }, made: MadeSum, periods: number, by: string, money = false): string {
   const cut = product.highest_cut;
   if (cut === null) return '';
   const out: string[] = [];
-  if (made.cutHeld > 0) out.push(`${periods > 1 ? `In ${made.cutHeld} of ${periods} ${oneOf(by)}s. ` : ''}With no limit it makes ${made.cutCosts < 1000 ? 'under 1 kt' : kt(made.cutCosts)} more.`);
+  if (made.cutHeld > 0) out.push(`${periods > 1 ? `In ${made.cutHeld} of ${periods} ${oneOf(by)}s. ` : ''}With no limit ${money ? `the coal makes ${dollars(made.cutCosts)}` : `it makes ${made.cutCosts < 1000 ? 'under 1 kt' : kt(made.cutCosts)}`} more.`);
   if (product.cut_read_as === null) out.push('Under every cut in the washability, so nothing washes into it.');
   else if (Math.abs(product.cut_read_as - cut) > 1e-6) out.push(`Read as ${product.cut_read_as}: the washability has no cut at ${cut}.`);
   return out.join(' ');

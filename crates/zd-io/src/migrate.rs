@@ -22,7 +22,7 @@ pub(crate) mod one_rule;
 mod setup_from_the_log;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 12;
+pub const ZDP_VERSION: u32 = 13;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -90,6 +90,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 11,
         what: "A plant may have a feed rate, a calendar and moistures, and a scenario its stockpiles (decision 0135): an older build would blend as if the plant had any hours, and drop the stockpiles when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 12,
+        what: "A scenario may have prices and make its products by them, a product a least and a most tonnes, and a plant a wash cost (decision 0135): an older build would blend by rank with no limit on tonnes, and drop the prices when it saved.",
         rewrite: None,
     },
 ];

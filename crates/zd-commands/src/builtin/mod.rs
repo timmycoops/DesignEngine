@@ -63,6 +63,7 @@ mod table_import;
 mod schedule;
 mod schedule_blend;
 mod schedule_blend_plant;
+mod schedule_blend_price;
 mod schedule_blend_run;
 mod schedule_blend_view;
 mod schedule_ground;

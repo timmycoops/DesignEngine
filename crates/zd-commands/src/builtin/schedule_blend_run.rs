@@ -9,7 +9,7 @@ use zd_sched::blend::{Product, Source};
 use zd_sched::blend_highs::Highs;
 use zd_sched::blend_inputs::{Moisture, PLANT_WHO, PileKind, PlantRows, ProductRows, Stockpiles, stockpiles_from_table};
 use zd_sched::campaign::Plan;
-use zd_sched::plant_run::{EMPTY, Heap, Held, ProductPile, Ran, Stretch, Supply, Works, plant_run};
+use zd_sched::plant_run::{EMPTY, Heap, Held, ProductPile, Ran, Run, Stretch, Supply, Works, plant_run};
 use zd_sched::{Timeline, UnitClock, amount};
 
 use super::schedule_blend::{Coal, Month, part_table, same, some, table_of};
@@ -35,6 +35,13 @@ pub(super) struct Rated {
     rooms: Vec<Option<f64>>,
     products: Vec<ProductPile>,
     trains: Option<f64>,
+}
+
+impl Rated {
+    /// Whether there's coal or product on a pile as the run starts.
+    pub(super) fn has_stock(&self) -> bool {
+        self.start.iter().any(|h| h.tonnes() > 0.0) || self.products.iter().any(|p| p.start > 0.0)
+    }
 }
 
 /// The plant's hours: its calendar, less the downtime that names it or the plant.
@@ -129,10 +136,9 @@ fn piles_found(stock: &Stockpiles, coal: &Coal, rows: &[ProductRows], out: &mut 
 }
 
 /// The plant run from the first period with coal, on past the last until its piles are empty: its periods by their place in
-/// the coal's, its sources by theirs in `order`.
-pub(super) fn ran(coal: &Coal, order: &[usize], products: &[Product], plant: &PlantRows, w: &Rated, source: &dyn Fn(usize, &Heap) -> Source) -> Result<Vec<Ran>, String> {
-    let has_stock = w.start.iter().any(|h| h.tonnes() > 0.0) || w.products.iter().any(|p| p.start > 0.0);
-    let first = if has_stock { 0 } else { coal.fed.keys().next().map_or(0, |k| k.0) };
+/// the coal's, its sources by theirs in `order`; `products` is each of the coal's periods'.
+pub(super) fn ran(coal: &Coal, order: &[usize], products: &[Vec<Product>], plant: &PlantRows, w: &Rated, source: &(dyn Fn(usize, &Heap) -> Source + Sync)) -> Result<Run, String> {
+    let first = if w.has_stock() { 0 } else { coal.fed.keys().next().map_or(0, |k| k.0) };
     let after = coal.fed.keys().next_back().map_or(first, |k| k.0 + 1);
     let edges = &coal.periods;
     let place: BTreeMap<usize, usize> = order.iter().enumerate().map(|(j, s)| (*s, j)).collect();
@@ -148,8 +154,8 @@ pub(super) fn ran(coal: &Coal, order: &[usize], products: &[Product], plant: &Pl
         source: &|j, h| source(order[j], h),
     };
     let works = Works { rate: w.rate, clock: &w.clock, rooms: w.rooms.clone(), products: w.products.clone(), trains: w.trains };
-    let mut out = plant_run(&supply, products, &plant.plant, &works, &Highs).map_err(|(n, e)| format!("{}: {e}", edges.labels[first + n]))?;
-    out.iter_mut().for_each(|r| r.period += first);
+    let mut out = plant_run(&supply, &products[first..], &plant.plant, &works, &Highs).map_err(|(n, e)| format!("{}: {e}", edges.labels[first + n]))?;
+    out.ran.iter_mut().for_each(|r| r.period += first);
     Ok(out)
 }
 
@@ -245,6 +251,7 @@ pub(super) fn run_written(coal: &Coal, rows: &[ProductRows], months: &[Month], w
             adds("Could wash", "t", &|_, r, _| r.most),
             adds("Washed", "t", &|_, r, _| r.washed),
             text("Held back by", &|_, r| r.held.word().into()),
+            adds("Kept for later", "t", &|_, r, _| r.kept),
             text("Shut", &|m, _| shut(&w.clock, &coal.line, edges.edges[m.period], edges.ends[m.period])),
             TableColumn::adding("Trains", "t", FieldRule::AddsUp, at.iter().map(|(_, r, _)| r.trains).collect()),
             adds("Railed", "t", &|_, r, _| r.products.iter().map(|p| p.railed).sum()),
@@ -290,6 +297,10 @@ pub(super) fn run_said(coal: &Coal, rows: &[ProductRows], months: &[Month], w: &
     )];
     if let Some((m, r, _)) = at.iter().max_by(|a, b| on(a.1).total_cmp(&on(b.1))).filter(|(_, r, _)| on(r) > EMPTY) {
         out.push(format!("the most coal waiting is {} t, at the end of {}", amount(on(r)), label(m)));
+    }
+    // The same coal may be kept period after period, so the most at once and not a sum.
+    if let Some((m, r, _)) = at.iter().max_by(|a, b| a.1.kept.total_cmp(&b.1.kept)).filter(|(_, r, _)| r.kept > EMPTY) {
+        out.push(format!("the plant had hours to spare in {} period{} and kept coal for later, when it's worth more: the most {} t, in {}", held(Held::Kept), s(held(Held::Kept)), amount(r.kept), label(m)));
     }
     for (g, room) in w.rooms.iter().enumerate() {
         let Some(room) = room else { continue };

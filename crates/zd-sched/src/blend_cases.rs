@@ -114,16 +114,16 @@ pub fn fraction(to: Option<f64>, mass: f64, ash: f64) -> Fraction {
 
 /// The plan's coal: 40 % floats at RD 1.40 at 5 % ash, 30 % from 1.40 to 1.60 at 15 %, 30 % sinks at 60 %.
 pub fn plan_coal(products: usize) -> Source {
-    Source { name: "A".into(), tonnes: 100_000.0, fractions: vec![fraction(Some(1.4), 0.4, 5.0), fraction(Some(1.6), 0.3, 15.0), fraction(None, 0.3, 60.0)], bypass: false, efficiency: vec![1.0; products], water: Water::default(), plant: None }
+    Source { name: "A".into(), tonnes: 100_000.0, fractions: vec![fraction(Some(1.4), 0.4, 5.0), fraction(Some(1.6), 0.3, 15.0), fraction(None, 0.3, 60.0)], bypass: false, efficiency: vec![1.0; products], water: Water::default(), plant: None, wash_cost: 0.0 }
 }
 
 /// Coal sold as dug, all of one ash.
 pub fn as_dug(name: &str, tonnes: f64, ash: f64) -> Source {
-    Source { name: name.into(), tonnes, fractions: vec![fraction(None, 1.0, ash)], bypass: true, efficiency: vec![1.0], water: Water::default(), plant: None }
+    Source { name: name.into(), tonnes, fractions: vec![fraction(None, 1.0, ash)], bypass: true, efficiency: vec![1.0], water: Water::default(), plant: None, wash_cost: 0.0 }
 }
 
 pub fn at_most(name: &str, rank: u32, ash: f64) -> Product {
-    Product { name: name.into(), rank, specs: vec![Spec { quality: 0, limit: Limit::AtMost(ash) }], most_tonnes: None, highest_cut: None }
+    Product { name: name.into(), rank, specs: vec![Spec { quality: 0, limit: Limit::AtMost(ash) }], least_tonnes: None, most_tonnes: None, highest_cut: None, price: None }
 }
 
 /// Both solvers' answer to a case, HiGHS's given back: they must make the same tonnes of every product.
@@ -259,11 +259,11 @@ fn light_coal_is_not_thrown_away_to_reach_a_least_ash() {
     // At least 20 % ash: washed deeper and deeper it comes to 24.5 % with everything in, so 70 kt at 9.2857 % and x of
     // the sinks: 650 + 60 x = 20 (70 + x), x = 18.75 at the least. All 100 kt goes in, no light coal rejected.
     let s = [plan_coal(1)];
-    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(20.0) }], most_tonnes: None, highest_cut: None };
+    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(20.0) }], least_tonnes: None, most_tonnes: None, highest_cut: None, price: None };
     let b = both(&s, &[p]).unwrap();
     near(b.products[0].tonnes, 100_000.0, 0.1);
     // At least 30 %: only by throwing light coal away, so none is made; the sinks alone would have been 60 %.
-    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(30.0) }], most_tonnes: None, highest_cut: None };
+    let p = Product { name: "P".into(), rank: 1, specs: vec![Spec { quality: 0, limit: Limit::AtLeast(30.0) }], least_tonnes: None, most_tonnes: None, highest_cut: None, price: None };
     let b = both(&s, &[p]).unwrap();
     assert_eq!((b.products[0].tonnes, b.products[0].unmet.clone()), (0.0, vec![0]));
 }
@@ -313,7 +313,7 @@ pub fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
             let sum: f64 = mass.iter().sum();
             let last = mass.len() - 1;
             let fractions = mass.iter().enumerate().map(|(k, m)| Fraction { to: (k < last).then_some(1.3 + 0.1 * k as f64), mass: m / sum, qualities: vec![4.0 + 9.0 * k as f64 + 4.0 * next(), 0.3 + next()] }).collect();
-            Source { name: format!("S{n}"), tonnes: 10_000.0 + 200_000.0 * next(), fractions, bypass: next() < 0.3, efficiency: (0..products).map(|_| 0.85 + 0.15 * next()).collect(), water: Water::default(), plant: None }
+            Source { name: format!("S{n}"), tonnes: 10_000.0 + 200_000.0 * next(), fractions, bypass: next() < 0.3, efficiency: (0..products).map(|_| 0.85 + 0.15 * next()).collect(), water: Water::default(), plant: None, wash_cost: 0.0 }
         })
         .collect();
     let products = (0..products)
@@ -322,7 +322,7 @@ pub fn made_up(seed: u64) -> (Vec<Source>, Vec<Product>) {
             if next() < 0.5 {
                 specs.push(Spec { quality: 1, limit: Limit::AtMost(0.5 + 0.5 * next()) });
             }
-            Product { name: format!("P{n}"), rank: 1 + (next() * 3.0) as u32, specs, most_tonnes: (next() < 0.3).then(|| 100_000.0 * next()), highest_cut: None }
+            Product { name: format!("P{n}"), rank: 1 + (next() * 3.0) as u32, specs, least_tonnes: None, most_tonnes: (next() < 0.3).then(|| 100_000.0 * next()), highest_cut: None, price: None }
         })
         .collect();
     (sources, products)

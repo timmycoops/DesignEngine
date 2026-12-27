@@ -23,9 +23,16 @@
 //! **Density changes** count one into a period unless it starts at the density the last one ended on. Where the plant has
 //! more densities than it may change to, a period knows where the one before may have ended.
 
+//! **By price** (PC1) a plan is the one worth the most, not the most of each rank: products at their prices less the wash
+//! cost of the coal fed, after the least tonnes of any product that has one. A pile's coal may have a value kept for a
+//! later period ([`Limits::kept`], from `ahead`), which washing it now has to beat.
+
+mod ahead;
 mod choose;
 
-use crate::blend::{AtSet, Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, check, most_held, told};
+pub(crate) use ahead::{Ahead, Coming, worth_kept};
+
+use crate::blend::{AtSet, Blend, Flow, HAIR, Left, Lp, Made, NOTHING, Product, SAME_CUT, Solver, Source, by_price, check, dearest, hold, most_held, ranks, told};
 
 /// A plant as a scenario's Plant table says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +71,8 @@ pub struct Limits {
     pub trains: Option<f64>,
     /// Whether the pit has finished: the last of a pile is washed then however little there is.
     pub last: bool,
+    /// By price: what a tonne of each source is worth kept on its pile for later. Empty, nothing.
+    pub kept: Vec<f64>,
 }
 
 /// What the plant is set to: a density, and where its sinks are washed again, a heavier one.
@@ -107,6 +116,8 @@ pub struct Plan {
     pub at_densities: Vec<f64>,
     /// Feed groups with too little coal for the shortest campaign.
     pub too_little: Vec<usize>,
+    /// By price: feed groups no wash of which makes its cost back, nor any sale of them as dug.
+    pub at_a_loss: Vec<usize>,
 }
 
 /// How near the most a rank's tonnes are chosen, as a part of the period's coal: 10 t in 100 kt. Proving the last of it
@@ -192,7 +203,26 @@ struct Way {
     pile: Option<usize>,
     campaign: Option<usize>,
     gives: Vec<Gives>,
+    /// By price, what a tonne sent this way costs: to wash, and in what it would be worth kept.
+    washing: f64,
+    kept: f64,
 }
+
+impl Way {
+    /// A column that isn't coal.
+    fn aside() -> Way {
+        Way { pile: None, campaign: None, gives: Vec::new(), washing: 0.0, kept: 0.0 }
+    }
+
+    /// What a tonne sent this way sells for, less what washing it costs.
+    fn makes(&self, products: &[Product]) -> f64 {
+        self.gives.iter().map(|g| products[g.product].price.as_ref().map_or(0.0, |p| p.of(g.tonnes, |q| g.sums[q]))).sum::<f64>() - self.washing
+    }
+}
+
+/// Of the dearest price: what washing a tonne now has over keeping one, where that's worth as much later. Values kept are
+/// from the whole run at once, so near ones are ties, and in a tie the plant runs.
+const SOONER: f64 = 0.01;
 
 /// The ways coal may go in a period and the rows they keep to, in parts of its coal.
 struct Programme<'a> {
@@ -203,10 +233,15 @@ struct Programme<'a> {
     specs: Vec<(usize, usize, usize, f64)>,
     /// What's made the most of before any product: coal off piles that are full.
     first: Vec<f64>,
+    /// Then the least of each product that has one, a rank at a time.
+    least: Vec<Vec<f64>>,
 }
 
+/// A gain to make the most of, and the rank it's of: none, all of them, by what they're worth.
+type Aim = (Vec<f64>, Option<u32>);
+
 impl<'a> Programme<'a> {
-    fn new(products: &'a [Product], piles: &[Pile], ways: Vec<Way>, total: f64) -> Self {
+    fn new(products: &'a [Product], piles: &[Pile], mut ways: Vec<Way>, total: f64) -> Self {
         let mut rows: Vec<(Vec<(usize, f64)>, f64)> = piles.iter().enumerate().map(|(n, p)| (ways.iter().enumerate().filter(|(_, w)| w.pile == Some(n)).map(|(i, _)| (i, 1.0)).collect(), p.tonnes / total)).collect();
         let mut specs = Vec::new();
         for (p, product) in products.iter().enumerate() {
@@ -225,8 +260,29 @@ impl<'a> Programme<'a> {
                 rows.push((into().map(|(i, g)| (i, g.tonnes)).collect(), most / total));
             }
         }
+        // A column a product with a least: how much of that is made.
+        let wanted: Vec<(usize, usize)> = products.iter().enumerate().filter(|(_, p)| p.least_tonnes.is_some()).enumerate().map(|(k, (p, _))| (p, ways.len() + k)).collect();
+        for &(p, k) in &wanted {
+            let mut terms: Vec<(usize, f64)> = ways.iter().enumerate().flat_map(|(i, w)| w.gives.iter().filter(|g| g.product == p).map(move |g| (i, -g.tonnes))).collect();
+            terms.push((k, 1.0));
+            rows.extend([(vec![(k, 1.0)], products[p].least_tonnes.unwrap_or(0.0) / total), (terms, 0.0)]);
+        }
+        ways.extend(wanted.iter().map(|_| Way::aside()));
+        let of = |rank: u32| (0..ways.len()).map(|i| if wanted.iter().any(|w| w.1 == i && products[w.0].rank == rank) { 1.0 } else { 0.0 }).collect::<Vec<f64>>();
+        let least = ranks(products).into_iter().map(of).filter(|g| g.iter().any(|v| *v > 0.0)).collect();
         let first = vec![0.0; ways.len()];
-        Programme { products, ways, rows, specs, first }
+        Programme { products, ways, rows, specs, first, least }
+    }
+
+    /// What's made the most of once full piles and the least of each product are seen to: each rank in turn, or by price
+    /// what they're worth, in parts of the dearest.
+    fn aims(&self) -> Vec<Aim> {
+        if by_price(self.products) {
+            let unit = dearest(self.products);
+            let gain = |w: &Way| (w.makes(self.products) - (w.kept - w.kept.min(SOONER * unit)).max(0.0)) / unit;
+            return vec![(self.ways.iter().map(gain).collect(), None)];
+        }
+        ranks(self.products).into_iter().map(|rank| (self.gain(rank), Some(rank))).collect()
     }
 
     /// Tonnes a unit of each way gives the products of a rank.
@@ -238,14 +294,8 @@ impl<'a> Programme<'a> {
         self.ways.iter().zip(x).flat_map(|(w, v)| w.gives.iter().filter(|g| g.product == p).map(move |g| g.tonnes * v)).sum()
     }
 
-    fn ranks(&self) -> Vec<u32> {
-        let mut ranks: Vec<u32> = self.products.iter().map(|p| p.rank).collect();
-        ranks.sort_unstable();
-        ranks.dedup();
-        ranks
-    }
-
-    /// The most of each rank in turn, the ones before held: the flows, and each spec's price.
+    /// The most of each rank in turn, the ones before held, or by price the most they're worth: the flows, and each spec's
+    /// price.
     fn most(&self, more: &[(Vec<(usize, f64)>, f64)], solver: &dyn Solver) -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
         let mut rows: Vec<_> = self.rows.iter().chain(more).cloned().collect();
         let mut worth: Vec<Vec<f64>> = self.products.iter().map(|p| vec![0.0; p.specs.len()]).collect();
@@ -255,18 +305,20 @@ impl<'a> Programme<'a> {
             return Ok((x, worth));
         }
         let mut held = Vec::new();
-        if self.first.iter().any(|f| *f > 0.0) {
-            let solved = solver.most(&Lp { gain: self.first.clone(), rows: rows.clone() })?;
-            sound(&solved.x, self.ways.len())?;
-            held.push(rows.len());
-            rows.push(hold(&self.first, &solved.x, HAIR));
-        }
-        for rank in self.ranks() {
-            let mut lp = Lp { gain: self.gain(rank), rows: rows.clone() };
+        for gain in std::iter::once(&self.first).chain(&self.least).filter(|g| g.iter().any(|f| *f > 0.0)) {
+            let mut lp = Lp { gain: gain.clone(), rows: rows.clone() };
             let solved = most_held(solver, &mut lp, &held)?;
             sound(&solved.x, self.ways.len())?;
-            for &(p, s, row, scale) in self.specs.iter().filter(|r| self.products[r.0].rank == rank) {
-                worth[p][s] = (solved.worth[row] * self.made(&solved.x, p) / scale).max(0.0);
+            held.push(rows.len());
+            rows.push(hold(gain, &solved.x, HAIR));
+        }
+        let unit = dearest(self.products);
+        for (gain, rank) in self.aims() {
+            let mut lp = Lp { gain, rows: rows.clone() };
+            let solved = most_held(solver, &mut lp, &held)?;
+            sound(&solved.x, self.ways.len())?;
+            for &(p, s, row, scale) in self.specs.iter().filter(|r| rank.is_none_or(|rank| self.products[r.0].rank == rank)) {
+                worth[p][s] = (solved.worth[row] * self.made(&solved.x, p) / scale * unit).max(0.0);
             }
             held.push(rows.len());
             rows.push(hold(&lp.gain, &solved.x, HAIR));
@@ -274,12 +326,6 @@ impl<'a> Programme<'a> {
         }
         Ok((x, worth))
     }
-}
-
-/// A row holding a gain at what an answer made of it, less a hair for the rounding.
-fn hold(gain: &[f64], x: &[f64], hair: f64) -> (Vec<(usize, f64)>, f64) {
-    let made: f64 = gain.iter().zip(x).map(|(g, v)| g * v).sum();
-    (gain.iter().enumerate().filter(|(_, g)| **g != 0.0).map(|(i, g)| (i, -g)).collect(), -(made - hair).max(0.0))
 }
 
 fn sound(x: &[f64], n: usize) -> Result<(), String> {
@@ -334,7 +380,7 @@ impl<'a> Ready<'a> {
                 for a in (0..products.len()).filter(|p| allows(*p, wash.first)) {
                     let seconds: Vec<Option<usize>> = match wash.second {
                         None => vec![None],
-                        Some(d) => (0..products.len()).filter(|b| *b != a && products[*b].rank >= products[a].rank && allows(*b, d)).map(Some).collect(),
+                        Some(d) => (0..products.len()).filter(|b| *b != a && (by_price(products) || products[*b].rank >= products[a].rank) && allows(*b, d)).map(Some).collect(),
                     };
                     let all = seconds.into_iter().map(|b| Could { group, wash: w, into: [Some(a), b] });
                     // One that makes nothing of a product it's for isn't a campaign.
@@ -387,23 +433,40 @@ impl<'a> Ready<'a> {
         g
     }
 
+    /// What washing a tonne of a pile costs.
+    fn washing(&self, pile: &Pile) -> f64 {
+        pile.sources.iter().map(|n| &self.dug.sources[*n]).map(|s| s.tonnes / pile.tonnes * s.wash_cost).sum()
+    }
+
+    /// By price, the feed groups nothing can be made of that's worth washing.
+    fn at_a_loss(&self) -> Vec<usize> {
+        if !by_price(self.products) {
+            return Vec::new();
+        }
+        let all = self.programme(&self.could);
+        let pays = |g: usize| all.ways.iter().filter(|w| w.pile.is_some_and(|n| self.piles[n].group == g)).any(|w| w.makes(self.products) > 0.0);
+        let can = |g: usize| all.ways.iter().any(|w| w.pile.is_some_and(|n| self.piles[n].group == g));
+        self.groups().into_iter().filter(|g| can(*g) && !pays(*g)).collect()
+    }
+
     /// The programme of some campaigns, each named by its place in `list`, and the coal that may go past the plant.
     fn programme(&self, list: &[Could]) -> Programme<'a> {
         let mut ways = Vec::new();
+        let kept = |p: &Pile| self.dug.limits.as_ref().and_then(|l| l.kept.get(p.sources[0])).copied().unwrap_or(0.0);
         for (c, could) in list.iter().enumerate() {
             for (n, p) in self.piles.iter().enumerate().filter(|(_, p)| p.group == could.group) {
                 let gives = (0..2).filter_map(|l| could.into[l].map(|product| self.gives(p, &self.washes[could.wash], l, product))).filter(|g| g.tonnes > 0.0).collect();
-                ways.push(Way { pile: Some(n), campaign: Some(c), gives });
+                ways.push(Way { pile: Some(n), campaign: Some(c), gives, washing: self.washing(p), kept: kept(p) });
             }
         }
         for (n, p) in self.piles.iter().enumerate().filter(|(_, p)| self.dug.sources[p.sources[0]].bypass) {
             let sums: Vec<f64> = (0..self.qualities).map(|q| p.sources.iter().map(|s| self.dug.sources[*s].tonnes / p.tonnes * self.dug.sources[*s].raw(q)).sum()).collect();
-            ways.extend((0..self.products.len()).map(|product| Way { pile: Some(n), campaign: None, gives: vec![Gives { product, tonnes: 1.0, sums: sums.clone() }] }));
+            ways.extend((0..self.products.len()).map(|product| Way { pile: Some(n), campaign: None, gives: vec![Gives { product, tonnes: 1.0, sums: sums.clone() }], washing: 0.0, kept: kept(p) }));
         }
         let Some(limits) = &self.dug.limits else { return Programme::new(self.products, &self.piles, ways, self.total) };
         // A column a full pile, and one a product whose pile may be: neither is coal.
         let aside = |ways: &mut Vec<Way>| {
-            ways.push(Way { pile: None, campaign: None, gives: Vec::new() });
+            ways.push(Way::aside());
             ways.len() - 1
         };
         let over: Vec<(usize, usize, f64)> = limits.over.iter().map(|(g, t)| (aside(&mut ways), *g, t / self.total)).collect();
@@ -459,7 +522,7 @@ impl<'a> Ready<'a> {
             let (most, _) = free.most(&[], solver)?;
             ((0..self.products.len()).map(|k| free.made(&most, k) * self.total).collect(), self.groups().into_iter().filter(|g| !self.enough(*g)).collect())
         };
-        Ok((Plan { blend, campaigns, changes: 0, at_densities, too_little }, washes))
+        Ok((Plan { blend, campaigns, changes: 0, at_densities, too_little, at_a_loss: self.at_a_loss() }, washes))
     }
 
     /// Where the coal goes with these campaigns, each one and the wash it's at.
@@ -531,7 +594,7 @@ impl<'a> Ready<'a> {
     /// A period with no coal.
     fn nothing(&self) -> Plan {
         let none = |p: &Product| Made { tonnes: 0.0, qualities: vec![None; self.qualities], parts: Vec::new(), specs: Vec::new(), unmet: (0..p.specs.len()).collect(), cut_adds: 0.0, open: false };
-        Plan { blend: Blend { products: self.products.iter().map(none).collect(), sources: vec![Left { rejects: 0.0, not_placed: 0.0 }; self.dug.sources.len()] }, campaigns: Vec::new(), changes: 0, at_densities: vec![0.0; self.products.len()], too_little: Vec::new() }
+        Plan { blend: Blend { products: self.products.iter().map(none).collect(), sources: vec![Left { rejects: 0.0, not_placed: 0.0 }; self.dug.sources.len()] }, campaigns: Vec::new(), changes: 0, at_densities: vec![0.0; self.products.len()], too_little: Vec::new(), at_a_loss: Vec::new() }
     }
 
     fn plan(&self, from: &[usize], solver: &dyn Solver) -> Result<(Plan, Vec<usize>), String> {
@@ -590,9 +653,10 @@ pub(crate) fn plan_proven(dug: &Dug, products: &[Product], plant: &Plant, solver
 }
 
 /// Every period's campaign plan, in order; a refusal names its period by place. Periods are worked side by side, and one
-/// again where it can't start at a density the last could end at.
-pub fn campaign_plans(periods: &[Dug], products: &[Product], plant: &Plant, solver: &(dyn Solver + Sync)) -> Result<Vec<Plan>, (usize, String)> {
-    let ready: Vec<Ready<'_>> = periods.iter().enumerate().map(|(n, d)| Ready::new(d, products, plant).map_err(|e| (n, e))).collect::<Result<_, _>>()?;
+/// again where it can't start at a density the last could end at. `products` is each period's, as prices and tonnes may
+/// change from one to the next.
+pub fn campaign_plans(periods: &[Dug], products: &[Vec<Product>], plant: &Plant, solver: &(dyn Solver + Sync)) -> Result<Vec<Plan>, (usize, String)> {
+    let ready: Vec<Ready<'_>> = periods.iter().zip(products).enumerate().map(|(n, (d, products))| Ready::new(d, products, plant).map_err(|e| (n, e))).collect::<Result<_, _>>()?;
     let washes = plant.washes().len();
     let all: Vec<usize> = (0..washes).collect();
     let mut plans: Vec<(Plan, Vec<usize>)> = crate::side_by_side(ready.len(), |n| ready[n].plan(&all, solver)).into_iter().enumerate().map(|(n, p)| p.map_err(|e| (n, e))).collect::<Result<_, _>>()?;

@@ -440,7 +440,8 @@ impl PySession {
     /// nothing else, until it has been), the periods it was `by`, what has `changed` since (None while it's as it was),
     /// how it's blended (`mode`: empty as things change, `by hand` or `off`), and its tables as `object` gives them:
     /// `products`, `specs`, `coal` and `fractions`, `campaigns` where it has a plant, and `plant`, `piles` and `balance`
-    /// where that has a feed rate.
+    /// where that has a feed rate. Products are made by rank, or by price once `run("schedule.set", schedule=...,
+    /// made_by="price")` says so; with prices, `products` has each one's `Price` and `Value` in $ whichever it is.
     fn blend(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;

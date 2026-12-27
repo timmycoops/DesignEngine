@@ -27,8 +27,8 @@ interface RunColours {
   room: string;
   held: Record<string, [string, string]>;
 }
-const LIGHT: RunColours = { washed: '#6b7785', waiting: '#a9b2bd', over: '#c0573f', room: '#a3341f', held: { Hours: ['#8a4b00', '#fbeccb'], Coal: ['#46505c', '#e4e8ed'], Trains: ['#8c2f1d', '#f8e2dc'] } };
-const DARK: RunColours = { washed: '#9da8b5', waiting: '#66717f', over: '#d9735a', room: '#e58a74', held: { Hours: ['#f6cf87', '#4d3913'], Coal: ['#c9d0d8', '#363e49'], Trains: ['#f3b3a3', '#54281d'] } };
+const LIGHT: RunColours = { washed: '#6b7785', waiting: '#a9b2bd', over: '#c0573f', room: '#a3341f', held: { Hours: ['#8a4b00', '#fbeccb'], Coal: ['#46505c', '#e4e8ed'], Trains: ['#8c2f1d', '#f8e2dc'], Kept: ['#1f5a8a', '#dcebf7'] } };
+const DARK: RunColours = { washed: '#9da8b5', waiting: '#66717f', over: '#d9735a', room: '#e58a74', held: { Hours: ['#f6cf87', '#4d3913'], Coal: ['#c9d0d8', '#363e49'], Trains: ['#f3b3a3', '#54281d'], Kept: ['#a9d1f0', '#1d3d57'] } };
 const runColours = (colours: BlendColours) => (colours === COLOURS_DARK ? DARK : LIGHT);
 
 // ---- On Result -------------------------------------------------------------------------------------------------------

@@ -49,6 +49,8 @@ test('its words: periods, tonnes, qualities, what easing a spec or a cut is wort
   const s = sumOf(VIEW, null);
   assert.equal(worthWords(s.made[0].specs[0], 2, 'month'), 'In 1 of 2 months. 0.1 easier adds under 1 kt.');
   assert.equal(worthWords({ worth: 50_000, held: 1 }, 1, 'quarter'), '0.1 easier adds about 5 kt.');
+  assert.equal(worthWords({ worth: 38_906, held: 1 }, 2, 'month', true), 'In 1 of 2 months. 0.1 easier adds about $3.9 k.');
+  assert.equal(cutWords(VIEW.products[0], { ...s.made[0], cutCosts: 2_400_000 }, 1, 'month', true), 'With no limit the coal makes $2.4 M more. Read as 1.6: the washability has no cut at 1.7.');
   assert.equal(cutWords(VIEW.products[0], s.made[0], 2, 'month'), 'In 1 of 2 months. With no limit it makes 2 kt more. Read as 1.6: the washability has no cut at 1.7.');
   assert.equal(cutWords({ highest_cut: 1.2, cut_read_as: null }, { ...s.made[0], cutHeld: 0 }, 2, 'month'), 'Under every cut in the washability, so nothing washes into it.');
   assert.equal(cutWords({ highest_cut: null, cut_read_as: null }, s.made[0], 2, 'month'), '');

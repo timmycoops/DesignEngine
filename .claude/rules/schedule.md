@@ -45,7 +45,7 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   itself by (`setup` in `schedule.rs`, or its dates read as out of date at once), and the app's `OWNED_PARTS` and
   `partOfCheck`; and it moves the file version (`exchange.md`).
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
-  scenario's own, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
+  scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
   A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
   in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
@@ -55,6 +55,11 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with
   the piles the last one left, on until they're empty. Stockpiles is read only then. Tonnes carry their water
   (`Source.water`) and qualities never do; `blend balance` has every tonne in and out, and its solids must be equal.
+- **By rank or by price** (`Schedule.made_by`, `schedule_blend_price.rs`, `price_inputs.rs`, 0135). The solver makes products by price
+  only where every one has a `Price`, so by rank they're taken off before it and used for the value alone (`Goods::chosen`). By price a
+  worth of easing is money: the unit of its column says so, and `plan_by_price` is told apart, as a plan by rank is kept where that's
+  worth more. Products are a list a period, as prices and part months change them. `campaign/ahead.rs` only values coal kept on
+  its pile; every rule is still the period's own plan's to keep.
 - **Washability from grids** (`builtin/washability.rs`, `Session::add_washability`, 0135) is set up out of a table's own steps: the
   Interrogate step's weights, `floats_…` fields and `washability_ash` in its reserves dataflow, and a row dataflow that fills
   its fraction set, which the blend reads before the Washability table. A curve that can't be is left empty and said.

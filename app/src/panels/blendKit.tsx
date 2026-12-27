@@ -11,9 +11,9 @@ import { type BlendColours, COLOURS_DARK, COLOURS_LIGHT, type Rows } from './ble
 import { fmt } from './format';
 import { useChart } from './ScheduleResults';
 
-export const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'note'];
+export const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'least tonnes', 'most tonnes', 'note'];
 export const FEED_COLUMNS = ['process', 'tonnes', 'raw', 'stone', 'stone qualities', 'clean', 'source', 'feed group', 'bypass', 'note'];
-export const PLANT_COLUMNS = ['density', 'shortest campaign', 'most changes', 'products a wash', 'feed rate', 'calendar', 'rom moisture', 'product moisture', 'reject moisture', 'note'];
+export const PLANT_COLUMNS = ['density', 'shortest campaign', 'most changes', 'products a wash', 'feed rate', 'calendar', 'rom moisture', 'product moisture', 'reject moisture', 'wash cost', 'note'];
 export const STOCKPILE_COLUMNS = ['pile', 'kind', 'start', 'room', 'trains', 'note'];
 export const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export const partOf = (view: ScheduleSetupView, part: string) => view.tables.find((t) => t.part === part) ?? null;
@@ -45,7 +45,12 @@ export const Pill = ({ tone, children }: { tone: keyof typeof PILLS; children: R
 /** A box kept when it's left or Enter is pressed; Esc puts it back. */
 export function Box({ value, label, numeric = true, placeholder, onCommit }: { value: string; label: string; numeric?: boolean; placeholder?: string; onCommit: (value: string) => void }) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  // Taken up as it's drawn, not after: an effect would undo what's typed as the box first shows.
+  const [was, setWas] = useState(value);
+  if (was !== value) {
+    setWas(value);
+    setText(value);
+  }
   return (
     <CellInput
       value={text}

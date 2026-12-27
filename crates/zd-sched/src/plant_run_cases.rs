@@ -14,6 +14,7 @@ use crate::blend_cases::{Plain, at_most, near, plan_coal};
 use crate::blend_highs::Highs;
 use crate::calendar::{Calendar, CalendarRow, Downtime, Timeline, UnitClock};
 use crate::campaign::Plant;
+use crate::campaign_cases::every;
 use crate::plant_run::*;
 
 fn plant() -> Plant {
@@ -57,7 +58,8 @@ fn run(mine: &Mine, products: &[Product], plant: &Plant, works: &Works<'_>) -> V
         periods: (0..40).map(|n| Stretch { from: 720.0 * f64::from(n), to: 720.0 * f64::from(n + 1), months: 1.0 }).collect(),
         source: &source,
     };
-    let (highs, plain) = (plant_run(&supply, products, plant, works, &Highs).expect("highs"), plant_run(&supply, products, plant, works, &Plain).expect("plain"));
+    let each = every(supply.periods.len(), products);
+    let (highs, plain) = (plant_run(&supply, &each, plant, works, &Highs).expect("highs").ran, plant_run(&supply, &each, plant, works, &Plain).expect("plain").ran);
     assert_eq!(highs.len(), plain.len());
     let all: f64 = mine.start.iter().chain(mine.dug.iter().flatten()).sum();
     for (h, p) in highs.iter().zip(&plain) {
@@ -260,7 +262,7 @@ fn mine_with_piles(months: usize, seams: usize, groups: usize, made: usize, dens
     let w = Works { rooms: vec![Some(60_000.0); groups], products: vec![ProductPile { start: 0.0, room: Some(a_month * 0.4) }; made], trains: Some(a_month * 0.6), ..works(a_month / 740.0, &c, groups, made) };
     let source = |s: usize, h: &Heap| Source { tonnes: h.tonnes(), ..mine.coal[s].clone() };
     let supply = Supply { group: mine.group.clone(), start: mine.start.iter().enumerate().map(|(s, t)| heap(s, *t)).collect(), dug: mine.dug.iter().map(|m| m.iter().enumerate().map(|(s, t)| (s, heap(s, *t))).collect()).collect(), periods: (0..200).map(|n| Stretch { from: 720.0 * f64::from(n), to: 720.0 * f64::from(n + 1), months: 1.0 }).collect(), source: &source };
-    let ran = plant_run(&supply, &products, &Plant { densities: densities.to_vec(), two, ..plant() }, &w, &Highs).unwrap();
+    let ran = plant_run(&supply, &every(supply.periods.len(), &products), &Plant { densities: densities.to_vec(), two, ..plant() }, &w, &Highs).unwrap().ran;
     adds_up(&mine, &w, &ran, a_month * months as f64);
     ran
 }

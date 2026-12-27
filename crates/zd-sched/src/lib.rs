@@ -31,6 +31,7 @@ pub mod before;
 pub mod blend;
 pub mod blend_highs;
 pub mod blend_inputs;
+pub mod price_inputs;
 #[cfg(test)]
 mod blend_cases;
 pub mod calendar;
@@ -39,6 +40,8 @@ pub mod campaign;
 mod campaign_cases;
 #[cfg(test)]
 mod plant_yield_cases;
+#[cfg(test)]
+mod price_cases;
 pub mod deps;
 pub mod fields;
 pub mod groups;

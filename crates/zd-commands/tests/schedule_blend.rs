@@ -88,8 +88,8 @@ fn plant_is(s: &mut Session, id: ObjectId, rate: &str, more: &[&str]) {
     let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
     let plant = sc.plant.unwrap();
     let get = |k: usize| more.get(k).copied().unwrap_or_default();
-    let row = ["1.45", "1", "4", "1", rate, get(0), get(1), get(2), get(3), ""];
-    s.run("table.set_rows", json!({ "table": plant, "columns": ["density", "shortest campaign", "most changes", "products a wash", "feed rate", "calendar", "rom moisture", "product moisture", "reject moisture", "note"], "rows": [row] })).unwrap();
+    let row = ["1.45", "1", "4", "1", rate, get(0), get(1), get(2), get(3), "", ""];
+    s.run("table.set_rows", json!({ "table": plant, "columns": ["density", "shortest campaign", "most changes", "products a wash", "feed rate", "calendar", "rom moisture", "product moisture", "reject moisture", "wash cost", "note"], "rows": [row] })).unwrap();
 }
 
 /// January's floats are 21.6 kt at 8 % and 6 kt at 12 %, 31.2 kt·% under 10 %, which carries 31.2 / 30 = 1.04 kt of L's
@@ -270,7 +270,7 @@ fn the_campaign_plan_is_what_the_plant_can_run() {
     s.run("table.set_rows", json!({ "table": feed, "columns": ["process", "feed group"], "rows": [["Coal dig", "Ply"]] })).unwrap();
     assert!(refused(&mut s, id).contains("feed row 1: feed group names Ply, which isn't a level, field or grouping of Reserves"));
     s.undo().unwrap();
-    s.run("table.set_rows", json!({ "table": plant, "columns": zd_sched::blend_inputs::PLANT_COLUMNS.map(|c| c.trim_end_matches('#')), "rows": [["1450", "", "", "", "", "", "", "", "", ""]] })).unwrap();
+    s.run("table.set_rows", json!({ "table": plant, "columns": zd_sched::blend_inputs::PLANT_COLUMNS.map(|c| c.trim_end_matches('#')), "rows": [["1450", "", "", "", "", "", "", "", "", "", ""]] })).unwrap();
     assert!(refused(&mut s, id).contains("plant row 1: density is 1450"));
 
     // A copy has a plant of its own; with it taken off, the plan and its campaigns go.

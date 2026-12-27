@@ -15,10 +15,16 @@ fn month(sources: Vec<Source>) -> Dug {
     Dug { group: (0..sources.len()).collect(), sources, days: 30.0, limits: None }
 }
 
+/// The same products in every period.
+pub fn every(periods: usize, products: &[Product]) -> Vec<Vec<Product>> {
+    vec![products.to_vec(); periods]
+}
+
 /// The plans of some periods by both solvers, HiGHS's given back: the same tonnes of every product, coal adding up, and
 /// every campaign as long as the plant's shortest, one after another inside its period.
 fn both(periods: &[Dug], products: &[Product], plant: &Plant) -> Vec<Plan> {
-    let (highs, plain) = (campaign_plans(periods, products, plant, &Highs).expect("highs"), campaign_plans(periods, products, plant, &Plain).expect("plain"));
+    let each = every(periods.len(), products);
+    let (highs, plain) = (campaign_plans(periods, &each, plant, &Highs).expect("highs"), campaign_plans(periods, &each, plant, &Plain).expect("plain"));
     for ((d, h), p) in periods.iter().zip(&highs).zip(&plain) {
         let total: f64 = d.sources.iter().map(|s| s.tonnes).sum();
         for (a, b) in h.blend.products.iter().zip(&p.blend.products) {
@@ -122,7 +128,7 @@ fn clean_to(name: &str, by: [f64; 3]) -> Source {
     let mut fractions: Vec<Fraction> = steps.iter().map(|(d, to, from)| fraction(Some(*d), (to - from).abs(), if to > from { 10.0 } else { 90.0 })).collect();
     let rest = 1.0 - fractions.iter().map(|f| f.mass).sum::<f64>();
     fractions.push(fraction(None, rest, 90.0));
-    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0], water: Water::default(), plant: None }
+    Source { name: name.into(), tonnes: 30_000.0, fractions, bypass: false, efficiency: vec![1.0], water: Water::default(), plant: None, wash_cost: 0.0 }
 }
 
 /// Three coals best at 1.3, 1.4 and 1.5, 15 kt each there. A: half floats at 1.3 and stone comes in past it. B: a fifth at
@@ -194,7 +200,7 @@ fn a_spec_no_campaign_meets_is_named() {
 
 #[test]
 fn a_plant_that_does_not_read_is_refused() {
-    let e = |p: Plant| campaign_plans(&[month(vec![plan_coal(1)])], &[at_most("P", 1, 10.0)], &p, &Highs).unwrap_err().1;
+    let e = |p: Plant| campaign_plans(&[month(vec![plan_coal(1)])], &every(1, &[at_most("P", 1, 10.0)]), &p, &Highs).unwrap_err().1;
     assert!(e(plant(&[])).contains("lightest first"));
     assert!(e(plant(&[1.6, 1.4])).contains("lightest first"));
     assert!(e(Plant { shortest: -1.0, ..plant(&[1.4]) }).contains("shortest campaign"));
@@ -296,7 +302,7 @@ fn a_mine_of_campaigns() {
         let periods: Vec<Dug> = (0..60).map(|m| coal(m, seams, made)).collect();
         let p = Plant { densities, two, shortest: 1.0, most_changes: Some(most) };
         let at = std::time::Instant::now();
-        let plans = campaign_plans(&periods, products, &p, &Highs).unwrap();
+        let plans = campaign_plans(&periods, &every(60, products), &p, &Highs).unwrap();
         println!("60 months, {seams} feed groups, {made} products, {} densities{}, {most} changes: {:.0} ms, {} campaigns, {} changes", p.densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, plans.iter().map(|p| p.campaigns.len()).sum::<usize>(), plans.iter().map(|p| p.changes).sum::<usize>());
     }
 }

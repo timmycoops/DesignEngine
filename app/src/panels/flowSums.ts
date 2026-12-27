@@ -304,6 +304,7 @@ const HELD: Record<string, string> = {
   Hours: 'The plant ran every hour it had, so its hours set what was made.',
   Coal: 'The plant washed all it could make product of, then waited for coal.',
   Trains: 'Product piles were full and waiting for trains, so the plant stopped short.',
+  Kept: "The plant had hours to spare and kept coal for later, when it's worth more.",
 };
 /** What held the plant back in one period; nothing where it has no feed rate or wasn't running yet. */
 export const heldWords = (view: BlendView, at: number): string => HELD[view.periods[at]?.run?.held ?? ''] ?? '';
