@@ -227,6 +227,54 @@ fn made_up_coal_by_both_solvers() {
     assert!(gaps > 10 && changed > 5, "{gaps} held back by the rules, {changed} changes");
 }
 
+/// 50 kt with nothing between 1.40 and 1.60: 40 % floats at 5 % ash, so 20 kt whatever it's washed at.
+fn washes_alike(name: &str) -> Source {
+    let fractions = vec![fraction(Some(1.4), 0.4, 5.0), fraction(None, 0.6, 60.0)];
+    Source { name: name.into(), tonnes: 50_000.0, fractions, ..plan_coal(1) }
+}
+
+/// Without the proof, by both solvers: two groups that wash alike at every density are a campaign each at one density, and
+/// one that makes its most at 1.60 alone (35 kt at 650 / 70 % ash) takes the other there with it: 55 kt, no change.
+#[test]
+fn a_density_that_is_not_needed_goes() {
+    let best = Source { tonnes: 50_000.0, ..plan_coal(1) };
+    for (first, made, ash) in [(washes_alike("A"), 40_000.0, 5.0), (best, 55_000.0, (35.0 * 650.0 / 70.0 + 20.0 * 5.0) / 55.0)] {
+        let d = month(vec![first, washes_alike("B")]);
+        for solver in [&Highs as &dyn Solver, &Plain] {
+            let plan = plan_proven(&d, &[at_most("P", 1, 10.0)], &plant(&[1.4, 1.5, 1.6]), solver, false).unwrap();
+            holds(&d, &[at_most("P", 1, 10.0)], &plant(&[1.4, 1.5, 1.6]), &plan);
+            assert_eq!((plan.campaigns.len(), plan.changes), (2, 0), "{:?}", plan.campaigns);
+            near(plan.blend.products[0].tonnes, made, 0.1);
+            near(plan.blend.products[0].qualities[0].unwrap(), ash, 1e-5);
+        }
+    }
+}
+
+/// Made-up coal with the fewest campaigns proven and without: the first rank the same to twice the tolerance, every rule
+/// kept, and few campaigns and changes more.
+#[test]
+fn without_the_proof_it_makes_the_same() {
+    // One in three washes for two products, which takes the proof the longest.
+    let made = crate::side_by_side(30, |n| {
+        let seed = n as u64 + 1;
+        let (sources, products) = made_up(seed);
+        let d = Dug { group: (0..sources.len()).map(|n| n % 3).collect(), sources, days: 30.0, limits: None };
+        let most = 1 + (seed % 2) as u32;
+        let plant = Plant { densities: vec![1.3, 1.4, 1.5], two: seed % 3 == 0, shortest: 2.0, most_changes: Some(most) };
+        let [a, b] = [true, false].map(|proven| plan_proven(&d, &products, &plant, &Highs, proven).unwrap());
+        holds(&d, &products, &plant, &a);
+        holds(&d, &products, &plant, &b);
+        assert!(b.changes <= most as usize, "seed {seed}");
+        let first = products.iter().map(|p| p.rank).min().unwrap();
+        let rank = |p: &Plan| -> f64 { (0..products.len()).filter(|k| products[*k].rank == first).map(|k| p.blend.products[k].tonnes).sum() };
+        near(rank(&b), rank(&a), d.sources.iter().map(|s| s.tonnes).sum::<f64>() * 2.0 * NEAR);
+        [a, b].map(|p| (p.campaigns.len(), p.changes))
+    });
+    let [fewest, found] = [0, 1].map(|k| made.iter().fold((0, 0), |n, m| (n.0 + m[k].0, n.1 + m[k].1)));
+    println!("{fewest:?} proven, {found:?} without");
+    assert!(found.0 <= fewest.0 + fewest.0 / 20 && found.1 <= fewest.1 + fewest.1 / 4, "{fewest:?} proven, {found:?} without");
+}
+
 /// How long a mine takes: `cargo test -p zd-sched --release a_mine_of_campaigns -- --ignored --nocapture`.
 #[test]
 #[ignore = "a timing"]
@@ -249,6 +297,6 @@ fn a_mine_of_campaigns() {
         let p = Plant { densities, two, shortest: 1.0, most_changes: Some(most) };
         let at = std::time::Instant::now();
         let plans = campaign_plans(&periods, products, &p, &Highs).unwrap();
-        println!("60 months, {seams} feed groups, {made} products, {} densities{}, {most} changes: {:.0} ms, {} campaigns", p.densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, plans.iter().map(|p| p.campaigns.len()).sum::<usize>());
+        println!("60 months, {seams} feed groups, {made} products, {} densities{}, {most} changes: {:.0} ms, {} campaigns, {} changes", p.densities.len(), if two { " twice" } else { "" }, at.elapsed().as_secs_f64() * 1e3, plans.iter().map(|p| p.campaigns.len()).sum::<usize>(), plans.iter().map(|p| p.changes).sum::<usize>());
     }
 }

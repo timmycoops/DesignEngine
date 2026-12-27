@@ -358,7 +358,7 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   over 60 months at three densities take 14 s, and 77 s with hours and piles; by perfect cuts 10 s and 53 s. Making the
   sources is 23 ms of it: the rest is choosing campaigns, which three densities make slow with or without a plant.
 
-  Known limits: ash alone; choosing campaigns, as above; never tried on real washability.
+  Known limits: ash alone; choosing campaigns, as above (quicker since: "Campaigns chosen quicker"); never tried on real washability.
 - **The plant on the Blend page** (branch `schedule/blend-plant`, "Plant step plan" PL4). Where a scenario's table has a plant,
   the page has up to three answers side by side: the *perfect cut*, the *plant's best* (PL3's best at its densities) and, with a
   Plant table of the scenario's own, the *plan*. Without a plant on the table it reads "Ideal" and "Plan" as it did.
@@ -379,3 +379,31 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Tests: the engine's by-hand case read back as the page has it, with the one split of 1.40 and 1.60 that makes 9 %; what's
   washed, sold as dug and not placed adding up to each source in every hand case, to a part in a million; the page's sums,
   picks, CSV and Compare rows by hand. `--bench --plant` blends a scenario on the plant it added, against the engine's figures.
+- **Campaigns chosen quicker** (branch `schedule/campaign-speed`, `campaign/choose.rs`; agreed with Tim, 27 December, who kept
+  the tolerance at 10 t in 100 kt). Most of the time went on proving, not finding: that no plan has fewer campaigns and
+  density changes, then that the lower ranks could make no more.
+  - **An answer first, in parts.** Each rank is worked out with parts of campaigns allowed, which is quick and never less than
+    the best. Those parts are run whole, the smallest left out until every rule is kept. Where that's within the tolerance
+    it's the answer; only where it isn't does the solver search in whole numbers, as it did for every one.
+  - **The fewest** are still proven where 32 campaigns or fewer could run in a period (a feed group, a density and its
+    products each being one). With more, each campaign that isn't needed is dropped, each density in turn is tried without,
+    and a density goes where its campaigns can each move to another in use. This may use what's to spare of the tolerance.
+  - Every rule is kept as before, and tonnes stay within a ten-thousandth of the period's coal of the best, a rank.
+
+  Tests: by hand and by both solvers, two groups that wash alike take one density, not two, and one that's best at 1.60 alone takes the
+  other there with it (55 kt, no change). On 30 made-up cases, proven and not, the first rank agrees to twice the tolerance and
+  97 campaigns are 97, with 15 changes against 16. Five groups at three densities on piles and trains add up in every month.
+
+  Timings, release, 48,000 records over 60 months at three densities, before and after:
+
+  | | Time | With hours and piles | Campaigns | Density changes |
+  |---|---|---|---|---|
+  | On the plant's yields | 15.4 → 2.2 s | 74.9 → 16.5 s | 792 → 823 | 73 → 89 |
+  | By perfect cuts | 10.5 → 3.0 s | 50.6 → 12.7 s | 810 → 826 | 73 → 73 |
+
+  Hard coking on the plant is 95,044,141 t before and 95,044,239 t after.
+
+  Known limits: a large mine may have a few more campaigns and density changes than the fewest there could be, as above. Where
+  several products are short of the same coal the search is still needed, so it gains less: 8 groups, 4 products and 3
+  densities on piles go from 30 to 24 s. With hours and piles a month starts from what the last left, so months can't be
+  worked side by side.

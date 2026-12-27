@@ -50,7 +50,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
   in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
   starting `blend`: leave those out wherever a run's own output is looked for (`isBlend`). The campaign plan (`campaign.rs`)
-  is worked out only where there's a Plant: which campaigns run by whole numbers, to `NEAR`, then their tonnes exactly.
+  is worked out only where there's a Plant: which campaigns run by whole numbers, to `NEAR`, then their tonnes exactly (`campaign/choose.rs`: in parts
+  first, the search only where that falls short, and the fewest proven only where few could run).
   With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with
   the piles the last one left, on until they're empty. Stockpiles is read only then. Tonnes carry their water
   (`Source.water`) and qualities never do; `blend balance` has every tonne in and out, and its solids must be equal.
