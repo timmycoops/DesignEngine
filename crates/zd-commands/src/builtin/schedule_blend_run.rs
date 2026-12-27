@@ -9,7 +9,7 @@ use zd_sched::blend::{Product, Source};
 use zd_sched::blend_highs::Highs;
 use zd_sched::blend_inputs::{Moisture, PLANT_WHO, PileKind, PlantRows, ProductRows, Stockpiles, stockpiles_from_table};
 use zd_sched::campaign::Plan;
-use zd_sched::plant_run::{EMPTY, Heap, Held, ProductPile, Ran, Run, Stretch, Supply, Works, plant_run};
+use zd_sched::plant_run::{EMPTY, Heap, Held, ProductPile, Ran, Run, Stretch, Supply, Works, plant_run, plant_runs};
 use zd_sched::{Timeline, UnitClock, amount};
 
 use super::schedule_blend::{Coal, Month, part_table, same, some, table_of};
@@ -136,8 +136,9 @@ fn piles_found(stock: &Stockpiles, coal: &Coal, rows: &[ProductRows], out: &mut 
 }
 
 /// The plant run from the first period with coal, on past the last until its piles are empty: its periods by their place in
-/// the coal's, its sources by theirs in `order`; `products` is each of the coal's periods'.
-pub(super) fn ran(coal: &Coal, order: &[usize], products: &[Vec<Product>], plant: &PlantRows, w: &Rated, source: &(dyn Fn(usize, &Heap) -> Source + Sync)) -> Result<Run, String> {
+/// the coal's, its sources by theirs in `order`. `ways` are the products of each of the coal's periods: one of them, or
+/// several alike but for their prices, a run each.
+pub(super) fn ran(coal: &Coal, order: &[usize], ways: &[&[Vec<Product>]], plant: &PlantRows, w: &Rated, source: &(dyn Fn(usize, &Heap) -> Source + Sync)) -> Result<Vec<Run>, String> {
     let first = if w.has_stock() { 0 } else { coal.fed.keys().next().map_or(0, |k| k.0) };
     let after = coal.fed.keys().next_back().map_or(first, |k| k.0 + 1);
     let edges = &coal.periods;
@@ -154,8 +155,10 @@ pub(super) fn ran(coal: &Coal, order: &[usize], products: &[Vec<Product>], plant
         source: &|j, h| source(order[j], h),
     };
     let works = Works { rate: w.rate, clock: &w.clock, rooms: w.rooms.clone(), products: w.products.clone(), trains: w.trains };
-    let mut out = plant_run(&supply, &products[first..], &plant.plant, &works, &Highs).map_err(|(n, e)| format!("{}: {e}", edges.labels[first + n]))?;
-    out.ran.iter_mut().for_each(|r| r.period += first);
+    let ways: Vec<&[Vec<Product>]> = ways.iter().map(|w| &w[first..]).collect();
+    let runs = if let [one] = ways[..] { plant_run(&supply, one, &plant.plant, &works, &Highs).map(|r| vec![r]) } else { plant_runs(&supply, &ways, &plant.plant, &works, &Highs) };
+    let mut out = runs.map_err(|(n, e)| format!("{}: {e}", edges.labels[first + n]))?;
+    out.iter_mut().flat_map(|r| &mut r.ran).for_each(|r| r.period += first);
     Ok(out)
 }
 

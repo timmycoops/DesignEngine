@@ -476,5 +476,25 @@ rules; CB4 the plant and stockpiles; CB5 the flowsheet and comparing. A PR each.
   Products and the calendar on Plant. The value was read as the write ran, after the list had gone back to what was kept. It's read as it's
   picked now, and the Blend check picks from each.
 
-  Known limits: Compare says nothing of price yet, and trying a price without changing it is PC3. A price that moves otherwise from one date
-  to another is changed on Tables.
+  Known limits: a price that moves otherwise from one date to another is changed on Tables.
+- **Try a price, and price in Compare** (branch `schedule/try-a-price`, PC3).
+  - **Try a price** is a card on the Prices sheet: a product, a range that starts from its price now to twice it, and a button. The coal is
+    blended by price at five prices evenly between the two, and the card has what's made of each product, the worth and how it stands
+    to by rank at each, a chart, and in words where the mix changes most and what's no longer made. The price tried stands on every date
+    in place of the product's own, still moving with its quality; the other products keep theirs. Where by rank is worth more, that's what's
+    shown, as a blend by price would keep it.
+  - **Nothing is written.** `schedule_try_prices` only reads (Python has it as `try_prices`), so there's no undo step and the blend
+    stands. It works on the project as it was when asked, without holding it, so the app goes on. What came back is kept until the app
+    closes, and says so once anything it was worked from has changed.
+  - By rank is worked out once for all five, as a price doesn't change it, and the prices run side by side.
+  - **Compare** has what the products sell for, the washing, the worth and the worth a ROM tonne, blank for a scenario with no prices, and says
+    when two differ in prices, wash cost, least or most tonnes, or in being made by rank or by price.
+
+  Tests: at $90 and $150 for thermal the tonnes and worth by hand (0.1 t, $20), by price and by rank; a price tried equal to the one it
+  has gives the scenario's own blend, with hours and piles and without; every refusal; nothing written. The page's sums and words are in
+  `app/tests/trySums.test.mjs` and `compareSums.test.mjs`, and the Blend check in the app holds both to the engine's figures.
+
+  Timings, release, five prices on the same 48,000 records on the plant's yields, run one at a time: 12.3 s with no feed rate, and 5.2 s with hours and piles
+  at 3,500 t/h, where one blend by price takes 4.7 s.
+
+  Known limits: one product's price at a time. There's no stopping a try part way.

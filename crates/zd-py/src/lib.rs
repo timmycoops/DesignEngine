@@ -457,6 +457,18 @@ impl PySession {
         to_py(py, &v)
     }
 
+    /// A scenario's coal blended with `product` at each of `prices` ($ a tonne, up to nine), every other product at its own
+    /// price: nothing is written. `by` is the periods, as `schedule.blend` has them; none given, as it was last blended. Each
+    /// of `tries` has its `price`, then `by_price` and `by_rank`, a product each of `products`: `made`, `value` and `short`
+    /// (of its least), with `washing` and `worth` over the run; `rank_kept` where by rank is worth more.
+    #[pyo3(signature = (scenario, product, prices, by=""))]
+    fn try_prices(&self, py: Python<'_>, scenario: &str, product: &str, prices: Vec<f64>, by: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let tries = zd_commands::builtin::schedule_try_prices(project, id, by, product, &prices).map_err(CommandError::new_err)?;
+        to_py(py, &json!(tries))
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

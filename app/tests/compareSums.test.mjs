@@ -35,6 +35,31 @@ test('figures and differences as the table has them', () => {
   assert.deepEqual([apart('kt', 127_000, 124_000), apart('kt', 100_000, 124_000), apart('kt', 124_020, 124_000), apart('%', 63.5, 62), apart('', 15, 17), apart('kt', null, 3)], ['+3.0', '−24', 'same', '+1.5', '−2', '']);
 });
 
+test('what each is worth, and what sets its money apart', () => {
+  // Thermal at $100 and coking at $300; $5 a tonne washed. Base: 24 kt and 100 kt, 200 kt washed; the other 25 and 102, 200.
+  const valued = (c, more = {}, products = PRODUCTS) => ({
+    ...c,
+    view: {
+      ...c.view, valued: true, by_price: false, plant: null, wash_cost: 5, products,
+      periods: c.view.periods.map((p) => ({ ...p, washing: { ideal: 0, plant: null, by_rules: 0, plan: p.run.washed * 5 }, made: p.made.map((m, k) => ({ ...m, plan: { ...m.plan, value: m.plan.tonnes * [100, 300][k] } })) })),
+      ...more,
+    },
+  });
+  const rows = compareRows([valued(BASE), valued(FAST), FAST], 0);
+  assert.deepEqual(['sells', 'washing', 'worth'].map((k) => row(rows, k).values), [[32_400_000, 33_100_000, null], [1_000_000, 1_000_000, null], [31_400_000, 32_100_000, null]]);
+  near(row(rows, 'tonne').values[0], 157);
+  assert.deepEqual([row(rows, 'worth').unit, row(rows, 'tonne').unit, row(rows, 'tonne').words], ['$M', '$', 'Worth a ROM tonne washed']);
+  assert.deepEqual([figure('$M', 31_400_000), figure('$M', 1_088e6), figure('$', 157), apart('$M', 32_100_000, 31_400_000), apart('$', 160.5, 157), apart('$M', 31_420_000, 31_400_000)], ['31.4', '1,088', '157.00', '+0.7', '+3.50', 'same']);
+  assert.equal(row(compareRows([BASE, FAST], 0), 'worth'), undefined, 'with no prices there are no rows of money');
+
+  const at = (price, moves = []) => [{ ...PRODUCTS[0], least: null, most: null, prices: [{ from: null, price, moves }] }, PRODUCTS[1]];
+  assert.deepEqual(unlike(valued(BASE, {}, at(100)), valued(FAST, {}, at(100))), []);
+  assert.deepEqual(unlike(valued(BASE, {}, at(100, [['Ash', 18, 1.5]])), valued(FAST, {}, at(100, [['ash', 18, 1.5]]))), []);
+  assert.deepEqual(unlike(valued(BASE, {}, at(100)), valued(FAST, { wash_cost: 7.5, by_price: true }, at(120))), ["Two loaders' products are made by price, Base's by rank", 'Two loaders has other prices for Thermal', 'Washing costs Two loaders $7.50 a ROM tonne, Base $5']);
+  assert.deepEqual(unlike(valued(BASE, {}, at(100)), FAST), ["Two loaders' products have no prices, so it has no worth to compare"]);
+  assert.deepEqual(unlike(valued(BASE, {}, at(100)), valued(FAST, {}, [{ ...at(100)[0], least: 40_000 }, PRODUCTS[1]])), ['Two loaders has other limits on Thermal']);
+});
+
 test("what isn't the digging's is said", () => {
   assert.deepEqual(unlike(BASE, FAST), []);
   const ideal = { ...FAST, view: { ...FAST.view, planned: false, rated: false, state: { ...FAST.view.state, by: 'quarter' }, periods: FAST.view.periods.map((p) => ({ ...p, run: null, campaigns: [] })) } };

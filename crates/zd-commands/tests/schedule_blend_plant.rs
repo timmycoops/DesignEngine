@@ -431,6 +431,8 @@ fn a_big_mine_on_its_plant() {
                 println!("{} records on {on} at {rate:?} t/h, by {by}: {:.1?}\n{}\n", table(&s, "Reserves").rows(), started.elapsed(), r.messages.join("\n"));
                 assert!(r.messages.iter().any(|m| m.contains("adding up to the coal fed")));
             }
+            let t = zd_commands::builtin::schedule_try_prices(s.project(), id, "", "Thermal", &[120.0, 140.0, 160.0, 180.0, 200.0]).unwrap();
+            println!("five prices tried on {on} at {rate:?} t/h: {:.1} s; worth {:.0?} $M\n", t.ms / 1e3, t.tries.iter().map(|t| t.by_price.worth / 1e6).collect::<Vec<_>>());
         }
     }
 }

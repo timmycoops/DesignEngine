@@ -4,14 +4,15 @@
 // own; a limit eased and undone, one undo with its blend, and the undo not fought; a highest cut; a period picked by the
 // chart and the table; a seam picked; by the quarter; by hand and off; a plant added with its feed rate: its hours, piles,
 // trains and mass balance, a shutdown, its coal from pit to trains with every ribbon against the engine's own (CB5), prices
-// typed and its products made by them, with what the plan is worth against the engine's own (product pricing, PC2), piles
+// typed and its products made by them, with what the plan is worth against the engine's own (product pricing, PC2), five prices
+// of one tried with nothing written (PC3), piles
 // given and washed apart (CB4); with no rate, its campaigns beside the ideal, a seam too small for the shortest campaign
 // washed with another, two densities and two products a wash, and the plant taken off (CB3); the products sheet; a
 // washability curve broken and put back; a run blended by itself; another scenario's products copied, and the two set side
-// by side (CB5). With `--pictures <folder>`, stills. Counts and timings only.
+// by side (CB5), with prices of their own too (PC3). With `--pictures <folder>`, stills. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
-import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, undo, undoMark, writePicture } from '../bridge';
+import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, scheduleTryPrices, undo, undoMark, writePicture } from '../bridge';
 import { showBlendSheet } from '../workspace/blendSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showPanel } from '../workspace/Workspace';
@@ -413,6 +414,51 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     expect('by rank, prices only say what the plan is worth', view.valued && !view.by_price && view.beside === null && !!q('[data-slot="blend-prices-by-rank"]') && !page().refused, { valued: view.valued, refused: page().refused });
     await until(() => !!q('[data-slot="blend-prices-worth"]'));
     await picture('blend-51-prices');
+
+    // Five prices of thermal tried (PC3): it starts from its price now to twice it, what comes back is the engine's own, and nothing is written.
+    const tried = () => q('[data-slot="blend-try-body"]')?.dataset ?? ({} as DOMStringMap);
+    const tryCells = (row: string) => q(`[data-slot="blend-try-row"][data-row="${row}"]`)?.dataset.cells?.split('|') ?? [];
+    const markT = await undoMark();
+    expect('trying a price starts from the one it has to twice it, and says what it stands in for', q<HTMLSelectElement>('[data-slot="blend-try-product"]')?.value === 'Thermal' && box('The lowest price to try')?.value === '120' && box('The highest price to try')?.value === '240' && /in place of \$120, then \$240 from Jan 2028/.test(q('[data-slot="blend-try-why"]')?.textContent ?? ''), { from: box('The lowest price to try')?.value, to: box('The highest price to try')?.value, said: q('[data-slot="blend-try-why"]')?.textContent });
+    t0 = performance.now();
+    q<HTMLButtonElement>('[data-slot="blend-try-go"]')?.click();
+    await until(() => tried().tried !== '' && tried().busy === 'no', 30_000);
+    results.try_five_ms = Math.round(performance.now() - t0);
+    const five = await scheduleTryPrices(id, view.state.by, 'Thermal', [120, 150, 180, 210, 240]);
+    const kt = (t: number) => (Math.abs(t) < 1000 ? `${Math.round(t)} t` : `${(t / 1000).toLocaleString('en-AU', { maximumFractionDigits: t < 10_000 ? 1 : 0 })} kt`);
+    const keeps = five.tries.map((t) => (t.rank_kept ? t.by_rank : t.by_price));
+    expect('five prices, each product what the engine makes at each', tried().tried === '120,150,180,210,240' && five.products.every((p, k) => tryCells(`product:${p}`).join() === keeps.map((w) => kt(w.made[k])).join()) && tryCells('worth').length === 5 && !!q('[data-slot="blend-try-chart"] canvas') && !!q('[data-slot="blend-try-words"]')?.textContent, { tried: tried().tried, rows: five.products.map((p) => tryCells(`product:${p}`)), engine: keeps.map((w) => w.made), said: q('[data-slot="blend-try-refused"]')?.textContent });
+    expect('more for thermal is never worth less', keeps.every((w, k) => k === 0 || w.worth >= keeps[k - 1].worth * 0.999), keeps.map((w) => w.worth));
+    const asWas = await scheduleBlend(id);
+    expect('nothing written: no undo step, the blend and its prices as they were', (await undoMark()) === markT && asWas.state.changed === null && Math.abs(sells(asWas) - sells(view)) < 1e-6 && box('Thermal price from the start')?.value === '120', { undo: (await undoMark()) - markT, changed: asWas.state.changed });
+    await until(() => tried().old === 'no');
+    q('[data-slot="blend-try"]')?.scrollIntoView({ block: 'start' });
+    await picture('blend-61-try-price');
+    await type(box('The highest price to try'), '100');
+    await until(() => q<HTMLButtonElement>('[data-slot="blend-try-go"]')?.disabled === true);
+    expect('a range that runs backwards waits, and says why', /must be more than the first/.test(q('[data-slot="blend-try-why"]')?.textContent ?? ''), q('[data-slot="blend-try-why"]')?.textContent);
+    await type(box('The highest price to try'), '240');
+    if (pictures) {
+      const root = document.documentElement;
+      const was = root.classList.contains('dark');
+      // Its colours are read as it's drawn, so it's drawn again in each look.
+      const look = async (dark: boolean) => {
+        root.classList.toggle('dark', dark);
+        showBlendSheet('products');
+        await until(() => page().sheet === 'products');
+        showBlendSheet('prices');
+        await until(() => !!q('[data-slot="blend-try-chart"] canvas'));
+        q('[data-slot="blend-try"]')?.scrollIntoView({ block: 'start' });
+      };
+      await look(!was);
+      await picture('blend-62-try-price-other-look');
+      await look(was);
+      const narrow = q('[data-slot="blend-prices-sheet"]');
+      if (narrow) narrow.style.maxWidth = '520px';
+      q('[data-slot="blend-try"]')?.scrollIntoView({ block: 'start' });
+      await picture('blend-63-try-price-narrow');
+      if (narrow) narrow.style.maxWidth = '';
+    }
     showBlendSheet('result');
     await until(() => !!q('[data-slot="blend-worth-card"]'));
     expect("by rank, its worth is the engine's", /Made by rank, this plan is worth/.test(q('[data-slot="blend-worth-lead"]')?.textContent ?? '') && Math.abs(step('plan') - sells(view)) < 1 && !q('[data-slot="blend-price-changed"]'), { step: step('plan'), engine: sells(view) });
@@ -451,6 +497,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     const short = view.periods.filter((p) => (p.made[1]?.plan?.tonnes ?? 0) < (p.made[1]?.least_tonnes ?? 0) - 10).length;
     const leastSaid = product('Semi-soft')?.querySelector('[data-slot="blend-least-said"]')?.textContent ?? '';
     expect('its least tonnes come before price, and what falls short is said', view.periods.slice(0, 6).every((p) => (p.made[1]?.plan?.tonnes ?? 0) > 39_000 || short > 0) && Math.abs(semi(view) - before) > 1000 && leastSaid === (short ? `short in ${short} month${short === 1 ? '' : 's'}` : 'made every month'), { before, now: semi(view), short, leastSaid });
+    showBlendSheet('prices');
+    await until(() => tried().old === 'yes');
+    expect('what was tried is kept, and says its least tonnes have changed since', tried().tried === '120,150,180,210,240' && !!q('[data-slot="blend-try-old"]'), { ...tried() });
     showBlendSheet('products');
     await until(() => page().sheet === 'products');
     expect('the same box is on Products', box('Semi-soft least tonnes a month')?.value === '40000' && !!box('Semi-soft most tonnes a month') && /rank only says whose least tonnes/.test(q('[data-slot="blend-page"]')?.textContent ?? ''));
@@ -856,7 +905,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await until(() => compared().columns === '2' && /other limits/.test(q('[data-slot="compare-said"]')?.textContent ?? ''));
   await wait(300);
   const both = await Promise.all([id, other].map((s) => scheduleBlend(s)));
-  const cells = (row: string) => [...(q(`[data-slot="compare-row"][data-row="${row}"]`)?.querySelectorAll<HTMLElement>('td[data-value]') ?? [])].map((c) => ({ value: Number(c.dataset.value), apart: c.dataset.apart }));
+  const cells = (row: string) => [...(q(`[data-slot="compare-row"][data-row="${row}"]`)?.querySelectorAll<HTMLElement>('td[data-value]') ?? [])].map((c) => ({ value: c.dataset.value ? Number(c.dataset.value) : Number.NaN, apart: c.dataset.apart }));
   const makes = (name: string) => both.map((v) => v.periods.reduce((a, p) => a + (p.made[v.products.findIndex((x) => x.name === name)]?.tonnes ?? 0), 0));
   const same = (row: string, want: number[]) => cells(row).length === 2 && cells(row).every((c, k) => Math.abs(c.value - want[k]) < 0.01);
   const sorts = both[0].products.map((p) => p.name);
@@ -879,6 +928,32 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     await picture('blend-46-compare-other-look');
     root.classList.toggle('dark', was);
   }
+  // Prices (PC3): on one alone its money has a figure and the other says it has none; on both, each worth is the engine's and the prices are said to differ.
+  {
+    const markV = await undoMark();
+    const priceIt = async (scenario: string, name: string, thermal: number) => {
+      const table = (await runCommand('table.import', { name, csv: `product,price\nHard coking,300\nSemi-soft,200\nThermal,${thermal}\n` })).record.outputs[0].id;
+      await runCommand('schedule.set', { schedule: scenario, parts: { prices: table } });
+      await runCommand('schedule.blend', { schedule: scenario });
+      await show(await projectSummary());
+    };
+    const saysNow = () => q('[data-slot="compare-said"]')?.textContent ?? '';
+    const worths = async () => (await Promise.all([id, other].map((s) => scheduleBlend(s)))).map((v) => (v.valued ? v.periods.reduce((a, p) => a + p.made.reduce((b, m) => b + (m.value ?? 0), 0) - (p.washing?.ideal ?? 0), 0) : null));
+    expect('with no prices Compare has no money', cells('worth').length === 0 && !/price/.test(saysNow()), saysNow());
+    await priceIt(id, 'Base prices', 120);
+    await until(() => cells('worth').length > 0);
+    expect('with prices on one, it alone has a worth, and that is said', cells('worth').filter((c) => Number.isFinite(c.value)).length === 1 && cells('worth').length === 2 && /Base's products have no prices|Two loaders' products have no prices/.test(saysNow()), { cells: cells('worth'), said: saysNow() });
+    await priceIt(other, 'Two loaders prices', 150);
+    await until(() => cells('worth').every((c) => Number.isFinite(c.value)) && /other prices/.test(saysNow()));
+    const [a, b] = await worths();
+    expect("each worth is the engine's, and the different price is said", cells('worth').length === 2 && Math.abs(cells('worth')[0].value - (a ?? 0)) < 1 && Math.abs(cells('worth')[1].value - (b ?? 0)) < 1 && /Base has other prices for Thermal/.test(saysNow()), { cells: cells('worth'), engine: [a, b], said: saysNow() });
+    await picture('blend-64-compare-worth');
+    for (let k = 0; (await undoMark()) > markV && k < 20; k++) await undo();
+    await show(await projectSummary());
+    await until(() => cells('worth').length === 0);
+    expect('undone, the money goes', (await undoMark()) === markV && cells('worth').length === 0, { undo: (await undoMark()) - markV });
+  }
+
   // One left unblended has no column, and that's said.
   await runCommand('schedule.set', { schedule: id, blend: 'off' });
   await show(await projectSummary());

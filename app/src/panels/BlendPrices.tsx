@@ -15,6 +15,7 @@ import { BlendCard, Box, partOf, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, 
 import { alike, answersOf, type BlendColours, leadView, plantOf, productColour, productsOf, qualityWords, type Rows, setPlant, sumOf, washQualities } from './blendSums';
 import { changedRows, dateTyped, fromWords, millions, movesOf, plainNumber, priceCell, priceDates, type PriceSheet, pricesFor, pricesOf, removeDate, renamePrices, setMove, setPrice, soldAt, unpriced, unpricedWords, worthLead, worthSum } from './priceSums';
 import type { BlendHeld } from './ScheduleBlend';
+import { TryPrice } from './BlendTry';
 import type { PathEdit } from './SchedulePath';
 
 // ---- The Prices table, read and written ------------------------------------------------------------------------------
@@ -336,6 +337,7 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
           <p className="text-muted-foreground">{plantTable ? `${plantTable.name}'s rows come from its run: its wash cost is edited in its own tab.` : `${view.name} has no plant, so washing is taken to cost nothing. Its cost goes on Plant.`}</p>
         )}
       </BlendCard>
+      {!none && <TryPrice view={view} blend={blend} products={products} sheets={sheets} colours={colours} />}
       <div className="flex flex-wrap items-center gap-3">
         {lead && (
           <span data-slot="blend-prices-worth">

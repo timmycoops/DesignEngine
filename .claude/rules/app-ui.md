@@ -92,6 +92,7 @@ changes the map here first, in its own decision.
   tested), shown only with a feed rate; Flow and Compare are `BlendFlow.tsx` and `BlendCompare.tsx`, their sums `flowSums.ts`
   and `compareSums.ts` (pure and tested), and Compare says whatever sets two scenarios apart besides their digging; what the plan is worth and the Prices sheet are
   `BlendPrices.tsx`, their sums and the Prices table's rows `priceSums.ts` (pure and tested), money shown only where `BlendView.valued`;
+  trying five prices is `BlendTry.tsx` and `trySums.ts`, which writes nothing and keeps what came back for the session, saying when its inputs have changed;
   Washability is a shared input with a page of its own. `useBlend` is held by
   the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
   alone says when, and an undo must never set it off.
