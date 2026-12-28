@@ -36,6 +36,31 @@ export function pairAt(starts: ArrayLike<number>, from: number, to: number, now:
   return k;
 }
 
+/** One of a solid's tasks: when, by which unit, and whether it digs (it does unless said not to). */
+export interface PlayTask {
+  start: number;
+  finish: number;
+  unit: number;
+  digs?: boolean;
+}
+
+/** Several tasks shown as one: from the first's start to the last finish, in the first's unit. */
+const folded = (tasks: readonly PlayTask[], digs: boolean): PlayTask => ({ start: tasks[0].start, finish: tasks.reduce((most, t) => Math.max(most, t.finish), -Infinity), unit: tasks[0].unit, digs });
+
+/**
+ * The two of a solid's tasks (by start) the view shows. Only digging cuts a block down or takes it away: what's done
+ * before its one dig (drill, blast) is one task in its unit's colour, and what's done after (rehab) only moves a pin. Dug
+ * more than once, the first dig and the rest as one. A solid nothing digs shows its tasks and stays.
+ */
+export function shownTasks(tasks: readonly PlayTask[]): [PlayTask?, PlayTask?] {
+  if (tasks.length === 0) return [];
+  const digs = tasks.filter((t) => t.digs !== false);
+  if (digs.length === 0) return tasks.length === 1 ? [tasks[0]] : [tasks[0], folded(tasks.slice(1), false)];
+  if (digs.length > 1) return [digs[0], folded(digs.slice(1), true)];
+  const before = tasks.slice(0, tasks.indexOf(digs[0]));
+  return before.length === 0 ? [digs[0]] : [folded(before, false), digs[0]];
+}
+
 /** Each unit's tasks on one layer's solids, by start: which solid a unit is shown digging at a time. */
 export class UnitTasks {
   private readonly byUnit: { start: Float64Array; finish: Float64Array; solid: Int32Array }[];

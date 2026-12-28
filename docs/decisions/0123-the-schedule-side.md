@@ -230,7 +230,7 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
   to them redraws the bar, not the side (reading them in the side cost 3 fps and a dozen long frames).
 
 **SS6, the ground and the period polygons, the engine half** (branch `schedule/period-ground`; Make's buttons and the
-live views are the app half, not built):
+live views are the app half, after it):
 
 - **`schedule.surface_at`** makes a scenario's mined-out topography at a date (`at`) or at the end of every month,
   quarter, year or reporting period (`every`): its starting surface with the blocks dug by then taken out, lowest
@@ -243,7 +243,7 @@ live views are the app half, not built):
   nothing and holds nothing back. A block part dug at the date is left standing whole, and said. A date alone means the
   end of that day, as a period's last day does; a time runs to the end of its minute, as the output shows finishes. A
   finish on a period's edge is the earlier period's, as the period tables count it.
-- **A grid can be a scenario's starting surface**, as a survey often is. The app's pickers list surfaces only so far.
+- **A grid can be a scenario's starting surface**, as a survey often is.
 - **Said, never hidden**: blocks with no solid, a run that did less than the table's quantity, solids past the edge of
   the starting surface, slivers left out. Refused: no starting surface, never run, a date before the start, and grids
   adding up to over 100 million nodes, with the cell that would do.
@@ -274,6 +274,52 @@ live views are the app half, not built):
 
   Year-end grids at 5 m over all 123 years are refused, 209 million nodes, saying 8 m would do.
 
+**SS6, the live views and Make, the app half** (branch `schedule/mined-out-ground`):
+
+- **Show › Mined-out**, on from the start: the starting surface dug out as the date moves, in its own colours but
+  never see-through, standing in for it while it's on. One grid on the starting surface's own nodes, or at 5 m; the engine gives
+  every drop each node takes and when, sent to the view once, and the shader finds each node's height at the date. The
+  ground drops to a block's floor as its digging **starts**, since the block itself is drawn being cut down onto that
+  floor; a surface made leaves a part-dug block standing whole. With it on, dug blocks go in every look, and Progress
+  colours the ground by when it was dug. With no starting surface the button says to pick one in Settings.
+- **Show › Outlines**: what was dug in each period, on show from the period's end, early blue to late red, named at its
+  largest part, the latest names first where there's no room. Drawn to within half a metre of the polygons; a polygon
+  made keeps every corner.
+- **Periods** (month, quarter, year, the scenario's reporting periods) is the reports' own choice, on the ribbon too:
+  the outlines and Make go by it.
+- **Make**: Surface now, Each period and Polygons, as a grid or exact, by the engine half's commands, one undo each. A
+  layer newly made is left off on this side, where it would lie over the play, and on in Design; it's said which.
+- **Only digging takes a block away.** A process with `digs` at no (drill, blast, rehab) moves its unit's pin and
+  colours the block, and no more: before, a block was cut down by whatever was done to it first.
+- **None down as digging**: a process added in the app starts with `digs` at no, so a scenario set up there without
+  touching it digs nothing by the letter of its table, and no ground would ever have gone. Each process then counts as
+  digging, and it's said, with what to set. The default itself is as it was, since dependencies read it too.
+- **A fault in the engine half, put right**: a block nothing digs was taken out of the last period's surface, "never"
+  and the open end of the last period both being held as infinity.
+- **Snaps, clicks and boxes see what's drawn**: they pass over a block dug by the date and the starting surface under the
+  ground, and land on the ground as it stands. The shell is told once when each solid is dug, and each ask says the
+  hour. Asks are numbered: "nothing playing" could reach the shell after the next schedule had, and win.
+- **A starting surface may be a grid** of RLs in both pickers.
+- **What it cost to draw.** Every year's outline on the large mine carried each corner of the block solids, and with
+  them on it played at 36 fps; thinned to half a metre, 52. Seen through, as that mine's topography is saved, the ground
+  cost 2 to 3 fps more than it does solid. The ground's 3.4 M triangles are drawn every second, fourth
+  or eighth node while a cell is under two pixels (the Detail setting, 0097). A chart in the dock is drawn again only at
+  a new size, and at most two frames wait on the graphics card.
+- Tests: in `crates/zd-commands/tests/schedule_ground.rs`, the live ground at the middle of each of the strip's five
+  blocks a hundredth of an hour either side of its digging starting; the outlines against the polygons made; a block
+  nothing digs still standing at the last month's end (200,000 m3 out of 250,000); no process down as digging, all five
+  blocks out and said. In `app/tests/minedOut.test.mjs`, a node's height by the hour, the height between nodes, a ray at
+  45 degrees to a centimetre, the ground at each coarseness covering the same 2,400 m2, a surface's date in words. The
+  shell's solids passed over from the hour they're dug. Bench `--schedule`, on a survey at RL 10 over the 48 boxes: the
+  ground at all 24 columns at five dates to a millimetre, a snap down a column at the start and the end, the outlines'
+  areas against the columns finished each month, each Make checked and undone.
+- Bench `--play` on the large mine (140,220 solids on show, 55.5 M triangles, its topography a 5 m grid), the screen at
+  56 Hz that day: the ground worked out in 5.8 s (1.7 M nodes, 6.4 M drops from 280,440 solids) and on show 8.8 s after
+  the side was asked for, the play not held up; 55.9 fps still; the whole schedule in a minute at 54.8 with the ground,
+  55.3 without it (p95 18.4 and 18.3 ms); a month a second 55.6, orbiting while it plays 54.1, following 53.1; with every
+  year's outline on as well, 52.3 (p95 34.7 ms, one frame in fourteen missed), the 123 years outlined in 29 s, off to
+  one side and stopped if another is asked for. A year scrubbed a day a step in 15.1 s, two frames a day.
+
 ## Known limits
 
 - The half-second floor is real time, so on a long run played fast a block shows dug for longer than it took: on the
@@ -284,8 +330,11 @@ live views are the app half, not built):
 - Follow the work averages the middles of the solids being dug, so two units far apart are followed between them.
 - A section from the Schedule side cuts the solids whole, as they stand, not as dug at the date.
 - Nothing is edited on the Schedule side: a rename, a delete or a drawn string is on Design, by Edit in Design.
-- The live views under Show and the buttons under Make (points 11 and 12) aren't built: the ground and the polygons are
-  commands so far, and nothing marks what they made as out of date after another run.
+- Nothing marks a surface or polygons made as out of date after another run: they stay as made, with the date they're to.
+- The live ground has no height, and none is drawn, where a block is dug past the edge of the starting surface; it's
+  said. It's a grid, so a wall is as wide as its cell; an exact surface made has the wall itself.
+- An outline's corner sits at the floor of the lowest block there, so where a period finished one seam in one block and
+  the seam under it in the next, the line between runs down from one floor to the other.
 - An exact mined-out surface can keep a peg of ground a millimetre or so across where neighbours don't quite meet: one
   in the year of the large mine looked at. A grid has none.
 - Showing a row or a unit checks the whole setup each time, 2 s on the large mine; it's asked again after each edit.

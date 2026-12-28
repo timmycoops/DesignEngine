@@ -134,6 +134,13 @@ changes the map here first, in its own decision.
   (`ViewBar drawing={false}`); what's picked shows its Properties shown only (`PickedProperties showOnly`), a schedule's
   block its card with Properties folded under it, and **Edit in Design** goes there with the pick and the camera kept.
   Nothing is edited on this side.
+- **The pit as a schedule plays** (0123, SS6; `panels/ScheduleGround.tsx`, `viewport/minedOut.ts`): Show's Mined-out and
+  Outlines are live views, never objects or layers; Make saves them through `schedule.surface_at` and
+  `schedule.period_polygons`. The ground is one grid with every drop and when on the GPU, a frame only setting the time:
+  work nothing out as the date moves. It isn't in the engine's snap index, so whatever takes a ray (`snap`, `snapNear`,
+  `snapDown`, `objectAt`) asks `viewport.groundHit` too, and the shell is told what's dug (`playDug`, `playOver`) and
+  the hour with each ask. The shader (`minedOut.ts`) and a ray (`groundMath.ts`) find a node's height the same way:
+  change them together.
 - **Panels out of sight wait** (0133, PP1; `workspace/WhileShown.tsx`): Design's panels, the Tables side's tabs and the
   Schedule side's tree and page follow the project only while their side is in front (`OnDesign`, `OnTables`,
   `WhileShown`), then read it once when next shown. Work that must go on out of sight (the view lent, the run readied,

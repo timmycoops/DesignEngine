@@ -70,6 +70,7 @@ mod schedule_steady;
 mod schedule_trucks;
 mod schedule_blend_view;
 mod schedule_ground;
+mod schedule_ground_view;
 mod schedule_groups;
 mod schedule_held;
 mod schedule_named;
@@ -165,6 +166,7 @@ pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLine
 pub use schedule_path_pad::{LineFieldView, LineFieldsView, PathWordsView, schedule_line_fields, schedule_path_words};
 pub use schedule_path_tasks::{PathRunView, PathTaskView, PathTasksView, SortedBy, TaskDugView, TriedOrder, schedule_path_tasks, schedule_split};
 pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessView, PathUnitView, PathMapView, PathOrderView, PathsFromRates, PathsFromRatesParams, PathsView, paths_older, schedule_path_map, schedule_path_order, schedule_paths};
+pub use schedule_ground_view::{GroundView, OutlinePeriodView, OutlinesView, schedule_dug_hours, schedule_ground_view, schedule_outlines_view};
 pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolygonsParams, SurfaceAt, SurfaceAtParams};
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
 pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};

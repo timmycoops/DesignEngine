@@ -1,6 +1,7 @@
 // Typed wrappers around the Tauri commands in app/src-tauri/src/commands.rs, and decoding of the
 // compact render buffers described in app/src-tauri/src/render.rs.
 import { readRelease } from '@/panels/releaseSteps';
+import type { GroundData } from '@/viewport/groundMath';
 import { invoke } from '@tauri-apps/api/core';
 import { type LogPart, LogStore, ProjectStore } from './projectStore';
 import { running, waitingOn } from './running';
@@ -245,7 +246,7 @@ export const checkCutBySeams = (solids: string[], model: string) => invoke<Note[
  * Everything on show lying wholly inside a box on the viewport: the camera's view-projection matrix in the scene's
  * local frame (column-major) and the box's corners in normalised device coordinates.
  */
-export const objectsInBox = (matrix: number[], min: [number, number], max: [number, number]) => invoke<string[]>('objects_in_box', { matrix, min, max });
+export const objectsInBox = (matrix: number[], min: [number, number], max: [number, number]) => invoke<string[]>('objects_in_box', { matrix, min, max, now: playHour() });
 
 export type SectionKind = 'surface' | 'solid' | 'seam' | 'string' | 'selected';
 
@@ -1153,7 +1154,7 @@ export interface ScheduleResultsView {
   end_hour: number;
   levels: string[];
   units: string[];
-  processes: { name: string; unit: string; done: number; in_table: number | null; field: string }[];
+  processes: { name: string; unit: string; done: number; in_table: number | null; field: string; digs: boolean | null }[];
   unit_hours: { unit: string; worked: number; operating: number; tasks: number }[];
   periods: PeriodsView[];
   /** Why the scenario's reporting periods table doesn't read, its default used meanwhile. */
@@ -1509,6 +1510,57 @@ export interface SolidLeavesView {
   ids: string[];
   leaf: number[];
   layers: string[];
+}
+/** A schedule's starting surface, by id; null with none picked. */
+export const scheduleStartingSurface = (schedule: string) => invoke<string | null>('schedule_starting_surface', { schedule });
+
+/** A reply's JSON header, last in it with its length after, and where the header starts. */
+function headerOf<T>(buffer: ArrayBuffer): { header: T; end: number } {
+  const length = new DataView(buffer).getUint32(buffer.byteLength - 4, true);
+  const end = buffer.byteLength - 4 - length;
+  return { header: JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, end, length))) as T, end };
+}
+
+/** A run's mined-out topography for the view (0123, SS6), dropping to a block's floor as its digging starts. */
+export interface ScheduleGround extends GroundData {
+  surface: string;
+  name: string;
+  drops: number;
+  solids: number;
+  said: string[];
+  ms: number;
+}
+/** Null with no starting surface picked, or not run. */
+export async function scheduleGround(schedule: string): Promise<ScheduleGround | null> {
+  const buffer = await invoke<ArrayBuffer>('schedule_ground', { schedule });
+  if (buffer.byteLength === 0) return null;
+  const { header } = headerOf<Omit<ScheduleGround, 'base' | 'first' | 'dropStart' | 'dropZ'>>(buffer);
+  const [nodes, drops] = [header.cols * header.rows, header.drops];
+  return {
+    ...header,
+    base: new Float32Array(buffer, 0, nodes),
+    first: new Uint32Array(buffer, 4 * nodes, nodes + 1),
+    dropStart: new Float32Array(buffer, 4 * (2 * nodes + 1), drops),
+    dropZ: new Float32Array(buffer, 4 * (2 * nodes + 1 + drops), drops),
+  };
+}
+
+/** The periods the ground commands go by, as the engine names them. */
+export type GroundPeriod = 'month' | 'quarter' | 'year' | 'reporting';
+/** What a run dug in each period, outlined: each segment's two ends, the periods in order, from the view's origin. */
+export interface ScheduleOutlines {
+  positions: Float32Array;
+  /** `end` the clock hour it's on show from; `middle` where its name goes. */
+  periods: { label: string; end: number; first: number; count: number; middle: Vec3; area: number; blocks: number }[];
+  said: string[];
+  ms: number;
+}
+/** Null when not run, or stopped by a later ask; no period stops one still being worked out. */
+export async function scheduleOutlines(schedule: string, every: GroundPeriod | null): Promise<ScheduleOutlines | null> {
+  const buffer = await invoke<ArrayBuffer>('schedule_outlines', { schedule, every });
+  if (buffer.byteLength === 0) return null;
+  const { header, end } = headerOf<Omit<ScheduleOutlines, 'positions'>>(buffer);
+  return { ...header, positions: new Float32Array(buffer, 0, end / 4) };
 }
 export const scheduleSolidLeaves = (schedule: string) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule });
 /**
@@ -3418,12 +3470,27 @@ export interface SnapHit {
   label?: string;
 }
 
-export const snapRay = (origin: Vec3, direction: Vec3) => invoke<SnapHit | null>('snap_ray', { origin, direction });
+/** The clock hour a schedule plays at while its dug blocks are off show, or null: a snap, a click or a box passes over what's
+ * gone by then, as the view does (0123, SS6). */
+let playHour: () => number | null = () => null;
+export function snapAtPlayHour(of: () => number | null): void {
+  playHour = of;
+}
+let turn = 0;
+/** Which ask is the later: calls sent one after another can reach the shell in either order. Goes on rising when the page
+ * is loaded again. */
+const nextTurn = () => (turn = Math.max(turn + 1, Date.now()));
+/** The schedule the view plays, so the shell knows when each of its solids is dug; null for none. How many it has. */
+export const playDug = (schedule: string | null) => invoke<number>('play_dug', { schedule, turn: nextTurn() });
+/** The starting surface the mined-out topography stands in for on show, or null. */
+export const playOver = (surface: string | null) => invoke<void>('play_over', { surface, turn: nextTurn() });
+
+export const snapRay = (origin: Vec3, direction: Vec3) => invoke<SnapHit | null>('snap_ray', { origin, direction, now: playHour() });
 /**
  * Over empty space, the nearest thing to the cursor (decision 0044): rings of rays from one origin, nearest the cursor
  * first. The first ring with a hit gives its number and its hit nearest the camera.
  */
-export const snapRays = (origin: Vec3, rings: Vec3[][]) => invoke<[number, SnapHit] | null>('snap_rays', { origin, rings });
+export const snapRays = (origin: Vec3, rings: Vec3[][]) => invoke<[number, SnapHit] | null>('snap_rays', { origin, rings, now: playHour() });
 
 /** Where a cursor at a distance along the section and an RL snaps to the last cut, if anywhere near. */
 export const sectionPick = (along: number, rl: number, reach: number) => invoke<string | null>('section_pick', { along, rl, reach });

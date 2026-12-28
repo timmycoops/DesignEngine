@@ -154,7 +154,7 @@ export interface Workspace {
   /** Runs an engine command; reports the outcome on the status line. False if it failed. */
   run: (name: string, params: Record<string, unknown>) => Promise<boolean>;
   /** The same, handing back the run's record, or why it failed, for a panel to show. */
-  runRecord: (name: string, params: Record<string, unknown>) => Promise<{ record?: RunRecord; error?: string }>;
+  runRecord: (name: string, params: Record<string, unknown>) => Promise<{ record?: RunRecord; summary?: ProjectSummary; error?: string }>;
   /** Takes a refusal off the status line, once what it was about has changed. */
   clearRefusal: () => void;
   /** Undoes back to where undo could take off `mark` runs (`undoMark`), showing the project after: a run of several steps taken back. */

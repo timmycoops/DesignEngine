@@ -12,6 +12,7 @@ import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
+import { startingSurfaces } from './minedOut';
 import { ranOf } from './scheduleRan';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
@@ -2617,7 +2618,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   const tree = useSyncExternalStore(onTree, treeNow);
   const objects = summary?.objects ?? [];
   const inputTables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
-  const surfaces = objects.filter((o) => o.kind === 'surface');
+  const surfaces = startingSurfaces(objects);
   const part = (p: string) => view.parts.find((x) => x.part === p) ?? null;
   const set = async (p: string, id: string) => {
     const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [p]: id || null } });

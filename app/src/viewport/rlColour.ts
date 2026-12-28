@@ -80,13 +80,13 @@ const LINE_SHADE = 0.42;
 
 /**
  * Sets a material's colour to the RL bands, or the layer's colour, by uniform: switching between the two
- * or moving the bands never rebuilds the shader.
+ * or moving the bands never rebuilds the shader. `height` is the local z it's coloured by, its own unless given.
  */
-export function colourByRl(material: THREE.MeshStandardNodeMaterial, colour: number): RlUniforms {
+export function colourByRl(material: THREE.MeshStandardNodeMaterial, colour: number, height: THREE.Node<'float'> = positionLocal.z as unknown as THREE.Node<'float'>): RlUniforms {
   const u = uniforms(colour);
   // Bands from the lowest edge: whole numbers at the edges. What lies on an edge, to ON_EDGE, is in the band above
   // it, so a berm on a round RL is one colour (bands.ts; tests/bands.test.mjs does the same sums in f32).
-  material.colorNode = mix(u.layerColour, banded(positionLocal.z, u, float(ON_EDGE)), u.byRl);
+  material.colorNode = mix(u.layerColour, banded(height, u, float(ON_EDGE)), u.byRl);
   return u;
 }
 

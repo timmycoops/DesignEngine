@@ -84,7 +84,28 @@ export class SceneSync {
   private rl = '';
   onError?: (message: string) => void;
 
-  constructor(private viewport: Viewport) {}
+  /** The starting surface the mined-out topography stands in for, kept off show while it does (0123, SS6). */
+  private standsIn: string | null = null;
+
+  constructor(private viewport: Viewport) {
+    viewport.onGround = (surface) => {
+      this.standsIn = surface;
+      const summary = this.latest;
+      if (!summary) return;
+      const layers = new Map(summary.layers.map((l) => [l.id, l]));
+      for (const object of summary.objects) {
+        const shown = object.kind === 'solid' ? undefined : this.shown.get(object.id);
+        if (shown) shown.group.visible = this.isOn(object, layers);
+      }
+      this.restyle(summary);
+      this.light(summary);
+    };
+  }
+
+  /** Whether a surface, grid or seam model shows: its layer ticked, not hidden, and nothing standing in for it. */
+  private isOn(o: ObjectSummary, layers: ReadonlyMap<string, { visible: boolean }>): boolean {
+    return (layers.get(o.layer)?.visible ?? true) && !concealed(o) && o.id !== this.standsIn;
+  }
 
   /** Applies summaries one at a time, in order. Resolves to the number of surfaces newly loaded. */
   apply(summary: ProjectSummary): Promise<number> {
@@ -150,12 +171,15 @@ export class SceneSync {
       if (!o) return undefined;
       return seam(o.kind) ? `${o.geometry_key}#${this.horizons.get(id) ?? ''}#${this.variables.get(id) ?? ''}` : o.geometry_key;
     };
-    const on = (o: ObjectSummary) => (layers.get(o.layer)?.visible ?? true) && !concealed(o);
+    const on = (o: ObjectSummary) => this.isOn(o, layers);
+    // The mined-out topography goes with the starting surface it was dug out of (another project opened).
+    if (this.viewport.groundSurface && !wanted.has(this.viewport.groundSurface)) this.viewport.setGround(null);
     // Coarser versions are asked for once everything here is drawn at full detail, so making them doesn't hold up the
     // rest of the project's first frame (decision 0097).
     const later: (() => void)[] = [];
     // Before anything loads, so a surface's first frame has its bands on round RLs.
     this.viewport.originZ = summary.origin?.[2] ?? 0;
+    this.viewport.origin = summary.origin ?? [0, 0, 0];
     for (const [id, shown] of this.shown) {
       if (keyOf(id) !== shown.key && !solids.has(id)) {
         this.dropHighlight(id);
@@ -269,6 +293,11 @@ export class SceneSync {
       const shown = this.shown.get(object.id);
       return shown && !shown.seam ? [{ object, group: shown.group, range: this.viewport.zRange(shown.group) }] : [];
     });
+    // The mined-out topography in the colours of the surface it stands in for, always solid: a topography is often seen
+    // through for the blocks under it, and dug out, the ground is what's looked at.
+    const ground = this.viewport.groundShown;
+    const from = ground && summary.objects.find((o) => o.id === this.standsIn);
+    if (from) surfaces.push({ object: from, group: ground, range: this.viewport.zRange(ground) });
     const byRl = surfaces.filter((s) => s.group.visible && s.range && lookOf(display, s.object.id).colouring === 'by_rl');
     const shared: [number, number] | null =
       contours.shared && byRl.length > 0 ? [Math.min(...byRl.map((s) => s.range![0])), Math.max(...byRl.map((s) => s.range![1]))] : null;
@@ -281,7 +310,7 @@ export class SceneSync {
         byRl: look.colouring === 'by_rl',
         bands: range ? bandsOf(shared ?? range) : undefined,
         lines: contours.edge_lines,
-        opacity: look.opacity * layerOpacityOf(display, object.layer),
+        opacity: group === ground ? 1 : look.opacity * layerOpacityOf(display, object.layer),
       });
     }
     for (const [id, shown] of this.shown) {
@@ -310,7 +339,7 @@ export class SceneSync {
     const ids = new Set(this.selected);
     const objects = summary.objects.filter((o) => ids.has(o.id));
     const glowing = new Map(objects.flatMap((o) => {
-      const group = o.kind === 'solid' ? undefined : this.shown.get(o.id)?.group;
+      const group = o.kind === 'solid' ? undefined : o.id === this.standsIn ? (this.viewport.groundShown ?? undefined) : this.shown.get(o.id)?.group;
       return group ? [[o.id, group] as const] : [];
     }));
     for (const [id, group] of this.lit) if (glowing.get(id) !== group) this.viewport.setLit(group, null);

@@ -2,7 +2,7 @@
 // dug eased, and the block each unit is shown digging, for its pin.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eased, GLOW_SECONDS, MIN_SECONDS, shownFinish, shownShare, UnitTasks } from '../src/viewport/playMotion.ts';
+import { eased, GLOW_SECONDS, MIN_SECONDS, shownFinish, shownShare, shownTasks, UnitTasks } from '../src/viewport/playMotion.ts';
 
 test('a task is shown at least half a second at any speed: a 2 h dig at 100 h a second lasts 50 h, a long one its own length', () => {
   assert.equal(MIN_SECONDS, 0.5);
@@ -60,4 +60,20 @@ test('the pin found by search on a long list: 100,000 back-to-back tasks, each f
   const t0 = performance.now();
   for (let k = 0; k < n; k += 997) assert.equal(units.digging(0, 2 * k + 1, 0), n - k);
   assert.ok(performance.now() - t0 < 200);
+});
+
+test("only digging cuts a block: what's before its one dig is one task, what's after moves a pin", () => {
+  const task = (start, finish, unit, digs) => ({ start, finish, unit, digs });
+  const [drill, blast, dig, coal, rehab] = [task(0, 5, 0, false), task(5, 6, 1, false), task(10, 20, 2, true), task(20, 30, 3, true), task(40, 50, 4, false)];
+  assert.deepEqual(shownTasks([]), []);
+  assert.deepEqual(shownTasks([dig]), [dig]);
+  assert.deepEqual(shownTasks([dig, rehab]), [dig]);
+  assert.deepEqual(shownTasks([drill, blast, dig, rehab]), [task(0, 6, 0, false), dig]);
+  // Dug twice: both, whatever was done round them.
+  assert.deepEqual(shownTasks([drill, dig, coal, rehab]), [dig, coal]);
+  assert.deepEqual(shownTasks([dig, coal, task(30, 60, 2, true)]), [dig, task(20, 60, 3, true)]);
+  // Nothing digs it: its tasks, and none said to dig.
+  assert.deepEqual(shownTasks([drill, blast, rehab]), [drill, task(5, 50, 1, false)]);
+  // A task not said either way digs.
+  assert.equal(shownTasks([drill, { start: 6, finish: 7, unit: 1 }])[1].unit, 1);
 });

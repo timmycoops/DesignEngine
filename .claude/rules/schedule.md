@@ -97,5 +97,7 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   either in `SetupParts` or compared there. `kept_as_fresh` in `tests/schedule.rs` holds every view against one made
   afresh.
 - **The ground a run leaves** (`schedule_ground.rs`, 0123 SS6): a block is dug once its last task of a process that digs
-  is done, and `RunBlocks` is the one place that says so. A solid's floor is taken by `whole_skin` in `mined_out.rs`,
-  never by the way its triangles face alone: real floors have slivers, and each becomes a spike.
+  is done, and `RunBlocks` is the one place that says so (`DugSpans`; none of the processes down as digging, each
+  counts). The live ground and outlines (`schedule_ground_view.rs`) go by the same, but the live ground drops as a
+  block's digging starts, as the block itself is drawn being cut down. A solid's floor is taken by `whole_skin` in
+  `mined_out.rs`, never by the way its triangles face alone: real floors have slivers, and each becomes a spike.

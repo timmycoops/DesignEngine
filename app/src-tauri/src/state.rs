@@ -106,6 +106,41 @@ pub struct AppInner {
     /// What the Schedule side's results, traces and picks read of a schedule's run, kept until the project changes
     /// (decision 0123, SS4).
     pub traces: zd_commands::builtin::TraceCache,
+    /// What a schedule playing in the view takes off show, for snaps and picks to pass over too (decision 0123, SS6).
+    pub play: Played,
+    /// The period outlines last asked for, to stop them once others are.
+    pub outlining: Option<Arc<RunControl>>,
+}
+
+/// While a schedule plays: the hour each of its solids is dug by, and the starting surface its mined-out topography
+/// stands in for.
+#[derive(Default)]
+pub struct Played {
+    pub dug: Arc<HashMap<ObjectId, f64>>,
+    pub over: Option<ObjectId>,
+    /// The latest ask for each, by the page's own count: one that arrives late, or is slow to work out, never replaces it.
+    pub dug_turn: u64,
+    pub over_turn: u64,
+}
+
+impl Played {
+    /// What's gone from the view at the play's hour; nothing with none, as when nothing plays or dug blocks stay on show.
+    pub fn at(&self, now: Option<f64>) -> GoneAt {
+        GoneAt { dug: self.dug.clone(), over: self.over.filter(|_| now.is_some()), now }
+    }
+}
+
+/// What a schedule playing has taken off show by an hour.
+pub struct GoneAt {
+    dug: Arc<HashMap<ObjectId, f64>>,
+    over: Option<ObjectId>,
+    now: Option<f64>,
+}
+
+impl GoneAt {
+    pub fn has(&self, id: &ObjectId) -> bool {
+        self.over == Some(*id) || self.now.is_some_and(|now| self.dug.get(id).is_some_and(|dug| *dug <= now))
+    }
 }
 
 /// A case kept at a step: its table, the case as saved, and as edited where there are edits.
@@ -160,7 +195,7 @@ fn next_log_session() -> u64 {
 impl AppInner {
     pub fn new(session: Session, path: Option<PathBuf>) -> Self {
         let locked_by = session.locked_by();
-        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default() }
+        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default(), play: Played::default(), outlining: None }
     }
 
     pub fn handle(&mut self) -> u32 {
@@ -370,7 +405,12 @@ impl SolidCaster {
 
     /// Nearest hit on a solid that isn't hidden, and which solid it is.
     pub fn cast(&self, from: [f64; 3], direction: [f64; 3], hidden: &HashSet<ObjectId>) -> Option<(ObjectId, [f64; 3])> {
-        self.caster.cast_where(from, direction, |triangle| !hidden.contains(&self.solid_of(triangle))).map(|(triangle, hit)| (self.solid_of(triangle), hit))
+        self.cast_past(from, direction, |id| hidden.contains(id))
+    }
+
+    /// Nearest hit on a solid `pass` doesn't pass over, and which solid it is.
+    pub fn cast_past(&self, from: [f64; 3], direction: [f64; 3], pass: impl Fn(&ObjectId) -> bool) -> Option<(ObjectId, [f64; 3])> {
+        self.caster.cast_where(from, direction, |triangle| !pass(&self.solid_of(triangle))).map(|(triangle, hit)| (self.solid_of(triangle), hit))
     }
 }
 
@@ -570,6 +610,18 @@ mod tests {
         s.set_objects_visible(&[upper, lower], true);
         assert_eq!(solid_layer_keys(s.project()), drawn, "shown again, the same key, so nothing is fetched");
         assert_eq!(caster.cast(from, down, s.project().hidden()).unwrap().0, upper);
+
+        // Played, the upper dug by hour 10 and the lower by 20: passed over from then on, not before, and never with no
+        // hour. The starting surface under the mined-out topography goes only while there's an hour.
+        let play = Played { dug: Arc::new(HashMap::from([(upper, 10.0), (lower, 20.0)])), over: Some(lower), ..Default::default() };
+        let at = |now| {
+            let gone = play.at(now);
+            caster.cast_past(from, down, |id| gone.has(id) && gone.over != Some(*id)).map(|(id, _)| id)
+        };
+        assert_eq!((at(Some(9.9)), at(Some(10.0)), at(None)), (Some(upper), Some(lower), Some(upper)));
+        assert!(play.at(Some(0.0)).has(&lower) && !play.at(None).has(&lower));
+        let played = Played { over: None, ..play };
+        assert!(caster.cast_past(from, down, |id| played.at(Some(20.0)).has(id)).is_none());
     }
 
     /// A layer's solids by plan tile: a change to one changes its tile's key alone, and a solid moved into another tile

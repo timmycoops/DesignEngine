@@ -196,7 +196,7 @@ export async function runChecks(
     }
   } catch (e) {
     results.error = `${String(e)}, after ${lines.at(-1) ?? 'nothing'}`;
-    results.failed_before = lines.filter((l) => l.includes('FAILED'));
+    results.failed_before = lines.filter((l) => /FAILED|: NO\b/.test(l));
     log(`error: ${String(e)}`);
   }
 
