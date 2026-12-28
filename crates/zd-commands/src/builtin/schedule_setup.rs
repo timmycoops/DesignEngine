@@ -13,8 +13,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::recipe::{OWNER, owner_of};
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, Object, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn, is_owned_part};
+use zd_sched::TruckShare;
 
-use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER};
+use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULES_LAYER, share_from, share_kept, share_of};
 use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -556,6 +557,9 @@ pub struct SetScheduleParams {
     /// Whether its trucks limit it (0136), or are only counted.
     #[serde(default)]
     pub truck_limit: Option<bool>,
+    /// Who has them when there aren't enough, after coal: `soonest` or `evenly`.
+    #[serde(default)]
+    pub truck_share: Option<String>,
 }
 
 /// How a scenario may be blended, as a schedule holds it and in words.
@@ -572,7 +576,7 @@ impl Command for SetSchedule {
             name: Self::NAME,
             summary: "Change which tables a schedule reads: the table scheduled, processes, rates, equipment, calendars, downtime, dependencies, groups; its starting surface; and the blender's products, prices, feed, plant, stockpiles and washability; and its trucks and cycle times, and whether they limit it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off"), Field::new("made_by", FieldType::Text, "What its products are made by: rank (1 first), or price (the most money, by its prices)"), Field::new("truck_limit", FieldType::Text, "Whether its trucks limit it (true) or are only counted (false)")],
+            params: vec![Field::new("parts", FieldType::Text, "Each part to a table's id, or none to take it off"), Field::new("layer", FieldType::Text, "Its results' layer"), Field::new("blend", FieldType::Text, "How it's blended: automatic, by hand or off"), Field::new("made_by", FieldType::Text, "What its products are made by: rank (1 first), or price (the most money, by its prices)"), Field::new("truck_limit", FieldType::Text, "Whether its trucks limit it (true) or are only counted (false)"), Field::new("truck_share", FieldType::Text, "Who has its trucks when there aren't enough, after coal: soonest (the waste needed soonest first) or evenly")],
             outputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule, its tables changed")],
         }
     }
@@ -627,6 +631,14 @@ impl Command for SetSchedule {
         if let Some(on) = p.truck_limit {
             next.truck_limit = on;
             said.push(format!("truck limit {}", if on { "on" } else { "off" }));
+        }
+        if let Some(w) = &p.truck_share {
+            let share = share_from(w)?;
+            next.truck_share = share_kept(share).into();
+            said.push(match share {
+                TruckShare::Soonest => "trucks to coal, then the waste needed soonest".into(),
+                TruckShare::Evenly => "trucks to coal, then waste shared evenly".into(),
+            });
         }
         if next == **s {
             return Err(CommandError::Invalid(format!("{} reads those tables already", o.name)));
@@ -1039,6 +1051,8 @@ pub struct ScheduleSetupView {
     pub made_by: String,
     /// Whether its trucks limit it (0136).
     pub truck_limit: bool,
+    /// Who has them when there aren't enough, after coal: `soonest` or `evenly`.
+    pub truck_share: &'static str,
     pub parts: Vec<SetupPartView>,
     pub table: Option<ScheduledView>,
     pub tables: Vec<SetupTableView>,
@@ -1206,7 +1220,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
         let (e, d, k, g, pa, so) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"), get("sorts"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g, trucks: get("trucks"), cycles: get("cycles"), truck_limit: s.truck_limit };
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g, trucks: get("trucks"), cycles: get("cycles"), truck_limit: s.truck_limit, truck_share: share_of(s) };
         match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1250,7 +1264,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         })
         .collect();
     params.sort_by_key(|a| a.name.to_lowercase());
-    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), truck_limit: s.truck_limit, parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
+    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), truck_limit: s.truck_limit, truck_share: share_of(s).word(), parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
 }
 
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of
@@ -1367,7 +1381,7 @@ pub(super) fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: Obj
     let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
     let table_object = project.object(s.table.expect("needed")).expect("found");
     let (rates, paths) = instead.unwrap_or((r, pa));
-    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g, trucks: table_named(s.trucks), cycles: table_named(s.cycles), truck_limit: s.truck_limit };
+    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g, trucks: table_named(s.trucks), cycles: table_named(s.cycles), truck_limit: s.truck_limit, truck_share: share_of(s) };
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     Ok((o, table_object, t, checked))
 }

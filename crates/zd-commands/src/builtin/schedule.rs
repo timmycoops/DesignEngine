@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use zd_core::{Body, Change, ObjectId, ObjectKind, Table};
 use zd_sched::calendar::when;
 use zd_sched::periods::event_log;
-use zd_sched::{SetupTables, amount};
+use zd_sched::{SetupTables, TruckShare, amount};
 
 use super::schedule_held::SetupParts;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
@@ -165,6 +165,10 @@ pub struct RunScheduleParams {
     pub cycles: Option<ObjectId>,
     #[serde(default)]
     pub truck_limit: Option<bool>,
+    /// How they're shared when there aren't enough: `soonest`, the waste needed soonest first, or `evenly`; the schedule's
+    /// own where it isn't said, else soonest.
+    #[serde(default)]
+    pub truck_share: Option<String>,
     /// The schedule's name, which its tables' names start with: the schedule's own, else Schedule.
     #[serde(default)]
     pub name: Option<String>,
@@ -192,6 +196,7 @@ struct Picked {
     trucks: Option<ObjectId>,
     cycles: Option<ObjectId>,
     truck_limit: bool,
+    truck_share: TruckShare,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
     again: bool,
     /// The schedule run, whose own its tables are (0130); none for a run of loose tables.
@@ -229,11 +234,36 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         trucks: of(p.trucks, |s| s.trucks),
         cycles: of(p.cycles, |s| s.cycles),
         truck_limit: p.truck_limit.unwrap_or_else(|| schedule.as_ref().is_some_and(|(_, s)| s.truck_limit)),
+        truck_share: match &p.truck_share {
+            Some(w) => share_from(w)?,
+            None => schedule.as_ref().map(|(_, s)| share_of(s)).unwrap_or_default(),
+        },
         again: schedule.is_some(),
         schedule: p.schedule,
         name,
         layer,
     })
+}
+
+/// Days in words, to a tenth: `0.5 days`, `1 day`, `12 days`.
+pub(super) fn days_said(days: f64) -> String {
+    let d = (days * 10.0).round() / 10.0;
+    format!("{d} {}", if d == 1.0 { "day" } else { "days" })
+}
+
+/// How a schedule's trucks are shared, as it holds it.
+pub(crate) fn share_of(s: &zd_core::Schedule) -> TruckShare {
+    TruckShare::from_word(&s.truck_share).unwrap_or_default()
+}
+
+/// How a schedule holds it: the usual way, needed soonest, as nothing.
+pub(crate) fn share_kept(share: TruckShare) -> &'static str {
+    if share == TruckShare::default() { "" } else { share.word() }
+}
+
+/// The same from a word a person or a script gave.
+pub(crate) fn share_from(word: &str) -> Result<TruckShare, CommandError> {
+    TruckShare::from_word(word).ok_or_else(|| CommandError::Invalid(format!("trucks shared {word:?}: soonest or evenly")))
 }
 
 fn attr_is(a: &zd_core::Attributes, key: &str, value: &str) -> bool {
@@ -263,6 +293,7 @@ pub(crate) struct Given<'a> {
     pub trucks: Option<&'a Table>,
     pub cycles: Option<&'a Table>,
     pub truck_limit: bool,
+    pub truck_share: TruckShare,
 }
 
 /// The project's parameter tables by name, for setup cells like `Area settings › lag_days` (0122, D2b).
@@ -360,6 +391,7 @@ impl Worked {
             trucks: self.trucks.as_ref().or(g.trucks),
             cycles: self.cycles.as_ref().or(g.cycles),
             truck_limit: g.truck_limit,
+            truck_share: g.truck_share,
         }
     }
 }
@@ -508,6 +540,7 @@ impl Command for RunSchedule {
                 Field::new("name", FieldType::Text, "The schedule's name"),
                 Field::new("layer", FieldType::Text, "The layer its tables go on"),
                 Field::new("truck_limit", FieldType::Text, "Whether the trucks limit it: true or false; the schedule's own where it isn't said"),
+                Field::new("truck_share", FieldType::Text, "Who has them when there aren't enough, after coal: soonest (the waste needed soonest first) or evenly; the schedule's own where it isn't said"),
             ],
             outputs: vec![
                 Field::object("output", ObjectKind::Table, "The output schedule: a row a unit on a task, what it did, its hours, rate, when it started and finished and why; its periods cut from it when shown"),
@@ -559,6 +592,7 @@ impl Command for RunSchedule {
             trucks: trucks.cloned(),
             cycles: cycles.cloned(),
             truck_limit: picked.truck_limit,
+            truck_share: picked.truck_share,
         };
         let checked = inputs.setups().check(inputs.project(), table_object, &parts, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = checked.said.clone();
@@ -618,6 +652,7 @@ impl Command for RunSchedule {
             trucks: picked.trucks,
             cycles: picked.cycles,
             truck_limit: picked.truck_limit,
+            truck_share: share_kept(picked.truck_share).into(),
             ..Default::default()
         };
         attributes.insert(SETUP_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(super::schedule_path_tasks::setup_ran(inputs.project(), &setup)));
@@ -688,6 +723,11 @@ impl Command for RunSchedule {
         }
         if let (Some(h), Some(ran)) = (haulage, &trucks_ran) {
             lines.extend(trucks_said(h, ran, fleet, events, end));
+        }
+        if let Some(free) = done.free_end {
+            let late = (end - free) / 24.0;
+            let by = if late.abs() < 0.05 { "the same day as".to_string() } else { format!("{} {} than", days_said(late.abs()), if late > 0.0 { "later" } else { "sooner" }) };
+            lines.push(format!("It ends {by} it would with no truck limit, on {}", when(line.at(free))));
         }
         for &u in &done.short {
             lines.push(format!("{}: passed over tasks it would have left unfinished, short of trucks, when it or they left", fleet.units[u].name));

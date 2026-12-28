@@ -50,7 +50,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   and change in hours. A unit's `turns` never goes back, or a finish timed for its last job passes for this one's. A task's quantity
   is cut by the hours it was **dug**, never by its unit's operating hours: use `TaskSpans::dug`, `cut` or `each_share`, and nothing
   else, wherever a task is split by date. How far each fleet was shared is kept on the output (`trucks ran`), and is left out of
-  Properties for its size. A grouping may be named in a cycle time's `where`.
+  Properties for its size. A grouping may be named in a cycle time's `where`. After coal, trucks go to the waste needed soonest
+  (`Schedule.truck_share`, `Haulage::in_line`): the free run is placed first and gives the line, so each task then has a place of its
+  own, while evenly has a place a priority: test anything new both ways (`TruckShare::ALL`). `steady.rs` finds the fewest steady trucks and
+  writes nothing; its answers are whole runs, so they must stay equal to a run with that number typed in.
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.

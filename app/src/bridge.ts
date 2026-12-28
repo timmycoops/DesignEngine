@@ -988,6 +988,8 @@ export interface ScheduleSetupView {
   made_by: 'rank' | 'price';
   /** Whether its trucks limit it, or are only counted (0136). */
   truck_limit: boolean;
+  /** Who has them when there aren't enough, after coal: the waste needed soonest, or each short alike. */
+  truck_share: 'soonest' | 'evenly';
   parts: SetupPartView[];
   table: ScheduledView | null;
   tables: SetupTableView[];
@@ -1161,7 +1163,7 @@ export interface ScheduleResultsView {
   fields_said: string[];
   fields_part: string | null;
   /** Its truck fleets, and whether they limited the run or were only counted; none for a run with no Trucks table. */
-  trucks: { limited: boolean; fleets: string[] } | null;
+  trucks: { limited: boolean; share: 'soonest' | 'evenly'; fleets: string[] } | null;
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];

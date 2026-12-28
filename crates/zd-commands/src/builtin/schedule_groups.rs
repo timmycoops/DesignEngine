@@ -131,6 +131,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         trucks: None,
         cycles: None,
         truck_limit: false,
+        truck_share: Default::default(),
     };
     let worked = match work_out(given, project) {
         Ok(w) => w,

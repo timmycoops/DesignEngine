@@ -186,6 +186,18 @@ impl UnitClock {
         runs
     }
 
+    /// The clock of `n` machines on the hours of this one.
+    pub(crate) fn times(&self, n: f64) -> UnitClock {
+        let days: Vec<DayHours> = self.days.iter().map(|d| d.scaled(n)).collect();
+        let mut total = 0.0;
+        let mut cum = Vec::with_capacity(days.len());
+        for d in &days {
+            cum.push(total);
+            total += d.operating;
+        }
+        UnitClock { days, cum }
+    }
+
     /// A clock from its operating runs, as [`UnitClock::operating_runs`] gave them: its operating hours to any time are
     /// the first clock's, to the last bit (the days are added in the same order). Only operating hours are kept.
     pub fn from_operating_runs(runs: &[(usize, usize, f64)]) -> UnitClock {

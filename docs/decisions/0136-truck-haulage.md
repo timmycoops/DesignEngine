@@ -1,7 +1,8 @@
 # 0136 — Truck haulage: a schedule limited by the trucks there are
 
 Date: 2026-12-28 · Status: accepted (Tim, 2026-12-28: "Yep add it to the plan and start TH1", to the Truck haulage plan on the
-Build Plan and its recommended answers)
+Build Plan and its recommended answers). Added the same day, "Yep add all three to the plan and start building": trucks sent to the
+waste needed soonest, the fewest steady trucks found, and a fewest number of trucks for a digger (6, 12 and 13).
 
 Settles item 12 of 0100. Amends 0130 (a scenario's parts).
 
@@ -20,13 +21,21 @@ its blocks finish later, what they release starts later, and the coal, the blend
 4. **A block with no cycle time stops a limited run**, and is named. It's never taken as no trucks needed.
 5. **Trucks are shared again whenever something changes**: a block started or finished, a digger's hours or a fleet's number. A
    month's pool of truck hours would let the start of a month use more trucks than the mine has.
-6. **Coal goes first, then waste evenly**: each waste digger is short by the same proportion. A unit may have a place of its own.
+6. **Coal goes first, then the waste needed soonest.** A digger ahead of its dragline gives its trucks to one that isn't. A
+   scenario may share them evenly instead, each waste digger short by the same proportion, as the first build did. A unit may
+   have a place of its own.
 7. **A digger short of trucks digs at its rate for part of its hours and waits the rest.** Dug and waited add up to its
    operating hours, and the waiting is reported.
 8. **Paths and dependencies are as they were.** Trucks only say how fast a block is dug, never which block is next.
 9. **It's one run.** What a late block holds up starts late in the same run; there's nothing to run twice.
 10. **Everything that reads a schedule reads the limited one**: periods, reporting fields, play, the surface at a date and the blend.
-11. **The file version moves from 13 to 14.**
+11. **The file version moves from 13 to 14**, and to 15 for how trucks are shared. A scenario saved at 14 with trucks is told `evenly`,
+    so it runs again as it ran.
+12. **The steady number is found, not guessed.** A mine keeps one number of trucks; 60 one month and 30 the next isn't real. The
+    scenario is run at one number after another, each held from start to finish, for the fewest that end within so many days of
+    no limit. Nothing is written.
+13. **A digger may have a fewest number of trucks.** Given fewer it stands and they stay with the fleet for that hour; the first in
+    line digs with what there is, so nothing hangs.
 
 **Left out:** haul routes, queueing worked out, two sizes of truck under one digger, and choosing blocks to suit the trucks.
 Dumps need their own plan; when a haul is worked out it fills in the same cycle times.
@@ -36,6 +45,12 @@ Dumps need their own plan; when a haul is worked out it fills in the same cycle 
 A digger at its rate keeps `rate ÷ load × cycle ÷ 60` trucks busy: 1,000 BCM/h into 100 BCM trucks on 30 minutes is 5. A
 fleet has its trucks × their hours × availability × use. When its units want more, those first in line are served in full and
 those where it runs out share what's left. One given 0.8 of its trucks digs 0.8 of its operating hours.
+
+**When a block is needed** comes from the schedule with no limit, run first. Trucked waste is needed by the latest it can
+finish with everything that waits for it still starting when it did there: the dragline on it, the coal under it, the next
+block along, each less its lag. Dragline waste, coal and what nothing waits for are needed when that schedule had them done. So a
+block is never needed before the diggers alone could have it done. The line is made once, by that hour, and the limited run
+goes down it. A digger's own next block isn't counted as waiting: it was tried on 300 made-up pits and changed next to nothing.
 
 A unit whose fleet hasn't come yet starts nothing on trucks and looks again when it does. One due to leave passes over a block it
 couldn't finish in time, short of trucks, as it does without them.
@@ -69,7 +84,40 @@ couldn't finish in time, short of trucks, as it does without them.
   | On, short all the way | 3.7 s | 1.03 s |
   | On, short, three diggers leaving | 4.0 s | not timed |
 
+- **Steady trucks** (branch `schedule/steady-trucks`, TH2a): `truck_share` on `schedule.set` and `schedule.run` (`soonest` or
+  `evenly`), `fewest trucks` on Equipment, and `schedule_steady_trucks`, in Python `steady_trucks(scenario, fleet, days)`. The output
+  has each task's place in line and when it was needed by, and the run says how much later it ends than with no limit.
+  The page is TH2b.
+
+  Tests: 6 more by hand in the engine: who goes first and when each is done, by what waits and not the order dug; what's
+  needed worked back through waste in front, with a lag and part way through; a digger with too few trucks standing; and the
+  fewest trucks for five allowances. The number found, run, ends when it said, and one fewer is too late, both ways of
+  sharing. TH1's cases hold both ways: trucks to spare change nothing, hours never pass what there were and quantities add
+  back. Through the commands, a month read back from the kept output, and a file of version 14 brought up. The tests found one
+  fault: half a day later was said as "1 days".
+
+  What it does, on a made-up pit of 288 tasks with 7 to 8 trucks a digger. No limit needs 28 trucks at its busiest:
+
+  | Trucks all the way | Later, needed soonest | Later, evenly |
+  |---|---|---|
+  | 23 | 0 days | 13 days |
+  | 19 | 0 days | 45 days |
+  | 18 | 10 days | 57 days |
+  | 17 | 25 days | 70 days |
+
+  On 300 other made-up pits it took 17 to 19 % fewer trucks (the median) to end within a week of no limit, and never more. At 65 % of
+  the busiest number it ended about 4 weeks sooner than evenly (the median), and later than evenly in 2, by a day at most.
+
+  Timings, release, the same 280,000 tasks: limit off 3.5 s; needed soonest with trucks to spare 4.0 s, short all the way 4.1 s, short
+  with three diggers leaving 4.2 s; evenly short 3.6 s. The fewest steady trucks, 13 whole runs side by side, 4.3 s.
+
 ## Known limits
+
+- Needed soonest is a rule, not an optimiser. With a fleet far too small from start to finish it gains nothing and may end a little
+  later than evenly: on the 280,000 tasks with a third of the trucks wanted, 131 days in 36 years.
+- Needed by is when the schedule with no limit needed it. It isn't worked out again as the limited one falls behind.
+- The finder tries whole numbers of one fleet, its other fleets as they are, and it answers for the whole run, not a year of it.
+- Trucks a digger stands without, for want of its fewest, aren't offered to those after it in that hour.
 
 - A digger's rate must be what it digs with a truck always under it. One that already allows for waiting counts the wait twice.
 - A block keeps the cycle time of the day it started, however long it takes.
