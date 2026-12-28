@@ -15,7 +15,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
-use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, Task, release_logic, tasks_without};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, Task, TruckShare, release_logic, tasks_without};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
@@ -41,6 +41,10 @@ pub(crate) struct SetupParts {
     pub sets: Option<Arc<Table>>,
     pub names: Option<Arc<Table>>,
     pub groups: Option<Arc<Table>>,
+    pub trucks: Option<Arc<Table>>,
+    pub cycles: Option<Arc<Table>>,
+    pub truck_limit: bool,
+    pub truck_share: TruckShare,
 }
 
 impl SetupParts {
@@ -60,6 +64,10 @@ impl SetupParts {
             groups: self.groups.as_deref(),
             places,
             params: Some(params),
+            trucks: self.trucks.as_deref(),
+            cycles: self.cycles.as_deref(),
+            truck_limit: self.truck_limit,
+            truck_share: self.truck_share,
         }
     }
 
@@ -75,6 +83,10 @@ impl SetupParts {
             && same_table(&self.sets, &o.sets)
             && same_table(&self.names, &o.names)
             && same_table(&self.groups, &o.groups)
+            && same_table(&self.trucks, &o.trucks)
+            && same_table(&self.cycles, &o.cycles)
+            && self.truck_limit == o.truck_limit
+            && self.truck_share == o.truck_share
     }
 }
 
@@ -412,7 +424,7 @@ impl SetupCache {
                 (sum[0], sum[1], *n) = (sum[0] + s.top[0], sum[1] + s.top[1], *n + 1);
             }
             *placed.borrow_mut() = Some(leaves);
-            sums.into_iter().map(|(s, n)| (n > 0).then(|| [s[0] / n as f64, s[1] / n as f64])).collect()
+            sums.into_iter().map(|(s, n)| (n > 0).then_some([s[0] / n as f64, s[1] / n as f64])).collect()
         };
         let given = worked.tables(given);
         let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), PathTables { paths: given.paths, sorts: given.sorts, centres: Some(&centres) });

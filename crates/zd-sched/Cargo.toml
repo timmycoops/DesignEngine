@@ -9,3 +9,4 @@ publish.workspace = true
 [dependencies]
 zd-core.workspace = true
 chrono.workspace = true
+highs.workspace = true

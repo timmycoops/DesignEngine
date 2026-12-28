@@ -63,6 +63,9 @@ meshopt = "0.7.0"
 # Calendar dates for the scheduler (decision 0100, decision 9): already in the build through other crates, now direct.
 # Dates only, no clock or time zone.
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+# HiGHS for the blender's linear programmes (decision 0100, decision 9; 0135). Built from its C++ source with CMake;
+# its bindings are made at build time, which needs libclang (LIBCLANG_PATH where it isn't found by itself).
+highs = "2.4.0"
 
 # Starlark without serde_json's `arbitrary_precision`, which it asks for and Cargo would turn on across the whole build,
 # breaking every untagged or flattened number the app reads (decision 0077; vendor/starlark/ZOVLYN.md).

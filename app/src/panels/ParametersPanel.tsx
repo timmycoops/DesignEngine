@@ -1050,16 +1050,16 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
                     </Select>
                   </td>
                   <td className="border-b border-border px-0.5 whitespace-nowrap">
-                    <Select value={addUpChoice(f.rule) ?? ''} aria-label={`${f.name}: adds up`} onChange={(e) => setField(i, withAddUp(f, e.target.value as AddUpChoice, densities, volumeField))}>
+                    <Select value={addUpChoice(f.rule, volumeField) ?? ''} aria-label={`${f.name}: adds up`} onChange={(e) => setField(i, withAddUp(f, e.target.value as AddUpChoice, densities, volumeField))}>
                       {/* A rule a column of units can't work (set outside this picker) shows in its own words until changed. */}
-                      {addUpChoice(f.rule) === undefined && <option value="">{ruleWords(f.rule)}</option>}
+                      {addUpChoice(f.rule, volumeField) === undefined && <option value="">{ruleWords(f.rule)}</option>}
                       {ADD_UPS.map((a) => (
                         <option key={a} value={a}>
                           {ADD_UP_LABELS[a]}
                         </option>
                       ))}
                     </Select>
-                    {addUpChoice(f.rule) === 'mass' && (
+                    {addUpChoice(f.rule, volumeField) === 'mass' && (
                       <Select
                         className="ml-1"
                         value={densityOf(f.rule) ?? ''}

@@ -429,11 +429,72 @@ impl PySession {
 
     /// A scenario's output cut into periods, `by` month, quarter, year or reporting (its reporting periods), as By period
     /// shows it: `labels`, `from`, `to`, each process's work (`processes[name]` with `unit` and `values`), each unit's
-    /// hours `worked` and `operating`, each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`.
+    /// hours `worked` and `operating`, each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`, and
+    /// `trucks` (None with no Trucks table, 0136): `limited`, each fleet's truck hours `there`, `used` and `short` and the
+    /// trucks `wanted`, and the operating hours each unit `waited`. `run("schedule.set", schedule=..., truck_limit=True)`
+    /// limits the runs from then on by the trucks; without it they're only counted.
     #[pyo3(signature = (scenario, by="reporting"))]
     fn output_periods(&self, py: Python<'_>, scenario: &str, by: &str) -> PyResult<Py<PyAny>> {
         let v = zd_commands::builtin::named_periods(self.inner.project(), scenario, by).map_err(CommandError::new_err)?;
         to_py(py, &json!(v))
+    }
+
+    /// A scenario's blend (decision 0135), as `run("schedule.blend", schedule=...)` last wrote it: `blended` (false, and
+    /// nothing else, until it has been), the periods it was `by`, what has `changed` since (None while it's as it was),
+    /// how it's blended (`mode`: empty as things change, `by hand` or `off`), and its tables as `object` gives them:
+    /// `products`, `specs`, `coal` and `fractions`, `campaigns` where it has a plant, `plant`, `piles` and `balance`
+    /// where that has a feed rate, and with it by price `worth`, the plan by price beside the same by rank. Products are made by rank, or by price once `run("schedule.set", schedule=...,
+    /// made_by="price")` says so; with prices, `products` has each one's `Price` and `Value` in $ whichever it is.
+    fn blend(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let state = zd_commands::builtin::schedule_blend_state(project, id).map_err(CommandError::new_err)?;
+        if !state.blended {
+            return to_py(py, &json!({ "blended": false }));
+        }
+        let mut v = json!(state);
+        let plan = std::iter::once(zd_commands::builtin::CAMPAIGNS_TABLE).chain(zd_commands::builtin::RUN_TABLES).chain([zd_commands::builtin::WORTH_TABLE]).filter_map(|what| Some((what, zd_commands::builtin::blend_table(project, id, what)?)));
+        for (what, t) in zd_commands::builtin::blend_tables(project, id).into_iter().chain(plan) {
+            v[what.trim_start_matches("blend ")] = table_json(t);
+        }
+        to_py(py, &v)
+    }
+
+    /// A scenario's coal blended with `product` at each of `prices` ($ a tonne, up to nine), every other product at its own
+    /// price: nothing is written. `by` is the periods, as `schedule.blend` has them; none given, as it was last blended. Each
+    /// of `tries` has its `price`, then `by_price` and `by_rank`, a product each of `products`: `made`, `value` and `short`
+    /// (of its least), with `washing` and `worth` over the run; `rank_kept` where by rank is worth more.
+    #[pyo3(signature = (scenario, product, prices, by=""))]
+    fn try_prices(&self, py: Python<'_>, scenario: &str, product: &str, prices: Vec<f64>, by: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let tries = zd_commands::builtin::schedule_try_prices(project, id, by, product, &prices).map_err(CommandError::new_err)?;
+        to_py(py, &json!(tries))
+    }
+
+    /// The fewest of a scenario's trucks that can be held from start to finish and end within each of `days` of when it would
+    /// with no limit (decision 0136): nothing is written. `fleet` is one of its fleets, its only one where none is given. The
+    /// answer has `no_limit` (when it ends), `busiest` (the most working at once with no limit), `fewest` (for each of
+    /// `days`, `trucks`, none where no number does it) and `tried`, each number run: `trucks`, `finish`, `later` (days),
+    /// `undone`, `waited` (operating hours) and `used` (the share of the fleet's hours).
+    #[pyo3(signature = (scenario, fleet="", days=vec![3.0, 7.0, 14.0, 30.0], share="", also=vec![]))]
+    fn steady_trucks(&self, py: Python<'_>, scenario: &str, fleet: &str, days: Vec<f64>, share: &str, also: Vec<usize>) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let steady = py.detach(|| zd_commands::builtin::schedule_steady_trucks(self.inner.setups(), project, id, fleet, share, &days, &also)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(steady))
+    }
+
+    /// A scenario run with a fleet at each of `sizes` from start to finish, up to nine, beside no limit (decision 0136): nothing
+    /// is written. `fleet` and `share` as `steady_trucks` has them. `no_limit` and each of `tries` have `trucks`, `finish`,
+    /// `later` (days), `undone`, `waited` (operating hours), `used` (the share of the fleet's hours) and `coal`, the tonnes in
+    /// the first `months`; `sooner` and `more_coal` are the days and tonnes one more truck gains.
+    #[pyo3(signature = (scenario, sizes, fleet="", share=""))]
+    fn try_fleet(&self, py: Python<'_>, scenario: &str, sizes: Vec<usize>, fleet: &str, share: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let tries = py.detach(|| zd_commands::builtin::schedule_try_fleet(self.inner.setups(), project, id, fleet, share, &sizes)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(tries))
     }
 
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
@@ -621,6 +682,52 @@ impl PySession {
         let id = object_id(dataflow)?;
         let (tables, flow) = py.detach(|| self.inner.add_waste_allocation(id)).map_err(|e| CommandError::new_err(e.to_string()))?;
         to_py(py, &json!({ "tables": tables.iter().map(|t| t.to_string()).collect::<Vec<_>>(), "dataflow": flow.to_string() }))
+    }
+
+    /// Fills a table's washability from its seam model's grids (decision 0135): `cuts` lightest first, each `(density, yield
+    /// grid, ash grid)` by code, cumulative floats, and the raw ash's grid, blank where the
+    /// heaviest cut floats nearly all the coal. Run the table to fill it in. Gives back the id of
+    /// the row dataflow whose formula makes the fractions.
+    #[pyo3(signature = (table, cuts, raw_ash, name="Wash"))]
+    fn add_washability(&mut self, py: Python<'_>, table: &str, cuts: Vec<(f64, String, String)>, raw_ash: &str, name: &str) -> PyResult<String> {
+        let id = object_id(table)?;
+        let grids = zd_commands::builtin::WashGrids {
+            name: name.to_string(),
+            cuts: cuts.into_iter().map(|(density, floats, ash)| zd_commands::builtin::WashCut { density, floats, ash }).collect(),
+            raw_ash: raw_ash.to_string(),
+        };
+        py.detach(|| self.inner.add_washability(id, &grids)).map(|id| id.to_string()).map_err(|e| CommandError::new_err(e.to_string()))
+    }
+
+    /// Puts a plant on a table that has washability ("Plant step plan", 0135): the yield and ash it makes of each record at
+    /// each of `densities`, from a parameter table of the plant's numbers. `wash` names the fraction set where there are
+    /// several; `feed` and `clean` are the columns of the ROM coal fed and of it without its stone, in air-dried tonnes.
+    /// Change the numbers, then run the table. Gives back the ids: `dataflow` and `numbers`.
+    #[pyo3(signature = (table, densities, name="Plant", wash=None, feed="ROM\\Coal\\tonnes_ad", clean="ROM\\Clean coal\\tonnes_ad"))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_plant(&mut self, py: Python<'_>, table: &str, densities: Vec<f64>, name: &str, wash: Option<String>, feed: &str, clean: &str) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        let step = zd_commands::builtin::PlantStep { name: name.to_string(), densities, wash, feed: feed.to_string(), clean: clean.to_string() };
+        let (flow, numbers) = py.detach(|| self.inner.add_plant(id, &step)).map_err(|e| CommandError::new_err(e.to_string()))?;
+        to_py(py, &json!({ "dataflow": flow.to_string(), "numbers": numbers.to_string() }))
+    }
+
+    /// The plants on a table: each one's `name`, `dataflow`, `numbers` and `densities`. Change its densities with the command
+    /// `table.plant_densities`.
+    fn plants(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let id = object_id(table)?;
+        match self.inner.project().object(id).map(|o| &o.body) {
+            Some(zd_core::Body::Table(t)) => to_py(py, &json!(zd_commands::builtin::plants_on(self.inner.project(), t))),
+            _ => Err(CommandError::new_err("not a table")),
+        }
+    }
+
+    /// What a table's plant (its `dataflow`) makes of the coal under `node`, a value a level from the top, that fits `when`: its
+    /// yield, ash and tonnes at each density, a perfect cut of the same coal, and what it keeps of each density fraction.
+    #[pyo3(signature = (table, dataflow, node=Vec::new(), when=std::collections::BTreeMap::new()))]
+    fn plant_made(&self, py: Python<'_>, table: &str, dataflow: &str, node: Vec<String>, when: std::collections::BTreeMap<String, String>) -> PyResult<Py<PyAny>> {
+        let made = zd_commands::builtin::plant_made(self.inner.project(), object_id(table)?, object_id(dataflow)?, &node, &when).map_err(CommandError::new_err)?;
+        to_py(py, &json!(made))
     }
 
     /// One block's column after each of a dataflow's steps (decision 0072): `params` as `reserves.run` takes them, the block

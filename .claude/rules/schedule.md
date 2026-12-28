@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic).
+(release logic), 0135 (the coal blender), 0136 (trucks).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -48,6 +48,42 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   `part_of`, `set_part` and the setup page's list (`schedule_setup.rs`), `PART_WORDS`, `TREE_PARTS`, the parts a run marks
   itself by (`setup` in `schedule.rs`, or its dates read as out of date at once), and the app's `OWNED_PARTS` and
   `partOfCheck`; and it moves the file version (`exchange.md`).
+- **Trucks** (`trucks.rs`, `Sharing` in `sequence.rs`, 0136). Trucks and Cycle times are the scenario's own (`TRUCK_PARTS`), made when
+  asked for; `Schedule.truck_limit` is the switch. Off, the schedule is to the bit what it is with no trucks, and the trucks wanted are
+  counted beside it: anything new must keep both true (`enough_trucks_change_nothing`). On, a fleet is shared again at every start, finish
+  and change in hours. A unit's `turns` never goes back, or a finish timed for its last job passes for this one's. A task's quantity
+  is cut by the hours it was **dug**, never by its unit's operating hours: use `TaskSpans::dug`, `cut` or `each_share`, and nothing
+  else, wherever a task is split by date. How far each fleet was shared is kept on the output (`trucks ran`), and is left out of
+  Properties for its size. A grouping may be named in a cycle time's `where`. After coal, trucks go to the waste needed soonest
+  (`Schedule.truck_share`, `Haulage::in_line`): the free run is placed first and gives the line, so each task then has a place of its
+  own, while evenly has a place a priority: test anything new both ways (`TruckShare::ALL`). `steady.rs` finds the fewest steady trucks and
+  writes nothing; its answers are whole runs, so they must stay equal to a run with that number typed in.
+- **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
+  scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
+  goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
+  A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
+  in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
+  starting `blend`: leave those out wherever a run's own output is looked for (`isBlend`). The campaign plan (`campaign.rs`)
+  is worked out only where there's a Plant: which campaigns run by whole numbers, to `NEAR`, then their tonnes exactly (`campaign/choose.rs`: in parts
+  first, the search only where that falls short, and the fewest proven only where few could run).
+  With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with
+  the piles the last one left, on until they're empty. Stockpiles is read only then. Tonnes carry their water
+  (`Source.water`) and qualities never do; `blend balance` has every tonne in and out, and its solids must be equal.
+- **By rank or by price** (`Schedule.made_by`, `schedule_blend_price.rs`, `price_inputs.rs`, 0135). The solver makes products by price
+  only where every one has a `Price`, so by rank they're taken off before it and used for the value alone (`Goods::chosen`). By price a
+  worth of easing is money: the unit of its column says so, and `plan_by_price` is told apart, as a plan by rank is kept where that's
+  worth more. Products are a list a period, as prices and part months change them. `campaign/ahead.rs` only values coal kept on
+  its pile; every rule is still the period's own plan's to keep.
+- **Washability from grids** (`builtin/washability.rs`, `Session::add_washability`, 0135) is set up out of a table's own steps: the
+  Interrogate step's weights, `floats_…` fields and `washability_ash` in its reserves dataflow, and a row dataflow that fills
+  its fraction set, which the blend reads before the Washability table. A curve that can't be is left empty and said.
+- **A plant on a table** (`builtin/plant.rs`, `Session::add_plant`, 0135) is a row dataflow and its Plant numbers, a folder a set
+  density (`Plant\1.40\yield`). Its order of sums is in the formula and every number in the table; `floats_at` in `zd-script`
+  is only the spread cut. A plant is known by the columns its dataflow writes (`plants_on`, `builtin/plant_made.rs`), never by a
+  flag; its densities change by `table.plant_densities`, which edits the formula's lines and takes the columns off. The blend
+  reads it for its yields (`schedule_blend_plant.rs`): stone, losses and fines are in them, so nothing puts those on again, and
+  coal it gives no yield is in `Fed.no_yield`, on no curve and no pile. The page knows a blend was of a plant by `Plant tonnes` in
+  `blend products`, not by the table having one now. Each record is then a curve of its own.
 - **A name is changed by its command**, never by writing the table: `schedule.save_sort` and `schedule.save_grouping`
   follow it everywhere it's used (`GROUPING_NAMED_IN` in `schedule_names.rs`; a new column that can name a grouping goes
   there), as `schedule.save_set` and `schedule.save_name` do (`SET_NAMED_IN`, and a level's words in any filter). One in

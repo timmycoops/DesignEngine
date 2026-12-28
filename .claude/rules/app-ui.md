@@ -43,7 +43,8 @@ changes the map here first, in its own decision.
   engine's `table_pivot`, every cell by the field's own rule; `panels/pivotTable.ts`) and Chart (`AnalyseView.tsx`'s
   `AnalyseChart`, ECharts from `echarts/core` through `panels/analyse.ts`), both beside the tree, the pick setting what
   goes in. Everything else is a sheet docked on the right (`TableSheets.tsx`, one at a time, its edge dragged), never a
-  dialog in front of the table: Levels, Fields, Parameters, Dataflow, Inputs (set-up, decision 7), Checks (a check's
+  dialog in front of the table: Levels, Fields, Parameters, Dataflow, What it makes (a plant's, `PlantSheet.tsx`, 0135, opened from
+  its step on Dataflow), Inputs (set-up, decision 7), Checks (a check's
   rows open under it), Ready for a schedule, Saved views, Ranges (`RangesView.tsx`, 0113, through `panels/ranges.ts`),
   Compare with… and Report. A sheet asks the table to show something through `askGrid` (a saved view, a range's Show
   or Isolate), which brings Home forward. Right-click works on everything the table shows (decision 8): one
@@ -61,7 +62,8 @@ changes the map here first, in its own decision.
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
   Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
-  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dependencies, Groups, Reporting, Output, Play,
+  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Trucks, Dependencies, Groups, Reporting, Output, Blend,
+  Play,
   each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
   the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
   (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
@@ -83,8 +85,27 @@ changes the map here first, in its own decision.
   by `NameStacks.tsx`; a name's colour is `nameLook.ts`'s, the same on its line, in the stacks and on the pit, red kept for
   what wants a name); what the pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
+  **Trucks** (0136, TH2; `ScheduleTrucks.tsx`, its sums, words and table rows `truckSums.ts`, pure and tested, drawn with
+  Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
+  check line open one). `useTrucks` is held by the panel, so its tab says `old` from any page; Run stays on it. No limit is
+  worked out once a run and the steady numbers once a setup (`Kept`), beside the app; found again by themselves only while
+  quick. Try a fleet (TH3) is `TrucksTry.tsx`; `kept.ts` holds what a page works out beside the app. Compare's truck rows are
+  `compareSums.ts`'s, read by `schedule_trucks_total`. Nothing is drawn as current while the run is old. Any demo gives 7 to 8 trucks a waste digger (Tim, 28 December).
+  **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
+  `blendKit.tsx`) has eight sheets, Result, Flow, Compare, Products, Prices, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
+  and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
+  on a table with a plant (`BlendView.plant`, PL4) the ideal reads as the perfect cut and the plant's best stands between: `answersOf`,
+  `madeAt`, `coalAt` and `leadView` in `blendSums.ts` say which answers there are and which counts, never the page itself;
+  its hours, piles, trains and mass balance and the Stockpiles sheet are `BlendRun.tsx`, their sums `runSums.ts` (pure and
+  tested), shown only with a feed rate; Flow and Compare are `BlendFlow.tsx` and `BlendCompare.tsx`, their sums `flowSums.ts`
+  and `compareSums.ts` (pure and tested), and Compare says whatever sets two scenarios apart besides their digging; what the plan is worth and the Prices sheet are
+  `BlendPrices.tsx`, their sums and the Prices table's rows `priceSums.ts` (pure and tested), money shown only where `BlendView.valued`;
+  trying five prices is `BlendTry.tsx` and `trySums.ts`, which writes nothing and keeps what came back for the session, saying when its inputs have changed;
+  Washability is a shared input with a page of its own. `useBlend` is held by
+  the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
+  alone says when, and an undo must never set it off.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
-  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps later), each with
+  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces, Washability; Dumps later), each with
   how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).
   Equipment (Paths opens its Across units, 0132 decision 8): its units by class down the page's left, the unit's Path,
   Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path

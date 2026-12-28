@@ -588,9 +588,20 @@ impl Session {
         &self.project
     }
 
+    /// The project as it is now, for a long read that goes on while the session is used. A change made meanwhile is made to
+    /// a copy, so the read still ends on what it started from.
+    pub fn shared(&self) -> Arc<Project> {
+        self.project.clone()
+    }
+
     /// What's kept of its schedules' checks, for the views of them.
     pub fn setups(&self) -> &SetupCache {
         &self.setups
+    }
+
+    /// The same to hold while the session is let go: long work on [`Session::shared`]'s project.
+    pub fn shared_setups(&self) -> Arc<SetupCache> {
+        self.setups.clone()
     }
 
     /// The project as it stands, shared and not copied, to read off the session while it carries on (decision 0060).

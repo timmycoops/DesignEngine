@@ -72,6 +72,8 @@ test("what's changed since a table's run is said in a line", () => {
   assert.equal(changedWords({ blocks: 0, others: [], gone: 0 }), '');
   assert.equal(changedWords({ blocks: 2, others: [], gone: 0 }), "2 blocks changed since this table's run");
   assert.equal(changedWords({ blocks: 1, others: ['Reserves assumptions'], gone: 3 }), "1 block, Reserves assumptions and 3 inputs deleted changed since this table's run");
+  assert.equal(changedWords({ blocks: 0, others: [], gone: 0, not_run: ['Plant'] }), "Plant hasn't run yet");
+  assert.equal(changedWords({ blocks: 1, others: [], gone: 0, not_run: ['Plant', 'Haulage'] }), "1 block changed since this table's run; Plant and Haulage haven't run yet");
 });
 
 test("a CSV's columns are its header's names, units left off, a quoted comma kept", () => {

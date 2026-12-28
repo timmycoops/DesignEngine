@@ -143,6 +143,20 @@ fn filter_keys(f: &RowFlow) -> std::collections::HashSet<String> {
     keys
 }
 
+/// What a run's formulas said, each line once in the order first said: one said on many rows with how many times.
+fn said_once(said: &[String]) -> Vec<String> {
+    let mut times: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut order = Vec::new();
+    for line in said {
+        let n = times.entry(line).or_default();
+        if *n == 0 {
+            order.push(line);
+        }
+        *n += 1;
+    }
+    order.into_iter().map(|l| if times[l.as_str()] == 1 { l.clone() } else { format!("{l} ({} times)", times[l.as_str()]) }).collect()
+}
+
 /// What a row dataflow's run did: the rows it ran on and left out, each step's stops, and what its scripts said.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RowsRan {
@@ -348,7 +362,7 @@ fn run_formula_step(
         format!("the formula step {step}: {}", said.join("; "))
     })?;
     // What it reads: the names read by dot off its source, and the columns named in brackets (`row["Loss\\Roof"]`), as
-    // written or with their backslashes doubled; none found, every column.
+    // written or with their backslashes doubled; none found, or one read by a name worked out as it runs, every column.
     let mut read: Vec<String> = formula.fields_read();
     for c in &numbers {
         if row_units::names_in_quotes(script, &c.name) && !read.contains(&c.name) {
@@ -356,6 +370,9 @@ fn run_formula_step(
         }
     }
     ran.reads.insert(step.to_string(), read.clone());
+    if row_units::reads_names_worked_out(script) {
+        read.clear();
+    }
     // A row as a unit (`row_units`): the table's numbers it reads and its words, then the dataflow's own fields so far.
     let unit = |row: usize| -> UnitInput {
         let takes = |c: &TableColumn| !own_columns.contains(&c.name.as_str()) && (matches!(c.values, ColumnValues::Text(_)) || read.is_empty() || read.contains(&c.name));
@@ -438,7 +455,7 @@ pub fn run_row_steps(out: &mut Outcome, inputs: &Inputs<'_>, main: ObjectId, lis
         for (step, n, first) in &ran.stopped {
             out.notes.push(Note::warning(Code::RowsStopped, format!("{}: {step} stopped on {n} row{}, its columns left empty there: {first}", f.name, if *n == 1 { "" } else { "s" })));
         }
-        out.notes.extend(ran.said.iter().map(|s| Note::info(format!("{}: {s}", f.name))));
+        out.notes.extend(said_once(&ran.said).into_iter().map(|s| Note::info(format!("{}: {s}", f.name))));
         out.notes.extend(ran.checks.iter().map(|c| Note::warning(Code::TableCheckOut, format!("{}: {c}", f.name))));
     }
     *body = Arc::new(table);

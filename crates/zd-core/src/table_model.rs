@@ -982,6 +982,25 @@ impl Table {
         self.fraction_sets.push(set);
         Ok(())
     }
+
+    /// Keeps a fraction set whose columns a step writes (0135): no columns are added. One already on the table is taken
+    /// over where it has nothing in it, its empty columns taken off for the step to write; one with values is refused.
+    pub fn keep_fraction_set(&mut self, set: FractionSet) -> Result<(), String> {
+        set.check()?;
+        let its = |c: &TableColumn| c.name.split('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(&set.name));
+        let filled = |c: &TableColumn| match &c.values {
+            ColumnValues::Number(v) => v.iter().any(Option::is_some),
+            ColumnValues::Text(v) => v.iter().any(Option::is_some),
+        };
+        let named = self.fraction_sets.iter().any(|s| s.name.eq_ignore_ascii_case(&set.name));
+        if self.columns.iter().any(|c| its(c) && (!named || filled(c))) {
+            return Err(format!("the table already has {} with values in it: give this one another name", set.name));
+        }
+        self.columns.retain(|c| !its(c));
+        self.fraction_sets.retain(|s| !s.name.eq_ignore_ascii_case(&set.name));
+        self.fraction_sets.push(set);
+        Ok(())
+    }
 }
 
 /// A field's values added up over some rows by a rule (decision 3), over the rows with a value: summed; weighted by its
@@ -1016,7 +1035,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
                     all += w;
                 }
             }
-            (all != 0.0).then(|| sum / all)
+            (all != 0.0).then_some(sum / all)
         }
         FieldRule::Same(SameTotal::Largest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::max),
         FieldRule::Same(SameTotal::Smallest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::min),
@@ -1024,7 +1043,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
         FieldRule::Ratio { of, per } => {
             let (Some(of), Some(per)) = (numbers(of), numbers(per)) else { return None };
             let (top, bottom) = rows.iter().fold((0.0, 0.0), |(a, b), &i| (a + of[i].unwrap_or(0.0), b + per[i].unwrap_or(0.0)));
-            (bottom != 0.0).then(|| top / bottom)
+            (bottom != 0.0).then_some(top / bottom)
         }
         // The areas are those of the `area` in the field's own folder; a field in no folder has none, as before.
         FieldRule::ByBlock(how) => total_by_block(table, *how, values, field.contains('\\').then(|| numbers("area")).flatten(), rows),

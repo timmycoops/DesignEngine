@@ -135,7 +135,7 @@ impl Calendars {
     }
 }
 
-fn column<'a>(table: &'a Table, what: &str, name: &str) -> Result<&'a TableColumn, String> {
+pub(crate) fn column<'a>(table: &'a Table, what: &str, name: &str) -> Result<&'a TableColumn, String> {
     optional(table, name).ok_or_else(|| format!("the {what} table has no {name} column"))
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn words(c: &TableColumn) -> Vec<String> {
 }
 
 /// A column's cells as numbers: a words column's cells read as numbers where they are.
-fn numbers(c: &TableColumn) -> Vec<Option<f64>> {
+pub(crate) fn numbers(c: &TableColumn) -> Vec<Option<f64>> {
     match &c.values {
         ColumnValues::Number(v) => v.clone(),
         ColumnValues::Text(v) => v.iter().map(|w| w.as_deref().and_then(|w| w.trim().trim_end_matches('%').trim().parse::<f64>().ok())).collect(),
@@ -175,7 +175,7 @@ pub(crate) fn date(word: &str, what: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(word.trim(), "%Y-%m-%d").map_err(|_| format!("{what}: {word:?} isn't a date like 2027-01-30"))
 }
 
-fn maybe_date(word: &str, what: &str) -> Result<Option<NaiveDate>, String> {
+pub(crate) fn maybe_date(word: &str, what: &str) -> Result<Option<NaiveDate>, String> {
     if word.trim().is_empty() { Ok(None) } else { date(word, what).map(Some) }
 }
 
@@ -329,7 +329,7 @@ pub fn equipment_from_table(table: &Table, calendars: &Calendars) -> Result<Vec<
 }
 
 /// A calendar by name, or the only one when no name is given.
-fn only_calendar(name: &str, calendars: &Calendars) -> Result<String, String> {
+pub fn only_calendar(name: &str, calendars: &Calendars) -> Result<String, String> {
     if name.is_empty() {
         return match calendars.list.as_slice() {
             [one] => Ok(one.name.clone()),

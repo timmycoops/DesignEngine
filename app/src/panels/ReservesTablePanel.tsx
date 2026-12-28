@@ -689,6 +689,9 @@ export function ReservesTable({
   const filtered = Object.keys(when).length > 0;
   const fieldCount = breakdown ? breakdown.fields.length : null;
   const outOfDate = changedLine !== '';
+  // A step only put on hasn't made its numbers wrong: it hasn't written any.
+  const onlyWaiting = !!changed && changed.blocks === 0 && changed.others.length === 0 && changed.gone === 0;
+  const until = onlyWaiting ? 'Run works out what it writes' : 'its numbers may not be theirs until it runs again';
   // Analyse's Pivot table or Chart (decision 10), in the table's place with the tree beside it; pressed again, Breakdown.
   const analyseView = (to: 'pivot' | 'chart', icon: ReactNode, words: string, tip: string, slot: string) => (
     <RibbonButton icon={icon} pressed={onTable && view === to} disabled={empty} title={tip} onClick={() => setView(onTable && view === to ? 'breakdown' : to)} slot={slot}>
@@ -917,7 +920,7 @@ export function ReservesTable({
           </span>
           <span
             className={cn('shrink-0 rounded border px-1.5', outOfDate ? 'border-warning text-warning' : listed?.last_run_unix_ms ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
-            title={outOfDate ? `${changedLine}: its numbers may not be theirs until it runs again` : listed?.last_run_unix_ms ? 'Nothing it reads has changed since it last ran' : 'Nothing has run on it yet'}
+            title={outOfDate ? `${changedLine}: ${until}` : listed?.last_run_unix_ms ? 'Nothing it reads has changed since it last ran' : 'Nothing has run on it yet'}
             data-slot="table-date"
           >
             {outOfDate ? 'Out of date' : listed?.last_run_unix_ms ? 'Up to date' : 'Not run yet'}
@@ -1333,7 +1336,7 @@ export function ReservesTable({
           {error && <div className="px-2 py-1 text-destructive">{error}</div>}
           {changedLine && (
             <div className="flex items-center gap-2 px-2 py-1 text-warning" data-slot="table-changed">
-              <span>{changedLine}: its numbers may not be theirs until it runs again.</span>
+              <span>{changedLine}: {until}.</span>
               <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={rerunning} title="Run the reserves dataflow again for every block into this table, on what's saved: the table's next revision, one undo" onClick={() => void runAgain()}>
                 {rerunning ? 'Running…' : 'Run again'}
               </Button>
@@ -1536,7 +1539,7 @@ export function ReservesTable({
         </div>
       </div>
       </div>
-      {!docked && <TableSheets table={table} onRun={() => void runTable()} running={runLine !== null} />}
+      {!docked && <TableSheets table={table} onRun={() => void runTable()} running={runLine !== null} stale={outOfDate} />}
       </div>
     </div>
   );

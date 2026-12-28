@@ -16,7 +16,9 @@ use crate::calendar::{Timeline, UnitClock, when};
 use crate::inputs::Fleet;
 use crate::deps::Lag;
 use crate::sequence::{Event, Release, Why};
+use crate::setup::Prepared;
 use crate::tasks::Plan;
+use crate::trucks::{TaskTrucks, TruckRun};
 
 /// How long a period is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,6 +323,20 @@ fn until(w: &str) -> Option<Until> {
     (g != Grain::Shift && g != Grain::Quarter).then_some(Until::After(n, g))
 }
 
+/// A scenario's reporting periods as the blender takes them (0135): shifts, days and weeks are too short for a blend to
+/// mean much, so they're months; two rows of months running on are one, so no month is cut in two between them.
+pub fn a_month_at_the_least(rows: &[ReportingRow]) -> Vec<ReportingRow> {
+    let mut out: Vec<ReportingRow> = Vec::new();
+    for r in rows {
+        let r = if matches!(r.grain, Grain::Shift | Grain::Day | Grain::Week) { ReportingRow { grain: Grain::Month, length: 1.0, to: r.to } } else { *r };
+        match out.last_mut() {
+            Some(l) if l.grain == Grain::Month && r.grain == Grain::Month => l.to = r.to,
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 /// The periods a set of rows cuts a schedule into, from its start to its end: each period's first clock hour, its name
 /// and when it runs from and to, as a planner reads them.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -329,6 +345,8 @@ pub struct PeriodEdges {
     pub labels: Vec<String>,
     pub from: Vec<String>,
     pub to: Vec<String>,
+    /// The clock hour each ends at.
+    pub ends: Vec<f64>,
 }
 
 fn add(d: NaiveDate, n: u32, g: Grain) -> NaiveDate {
@@ -396,6 +414,7 @@ pub fn period_edges(rows: &[ReportingRow], line: &Timeline, end: f64) -> PeriodE
         while t < limit && (t < end || out.edges.is_empty()) {
             let next = next_edge(row, line, t).min(limit);
             out.edges.push(t);
+            out.ends.push(next);
             out.labels.push(label(row, line, t));
             let at = line.at(t);
             out.from.push(if row.grain == Grain::Shift { when(at) } else { at.date().to_string() });
@@ -425,6 +444,19 @@ pub struct TaskSpans<'a> {
     pub finish: &'a [f64],
     pub done: &'a [f64],
     pub hours: &'a [f64],
+    /// The trucks they were loaded into (0136), if any: one kept waiting for them is split by the hours it was dug.
+    pub trucks: Option<crate::trucks::TaskTrucks<'a>>,
+}
+
+impl TaskSpans<'_> {
+    /// The hours a task was dug between two clock hours in it: its unit's operating hours, less those it waited for trucks;
+    /// clock hours where its unit's clock wasn't kept.
+    fn dug(&self, clocks: &[Option<UnitClock>], r: usize, a: f64, b: f64) -> f64 {
+        match clocks.get(self.unit[r] as usize).and_then(Option::as_ref) {
+            Some(c) => self.trucks.and_then(|t| t.dug(r, c, a, b)).unwrap_or_else(|| c.op_at(b) - c.op_at(a)),
+            None => b - a,
+        }
+    }
 }
 
 /// The output cut into periods: what each process did in each period (`done[process][period]`), each unit's hours
@@ -437,8 +469,25 @@ pub struct Cut {
     pub dug: Vec<usize>,
 }
 
+/// A run cut into periods before it's kept as an output: as [`cut`] cuts the output, with the trucks it was held to where
+/// they limited it.
+pub fn cut_run(ready: &Prepared, events: &[Event], trucks: Option<&TruckRun>, edges: &[f64], end: f64) -> Cut {
+    let plan = &*ready.plan;
+    let of = |f: &dyn Fn(&Event) -> usize| events.iter().map(|e| f(e) as u32).collect::<Vec<u32>>();
+    let hours = |f: &dyn Fn(&Event) -> f64| events.iter().map(f).collect::<Vec<f64>>();
+    let (unit, process, leaf) = (of(&|e| e.unit), of(&|e| plan.tasks[e.task].process), of(&|e| plan.tasks[e.task].row));
+    let (start, finish, worked, done) = (hours(&|e| e.start), hours(&|e| e.finish), hours(&|e| e.worked), hours(&|e| plan.tasks[e.task].quantity));
+    let fleet: Vec<Option<usize>> = events.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
+    let place: Vec<usize> = events.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();
+    let wanted = hours(&|e| e.haul.map_or(0.0, |h| h.trucks));
+    let trucks = trucks.map(|run| TaskTrucks { run, fleet: &fleet, place: &place, wanted: &wanted });
+    let spans = TaskSpans { unit: &unit, process: &process, leaf: &leaf, start: &start, finish: &finish, done: &done, hours: &worked, trucks };
+    let clocks: Vec<_> = ready.clocks.iter().cloned().map(Some).collect();
+    cut(spans, plan.processes.len(), clocks.len(), edges, end, &clocks)
+}
+
 /// Cuts the tasks at the periods' edges (0125, point 2; 0130, S3): a task across an edge is shared by its unit's
-/// operating hours either side, so dated downtime takes its share and the pieces add back to the task exactly. A unit
+/// operating hours either side, less any it waited for trucks (0136), so dated downtime takes its share and the pieces add back to the task exactly. A unit
 /// with no clock kept (an output from before clocks were kept) shares by clock hours. Each unit's operating hours run
 /// to the schedule's end. A leaf is finished in the period its last task ends in, a finish on an edge the earlier one's.
 pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], end: f64, clocks: &[Option<UnitClock>]) -> Cut {
@@ -446,7 +495,6 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     let mut done = vec![vec![0.0; periods]; processes];
     let mut worked = vec![vec![0.0; periods]; units];
     let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
-    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
     let mut last_finish: Vec<f64> = Vec::new();
     for r in 0..tasks.start.len() {
         let (u, p) = (tasks.unit[r] as usize, tasks.process[r] as usize);
@@ -459,7 +507,7 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
         if periods == 0 || p >= processes {
             continue;
         }
-        let span = op(u, finish) - op(u, start);
+        let span = tasks.dug(clocks, r, start, finish);
         let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
         if span <= 0.0 {
             done[p][k] += tasks.done[r];
@@ -468,7 +516,7 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
         while k < periods && edges[k] < finish {
             let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
             let (a, b) = (start.max(edges[k]), finish.min(to));
-            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
+            let overlap = if b > a { tasks.dug(clocks, r, a, b) } else { 0.0 };
             if overlap > 0.0 {
                 done[p][k] += tasks.done[r] * overlap / span;
                 if u < units {
@@ -500,42 +548,42 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     Cut { done, worked, operating, dug }
 }
 
-/// Amounts each task carries (`amounts[set][task]`, a reporting field's parts, 0130 S4) cut into periods as [`cut`] cuts
-/// what it dug: a task across an edge shared by its unit's operating hours either side. `amounts[set][period]` back.
-pub fn cut_amounts(tasks: TaskSpans<'_>, amounts: &[Vec<f64>], edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+/// The part of each task dug in each period, a task across an edge split by its unit's operating hours: `to` is given the
+/// task, the period and the part, for the tasks `takes` keeps.
+pub fn each_share(tasks: TaskSpans<'_>, edges: &[f64], clocks: &[Option<UnitClock>], takes: impl Fn(usize) -> bool, mut to: impl FnMut(usize, usize, f64)) {
     let periods = edges.len();
-    let mut out = vec![vec![0.0; periods]; amounts.len()];
     if periods == 0 {
-        return out;
+        return;
     }
-    let clock = |u: usize| clocks.get(u).and_then(Option::as_ref);
-    let op = |u: usize, t: f64| clock(u).map_or(t, |c| c.op_at(t));
-    for r in 0..tasks.start.len() {
-        if amounts.iter().all(|a| a[r] == 0.0) {
-            continue;
-        }
-        let u = tasks.unit[r] as usize;
+    for r in (0..tasks.start.len()).filter(|r| takes(*r)) {
         let (start, finish) = (tasks.start[r], tasks.finish[r]);
-        let span = op(u, finish) - op(u, start);
+        let span = tasks.dug(clocks, r, start, finish);
         let mut k = edges.partition_point(|x| *x <= start).max(1) - 1;
         if span <= 0.0 {
-            for (o, a) in out.iter_mut().zip(amounts) {
-                o[k] += a[r];
-            }
+            to(r, k, 1.0);
             continue;
         }
         while k < periods && edges[k] < finish {
-            let to = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
-            let (a, b) = (start.max(edges[k]), finish.min(to));
-            let overlap = if b > a { op(u, b) - op(u, a) } else { 0.0 };
+            let end = if k + 1 < periods { edges[k + 1] } else { f64::INFINITY };
+            let (a, b) = (start.max(edges[k]), finish.min(end));
+            let overlap = if b > a { tasks.dug(clocks, r, a, b) } else { 0.0 };
             if overlap > 0.0 {
-                for (o, x) in out.iter_mut().zip(amounts) {
-                    o[k] += x[r] * overlap / span;
-                }
+                to(r, k, overlap / span);
             }
             k += 1;
         }
     }
+}
+
+/// Amounts each task carries (`amounts[set][task]`, a reporting field's parts, 0130 S4) cut into periods as [`cut`] cuts
+/// what it dug: a task across an edge shared by its unit's operating hours either side. `amounts[set][period]` back.
+pub fn cut_amounts(tasks: TaskSpans<'_>, amounts: &[Vec<f64>], edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+    let mut out = vec![vec![0.0; edges.len()]; amounts.len()];
+    each_share(tasks, edges, clocks, |r| amounts.iter().any(|a| a[r] != 0.0), |r, k, share| {
+        for (o, a) in out.iter_mut().zip(amounts) {
+            o[k] += a[r] * share;
+        }
+    });
     out
 }
 
@@ -600,7 +648,7 @@ mod tests {
         }
 
         fn spans(&self) -> TaskSpans<'_> {
-            TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours }
+            TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours, trucks: None }
         }
     }
 
@@ -714,7 +762,7 @@ mod tests {
         let line = Timeline { start: day(2027, 3, 1) };
         let shifts = period_edges(&[ReportingRow { grain: Grain::Shift, length: 12.0, to: None }], &line, finish);
         assert_eq!(shifts.edges, vec![0.0, 6.0, 18.0, 30.0]);
-        let spans = TaskSpans { unit: &[0], process: &[0], leaf: &[0], start: &[0.0], finish: &[finish], done: &[3_000.0], hours: &[30.0] };
+        let spans = TaskSpans { unit: &[0], process: &[0], leaf: &[0], start: &[0.0], finish: &[finish], done: &[3_000.0], hours: &[30.0], trucks: None };
         let c = cut(spans, 1, 1, &shifts.edges, finish, &[Some(clock)]);
         // Operating hours in each: 4.5, 9, 4.5 + 6 = 10.5, then 6 to 36 h: 6. Each piece of 30 hours is 100 BCM an hour.
         let want = [450.0, 900.0, 1_050.0, 600.0];

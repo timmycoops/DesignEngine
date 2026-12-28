@@ -59,15 +59,58 @@ pub struct Schedule {
     /// Its shared names (0134): a row a place a name stands for, the names in the deposit's order from the top down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<ObjectId>,
+    /// The blender's (0135): what each product must be, a row a spec. None, and the scenario isn't blended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub products: Option<ObjectId>,
+    /// Which of its processes dig the coal the blender is fed, a row each, and where its tonnes and stone are (0135).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<ObjectId>,
+    /// What each product sells for from a date (0135, PC1). None, and nothing is valued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prices: Option<ObjectId>,
+    /// What its plant can run (0135, CB3): its standard densities and campaign rules. None, and only the ideal is worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant: Option<ObjectId>,
+    /// Its ROM and product piles and the trains (0135, CB4), read where its plant has a feed rate. None, and every pile is
+    /// empty at the start with room for any amount, and everything made is railed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stockpiles: Option<ObjectId>,
+    /// How the coal washes (0135): curves by seam or place. An input, as the coal is the same in every scenario.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub washability: Option<ObjectId>,
+    /// Its truck fleets (0136): how many trucks from which day, the hours they work and what one carries. None, and it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trucks: Option<ObjectId>,
+    /// How long a truck's cycle takes (0136), the first row that fits a unit, a process, a place and a day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<ObjectId>,
+    /// Whether its trucks limit it (0136); not, and they're only counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truck_limit: bool,
+    /// How its trucks are shared when there aren't enough (0136): empty, the waste needed soonest first; `evenly`, each
+    /// waste digger short by the same proportion.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub truck_share: String,
+    /// How it's blended (0135, CB2): empty, again as it's run or an input changes; `by hand`, when asked; `off`, not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub blend: String,
+    /// What its products are made by (0135, PC1): empty, their rank; `price`, the most money.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub made_by: String,
     /// The layer its results are written on; empty is the schedule's own layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,
 }
 
 /// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
-pub const OWNED_PARTS: [&str; 11] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields"];
+pub const OWNED_PARTS: [&str; 18] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "trucks", "cycles"];
 /// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
-pub const SHARED_PARTS: [&str; 4] = ["table", "calendars", "downtime", "surface"];
+pub const SHARED_PARTS: [&str; 5] = ["table", "calendars", "downtime", "surface", "washability"];
+/// The parts the blender reads (0135): none of them changes what a schedule digs or when.
+pub const BLEND_PARTS: [&str; 6] = ["products", "prices", "feed", "plant", "stockpiles", "washability"];
+
+/// The parts its trucks are read from (0136), made when they're asked for, not with every schedule.
+pub const TRUCK_PARTS: [&str; 2] = ["trucks", "cycles"];
 
 /// Whether a part is one a schedule owns.
 pub fn is_owned_part(part: &str) -> bool {
@@ -82,7 +125,7 @@ impl Schedule {
 
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields), ("products", self.products), ("prices", self.prices), ("feed", self.feed), ("plant", self.plant), ("stockpiles", self.stockpiles), ("trucks", self.trucks), ("cycles", self.cycles), ("washability", self.washability)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

@@ -35,9 +35,13 @@ import { checkLibrary } from './libraryCheck';
 import { checkRanges } from './rangesCheck';
 import { checkAnalyse } from './analyseCheck';
 import { checkChecks } from './checksCheck';
+import { checkPlant } from './plantCheck';
+import { checkWashability } from './washabilityCheck';
 import { checkPathPad } from './pathPadCheck';
 import { checkReady } from './readyCheck';
 import { checkDependencyPad } from './dependencyPadCheck';
+import { checkBlend } from './blendCheck';
+import { checkTrucks } from './trucksCheck';
 import { checkRelease } from './releaseCheck';
 import { checkSchedule } from './scheduleCheck';
 import { checkSidePlay } from './sidePlayCheck';
@@ -79,7 +83,7 @@ type Show = (summary: ProjectSummary) => Promise<void> | undefined;
 export async function runChecks(
   viewport: Viewport,
   config: BenchConfig,
-  log: (line: string) => void,
+  say: (line: string) => void,
   show: Show,
   section: () => SectionView | null,
   strings: () => StringLayer | null,
@@ -87,6 +91,12 @@ export async function runChecks(
   dock: () => DockviewApi | null,
   pick: (ids: string[]) => void = () => {},
 ): Promise<void> {
+  // A check that stops says after which step, as its own findings are lost with it.
+  const lines: string[] = [];
+  const log = (line: string) => {
+    lines.push(line);
+    say(line);
+  };
   const tool = new PolylineTool(viewport);
   const canvas = viewport.renderer.domElement;
   const results: Record<string, unknown> = {
@@ -106,7 +116,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.trucks) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -137,6 +147,10 @@ export async function runChecks(
       results.schedule = await checkSchedule(config.schedule, log, show, dock, viewport, !!config.pictures, { section, selection, pick });
     } else if (config.dependency_pad) {
       results.dependency_pad = await checkDependencyPad(viewport, config.dependency_pad, log, show, dock, pick, !!config.pictures);
+    } else if (config.blend) {
+      results.blend = await checkBlend(viewport, log, show, dock, !!config.pictures);
+    } else if (config.trucks) {
+      results.trucks = await checkTrucks(viewport, log, show, dock, !!config.pictures);
     } else if (config.release_logic) {
       results.release_logic = await checkRelease(viewport, config.release_logic, log, show, dock, pick, !!config.pictures);
     } else if (config.path_pad) {
@@ -147,6 +161,10 @@ export async function runChecks(
       results.csv_mapping = await checkCsvMapping(config.csv_mapping, log, show, dock, config.pictures ? viewport : null);
     } else if (config.take_in_again) {
       results.take_in_again = await checkTakeInAgain(config.take_in_again, log, show, dock, pick, config.pictures ? viewport : null);
+    } else if (config.washability) {
+      results.washability = await checkWashability(config.washability, log, show, dock, config.pictures ? viewport : null);
+    } else if (config.plant) {
+      results.plant = await checkPlant(config.plant, log, show, dock, config.pictures ? viewport : null);
     } else if (config.checks) {
       results.checks = await checkChecks(config.checks, log, show, dock, config.pictures ? viewport : null);
     } else if (config.analyse) {
@@ -177,7 +195,8 @@ export async function runChecks(
       results.check4 = await checkDrag(viewport, tool, config.drag_updates, log);
     }
   } catch (e) {
-    results.error = String(e);
+    results.error = `${String(e)}, after ${lines.at(-1) ?? 'nothing'}`;
+    results.failed_before = lines.filter((l) => l.includes('FAILED'));
     log(`error: ${String(e)}`);
   }
 

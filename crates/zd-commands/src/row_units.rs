@@ -116,6 +116,49 @@ pub fn names_in_quotes(script: &str, column: &str) -> bool {
     quoted(column).iter().any(|q| script.contains(q.as_str()))
 }
 
+/// Whether a formula may read a column of its row that its source doesn't name: by a name worked out as it runs
+/// (`row[name]`, `getattr(row, name)`), or in a function its row is handed to. It's then given every column: one it isn't
+/// given reads as empty, and nothing would say so.
+pub fn reads_names_worked_out(script: &str) -> bool {
+    let code: String = script.lines().map(without_comment).collect::<Vec<_>>().join("\n");
+    let Some(row) = code.lines().find_map(|l| l.trim_start().strip_prefix("def formula(")).and_then(|l| l.split([',', ')', ':']).next()).map(str::trim).filter(|w| !w.is_empty()) else {
+        return false;
+    };
+    let named = |after: &str| after.trim_start().starts_with(['"', '\'']);
+    let whole = |at: usize| !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.');
+    // A name in quotes that ends the brackets: `row["Wash\\" + name]` starts with quotes and is worked out all the same.
+    let alone = |after: &str, end: char| {
+        let after = after.trim_start();
+        let Some(quote) = after.chars().next().filter(|c| matches!(c, '"' | '\'')) else { return false };
+        let mut escaped = false;
+        let close = after.char_indices().skip(1).find(|&(_, c)| {
+            let is = c == quote && !escaped;
+            escaped = c == '\\' && !escaped;
+            is
+        });
+        close.is_some_and(|(k, _)| after[k + 1..].trim_start().starts_with([end, ',']))
+    };
+    code.match_indices(row).filter(|(at, _)| whole(*at)).any(|(at, w)| {
+        let (before, after) = (code[..at].trim_end(), &code[at + w.len()..]);
+        if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            return false;
+        }
+        let after = after.trim_start();
+        if let Some(inside) = after.strip_prefix('[') {
+            return !alone(inside, ']');
+        }
+        // Handed to a function: `getattr` and `hasattr` with a name in quotes read that one alone.
+        if !before.ends_with(['(', ',', '=', '[']) || !after.starts_with([',', ')', ']', '\n', ';']) && !after.is_empty() {
+            return false;
+        }
+        let asked = ["getattr(", "hasattr("].iter().any(|f| before.ends_with(f));
+        if asked {
+            return !after.strip_prefix(',').is_some_and(|a| named(a) && alone(a, ')'));
+        }
+        !before.ends_with("def formula(")
+    })
+}
+
 /// A column as a formula writes it on its row: `row.tonnes`, or `row["ROM ratio"]` where the name can't follow a dot.
 pub fn on_the_row(column: &str) -> String {
     if crate::builtin::plain_name(column) { format!("row.{column}") } else { format!("row[{}]", quoted(column)[0]) }
@@ -174,17 +217,20 @@ pub fn unit_of(fields: Vec<(&str, ScriptValue)>, parameters: Values) -> UnitInpu
     UnitInput { fields: zd_script::values(fields), block: zd_script::values([]), parameters, section: None, rom_coal: None }
 }
 
-/// A formula run on every unit of `input`, a batch at a time, and only a batch it stops in a unit at a time, so many
-/// stopped units stay quick: what each unit that ran set, and each unit it stopped on with why. The rest go on.
+/// A formula run on every unit of `input`, a batch at a time on every core, and only a batch it stops in a unit at a time,
+/// so many stopped units stay quick: what each unit that ran set, and each unit it stopped on with why, in the units'
+/// order. The rest go on.
 pub fn run_in_batches(formula: &Formula, input: &ColumnInput) -> (Vec<UnitSets>, Vec<(usize, Problem)>) {
     let all: Vec<usize> = (0..input.units.len()).collect();
     let mut sets = Vec::with_capacity(all.len());
     let mut stopped = Vec::new();
-    for batch in all.chunks(BATCH) {
-        match formula.run(input, batch) {
+    let batches: Vec<&[usize]> = all.chunks(BATCH).collect();
+    let jobs: Vec<(&ColumnInput, &[usize])> = batches.iter().map(|b| (input, *b)).collect();
+    for (batch, ran) in batches.iter().zip(formula.run_many(&jobs)) {
+        match ran {
             Ok(ran) => sets.extend(ran),
             Err(_) => {
-                for &u in batch {
+                for &u in *batch {
                     match formula.run(input, &[u]) {
                         Ok(ran) => sets.extend(ran),
                         Err(p) => stopped.push((u, p)),
@@ -205,6 +251,35 @@ pub fn stopped_words(label: &str, p: &Problem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_worked_out_as_it_runs_is_seen() {
+        let reads = |body: &str| reads_names_worked_out(&format!("def formula(row, p):\n    {body}\n"));
+        for body in [
+            r#"x = row["Wash\\" + name + "\\tonnes"]"#,
+            "x = row[name]",
+            "x = row [ name ]",
+            "x = getattr(row, name, None)",
+            "x = add_up(row, NAMES)",
+            "x = add_up(NAMES, row)",
+            "x = [f(n, row) for n in NAMES]",
+            "r = row",
+        ] {
+            assert!(reads(body), "{body}");
+        }
+        for body in [
+            r#"x = row["Insitu\\Coal\\tonnes"] * p.rate"#,
+            r#"x = row['ROM ratio']"#,
+            r#"x = row["it's \"so\""]"#,
+            r#"x = getattr(row, "ash", None)"#,
+            "row.x = row.ash + cuts[i] + p.rate",
+            "x = arrow[i] + rows[i] + my.row[i]",
+            "x = row.ash  # row[name] in a comment",
+        ] {
+            assert!(!reads(body), "{body}");
+        }
+        assert!(reads_names_worked_out("def formula(r):\n    r.x = r[n]\n"), "whatever its row is called");
+    }
     use std::collections::BTreeMap;
     use zd_core::{ParameterRow, ValueColumn};
 

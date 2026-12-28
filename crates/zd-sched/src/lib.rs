@@ -18,8 +18,11 @@
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
 //! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit goes along its path to the
 //!   earliest line with a released task, and every placement says why it started when it did.
+//! - [`trucks`]: truck fleets, their cycle times, and how a fleet is shared when there aren't enough (0136).
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
+//! - [`blend`]: the most product a period's coal allows at the specs, from its washability (0135); [`blend_inputs`], the
+//!   tables it's worked from; [`campaign`], what a plant can run of it.
 //! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
 //!
 //! Quantities come from the table and are never worked out again, so what a schedule digs adds back to the table's
@@ -27,7 +30,20 @@
 
 pub mod assign;
 pub mod before;
+pub mod blend;
+pub mod blend_highs;
+pub mod blend_inputs;
+pub mod price_inputs;
+#[cfg(test)]
+mod blend_cases;
 pub mod calendar;
+pub mod campaign;
+#[cfg(test)]
+mod campaign_cases;
+#[cfg(test)]
+mod plant_yield_cases;
+#[cfg(test)]
+mod price_cases;
 pub mod deps;
 pub mod fields;
 pub mod groups;
@@ -53,10 +69,39 @@ mod before_cases;
 mod stacks_cases;
 pub mod inputs;
 pub mod periods;
+pub mod plant_run;
+#[cfg(test)]
+mod plant_run_cases;
 pub mod release;
 pub mod sequence;
 pub mod setup;
+pub mod steady;
 pub mod tasks;
+pub mod trucks;
+#[cfg(test)]
+mod trucks_cases;
+
+/// Jobs worked out side by side, a thread each up to the machine's and eight at the most, their answers in order.
+pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let at_once = std::thread::available_parallelism().map_or(1, usize::from).min(8).min(jobs.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n >= jobs {
+                    return mine;
+                }
+                mine.push((n, job(n)));
+            }
+        };
+        let threads: Vec<_> = (0..at_once).map(|_| scope.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
 
 pub use assign::{Assign, Fit};
 pub use before::{Gaps, tasks_without};
@@ -65,14 +110,16 @@ pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock, clocks_from_words, clocks_words};
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
-pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
+pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, cut_run, event_log, kind_edges, period_edges};
 pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
-pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence};
-pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check};
+pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence, sequence_with};
+pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check, where_tasks};
 pub use paths::{PathRow, Reach, Step, paths_from_table};
 pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use stacks::{NameColumn, StackLevel, StackWord, Stacks, Stretch, Suggested, stacks};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
+pub use steady::{FIRST_MONTHS, FleetTries, FleetTry, Steady, SteadySize, steady_fleet, try_fleet};
+pub use trucks::{Haul, Haulage, Loading, NoTime, RowFits, TaskTrucks, TruckCut, TruckRun, TruckShare, cut_trucks};
 pub use tasks::{Looped, Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};

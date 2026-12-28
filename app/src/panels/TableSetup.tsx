@@ -1,12 +1,12 @@
 import { open as openFile } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
+import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type PlantOn, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
 import { Disclosure, FilterInput, IconButton, type Menu, type MenuLine, ok, PanelButton, refused, RightClickMenu, SAID_CLASS, type Said, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
-import { openItem, setTableView } from '@/workspace/tablesSide';
+import { openItem, setTableView, showParam } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
 import { CsvMappingDialog } from './CsvMappingDialog';
 import { fillsAll, fillWords } from './levelWords';
@@ -15,6 +15,8 @@ import { byHandRow } from './buildWords';
 import { useTableAnalyse } from './AnalyseView';
 import { CheckForm, CheckPane, CheckRow, useTableChecks } from './ChecksView';
 import { TakeInAgain } from './TakeInAgain';
+import { DensitiesForm, PlantForm, usePlants } from './PlantForm';
+import { WashabilityForm } from './WashabilityForm';
 import { askGrid } from './ranges';
 import { openSheet, setLook } from './tableLook';
 import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleReady';
@@ -272,7 +274,10 @@ function ByHand({ table, onDone }: { table: { id: string; name: string }; onDone
 /** Steps (decision 7): a row each, in order, with up, down and Remove; + Interrogate, + Dataflow, + Script, + Formula. */
 export function Steps({ table, build, model, onSaid, onSettings }: { table: { id: string; name: string }; build: Build; model: TableModelView; onSaid: (s: Said | null) => void; onSettings: () => void }) {
   const { summary, runRecord } = useWorkspace();
-  const [form, setForm] = useState<'interrogate' | 'reserves' | 'rows' | 'script' | 'formula' | null>(null);
+  const [form, setForm] = useState<'interrogate' | 'reserves' | 'washability' | 'plant' | 'rows' | 'script' | 'formula' | null>(null);
+  const plants = usePlants(table.id);
+  // The plant whose densities are being changed, by its dataflow.
+  const [densities, setDensities] = useState<string | null>(null);
   const said = (reply: { error?: string; record?: { messages: string[] } }, fallback: string) => onSaid(reply.error ? refused(reply.error) : ok(reply.record?.messages.join(' ') || fallback));
   const move = async (from: number, to: number) => said(await runRecord('table.move_step', { table: table.id, from, to }), 'moved');
   const remove = async (at: number) => said(await runRecord('table.remove_step', { table: table.id, at }), 'taken out');
@@ -293,6 +298,7 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
   const scripts = objects.filter((o) => o.kind === 'script');
   const hasReserves = build.steps.some((s) => s.step.kind === 'reserves');
   const numbers = model.fields.filter((f) => !f.text).map((f) => f.name);
+  const plantOf = (step: RunStep) => (step.kind === 'rows' ? plants.find((p) => p.dataflow === step.dataflow) : undefined);
   // A step's right-click (decision 0121, decision 8): open it, move it, take it out.
   const stepMenu = (target: HTMLElement): Menu | null => {
     const at = Number(target.closest('li[data-at]')?.getAttribute('data-at') ?? NaN);
@@ -307,7 +313,18 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
           ]
         : s.step.kind === 'script'
           ? [{ label: 'Open its script', act: () => openItem('dataflows', (s.step as { script: string }).script) }, 'line']
-          : [];
+          : s.step.kind === 'rows'
+            ? [
+                ...(plantOf(s.step)
+                  ? [
+                      { label: 'What it makes', act: () => openSheet(table.id, 'plant', { focus: plantOf(s.step)?.dataflow }), tip: 'Its yield and ash at each density, beside a perfect cut' },
+                      { label: 'Densities…', act: () => setDensities(plantOf(s.step)?.dataflow ?? null), tip: 'Put a density on or take one off' },
+                    ]
+                  : []),
+                { label: 'Open its dataflow', act: () => showParam((s.step as { dataflow: string }).dataflow, table.id) },
+                'line',
+              ]
+            : [];
     return {
       kind: 'step',
       title: `${at + 1}. ${s.kind}`,
@@ -335,6 +352,8 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
         <>
           {button('interrogate', 'Interrogate', 'Seam grids sampled into each of its solids')}
           {button('reserves', 'Reserves dataflow', hasReserves ? 'It has its reserves dataflow' : 'Makes its rows from its solids: tonnes and qualities a block, seam and bench', hasReserves)}
+          {button('washability', 'Washability', hasReserves ? "Each record's density fractions from the seam model's yield and ash grids" : 'It needs a reserves dataflow, whose rows it works on', !hasReserves)}
+          {button('plant', 'Plant', model.fraction_sets.length ? 'The yield and ash a real plant makes of each record, at each density it can run' : 'It needs washability, which its yields are worked out from', !model.fraction_sets.length)}
           {button('rows', 'Row dataflow', 'A dataflow on its rows after the reserves dataflow', !hasReserves)}
           {button('script', 'Script', "A table script putting its columns on the table's rows")}
           {button('formula', 'Formula', 'A calculated field, worked out from each row whenever it is shown')}
@@ -343,6 +362,8 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
     >
       {form === 'interrogate' && <PickOne label="Seam model" none="No seam model yet: build one on Design (Geology)" choices={models} onPick={(id) => void add({ kind: 'interrogate', model: id })} slot="build-interrogate-form" />}
       {form === 'reserves' && <ReservesForm flows={flows} models={models} onAdd={(dataflow, model) => void add({ kind: 'reserves', dataflow, ...(model ? { model } : {}) })} />}
+      {form === 'washability' && <WashabilityForm table={table} steps={build.steps.map((s) => s.step)} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
+      {form === 'plant' && <PlantForm table={table} model={model} onDone={(s) => (onSaid(s), s.tone === 'ok' && setForm(null))} />}
       {form === 'rows' && <PickOne label="Row dataflow" none="No dataflow in the project yet" choices={flows} onPick={(id) => void add({ kind: 'rows', dataflow: id })} slot="build-rows-form" />}
       {form === 'script' && <PickOne label="Script" none="No script yet: + New script on the Library page" choices={scripts} onPick={(id) => void add({ kind: 'script', script: id })} slot="build-script-form" />}
       {form === 'formula' && <CalculatedEditor table={table.id} numbers={numbers} editing={null} picked={null} onClose={() => setForm(null)} />}
@@ -351,9 +372,9 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
         {build.steps.map((s, at) => (
           <li key={`${s.kind}:${at}`} className="flex flex-wrap items-center gap-2 border-t border-border py-1 first:border-t-0" data-slot="build-step" data-at={at} data-kind={s.step.kind}>
             <span className="w-5 text-right tabular-nums text-muted-foreground">{at + 1}</span>
-            <span className="w-40 font-semibold">{s.kind}</span>
+            <span className={cn('font-semibold', plantOf(s.step) ? 'w-24' : 'w-40')}>{plantOf(s.step) ? 'a plant' : s.kind}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground" title={s.detail}>
-              {s.detail}
+              {plantOf(s.step)?.name ?? s.detail}
             </span>
             {s.step.kind === 'reserves' && (
               <>
@@ -364,6 +385,34 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
                   Settings…
                 </PanelButton>
               </>
+            )}
+            {plantOf(s.step) && (
+              <>
+                <PanelButton row onClick={() => openSheet(table.id, 'plant', { focus: plantOf(s.step)?.dataflow })} title="Its yield and ash at each density, beside a perfect cut of the same coal" data-slot="build-plant-makes">
+                  What it makes
+                </PanelButton>
+                {plantOf(s.step)?.numbers && (
+                  <PanelButton
+                    row
+                    onClick={() => {
+                      showParam(plantOf(s.step)?.numbers ?? '', table.id);
+                      openSheet(table.id, 'parameters');
+                    }}
+                    title="Where it cuts, how sharply, its fines, stone and moistures: every number its formula reads"
+                    data-slot="build-plant-numbers"
+                  >
+                    Plant numbers
+                  </PanelButton>
+                )}
+                <PanelButton row onClick={() => setDensities((d) => (d ? null : (plantOf(s.step)?.dataflow ?? null)))} title="Put a density on or take one off" data-slot="build-plant-densities">
+                  Densities…
+                </PanelButton>
+              </>
+            )}
+            {s.step.kind === 'rows' && !plantOf(s.step) && (
+              <PanelButton row onClick={() => showParam((s.step as { dataflow: string }).dataflow, table.id)} title="Its fields and formulas, to read and change" data-slot="build-step-open">
+                Open
+              </PanelButton>
             )}
             {s.step.kind === 'script' && (
               <PanelButton row onClick={() => openItem('dataflows', (s.step as { script: string }).script)} data-slot="build-step-open">
@@ -379,6 +428,17 @@ export function Steps({ table, build, model, onSaid, onSettings }: { table: { id
             <IconButton label="Take this step out; what it wrote stays until Run" onClick={() => void remove(at)} data-slot="build-step-remove">
               <X className="size-3" />
             </IconButton>
+            {densities !== null && plantOf(s.step)?.dataflow === densities && (
+              <DensitiesForm
+                table={table.id}
+                plant={plantOf(s.step) as PlantOn}
+                onClose={() => setDensities(null)}
+                onDone={(told) => {
+                  onSaid(told);
+                  if (told.tone === 'ok') setDensities(null);
+                }}
+              />
+            )}
           </li>
         ))}
       </ol>

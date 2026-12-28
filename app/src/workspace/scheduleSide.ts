@@ -4,7 +4,7 @@
  * (S2) also the page shown (a part of the scenario on its ribbon tab, 0132, or a shared calendar or downtime), the last
  * tree, and the open scenario's check for the tabs' marks.
  */
-import type { CheckLineView, ScheduleResultsView, ScheduleTreeView } from '@/bridge';
+import type { BlendState, CheckLineView, ScheduleResultsView, ScheduleTreeView } from '@/bridge';
 
 let picked: string | null = null;
 const listeners = new Set<() => void>();
@@ -35,19 +35,21 @@ const tell = () => {
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
  * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
  */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'play';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'play'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'blend' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'blend', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Scenario',
   processes: 'Processes',
   equipment: 'Equipment',
   rates: 'Rates',
+  trucks: 'Trucks',
   paths: 'Paths',
   dependencies: 'Dependencies',
   groups: 'Groups',
   periods: 'Reporting periods',
   fields: 'Reporting fields',
   results: 'Output schedule',
+  blend: 'Blend',
   play: 'Play',
 };
 
@@ -55,16 +57,18 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
  * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
  * Reporting holds the periods and the fields as two sheets; Equipment holds the paths.
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
   { id: 'equipment', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
   { id: 'rates', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'trucks', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
   { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
   { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
   { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields'], tip: 'The reporting periods the output is cut into, and the fields each task carries' },
   { id: 'output', words: 'Output', parts: ['results'], tip: 'The run\'s output schedule: a row a process on a block, every report cut from it' },
+  { id: 'blend', words: 'Blend', parts: ['blend'], tip: 'What products the coal the run dug makes, against their specs: the most its washability allows, what holds each back, and where every tonne went' },
   { id: 'play', words: 'Play', parts: ['play'], tip: 'The run playing on the pit: the timeline under the view, the reports beside it' },
 ];
 /** The tab a part is shown on. */
@@ -83,9 +87,56 @@ export interface TabMark {
 }
 const NO_MARK: TabMark = { mark: '', words: '', tip: '' };
 
+/** The open scenario's blend, for its tab (0135, CB2): its state, whether it has products and a feed, and why it was refused. */
+export interface BlendMark {
+  id: string;
+  state: BlendState;
+  given: boolean;
+  /** What a product being typed in still needs. */
+  waiting?: string | null;
+  refused: string | null;
+}
+let blend: BlendMark | null = null;
+const blendListeners = new Set<() => void>();
+export const blendNow = (): BlendMark | null => blend;
+export function onBlend(listener: () => void): () => void {
+  blendListeners.add(listener);
+  return () => blendListeners.delete(listener);
+}
+export function publishBlend(next: BlendMark | null): void {
+  blend = next;
+  for (const listener of blendListeners) listener();
+}
+
+/** The open scenario's trucks, for their tab (0136, TH2): what has changed since its run, if anything has. */
+export interface TrucksMark {
+  id: string;
+  old: string | null;
+}
+let trucks: TrucksMark | null = null;
+const trucksListeners = new Set<() => void>();
+export const trucksNow = (): TrucksMark | null => trucks;
+export function onTrucks(listener: () => void): () => void {
+  trucksListeners.add(listener);
+  return () => trucksListeners.delete(listener);
+}
+export function publishTrucks(next: TrucksMark): void {
+  if (trucks?.id === next.id && trucks.old === next.old) return;
+  trucks = next;
+  for (const listener of trucksListeners) listener();
+}
+
 /** The mark a tab carries from the scenario's check, and for Reporting and Output from its run. */
-export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean): TabMark {
+export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null): TabMark {
   if (tab === 'play') return NO_MARK;
+  if (tab === 'blend') {
+    if (!blend || !blend.given) return NO_MARK;
+    if (blend.state.mode === 'off') return { mark: '', words: 'off', tip: 'Left out of this scenario' };
+    if (blend.refused) return { mark: 'fix', words: '!', tip: blend.refused };
+    if (ran && blend.waiting) return { mark: 'note', words: 'old', tip: blend.waiting };
+    if (!ran || !blend.state.blended) return NO_MARK;
+    return blend.state.changed ? { mark: 'note', words: 'old', tip: `${blend.state.changed}: Blend again` } : { mark: 'ok', words: '✓', tip: 'Blended as it is now' };
+  }
   if (tab === 'output') {
     if (!ran) return { mark: '', words: 'not run', tip: 'Run writes it' };
     if (!results) return NO_MARK;
@@ -108,11 +159,12 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
   const note = mine.filter((l) => !l.ok && !l.refuses);
   if (fix.length) return { mark: 'fix', words: String(fix.length), tip: fix.map((l) => `${l.title}: ${l.said}`).join('\n') };
   if (note.length) return { mark: 'note', words: '!', tip: note.map((l) => `${l.title}: ${l.said}`).join('\n') };
+  if (tab === 'trucks' && ran && trucks?.old) return { mark: 'note', words: 'old', tip: `${trucks.old}: Run it again` };
   return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
 }
 
 /** A shared input's role, as the tree lists it (0130, S2): each opens a page of its own (0132, decision 7; P3). */
-export type InputRole = 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface';
+export type InputRole = 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
 /** What the page shows: a part of the scenario, or a shared input on a page of its own, read through a scenario. */
 export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: InputRole; id: string };
 let focus: Focus = { kind: 'part', part: 'settings' };
@@ -125,7 +177,7 @@ export const lastSetupPart = (): ScenarioPart => lastSetup;
 export function focusPart(id: string | null, part: ScenarioPart): void {
   picked = id ?? picked;
   focus = { kind: 'part', part };
-  if (part !== 'results' && part !== 'play') lastSetup = part;
+  if (part !== 'results' && part !== 'blend' && part !== 'play') lastSetup = part;
   if (part === 'periods' || part === 'fields') reportingAt = part;
   tell();
 }
@@ -170,6 +222,10 @@ export function partOfCheck(line: { part: string }): ScenarioPart | null {
   if (line.part === 'sorts') return 'groups';
   // The sets and the shared names are what the dependencies are written with (0134).
   if (line.part === 'sets' || line.part === 'names') return 'dependencies';
+  // The cycle times are a sheet of the Trucks page (0136, TH2).
+  if (line.part === 'cycles') return 'trucks';
+  // What it's blended with is the Blend page's (0135).
+  if (['products', 'prices', 'feed', 'plant', 'stockpiles', 'washability'].includes(line.part)) return 'blend';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;
 }
 
@@ -185,7 +241,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

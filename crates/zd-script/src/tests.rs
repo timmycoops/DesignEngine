@@ -95,6 +95,57 @@ fn the_library_gives_known_answers() {
     assert_eq!(library::weighted(&[10.0], &[0.0]), None);
 }
 
+/// A plant's partition curve, 1 / (1 + e^(ln 3 x (rd - cut) / Ep)): at the cut a half floats, an Ep lighter three quarters
+/// and an Ep heavier a quarter, by what Ep is; ln of 0 is refused.
+#[test]
+fn a_partition_curve_is_written_with_exp_and_ln() {
+    let fields = ["rd", "floats"].map(|n| FieldDecl::number(n, "")).to_vec();
+    let script = "def formula(unit):\n    unit.floats = 1 / (1 + exp(ln(3) * (unit.rd - 1.5) / 0.04))\n";
+    let f = Formula::compile(script, Declared { fields: fields.clone(), ..Default::default() }).expect("it compiles");
+    let unit = |rd: f64| UnitInput { fields: values([("rd", ScriptValue::Number(rd)), ("floats", ScriptValue::None)]), block: values([]), parameters: values([]), section: None, rom_coal: None };
+    let column = ColumnInput { units: [1.46, 1.5, 1.54, 40.0].map(unit).to_vec(), ..Default::default() };
+    let sets = f.run(&column, &[0, 1, 2, 3]).unwrap();
+    for (s, want) in sets.iter().zip([0.75, 0.5, 0.25, 0.0]) {
+        let ScriptValue::Number(x) = s.sets[0].1 else { panic!("a number") };
+        assert!((x - want).abs() < 1e-12, "{x}, not {want}");
+    }
+    let f = Formula::compile("def formula(unit):\n    unit.floats = ln(unit.rd - 1.5)\n", Declared { fields, ..Default::default() }).unwrap();
+    assert!(f.run(&column, &[1]).unwrap_err().message.contains("ln of a number not over 0"));
+}
+
+/// 100 t: 40 at density 1.35 and 5 % ash, 30 at 1.5 and 15 %, 30 at 2.0 and 60 %, cut at 1.5 with an Ep of 0.05. By hand:
+/// 40 ÷ (1 + 3^−3) = 38.571429, 30 ÷ 2 = 15 and 30 ÷ (1 + 3^10) = 0.000508. A perfect cut takes the first two whole.
+#[test]
+fn what_floats_at_a_cut() {
+    let (t, a, d) = ([40.0, 30.0, 30.0], [5.0, 15.0, 60.0], [1.35, 1.5, 2.0]);
+    let parts = [40.0 / (1.0 + 1.0 / 27.0), 15.0, 30.0 / 59_050.0];
+    let floats: f64 = parts.iter().sum();
+    let (got, ash) = library::floats_at(&t, &a, &d, 1.5, 0.05);
+    assert!(close(got, floats), "{got}, not {floats}");
+    assert!(close(ash.unwrap(), (parts[0] * 5.0 + parts[1] * 15.0 + parts[2] * 60.0) / floats));
+    assert_eq!(library::floats_at(&t, &a, &d, 1.5, 0.0), (70.0, Some(650.0 / 70.0)));
+    assert_eq!(library::floats_at(&t, &a, &d, 1.2, 0.0), (0.0, None));
+    // 1.65 is 0.1 from 1.55 by hand, and a hair more in arithmetic: it's in.
+    assert_eq!(library::near_cut(&[1.0, 2.0, 4.0], &[1.45, 1.65, 1.75], 1.55, 0.1), 3.0);
+
+    let fields = ["tonnes", "ash", "near"].map(|n| FieldDecl::number(n, "")).to_vec();
+    let run = |script: &str| {
+        let f = Formula::compile(script, Declared { fields: fields.clone(), ..Default::default() }).expect("it compiles");
+        let unit = UnitInput { fields: values(["tonnes", "ash", "near"].map(|n| (n, ScriptValue::None))), block: values([]), parameters: values([]), section: None, rom_coal: None };
+        f.run(&ColumnInput { units: vec![unit], ..Default::default() }, &[0])
+    };
+    let sets = run("def formula(unit):\n    unit.tonnes, unit.ash = floats_at([40, 30, 30], [5, 15, 60], [1.35, 1.5, 2], 1.5, 0)\n    unit.near = near_cut([40, 30], [1.35, 1.5], 1.5, 0.1)\n").unwrap();
+    for (name, want) in [("tonnes", 70.0), ("ash", 650.0 / 70.0), ("near", 30.0)] {
+        assert!(matches!(sets[0].get(name), Some(ScriptValue::Number(x)) if close(*x, want)), "{name}: {:?}", sets[0].get(name));
+    }
+    let none = run("def formula(unit):\n    unit.tonnes, unit.ash = floats_at([40], [5], [1.35], 1.2, 0)\n").unwrap();
+    assert!(matches!(none[0].get("tonnes"), Some(ScriptValue::Number(x)) if *x == 0.0));
+    assert!(!matches!(none[0].get("ash"), Some(ScriptValue::Number(_))), "nothing floats, so no ash");
+    for (script, why) in [("floats_at([40], [5, 6], [1.35], 1.5, 0.05)", "1 tonnes, 2 values and 1 densities"), ("floats_at([40], [5], [1.35], 1.5, -0.05)", "under 0")] {
+        assert!(run(&format!("def formula(unit):\n    unit.tonnes, unit.ash = {script}\n")).unwrap_err().message.contains(why), "{script}");
+    }
+}
+
 #[test]
 fn a_formula_runs_on_a_column_as_worked_by_hand() {
     let f = Formula::compile(IN_SITU, declared()).expect("it compiles");

@@ -550,10 +550,131 @@ def a_scenario_is_read_by_name():
     checked = s.scenario("Base", check=True)
     assert checked["ready"], checked
     try:
-        s.scenario_table("Base", "trucks")
+        s.scenario_table("Base", "haulage")
         raise AssertionError("a part there isn't")
     except zd.CommandError as e:
-        assert "Base has no part trucks" in str(e), e
+        assert "Base has no part haulage" in str(e), e
+
+
+def a_scenario_is_limited_by_its_trucks():
+    """Trucks (0136) from Python: 40,000 t at 1,000 t/h from 31 January, 100 t trucks on a 30 minute cycle, so 5 wanted.
+    With 4 the loader digs 0.8 of the time: 19.2 h and 19,200 t in January, done at 50 h, within 1e-6 h and 0.001 t."""
+    s = zd.Session()
+    coal = r"Scheduled\Coal\tonnes"
+    made = lambda name, csv: s.run("table.import", name=name, csv=csv)["outputs"][0]["id"]
+    table = made("Reserves", f"Strip,Block,Seam,{coal} (t)\nS1,B1,U,40000\n")
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    parts = {
+        "processes": made("Processes", f"process,field,order,truck load\nCoal dig,{coal},1,coal\n"),
+        "rates": made("Rates", "unit,process,rate\nLD1,Coal dig,1000\n"),
+        "equipment": made("Equipment", "unit,calendar\nLD1,Site\n"),
+        "calendars": made("Calendars", "calendar,from,hours\nSite,2027-01-31,24\n"),
+    }
+    outputs = s.run("schedule.new", name="Base", table=table, **parts)["outputs"]
+    scenario = next(o["id"] for o in outputs if o["name"] == "Base")
+    trucks = made("Fleets", "fleet,trucks,coal\n793F,4,100\n")
+    cycles = made("Cycles", "process,minutes\nCoal dig,30\n")
+    s.run("schedule.set", schedule=scenario, parts={"trucks": trucks, "cycles": cycles})
+    s.run("schedule.run", schedule=scenario)
+    counted = s.output_periods("Base", "month")["trucks"]
+    assert not counted["limited"] and abs(counted["used"]["793F"][0] - 120) < 1e-6 and abs(counted["short"]["793F"][0] - 24) < 1e-6, counted
+    assert abs(s.output("Base")["columns"]["Finish hour"][0] - 40) < 1e-6
+
+    s.run("schedule.set", schedule=scenario, truck_limit=True)
+    s.run("schedule.run", schedule=scenario)
+    january = s.output_periods("Base", "month")
+    limited = january["trucks"]
+    assert abs(january["processes"]["Coal dig"]["values"][0] - 19_200) < 1e-3, january
+    assert limited["limited"] and abs(limited["waited"]["LD1"][0] - 4.8) < 1e-6 and abs(limited["wanted"]["793F"][0] - 5) < 1e-6, limited
+    columns = s.output("Base")["columns"]
+    assert abs(columns["Finish hour"][0] - 50) < 1e-6 and abs(columns["Waiting for trucks"][0] - 10) < 1e-6, columns
+    # The fewest held all the way: with no limit it ends at 40 h, and 4 end 10 h or 0.42 days later. Nothing is written.
+    objects = len(s.objects())
+    found = s.steady_trucks("Base", days=[0, 0.5])
+    assert found["busiest"] == 5 and [w["trucks"] for w in found["fewest"]] == [5, 4] and found["share"] == "soonest", found
+    assert abs(next(t["later"] for t in found["tried"] if t["trucks"] == 4) - 10 / 24) < 1e-6 and len(s.objects()) == objects, found
+    assert columns["Needed by hour"] == [40] and columns["Place in line"] == [1], columns
+    # 4 tried: done 10 h later, and the fifth truck takes back all of it.
+    tried = s.try_fleet("Base", [4])
+    assert abs(tried["tries"][0]["sooner"] - 10 / 24) < 1e-6 and abs(tried["tries"][0]["coal"] - 40_000) < 1e-3 and tried["no_limit"]["trucks"] is None, tried
+    s.run("schedule.set", schedule=scenario, truck_share="evenly")
+    assert s.steady_trucks("Base", fleet="793f")["share"] == "evenly"
+
+
+def a_scenario_is_blended():
+    """The blender (0135) from Python: 10,000 t of a seam that floats 70 % at 8 % ash and sinks 30 % at 48 %, to 10 %.
+    The floats are 14 kt.% under and each tonne of sinks 38 over: 7,000 + 368.4 = 7,368.4 t, within 0.1 t."""
+    s = zd.Session()
+    coal = r"Scheduled\Coal\tonnes"
+    table = s.run("table.import", name="Reserves", csv=f"Strip,Block,Seam,{coal} (t)\nS1,B1,U,6000\nS1,B2,U,4000\n")["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Seam"}])
+    processes = s.run("table.import", name="Processes", csv=f"process,field,order\nCoal dig,{coal},1\n")["outputs"][0]["id"]
+    rates = s.run("table.import", name="Rates", csv="unit,process,rate\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendars = s.run("table.import", name="Calendars", csv="calendar,from,hours\nSite,2027-03-01,20\n")["outputs"][0]["id"]
+    equipment = s.run("table.import", name="Equipment", csv="unit,calendar\nLD1,Site\n")["outputs"][0]["id"]
+    made = s.run("schedule.new", name="Base", table=table, processes=processes, rates=rates, equipment=equipment, calendars=calendars)
+    scenario = next(o["id"] for o in made["outputs"] if o["name"] == "Base")
+    s.run("schedule.run", schedule=scenario)
+    assert s.blend("base") == {"blended": False}
+    parts = {
+        "feed": "process\nCoal dig\n",
+        "products": "product,quality,at most\nCoking,ash,10\n",
+        "washability": "Seam,density,mass,ash\nU,1.4,70,8\n,,30,48\n",
+    }
+    parts = {k: s.run("table.import", name=k, csv=csv)["outputs"][0]["id"] for k, csv in parts.items()}
+    s.run("schedule.set", schedule=scenario, parts=parts)
+    s.run("schedule.blend", schedule=scenario)
+    blend = s.blend("Base")
+    assert blend["blended"] and blend["changed"] is None and blend["by"] == "reporting", blend
+    made = blend["products"]["columns"]
+    assert made["Period"] == ["2027-03"] and abs(made["Tonnes"][0] - (7000 + 14000 / 38)) < 0.1, made
+    assert abs(made["ash"][0] - 10) < 1e-5 and made["Why"] == ["held back by ash at most 10"], made
+    coal = blend["coal"]["columns"]
+    assert abs(coal["Into Coking"][0] + coal["Rejects"][0] + coal["Not placed"][0] - 10000) < 1e-5, coal
+    assert "campaigns" not in blend and "Value" not in made
+    # By price (PC1): at $100 a tonne, $1 off for each 1 % of ash over 9, it's $99 at 10 %.
+    prices = s.run("table.import", name="prices", csv="product,price,quality,base,off per 1\nCoking,100,ash,9,1\n")["outputs"][0]["id"]
+    s.run("schedule.set", schedule=scenario, parts={"prices": prices}, made_by="price")
+    s.run("schedule.blend", schedule=scenario)
+    made = s.blend("Base")["products"]["columns"]
+    assert made["Price"] == [100] and abs(made["Value"][0] - (7000 + 14000 / 38) * 99) < 10, made
+    # Tried at $50 and $200 (PC3), $49 and $199 at 10 %, and nothing written.
+    objects = len(s.objects())
+    tried = s.try_prices("Base", "coking", [50, 200])
+    assert [t["price"] for t in tried["tries"]] == [50, 200] and tried["answer"] == "ideal" and tried["by"] == "reporting", tried
+    assert all(abs(t["by_price"]["worth"] - (7000 + 14000 / 38) * net) < 10 for t, net in zip(tried["tries"], (49, 199))), tried
+    assert len(s.objects()) == objects and s.blend("Base")["products"]["columns"] == made
+    s.run("schedule.set", schedule=scenario, made_by="rank")
+    # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %. A new one runs at
+    # 800 t/h (CB4), so it's done in 12.5 of March's 620 hours, and its products are railed at 10 % moisture, not 9.
+    s.run("schedule.make_part", schedule=scenario, part="plant")
+    s.run("schedule.blend", schedule=scenario)
+    blend = s.blend("Base")
+    made, campaigns = blend["products"]["columns"], blend["campaigns"]["columns"]
+    wet = 0.91 / 0.9
+    assert abs(made["Plan tonnes"][0] - 7000 * wet) < 0.1 and abs(made["Tonnes"][0] - (7000 + 14000 / 38) * wet) < 0.1, made
+    assert campaigns["Feed group"] == ["U"] and campaigns["Density"] == [1.45] and abs(campaigns["Fed"][0] - 10000) < 0.1, campaigns
+    plant, balance = blend["plant"]["columns"], blend["balance"]["columns"]
+    assert plant["Hours"] == [620] and abs(plant["Washed"][0] - 10000) < 0.1 and plant["Held back by"] == ["Coal"], plant
+    solids = {side: sum(t for s, t in zip(balance["Side"], balance["Solids"]) if s == side) for side in ("In", "Out")}
+    assert abs(solids["In"] - 9100) < 1e-3 and abs(solids["Out"] - 9100) < 1e-3, balance
+    assert set(blend["piles"]["columns"]["Pile"]) == {"U", "Coking"}
+
+
+def a_plant_needs_washability():
+    """+ Plant ("Plant step plan", PL1) from Python: refused whole on a table without washability, or at densities a plant
+    can't be set to. What it makes is checked by testdata/synthetic/washability_demo.py, on a whole pit."""
+    s = zd.Session()
+    table = s.run("table.import", name="Pit", csv="Strip,Seam,ROM (t)\nS1,U,100\n")["outputs"][0]["id"]
+    objects = len(s.objects())
+    for densities, why in (([1.4], "has no washability"), ([1.5, 1.4], "rise from the lightest"), ([], "needs a density")):
+        try:
+            s.add_plant(table, densities)
+        except zd.CommandError as e:
+            assert why in str(e), e
+        else:
+            raise AssertionError(f"{densities} wasn't refused")
+    assert len(s.objects()) == objects
 
 
 def a_csv_is_read_through_a_mapping_seen_first():
@@ -600,6 +721,9 @@ def main():
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
+    a_scenario_is_limited_by_its_trucks()
+    a_scenario_is_blended()
+    a_plant_needs_washability()
     a_csv_is_read_through_a_mapping_seen_first()
     print(f"zd {zd.__version__}: open, list, run and read the log all pass")
 

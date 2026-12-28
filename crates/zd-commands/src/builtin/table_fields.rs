@@ -185,6 +185,10 @@ pub struct AddFractionSetParams {
     pub set: FractionSet,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis: Option<Basis>,
+    /// The row dataflow that writes its columns (0135): the set is kept and its columns left to it. One already on the
+    /// table, of the same cuts and with nothing in it, is taken over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled_by: Option<ObjectId>,
 }
 
 impl Command for AddFractionSet {
@@ -199,6 +203,7 @@ impl Command for AddFractionSet {
             params: vec![
                 Field::new("set", FieldType::Text, "The set: {name, cuts (densities, lightest first), qualities}"),
                 Field::new("basis", FieldType::Text, "The basis its tonnes and qualities are on"),
+                Field::object("filled_by", ObjectKind::Dataflow, "The row dataflow that writes its columns; none, they're added empty"),
             ],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, the set's columns added")],
         }
@@ -207,8 +212,16 @@ impl Command for AddFractionSet {
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let (object, table) = table_of(inputs, p.table)?;
         let mut next = table.clone();
-        next.add_fraction_set(p.set.clone(), p.basis).map_err(CommandError::Invalid)?;
         let fractions = p.set.fractions().len();
+        if let Some(flow) = p.filled_by {
+            let by = inputs.object(flow)?;
+            if !matches!(&by.body, Body::Dataflow(d) if d.rows) {
+                return Err(CommandError::Invalid(format!("{} isn't a row dataflow, so it can't fill a fraction set", by.name)));
+            }
+            next.keep_fraction_set(p.set.clone()).map_err(CommandError::Invalid)?;
+            return Ok(Outcome::new(vec![revised(object, next)]).message(format!("{}: fraction set {}, {fractions} fractions from {} to {}, filled by {} when it's run", object.name, p.set.name, p.set.fractions()[0], p.set.fractions()[fractions - 1], by.name)));
+        }
+        next.add_fraction_set(p.set.clone(), p.basis).map_err(CommandError::Invalid)?;
         Ok(Outcome::new(vec![revised(object, next)]).message(format!("{}: fraction set {} added, {fractions} fractions from {} to {}", object.name, p.set.name, p.set.fractions()[0], p.set.fractions()[fractions - 1])))
     }
 }

@@ -552,6 +552,88 @@ export const addWasteAllocation = async (dataflow: string): Promise<ProjectSumma
   }
 };
 
+/** A plant put on a table (Plant step plan, 0135): the densities it can be set to, the washability it washes, the coal it's fed. */
+export interface PlantStep {
+  name: string;
+  densities: number[];
+  wash: string;
+  feed: string;
+  clean: string;
+}
+
+/** Puts a plant on a table: its numbers and its formula, after its steps, one undo; Run works its yields out. */
+export const addPlant = async (table: string, step: PlantStep): Promise<ProjectSummary> => {
+  if (!running.start('add a plant', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
+  try {
+    return await summaryAfter(await invoke<ProjectChanges>('add_plant', { table, step }));
+  } finally {
+    running.end();
+  }
+};
+
+/** A plant on a table: its step's dataflow, its numbers and the densities it can be set to. */
+export interface PlantOn {
+  name: string;
+  dataflow: string;
+  numbers: string | null;
+  densities: number[];
+}
+
+/** The plants on a table, in its steps' order. */
+export const tablePlants = (table: string) => invoke<PlantOn[]>('table_plants', { table });
+
+/** What a plant makes of the coal under a node, a density at a time, beside a perfect cut of the same coal. */
+export interface PlantMade {
+  plant: PlantOn;
+  /** Records with ROM coal, and its air-dried tonnes; those given no yield. */
+  records: number;
+  rom: number;
+  without: number;
+  without_tonnes: number;
+  /** Records with no dilution of their own, the plant's used. */
+  undiluted: number;
+  /** Whether the table has been run with it, and the densities put on since. */
+  ran: boolean;
+  waiting: number[];
+  at: {
+    density: number;
+    /** The lightest and densest it cuts at, as seams' numbers differ; the records whose cut a limit holds. */
+    cuts: [number, number] | null;
+    held: number;
+    yield: number | null;
+    ash: number | null;
+    product: number | null;
+    product_ar: number | null;
+    rejects: number | null;
+    near_gravity: number | null;
+    /** How much of each of `fractions` the coarse circuit keeps, %. */
+    kept: (number | null)[];
+  }[];
+  perfect: { density: number; yield: number; ash: number }[];
+  /** Each density fraction's share of the feed, %, the stone with the sinks. */
+  fractions: { label: string; share: number }[];
+  /** Why there's no perfect cut beside it, where its formula was changed past following. */
+  said: string | null;
+}
+
+export const plantMade = (table: string, dataflow: string, node: string[], when: Record<string, string>) => invoke<PlantMade>('plant_made', { table, dataflow, node, when });
+
+/** Where a table's washability comes from (0135): a yield and an ash grid a cut, cumulative floats, and the raw ash's. */
+export interface WashGrids {
+  cuts: { density: number; yield: string; ash: string }[];
+  raw_ash: string;
+}
+
+/** Fills a table's fraction set from its seam model's grids: its dataflows, set, weights and step, one undo; Run fills it. */
+export const addWashability = async (table: string, grids: WashGrids): Promise<ProjectSummary> => {
+  if (!running.start('add washability', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
+  try {
+    return await summaryAfter(await invoke<ProjectChanges>('add_washability', { table, grids }));
+  } finally {
+    running.end();
+  }
+};
+
 /** Every case of a workflow, Base first, as one undo; `from` carries on after a pause: that case from that step, then the rest. */
 export const runAllCases = async (workflow: string, from?: { case: string; step: number }): Promise<{ records: WorkflowRecord[]; summary: ProjectSummary }> => {
   if (!running.start('workflow', performance.now())) throw new Error(waitingOn() ?? 'Waiting on a run');
@@ -752,6 +834,8 @@ export interface ChangedSince {
   blocks: number;
   others: string[];
   gone: number;
+  /** Row dataflows put on its steps since, by name, which haven't run. */
+  not_run: string[];
 }
 
 export const reservesChanged = (object: string) => invoke<ChangedSince>('reserves_changed', { object });
@@ -849,7 +933,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -900,6 +984,12 @@ export interface ScheduleSetupView {
   id: string;
   name: string;
   layer: string;
+  /** What its products are made by (0135). */
+  made_by: 'rank' | 'price';
+  /** Whether its trucks limit it, or are only counted (0136). */
+  truck_limit: boolean;
+  /** Who has them when there aren't enough, after coal: the waste needed soonest, or each short alike. */
+  truck_share: 'soonest' | 'evenly';
   parts: SetupPartView[];
   table: ScheduledView | null;
   tables: SetupTableView[];
@@ -994,7 +1084,7 @@ export interface TreeScenario {
 }
 /** An input any scenario may share, with the scenarios that read it. */
 export interface TreeInput {
-  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface';
+  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
   id: string;
   name: string;
   readers: string[];
@@ -1023,6 +1113,22 @@ export interface PeriodsView {
   dug: number[];
   /** Each reporting field's value in each period, by its rule: `fields[field][period]` (0130, S4). */
   fields: (number | null)[][];
+  /** The run's trucks in each period, none for a run with no Trucks table. */
+  trucks: PeriodTrucksView | null;
+}
+
+/**
+ * A period's trucks (0136): the truck hours each fleet had, used and was short of, and how many trucks would have kept every
+ * unit going, `[fleet][period]`; the operating hours each unit waited, `[unit][period]`.
+ */
+export interface PeriodTrucksView {
+  /** How many trucks there were, on average; none in a period they work no hours. */
+  trucks: (number | null)[][];
+  there: number[][];
+  used: number[][];
+  short: number[][];
+  wanted: (number | null)[][];
+  waited: number[][];
 }
 
 /** A reporting field (0130, S4): a field of the scheduled table carried by a process's tasks, totalled by its rule. */
@@ -1058,6 +1164,8 @@ export interface ScheduleResultsView {
   fields: ReportFieldView[];
   fields_said: string[];
   fields_part: string | null;
+  /** Its truck fleets, and whether they limited the run or were only counted; none for a run with no Trucks table. */
+  trucks: { limited: boolean; share: 'soonest' | 'evenly'; fleets: string[] } | null;
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];
@@ -1081,6 +1189,233 @@ export interface TaskWordsView {
 }
 
 export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
+
+/** Whether a scenario is blended (0135), by which periods, what has changed since, and how it's kept up: '' by itself,
+ * 'by hand', or 'off'. */
+export interface BlendState {
+  blended: boolean;
+  by: string;
+  changed: string | null;
+  mode: '' | 'by hand' | 'off';
+}
+export interface BlendProduct {
+  name: string;
+  rank: number;
+  highest_cut: number | null;
+  /** The highest cut the washability gives at or under its own; none where it's under them all. */
+  cut_read_as: number | null;
+  specs: { quality: string; least: number | null; most: number | null }[];
+  /** The tonnes a month a contract wants of it and the most that sells, and its prices, as its tables have them now; a move is a quality, its base and $ off for each one over. */
+  least: number | null;
+  most: number | null;
+  prices: { from: string | null; price: number; moves: [string, number, number][] }[];
+}
+/** A product in a period: its qualities by the view's, its specs by the product's; `worth` and `cut_costs` the
+ * tonnes easing one by one, or no highest cut, adds; by price (`BlendView.by_price`), the money. */
+export interface BlendMade {
+  tonnes: number;
+  qualities: (number | null)[];
+  densest: number | null;
+  cut_costs: number;
+  why: string;
+  specs: { came_to: number | null; worth: number | null; unmet: boolean }[];
+  /** Its price a tonne as the period starts, before its quality moves it, and what it sells for: none, and 0, with no prices. */
+  price: number | null;
+  value: number;
+  /** The least a contract wants of it and the most that sells, for the period. */
+  least_tonnes: number | null;
+  most_tonnes: number | null;
+  /** The best at the densities of its table's own plant, with no campaigns, where the blend is of its yields. */
+  plant: { tonnes: number; qualities: (number | null)[]; densest: number | null; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[]; value: number } | null;
+  /** In the campaign plan, where the scenario has a plant: its tonnes at the plant's densities alone, by its rules too
+   * (`by_rules`, given only with a feed rate), then planned. */
+  plan: { at_densities: number; by_rules: number | null; tonnes: number; qualities: (number | null)[]; why: string; specs: { came_to: number | null; worth: number | null; unmet: boolean }[]; value: number; by_rules_value: number | null } | null;
+}
+/** A campaign of the plan: one feed group at one density, its times `2027-01-30 14:30`; `lots` the first wash's, then the second's. */
+export interface BlendCampaign {
+  group: string;
+  density: number;
+  second_density: number | null;
+  from: string;
+  to: string;
+  /** Days into its period. */
+  starts: number;
+  days: number;
+  fed: number;
+  lots: { product: string; tonnes: number; qualities: (number | null)[] }[];
+}
+export interface BlendCoal {
+  source: string;
+  tonnes: number;
+  stone: number;
+  on_default: number;
+  raw: (number | null)[];
+  reserves: (number | null)[];
+  into: number[];
+  rejects: number;
+  not_placed: number;
+  /** The water the plant adds to it. */
+  water: number;
+  clean: number | null;
+  /** Coal its table's plant gives no yield, so not placed by any of them. */
+  no_yield: number;
+  /** At the best of its table's plant; `washed` the tonnes of it at each of the plant's `washes`. */
+  plant: { into: number[]; rejects: number; not_placed: number; water: number; washed: number[] } | null;
+  /** With a feed rate, `start` and `end` are what's on its pile, and `not_placed` what's left when the run ends. */
+  plan: { group: string; into: number[]; rejects: number; not_placed: number; water: number; start: number; end: number } | null;
+}
+/** What the plant ran in a period, where it has a feed rate (0135, CB4): `held` is Hours, Coal, Trains or Kept; `shut` the first and
+ * last day of each run of days with no hours; solids and water none where no moistures are given. */
+export interface BlendRun {
+  hours: number;
+  could_wash: number;
+  washed: number;
+  held: string;
+  shut: [string, string][];
+  trains: number | null;
+  railed: number;
+  /** Tonnes it had hours for and kept for later, as they're worth more then. */
+  kept: number;
+  piles: { kind: string; name: string; start: number; into: number; out: number; end: number; room: number | null }[];
+  balance: { side: string; what: string; tonnes: number; solids: number | null; water: number | null }[];
+}
+/** A scenario's blend for its page (0135, CB2): with none, its state alone. */
+/** The plant on a scenario's table: the densities it was worked out at, those put on since, and the product moistures its
+ * numbers have. `used` is whether the blend is of its yields, `washes` what the best at them washes at. */
+export interface BlendPlant {
+  name: string;
+  densities: number[];
+  waiting: number[];
+  sold: number[];
+  used: boolean;
+  washes: string[];
+}
+/** A plan over the whole run by one way of choosing: a product each, then what washing costs and what it's worth, $. */
+export interface BlendWay {
+  made: number[];
+  value: number[];
+  /** Tonnes each is short of the least wanted. */
+  short: number[];
+  washing: number;
+  worth: number;
+}
+export interface BlendView {
+  state: BlendState;
+  plant: BlendPlant | null;
+  /** Whether the plant's campaigns were worked out beside the ideal. */
+  planned: boolean;
+  /** Whether that plan is what the plant's hours, its piles and the trains allow. */
+  rated: boolean;
+  /** Whether its products were made by price, and the same of the plan: one by rank is kept where that's worth more. */
+  by_price: boolean;
+  plan_by_price: boolean;
+  /** Whether every product has a price, whichever way they're made; by price with a feed rate, the plan by price beside the same by rank. */
+  valued: boolean;
+  beside: { price: BlendWay; rank: BlendWay } | null;
+  /** $ a tonne of coal fed to the plant, as its table has it now. */
+  wash_cost: number;
+  qualities: { name: string; approximate: boolean }[];
+  products: BlendProduct[];
+  /** `from` and `to` its first and last day; `washing` what it costs by each answer, `by_rules` the plan's campaigns alone, where products are valued. */
+  periods: { label: string; from: string; to: string; made: BlendMade[]; coal: BlendCoal[]; campaigns: BlendCampaign[]; run: BlendRun | null; washing: { ideal: number; plant: number | null; by_rules: number | null; plan: number | null } | null }[];
+}
+export interface BlendFraction {
+  fraction: string;
+  floats_at: number | null;
+  tonnes: number;
+  qualities: (number | null)[];
+  into: number[];
+  rejects: number;
+  not_placed: number;
+}
+export const scheduleBlend = (schedule: string) => invoke<BlendView>('schedule_blend', { schedule });
+/** A scenario blended by price with one product at each of several prices, over the whole run; nothing is written. */
+export interface BlendTries {
+  /** Its place in `products`. */
+  product: number;
+  products: string[];
+  by: string;
+  /** What's counted: what the plant can run, the best of its table's plant, or the ideal. */
+  answer: 'plan' | 'plant' | 'ideal';
+  /** `rank_kept` where by rank is worth more, so it's what a blend by price would keep. */
+  tries: { price: number; by_price: BlendWay; by_rank: BlendWay; rank_kept: boolean }[];
+  ms: number;
+}
+export const scheduleTryPrices = (schedule: string, by: string, product: string, prices: number[]) => invoke<BlendTries>('schedule_try_prices', { schedule, by, product, prices });
+/** What the Trucks page shows beside its tables and its run (0136, TH2). */
+export interface TrucksPageView {
+  /** Whether its trucks and cycle times read as tables; the check says why not. */
+  read: boolean;
+  fleets: string[];
+  /** Each unit's loading of each process it digs into trucks. */
+  loading: { unit: string; process: string; load: 'waste' | 'coal'; fleet: string | null; priority: number; rate: number; loads: number | null; minutes: number | null; trucks: number | null }[];
+  /** The blocks each cycles row (from 1) gives a time to, its shortest and its longest. */
+  rows: { row: number; blocks: number; least: number | null; most: number | null }[];
+  /** Blocks with no cycle time: from what day, who digs them, and where in filter words. */
+  missing: { process: string; from: string | null; units: string[]; blocks: number; place: string | null }[];
+  /** What has changed since the run. */
+  stale: string | null;
+}
+export const scheduleTrucksPage = (schedule: string) => invoke<TrucksPageView>('schedule_trucks_page', { schedule });
+/** A scenario's schedule with no truck limit, by month: `done[process][month]`; nothing is written. */
+export interface NoLimitView {
+  end: string;
+  end_hour: number;
+  undone: number;
+  labels: string[];
+  edges: number[];
+  processes: string[];
+  done: number[][];
+  ms: number;
+}
+export const scheduleNoLimit = (schedule: string) => invoke<NoLimitView>('schedule_no_limit', { schedule });
+/** The fewest trucks a fleet can hold the whole way and end within each of `days` of no limit; nothing is written. */
+export interface SteadyTrucks {
+  fleet: string;
+  share: 'soonest' | 'evenly';
+  no_limit: string;
+  busiest: number;
+  fewest: { days: number; trucks: number | null }[];
+  /** Every number tried, fewest first: `later` in days, `waited` in hours, `used` a share of the fleet's hours. */
+  tried: { trucks: number; finish: string; later: number; undone: number; waited: number; used: number }[];
+  ms: number;
+}
+/** A schedule with a fleet at one number, or with no limit (`trucks` none): `later` in days, `coal` the tonnes loaded in the first months. */
+export interface FleetTry {
+  trucks: number | null;
+  finish: string;
+  later: number;
+  undone: number;
+  waited: number;
+  used: number | null;
+  coal: number | null;
+  /** The days sooner one more truck ends and the tonnes more in those months; none where either leaves tasks undone. */
+  sooner: number | null;
+  more_coal: number | null;
+}
+export interface FleetTries {
+  fleet: string;
+  share: 'soonest' | 'evenly';
+  months: number;
+  no_limit: FleetTry;
+  tries: FleetTry[];
+  ms: number;
+}
+/** A scenario run with a fleet at each of `sizes` from start to finish; nothing is written (0136, TH3). */
+export const scheduleTryFleet = (schedule: string, fleet: string, share: 'soonest' | 'evenly', sizes: number[]) => invoke<FleetTries>('schedule_try_fleet', { schedule, fleet, share, sizes });
+/** What a scenario's last run came to with its trucks, for Compare; `trucks` none where they weren't counted. */
+export interface TrucksRunTotal {
+  end: string;
+  /** Each fleet's fewest and most trucks on any day, and its truck hours there and used; `waited` the hours its units did. */
+  trucks: { limited: boolean; share: 'soonest' | 'evenly'; fleets: { name: string; least: number; most: number; there: number; used: number }[]; waited: number } | null;
+}
+export const scheduleTrucksTotal = (schedule: string) => invoke<TrucksRunTotal | null>('schedule_trucks_total', { schedule });
+export const scheduleSteadyTrucks = (schedule: string, fleet: string, share: 'soonest' | 'evenly', days: number[], also: number[]) => invoke<SteadyTrucks>('schedule_steady_trucks', { schedule, fleet, share, days, also });
+/** Rows as a CSV written to a path the save dialog gave. */
+export const writeCsv = (path: string, text: string) => invoke<void>('write_csv', { path, text });
+/** One source's coal by density, in a period by its label or, with none, over the run. */
+export const scheduleBlendFractions = (schedule: string, source: string, period: string | null) => invoke<BlendFraction[]>('schedule_blend_fractions', { schedule, source, period });
+
 export const scheduleTask = (schedule: string, index: number) => invoke<TaskWordsView>('schedule_task', { schedule, index });
 
 /** A task on a leaf, as a trace shows it (decision 0123, SS4). */
@@ -2045,7 +2380,7 @@ export interface LevelFill {
 
 /** A step of a table's list as `table.add_step` and `table.set_step` take it. */
 export type RunStep =
-  | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; prefix?: string }
+  | { kind: 'interrogate'; model: string; seam_attribute?: string; variables?: string[]; weights?: Record<string, string[]>; prefix?: string }
   | { kind: 'reserves'; dataflow: string; add_ons?: string[]; tables?: string[]; model?: string; stack?: string[]; parameters?: ParameterTable; sources?: Record<string, FieldSource> }
   | { kind: 'rows'; dataflow: string; tables?: string[]; range?: Record<string, string> }
   | { kind: 'script'; script: string; parameters?: string[] };
@@ -3139,6 +3474,10 @@ export interface BenchConfig {
   analyse: string | null;
   /** With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b). */
   checks: string | null;
+  /** With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135). */
+  washability: string | null;
+  /** With `--plant <project.zdp>`, a plant put on a table that has washability, run and looked at (0135). */
+  plant: string | null;
   /** With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b). */
   take_in_again: string | null;
   csv_mapping: string | null;
@@ -3151,6 +3490,10 @@ export interface BenchConfig {
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
   release_logic: string | null;
+  /** The Blend page driven on a made-up pit (0135, CB2). */
+  blend: boolean;
+  /** The Trucks page driven on a made-up pit (0136, TH2). */
+  trucks: boolean;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
   dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

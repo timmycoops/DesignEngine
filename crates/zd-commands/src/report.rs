@@ -791,7 +791,7 @@ fn composite(label: &str, material: &str, blocks: &[&BlockRow], qualities: &[Str
     let tonnes: f64 = weighed.iter().map(|(_, t)| t).sum();
     let by_volume: f64 = weighed.iter().map(|(b, _)| b.volume).sum();
     row.tonnes = Some(tonnes);
-    row.rd = (by_volume > 0.0).then(|| tonnes / by_volume);
+    row.rd = (by_volume > 0.0).then_some(tonnes / by_volume);
     for q in qualities {
         let (sum, weight) = weighed.iter().filter_map(|(b, t)| b.values.get(q).map(|v| (v * t, *t))).fold((0.0, 0.0), |(s, w), (a, b)| (s + a, w + b));
         if weight > 0.0 {

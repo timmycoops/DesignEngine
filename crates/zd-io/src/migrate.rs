@@ -20,9 +20,10 @@ mod levels_one_place;
 mod older_tables;
 pub(crate) mod one_rule;
 mod setup_from_the_log;
+mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 8;
+pub const ZDP_VERSION: u32 = 15;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -71,6 +72,41 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 7,
         what: "A scenario may have sets of dependencies and shared names, and a dependency may finish one place before another (decision 0134): an older build would drop the sets and names and refuse the rest.",
         rewrite: None,
+    },
+    Migration {
+        from: 8,
+        what: "A scenario may have products, a feed and washability for the blender (decision 0135): an older build would drop them when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 9,
+        what: "A product may have a highest cut density, a feed its reserves' own clean coal, and a scenario says how it is blended (decision 0135): an older build would blend with no limit on the cut, and drop the last when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 10,
+        what: "A scenario may have a plant, and a feed its feed groups (decision 0135): an older build would drop the plant when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 11,
+        what: "A plant may have a feed rate, a calendar and moistures, and a scenario its stockpiles (decision 0135): an older build would blend as if the plant had any hours, and drop the stockpiles when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 12,
+        what: "A scenario may have prices and make its products by them, a product a least and a most tonnes, and a plant a wash cost (decision 0135): an older build would blend by rank with no limit on tonnes, and drop the prices when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 13,
+        what: "A scenario may have trucks, their cycle times and a truck limit (decision 0136): an older build would schedule as if trucks had no limit, and drop them when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 14,
+        what: "A scenario says how its trucks are shared (decision 0136): one with trucks shared them evenly, and still does; a new one gives them to the waste needed soonest.",
+        rewrite: Some(trucks_shared_evenly::trucks_shared_evenly),
     },
 ];
 

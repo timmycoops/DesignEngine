@@ -123,8 +123,24 @@ impl UnitClock {
     /// or name: the caller picks), the days it arrives and leaves, and its own count, a factor on its hours as its
     /// calendar's count is (each day's hours are machine hours: rostered, lost, available and operating all times both).
     pub fn new(start: NaiveDate, calendar: &Calendar, downtime: &[&Downtime], arrives: Option<NaiveDate>, leaves: Option<NaiveDate>, count: f64) -> UnitClock {
+        UnitClock::over(start, calendar, downtime, arrives, leaves, None, |_| count)
+    }
+
+    /// A clock whose count changes by date, as a truck fleet's does (0136): each count from its day on, in date order,
+    /// and none before the first.
+    pub fn counted(start: NaiveDate, calendar: &Calendar, downtime: &[&Downtime], counts: &[(NaiveDate, f64)]) -> UnitClock {
+        UnitClock::over(start, calendar, downtime, None, None, counts.last().map(|c| c.0), |day| {
+            let at = counts.partition_point(|c| c.0 <= day);
+            if at > 0 { counts[at - 1].1 } else { 0.0 }
+        })
+    }
+
+    fn over(start: NaiveDate, calendar: &Calendar, downtime: &[&Downtime], arrives: Option<NaiveDate>, leaves: Option<NaiveDate>, changes: Option<NaiveDate>, count: impl Fn(NaiveDate) -> f64) -> UnitClock {
         // Past the last of these nothing changes, so each day after is as the last worked out.
         let mut settled = calendar.last_from();
+        if let Some(c) = changes {
+            settled = settled.max(c);
+        }
         for d in downtime {
             settled = settled.max(d.to + Duration::days(1));
         }
@@ -145,7 +161,7 @@ impl UnitClock {
                 Some(r) if on_site => {
                     let lost: f64 = downtime.iter().filter(|d| d.from <= day && day <= d.to).map(|d| d.hours.unwrap_or(r.hours)).sum::<f64>().min(r.hours);
                     let available = (r.hours - lost) * r.availability;
-                    DayHours { rostered: r.hours, lost, available, operating: available * r.utilisation }.scaled(r.count * count)
+                    DayHours { rostered: r.hours, lost, available, operating: available * r.utilisation }.scaled(r.count * count(day))
                 }
                 _ => DayHours::default(),
             };
@@ -168,6 +184,18 @@ impl UnitClock {
             }
         }
         runs
+    }
+
+    /// The clock of `n` machines on the hours of this one.
+    pub(crate) fn times(&self, n: f64) -> UnitClock {
+        let days: Vec<DayHours> = self.days.iter().map(|d| d.scaled(n)).collect();
+        let mut total = 0.0;
+        let mut cum = Vec::with_capacity(days.len());
+        for d in &days {
+            cum.push(total);
+            total += d.operating;
+        }
+        UnitClock { days, cum }
     }
 
     /// A clock from its operating runs, as [`UnitClock::operating_runs`] gave them: its operating hours to any time are
@@ -195,6 +223,21 @@ impl UnitClock {
 
     fn end(&self) -> f64 {
         self.cum.last().copied().unwrap_or(0.0) + self.days.last().map_or(0.0, |d| d.operating)
+    }
+
+    /// Its operating hours a clock hour at `t`: its day's, spread over the 24.
+    pub fn an_hour_at(&self, t: f64) -> f64 {
+        self.day((t.max(0.0) / 24.0).floor() as usize).operating / 24.0
+    }
+
+    /// For each day worked out, the clock hour its operating hours next change at; none where they never do again, as on
+    /// every day past the last.
+    pub(crate) fn changes(&self) -> Vec<Option<f64>> {
+        let mut out = vec![None; self.days.len()];
+        for d in (0..self.days.len().saturating_sub(1)).rev() {
+            out[d] = if self.days[d + 1].operating == self.days[d].operating { out[d + 1] } else { Some(24.0 * (d + 1) as f64) };
+        }
+        out
     }
 
     /// Operating hours from the start to clock hour `t`.

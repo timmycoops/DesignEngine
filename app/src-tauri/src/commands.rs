@@ -187,7 +187,8 @@ pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<
             id,
             name: object.name.clone(),
             layer,
-            attributes: object.attributes.clone(),
+            // All but how a run's trucks were shared, hour by hour (0136): megabytes on a large mine, read by the engine alone.
+            attributes: object.attributes.iter().filter(|(name, _)| *name != zd_commands::builtin::TRUCKS_RAN_ATTRIBUTE).map(|(name, value)| (name, value.clone())).collect(),
             bounds: bounds(&object).map(|b| [b.min, b.max]),
             history,
             measures: measure(&object.body),
@@ -336,6 +337,94 @@ pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) ->
         Ok(traces.results(session.project(), schedule)?.map(|v| (*v).clone()))
     })
     .await?
+}
+
+/// A scenario's blend for its Blend page (decision 0135, CB2): its state, and each period's products and coal.
+#[tauri::command]
+pub async fn schedule_blend(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlendView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_view(app.session.project(), schedule).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// One source's coal by density in a scenario's blend, in one period or over the run (CB2).
+#[tauri::command]
+pub async fn schedule_blend_fractions(schedule: ObjectId, source: String, period: Option<String>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::BlendFraction>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::schedule_blend_fractions(app.session.project(), schedule, &source, period.as_deref()).map_err(|e| app.session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// A scenario's coal blended at several prices of one product (decision 0135, PC3): nothing is written, and the project isn't
+/// held while it's worked, so the app goes on as it was.
+#[tauri::command]
+pub async fn schedule_try_prices(schedule: ObjectId, by: String, product: String, prices: Vec<f64>, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlendTries, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let project = app.lock().session.shared();
+        let tried = zd_commands::builtin::schedule_try_prices(&project, schedule, &by, &product, &prices);
+        tried.map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// What the Trucks page shows beside its tables and its run (0136, TH2): worked out on the project as it is, the app not held.
+#[tauri::command]
+pub async fn schedule_trucks_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TrucksPageView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_trucks_page(setups, project, schedule)).await
+}
+
+/// A scenario's schedule with no truck limit by month, to hold its run against; nothing is written (0136, TH2).
+#[tauri::command]
+pub async fn schedule_no_limit(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::NoLimitView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_no_limit(setups, project, schedule)).await
+}
+
+/// The fewest trucks a fleet can hold and end within so many days of no limit, the numbers in `also` tried too; nothing is
+/// written (0136).
+#[tauri::command]
+pub async fn schedule_steady_trucks(schedule: ObjectId, fleet: String, share: String, days: Vec<f64>, also: Vec<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::SteadyTrucks, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_steady_trucks(setups, project, schedule, &fleet, &share, &days, &also)).await
+}
+
+/// A scenario run with a fleet at each of a few numbers, and one more than each; nothing is written (0136, TH3).
+#[tauri::command]
+pub async fn schedule_try_fleet(schedule: ObjectId, fleet: String, share: String, sizes: Vec<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::FleetTriesView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_try_fleet(setups, project, schedule, &fleet, &share, &sizes)).await
+}
+
+/// What a scenario's last run came to with its trucks, for Compare; none until it's run (0136, TH3).
+#[tauri::command]
+pub async fn schedule_trucks_total(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::TrucksRunTotal>, String> {
+    aside(state.app.clone(), schedule, move |_, project| zd_commands::builtin::schedule_trucks_total(project, schedule)).await
+}
+
+/// Work on a schedule that only reads, with the app let go while it's done.
+async fn aside<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, work: impl FnOnce(&zd_commands::builtin::SetupCache, &zd_core::Project) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    blocking(move || {
+        let (setups, project) = {
+            let app = app.lock();
+            (app.session.shared_setups(), app.session.shared())
+        };
+        work(&setups, &project).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// Rows a page shows written as a CSV, to a path the save dialog gave (CB2), which has asked before replacing a file.
+#[tauri::command]
+pub async fn write_csv(path: String, text: String) -> Result<(), String> {
+    let csv = Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if !csv {
+        return Err(format!("{path} isn't a .csv file"));
+    }
+    blocking(move || std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))).await?
 }
 
 /// A period's figure for a process traced to the tasks in it, their leaves, the table's rows and the solids, each step
@@ -623,6 +712,60 @@ pub async fn add_waste_allocation(dataflow: ObjectId, state: State<'_, AppState>
         app.idle()?;
         app.session.add_waste_allocation(dataflow).map_err(|e| e.to_string())?;
         Ok(changes(&mut app, false))
+    })
+    .await?
+}
+
+/// Fills a table's washability from its seam model's yield and ash grids (0135): its reserves dataflow carries them, a
+/// row dataflow makes the fractions, and its Interrogate step weighs them right. One undo; Run fills them in.
+#[tauri::command]
+pub async fn add_washability(table: ObjectId, grids: zd_commands::builtin::WashGrids, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        app.idle()?;
+        app.session.add_washability(table, &grids).map_err(|e| e.to_string())?;
+        Ok(changes(&mut app, false))
+    })
+    .await?
+}
+
+/// Puts a plant on a table that has washability (Plant step plan, 0135): Plant numbers and its formula, after the table's
+/// steps. One undo; Run works its yields out.
+#[tauri::command]
+pub async fn add_plant(table: ObjectId, step: zd_commands::builtin::PlantStep, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        app.idle()?;
+        app.session.add_plant(table, &step).map_err(|e| e.to_string())?;
+        Ok(changes(&mut app, false))
+    })
+    .await?
+}
+
+/// The plants on a table, in its steps' order.
+#[tauri::command]
+pub async fn table_plants(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::PlantOn>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        match &live(&app.session, table)?.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::builtin::plants_on(app.session.project(), t)),
+            _ => Err("not a table".to_string()),
+        }
+    })
+    .await?
+}
+
+/// What a table's plant makes of the coal under a node that fits a filter, a density at a time, beside a perfect cut.
+#[tauri::command]
+pub async fn plant_made(table: ObjectId, dataflow: ObjectId, node: Vec<String>, when: std::collections::BTreeMap<String, String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::PlantMade, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        live(&app.session, table)?;
+        zd_commands::builtin::plant_made(app.session.project(), table, dataflow, &node, &when)
     })
     .await?
 }
@@ -3039,6 +3182,10 @@ pub struct BenchConfig {
     analyse: Option<String>,
     /// With `--checks <project.zdp>`, a table's checks driven on Build, Analyse and the Tables list (Build a table plan, 4b).
     checks: Option<String>,
+    /// With `--washability <project.zdp>`, a table's washability filled from its seam model's grids (0135).
+    washability: Option<String>,
+    /// With `--plant <project.zdp>`, a plant put on a table that has washability, run and looked at (0135).
+    plant: Option<String>,
     /// With `--take-in-again <project.zdp>`, Take its blocks in and Take in again driven (Take in plan, 4b).
     take_in_again: Option<String>,
     /// With `--csv-mapping <file.csv>`, a new table's mapping step driven on the file (CSV mapping plan ws2, 0124).
@@ -3047,6 +3194,10 @@ pub struct BenchConfig {
     path_pad: Option<String>,
     /// With `--release-logic <project.zdp>`, the Dependencies page's release logic driven on it (0134).
     release_logic: Option<String>,
+    /// With `--blend`, the Blend page driven on a made-up pit it makes itself (0135, CB2).
+    blend: bool,
+    /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
+    trucks: bool,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
     dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
@@ -3120,9 +3271,13 @@ pub fn bench_config() -> Option<BenchConfig> {
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),
+        washability: args.iter().position(|a| a == "--washability").and_then(|i| args.get(i + 1)).cloned(),
+        plant: args.iter().position(|a| a == "--plant").and_then(|i| args.get(i + 1)).cloned(),
         take_in_again: args.iter().position(|a| a == "--take-in-again").and_then(|i| args.get(i + 1)).cloned(),
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
+        blend: args.iter().any(|a| a == "--blend"),
+        trucks: args.iter().any(|a| a == "--trucks"),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
