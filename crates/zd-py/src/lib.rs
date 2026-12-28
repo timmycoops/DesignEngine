@@ -509,6 +509,30 @@ impl PySession {
         to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
     }
 
+    /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which
+    /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
+    /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
+    /// `pits`, `equipment` and `trucks` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
+    /// `total` and `how` they're made. `left_out` says which sections have nothing behind them, `changed` what is other than it
+    /// was when it was run, `checks` the figures that should agree, and `ran_at` when it was run, in ms since 1970.
+    #[pyo3(signature = (scenario, name="", by=None, year=None))]
+    fn report(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let report = py.detach(|| zd_commands::builtin::schedule_report(self.inner.setups(), project, id, &ask)).map_err(CommandError::new_err)?;
+        let mut out = json!(report);
+        out["ran_at"] = json!(zd_commands::builtin::schedule_ran_at(project, self.inner.log(), id));
+        to_py(py, &out)
+    }
+
+    /// Whether a scenario has been run (`ran`), and what its run hangs on that has `changed` since, each `said` (decision 0138).
+    fn run_state(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_run_state(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
     /// A scenario run with each of `sets` of changes, side by side (decision 0137): nothing is written. A change is a dict as a
     /// Cases row has it: `part`, `where`, `column`, `how` (`to`, `by`, `by %` or `add like`) and `to`; an empty set is the
     /// scenario as it is. Each run has `said` (what its changes did), and `figures` or why it was `refused`.

@@ -1,0 +1,673 @@
+//! A scenario's report worked out once (decision 0138): the same rows, periods and totals whether they're read on the page, in
+//! the workbook, on the Report sheet or in Python. Nothing is written and nothing is run.
+//!
+//! A row says how it's made: added, the sum of rows, one row over another, or weighted by a row. Those are worked out here from
+//! the rows they name, in each period and over the whole run, so a formula in a workbook gives the figure beside it.
+
+use std::collections::HashMap;
+
+use chrono::NaiveDate;
+use serde::Serialize;
+use zd_core::{Body, Object, ObjectId, Project, Schedule};
+use zd_sched::fields::Carry;
+use zd_sched::periods::PeriodEdges;
+use zd_sched::{ReportBy, Timeline, YearStart, report_edges};
+
+use super::schedule_blend::{same, schedule_blend_state};
+use super::schedule_blend_view::schedule_blend_view;
+use super::schedule_cases::{CASE_RUNS_TABLE, coal_and_waste};
+use super::schedule_held::SetupCache;
+use super::schedule_named::part_words;
+use super::schedule_path_tasks::{RunChange, changes_since};
+use super::schedule_report_rows::{ReportRows, ReportSection, reports_from_table};
+use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, result_tables, run_read};
+use super::schedule_setup::{checked_as_is, part_of};
+
+/// The most pits a report has rows for: a table whose top level has more names than this isn't laid out by pit.
+const MOST_PITS: usize = 30;
+
+/// How near two figures that should be one are, as a share of the larger, and in the figure's own unit below that.
+const SAME_SHARE: f64 = 1e-9;
+const SAME_AMOUNT: f64 = 1e-3;
+
+/// How a row's figures are made, in each period and in its total.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum RowMade {
+    /// Its own in each period; its total is they added.
+    Adds,
+    /// These rows added.
+    Sum { of: Vec<String> },
+    /// `times` one row over another; none where there's nothing to divide by.
+    Over { of: String, per: String, times: f64 },
+    /// Its own in each period; its total is weighted by a row.
+    Weighted { by: String },
+    /// Its own in each period, with no total that means anything.
+    Alone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportRow {
+    /// What another row names it by.
+    pub id: String,
+    /// The heading it's under.
+    pub group: String,
+    pub name: String,
+    pub unit: String,
+    #[serde(flatten)]
+    pub made: RowMade,
+    /// A figure a period; none where there's none to give.
+    pub values: Vec<Option<f64>>,
+    pub total: Option<f64>,
+    /// Whether it's there only for another to be worked out from, as a quality's weight is.
+    pub behind: bool,
+}
+
+/// Periods with the rows of one sheet of the report.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ReportSheet {
+    pub labels: Vec<String>,
+    /// Each period's first and last day.
+    pub from: Vec<String>,
+    pub to: Vec<String>,
+    /// The year each is in; none for one that runs across two.
+    pub years: Vec<Option<String>>,
+    pub rows: Vec<ReportRow>,
+}
+
+/// A section with nothing behind it, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LeftOut {
+    pub section: ReportSection,
+    pub words: &'static str,
+    pub why: String,
+}
+
+/// Two figures that should agree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportCheck {
+    pub said: String,
+    pub unit: String,
+    pub got: f64,
+    pub want: f64,
+    /// Whether `want` is the most it may be, not what it must be.
+    pub at_most: bool,
+    /// How far apart they may be.
+    pub within: f64,
+    pub ok: bool,
+}
+
+/// Something the run was made from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportRead {
+    /// Its part of the setup, in the app's words.
+    pub part: &'static str,
+    pub id: ObjectId,
+    pub name: String,
+}
+
+/// A scenario's report.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScheduleReportView {
+    pub scenario: String,
+    pub report: String,
+    /// Its sections in order, those left out not among them.
+    pub sections: Vec<ReportSection>,
+    pub left_out: Vec<LeftOut>,
+    /// `months then quarters`, and `July`.
+    pub by: &'static str,
+    pub year_starts: &'static str,
+    /// The run's first day, and when its last task finished.
+    pub start: String,
+    pub end: String,
+    pub tasks: usize,
+    /// What the run's dates hang on that has changed since it was made: empty while it's as its setup is.
+    pub changed: Vec<RunChange>,
+    /// What a reader should know of the figures: a blend that's out of date, a field that can't be read.
+    pub said: Vec<String>,
+    pub physicals: ReportSheet,
+    /// The same by month, for charts, which need periods of one length, and by year.
+    pub by_month: ReportSheet,
+    pub by_year: ReportSheet,
+    pub pits: ReportSheet,
+    pub equipment: ReportSheet,
+    pub trucks: ReportSheet,
+    pub checks: Vec<ReportCheck>,
+    pub read: Vec<ReportRead>,
+}
+
+/// Which report, and any of what it's by put aside for another: a report seen by quarters before it's saved so.
+#[derive(Debug, Clone, Default)]
+pub struct ReportAsk {
+    /// By its name, any case; empty is the first, or a new report's where the scenario has none.
+    pub name: String,
+    pub by: Option<String>,
+    pub year_starts: Option<String>,
+}
+
+/// Whether a scenario's run is as its setup is now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunState {
+    pub ran: bool,
+    pub changed: Vec<RunChange>,
+}
+
+fn schedule_of(project: &Project, id: ObjectId) -> Result<(&Object, &Schedule), String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    match &o.body {
+        Body::Schedule(s) => Ok((o, s)),
+        _ => Err(format!("{} isn't a schedule", o.name)),
+    }
+}
+
+/// What a scenario's run hangs on that has changed since it was made, each named.
+pub fn schedule_run_state(held: &SetupCache, project: &Project, id: ObjectId) -> Result<RunState, String> {
+    let (o, s) = schedule_of(project, id)?;
+    let Some((output, _)) = output_of(project, &o.name) else { return Ok(RunState { ran: false, changed: Vec::new() }) };
+    let table = s.table.and_then(|t| project.object(t)).map(|t| &**t);
+    // A setup with a part gone, or one that doesn't check, has no paths to set beside the run's.
+    let checked = checked_as_is(held, project, id, None).ok().map(|(.., checked)| checked);
+    let ready = checked.as_ref().and_then(|c| c.check.prepared.as_ref());
+    let units: Vec<String> = ready.map(|r| r.fleet.units.iter().map(|u| u.name.clone()).collect()).unwrap_or_default();
+    Ok(RunState { ran: true, changed: changes_since(project, o, output, table, ready.map(|r| (&r.reach, units.as_slice(), None))) })
+}
+
+/// A scenario's reports, by name, in its table's order; none where it has no table of them.
+pub fn schedule_reports(project: &Project, id: ObjectId) -> Result<Vec<ReportRows>, String> {
+    let (_, s) = schedule_of(project, id)?;
+    match s.reports.and_then(|t| project.object(t)).map(|o| &o.body) {
+        Some(Body::Table(t)) => reports_from_table(t),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The report asked for, with what it's by.
+fn asked(project: &Project, id: ObjectId, scenario: &str, ask: &ReportAsk) -> Result<ReportRows, String> {
+    let mut reports = schedule_reports(project, id)?;
+    if reports.is_empty() {
+        reports.push(ReportRows::first());
+    }
+    let name = ask.name.trim();
+    let at = if name.is_empty() { Some(0) } else { reports.iter().position(|r| r.name.eq_ignore_ascii_case(name)) };
+    let names = || reports.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+    let mut report = reports[at.ok_or_else(|| format!("{scenario} has no report {name}: it has {}", names()))?].clone();
+    if let Some(w) = &ask.by {
+        report.by = ReportBy::read(w).ok_or_else(|| format!("a report isn't by {w:?}: {}", ReportBy::ALL.map(ReportBy::words).join(", ")))?;
+    }
+    if let Some(w) = &ask.year_starts {
+        report.year = YearStart::read(w).ok_or_else(|| format!("a year starts in January or July, not {w:?}"))?;
+    }
+    Ok(report)
+}
+
+/// A scenario's report worked out from its last run and its last blend. Refused where it hasn't been run.
+pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: &ReportAsk) -> Result<ScheduleReportView, String> {
+    let (o, s) = schedule_of(project, id)?;
+    let report = asked(project, id, &o.name, ask)?;
+    let not_run = || format!("{} hasn't been run, so there's nothing to report: run it first", o.name);
+    let run = run_read(project, id)?.ok_or_else(not_run)?;
+    let line = Timeline { start: run.first.ok_or_else(not_run)? };
+
+    let mut said = run.reported.said.clone();
+    let product = product_of(project, id, s, &line, &mut said)?;
+    // A plant may run on past the pit.
+    let end = product.as_ref().map_or(run.end_hour, |p| p.until().max(run.end_hour));
+    let (reporting, reporting_said) = reporting_rows(project, id);
+    let kinds = Kinds::of(project, s, &run, &mut said);
+    let sheets = Sheets { run: &run, kinds: &kinds, product: product.as_ref(), line, year: report.year };
+    let by = |by: ReportBy| report_edges(by, report.year, &reporting, &line, end);
+    if report.by == ReportBy::Reporting {
+        said.extend(reporting_said.map(|e| format!("{e}; the usual reporting periods are used")));
+    }
+
+    let edges = by(report.by);
+    let cut = run.cut_into(&edges.edges);
+    let physicals = sheets.physicals(&edges, &cut);
+    let of = |by: ReportBy, p: PeriodEdges| if by == report.by { physicals.clone() } else { sheets.physicals(&p, &run.cut_into(&p.edges)) };
+    let (by_month, by_year) = (of(ReportBy::Months, by(ReportBy::Months)), of(ReportBy::Years, by(ReportBy::Years)));
+    let places = Places::of(&run, &kinds);
+    let split = sheets.split(&edges, places.as_ref().ok());
+    let pits = places.as_ref().map(|p| sheets.pits(&edges, p, &split.pits)).unwrap_or_default();
+    let equipment = sheets.equipment(&edges, &cut, &split.units);
+    let trucks = sheets.trucks(&edges, &cut);
+
+    let why_not = |section: ReportSection| -> Option<String> {
+        match section {
+            ReportSection::ByPit => places.as_ref().err().cloned(),
+            ReportSection::Trucks => trucks.rows.is_empty().then(|| "the run had no trucks".to_string()),
+            ReportSection::Cases => (!result_tables(project.objects(), &o.name).iter().any(|r| r.what == CASE_RUNS_TABLE)).then(|| "none has been run".to_string()),
+            _ => None,
+        }
+    };
+    let left_out: Vec<LeftOut> = report.sections.iter().filter_map(|&section| why_not(section).map(|why| LeftOut { section, words: section.words(), why })).collect();
+    let checks = sheets.checks(&physicals, &pits, &equipment);
+    let read = s.parts().into_iter().filter(|(part, _)| !zd_core::CASE_PARTS.contains(part) && !zd_core::REPORT_PARTS.contains(part));
+    let read = read.filter_map(|(part, _)| part_of(s, part).and_then(|id| project.object(id)).map(|t| ReportRead { part: part_words(part), id: t.id, name: t.name.clone() })).collect();
+    Ok(ScheduleReportView {
+        scenario: o.name.clone(),
+        report: report.name,
+        sections: report.sections.into_iter().filter(|s| !left_out.iter().any(|l| l.section == *s)).collect(),
+        left_out,
+        by: report.by.words(),
+        year_starts: report.year.words(),
+        start: line.start.to_string(),
+        end: run.end.clone(),
+        tasks: run.tasks.start.len(),
+        changed: schedule_run_state(held, project, id)?.changed,
+        said,
+        physicals,
+        by_month,
+        by_year,
+        pits,
+        equipment,
+        trucks,
+        checks,
+        read,
+    })
+}
+
+/// When the run a scenario's output is of was made, from the project's log; none where the log doesn't say.
+pub fn schedule_ran_at(project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Option<u64> {
+    let (output, _) = output_of(project, &project.object(id)?.name)?;
+    log.iter().rev().find_map(|e| match e {
+        crate::LogEntry::Run(r) if r.refused.is_none() && r.outputs.iter().any(|o| o.id == output.id) => Some(r.started_unix_ms),
+        _ => None,
+    })
+}
+
+/// What a run's processes are to a report: waste, coal or neither.
+struct Kinds {
+    /// Indices into the run's processes, and whether each kind's are all of one unit, so can be added.
+    waste: Vec<usize>,
+    coal: Vec<usize>,
+    waste_adds: bool,
+    coal_adds: bool,
+    /// For each reporting field whose weight is what its process dug, that process.
+    weighed_by_dug: Vec<Option<usize>>,
+    /// For each reporting field, whether a task may have some of what it's a ratio of and none of what it's per, so that its total
+    /// can't be weighted from its values.
+    over: Vec<bool>,
+}
+
+const WASTE: &str = "Waste";
+const COAL: &str = "Coal";
+const OTHER: &str = "Other work";
+const PRODUCT: &str = "Product";
+
+impl Kinds {
+    fn of(project: &Project, s: &Schedule, run: &RunRead<'_>, said: &mut Vec<String>) -> Kinds {
+        let (coal, waste) = coal_and_waste(project, s, run.processes.iter().map(|p| (p.name.as_str(), p.unit.as_str())));
+        let at = |names: &[String]| -> Vec<usize> { (0..run.processes.len()).filter(|&p| names.contains(&run.processes[p].name)).collect() };
+        let (waste, coal) = (at(&waste), at(&coal));
+        let adds = |of: &[usize]| of.windows(2).all(|w| same(run.processes[w[0]].unit.trim(), run.processes[w[1]].unit.trim()));
+        let (waste_adds, coal_adds) = (adds(&waste), adds(&coal));
+        for (what, ok) in [("waste", waste_adds), ("coal", coal_adds)] {
+            if !ok {
+                said.push(format!("its {what} processes are in different units, so there's no total of them and no strip ratio"));
+            }
+        }
+        let dug_by = |f: usize| {
+            let (view, carried) = (&run.reported.views[f], &run.reported.carried[f]);
+            let p = run.processes.iter().position(|p| p.name.eq_ignore_ascii_case(&view.process)).filter(|_| carried.how == Carry::Divided)?;
+            let same_as_dug = carried.parts[1].iter().zip(&run.tasks.done).zip(&run.tasks.process).all(|((w, done), q)| if *q as usize == p { (w - done).abs() <= SAME_SHARE * done.abs() } else { *w == 0.0 });
+            same_as_dug.then_some(p)
+        };
+        let weighed_by_dug = (0..run.reported.views.len()).map(dug_by).collect();
+        let over = run.reported.carried.iter().map(|c| c.how == Carry::Divided && c.parts[0].iter().zip(&c.parts[1]).any(|(a, b)| *b == 0.0 && *a != 0.0)).collect();
+        Kinds { waste, coal, waste_adds, coal_adds, weighed_by_dug, over }
+    }
+
+    fn group(&self, p: usize) -> &'static str {
+        if self.waste.contains(&p) { WASTE } else if self.coal.contains(&p) { COAL } else { OTHER }
+    }
+}
+
+/// The pits of a run: the level they're named at, and each leaf's.
+struct Places {
+    names: Vec<String>,
+    of_leaf: Vec<usize>,
+}
+
+impl Places {
+    /// By the level called a pit, else the table's top level. Why not, where that doesn't lay a report out.
+    fn of(run: &RunRead<'_>, kinds: &Kinds) -> Result<Places, String> {
+        let level = run.levels.iter().position(|l| l.trim().eq_ignore_ascii_case("pit")).unwrap_or(0);
+        let called = run.levels.get(level).ok_or("its table has no levels")?;
+        let mut names: Vec<String> = Vec::new();
+        let mut at: HashMap<&str, usize> = HashMap::new();
+        let of_leaf = run.leaves.iter().map(|words| {
+            *at.entry(words[level].as_str()).or_insert_with(|| {
+                names.push(words[level].clone());
+                names.len() - 1
+            })
+        });
+        let of_leaf = of_leaf.collect();
+        match names.len() {
+            _ if kinds.waste.is_empty() && kinds.coal.is_empty() => Err("no process of it digs waste or coal".into()),
+            0 | 1 => Err(format!("all of it is in one {}", called.to_lowercase())),
+            n if n > MOST_PITS => Err(format!("it has no level called Pit, and its top level, {called}, has {n} names")),
+            _ => Ok(Places { names, of_leaf }),
+        }
+    }
+}
+
+/// What was made of the run's coal in each period it was blended by.
+struct Product {
+    names: Vec<String>,
+    periods: Vec<Blended>,
+}
+
+struct Blended {
+    from: f64,
+    to: f64,
+    made: Vec<f64>,
+    /// Tonnes the plant took, those it rejected and the water it added.
+    fed: f64,
+    rejects: f64,
+    water: f64,
+}
+
+impl Product {
+    /// When the last of it is made.
+    fn until(&self) -> f64 {
+        self.periods.iter().filter(|p| p.fed > 0.0).map(|p| p.to).fold(0.0, f64::max)
+    }
+
+    /// An amount put on other periods, a blend's own spread evenly over it, as its coal is washed.
+    fn over(&self, p: &PeriodEdges, of: impl Fn(&Blended) -> f64) -> Vec<Option<f64>> {
+        let share = |b: &Blended, k: usize| (p.ends[k].min(b.to) - p.edges[k].max(b.from)).max(0.0) / (b.to - b.from);
+        (0..p.edges.len()).map(|k| Some(self.periods.iter().map(|b| of(b) * share(b, k)).sum())).collect()
+    }
+}
+
+/// A scenario's last blend, by the answer its Blend page counts: what the plant can run, the best at its table's own densities,
+/// or the most the coal allows. None where it isn't blended.
+fn product_of(project: &Project, id: ObjectId, s: &Schedule, line: &Timeline, said: &mut Vec<String>) -> Result<Option<Product>, String> {
+    let state = schedule_blend_state(project, id)?;
+    if s.blend == "off" || !state.blended {
+        if s.blend != "off" && s.products.is_some() {
+            said.push("its coal hasn't been blended since it had products, so there's no product here: blend it first".into());
+        }
+        return Ok(None);
+    }
+    if let Some(why) = &state.changed {
+        said.push(format!("the products are from an older blend: {why}"));
+    }
+    let view = schedule_blend_view(project, id)?;
+    let hour = |day: &str, on: i64| day.parse::<NaiveDate>().map(|d| (d - line.start).num_days() as f64 * 24.0 + 24.0 * on as f64).map_err(|e| format!("{day}: {e}"));
+    let periods = view.periods.iter().map(|p| {
+        let made = p.made.iter().map(|m| match (&m.plan, &m.plant) {
+            (Some(plan), _) => plan.tonnes,
+            (None, Some(plant)) => plant.tonnes,
+            _ => m.tonnes,
+        });
+        let mut b = Blended { from: hour(&p.from, 0)?, to: hour(&p.to, 1)?, made: made.collect(), fed: 0.0, rejects: 0.0, water: 0.0 };
+        for c in &p.coal {
+            // With a feed rate what isn't washed yet is on its pile; with none, it's what no product took.
+            let (fed, rejects, water) = match (&c.plan, &c.plant) {
+                (Some(plan), _) if view.rated => (plan.start + c.tonnes - plan.end, plan.rejects, plan.water),
+                (Some(plan), _) => (c.tonnes - plan.not_placed, plan.rejects, plan.water),
+                (None, Some(plant)) => (c.tonnes - plant.not_placed, plant.rejects, plant.water),
+                _ => (c.tonnes - c.not_placed, c.rejects, c.water),
+            };
+            (b.fed, b.rejects, b.water) = (b.fed + fed, b.rejects + rejects, b.water + water);
+        }
+        Ok(b)
+    });
+    let periods = periods.collect::<Result<Vec<_>, String>>()?;
+    Ok((!periods.is_empty()).then(|| Product { names: view.products.iter().map(|p| p.name.clone()).collect(), periods }))
+}
+
+/// What each pit and each unit dug, `[pit][kind][period]` (waste, then coal) and `[unit][process][period]`.
+struct Split {
+    pits: Vec<[Vec<f64>; 2]>,
+    units: Vec<Vec<Vec<f64>>>,
+}
+
+/// The report's sheets, from a run read once.
+struct Sheets<'a> {
+    run: &'a RunRead<'a>,
+    kinds: &'a Kinds,
+    product: Option<&'a Product>,
+    line: Timeline,
+    year: YearStart,
+}
+
+impl Sheets<'_> {
+    /// A sheet of these periods and rows, the rows made from others worked out.
+    fn sheet(&self, p: &PeriodEdges, mut rows: Vec<ReportRow>) -> ReportSheet {
+        work_out(&mut rows, p.edges.len());
+        let year = |t: f64| self.year.year(self.line.at(t).date());
+        // An hour before it ends is still in it.
+        let years = p.edges.iter().zip(&p.ends).map(|(a, b)| Some(year(*a)).filter(|y| *y == year((b - 1.0).max(*a)))).collect();
+        ReportSheet { labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), years, rows }
+    }
+
+    fn physicals(&self, p: &PeriodEdges, cut: &RunCut) -> ReportSheet {
+        let mut rows = Vec::new();
+        for (group, of, adds, total) in [(WASTE, &self.kinds.waste, self.kinds.waste_adds, "Total waste"), (COAL, &self.kinds.coal, self.kinds.coal_adds, "Total coal")] {
+            for &q in of {
+                rows.push(row(done_id(q), group, &self.run.processes[q].name, &self.run.processes[q].unit, RowMade::Adds, some(&cut.cut.done[q])));
+            }
+            if of.len() > 1 && adds {
+                rows.push(row(total_id(group), group, total, &self.run.processes[of[0]].unit, RowMade::Sum { of: of.iter().map(|&q| done_id(q)).collect() }, Vec::new()));
+            }
+            if group == COAL
+                && let Some((waste, coal)) = self.total_of(WASTE).zip(self.total_of(COAL))
+            {
+                let unit = format!("{}/{}", self.run.processes[self.kinds.waste[0]].unit, self.run.processes[of[0]].unit);
+                rows.push(row("strip ratio".into(), COAL, "Strip ratio", &unit, RowMade::Over { of: waste, per: coal, times: 1.0 }, Vec::new()));
+            }
+            self.fields(group, cut, &mut rows);
+        }
+        for q in (0..self.run.processes.len()).filter(|&q| self.kinds.group(q) == OTHER) {
+            rows.push(row(done_id(q), OTHER, &self.run.processes[q].name, &self.run.processes[q].unit, RowMade::Adds, some(&cut.cut.done[q])));
+        }
+        self.fields(OTHER, cut, &mut rows);
+        if let Some(product) = self.product {
+            let made: Vec<String> = product.names.iter().map(|n| format!("product {n}")).collect();
+            for (k, name) in product.names.iter().enumerate() {
+                rows.push(row(made[k].clone(), PRODUCT, name, "t", RowMade::Adds, product.over(p, |b| b.made[k])));
+            }
+            rows.push(row("products".into(), PRODUCT, "Total product", "t", RowMade::Sum { of: made }, Vec::new()));
+            rows.push(row("fed".into(), PRODUCT, "Coal to the plant", "t", RowMade::Adds, product.over(p, |b| b.fed)));
+            rows.push(row("yield".into(), PRODUCT, "Yield", "%", RowMade::Over { of: "products".into(), per: "fed".into(), times: 100.0 }, Vec::new()));
+            rows.push(row("rejects".into(), PRODUCT, "Rejects", "t", RowMade::Adds, product.over(p, |b| b.rejects)));
+            if product.periods.iter().any(|b| b.water != 0.0) {
+                rows.push(row("water".into(), PRODUCT, "Water added", "t", RowMade::Adds, product.over(p, |b| b.water)));
+            }
+        }
+        self.sheet(p, rows)
+    }
+
+    /// The row a kind's total is: its one process's own, or their sum; none where they can't be added.
+    fn total_of(&self, group: &str) -> Option<String> {
+        let (of, adds) = if group == WASTE { (&self.kinds.waste, self.kinds.waste_adds) } else { (&self.kinds.coal, self.kinds.coal_adds) };
+        match of.as_slice() {
+            [] => None,
+            [q] => Some(done_id(*q)),
+            _ => adds.then(|| total_id(group)),
+        }
+    }
+
+    /// The reporting fields carried by a group's processes: one that adds up as it is, a quality with its weight, a ratio with
+    /// what it's of and per.
+    fn fields(&self, group: &str, cut: &RunCut, rows: &mut Vec<ReportRow>) {
+        for (f, view) in self.run.reported.views.iter().enumerate() {
+            let q = self.run.processes.iter().position(|p| p.name.eq_ignore_ascii_case(&view.process));
+            if q.map_or(OTHER, |q| self.kinds.group(q)) != group {
+                continue;
+            }
+            let (id, parts, carried) = (format!("field {}", view.name), &cut.parts[f], &self.run.reported.carried[f]);
+            if carried.how == Carry::Adds {
+                rows.push(row(id, group, &view.name, &view.unit, RowMade::Adds, some(&parts[0])));
+                continue;
+            }
+            let part = |what: &str, k: usize| ReportRow { behind: true, ..row(format!("{what} {}", view.name), group, &format!("{}: its {what}", view.name), "", RowMade::Adds, some(&parts[k])) };
+            let over = self.kinds.over[f];
+            let (made, behind) = match self.kinds.weighed_by_dug[f] {
+                Some(q) if !over => (RowMade::Weighted { by: done_id(q) }, Vec::new()),
+                None if !over => (RowMade::Weighted { by: format!("weight {}", view.name) }, vec![part("weight", 1)]),
+                _ => (RowMade::Over { of: format!("sum {}", view.name), per: format!("weight {}", view.name), times: 1.0 }, vec![part("sum", 0), part("weight", 1)]),
+            };
+            rows.push(row(id, group, &view.name, &view.unit, made, zd_sched::fields::period_values(carried.how, parts)));
+            rows.extend(behind);
+        }
+    }
+
+    /// What each pit and unit dug, in one pass over the tasks.
+    fn split(&self, p: &PeriodEdges, places: Option<&Places>) -> Split {
+        let (run, n) = (self.run, p.edges.len());
+        let kind_of: Vec<Option<usize>> = (0..run.processes.len()).map(|q| if self.kinds.waste.contains(&q) { Some(0) } else if self.kinds.coal.contains(&q) { Some(1) } else { None }).collect();
+        let mut out = Split { pits: vec![[vec![0.0; n], vec![0.0; n]]; places.map_or(0, |p| p.names.len())], units: vec![vec![vec![0.0; n]; run.processes.len()]; run.units.len()] };
+        let t = &run.tasks;
+        zd_sched::periods::each_share(run.spans(), &p.edges, &run.clocks, |_| true, |r, k, share| {
+            let (q, done) = (t.process[r] as usize, t.done[r] * share);
+            out.units[t.unit[r] as usize][q][k] += done;
+            if let (Some(places), Some(kind)) = (places, kind_of[q]) {
+                out.pits[places.of_leaf[t.leaf[r] as usize]][kind][k] += done;
+            }
+        });
+        out
+    }
+
+    fn pits(&self, p: &PeriodEdges, places: &Places, dug: &[[Vec<f64>; 2]]) -> ReportSheet {
+        let mut rows = Vec::new();
+        for (name, [waste, coal]) in places.names.iter().zip(dug) {
+            let mut of = |kind: &str, of: &[usize], adds: bool, v: &[f64]| {
+                let id = format!("{kind} {name}");
+                (!of.is_empty() && adds).then(|| rows.push(row(id.clone(), name, kind, &self.run.processes[of[0]].unit, RowMade::Adds, some(v)))).map(|()| id)
+            };
+            let waste = of(WASTE, &self.kinds.waste, self.kinds.waste_adds, waste);
+            let coal = of(COAL, &self.kinds.coal, self.kinds.coal_adds, coal);
+            if let Some((waste, coal)) = waste.zip(coal) {
+                let unit = format!("{}/{}", self.run.processes[self.kinds.waste[0]].unit, self.run.processes[self.kinds.coal[0]].unit);
+                rows.push(row(format!("strip ratio {name}"), name, "Strip ratio", &unit, RowMade::Over { of: waste, per: coal, times: 1.0 }, Vec::new()));
+            }
+        }
+        self.sheet(p, rows)
+    }
+
+    fn equipment(&self, p: &PeriodEdges, cut: &RunCut, dug: &[Vec<Vec<f64>>]) -> ReportSheet {
+        let mut rows = Vec::new();
+        for (u, unit) in self.run.units.iter().enumerate() {
+            let did: Vec<usize> = (0..self.run.processes.len()).filter(|&q| dug[u][q].iter().any(|x| *x != 0.0)).collect();
+            for &q in &did {
+                rows.push(row(format!("{unit} {}", done_id(q)), unit, &self.run.processes[q].name, &self.run.processes[q].unit, RowMade::Adds, some(&dug[u][q])));
+            }
+            let id = |what: &str| format!("{unit} {what}");
+            rows.push(row(id("operating"), unit, "Operating hours", "h", RowMade::Adds, some(&cut.cut.operating[u])));
+            rows.push(row(id("worked"), unit, "Hours worked", "h", RowMade::Adds, some(&cut.cut.worked[u])));
+            rows.push(row(id("share"), unit, "Share of its hours worked", "%", RowMade::Over { of: id("worked"), per: id("operating"), times: 100.0 }, Vec::new()));
+        }
+        self.sheet(p, rows)
+    }
+
+    /// Its fleets, then the units that waited for them; no rows for a run with no trucks.
+    fn trucks(&self, p: &PeriodEdges, cut: &RunCut) -> ReportSheet {
+        let mut rows = Vec::new();
+        if let (Some(kept), Some(t)) = (&self.run.trucks, &cut.trucks) {
+            for (f, fleet) in kept.run.fleets.iter().enumerate() {
+                let (name, id) = (&fleet.name, |what: &str| format!("{} {what}", fleet.name));
+                rows.push(row(id("trucks"), name, "Trucks it has", "", RowMade::Alone, t.trucks[f].clone()));
+                rows.push(row(id("wanted"), name, "Trucks wanted", "", RowMade::Alone, t.wanted[f].clone()));
+                rows.push(row(id("there"), name, "Truck hours there", "h", RowMade::Adds, some(&t.there[f])));
+                rows.push(row(id("used"), name, "Truck hours used", "h", RowMade::Adds, some(&t.used[f])));
+                rows.push(row(id("share"), name, "Share of them used", "%", RowMade::Over { of: id("used"), per: id("there"), times: 100.0 }, Vec::new()));
+                rows.push(row(id("short"), name, "Truck hours short", "h", RowMade::Adds, some(&t.short[f])));
+            }
+            for (unit, waited) in self.run.units.iter().zip(&t.waited).filter(|(_, w)| w.iter().any(|x| *x > 0.0)) {
+                rows.push(row(format!("{unit} waited"), "Waited for trucks", unit, "h", RowMade::Adds, some(waited)));
+            }
+        }
+        self.sheet(p, rows)
+    }
+
+    /// What should agree: the periods, the pits and the units with the run, the run with its table, hours worked with those
+    /// there were, and what the plant took with what came out of it.
+    fn checks(&self, physicals: &ReportSheet, pits: &ReportSheet, equipment: &ReportSheet) -> Vec<ReportCheck> {
+        let total = |sheet: &ReportSheet, id: &str| sheet.rows.iter().find(|r| r.id == id).and_then(|r| r.total);
+        let mut out = Vec::new();
+        for (q, p) in self.run.processes.iter().enumerate() {
+            if let Some(in_table) = p.in_table {
+                out.push(agree(format!("{}: what was dug against the table", p.name), &p.unit, p.done, in_table));
+            }
+            if let Some(t) = total(physicals, &done_id(q)) {
+                out.push(agree(format!("{}: the periods against what was dug", p.name), &p.unit, t, p.done));
+            }
+            let by_unit = self.run.units.iter().filter_map(|u| total(equipment, &format!("{u} {}", done_id(q)))).sum();
+            out.push(agree(format!("{}: the units against what was dug", p.name), &p.unit, by_unit, p.done));
+        }
+        for (kind, of, adds) in [(WASTE, &self.kinds.waste, self.kinds.waste_adds), (COAL, &self.kinds.coal, self.kinds.coal_adds)] {
+            if !pits.rows.is_empty() && !of.is_empty() && adds {
+                let by_pit = pits.rows.iter().filter(|r| r.name == kind && r.made == RowMade::Adds).filter_map(|r| r.total).sum();
+                out.push(agree(format!("{kind}: the pits against what was dug"), &self.run.processes[of[0]].unit, by_pit, of.iter().map(|&q| self.run.processes[q].done).sum()));
+            }
+        }
+        for unit in self.run.units.iter().zip(&self.run.clocks).filter(|(_, c)| c.is_some()).map(|(u, _)| u) {
+            if let Some((worked, operating)) = total(equipment, &format!("{unit} worked")).zip(total(equipment, &format!("{unit} operating"))) {
+                let check = agree(format!("{unit}: hours worked against its operating hours"), "h", worked, operating);
+                out.push(ReportCheck { at_most: true, ok: worked <= operating + check.within, ..check });
+            }
+        }
+        if let Some(fed) = total(physicals, "fed") {
+            let of = |id: &str| total(physicals, id).unwrap_or(0.0);
+            out.push(agree("Coal to the plant against its products and rejects, less water added".into(), "t", of("products") + of("rejects") - of("water"), fed));
+        }
+        out
+    }
+}
+
+fn agree(said: String, unit: &str, got: f64, want: f64) -> ReportCheck {
+    let within = SAME_AMOUNT.max(SAME_SHARE * want.abs());
+    ReportCheck { said, unit: unit.into(), got, want, at_most: false, within, ok: (got - want).abs() <= within }
+}
+
+fn done_id(process: usize) -> String {
+    format!("done {process}")
+}
+
+fn total_id(group: &str) -> String {
+    format!("total {}", group.to_lowercase())
+}
+
+fn some(v: &[f64]) -> Vec<Option<f64>> {
+    v.iter().copied().map(Some).collect()
+}
+
+fn row(id: String, group: &str, name: &str, unit: &str, made: RowMade, values: Vec<Option<f64>>) -> ReportRow {
+    ReportRow { id, group: group.into(), name: name.into(), unit: unit.into(), made, values, total: None, behind: false }
+}
+
+/// The rows made from others worked out from them, period by period, then every total. A row's others may come after it, but a
+/// sum's are never sums, nor what a ratio is of a ratio.
+fn work_out(rows: &mut [ReportRow], periods: usize) {
+    let at: HashMap<String, usize> = rows.iter().enumerate().map(|(k, r)| (r.id.clone(), k)).collect();
+    let added = |v: &[Option<f64>]| v.iter().flatten().sum::<f64>();
+    let over = |a: f64, b: f64, times: f64| (b != 0.0).then(|| times * a / b);
+    for k in 0..rows.len() {
+        if let RowMade::Sum { of } = &rows[k].made {
+            let of: Vec<usize> = of.iter().map(|id| at[id]).collect();
+            rows[k].values = (0..periods).map(|p| Some(of.iter().map(|&r| rows[r].values[p].unwrap_or(0.0)).sum())).collect();
+        }
+    }
+    for k in 0..rows.len() {
+        let of = |id: &String| &rows[at[id]].values;
+        let (values, total) = match &rows[k].made {
+            RowMade::Adds | RowMade::Sum { .. } => (None, Some(added(&rows[k].values))),
+            RowMade::Over { of: a, per: b, times } => {
+                let each = of(a).iter().zip(of(b)).map(|(a, b)| over(a.unwrap_or(0.0), b.unwrap_or(0.0), *times)).collect();
+                (Some(each), over(added(of(a)), added(of(b)), *times))
+            }
+            RowMade::Weighted { by } => {
+                let weighted = rows[k].values.iter().zip(of(by)).map(|(v, w)| v.unwrap_or(0.0) * w.unwrap_or(0.0)).sum::<f64>();
+                (None, over(weighted, added(of(by)), 1.0))
+            }
+            RowMade::Alone => (None, None),
+        };
+        rows[k].total = total;
+        if let Some(values) = values {
+            rows[k].values = values;
+        }
+    }
+}

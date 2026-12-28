@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers).
+(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers), 0138 (reports).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -74,6 +74,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   A change may `use` another table or another scenario's path (`schedule_case_swaps.rs`, CL5): other tables go in first (`made_in_order`), and
   what's used is marked in the run that uses it (`Used`), never in `read_marks`, so only those cases go out of date. A part of the setup that
   could be swapped whole goes in `USED_PARTS`.
+- **Reports** (`schedule_report.rs`, `schedule_report_rows.rs`, `report_periods.rs`, 0138; the scenario's own, `REPORT_PARTS`, made when
+  asked for, and nothing a run hangs on). Every figure is worked out in `schedule_report`, never in the app or the workbook: a row
+  says how it's made (`RowMade`), and its total is what that formula gives. A view of a run reads it through `run_read` and
+  `cut_into` in `schedule_results.rs`. What changed since a run is `changes_since`, one list for every page that says so.
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.

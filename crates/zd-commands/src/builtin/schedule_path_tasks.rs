@@ -156,7 +156,7 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
     let parts: Vec<(&str, &Object, &Table)> = s
         .parts()
         .into_iter()
-        .filter(|(part, _)| !["table", "paths", "sorts", "periods", "fields"].contains(part) && !zd_core::BLEND_PARTS.contains(part) && !zd_core::CASE_PARTS.contains(part))
+        .filter(|(part, _)| !["table", "paths", "sorts", "periods", "fields"].contains(part) && !zd_core::BLEND_PARTS.contains(part) && !zd_core::CASE_PARTS.contains(part) && !zd_core::REPORT_PARTS.contains(part))
         .filter_map(|(part, id)| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((part, &**o, &**t)) } else { None }))
         .collect();
     let said: Vec<(Vec<String>, Vec<Vec<String>>)> = parts.iter().map(|(.., t)| words_table(t)).collect();
@@ -200,36 +200,63 @@ pub(crate) fn setup_ran(project: &Project, s: &Schedule) -> String {
     setup_marks(project, s).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect::<Vec<_>>().join("\n")
 }
 
-/// What a run's dates hang on that has changed since, in words: the paths as it read them, then its table, then the rest
-/// of its setup. None where they're all still what it dug by.
+/// Something a run's dates hang on that has changed since.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunChange {
+    /// The table, or the scenario whose setup it is; none where it's gone or the run says nothing of it.
+    pub id: Option<ObjectId>,
+    /// In a planner's words: `Base rates has changed since`.
+    pub said: String,
+}
+
+/// What a run's dates hang on that has changed since, in words: the paths as it read them (`unit`'s own first), then its
+/// table, then the rest of its setup. None where they're all still what it dug by.
 pub(crate) fn changed_since(project: &Project, schedule: &Object, output: &Object, table: &Object, reach: &Reach, units: &[String], u: usize) -> Option<String> {
+    changes_since(project, schedule, output, Some(table), Some((reach, units, Some(u)))).into_iter().next().map(|c| c.said)
+}
+
+/// Every one of them. `paths` are the paths as the setup reads them now, with the units and the one asked about, if one is; none
+/// where it doesn't read, which is a change too.
+pub(crate) fn changes_since(project: &Project, schedule: &Object, output: &Object, table: Option<&Object>, paths: Option<(&Reach, &[String], Option<usize>)>) -> Vec<RunChange> {
     let kept = |name: &str| match output.attributes.get(name) {
-        Some(AttrValue::Text(w)) => Some(w.lines().filter_map(|l| l.split_once('\t')).collect::<HashMap<&str, &str>>()),
+        Some(AttrValue::Text(w)) => Some(w.lines().filter_map(|l| l.split_once('\t')).collect::<Vec<(&str, &str)>>()),
         _ => None,
     };
+    let own = |said: String| RunChange { id: Some(schedule.id), said };
     let (Some(ran), Some(setup)) = (kept(PATHS_RAN_ATTRIBUTE), kept(SETUP_RAN_ATTRIBUTE)) else {
-        return Some("this run is from before the app kept what it dug by".into());
+        return vec![RunChange { id: None, said: "this run is from before the app kept what it dug by".into() }];
     };
-    let now = reach.path_marks();
-    let changed: Vec<usize> = (0..units.len()).filter(|&k| ran.get(units[k].as_str()) != Some(&now[k].as_str())).collect();
-    if changed.contains(&u) {
-        return Some(format!("{}'s path has changed since", units[u]));
+    let mut out = Vec::new();
+    let Body::Schedule(s) = &schedule.body else { return out };
+    if let Some((reach, units, u)) = paths {
+        let (ran, now) = (ran.into_iter().collect::<HashMap<_, _>>(), reach.path_marks());
+        let changed: Vec<usize> = (0..units.len()).filter(|&k| ran.get(units[k].as_str()) != Some(&now[k].as_str())).collect();
+        let path = |said: String| RunChange { id: s.paths, said };
+        match changed.as_slice() {
+            [] => {}
+            _ if let Some(u) = u.filter(|u| changed.contains(u)) => out.push(path(format!("{}'s path has changed since", units[u]))),
+            [k] => out.push(path(format!("{}'s path has changed since", units[*k]))),
+            [k, rest @ ..] => out.push(path(format!("the paths of {} and {} other unit{} have changed since", units[*k], rest.len(), if rest.len() == 1 { "" } else { "s" }))),
+        }
     }
-    match changed.as_slice() {
-        [] => {}
-        [k] => return Some(format!("{}'s path has changed since", units[*k])),
-        [k, rest @ ..] => return Some(format!("the paths of {} and {} other unit{} have changed since", units[*k], rest.len(), if rest.len() == 1 { "" } else { "s" })),
+    if let Some(table) = table
+        && ran_on(&output.attributes).is_some_and(|(id, revision)| id != table.id.to_string() || revision != table.revision)
+    {
+        out.push(RunChange { id: Some(table.id), said: format!("{} has changed since", table.name) });
     }
-    match ran_on(&output.attributes) {
-        Some((id, revision)) if id != table.id.to_string() || revision != table.revision => return Some(format!("{} has changed since", table.name)),
-        _ => {}
-    }
-    let Body::Schedule(s) = &schedule.body else { return None };
     let marks = setup_marks(project, s);
-    if let Some((o, _)) = marks.iter().find(|(o, m)| setup.get(o.id.to_string().as_str()) != Some(&m.as_str())) {
-        return Some(format!("{} has changed since", o.name));
+    for (o, _) in marks.iter().filter(|(o, m)| !setup.contains(&(o.id.to_string().as_str(), m.as_str()))) {
+        out.push(RunChange { id: Some(o.id), said: format!("{} has changed since", o.name) });
     }
-    (marks.len() != setup.len()).then(|| format!("{}'s setup has changed since", schedule.name))
+    // One it read that it doesn't now: put aside for another, or deleted.
+    let gone = |id: &str| !marks.iter().any(|(o, _)| o.id.to_string() == id);
+    if setup.iter().any(|(id, _)| gone(id)) {
+        out.push(own(format!("{}'s setup has changed since", schedule.name)));
+    }
+    if paths.is_none() && out.is_empty() {
+        out.push(own(format!("{}'s setup has changed since: it doesn't read as it is now", schedule.name)));
+    }
+    out
 }
 
 /// What each unit's path came to in a run, for its output to keep: a line a unit, its name and its path's mark.

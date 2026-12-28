@@ -2,13 +2,13 @@ import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, S
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
+import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
-import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
+import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, publishRun, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { setCasesLook } from '@/workspace/casesSheet';
@@ -281,6 +281,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const ran = !!ranOf(summary?.objects ?? [], schedule.name);
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
   const trucks = useTrucks(view);
+  useRunState(view);
   // Its cases and levers (0137, CL2), and the number being picked for one: from any page, so kept here.
   const cases = useCases(view);
   const [asking, setAsking] = useState<NumberAsk | null>(null);
@@ -698,6 +699,21 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
       {asking && (tab === 'setup' || tab === 'blend') && <CaseNumberDialog view={view} page={cases.page} ask={asking} held={blend} onClose={() => setAsking(null)} />}
     </div>
   );
+}
+
+/** What has changed since the scenario's run, read as the scenario changes, for the Output tab's mark (0138). */
+function useRunState(view: ScheduleSetupView | null): void {
+  const id = view?.id ?? '';
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    scheduleRunState(id)
+      .then((r) => live && publishRun({ id, changed: r.changed.map((c) => c.said) }))
+      .catch(() => live && publishRun({ id, changed: [] }));
+    return () => {
+      live = false;
+    };
+  }, [id, view?.generation, view?.logged]);
 }
 
 /** The Results tab's body: its run read back, or why not. */

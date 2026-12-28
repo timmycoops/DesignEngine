@@ -761,8 +761,16 @@ pub struct ScheduleCasesView {
     pub priced: bool,
 }
 
-/// Which processes dig coal and which dig waste: as they say they load trucks, else, of those that dig, by their unit.
-pub(super) fn coal_and_waste(project: &Project, s: &Schedule, base: &CaseFigures) -> (Vec<String>, Vec<String>) {
+impl CaseFigures {
+    /// Its processes, each with its unit.
+    pub(super) fn processes_done(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.done.iter().map(|p| (p.name.as_str(), p.unit.as_str()))
+    }
+}
+
+/// Which processes dig coal and which dig waste, of those `done` names with their units: as they say they load trucks, else, of
+/// those that dig, by their unit.
+pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Vec<String>, Vec<String>) {
     let Some(t) = part_table(project, s.processes) else { return Default::default() };
     let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
     let t = worked.as_ref().unwrap_or(t);
@@ -770,17 +778,17 @@ pub(super) fn coal_and_waste(project: &Project, s: &Schedule, base: &CaseFigures
     let column = |n: &str| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(n)).map(|c| words(t, &c.name)).unwrap_or_else(|| vec![String::new(); t.rows()]);
     let (names, loads) = (column("process"), column(zd_sched::trucks::LOAD_COLUMN));
     let mut out = (Vec::new(), Vec::new());
-    for p in &base.done {
-        let load = names.iter().position(|n| n.trim().eq_ignore_ascii_case(&p.name)).map_or("", |r| loads[r].trim()).to_lowercase();
-        let by_unit = || match p.unit.trim().to_lowercase().as_str() {
+    for (name, unit) in done {
+        let load = names.iter().position(|n| n.trim().eq_ignore_ascii_case(name)).map_or("", |r| loads[r].trim()).to_lowercase();
+        let by_unit = || match unit.trim().to_lowercase().as_str() {
             "t" | "tonnes" => "coal",
             "bcm" | "m3" | "m³" => "waste",
             _ => "",
         };
-        let dug = digs.iter().any(|d| d.digs && d.name.eq_ignore_ascii_case(&p.name));
+        let dug = digs.iter().any(|d| d.digs && d.name.eq_ignore_ascii_case(name));
         match if load.is_empty() && dug { by_unit() } else { load.as_str() } {
-            "coal" => out.0.push(p.name.clone()),
-            "waste" => out.1.push(p.name.clone()),
+            "coal" => out.0.push(name.to_string()),
+            "waste" => out.1.push(name.to_string()),
             _ => {}
         }
     }
@@ -802,7 +810,7 @@ pub fn schedule_cases(held: &SetupCache, project: &Project, id: ObjectId) -> Res
     let (levers, cases) = rows_of(project, s).map_err(|e| format!("{}: {e}", o.name))?;
     let (marks, runs) = kept_runs(project, &o.name).unwrap_or_default();
     let base = runs.iter().find(|r| r.kind == CaseKind::Base).and_then(|r| r.figures.clone());
-    let (coal, waste) = base.as_ref().map(|b| coal_and_waste(project, s, b)).unwrap_or_default();
+    let (coal, waste) = base.as_ref().map(|b| coal_and_waste(project, s, b.processes_done())).unwrap_or_default();
     let rest = held.rest(project);
     let used = Used::new(project, &rest, id, s, &read_marks(project, &rest, id, s));
     let of = |kind: CaseKind, name: &str, changes: &[CaseChange]| {

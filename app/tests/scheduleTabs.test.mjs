@@ -71,6 +71,11 @@ test('Output says not run, or the month the run is done; Reporting counts its fi
   const done = tabMark('output', [], results, true);
   assert.equal(done.words, 'Mar 2027');
   assert.equal(done.tip, 'Done 1 Mar 2027');
+  // A run older than its setup says so, each change named, before when it's done (0138); one not made yet is only not run.
+  const old = (changed, ran = true) => tabMark('output', [], results, ran, null, null, null, { id: 'a', changed });
+  assert.deepEqual(old([]), done);
+  assert.deepEqual(old(['Rates has changed since', 'Calendars has changed since']), { mark: 'note', words: 'old', tip: 'Rates has changed since\nCalendars has changed since\nRun it again' });
+  assert.equal(old(['Rates has changed since'], false).words, 'not run');
   assert.deepEqual(tabMark('reporting', [], results, true), { mark: '', words: '1', tip: 'ash, by Coal dig: weighted by tonnes' });
   assert.equal(tabMark('reporting', [], { ...results, reporting_said: 'no periods table' }, true).mark, 'note');
 });
