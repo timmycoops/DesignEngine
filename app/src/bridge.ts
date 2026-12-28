@@ -1437,15 +1437,31 @@ export interface CaseFigures {
   done: CaseSeries[];
   fields: CaseSeries[];
   waiting: number[];
+  /** What its coal makes, where the scenario has a blend; or why it couldn't be blended. */
+  product: CaseProduct | null;
+  not_blended: string | null;
+}
+/** What a run's coal makes, by its months (0137, CL4): `answer` is the one that counts, what the plant can run (`plan`), the
+ * best of the table's own plant, or perfect cuts. */
+export interface CaseProduct {
+  answer: 'plan' | 'plant' | 'ideal';
+  made: CaseSeries[];
+  /** What they sell for less what washing costs, $; empty where the scenario has no prices. */
+  worth: (number | null)[];
+  /** Tonnes short of the least wanted. */
+  short: number;
 }
 /** What a run is judged by: the days it ends after the scenario as it is (none where it leaves other tasks undone), the coal,
- * waste and strip ratio of its first twelve months, and the hours its units waited for trucks. */
+ * waste and strip ratio of its first twelve months, the hours its units waited for trucks, and the product of those months
+ * and what it's worth, where its coal is blended. */
 export interface CaseMeasures {
   later: number | null;
   coal: number | null;
   waste: number | null;
   ratio: number | null;
   waited: number;
+  product: number | null;
+  worth: number | null;
 }
 export interface CaseRunView {
   kind: 'base' | 'case' | 'low' | 'high';
@@ -1485,7 +1501,10 @@ export interface ScheduleCasesView {
   coal: string[];
   waste: string[];
   /** The levers with the most say first, for each measure. */
-  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited', string[]>>;
+  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth', string[]>>;
+  /** Whether its cases are blended, so are judged by their product too; and whether that has prices. */
+  blended: boolean;
+  priced: boolean;
 }
 export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
 /** A change one case has and the other hasn't. `alone` and `out` are places in `runs`: the first case with it made (or taken
@@ -1516,10 +1535,13 @@ export interface CasesCompared {
   waste: string[];
   /** When each row of the scheduled table is dug out in each, in hours from the first's first day; none where it isn't. */
   dug: [(number | null)[], (number | null)[]];
+  /** Whether their coal is blended but wasn't here, as it wasn't asked for. */
+  to_blend: boolean;
   ms: number;
 }
 /** An empty name is the scenario as it is. */
-export const scheduleCompareCases = (schedule: string, from: string, to: string) => invoke<CasesCompared>('schedule_compare_cases', { schedule, from, to });
+/** `product` blends each run's coal too, which can take far longer than the runs. */
+export const scheduleCompareCases = (schedule: string, from: string, to: string, product: boolean) => invoke<CasesCompared>('schedule_compare_cases', { schedule, from, to, product });
 /** A table of the setup, or a parameter table it reads, with the columns a change may be picked on (`numbers`) and those that
  * say which row is which (`keys`), by their place in `columns`. */
 export interface CaseNumbers {

@@ -650,6 +650,7 @@ impl Command for RunSchedule {
             cycles: cycles.cloned(),
             truck_limit: picked.truck_limit,
             truck_share: picked.truck_share,
+            blend: Default::default(),
         };
         let checked = inputs.setups().check(inputs.project(), table_object, &parts, inputs).map_err(|e| CommandError::Invalid(format!("{name}: {}", e.replace("{table}", &table_object.name))))?;
         let calc_said = checked.said.clone();

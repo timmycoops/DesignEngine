@@ -68,7 +68,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   times and `ParamRef`s through it. Compare (`schedule_case_compare.rs`), a case played and a case made a scenario (`schedule_case_made.rs`) all run
   the setup as it stands and keep nothing: `does` says whether two changes are the same one, read as the setup reads them, and a new
   kind of change must keep `a_case_made_a_scenario_or_played_digs_the_same` true. Solids are matched to rows one way, `table_solids`. What the runs wrote carries `schedule table` starting `case`: leave it out of a run's own
-  output, as the blend's is (`besideRun`).
+  output, as the blend's is (`besideRun`). A blended scenario's cases are blended (`schedule_case_product.rs`, CL4) by the
+  scenario's own code and periods; `digs_the_same` lets a change to the blend alone share the scenario's run, so a blend part the
+  digging comes to read must leave it. Compare asks for product apart, as three densities take over a minute a blend.
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.

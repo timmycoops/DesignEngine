@@ -501,7 +501,8 @@ impl PySession {
     /// `cases` (`name`, `changes`, `run`), `levers` (`name`, `low`, `high`), `ranked` (the levers by how much they move each
     /// measure) and `changed`, what's other than it was since. A run has `figures` (`finish`, `done` and `fields` by month) or
     /// why it was `refused`, and its `measures` against the scenario as it is: `later` (days), and over the first twelve
-    /// months `coal`, `waste` and `ratio`.
+    /// months `coal`, `waste` and `ratio`. Where the scenario is blended its figures have `product` (`made`, each product by
+    /// month, and `worth`) or why it's `not_blended`, and its measures `product` (tonnes) and `worth` ($), over those months too.
     fn cases(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
@@ -527,7 +528,7 @@ impl PySession {
     fn compare_cases(&self, py: Python<'_>, scenario: &str, first: &str, second: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
-        let compared = py.detach(|| zd_commands::builtin::schedule_compare_cases(self.inner.setups(), project, id, first, second)).map_err(CommandError::new_err)?;
+        let compared = py.detach(|| zd_commands::builtin::schedule_compare_cases(self.inner.setups(), project, id, first, second, true)).map_err(CommandError::new_err)?;
         to_py(py, &json!(compared))
     }
 

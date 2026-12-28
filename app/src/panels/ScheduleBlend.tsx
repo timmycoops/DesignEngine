@@ -27,6 +27,7 @@ import { FlowSheet } from './BlendFlow';
 import { MassBalance, OverRoom, ProductPile, RunLead, RunPanels, StockpilesSheet } from './BlendRun';
 import { balanceOf, pilesOf, runSum } from './runSums';
 import { pricesHeld, PricesSheet, Unpriced, WorthCards, WorthLead } from './BlendPrices';
+import { numberCell, saidCell } from './caseSums';
 import { fromWords, givePrices, leastWords, moneyAt, millions, movesOf, noPriceWords, periodRowsMoney, plainNumber, priceCell, priceChanges, priceLeftOut, pricesFor, pricesOf, pricesUnfinished, renamePrices, setPrice, soldAt, tonnePrice, unpriced } from './priceSums';
 import { AddPlant, Campaigns, hasPlant, noPlantWords, NotWashed, PlanSteps, PlantGantt, PlantSheet, WashedAt } from './BlendPlan';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, RIGHT, rowsFor, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
@@ -548,8 +549,8 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
     const q = move ? blend.qualities.findIndex((x) => alike(x.name, move.quality)) : -1;
     return soldAt(m.value, m.tonnes, move ? { name: move.quality, value: m.qualities[q] ?? null } : null);
   };
-  const line = (words: string, small: ReactNode, box: ReactNode, slot: string) => (
-    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-2 py-1" data-slot={slot}>
+  const line = (words: string, small: ReactNode, box: ReactNode, slot: string, number: Record<string, string>) => (
+    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-2 py-1" data-slot={slot} {...number}>
       <span>
         {words} {small}
       </span>
@@ -566,6 +567,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
       next && <span className="text-muted-foreground">{`${tonnePrice(Number(next.price))} from ${fromWords(next.from)}`}</span>,
       prices.editable ? <Box value={price} label={`${name} price`} placeholder="none" onCommit={(w) => prices.write((rows) => setPrice(rows, name, '', plainNumber(w)))} /> : <span className="text-right tabular-nums">{price}</span>,
       'blend-price-line',
+      saidCell('prices', partOf(view, 'prices') ?? null, 'price', { product: name, from: '' }),
     );
   };
   const leastLine = (name: string, k: number, least: string) => {
@@ -579,6 +581,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
       ),
       products.own_rows ? <Box value={least} label={`${name} least tonnes a month`} placeholder="none" onCommit={(w) => once(name, 'least tonnes', plainNumber(w))} /> : <span className="text-right tabular-nums">{least}</span>,
       'blend-least-line',
+      saidCell('products', products, 'least tonnes', { product: name }),
     );
   };
 
@@ -775,7 +778,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
                     const approximate = blend.qualities.find((q) => alike(q.name, s.quality))?.approximate;
                     const cell = specCell(sheets, p.name, s.quality, side);
                     return (
-                      <div key={`${s.quality}:${j}:${side}`} className={cn(limits, 'border-t border-border py-1.5')} data-slot="blend-spec" data-product={p.name} data-quality={s.quality} data-side={side} data-holds={holds ? 'yes' : 'no'}>
+                      <div key={`${s.quality}:${j}:${side}`} className={cn(limits, 'border-t border-border py-1.5')} data-slot="blend-spec" data-product={p.name} data-quality={s.quality} data-side={side} data-holds={holds ? 'yes' : 'no'} {...(cell ? numberCell('products', cell.row, `at ${side}`, products) : {})}>
                         <span className="truncate" title={s.quality}>
                           {qualityWords(s.quality)} {side === 'least' ? '≥' : '≤'}
                         </span>
@@ -806,7 +809,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
                     );
                   }),
               )}
-              <div className={cn(limits, 'border-t border-border py-1.5')} data-slot="blend-cut" data-product={p.name} data-holds={m.tonnes > 0 && m.cutHeld > 0 ? 'yes' : 'no'}>
+              <div className={cn(limits, 'border-t border-border py-1.5')} data-slot="blend-cut" data-product={p.name} data-holds={m.tonnes > 0 && m.cutHeld > 0 ? 'yes' : 'no'} {...saidCell('products', products, 'highest cut', { product: p.name })}>
                 <span title="The highest density this product may be washed at; blank for no limit">Cut ≤</span>
                 {live && products.own_rows ? <Box value={live.highestCut} label={`${p.name} highest cut density`} onCommit={(w) => once(p.name, 'highest cut', w)} /> : <span className="tabular-nums">{p.highest_cut ?? ''}</span>}
                 <span className={cn('tabular-nums', several ? 'text-right text-muted-foreground' : 'font-semibold')} title="The densest cut used">
@@ -1358,6 +1361,7 @@ function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView
   const known = [...new Set([...(wash ? washQualities(wash) : []), ...(blend?.qualities.map((q) => q.name) ?? []), ...sheets.flatMap((p) => p.specs.map((s) => s.quality))].filter(Boolean))];
   const write = (next: (rows: Rows) => string[][]) => void edit.write(t, (rows) => next({ columns, rows }), PRODUCT_COLUMNS);
   const once = (p: ProductSheet, column: string, value: string) => write((rows) => setOnProduct(rows, p.name, column, value));
+  const said = (p: ProductSheet, column: string) => saidCell('products', t, column, { product: p.name });
   const prices = partOf(view, 'prices');
   /** Its prices named for it again, or gone with it, one undo with the product's own change. */
   const withPrices = (p: ProductSheet, name: string | null, next: (rows: Rows) => string[][]) => {
@@ -1404,19 +1408,19 @@ function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView
                           <Box value={p.name} label={`Product ${k + 1}'s name`} numeric={false} onCommit={(w) => rename(p, w)} />
                         </span>
                       </td>
-                      <td className="w-20 px-2 py-1">
+                      <td className="w-20 px-2 py-1" {...said(p, 'rank')}>
                         <Box value={p.rank} label={`${p.name} rank`} placeholder="1" onCommit={(w) => once(p, 'rank', w)} />
                       </td>
-                      <td className="w-24 px-2 py-1">
+                      <td className="w-24 px-2 py-1" {...said(p, 'efficiency')}>
                         <Box value={p.efficiency} label={`${p.name} plant efficiency`} placeholder="100" onCommit={(w) => once(p, 'efficiency', w)} />
                       </td>
-                      <td className="w-24 px-2 py-1">
+                      <td className="w-24 px-2 py-1" {...said(p, 'highest cut')}>
                         <Box value={p.highestCut} label={`${p.name} highest cut`} placeholder="no limit" onCommit={(w) => once(p, 'highest cut', w)} />
                       </td>
-                      <td className="w-24 px-2 py-1">
+                      <td className="w-24 px-2 py-1" {...said(p, 'least tonnes')}>
                         <Box value={p.leastTonnes} label={`${p.name} least tonnes a month`} placeholder="none" onCommit={(w) => once(p, 'least tonnes', plainNumber(w))} />
                       </td>
-                      <td className="w-24 px-2 py-1">
+                      <td className="w-24 px-2 py-1" {...said(p, 'most tonnes')}>
                         <Box value={p.mostTonnes} label={`${p.name} most tonnes a month`} placeholder="no limit" onCommit={(w) => once(p, 'most tonnes', plainNumber(w))} />
                       </td>
                     </>
@@ -1437,10 +1441,10 @@ function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView
                       <Box value={s.quality} label={`${p.name} quality, spec ${j + 1}`} numeric={false} placeholder="ash" onCommit={(w) => write((rows) => setCell(rows, s.row, 'quality', w))} />
                     )}
                   </td>
-                  <td className="w-24 px-2 py-1">
+                  <td className="w-24 px-2 py-1" {...numberCell('products', s.row, 'at least', t)}>
                     <Box value={s.least} label={`${p.name} ${s.quality} at least, spec ${j + 1}`} onCommit={(w) => write((rows) => setCell(rows, s.row, 'at least', w))} />
                   </td>
-                  <td className="w-24 px-2 py-1">
+                  <td className="w-24 px-2 py-1" {...numberCell('products', s.row, 'at most', t)}>
                     <Box value={s.most} label={`${p.name} ${s.quality} at most, spec ${j + 1}`} onCommit={(w) => write((rows) => setCell(rows, s.row, 'at most', w))} />
                   </td>
                   <td className="w-full px-2 py-1 whitespace-nowrap">

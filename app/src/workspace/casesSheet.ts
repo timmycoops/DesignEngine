@@ -2,7 +2,7 @@
 // they're judged by, and the case Play plays. Kept
 // here so a number right-clicked on another page can open its case, and remembered from page to page.
 export type CasesSheet = 'levers' | 'cases' | 'compare';
-export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited';
+export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth';
 export interface CasesLook {
   sheet: CasesSheet;
   /** The case picked, by name; empty is the scenario as it is. */

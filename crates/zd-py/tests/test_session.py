@@ -667,6 +667,13 @@ def a_scenario_is_blended():
     assert all(abs(t["by_price"]["worth"] - (7000 + 14000 / 38) * net) < 10 for t, net in zip(tried["tries"], (49, 199))), tried
     assert len(s.objects()) == objects and s.blend("Base")["products"]["columns"] == made
     s.run("schedule.set", schedule=scenario, made_by="rank")
+    # A case (0137, CL4) at 12 % ash: the floats are 4 under and the sinks 36 over, so 7,000 + 28,000 / 36 = 7,777.8 t.
+    looser = {"part": "products", "where": "product: Coking", "column": "at most", "how": "to", "to": "12"}
+    runs = s.try_changes("Base", [[], [looser], [{**looser, "column": "efficiency", "to": "0"}]])
+    made_of = [r["figures"]["product"] and sum(r["figures"]["product"]["made"][0]["months"]) for r in runs]
+    assert abs(made_of[0] - (7000 + 14000 / 38)) < 0.1 and abs(made_of[1] - (7000 + 28000 / 36)) < 0.1, made_of
+    assert made_of[2] is None and runs[2]["figures"]["not_blended"] and runs[2]["figures"]["finish_hour"] == runs[0]["figures"]["finish_hour"], runs[2]
+    assert len(s.objects()) == objects
     # With a plant (CB3): one campaign at 1.45, read as 1.4, takes the floats alone: 7,000 t at 8 %. A new one runs at
     # 800 t/h (CB4), so it's done in 12.5 of March's 620 hours, and its products are railed at 10 % moisture, not 9.
     s.run("schedule.make_part", schedule=scenario, part="plant")

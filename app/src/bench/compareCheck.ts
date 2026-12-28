@@ -96,7 +96,7 @@ export async function checkCompare(viewport: Viewport, path: string, log: (line:
   expect('the pit is painted by days', await until(() => Number(pit().shown) > 0), pit());
   results.painted_ms = await painted;
   results.solids_painted = Number(pit().shown);
-  const c = await scheduleCompareCases(id, '', 'Dig harder');
+  const c = await scheduleCompareCases(id, '', 'Dig harder', false);
   const days = c.dug[0].map((a, r) => (a === null || c.dug[1][r] === null ? null : ((c.dug[1][r] as number) - a) / 24));
   const count = (is: (d: number) => boolean) => days.filter((d) => d !== null && is(d)).length;
   expect('its key counts the blocks', Number(pit().sooner) === count((d) => d < -0.5) && Number(pit().later) === count((d) => d > 0.5) && Number(pit().same) === count((d) => Math.abs(d) <= 0.5), { pit: { ...pit() }, sooner: count((d) => d < -0.5) });

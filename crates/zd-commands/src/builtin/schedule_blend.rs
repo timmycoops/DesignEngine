@@ -1249,6 +1249,15 @@ fn read_marks<'a>(project: &'a Project, schedule: &'a Object, s: &Schedule, by: 
     let mut out = Vec::new();
     let output = output_of(project, &schedule.name).map(|(o, _)| o);
     out.extend(output.into_iter().chain(s.table.and_then(|id| project.object(id)).map(|o| &**o)).filter_map(|o| if let Body::Table(t) = &o.body { Some((o, table_mark(t))) } else { None }));
+    out.extend(own_marks(project, s, by));
+    // Which way its products are made is on the scenario itself.
+    out.extend((s.made_by == BY_PRICE).then(|| (schedule, BY_PRICE.to_string())));
+    out
+}
+
+/// The same of the blender's own tables and what else they read, but not the run or the table scheduled.
+pub(super) fn own_marks<'a>(project: &'a Project, s: &Schedule, by: &str) -> Vec<(&'a Object, String)> {
+    let mut out: Vec<(&Object, String)> = Vec::new();
     let periods = s.periods.filter(|_| by == "reporting");
     // The plant's hours and piles, read only where it has a rate.
     let rate = part_table(project, s.plant).ok().flatten().is_some_and(|t| plant_from_table(&t).is_ok_and(|p| p.rate.is_some()));
@@ -1262,8 +1271,6 @@ fn read_marks<'a>(project: &'a Project, schedule: &'a Object, s: &Schedule, by: 
         }
     }
     out.extend(s.table.into_iter().flat_map(|id| plant_numbers(project, id)));
-    // Which way its products are made is on the scenario itself.
-    out.extend((s.made_by == BY_PRICE).then(|| (schedule, BY_PRICE.to_string())));
     out
 }
 
@@ -1290,6 +1297,15 @@ pub fn blend_table<'a>(project: &'a Project, id: ObjectId, what: &str) -> Option
     match &project.object(written.iter().find(|r| r.what == what)?.id)?.body {
         Body::Table(t) => Some(t),
         _ => None,
+    }
+}
+
+/// The periods a scenario was last blended by, else its reporting periods.
+pub(super) fn blended_by(project: &Project, id: ObjectId) -> String {
+    let written = project.object(id).and_then(|o| result_tables(project.objects(), &o.name).into_iter().find(|r| r.what == BLEND_TABLES[0]));
+    match written.and_then(|r| project.object(r.id)).and_then(|t| t.attributes.get(BLEND_BY_ATTRIBUTE)) {
+        Some(AttrValue::Text(by)) if !by.is_empty() => by.clone(),
+        _ => by_reporting(),
     }
 }
 

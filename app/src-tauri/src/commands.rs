@@ -414,8 +414,8 @@ pub async fn schedule_case_places(schedule: ObjectId, part: String, row: usize, 
 /// Two of a scenario's cases side by side, the bridge between them and when each block is dug in either; an empty name is
 /// the scenario as it is, and nothing is written (0137, CL3).
 #[tauri::command]
-pub async fn schedule_compare_cases(schedule: ObjectId, from: String, to: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::CasesCompared, String> {
-    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_compare_cases(setups, project, schedule, &from, &to)).await
+pub async fn schedule_compare_cases(schedule: ObjectId, from: String, to: String, product: bool, state: State<'_, AppState>) -> Result<zd_commands::builtin::CasesCompared, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_compare_cases(setups, project, schedule, &from, &to, product)).await
 }
 
 /// What changes would do to a scenario's setup, in words; nothing is run or written (0137, CL2).

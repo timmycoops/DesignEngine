@@ -9,7 +9,7 @@ use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Proje
 
 use super::schedule::{OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, output_attributes, output_table, share_kept};
 use super::schedule_case_rows::{CaseChange, CaseRows, Trial};
-use super::schedule_cases::{Tried, rows_of};
+use super::schedule_cases::{Ran, Tried, rows_of};
 use super::schedule_held::{SetupCache, SetupParts};
 use super::schedule_named::part_words;
 use super::schedule_results::result_tables;
@@ -41,14 +41,19 @@ pub fn schedule_case_played(held: &SetupCache, project: &Project, id: ObjectId, 
     let tried = Tried::new(held, project, id)?;
     let name = &tried.schedule.name;
     let named = |e: String| format!("{name}, {}: {e}", case.trim());
-    let (trial, said) = tried.trial(&changes).map_err(named)?;
-    let ran = tried.run_trial(&trial, said).map_err(named)?;
+    let (trial, _) = tried.trial(&changes).map_err(named)?;
+    let ran = tried.run_trial(&trial).map_err(named)?;
+    as_if_run(&tried, &trial, &ran)
+}
 
+/// The project with a trial's tables in the setup's place and what it ran as the scenario's own output.
+pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Project, String> {
+    let (project, id, name) = (tried.project, tried.schedule.id, &tried.schedule.name);
     let Body::Schedule(was) = &tried.schedule.body else { unreachable!("read above") };
     let mut writes: Vec<Change> = Vec::new();
     for (part, _) in SETUP_PARTS {
         let Some(o) = part_of(was, part).and_then(|id| project.object(id)) else { continue };
-        if let Some(t) = written(&trial, &tried.parts, part) {
+        if let Some(t) = written(trial, &tried.parts, part) {
             writes.push(Change::revise_body(o, Body::Table(t.clone())));
         }
     }
@@ -56,7 +61,7 @@ pub fn schedule_case_played(held: &SetupCache, project: &Project, id: ObjectId, 
         let now = project.object(*pid).ok_or_else(|| format!("no object {pid}"))?;
         writes.push(Change::revise_body(now, o.body.clone()));
     }
-    let setup = with_settings(was, &trial);
+    let setup = with_settings(was, trial);
     if setup != **was {
         writes.push(Change::revise_body(tried.schedule, Body::Schedule(Arc::new(setup.clone()))));
     }

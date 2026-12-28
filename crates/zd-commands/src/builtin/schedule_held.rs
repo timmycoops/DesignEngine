@@ -10,7 +10,7 @@
 //! revision number comes round again after an undo. A setup whose formulas can't be worked out is never kept.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -45,6 +45,8 @@ pub(crate) struct SetupParts {
     pub cycles: Option<Arc<Table>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
+    /// What the blender reads (`BLEND_PARTS`), for a case to change (0137, CL4). A schedule reads none of them.
+    pub blend: HashMap<&'static str, Arc<Table>>,
 }
 
 impl SetupParts {
@@ -64,7 +66,7 @@ impl SetupParts {
             "groups" => self.groups.as_ref(),
             "trucks" => self.trucks.as_ref(),
             "cycles" => self.cycles.as_ref(),
-            _ => None,
+            other => self.blend.get(other),
         }
     }
 
@@ -85,7 +87,10 @@ impl SetupParts {
             "groups" => self.groups = Some(table),
             "trucks" => self.trucks = Some(table),
             "cycles" => self.cycles = Some(table),
-            other => unreachable!("no setup table {other}"),
+            other => {
+                let part = zd_core::BLEND_PARTS.into_iter().find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
+                self.blend.insert(part, table);
+            }
         }
     }
 
@@ -110,6 +115,11 @@ impl SetupParts {
             truck_limit: self.truck_limit,
             truck_share: self.truck_share,
         }
+    }
+
+    /// Whether a schedule reads the very same of both: what differs, if anything, only the blender does.
+    pub(crate) fn dig_the_same(&self, o: &SetupParts) -> bool {
+        self.same_but_paths(o) && same_table(&self.paths, &o.paths) && same_table(&self.sorts, &o.sorts)
     }
 
     /// Whether every table but the paths and their sorts is the very table of another setup.
