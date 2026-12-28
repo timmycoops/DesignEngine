@@ -4,11 +4,11 @@
 // step on the slider; and a unit shown on the pit (SS3). With `--pictures <folder>`, the window at a quarter, half and three quarters in each look. Counts
 // and timings only: no names or values from the project are printed.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, schedulePeriodTrace, schedulePick, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, scheduleGround, schedulePeriodTrace, schedulePick, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
 import { play } from '../viewport/schedulePlay';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
-import { pickSchedule } from '../workspace/scheduleSide';
+import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { orbit } from './runChecks';
 import { windowPicture } from './windowPicture';
 
@@ -78,6 +78,7 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   const asked = performance.now();
   showPanel(api, 'schedule');
   pickSchedule(schedule.id);
+  focusPart(schedule.id, 'play');
   const side = () => q('[data-tool-panel="schedule-side"]');
   const timeline = () => q('[data-slot="schedule-timeline"]');
   for (let k = 0; k < 1200 && !(Number(side()?.dataset.solids ?? 0) > 0 && timeline()); k++) await wait(100);
@@ -85,6 +86,13 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   results.ready_ms = Math.round(performance.now() - asked);
   results.solids_playing = Number(side()?.dataset.solids ?? 0);
   log(`play: ${results.solids_playing} solids ready in ${results.ready_ms} ms`);
+  // The mined-out topography (SS6), on from the start where there's a starting surface.
+  for (let k = 0; k < 600 && !['shown', 'none'].includes(timeline()?.dataset.ground ?? ''); k++) await wait(100);
+  results.ground = timeline()?.dataset.ground;
+  results.ground_ms = Math.round(performance.now() - asked);
+  results.ground_triangles = viewport.groundShown?.userData.triangles ?? 0;
+  log(`play: the mined-out topography ${results.ground} ${results.ground_ms} ms after the side was asked for, ${results.ground_triangles} triangles`);
+  const groundButton = () => q<HTMLButtonElement>('[data-slot="show-ground"]');
   // The left on Layers (0123, SS5): the tree drawn beside the play, as a planner would have it, costs nothing.
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-left"] button')].find((b) => b.textContent?.trim() === 'Layers')?.click();
   for (let k = 0; k < 50 && !q('[data-slot="schedule-left"] [data-slot="layers"]'); k++) await wait(100);
@@ -95,6 +103,11 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   viewport.fitView();
   await settle();
   results.triangles = viewport.triangleCount;
+  if (results.ground === 'shown') {
+    const g = await scheduleGround(schedule.id);
+    if (g) results.ground_made = { cols: g.cols, rows: g.rows, cell: g.cell, drops: g.drops, solids: g.solids, engine_ms: Math.round(g.ms), said: g.said.length };
+    log(`play: ground ${JSON.stringify(results.ground_made)}`);
+  }
 
   const end = Number(timeline()?.dataset.end ?? 0);
   results.end_h = Math.round(end);
@@ -110,16 +123,6 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   };
   const speed = (id: string) => setValue(q<HTMLSelectElement>('[data-slot="timeline-speed"]'), id, 'change');
 
-  // The dock on the Results tab's event log, as a planner leaves it (SS4): folded while it plays, but following the date.
-  const tabButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-setup"] button')].find((b) => b.textContent?.trim() === words);
-  tabButton('Results')?.click();
-  // The Show choice's Event log, not the run's own table of that name (which opens on the Tables side).
-  const showButton = (words: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-setup"] [role="group"] button')].find((b) => b.textContent?.trim() === words);
-  for (let k = 0; k < 120 && !showButton('Event log'); k++) await wait(250);
-  showButton('Event log')?.click();
-  for (let k = 0; k < 120 && !q('[data-slot="schedule-log"]'); k++) await wait(250);
-  results.event_log_rows = Number(q('[data-slot="schedule-log"]')?.dataset.rows ?? 0);
-
   // Still, at the start: what the view costs whatever plays.
   goTo(0);
   await settle();
@@ -130,6 +133,35 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   await settle();
   results.playing_whole = await run(8);
   log(`play: whole schedule in a minute ${JSON.stringify(results.playing_whole)}`);
+
+  // The same without the ground, and with it and every year's outline on show.
+  if (results.ground === 'shown') {
+    groundButton()?.click();
+    goTo(end / 4);
+    await settle();
+    results.playing_no_ground = await run(6);
+    groundButton()?.click();
+    log(`play: without the ground ${JSON.stringify(results.playing_no_ground)}`);
+  }
+  setValue(q<HTMLSelectElement>('[data-slot="play-periods"]'), 'by year', 'change');
+  const outlinesFrom = performance.now();
+  q<HTMLButtonElement>('[data-slot="show-outlines"]')?.click();
+  for (let k = 0; k < 1200 && !(Number(timeline()?.dataset.outlines) > 0); k++) await wait(100);
+  results.outlines = { periods: Number(timeline()?.dataset.outlines), ms: Math.round(performance.now() - outlinesFrom) };
+  goTo(end * 0.75);
+  await settle();
+  results.playing_outlines = await run(6);
+  log(`play: outlined ${JSON.stringify(results.outlines)}, playing ${JSON.stringify(results.playing_outlines)}`);
+  if (pictures) {
+    viewport.fitView();
+    for (const share of [0.25, 0.5, 1]) {
+      goTo(end * share);
+      await settle();
+      await wait(500);
+      log(`play: ${await writePicture(`play-outlines-${Math.round(share * 100)}`, await windowPicture(viewport))}`);
+    }
+  }
+  q<HTMLButtonElement>('[data-slot="show-outlines"]')?.click();
 
   speed('month');
   goTo(end / 4);

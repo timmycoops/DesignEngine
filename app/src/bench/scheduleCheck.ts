@@ -14,7 +14,7 @@
 // names and timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as THREE from 'three/webgpu';
-import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, saveProject, scheduleSetup, scheduleTask, type Vec3, writePicture } from '../bridge';
+import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, saveProject, scheduleOutlines, scheduleResults, scheduleSetup, scheduleSolidLeaves, scheduleTask, setLooks, snapRay, undo, type Vec3, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
 import { itemNow } from '../workspace/tablesSide';
@@ -113,6 +113,148 @@ interface InView {
   section: () => SectionView | null;
   selection: () => string[];
   pick: (ids: string[]) => void;
+}
+
+interface GroundCheck {
+  expect: (what: string, ok: boolean, detail?: unknown) => void;
+  show: Show;
+  picture?: ((name: string) => Promise<void>) | null;
+  timeline: () => HTMLElement | null;
+  goTo: (t: number) => Promise<void>;
+  end: number;
+}
+
+/** The date dragged to `t`. */
+async function slide(t: number) {
+  const s = q<HTMLInputElement>('[data-slot="timeline-slider"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(s, String(t));
+  s?.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(150);
+}
+
+/**
+ * The mined-out topography, the period outlines and Make (0123, SS6), on a survey at RL 10 over the blocks: 24 columns of
+ * 100 by 50 m, the U block's floor at RL 0 and the L block's at RL -20.
+ */
+async function checkGround(viewport: Viewport, { expect, show, picture, timeline, goTo, end }: GroundCheck) {
+  const id = pickedSchedule() ?? '';
+  const was = (await scheduleSetup(id)).parts.find((p) => p.part === 'surface')?.id ?? null;
+  const surveyed = await runCommand('surface.from_mesh', { name: 'Survey over the pit', layer: 'Surveys', vertices: [[-50, -50, 10], [450, -50, 10], [450, 350, 10], [-50, 350, 10]], triangles: [[0, 1, 2], [0, 2, 3]] });
+  const over = surveyed.record.outputs[0].id;
+  await show((await runCommand('schedule.set', { schedule: id, parts: { surface: over } })).summary);
+  const shown = await until(() => (timeline()?.dataset.ground === 'shown' && viewport.groundSurface === over ? true : null));
+  const survey = () => viewport.content.children.find((g) => g.name === 'Survey over the pit');
+  expect('Mined-out on from the start: the ground drawn in place of the survey', !!shown && survey()?.visible === false && viewport.groundShown !== null, { ground: timeline()?.dataset.ground, survey: survey()?.visible });
+
+  // The survey seen through, as a topography often is: the ground in its place stays solid.
+  await setLooks([over], null, 0.2);
+  await show(await projectSummary());
+  const solid = survey()?.userData.seeThrough === true && viewport.groundShown?.userData.seeThrough === false;
+  expect('over a see-through survey the ground is solid', solid, { survey: survey()?.userData.seeThrough, ground: viewport.groundShown?.userData.seeThrough });
+  await setLooks([over], null, 1);
+  await show(await projectSummary());
+
+  // Every column's middle at five dates: the lowest floor whose block's digging has started, else the survey.
+  const results = await scheduleResults(id);
+  const found = await scheduleSolidLeaves(id);
+  const o = viewport.origin;
+  if (!results || !shown) return;
+  const starts = results.leaves.map(() => Infinity);
+  const finishes = results.leaves.map(() => -Infinity);
+  results.tasks.leaf.forEach((l, k) => {
+    starts[l] = Math.min(starts[l], results.tasks.start[k]);
+    finishes[l] = Math.max(finishes[l], results.tasks.finish[k]);
+  });
+  const columns = new Map<string, { x: number; y: number; floors: { z: number; start: number; finish: number }[] }>();
+  found.leaf.forEach((l) => {
+    const [strip, block, seam] = results.leaves[l];
+    const at = columns.get(`${strip} ${block}`) ?? { x: 100 * Number(block.slice(1)) - 50, y: 50 * Number(strip.slice(1)) - 25, floors: [] };
+    at.floors.push({ z: seam === 'U' ? 0 : -20, start: starts[l], finish: finishes[l] });
+    columns.set(`${strip} ${block}`, at);
+  });
+  let wrong = 0;
+  let dugThen = 0;
+  for (const share of [0, 0.2, 0.45, 0.7, 1]) {
+    await goTo(end * share);
+    const now = play.now.value as number;
+    for (const c of columns.values()) {
+      const expected = Math.min(10, ...c.floors.filter((f) => f.start <= now).map((f) => f.z));
+      const hit = viewport.groundHit([c.x - o[0], c.y - o[1], 1000], [0, 0, -1]);
+      if (expected < 10) dugThen++;
+      if (!hit || Math.abs(hit.local[2] + o[2] - expected) > 1e-3) wrong++;
+    }
+  }
+  expect('the ground at every column at five dates: the floor of the lowest block started, else the survey, to a millimetre', columns.size === 24 && wrong === 0 && dugThen > 24, { columns: columns.size, wrong, dugThen });
+
+  // A ray straight down a column: the block on the way before anything's dug, nothing of the pit at the end.
+  const down = () => snapRay([50 - o[0], 25 - o[1], 1000], [0, 0, -1]);
+  await goTo(0);
+  let before: string | null = null;
+  for (let k = 0; k < 50 && !before; k++) {
+    before = (await down())?.object ?? null;
+    if (!before) await wait(200);
+  }
+  await goTo(end);
+  const after = await down();
+  expect('a snap down a column: on its block at the start, past both dug blocks and the hidden survey at the end', !!before && found.ids.includes(before) && after === null, { before: !!before, after: after?.object ?? null });
+
+  // The outlines by month: a period each month something was finished in, their area its columns' footprints.
+  const months = results.periods.find((p) => p.what === 'by month')!;
+  const footprint = new Map<number, Set<string>>();
+  for (const [name, c] of columns) for (const f of c.floors) {
+    let k = 0;
+    while (k + 1 < months.edges.length && months.edges[k + 1] < f.finish) k++;
+    footprint.set(k, (footprint.get(k) ?? new Set()).add(name));
+  }
+  const expected = [...footprint.entries()].sort((a, b) => a[0] - b[0]).map(([, names]) => 5000 * names.size);
+  q<HTMLButtonElement>('[data-slot="show-outlines"]')?.click();
+  const outlined = await until(() => (Number(timeline()?.dataset.outlines) > 0 ? Number(timeline()?.dataset.outlines) : null));
+  const areas = (await scheduleOutlines(id, 'month'))?.periods.map((p) => p.area) ?? [];
+  await goTo(end * 0.5);
+  const half = viewport.outlinesTo(play.now.value as number);
+  await picture?.('schedule-6f2-ground-half');
+  await goTo(end);
+  const names = await until(() => ([...document.querySelectorAll<HTMLElement>('[data-slot="period-name"]')].filter((n) => n.style.display !== 'none').length || null), 3000);
+  await picture?.('schedule-6f3-ground-end');
+  expect("Outlines: a period each month's digging, as big as its columns, on show from its end, named", outlined === expected.length && areas.length === expected.length && areas.every((a, k) => Math.abs(a - expected[k]) < 1e-3) && half < expected.length && viewport.outlinesTo(end) === expected.length && !!names, { outlined, expected, areas, half, names });
+
+  // Make: each on its layer, off on this side, one undo each.
+  const make = async (slot: string, layer: string, least: number, kind: string) => {
+    const had = new Set((await projectSummary()).objects.map((x) => x.id));
+    q<HTMLButtonElement>(`[data-slot="${slot}"]`)?.click();
+    let made: ProjectSummary | null = null;
+    for (let k = 0; k < 100; k++) {
+      await wait(100);
+      made = await projectSummary();
+      if (made.objects.length >= had.size + least && made.layers.find((l) => l.name === layer)?.visible === false) break;
+    }
+    const fresh = made?.objects.filter((x) => !had.has(x.id)) ?? [];
+    const off = made?.layers.find((l) => l.name === layer)?.visible === false;
+    const said = q('[data-slot="schedule-side-said"]')?.textContent ?? '';
+    await show(await undo());
+    const left = (await projectSummary()).objects.length;
+    return { ok: fresh.length >= least && fresh.every((x) => x.kind === kind) && off && left === had.size && said.includes(layer), made: fresh.length, off, left: left - had.size, said: said.slice(0, 160) };
+  };
+  const now = await make('make-surface-now', 'Mined-out topography', 1, 'grid');
+  const each = await make('make-surface-each', 'Mined-out topography', months.edges.length, 'grid');
+  const polygons = await make('make-polygons', 'Period polygons', expected.length, 'string');
+  // A month's digging in places apart is a polygon each; together they're as big as every month's columns.
+  const inPlan = expected.reduce((a, b) => a + b, 0).toFixed(1);
+  expect('Make: a surface now, one a month and the polygons, each of all 48 blocks, on its layer off here, one undo each', now.ok && now.made === 1 && each.ok && each.made === months.edges.length && polygons.ok && polygons.said.includes(`for ${expected.length} periods, 48 blocks, ${inPlan} m²`) && /: 48 blocks dug/.test(now.said) && /48 blocks dug/.test(each.said), { now, each, polygons });
+
+  // Off, the survey is back and the dug blocks still go; on again from what was worked out.
+  q<HTMLButtonElement>('[data-slot="show-outlines"]')?.click();
+  q<HTMLButtonElement>('[data-slot="show-ground"]')?.click();
+  const off = await until(() => (timeline()?.dataset.ground === 'off' && survey()?.visible === true && play.ground.value === 0 && viewport.outlinesTo(null) === 0 ? true : null), 5000);
+  const t0 = performance.now();
+  q<HTMLButtonElement>('[data-slot="show-ground"]')?.click();
+  const on = await until(() => (timeline()?.dataset.ground === 'shown' ? true : null), 5000);
+  expect('Mined-out off puts the survey back; on again at once', !!off && !!on && performance.now() - t0 < 1000 && survey()?.visible === false, { off, on });
+  // Its starting surface as it was, and the survey made here taken away.
+  await show((await runCommand('schedule.set', { schedule: id, parts: { surface: was } })).summary);
+  await show((await runCommand('object.delete', { object: over })).summary);
+  await until(() => (viewport.groundSurface !== over ? true : null), 5000);
+  await goTo(end / 2);
 }
 
 export async function checkSchedule(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null, pictures = false, inView: InView | null = null) {
@@ -530,7 +672,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const readied = await until(() => (Number(side()?.dataset.solids ?? 0) === 48 && timeline()?.dataset.visible === 'yes' && q('[data-slot="schedule-stage"]') && q('[data-slot="schedule-reports"]') ? true : null), 20_000);
   expect('Play: the run on its 48 solids, the view the page, the timeline under it, the reports beside it', !!readied, { solids: side()?.dataset.solids, end: timeline()?.dataset.end, visible: timeline()?.dataset.visible });
   const playGroups = groupsNow();
-  expect("Play's groups on the ribbon after Scenarios and Run: Play, Look, Follow, Speed", playGroups.join() === 'schedule-scenarios-group,schedule-run-group,schedule-play-group,schedule-look-group,schedule-follow-group,schedule-speed-group' && q('[data-slot="schedule-page-wrap"]')?.classList.contains('hidden') === true, playGroups);
+  expect("Play's groups on the ribbon after Scenarios and Run: Play, Look, Show, Follow, Speed, Periods, Make", playGroups.join() === 'schedule-scenarios-group,schedule-run-group,schedule-play-group,schedule-look-group,schedule-show-group,schedule-follow-group,schedule-speed-group,schedule-periods-group,schedule-make-group' && q('[data-slot="schedule-page-wrap"]')?.classList.contains('hidden') === true, playGroups);
   const tap = async (key: string) => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await wait(40);
@@ -592,6 +734,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="timeline-pins"]')?.click();
   const pinsBack = await until(() => (pinsShown().length > 0 ? true : null), 3000);
   expect('Pins off takes them away, on puts them back', !!pinsOff && !!pinsBack);
+  if (viewport) await checkGround(viewport, { expect, show, picture, timeline, goTo: (t) => slide(t), end });
   const kept = timeNow();
 
   // A copy (0130, S2): from Base's right-click, the wet calendar swapped in on the way; its own parts, the same reserves;

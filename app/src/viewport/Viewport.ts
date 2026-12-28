@@ -2,14 +2,18 @@
 // The scene is in local coordinates: offsets from the shell's scene origin, so f32 is enough.
 import * as THREE from 'three/webgpu';
 import { cameraPosition, positionLocal } from 'three/tsl';
-import type { DecodedMesh, Vec3 } from '../bridge';
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { type DecodedMesh, playOver, snapAtPlayHour, type Vec3 } from '../bridge';
 import { CameraController } from './camera';
 import { PointMark } from './markers';
 import { valueColours } from './ramp';
 import { type Bands, bandsFor, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
 import { valueBands } from './bands';
 import { SolidFlags } from './solidFlags';
-import { play, PLAY_COLOURS, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { type GroundData, rayOnGround } from './groundMath';
+import { MinedOutGround } from './minedOut';
+import { goneBy, play, PLAY_COLOURS, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -45,6 +49,10 @@ export interface FrameTiming {
 const SURFACE_COLOURS = [0xa8916b, 0x5b6b7d, 0x8c9aa6, 0xc9a227, 0x6f8f5f];
 
 const PIVOT_MARK_PX = 9;
+/** Frames the view lets queue on the GPU before it skips one (0123, SS6). */
+const MOST_FRAMES_IN_FLIGHT = 2;
+/** How thick a period's outline is drawn (px). */
+const OUTLINE_PX = 2.5;
 
 /**
  * The 3D view's field of view, top to bottom of the screen, in degrees. Narrow by default (0044): a narrow lens
@@ -221,6 +229,13 @@ export class Viewport {
   private playPalette: THREE.DataTexture | null = null;
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
+  /** Frames the GPU has yet to finish. */
+  private inFlight = 0;
+  /** The mined-out topography, kept while hidden (0123, SS6), and what's told as it comes on show or goes. */
+  private ground: MinedOutGround | null = null;
+  onGround?: (surface: string | null) => void;
+  /** What was dug in each period, outlined, the periods in order of their ends. */
+  private outlines: { key: string; lines: LineSegments2; ends: readonly number[]; counts: readonly number[] } | null = null;
   private statFrames = 0;
   private statStart = performance.now();
   private lastFrame = performance.now();
@@ -228,6 +243,8 @@ export class Viewport {
   private sceneRadius = 1000;
   /** The scene origin's RL, a whole metre: local z plus this is the true RL. */
   originZ = 0;
+  /** The view's origin on the mine grid, `originZ` its RL. */
+  origin: Vec3 = [0, 0, 0];
   private raycaster = new THREE.Raycaster();
   /** Pixels a chunk far off may be drawn out by (decision 0097). */
   private detailPixels = savedDetail();
@@ -266,6 +283,8 @@ export class Viewport {
     readonly adapter: string,
     private host: HTMLElement,
   ) {
+    // Snaps, clicks and boxes pass over what the play has taken off show.
+    snapAtPlayHour(() => (this.isPlaying ? goneBy() : null));
     this.orthographic.up.set(0, 1, 0);
     this.sectionCamera.up.set(0, 0, 1);
     this.orthographic3d.up.set(0, 0, 1);
@@ -583,7 +602,7 @@ export class Viewport {
     const flatPerMetre = flat ? (height * flat.zoom) / (flat.top - flat.bottom) : 0;
     const position = camera.position;
     const perMetre = (box: THREE.Box3) => flatPerMetre || height / (2 * Math.max(box.distanceToPoint(position), this.perspective.near) * this.halfTan);
-    let drawn = 0;
+    let drawn = this.ground?.group.visible ? this.ground.drawAt(perMetre(this.ground.box), this.detailPixels) : 0;
     for (const group of this.surfaces) {
       if (!group.visible) continue;
       // The walls two solids share are inside while both are drawn: shown when one of the tile's solids is hidden, or
@@ -738,7 +757,7 @@ export class Viewport {
   /** Triangles in the visible surfaces and copies. */
   get triangleCount(): number {
     let total = 0;
-    for (const m of [...this.surfaces, ...this.copies]) if (m.visible) total += m.userData.triangles as number;
+    for (const m of [...this.surfaces, ...this.copies, ...(this.ground ? [this.ground.group] : [])]) if (m.visible) total += m.userData.triangles as number;
     return total;
   }
 
@@ -928,7 +947,7 @@ export class Viewport {
    * many there are.
    */
   private orderSeeThrough(): number {
-    const through = this.surfaces.filter((s) => s.visible && s.userData.seeThrough);
+    const through = [...this.surfaces, ...(this.ground ? [this.ground.group] : [])].filter((s) => s.visible && s.userData.seeThrough);
     const height = this.camera.position.z;
     const far = (g: THREE.Group) => Math.abs(height - (g.userData.meanZ as number));
     through.sort((a, b) => far(b) - far(a));
@@ -1289,6 +1308,108 @@ export class Viewport {
     return line ? line.geometry.getAttribute('position').count : 0;
   }
 
+  /**
+   * Takes a schedule's mined-out topography (decision 0123, SS6), hidden until `showGround`, in place of any it had;
+   * null takes it away. `key` names what it was worked out from, `surface` the starting surface it stands in for.
+   */
+  setGround(ground: { key: string; surface: string; data: GroundData } | null): { triangles: number; ms: number } {
+    const t0 = performance.now();
+    this.showGround(false);
+    if (this.ground) {
+      this.content.remove(this.ground.group);
+      this.ground.dispose();
+      this.ground = null;
+    }
+    if (!ground) return { triangles: 0, ms: 0 };
+    const farther = this.renderer.reversedDepthBuffer ? -1 : 1;
+    this.ground = new MinedOutGround(ground.key, ground.surface, ground.data, this.originZ, { factor: farther * SURFACE_FARTHER_SLOPE, units: farther * SURFACE_FARTHER_UNITS });
+    this.content.add(this.ground.group);
+    return { triangles: this.ground.triangles, ms: performance.now() - t0 };
+  }
+
+  /** What the ground held was worked out from, or null. */
+  get groundKey(): string | null {
+    return this.ground?.key ?? null;
+  }
+
+  /** The starting surface the ground held stands in for, or null. */
+  get groundSurface(): string | null {
+    return this.ground?.surface ?? null;
+  }
+
+  /** The ground as a drawn surface, for its look; null with none on show. */
+  get groundShown(): THREE.Group | null {
+    return this.ground?.group.visible ? this.ground.group : null;
+  }
+
+  /** Puts the mined-out topography on show in place of its starting surface, or takes it off and the surface back. */
+  showGround(on: boolean): void {
+    const next = on && this.ground !== null;
+    if (next === (this.groundShown !== null)) return;
+    this.ground!.group.visible = next;
+    play.ground.value = next ? 1 : 0;
+    void playOver(next ? this.ground!.surface : null);
+    this.onGround?.(next ? this.ground!.surface : null);
+  }
+
+  /** Where a ray (view coordinates) first meets the mined-out topography on show, as it stands at the play's hour. */
+  groundHit(origin: Vec3, direction: Vec3): { local: Vec3; distance: number; surface: string } | null {
+    if (!this.ground?.group.visible) return null;
+    const hit = rayOnGround(this.ground.data, play.now.value as number, origin, direction);
+    return hit && { ...hit, surface: this.ground.surface };
+  }
+
+  /**
+   * Draws what was dug in each period (decision 0123, SS6), over the solids; null takes them away. `positions` holds each
+   * segment's two ends, the periods in order, `periods` each one's end, colour and how many ends it has. None is on show
+   * until `outlinesTo` reaches its end.
+   */
+  setOutlines(outlines: { key: string; positions: Float32Array; periods: readonly { end: number; colour: string; count: number }[] } | null): void {
+    if (this.outlines) {
+      this.overlay.remove(this.outlines.lines);
+      this.outlines.lines.geometry.dispose();
+      (this.outlines.lines.material as THREE.Material).dispose();
+      this.outlines = null;
+    }
+    if (!outlines || outlines.positions.length === 0) return;
+    const colours = new Float32Array(outlines.positions.length);
+    const colour = new THREE.Color();
+    const counts: number[] = [];
+    let at = 0;
+    for (const p of outlines.periods) {
+      colour.set(p.colour);
+      for (let k = 0; k < p.count; k++) colours.set([colour.r, colour.g, colour.b], 3 * (at + k));
+      at += p.count;
+      counts.push(at / 2);
+    }
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(outlines.positions);
+    geometry.setColors(colours);
+    const lines = new LineSegments2(geometry, new THREE.Line2NodeMaterial({ vertexColors: true, linewidth: OUTLINE_PX, worldUnits: false, depthTest: false }));
+    lines.name = 'Period outlines';
+    lines.frustumCulled = false;
+    lines.renderOrder = 9;
+    lines.visible = false;
+    this.overlay.add(lines);
+    this.outlines = { key: outlines.key, lines, ends: outlines.periods.map((p) => p.end), counts };
+  }
+
+  /** What the outlines held were worked out from, or null. */
+  get outlinesKey(): string | null {
+    return this.outlines?.key ?? null;
+  }
+
+  /** Shows the outlines of the periods ended by `now`, or none; how many periods that is. */
+  outlinesTo(now: number | null): number {
+    const o = this.outlines;
+    if (!o) return 0;
+    let ended = 0;
+    if (now !== null) while (ended < o.ends.length && o.ends[ended] <= now + 1e-6) ended++;
+    o.lines.visible = ended > 0;
+    if (ended > 0) (o.lines.geometry as LineSegmentsGeometry).instanceCount = o.counts[ended - 1];
+    return ended;
+  }
+
   get isPlaying(): boolean {
     return this.playing.some((p) => !p.reachOnly);
   }
@@ -1362,6 +1483,9 @@ export class Viewport {
     // Held: nothing moves while the pick comes back, and a frame of thousands of chunks would keep the page from
     // taking the pick's answer for several frames.
     if (now < this.heldUntil) return;
+    // Where the GPU falls behind, a frame is skipped rather than queued, so the picture stays near the mouse: six queued
+    // is 100 ms behind it on the large mine.
+    if (this.inFlight >= MOST_FRAMES_IN_FLIGHT) return;
     for (const hook of this.beforeRender) hook(now);
     this.controls.update();
     for (const hook of this.cameraMoved) hook();
@@ -1370,16 +1494,16 @@ export class Viewport {
     this.draw();
     const submitted = performance.now();
     this.tickStats(now);
-    if (this.frameWaiters.length > 0) {
-      const waiters = this.frameWaiters;
-      this.frameWaiters = [];
-      const device = (this.renderer.backend as DeviceBackend).device;
-      const done = device ? device.queue.onSubmittedWorkDone() : Promise.resolve();
-      void done.then(() => {
-        const gpuDone = performance.now();
-        waiters.forEach((w) => w({ submitted, gpuDone }));
-      });
-    }
+    const waiters = this.frameWaiters;
+    this.frameWaiters = [];
+    const device = (this.renderer.backend as DeviceBackend).device;
+    if (device) this.inFlight++;
+    const finished = () => {
+      if (device) this.inFlight--;
+      const gpuDone = performance.now();
+      waiters.forEach((w) => w({ submitted, gpuDone }));
+    };
+    void (device ? device.queue.onSubmittedWorkDone() : Promise.resolve()).then(finished, finished);
   };
 
   /**

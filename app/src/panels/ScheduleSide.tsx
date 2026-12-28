@@ -22,6 +22,7 @@ import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { WhileShown } from '@/workspace/WhileShown';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
+import { MakeGroups, PeriodNames, ShowGroup, useLiveGround } from './ScheduleGround';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
@@ -251,7 +252,7 @@ export function ScheduleSidePanel() {
         )}
         {/* Kept while the run is ready, so the date carries from page to page (a row of the output takes it there); on show,
             its keys and pins and its groups on the ribbon, on Play only. */}
-        {results && played && <Timeline key={results.id} results={results} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} />}
+        {results && played && <Timeline key={results.id} results={results} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} basis={`${runKey}|${solidsKey}`} say={setSaid} />}
         {schedule && (
           <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : onRelease ? 'w-[27rem] shrink-0' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
@@ -437,8 +438,9 @@ function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) 
  * each unit's colour with what it digs now (a click shows that unit's solids only). One number a frame goes to the GPU,
  * the time; the words change a few times a second.
  */
-function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbonAt }: { results: ScheduleResultsView; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null }) {
+function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbonAt, basis, say }: { results: ScheduleResultsView; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null; basis: string; say: (said: Said) => void }) {
   const { viewportNow } = useWorkspace();
+  const live = useLiveGround(results, basis, shown && visible, say);
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
     // Back and on a month at a time: the finest of months, quarters and years; the reporting periods' shifts are shown, not stepped.
@@ -605,7 +607,7 @@ function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbo
   const yearEvery = Math.max(1, Math.ceil(yearEdges.length / 12));
 
   return (
-    <div className={cn('flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5', !visible && 'hidden')} data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'} data-visible={visible ? 'yes' : 'no'}>
+    <div className={cn('flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5', !visible && 'hidden')} data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'} data-visible={visible ? 'yes' : 'no'} data-ground={live.surface === null ? 'none' : live.ground} data-outlines={live.outlines === 'shown' ? live.periods.length : live.outlines}>
       <div className="flex items-center gap-1">
         <span className="ml-1 w-24 font-semibold tabular-nums" data-slot="timeline-date">
           {date}
@@ -682,6 +684,7 @@ function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbo
                 </Select>
               </RibbonRow>
             </RibbonGroup>
+            <ShowGroup live={live} say={say} />
             <RibbonGroup name="Follow" slot="schedule-follow-group">
               <RibbonRow>
                 <RibbonButton icon={<MapPin />} pressed={pins} onClick={() => setPins(!pins)} title="Pins: one over each unit, on the block it digs" slot="timeline-pins">
@@ -703,9 +706,11 @@ function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbo
                 </Select>
               </RibbonRow>
             </RibbonGroup>
+            <MakeGroups results={results} live={live} say={say} />
           </>,
           ribbonAt,
         )}
+      {pinsInto && live.periods.length > 0 && shown && visible && createPortal(<PeriodNames periods={live.periods} into={pinsInto} />, pinsInto)}
       {pinsInto && pins && shown && visible && createPortal(<Pins units={results.units} only={only} into={pinsInto} />, pinsInto)}
     </div>
   );

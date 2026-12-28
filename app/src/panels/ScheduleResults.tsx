@@ -212,7 +212,16 @@ export function useChart(onReady?: (c: echarts.ECharts) => void) {
     const c = echarts.init(box.current, undefined, { renderer: 'canvas' });
     chart.current = c;
     onReady?.(c);
-    const resize = new ResizeObserver(() => c.resize());
+    // Drawn again only at a new size: folded away it has none, and back at the size it had there's nothing to draw. A Gantt
+    // of the large mine's 140,000 tasks takes over a second.
+    let drawnAt = `${box.current.clientWidth}x${box.current.clientHeight}`;
+    const resize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      const size = `${Math.round(width)}x${Math.round(height)}`;
+      if (width < 1 || height < 1 || size === drawnAt) return;
+      drawnAt = size;
+      c.resize();
+    });
     resize.observe(box.current);
     return () => {
       resize.disconnect();

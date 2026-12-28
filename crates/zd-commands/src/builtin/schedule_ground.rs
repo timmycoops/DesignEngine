@@ -11,7 +11,7 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Attributes, Body, Change, Grid, ObjectId, ObjectKind, Surface, TriMesh};
-use zd_geom::{Dug, ExactGround, MOST_MERGE_NODES, MinedOut, at_most, dug_outline, lattice_over, sample_surface_on_grid, triangulate_grid};
+use zd_geom::{Dug, ExactGround, MOST_MERGE_NODES, MinedOut, PolygonBoolean, at_most, dug_outline, lattice_over, sample_surface_on_grid, triangulate_grid};
 use zd_sched::{Timeline, amount};
 
 use super::schedule::SCHEDULE_ATTRIBUTE;
@@ -40,7 +40,7 @@ impl EveryPeriod {
         }
     }
 
-    fn of(self, view: &ScheduleResultsView) -> Result<&PeriodsView, CommandError> {
+    pub(super) fn of(self, view: &ScheduleResultsView) -> Result<&PeriodsView, CommandError> {
         view.periods.iter().find(|p| p.what == self.words() && !p.edges.is_empty()).ok_or_else(|| CommandError::Invalid(format!("{} has no periods {}: run it again", view.name, self.words())))
     }
 }
@@ -57,53 +57,26 @@ pub enum GroundOutput {
 }
 
 /// A solid of the run: its leaf, and what it's called.
-struct RunSolid<'a> {
-    mesh: &'a TriMesh,
+pub(super) struct RunSolid<'a> {
+    pub mesh: &'a TriMesh,
     name: &'a str,
-    leaf: usize,
+    pub leaf: usize,
 }
 
-/// A run's blocks by when they're dug: each leaf's first digging start and last digging finish, in clock hours (never
-/// for a leaf nothing digs), which units dug it, and the solids that are its blocks.
-struct RunBlocks<'a> {
-    view: ScheduleResultsView,
-    start: Vec<f64>,
-    finish: Vec<f64>,
+/// Each leaf's first digging start and last digging finish, in clock hours (infinite, never, for a leaf nothing digs), and which
+/// units dug it. The one rule for when a block is dug: a process that digs nothing (drill, blast, rehab) is no part of it.
+pub(super) struct DugSpans {
+    pub start: Vec<f64>,
+    pub finish: Vec<f64>,
     units: Vec<Vec<u32>>,
-    solids: Vec<RunSolid<'a>>,
-    /// What a planner should know of them, whatever is made.
-    said: Vec<String>,
 }
 
-impl<'a> RunBlocks<'a> {
-    fn read(inputs: &Inputs<'a>, id: ObjectId) -> Result<Self, CommandError> {
-        let o = inputs.object(id)?;
-        let Body::Schedule(s) = &o.body else { return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() }) };
-        let project = inputs.project();
-        let view = schedule_results(project, id).map_err(CommandError::Invalid)?.ok_or_else(|| CommandError::Invalid(format!("{} hasn't been run: run it first", o.name)))?;
-        inputs.object(view.output)?;
-        let found = solid_leaves_of(project, id, &view).map_err(CommandError::Invalid)?;
-        let mut said = Vec::new();
-
-        // Which processes dig, by the scenario's processes; one no longer there digs, as an empty cell does.
-        let processes = s.processes.map(|p| inputs.object(p)).transpose()?.and_then(|t| match &t.body {
-            Body::Table(t) => zd_sched::inputs::processes_from_table(t).ok(),
-            _ => None,
-        });
-        if processes.is_none() {
-            said.push("the processes table can't be read, so every process counts as digging".to_string());
-        }
-        let digs: Vec<bool> = view.processes.iter().map(|p| processes.iter().flatten().find(|q| q.name.eq_ignore_ascii_case(&p.name)).is_none_or(|q| q.digs)).collect();
-        for p in view.processes.iter().zip(&digs).filter(|(_, digs)| **digs).map(|(p, _)| p) {
-            if let Some(all) = p.in_table.filter(|all| *all - p.done > 1e-6 * all.abs()) {
-                said.push(format!("{}: the run did {} of the table's {} {}, so a block it left part of counts as dug once the rest is done", p.name, amount(p.done), amount(all), p.unit));
-            }
-        }
-
+impl DugSpans {
+    pub fn of(view: &ScheduleResultsView) -> Self {
         let leaves = view.leaves.len();
         let (mut start, mut finish, mut units) = (vec![f64::INFINITY; leaves], vec![f64::NEG_INFINITY; leaves], vec![Vec::new(); leaves]);
         for r in 0..view.tasks.leaf.len() {
-            if !digs[view.tasks.process[r] as usize] {
+            if view.processes[view.tasks.process[r] as usize].digs == Some(false) {
                 continue;
             }
             let leaf = view.tasks.leaf[r] as usize;
@@ -118,7 +91,46 @@ impl<'a> RunBlocks<'a> {
                 *f = f64::INFINITY;
             }
         }
+        DugSpans { start, finish, units }
+    }
+}
 
+/// A run's blocks by when they're dug, and the solids that are its blocks.
+pub(super) struct RunBlocks<'a> {
+    pub view: Arc<ScheduleResultsView>,
+    pub dug: DugSpans,
+    pub solids: Vec<RunSolid<'a>>,
+    /// What a planner should know of them, whatever is made.
+    pub said: Vec<String>,
+}
+
+impl<'a> RunBlocks<'a> {
+    fn read(inputs: &Inputs<'a>, id: ObjectId) -> Result<Self, CommandError> {
+        let o = inputs.object(id)?;
+        let Body::Schedule(s) = &o.body else { return Err(CommandError::WrongKind { id, expected: ObjectKind::Schedule, found: o.kind() }) };
+        let view = schedule_results(inputs.project(), id).map_err(CommandError::Invalid)?.ok_or_else(|| CommandError::Invalid(format!("{} hasn't been run: run it first", o.name)))?;
+        // Which processes dig is the scenario's processes', as the results read them.
+        if let Some(p) = s.processes {
+            inputs.object(p)?;
+        }
+        Self::of(inputs, id, Arc::new(view))
+    }
+
+    /// As [`RunBlocks::read`], by results already read.
+    pub fn of(inputs: &Inputs<'a>, id: ObjectId, view: Arc<ScheduleResultsView>) -> Result<Self, CommandError> {
+        inputs.object(view.output)?;
+        let found = solid_leaves_of(inputs.project(), id, &view).map_err(CommandError::Invalid)?;
+        let mut said = Vec::new();
+        if view.processes.iter().all(|p| p.digs.is_none()) {
+            said.push("the processes table has none of the run's processes down as digging, so each counts as digging: set digs to yes on those that do".to_string());
+        }
+        for p in view.processes.iter().filter(|p| p.digs != Some(false)) {
+            if let Some(all) = p.in_table.filter(|all| *all - p.done > 1e-6 * all.abs()) {
+                said.push(format!("{}: the run did {} of the table's {} {}, so a block it left part of counts as dug once the rest is done", p.name, amount(p.done), amount(all), p.unit));
+            }
+        }
+
+        let (dug, leaves) = (DugSpans::of(&view), view.leaves.len());
         let mut solids = Vec::with_capacity(found.ids.len());
         let mut has_solid = vec![false; leaves];
         for (solid, &leaf) in found.ids.iter().zip(&found.leaf) {
@@ -130,11 +142,11 @@ impl<'a> RunBlocks<'a> {
         if solids.is_empty() {
             return Err(CommandError::Invalid(format!("{}: none of its table's blocks has a solid in the project, so there's nothing to dig out", view.name)));
         }
-        let bare = (0..leaves).filter(|&l| finish[l].is_finite() && !has_solid[l]).count();
+        let bare = (0..leaves).filter(|&l| dug.finish[l].is_finite() && !has_solid[l]).count();
         if bare > 0 {
             said.push(format!("{} dug by the run {} no solid in the project, so {} left out", so_many(bare, "block"), if bare == 1 { "has" } else { "have" }, if bare == 1 { "it's" } else { "they're" }));
         }
-        Ok(RunBlocks { view, start, finish, units, solids, said })
+        Ok(RunBlocks { view, dug, solids, said })
     }
 
     fn line(&self) -> Result<Timeline, CommandError> {
@@ -144,15 +156,59 @@ impl<'a> RunBlocks<'a> {
 
     /// The leaves being dug at clock hour `t`: started, not finished.
     fn part_dug(&self, t: f64) -> usize {
-        self.start.iter().zip(&self.finish).filter(|(s, f)| **s < t && **f > t).count()
+        self.dug.start.iter().zip(&self.dug.finish).filter(|(s, f)| **s < t && **f > t).count()
     }
 
     fn dug_by(&self, t: f64) -> usize {
-        self.finish.iter().filter(|f| **f <= t).count()
+        self.dug.finish.iter().filter(|f| **f <= t).count()
+    }
+
+    /// The period a leaf is of: the one its digging ends in, an end on an edge the earlier one's, as the period tables
+    /// count; none for one nothing digs.
+    fn period_of(&self, leaf: usize, periods: &PeriodsView) -> Option<usize> {
+        let finish = self.dug.finish[leaf];
+        finish.is_finite().then(|| periods.edges.partition_point(|e| *e < finish).max(1) - 1)
+    }
+
+    /// Each period's outline in plan of what was finished in it, how many slivers it left out, and its leaves in order;
+    /// no outline for a period nothing was finished in.
+    pub fn outlines(&self, inputs: &Inputs<'_>, periods: &PeriodsView) -> Result<Vec<PeriodOutline>, CommandError> {
+        let count = periods.edges.len();
+        let mut solids: Vec<Vec<&TriMesh>> = vec![Vec::new(); count];
+        let mut leaves: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for s in &self.solids {
+            if let Some(k) = self.period_of(s.leaf, periods) {
+                solids[k].push(s.mesh);
+                leaves[k].push(s.leaf);
+            }
+        }
+        inputs.progress(0, count, "periods");
+        // A period to a core: a period's joining is one long job, so the periods go side by side and not its blocks.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        at_most(count, cores, |k| {
+            inputs.stop_if_cancelled()?;
+            let made = (!solids[k].is_empty()).then(|| dug_outline(&solids[k], cores.div_ceil(count))).transpose().map_err(|e| CommandError::Invalid(format!("{}: {e}", periods.labels[k])));
+            inputs.step();
+            made
+        })
+        .into_iter()
+        .zip(leaves)
+        .map(|(made, mut leaves)| {
+            leaves.sort_unstable();
+            leaves.dedup();
+            Ok(PeriodOutline { made: made?, leaves })
+        })
+        .collect()
     }
 }
 
-fn so_many(n: usize, what: &str) -> String {
+/// What was dug in a period: its outline and the slivers left out of it, and its leaves.
+pub(super) struct PeriodOutline {
+    pub made: Option<(PolygonBoolean, usize)>,
+    pub leaves: Vec<usize>,
+}
+
+pub(super) fn so_many(n: usize, what: &str) -> String {
     format!("{} {what}{}", amount(n as f64), if n == 1 { "" } else { "s" })
 }
 
@@ -259,14 +315,14 @@ impl Command for SurfaceAt {
             (None, Some(every)) => {
                 let periods = every.of(&run.view)?;
                 (0..periods.edges.len())
-                    .map(|k| GroundDate { label: periods.labels[k].clone(), period: Some(periods.labels[k].clone()), date: periods.to[k].clone(), hour: periods.edges.get(k + 1).copied().unwrap_or(f64::INFINITY) })
+                    .map(|k| GroundDate { label: periods.labels[k].clone(), period: Some(periods.labels[k].clone()), date: periods.to[k].clone(), hour: periods.edges.get(k + 1).copied().unwrap_or(f64::MAX) })
                     .collect()
             }
             _ => return Err(CommandError::Invalid("give the date (`at`) or a surface every period (`every`), one of the two".into())),
         };
 
         let last = dates.last().map_or(0.0, |d| d.hour);
-        let digging: Vec<&RunSolid> = run.solids.iter().filter(|s| run.finish[s.leaf] <= last).collect();
+        let digging: Vec<&RunSolid> = run.solids.iter().filter(|s| run.dug.finish[s.leaf] <= last).collect();
         inputs.progress(0, dates.len(), "surfaces");
         let mut said = Vec::new();
         let bodies = match p.output {
@@ -299,6 +355,19 @@ impl Command for SurfaceAt {
     }
 }
 
+/// The plan extent of a starting surface and the solids dug out of it: what a lattice made for them covers.
+pub(super) fn plan_extent<'a>(surface: &zd_core::Object, mesh: &TriMesh, solids: impl Iterator<Item = &'a TriMesh>) -> Result<([f64; 2], [f64; 2]), CommandError> {
+    let bounds = mesh.bounds().ok_or_else(|| CommandError::Invalid(format!("{} is empty", surface.name)))?;
+    let (mut lo, mut hi) = ([bounds.min[0], bounds.min[1]], [bounds.max[0], bounds.max[1]]);
+    for b in solids.filter_map(TriMesh::bounds) {
+        for k in 0..2 {
+            lo[k] = lo[k].min(b.min[k]);
+            hi[k] = hi[k].max(b.max[k]);
+        }
+    }
+    Ok((lo, hi))
+}
+
 /// The mined-out topography at each date as grids, all on one lattice.
 fn grids(inputs: &Inputs<'_>, surface: &zd_core::Object, run: &RunBlocks<'_>, digging: &[&RunSolid<'_>], dates: &[GroundDate], cell: Option<f64>, said: &mut Vec<String>) -> Result<Vec<Body>, CommandError> {
     let started = std::time::Instant::now();
@@ -315,14 +384,7 @@ fn grids(inputs: &Inputs<'_>, surface: &zd_core::Object, run: &RunBlocks<'_>, di
                 }
                 other => return Err(CommandError::WrongKind { id: surface.id, expected: ObjectKind::Surface, found: other.kind() }),
             };
-            let bounds = mesh.bounds().ok_or_else(|| CommandError::Invalid(format!("{} is empty", surface.name)))?;
-            let (mut lo, mut hi) = ([bounds.min[0], bounds.min[1]], [bounds.max[0], bounds.max[1]]);
-            for b in digging.iter().filter_map(|s| s.mesh.bounds()) {
-                for k in 0..2 {
-                    lo[k] = lo[k].min(b.min[k]);
-                    hi[k] = hi[k].max(b.max[k]);
-                }
-            }
+            let (lo, hi) = plan_extent(surface, mesh, digging.iter().map(|s| s.mesh))?;
             sample_surface_on_grid(mesh, &lattice_over(lo, hi, cell.unwrap_or(5.0)).map_err(invalid)?).grid
         }
     };
@@ -344,7 +406,7 @@ fn grids(inputs: &Inputs<'_>, surface: &zd_core::Object, run: &RunBlocks<'_>, di
     if beyond > 0 {
         said.push(format!("{} past the edge of {}, where its grid has no nodes", so_many(beyond, "solid"), surface.name));
     }
-    let dug: Vec<Dug> = digging.iter().map(|s| Dug { solid: s.mesh, when: run.finish[s.leaf] }).collect();
+    let dug: Vec<Dug> = digging.iter().map(|s| Dug { solid: s.mesh, when: run.dug.finish[s.leaf] }).collect();
     let (cols, rows, size) = (start.cols, start.rows, start.cell_size[0]);
     let ground = MinedOut::new(start, &dug);
     let mut bodies = Vec::with_capacity(dates.len());
@@ -378,7 +440,7 @@ fn exact(inputs: &Inputs<'_>, surface: &zd_core::Object, run: &RunBlocks<'_>, di
     let mut bodies = Vec::with_capacity(dates.len());
     for d in dates {
         inputs.stop_if_cancelled()?;
-        let step: Vec<&RunSolid> = digging.iter().copied().filter(|s| run.finish[s.leaf] > from && run.finish[s.leaf] <= d.hour).collect();
+        let step: Vec<&RunSolid> = digging.iter().copied().filter(|s| run.dug.finish[s.leaf] > from && run.dug.finish[s.leaf] <= d.hour).collect();
         ground.dig(&step.iter().map(|s| s.mesh).collect::<Vec<_>>()).map_err(|(k, e)| CommandError::Invalid(format!("{} can't be dug out exactly ({e}); a grid would do", k.map_or_else(|| format!("what was dug by {}", d.label), |k| step[k].name.to_string()))))?;
         let mesh = ground.surface();
         out += mesh.triangles.len();
@@ -443,46 +505,26 @@ impl Command for PeriodPolygons {
         let periods = p.every.of(&run.view)?;
         let name = named(p.name.as_deref(), format!("{} dug", run.view.name));
         let count = periods.edges.len();
-        // A block is of the period its digging ends in, an end on an edge the earlier one's, as the period tables count.
-        let period_of = |leaf: usize| run.finish[leaf].is_finite().then(|| periods.edges.partition_point(|e| *e < run.finish[leaf]).max(1) - 1);
-        let mut solids: Vec<Vec<&TriMesh>> = vec![Vec::new(); count];
-        let mut leaves: Vec<Vec<usize>> = vec![Vec::new(); count];
-        for s in &run.solids {
-            if let Some(k) = period_of(s.leaf) {
-                solids[k].push(s.mesh);
-                leaves[k].push(s.leaf);
-            }
-        }
-        inputs.progress(0, count, "periods");
-        // A period to a core: a period's joining is one long job, so the periods go side by side and not its blocks.
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let outlines = at_most(count, cores, |k| {
-            inputs.stop_if_cancelled()?;
-            let made = (!solids[k].is_empty()).then(|| dug_outline(&solids[k], cores.div_ceil(count))).transpose().map_err(|e| CommandError::Invalid(format!("{}: {e}", periods.labels[k])));
-            inputs.step();
-            made
-        })
-        .into_iter()
-        .collect::<Result<Vec<_>, CommandError>>()?;
+        let outlines = run.outlines(inputs, periods)?;
         let (mut changes, mut empty, mut area, mut holes, mut slivers) = (Vec::new(), 0, 0.0, 0, 0);
-        for (k, outline) in outlines.into_iter().enumerate() {
-            let Some((outline, left_out)) = outline else {
+        let mut blocks = 0;
+        for (k, PeriodOutline { made, leaves }) in outlines.into_iter().enumerate() {
+            blocks += leaves.len();
+            let Some((outline, left_out)) = made else {
                 empty += 1;
                 continue;
             };
             slivers += left_out;
             area += outline.area;
             holes += outline.holes;
-            leaves[k].sort_unstable();
-            leaves[k].dedup();
-            let units: Vec<&str> = run.view.units.iter().enumerate().filter(|(u, _)| leaves[k].iter().any(|&l| run.units[l].contains(&(*u as u32)))).map(|(_, n)| n.as_str()).collect();
+            let units: Vec<&str> = run.view.units.iter().enumerate().filter(|(u, _)| leaves.iter().any(|&l| run.dug.units[l].contains(&(*u as u32)))).map(|(_, n)| n.as_str()).collect();
             let mut attributes = Attributes::new();
             attributes.insert(SCHEDULE_ATTRIBUTE.into(), text(&run.view.name));
             attributes.insert("period".into(), text(&periods.labels[k]));
             attributes.insert("from".into(), text(&periods.from[k]));
             attributes.insert("to".into(), text(&periods.to[k]));
             attributes.insert("unit".into(), text(units.join(", ")));
-            attributes.insert("blocks".into(), AttrValue::Number(leaves[k].len() as f64));
+            attributes.insert("blocks".into(), AttrValue::Number(leaves.len() as f64));
             let whole = format!("{name} {}", periods.labels[k]);
             let (mut outside, mut hole) = (whole.clone(), 0);
             for ring in outline.rings {
@@ -497,7 +539,6 @@ impl Command for PeriodPolygons {
                 changes.push(Change::Create { name: called, layer: layer.clone(), attributes: attributes.clone(), body: Body::String(ring.line) });
             }
         }
-        let blocks: usize = leaves.iter().map(Vec::len).sum();
         let strings = changes.len();
         let mut out = Outcome::new(changes).message(format!(
             "{}: {} for {}, {}, {:.1} m² in plan, on '{layer}', in {:.0} ms",

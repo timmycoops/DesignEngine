@@ -23,7 +23,7 @@ use crate::render::{NodeValues, encode_grid, encode_grid_with, encode_levels, en
 use crate::selection;
 use crate::section::{SectionCut, add_selected, pick_on_section, section_groups, snap_on_section};
 use crate::shared::post_shared_buffer;
-use crate::state::{AppInner, AppState, Locked, RunGoing, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
+use crate::state::{AppInner, AppState, GoneAt, Locked, RunGoing, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
 use crate::synthetic::synthetic_topography;
 
 /// The whole project, in place of what the app holds: after a reload, or when a change didn't follow on from what the
@@ -475,16 +475,161 @@ pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState
     let app = state.app.clone();
     blocking(move || {
         // Read off the session: on a large mine it takes seconds, and an edit made meanwhile would wait for it.
-        let (project, results) = {
-            let mut app = app.lock();
-            let AppInner { session, traces, .. } = &mut *app;
-            live(session, schedule)?;
-            (session.shared_project(), traces.results(session.project(), schedule)?)
-        };
+        let (project, results) = run_off_the_lock(&app, schedule)?;
         let Some(results) = results else { return Ok(Default::default()) };
         zd_commands::builtin::solid_leaves_of(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
     })
     .await?
+}
+
+/// The run and the project as they stand, taken under the lock, to be read off it; no run for a schedule not run.
+fn run_off_the_lock(app: &Locked, schedule: ObjectId) -> Result<(Arc<zd_core::Project>, Option<Arc<zd_commands::builtin::ScheduleResultsView>>), String> {
+    let mut app = app.lock();
+    let AppInner { session, traces, .. } = &mut *app;
+    live(session, schedule)?;
+    Ok((session.shared_project(), traces.results(session.project(), schedule)?))
+}
+
+/// The most nodes the mined-out topography is drawn on: a finer or a wider one is thinned to no more.
+const MOST_GROUND_NODES: usize = 8_000_000;
+
+/// A schedule's starting surface, by id; none with none picked. What its mined-out topography is dug out of.
+#[tauri::command]
+pub async fn schedule_starting_surface(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<ObjectId>, String> {
+    let app = state.app.lock();
+    live(&app.session, schedule)?;
+    let project = app.session.project();
+    Ok(match project.object(schedule).map(|o| &o.body) {
+        Some(Body::Schedule(s)) => s.surface.filter(|id| project.object(*id).is_some()),
+        _ => None,
+    })
+}
+
+/// A run's mined-out topography for the view (decision 0123, SS6), dropping to a block's floor as its digging starts:
+/// each node's starting height from the view's origin (`f32`), where its drops start (`u32`, one more than the nodes),
+/// each drop's hour then each drop's height (`f32`), then a JSON header and its length. Empty with no starting surface.
+#[tauri::command]
+pub async fn schedule_ground(schedule: ObjectId, state: State<'_, AppState>) -> Result<Response, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let (project, results) = run_off_the_lock(&app, schedule)?;
+        let origin = app.lock().origin().unwrap_or([0.0; 3]);
+        let Some(results) = results else { return Ok(Response::new(Vec::new())) };
+        let ground = zd_commands::builtin::schedule_ground_view(&project, schedule, results, MOST_GROUND_NODES).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?;
+        Ok(Response::new(ground.map(|g| encode_ground(&g, origin)).unwrap_or_default()))
+    })
+    .await?
+}
+
+fn encode_ground(g: &zd_commands::builtin::GroundView, origin: [f64; 3]) -> Vec<u8> {
+    let (start, first, when, z) = (&g.ground.start, &g.ground.first, &g.ground.when, &g.ground.z);
+    let mut out: Vec<u8> = Vec::with_capacity((start.z.len() + first.len() + 2 * when.len()) * 4 + 1024);
+    let from_origin = |v: &f64| ((v - origin[2]) as f32).to_le_bytes();
+    out.extend(start.z.iter().flat_map(from_origin));
+    out.extend(first.iter().flat_map(|v| v.to_le_bytes()));
+    out.extend(when.iter().flat_map(|v| (*v as f32).to_le_bytes()));
+    out.extend(z.iter().flat_map(from_origin));
+    let header = serde_json::json!({
+        "surface": g.surface,
+        "name": g.name,
+        "origin": [start.origin[0] - origin[0], start.origin[1] - origin[1]],
+        "cell": start.cell_size,
+        "cols": start.cols,
+        "rows": start.rows,
+        "drops": when.len(),
+        "solids": g.solids,
+        "said": g.said,
+        "ms": g.ms,
+    });
+    end_with_header(out, &header)
+}
+
+/// A binary reply's JSON header, last, and its length after it.
+fn end_with_header(mut out: Vec<u8>, header: &Value) -> Vec<u8> {
+    let json = header.to_string().into_bytes();
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out
+}
+
+/// What a run dug in each period, outlined (decision 0123, SS6): a segment's two ends in turn, `x, y, z` from the view's
+/// origin (`f32`), the periods in order, then a JSON header and its length. Asking again, or with no period, stops one
+/// still being worked out, whose own ask then gets nothing.
+#[tauri::command]
+pub async fn schedule_outlines(schedule: ObjectId, every: Option<zd_commands::builtin::EveryPeriod>, state: State<'_, AppState>) -> Result<Response, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let control = Arc::new(zd_commands::RunControl::new());
+        let was = app.lock().outlining.replace(control.clone());
+        if let Some(was) = was {
+            was.cancel();
+        }
+        let Some(every) = every else { return Ok(Response::new(Vec::new())) };
+        let (project, results) = run_off_the_lock(&app, schedule)?;
+        let origin = app.lock().origin().unwrap_or([0.0; 3]);
+        let Some(results) = results else { return Ok(Response::new(Vec::new())) };
+        match zd_commands::builtin::schedule_outlines_view(&project, schedule, results, every, control) {
+            Ok(view) => Ok(Response::new(encode_outlines(&view, origin))),
+            Err(zd_commands::CommandError::Cancelled) => Ok(Response::new(Vec::new())),
+            Err(e) => Err(app.lock().session.why_no_schedule_view(schedule, e.to_string())),
+        }
+    })
+    .await?
+}
+
+fn encode_outlines(view: &zd_commands::builtin::OutlinesView, origin: [f64; 3]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut periods = Vec::with_capacity(view.periods.len());
+    for p in &view.periods {
+        let first = out.len() / 12;
+        for ring in &p.rings {
+            let v = &ring.vertices;
+            for (a, b) in v.iter().zip(v.iter().cycle().skip(1)) {
+                out.extend([a, b].iter().flat_map(|p| (0..3).map(|k| (p[k] - origin[k]) as f32)).flat_map(f32::to_le_bytes));
+            }
+        }
+        let middle: [f64; 3] = std::array::from_fn(|k| p.middle[k] - origin[k]);
+        periods.push(serde_json::json!({ "label": p.label, "end": p.end, "first": first, "count": out.len() / 12 - first, "middle": middle, "area": p.area, "blocks": p.blocks }));
+    }
+    end_with_header(out, &serde_json::json!({ "periods": periods, "said": view.said, "ms": view.ms }))
+}
+
+/// The schedule the view plays, or none: when each of its solids' digging is done, so a snap, a click or a box passes
+/// over a block dug by the play's hour as the view does. Gives how many solids.
+#[tauri::command]
+pub async fn play_dug(schedule: Option<ObjectId>, turn: u64, state: State<'_, AppState>) -> Result<usize, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        {
+            let mut app = app.lock();
+            if turn <= app.play.dug_turn {
+                return Ok(0);
+            }
+            app.play.dug_turn = turn;
+            app.play.dug = Default::default();
+        }
+        let Some(schedule) = schedule else { return Ok(0) };
+        let (project, Some(results)) = run_off_the_lock(&app, schedule)? else { return Ok(0) };
+        let dug: HashMap<ObjectId, f64> = zd_commands::builtin::schedule_dug_hours(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?.into_iter().collect();
+        let count = dug.len();
+        let mut app = app.lock();
+        // Another schedule played since, or none: this one's hours aren't the view's.
+        if app.play.dug_turn == turn {
+            app.play.dug = Arc::new(dug);
+        }
+        Ok(count)
+    })
+    .await?
+}
+
+/// The starting surface the mined-out topography stands in for on show, passed over by a snap or a click; or none.
+#[tauri::command]
+pub async fn play_over(surface: Option<ObjectId>, turn: u64, state: State<'_, AppState>) -> Result<(), String> {
+    let play = &mut state.app.lock().play;
+    if turn > play.over_turn {
+        (play.over, play.over_turn) = (surface, turn);
+    }
+    Ok(())
 }
 
 /// Where a rates row reaches, a paths row puts its unit, a unit may dig or a dependencies row holds, on the scheduled
@@ -2694,14 +2839,18 @@ pub async fn check_cut_by_seams(solids: Vec<ObjectId>, model: ObjectId, state: S
 }
 
 /// Everything on show lying wholly inside a box drawn on the viewport: the camera's view-projection matrix in the
-/// scene's local frame (column-major, as three.js keeps it) and the box's corners in normalised device coordinates.
+/// scene's local frame (column-major, as three.js keeps it) and the box's corners in normalised device coordinates. `now`
+/// as [`snap_ray`] has it.
 #[tauri::command]
-pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
+pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], now: Option<f64>, state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
     let app = state.app.clone();
     blocking(move || {
         let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
-        selection::objects_in_box(app.session.project(), &selection::ScreenBox { matrix, origin, min, max })
+        let gone = app.play.at(now);
+        let mut inside = selection::objects_in_box(app.session.project(), &selection::ScreenBox { matrix, origin, min, max });
+        inside.retain(|id| !gone.has(id));
+        inside
     })
     .await
 }
@@ -3020,14 +3169,15 @@ pub struct SnapHit {
 }
 
 /// Nearest hit on a drawn surface of a visible layer, along a ray in scene-local coordinates. Hidden
-/// objects are passed over.
+/// objects are passed over, and, while a schedule plays with its dug blocks gone from the view, what's gone by its
+/// clock hour `now`.
 #[tauri::command]
-pub async fn snap_ray(origin: [f64; 3], direction: [f64; 3], state: State<'_, AppState>) -> Result<Option<SnapHit>, String> {
-    Ok(snap_along(origin, direction, &state))
+pub async fn snap_ray(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, state: State<'_, AppState>) -> Result<Option<SnapHit>, String> {
+    Ok(snap_along(origin, direction, now, &state))
 }
 
-fn snap_along(origin: [f64; 3], direction: [f64; 3], state: &AppState) -> Option<SnapHit> {
-    Snappable::of(state)?.cast(origin, direction)
+fn snap_along(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, state: &AppState) -> Option<SnapHit> {
+    Snappable::of(state, now)?.cast(origin, direction)
 }
 
 /// What a ray snaps to: the drawn surfaces and layers of solids with an index that matches what they are now, taken
@@ -3037,14 +3187,16 @@ struct Snappable {
     objects: Vec<(ObjectId, Arc<SurfaceRayCaster>)>,
     layers: Vec<Arc<SolidCaster>>,
     hidden: Arc<std::collections::HashSet<ObjectId>>,
+    gone: GoneAt,
 }
 
 impl Snappable {
-    fn of(state: &AppState) -> Option<Snappable> {
+    fn of(state: &AppState, now: Option<f64>) -> Option<Snappable> {
         let mut app = state.app.lock();
         let scene_origin = app.origin()?;
         let project = app.session.project();
-        let visible = |o: &zd_core::Object| !project.is_concealed(o.id) && project.layer(o.layer).is_some_and(|l| l.visible);
+        let gone = app.play.at(now);
+        let visible = |o: &zd_core::Object| !project.is_concealed(o.id) && !gone.has(&o.id) && project.layer(o.layer).is_some_and(|l| l.visible);
         let objects: Vec<(ObjectId, Arc<SurfaceRayCaster>)> = app
             .casters
             .iter()
@@ -3054,7 +3206,7 @@ impl Snappable {
             })
             .collect();
         let layers: Vec<Arc<SolidCaster>> = app.solid_casters.iter().filter(|(tile, (key, _))| app.solid_keys.get(tile) == Some(key) && project.layer(tile.layer).is_some_and(|l| l.visible)).map(|(_, (_, caster))| caster.clone()).collect();
-        Some(Snappable { scene_origin, objects, layers, hidden: project.concealed().clone() })
+        Some(Snappable { scene_origin, objects, layers, hidden: project.concealed().clone(), gone })
     }
 
     /// Nearest hit along a ray from `origin` (scene-local).
@@ -3062,7 +3214,7 @@ impl Snappable {
         let o = self.scene_origin;
         let from = [origin[0] + o[0], origin[1] + o[1], origin[2] + o[2]];
         let on_objects = self.objects.iter().filter_map(|(id, c)| c.cast(from, direction).map(|hit| (Some(*id), hit)));
-        let on_solids = self.layers.iter().filter_map(|c| c.cast(from, direction, &self.hidden).map(|(id, hit)| (Some(id), hit)));
+        let on_solids = self.layers.iter().filter_map(|c| c.cast_past(from, direction, |id| self.hidden.contains(id) || self.gone.has(id)).map(|(id, hit)| (Some(id), hit)));
         on_objects.chain(on_solids).min_by(|a, b| distance_sq(from, a.1).total_cmp(&distance_sq(from, b.1))).map(|(object, world)| SnapHit {
             local: [world[0] - o[0], world[1] - o[1], world[2] - o[2]],
             world,
@@ -3077,8 +3229,8 @@ impl Snappable {
 /// order out from the cursor. The first ring with a hit gives its hit nearest the camera, with the ring's number; rings
 /// further out aren't cast. None in any ring gives none.
 #[tauri::command]
-pub async fn snap_rays(origin: [f64; 3], rings: Vec<Vec<[f64; 3]>>, state: State<'_, AppState>) -> Result<Option<(usize, SnapHit)>, String> {
-    let Some(snappable) = Snappable::of(&state) else { return Ok(None) };
+pub async fn snap_rays(origin: [f64; 3], rings: Vec<Vec<[f64; 3]>>, now: Option<f64>, state: State<'_, AppState>) -> Result<Option<(usize, SnapHit)>, String> {
+    let Some(snappable) = Snappable::of(&state, now) else { return Ok(None) };
     Ok(nearest_in_rings(&rings, |direction| snappable.cast(origin, direction).map(|hit| (distance_sq(origin, hit.local), hit))))
 }
 
@@ -3428,7 +3580,7 @@ mod tests {
         };
         let snap = |state: &AppState| {
             let t = Instant::now();
-            let hit = snap_along(down_at, [0.0, 0.0, -1.0], state);
+            let hit = snap_along(down_at, [0.0, 0.0, -1.0], None, state);
             (t.elapsed().as_secs_f64() * 1e3, hit.is_some())
         };
         let (idle_ms, hit) = snap(&state);

@@ -7,7 +7,7 @@
 // rather than blink out; once dug, its floor glows in its unit's colour and fades.
 import * as THREE from 'three/webgpu';
 import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { GLOW_SECONDS, MIN_SECONDS, pairAt, shownFinish, UnitTasks } from './playMotion';
+import { GLOW_SECONDS, MIN_SECONDS, pairAt, type PlayTask, shownFinish, shownTasks, UnitTasks } from './playMotion';
 import type { SolidFlags } from './solidFlags';
 
 /** Texels a row, as the solid flags have it. */
@@ -56,6 +56,8 @@ export const play = {
   /** 1 while a reach lays every solid it hasn't flat on the floor under them all, so what it has is seen though it's buried
    * (0134, DP3). */
   flat: uniform(0),
+  /** 1 while the mined-out topography is on show (SS6): dug blocks go in every look, since the ground shows what's dug. */
+  ground: uniform(0),
   /** The colour a reach is shown in: strong where it's first, pale where it's after another. */
   reachColour: uniform(new THREE.Color(0x2563eb)),
 };
@@ -87,11 +89,29 @@ export function setPlayLook(look: PlayLook): void {
 /** The when-started colours, early to late: blue, teal, green, yellow, red. */
 export const WHEN_RAMP = ['#2c7bb6', '#2bb3a8', '#7fc97f', '#f4d35e', '#d7191c'];
 
+/** The Progress look's colour for a start (clock hours): along the ramp from the schedule's start to its end. */
+export function whenColour(start: THREE.Node<'float'>): THREE.Node<'vec3'> {
+  const w = clamp(start.div(max(play.end, float(1))), 0, 1).mul(4);
+  const [r0, r1, r2, r3, r4] = WHEN_RAMP.map((h) => {
+    const k = new THREE.Color(h);
+    return vec3(k.r, k.g, k.b);
+  });
+  return mix(mix(mix(mix(r0, r1, clamp(w, 0, 1)), r2, clamp(w.sub(1), 0, 1)), r3, clamp(w.sub(2), 0, 1)), r4, clamp(w.sub(3), 0, 1)) as unknown as THREE.Node<'vec3'>;
+}
+
+/** The hour a snap, a click or a box takes the play to be at: none while dug blocks are still drawn, or nothing's dug. */
+export const goneBy = (): number | null => (play.reach.value === 0 && (play.ground.value === 1 || (play.hideDone.value === 1 && play.colourBy.value === 0)) ? (play.now.value as number) : null);
+
 /** One solid's tasks by start, each with its unit. Two are on the GPU at a time: a third and later fold into the second,
  * or, played in steps (`PlayTable.stepTo`), take their turn. */
 export interface SolidTasks {
-  tasks: { start: number; finish: number; unit: number }[];
+  tasks: PlayTask[];
 }
+
+/** Added to a task's unit in the table where it doesn't dig: units are whole numbers, so the shader reads both. */
+const NO_DIG = 0.25;
+/** The colour a dug floor's glow fades to with the mined-out topography under it. */
+const GROUND_COLOUR = vec3(0.8, 0.76, 0.68);
 
 /** The unit colours, one texel a unit. */
 export function unitPalette(colours: readonly number[]): THREE.DataTexture {
@@ -229,8 +249,8 @@ export class PlayTable {
         many.from.push(many.tasks.length);
         many.tasks.push(...tasks);
       }
-      const one = tasks[0];
-      const two = tasks.length > 1 ? { start: tasks[1].start, finish: stepped ? tasks[1].finish : Math.max(...tasks.slice(1).map((x) => x.finish)), unit: tasks[1].unit } : undefined;
+      // In steps every task takes its turn; else the two shownTasks has.
+      const [one, two] = stepped ? tasks : shownTasks(tasks);
       if (one) {
         this.reached++;
         this.startOf[k] = one.start;
@@ -250,8 +270,9 @@ export class PlayTable {
     this.spans[4 * k + 1] = one ? one.finish : -1;
     this.spans[4 * k + 2] = two ? two.start : -1;
     this.spans[4 * k + 3] = two ? two.finish : -1;
-    this.unitData[4 * k] = one?.unit ?? 0;
-    this.unitData[4 * k + 1] = two?.unit ?? 0;
+    const unitOf = (t?: PlayTask) => (t ? t.unit + (t.digs === false ? NO_DIG : 0) : 0);
+    this.unitData[4 * k] = unitOf(one);
+    this.unitData[4 * k + 1] = unitOf(two);
   }
 
   /** Played in steps: each solid of more than two tasks shows the two about `now`, sent again only where one changed. */
@@ -373,9 +394,16 @@ export class PlayTable {
     const has2 = step(float(0), s2);
     const act1 = has.mul(step(s1, now)).mul(float(1).sub(step(f1, now)));
     const act2 = has2.mul(step(s2, now)).mul(float(1).sub(step(f2, now)));
+    const digs = (u: THREE.Node<'float'>) => float(1).sub(step(float(NO_DIG / 2), fract(u)));
     const working = clamp(act1.add(act2), 0, 1);
-    const last = mix(f1, max(f1, f2), has2);
-    const done = has.mul(step(last, now));
+    const digging = mix(act1.mul(digs(unit.x)), digs(unit.y), act2);
+    // Only digging cuts a block or takes it away: done is when the last of its digging is.
+    const dig1 = has.mul(digs(unit.x));
+    const dig2 = has2.mul(digs(unit.y));
+    const dug = max(dig1, dig2);
+    const last = max(mix(float(-1), f1, dig1), mix(float(-1), f2, dig2));
+    const done = dug.mul(step(last, now));
+    const firstDig = mix(s2, s1, dig1);
     const started = has.mul(step(s1, now));
     const between = started.mul(float(1).sub(working)).mul(float(1).sub(done));
     const sNow = mix(s1, s2, act2);
@@ -387,28 +415,23 @@ export class PlayTable {
     const glowFor = play.glow;
     const glowing = done.mul(step(float(1e-6), glowFor)).mul(float(1).sub(step(last.add(glowFor), now)));
     const glowShare = clamp(float(1).sub(now.sub(last).div(max(glowFor, float(1e-6)))), 0, 1).mul(glowing);
-    const lastUnit = mix(unit.x, unit.y, has2);
+    const lastUnit = mix(unit.x, unit.y, dig2);
     const unitNow = mix(mix(unit.x, unit.y, act2), lastUnit, glowing);
     const ghost = vec3(0.93, 0.93, 0.93);
     const unitColour = textureLoad(palette, ivec2(int(unitNow.mod(PLAY_UNITS)), int(0))).rgb;
     // Faded: the unit's colour going toward the ghost as the share dug grows.
     const fading = step(float(1.5), play.part).mul(float(1).sub(step(float(2.5), play.part)));
-    const digging = mix(unitColour, ghost, share.mul(fading).mul(0.85));
+    const workColour = mix(unitColour, ghost, share.mul(fading).mul(digging).mul(0.85));
     // The glow: from the unit's colour (as faded, in the fade look) to what a dug block shows.
-    const glowColour = mix(ghost, mix(unitColour, digging, fading), glowShare);
-    // Coloured by a schedule field (colourBy 1 or 2): started by now, in its start's colour or its first unit's.
+    const glowColour = mix(mix(ghost, GROUND_COLOUR, play.ground), mix(unitColour, workColour, fading), glowShare);
+    // Coloured by a schedule field (colourBy 1 or 2): its digging started by now, in that start's colour or that unit's.
     const byField = step(float(0.5), play.colourBy);
-    const w = clamp(s1.div(max(play.end, float(1))), 0, 1).mul(4);
-    const [r0, r1, r2, r3, r4] = WHEN_RAMP.map((h) => {
-      const k = new THREE.Color(h);
-      return vec3(k.r, k.g, k.b);
-    });
-    const when = mix(mix(mix(mix(r0, r1, clamp(w, 0, 1)), r2, clamp(w.sub(1), 0, 1)), r3, clamp(w.sub(2), 0, 1)), r4, clamp(w.sub(3), 0, 1));
-    const firstUnit = textureLoad(palette, ivec2(int(unit.x.mod(PLAY_UNITS)), int(0))).rgb;
+    const when = whenColour(firstDig);
+    const firstUnit = textureLoad(palette, ivec2(int(mix(unit.y, unit.x, dig1).mod(PLAY_UNITS)), int(0))).rgb;
     const field = mix(when, firstUnit, step(float(1.5), play.colourBy));
-    // To the pixels: the state (working, done, between, started) and the two colours it may take.
-    const vState = varying(vec4(working, done, between, started));
-    const vDigging = varying(digging);
+    // To the pixels: the state (working, done, between, digging started) and the two colours it may take.
+    const vState = varying(vec4(working, done, between, dug.mul(step(firstDig, now))));
+    const vWork = varying(workColour);
     const vGlow = varying(vec2(glowing, 0));
     const vGlowColour = varying(glowColour);
     const vField = varying(field);
@@ -416,7 +439,7 @@ export class PlayTable {
     const ahead = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
     const lighter = mix(own, vec3(1, 1, 1), float(0.55));
     let c = mix(ahead, lighter, vState.z);
-    c = mix(c, vDigging, vState.x);
+    c = mix(c, vWork, vState.x);
     c = mix(c, ghost, vState.y);
     c = mix(c, vGlowColour, vGlow.x);
     c = mix(c, mix(ahead, vField, vState.w), byField);
@@ -430,7 +453,7 @@ export class PlayTable {
     // vertex past the cut is moved onto it; one short of it stays where it is.
     // Glowing, it stays cut to its floor: a slab a few per cent of its height (at least 15 cm), just above the ground
     // under it, so it doesn't fight the solid below for the pixels.
-    const cutting = clamp(working.add(glowing), 0, 1);
+    const cutting = clamp(digging.add(glowing), 0, 1);
     const clipping = cutting.mul(float(1).sub(step(float(1.5), play.part))).mul(float(1).sub(byField));
     const downing = clipping.mul(float(1).sub(step(float(0.5), play.part)));
     const alonging = clipping.mul(step(float(0.5), play.part));
@@ -446,7 +469,7 @@ export class PlayTable {
     const moveA = max(along, cutA).sub(along).mul(alonging);
     const squashed = vec3(positionLocal.x.add(axis.x.mul(moveA)), positionLocal.y.add(axis.y.mul(moveA)), z);
     // Dug and hidden: folded to a point as a hidden solid is, its flags still honoured.
-    const hideDug = done.mul(float(1).sub(glowing)).mul(play.hideDone).mul(float(1).sub(byField));
+    const hideDug = done.mul(float(1).sub(glowing)).mul(max(play.hideDone.mul(float(1).sub(byField)), play.ground));
     material.positionNode = squashed.mul(float(1).sub(flags.hidden)).mul(float(1).sub(hideDug)).mul(keep);
     material.maskNode = before.maskNode;
     material.needsUpdate = true;

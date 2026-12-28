@@ -37,10 +37,15 @@ fn surface(s: &mut Session, name: &str, x: (f64, f64), y: (f64, f64), z: f64) ->
 
 /// The strip run as Base, its five blocks as solids, the survey not yet picked. The schedule and the survey.
 fn strip() -> (Session, ObjectId, ObjectId) {
+    strip_with(5000)
+}
+
+/// As [`strip`], the last block's coal as given.
+fn strip_with(last_coal: u32) -> (Session, ObjectId, ObjectId) {
     let mut s = Session::new(zd_commands::Registry::with_builtins());
     let mut csv = String::from("Strip,Block,Seam,Scheduled\\Waste\\volume (m3),Scheduled\\Coal\\tonnes (t)\n");
     for b in 1..=5 {
-        csv.push_str(&format!("S1,B{b},U,10000,5000\n"));
+        csv.push_str(&format!("S1,B{b},U,10000,{}\n", if b == 5 { last_coal } else { 5000 }));
         let x = 100.0 * (b - 1) as f64;
         let vertices: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 1 { x + 100.0 } else { x }, if i >> 1 & 1 == 1 { 50.0 } else { 0.0 }, if i >> 2 & 1 == 1 { 10.0 } else { 0.0 }]).collect();
         let triangles = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
@@ -184,6 +189,72 @@ fn each_period_s_polygon_is_what_was_finished_in_it_with_its_units() {
     assert!((area(s.project().object(created(&r)[0]).unwrap()) - 25_000.0).abs() < 1e-6);
 }
 
+/// The results kept as the app keeps them, for a live view.
+fn ran(s: &Session, id: ObjectId) -> std::sync::Arc<zd_commands::builtin::ScheduleResultsView> {
+    std::sync::Arc::new(zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap())
+}
+
+#[test]
+fn the_live_ground_drops_to_a_block_s_floor_as_its_digging_starts() {
+    use zd_commands::builtin::{schedule_dug_hours, schedule_ground_view};
+    let (mut s, id, survey) = strip();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert!(schedule_ground_view(s.project(), id, ran(&s, id), 1_000_000).unwrap().is_none(), "no starting surface, no ground");
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "surface": survey } })).unwrap();
+    let results = ran(&s, id);
+    assert_eq!(results.processes.iter().map(|p| (p.name.as_str(), p.digs)).collect::<Vec<_>>(), [("Waste dig", Some(true)), ("Coal dig", Some(true)), ("Rehab", Some(false))]);
+    let g = schedule_ground_view(s.project(), id, results.clone(), 1_000_000).unwrap().unwrap();
+    assert_eq!((g.surface, g.solids, g.ground.start.cell_size), (survey, 5, [5.0, 5.0]));
+
+    // The excavator is on block n's waste from 10 (n - 1) operating hours in, at 17.5 a day: 13.71 clock hours apart.
+    // The middle of the block is at the survey's RL 10 up to then and on its floor, RL 0, from then.
+    let at = |x: f64, t: f64| {
+        let z = g.ground.at(t);
+        z.z_at(((x - z.origin[0]) / 5.0).round() as usize, ((25.0 - z.origin[1]) / 5.0).round() as usize)
+    };
+    for n in 0..5 {
+        let (x, starts) = (50.0 + 100.0 * n as f64, 10.0 * n as f64 * 24.0 / 17.5);
+        assert!(near(at(x, starts - 0.01), 10.0) && at(x, starts + 0.01).abs() < 1e-9, "block {}: {} then {}", n + 1, at(x, starts - 0.01), at(x, starts + 0.01));
+    }
+    assert!(near(at(-25.0, 1e6), 10.0), "beside the strip, never");
+
+    // Off show once the last of its digging is done, 10 (n + 1) operating hours in; the rehab after it counts for nothing.
+    let mut hours: Vec<f64> = schedule_dug_hours(s.project(), id, &results).unwrap().into_iter().map(|(_, h)| h).collect();
+    hours.sort_by(f64::total_cmp);
+    assert_eq!(hours.len(), 5);
+    assert!(hours.iter().enumerate().all(|(n, h)| (h - 10.0 * (n + 2) as f64 * 24.0 / 17.5).abs() < 1e-6), "{hours:?}");
+
+    // The survey, 600 by 100 m, on no more than 1,000 nodes: 8 m apart, and said.
+    let g = schedule_ground_view(s.project(), id, results, 1_000).unwrap().unwrap();
+    assert_eq!(g.ground.start.cell_size, [8.0, 8.0]);
+    assert!(g.said.iter().any(|w| w.contains("drawn at 8 m, not 5 m")), "{:?}", g.said);
+}
+
+#[test]
+fn the_live_outlines_are_the_period_polygons_each_from_its_period_s_end() {
+    use zd_commands::builtin::{EveryPeriod, schedule_outlines_view};
+    let (mut s, id, _) = strip();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let results = ran(&s, id);
+    let control = std::sync::Arc::new(zd_commands::RunControl::new());
+    let v = schedule_outlines_view(s.project(), id, results.clone(), EveryPeriod::Month, control.clone()).unwrap();
+    // January's two blocks from its end, 48 hours in; February's three from the schedule's own end, before the month's.
+    let got: Vec<_> = v.periods.iter().map(|p| (p.blocks, p.rings.len(), p.end)).collect();
+    assert_eq!(got, [(2, 1, 48.0), (3, 1, results.end_hour)]);
+    assert!((v.periods[0].area - 10_000.0).abs() < 1e-6 && (v.periods[1].area - 15_000.0).abs() < 1e-6);
+    // January's name over the middle of its 200 by 50 m, at its floor.
+    assert!(v.periods[0].middle.iter().zip([100.0, 25.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", v.periods[0].middle);
+    let made = created(&s.run("schedule.period_polygons", json!({ "schedule": id })).unwrap());
+    for (p, saved) in v.periods.iter().zip(made) {
+        // The saved polygon's own corners, those along a straight side left out (a closed string keeps its first).
+        let Body::String(l) = &s.project().object(saved).unwrap().body else { panic!("a string") };
+        let drawn = &p.rings[0].vertices;
+        assert!(drawn.len() < l.vertices.len() && drawn.len() <= 5 && drawn.iter().all(|v| l.vertices.contains(v)), "{}: {drawn:?} of {:?}", p.label, l.vertices);
+    }
+    control.cancel();
+    assert!(matches!(schedule_outlines_view(s.project(), id, results, EveryPeriod::Year, control), Err(zd_commands::CommandError::Cancelled)));
+}
+
 /// Timings on a project file named by ZD_GROUND_FILE, its schedule run: counts and timings only, and what the runs say
 /// with ZD_GROUND_SAID set, for a made-up mine and never a client's.
 /// `cargo test -p zd-commands --release --test schedule_ground -- --ignored --nocapture`.
@@ -206,4 +277,40 @@ fn timing_a_big_schedule_s_ground() {
         }
         s.undo();
     }
+}
+
+/// The processes read as `digs` has them, for waste, coal and rehab.
+fn processes_that_dig(s: &mut Session, id: ObjectId, digs: [&str; 3]) {
+    let csv = format!("process,field,order,digs\nWaste dig,Scheduled\\Waste\\volume,1,{}\nCoal dig,Scheduled\\Coal\\tonnes,2,{}\nRehab,Scheduled\\Coal\\tonnes,3,{}\n", digs[0], digs[1], digs[2]);
+    let table = import(s, "Processes as said", &csv);
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "processes": table } })).unwrap();
+}
+
+#[test]
+fn a_block_nothing_digs_is_never_taken_out_whatever_the_period() {
+    // Coal alone is down as digging, and B5 has none: its waste task opens nothing. Four blocks of 50,000 m3 out.
+    let (mut s, id, survey) = strip_with(0);
+    processes_that_dig(&mut s, id, ["no", "yes", "no"]);
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "surface": survey } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let r = s.run("schedule.surface_at", json!({ "schedule": id, "every": "month", "output": "surface", "layer": "ends" })).unwrap();
+    let last = *created(&r).last().unwrap();
+    assert!(near(dug(&s, survey, last), 200_000.0), "{}", dug(&s, survey, last));
+}
+
+#[test]
+fn with_no_process_down_as_digging_each_counts_and_it_s_said() {
+    let (mut s, id, survey) = strip();
+    processes_that_dig(&mut s, id, ["no", "no", "no"]);
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "surface": survey } })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert!(ran(&s, id).processes.iter().all(|p| p.digs.is_none()));
+    let r = s.run("schedule.surface_at", json!({ "schedule": id, "every": "month", "output": "surface", "layer": "ends" })).unwrap();
+    assert!(near(dug(&s, survey, *created(&r).last().unwrap()), 250_000.0));
+    assert!(said(&r).contains("set digs to yes on those that do"), "{}", said(&r));
+    // One of them down as digging, and it alone counts, nothing said.
+    processes_that_dig(&mut s, id, ["no", "yes", ""]);
+    assert_eq!(ran(&s, id).processes.iter().map(|p| p.digs).collect::<Vec<_>>(), [Some(false), Some(true), Some(true)]);
+    let r = s.run("schedule.surface_at", json!({ "schedule": id, "every": "month", "layer": "grids" })).unwrap();
+    assert!(!said(&r).contains("counts as digging"), "{}", said(&r));
 }

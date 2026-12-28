@@ -11,6 +11,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
+import { startingSurfaces } from './minedOut';
 import { ranOf } from './scheduleRan';
 
 const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces', washability: 'Washability' };
@@ -242,7 +243,7 @@ function CopyForm({ from, objects, onDone, say }: { from: TreeScenario; objects:
   const [picks, setPicks] = useState<Record<string, string>>({ table: partId('table'), calendars: partId('calendars'), downtime: partId('downtime'), surface: partId('surface') });
   const [said, setSaid] = useState<Said | null>(null);
   const tables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
-  const surfaces = objects.filter((o) => o.kind === 'surface');
+  const surfaces = startingSurfaces(objects);
   const owned = from.parts.filter((p) => p.owned && p.id).map((p) => p.part);
   const copy = async () => {
     const swapped = Object.fromEntries(Object.entries(picks).filter(([p, id]) => id && id !== partId(p)));

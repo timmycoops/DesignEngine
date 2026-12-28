@@ -80,6 +80,9 @@ pub struct ProcessDoneView {
     /// The field's total in the scheduled table, as the run read it; none where it can't be read now.
     pub in_table: Option<f64>,
     pub field: String,
+    /// Whether it digs ground, by the scenario's processes now. None counts as digging, as an empty cell does: where it
+    /// isn't among them, or where none of the run's processes is down as digging, since something dug the blocks.
+    pub digs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,7 +221,7 @@ fn named<'a>(t: &'a Table, prefix: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 /// The field each process reads, from the schedule's processes table, and its total in the scheduled table.
-fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Option<f64>)> {
+fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Option<f64>, bool)> {
     let mut totals = HashMap::new();
     let Some(Body::Schedule(s)) = project.object(id).map(|o| &o.body) else { return totals };
     let worked = |t: &Table| crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| t.clone());
@@ -233,7 +236,7 @@ fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Opt
                 ColumnValues::Text(_) => None,
             }
         });
-        totals.insert(p.name.clone(), (p.field.clone(), total));
+        totals.insert(p.name.to_lowercase(), (p.field.clone(), total, p.digs));
     }
     totals
 }
@@ -348,14 +351,17 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
 
     // What each process did, against the table's total.
     let totals = table_totals(project, id);
-    let processes = done_cols
+    let mut processes: Vec<ProcessDoneView> = done_cols
         .iter()
         .map(|(name, col)| {
             let c = log.column(col).expect("named from the log");
-            let (field, in_table) = totals.get(*name).cloned().unwrap_or_default();
-            ProcessDoneView { name: name.to_string(), unit: c.unit.clone(), done: numbers(log, col).iter().sum(), in_table, field }
+            let (field, in_table, digs) = totals.get(&name.to_lowercase()).cloned().map_or_else(Default::default, |(f, t, d)| (f, t, Some(d)));
+            ProcessDoneView { name: name.to_string(), unit: c.unit.clone(), done: numbers(log, col).iter().sum(), in_table, field, digs }
         })
         .collect();
+    if processes.iter().all(|p| p.digs != Some(true)) {
+        processes.iter_mut().for_each(|p| p.digs = None);
+    }
 
     // The periods, cut from the output now: months, quarters and years, then the scenario's reporting periods.
     let first = first_day(log);

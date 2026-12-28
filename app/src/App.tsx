@@ -54,6 +54,7 @@ import { concealed,
   showSide,
   setLooks,
   setObjectsVisible,
+  type SnapHit,
   snapRay,
   snapRays,
   undo,
@@ -150,9 +151,22 @@ async function objectAt(viewport: Viewport, sync: SceneSync, section: SectionVie
   const hit = await snapRay(ray.origin, ray.direction);
   const distance = hit ? Math.hypot(hit.local[0] - ray.origin[0], hit.local[1] - ray.origin[1], hit.local[2] - ray.origin[2]) : Infinity;
   const seam = sync.seamAt(nx, ny);
+  // The mined-out topography in front: the starting surface it stands in for.
+  const ground = viewport.groundHit(ray.origin, ray.direction);
+  if (ground && ground.distance < Math.min(distance, seam?.distance ?? Infinity)) return ground.surface;
   return seam && seam.distance < distance ? seam.id : (hit?.object ?? null);
 }
 
+
+/** A ray's hit, or the mined-out topography's where that's nearer: drawn by the view as a schedule plays, so the engine has
+ * no index of it (decision 0123, SS6). */
+function orGround(viewport: Viewport, ray: { origin: Vec3; direction: Vec3 }, hit: SnapHit | null): SnapHit | null {
+  const ground = viewport.groundHit(ray.origin, ray.direction);
+  if (!ground || (hit && Math.hypot(...hit.local.map((v, k) => v - ray.origin[k])) <= ground.distance)) return hit;
+  const { local, surface } = ground;
+  const o = viewport.origin;
+  return { local, world: [local[0] + o[0], local[1] + o[1], local[2] + o[2]], object: surface };
+}
 
 /** How the import dialog speaks of a Spry project (decision 0039). */
 const SPRY: ImportSource = {
@@ -294,7 +308,7 @@ export default function App() {
         const indexes: number[][] = r.leaves.map(() => []);
         r.tasks.leaf.forEach((l, k) => indexes[l]?.push(k));
         for (const list of indexes) list.sort((a, b) => r.tasks.start[a] - r.tasks.start[b]);
-        const byLeaf = indexes.map((list) => list.map((k) => ({ start: r.tasks.start[k], finish: r.tasks.finish[k], unit: r.tasks.unit[k] })));
+        const byLeaf = indexes.map((list) => list.map((k) => ({ start: r.tasks.start[k], finish: r.tasks.finish[k], unit: r.tasks.unit[k], digs: r.processes[r.tasks.process[k]]?.digs !== false })));
         play.end.value = r.end_hour;
         const leafOf = new Map(s.ids.map((id, k) => [id, s.leaf[k]]));
         const got = viewport.startPlay((id) => {
@@ -826,17 +840,23 @@ export default function App() {
       const strings = new StringLayer(created, {
         run,
         section: (a, b) => void openSection(a, b),
-        snap: (x, y) => {
+        snap: async (x, y) => {
           const [nx, ny] = created.clientToNdc(x, y);
           const ray = created.rayFromNdc(nx, ny);
-          return snapRay(ray.origin, ray.direction);
+          return orGround(created, ray, await snapRay(ray.origin, ray.direction));
         },
         snapNear: async (x, y) => {
           const rays = fanRings(x, y).map((ring) => ring.map(([px, py]) => created.rayFromNdc(...created.clientToNdc(px, py))));
           const near = rays[0]?.[0] ? await snapRays(rays[0][0].origin, rays.map((ring) => ring.map((r) => r.direction))) : null;
+          // The mined-out topography, on a ring as near the cursor or nearer.
+          for (const ring of created.groundShown ? rays.slice(0, near ? near[0] + 1 : rays.length) : []) {
+            const same = near && ring === rays[near[0]] ? near[1] : null;
+            const best = ring.reduce<SnapHit | null>((was, ray) => orGround(created, ray, was), same);
+            if (best) return best;
+          }
           return near?.[1] ?? null;
         },
-        snapDown: (x, y) => snapRay([x, y, 1e6], [0, 0, -1]),
+        snapDown: async (x, y) => orGround(created, { origin: [x, y, 1e6], direction: [0, 0, -1] }, await snapRay([x, y, 1e6], [0, 0, -1])),
         status: (text, error) => setStatus({ text, error }),
         layer: () => layerRef.current,
         toSelect: () => setMode('select'),
