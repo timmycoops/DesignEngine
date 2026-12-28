@@ -1,16 +1,16 @@
 //! What the Trucks page reads (decision 0136, TH2): what each cycles row gives a time to, the blocks with none, what each
 //! unit loads and the trucks that keep it busy, and whether the run is still what's set. Beside it, the schedule with no
-//! limit, worked out to hold a limited run against. Nothing is written.
+//! limit, worked out to hold a limited run against, and what a run's trucks came to, for Compare. Nothing is written.
 
 use serde::Serialize;
 use zd_core::{ObjectId, Project};
 use zd_sched::calendar::when;
-use zd_sched::periods::{PeriodKind, TaskSpans};
+use zd_sched::periods::PeriodKind;
 use zd_sched::where_tasks;
 
 use super::schedule_held::SetupCache;
 use super::schedule_path_tasks::changed_since;
-use super::schedule_results::output_of;
+use super::schedule_results::{KeptTrucks, numbers, output_of, words};
 use super::schedule_setup::{checked_as_is, checked_setup};
 
 /// The Trucks page of a scenario, beyond its tables and its run.
@@ -130,15 +130,9 @@ pub fn schedule_no_limit(held: &SetupCache, project: &Project, id: ObjectId) -> 
     let (_, _, _, ready) = checked_setup(held, project, id)?;
     let plan = &*ready.plan;
     let ran = zd_sched::sequence(plan, &ready.reach, &ready.clocks, &ready.line);
-    let (events, end) = (&ran.events, ran.end());
-    let of = |f: &dyn Fn(&zd_sched::Event) -> usize| events.iter().map(|e| f(e) as u32).collect::<Vec<u32>>();
-    let hours = |f: &dyn Fn(&zd_sched::Event) -> f64| events.iter().map(f).collect::<Vec<f64>>();
-    let (unit, process, leaf) = (of(&|e| e.unit), of(&|e| plan.tasks[e.task].process), of(&|e| plan.tasks[e.task].row));
-    let (start, finish, worked, done) = (hours(&|e| e.start), hours(&|e| e.finish), hours(&|e| e.worked), hours(&|e| plan.tasks[e.task].quantity));
-    let spans = TaskSpans { unit: &unit, process: &process, leaf: &leaf, start: &start, finish: &finish, done: &done, hours: &worked, trucks: None };
+    let end = ran.end();
     let months = zd_sched::kind_edges(PeriodKind::Month, &ready.line, end);
-    let clocks: Vec<_> = ready.clocks.iter().cloned().map(Some).collect();
-    let cut = zd_sched::cut(spans, plan.processes.len(), clocks.len(), &months.edges, end, &clocks);
+    let cut = zd_sched::cut_run(&ready, &ran.events, None, &months.edges, end);
     Ok(NoLimitView {
         end: when(ready.line.at(end)),
         end_hour: end,
@@ -149,4 +143,51 @@ pub fn schedule_no_limit(held: &SetupCache, project: &Project, id: ObjectId) -> 
         done: cut.done,
         ms: started.elapsed().as_secs_f64() * 1e3,
     })
+}
+
+/// What a scenario's run came to and its trucks, to set beside another's (TH3).
+#[derive(Debug, Clone, Serialize)]
+pub struct TrucksRunTotal {
+    /// When it ends, `2028-01-12 06:00`.
+    pub end: String,
+    /// None for a run with no trucks, or whose trucks weren't counted.
+    pub trucks: Option<TrucksTotal>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrucksTotal {
+    pub limited: bool,
+    /// Who had them when there weren't enough, after coal: `soonest` or `evenly`.
+    pub share: &'static str,
+    pub fleets: Vec<FleetTotal>,
+    /// Operating hours its units waited for trucks.
+    pub waited: f64,
+}
+
+/// A fleet over a run: the fewest and the most trucks it had on any day, and its truck hours there and used.
+#[derive(Debug, Clone, Serialize)]
+pub struct FleetTotal {
+    pub name: String,
+    pub least: f64,
+    pub most: f64,
+    pub there: f64,
+    pub used: f64,
+}
+
+/// What a scenario's last run came to with its trucks; none until it's run.
+pub fn schedule_trucks_total(project: &Project, id: ObjectId) -> Result<Option<TrucksRunTotal>, String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let Some((output, log)) = output_of(project, &o.name) else { return Ok(None) };
+    let finish = numbers(log, "Finish hour");
+    let Some(last) = (0..log.rows()).max_by(|a, b| finish[*a].total_cmp(&finish[*b])) else { return Ok(None) };
+    let end = words(log, "Finish").swap_remove(last);
+    let trucks = KeptTrucks::of(output, log).map(|kept| {
+        let (hours, on) = (numbers(log, zd_sched::trucks::HOURS), words(log, zd_sched::trucks::FLEET));
+        let fleets = kept.run.fleets.iter().map(|f| {
+            let (least, most) = f.trucks(finish[last]).unwrap_or_default();
+            FleetTotal { name: f.name.clone(), least, most, there: f.clock.op_at(finish[last]), used: hours.iter().zip(&on).filter(|(_, n)| **n == f.name).map(|(h, _)| h).sum() }
+        });
+        TrucksTotal { limited: kept.run.limited, share: kept.run.share.word(), fleets: fleets.collect(), waited: numbers(log, zd_sched::trucks::WAITED).iter().sum() }
+    });
+    Ok(Some(TrucksRunTotal { end, trucks }))
 }

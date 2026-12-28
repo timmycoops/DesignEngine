@@ -3,7 +3,7 @@
  * on, its coal against no limit, what's set but not run, and the rows an edit of the fleets or cycle times writes. Pure, so
  * the app's tests read it without the page.
  */
-import type { NoLimitView, PeriodsView, ScheduleResultsView, SteadyTrucks, TrucksPageView } from '@/bridge';
+import type { FleetTries, FleetTry, NoLimitView, PeriodsView, ScheduleResultsView, SteadyTrucks, TrucksPageView } from '@/bridge';
 import { periodWords } from './blendSums.ts';
 import { fmt } from './format.ts';
 
@@ -265,7 +265,89 @@ export const steadyLine = (s: SteadyTrucks | null): [number, number][] => (s?.tr
 export const leftOut = (s: SteadyTrucks | null, set: number | null) => !!s && set !== null && set >= 1 && !s.tried.some((t) => t.trucks === set);
 export const fewestIn = (s: SteadyTrucks | null, within: Within) => s?.fewest.find((f) => f.days === Number(within))?.trucks ?? null;
 /** A finish against no limit's, a number tried: `3 days later`, `the same day`. */
-export const triedWords = (t: SteadyTrucks['tried'][number]) => (t.undone > 0 ? `leaves ${plural(t.undone, 'task')} not done` : (laterWords(t.later * 24) ?? 'the same day'));
+export const triedWords = (t: Pick<FleetTry, 'undone' | 'later'>) => (t.undone > 0 ? `leaves ${plural(t.undone, 'task')} not done` : (laterWords(t.later * 24) ?? 'the same day'));
+
+// ---- Trying a fleet ---------------------------------------------------------------------------------------------------
+
+/** How many numbers of trucks are tried at once, and the most trucks one may be. */
+const TRIED = 5;
+const MOST_TRUCKS = 1000;
+
+/** What the two boxes start as: two steps of about a tenth either side of what the fleet starts with, so it's tried too. */
+export function firstSizes(f: FleetSheet): { from: string; to: string } {
+  const now = Math.round(Number(f.dates[0]?.trucks)) || 0;
+  if (now < 1) return { from: '', to: '' };
+  const step = Math.max(1, Math.round(now / 10));
+  const from = Math.max(1, now - 2 * step);
+  return { from: String(from), to: String(from + 4 * step) };
+}
+/** Whole numbers of trucks evenly from the fewest to the most typed, or why there are none. */
+export function sizesBetween(from: string, to: string): { sizes: number[] } | { why: string } {
+  const [a, b] = [from, to].map((w) => (/^\d+$/.test(w.trim()) ? Number(w) : Number.NaN));
+  if (Number.isNaN(a) || Number.isNaN(b)) return { why: 'Type the fewest and the most trucks to try, whole numbers.' };
+  if (a < 1) return { why: 'The fewest is 1 truck.' };
+  if (b > MOST_TRUCKS) return { why: `The most is ${fmt(MOST_TRUCKS)} trucks.` };
+  if (b < a) return { why: 'The second number is less than the first.' };
+  return { sizes: [...new Set(Array.from({ length: TRIED }, (_, k) => Math.round(a + ((b - a) * k) / (TRIED - 1))))] };
+}
+const COUNTS = ['no fleets', 'one fleet', 'two fleets', 'three fleets', 'four fleets', 'five fleets'];
+export const tryButton = (asked: { sizes: number[] } | { why: string }) => `Try ${COUNTS['sizes' in asked ? asked.sizes.length : TRIED]}`;
+/** What the numbers tried stand in for, where the fleet's changes by date; empty where it holds one. */
+export function standsIn(f: FleetSheet): string {
+  if (f.dates.length < 2) return '';
+  return `Each is held from start to finish, in place of ${f.dates.map((d, k) => `${d.trucks}${k ? ` from ${dayWords(d.from)}` : ''}`).join(', then ')}.`;
+}
+
+const monthsWords = (months: number) => (months === 1 ? 'the first month' : `the first ${months} months`);
+const mt = (t: number | null) => (t === null ? '\u2013' : fmt(t / 1e6, 2));
+/** Under this a change of coal reads as none, as it would in Mt to two places. */
+const NO_COAL = 5_000;
+const signed = (t: number) => (Math.abs(t) < NO_COAL ? 'same' : `${t < 0 ? '\u2212' : '+'}${mt(Math.abs(t))}`);
+
+export interface TryRow {
+  key: string;
+  words: string;
+  /** No limit's, then a number of trucks each. */
+  cells: string[];
+  strong?: boolean;
+  /** The first of what one more truck does. */
+  next?: boolean;
+}
+export function fleetRows(t: FleetTries): TryRow[] {
+  const all: FleetTry[] = [t.no_limit, ...t.tries];
+  const row = (key: string, words: string, of: (x: FleetTry) => string, free: string | null, more: Partial<TryRow> = {}): TryRow => ({ key, words, cells: all.map((x) => (x.trucks === null && free !== null ? free : of(x))), ...more });
+  const coal = t.no_limit.coal;
+  return [
+    row('finish', 'Finishes', (x) => dayWords(x.finish), null, { strong: true }),
+    row('later', 'Against no limit', triedWords, ''),
+    ...(coal === null ? [] : [row('coal', `Coal in ${monthsWords(t.months)}, Mt`, (x) => mt(x.coal), null, { strong: true }), row('less', 'Against no limit', (x) => signed((x.coal ?? 0) - coal), '')]),
+    row('waited', 'Hours diggers waited', (x) => fmt(x.waited), '\u2013'),
+    row('used', 'Truck hours used', (x) => (x.used === null ? '\u2013' : `${fmt(100 * x.used)}%`), '\u2013'),
+    row('sooner', 'One more truck finishes', (x) => (x.sooner === null ? '\u2013' : (laterWords(-24 * x.sooner) ?? 'the same day')), '', { next: true }),
+    ...(coal === null ? [] : [row('more', 'and its coal, Mt', (x) => (x.more_coal === null ? '\u2013' : signed(x.more_coal)), '')]),
+  ];
+}
+/** What the next truck does at the fewest tried, and the first of them it does nothing at. */
+export function fleetWords(t: FleetTries): string {
+  const does = (x: FleetTry): string | null => {
+    if (x.sooner === null) return null;
+    const coal = x.more_coal !== null && Math.abs(x.more_coal) >= NO_COAL ? `${mt(Math.abs(x.more_coal))} Mt ${x.more_coal > 0 ? 'more' : 'less'} coal in ${monthsWords(t.months)}` : '';
+    const days = laterWords(-24 * x.sooner);
+    if (!coal) return days;
+    return days ? `${days}, with ${coal}` : `the same day with ${coal}`;
+  };
+  const trucks = (n: number | null) => plural(n ?? 0, 'truck');
+  const out: string[] = [];
+  const short = t.tries.filter((x) => x.undone > 0);
+  if (short.length) out.push(`${short.map((x) => x.trucks).join(', ')} ${short.length === 1 && short[0].trucks === 1 ? 'truck leaves' : 'trucks leave'} work not done.`);
+  const first = t.tries.find((x) => x.sooner !== null);
+  const least = first && does(first);
+  if (first && least) out.push(`With ${trucks(first.trucks)}, one more finishes it ${least}.`);
+  // From where every number after it does nothing too.
+  const from = t.tries.findIndex((_, k) => t.tries.slice(k).every((x) => x.sooner !== null && !does(x)));
+  if (from >= 0) out.push(from === 0 ? `From ${trucks(t.tries[0].trucks)} up, one more changes nothing.` : `By ${fmt(t.tries[from].trucks ?? 0)}, one more changes nothing.`);
+  return out.join(' ');
+}
 
 // ---- The cycle times --------------------------------------------------------------------------------------------------
 

@@ -5,14 +5,17 @@
 //! other fleet, priority and calendar as the scenario has it. The most tried is what the run with no limit has working at
 //! once at its busiest, which holds nothing up; the fewest, what could carry it all in the time allowed. The answer to
 //! "within so many days" is the fewest that does it, the number below it tried too and found not to.
+//!
+//! [`try_fleet`] runs the numbers asked for the same way, and one more than each, for what the next truck is worth.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calendar::UnitClock;
-use crate::sequence::{Event, sequence_free, sequence_in_line};
+use crate::periods::{PeriodKind, cut_run, kind_edges};
+use crate::sequence::{Event, Sequenced, sequence_free, sequence_in_line};
 use crate::setup::Prepared;
 use crate::side_by_side;
-use crate::trucks::{Haulage, TruckShare};
+use crate::trucks::{Haulage, InLine, TruckRun, TruckShare};
 
 /// The most numbers of trucks tried a first time; those between the one that's enough and the one that isn't come after.
 const FIRST_TRIED: usize = 16;
@@ -72,6 +75,108 @@ fn busiest(events: &[&Event], clocks: &[UnitClock], one: &UnitClock, end: f64) -
     (most - 1e-9).ceil().max(1.0) as usize
 }
 
+/// A scenario's runs with one of its fleets at one number from start to finish, held against the one with no limit.
+struct Held<'a> {
+    ready: &'a Prepared,
+    fleet: usize,
+    haulage: Haulage,
+    free: Sequenced,
+    /// Who's first in line where trucks go to the waste needed soonest.
+    order: Option<InLine>,
+}
+
+impl<'a> Held<'a> {
+    fn new(ready: &'a Prepared, fleet: usize, share: TruckShare) -> Result<Held<'a>, String> {
+        let mut haulage: Haulage = ready.haulage.as_deref().ok_or("its trucks and cycle times don't read yet")?.clone();
+        haulage.share = share;
+        let free = sequence_free(&ready.plan, &ready.reach, &ready.clocks, &ready.line, Some(&haulage));
+        if !free.events.iter().any(|e| e.haul.is_some_and(|h| h.fleet == fleet)) {
+            return Err(format!("nothing in the schedule loads {}", haulage.fleets[fleet].name));
+        }
+        let order = (share == TruckShare::Soonest).then(|| haulage.in_line(&ready.plan, &free.events, &ready.clocks));
+        Ok(Held { ready, fleet, haulage, free, order })
+    }
+
+    /// The run with that many trucks, what it came to, and the trucks it was held to.
+    fn run(&self, trucks: usize) -> (SteadySize, Sequenced, Haulage) {
+        let Prepared { plan, reach, clocks, line, .. } = self.ready;
+        let h = self.haulage.steady(self.fleet, trucks);
+        let free_end = self.free.end();
+        let done = sequence_in_line(plan, reach, clocks, line, &h, self.order.as_ref().map(|o| (o, free_end)));
+        let end = done.end();
+        let (mut waited, mut used) = (0.0, 0.0);
+        for (e, haul) in done.events.iter().filter_map(|e| e.haul.filter(|h| h.fleet == self.fleet).map(|h| (e, h))) {
+            waited += e.waited;
+            used += e.worked * haul.trucks;
+        }
+        let there = h.fleets[self.fleet].clock.op_at(end);
+        let size = SteadySize { trucks, end, later: (end - free_end) / 24.0, undone: done.undone.len().saturating_sub(self.free.undone.len()), waited, used: if there > 0.0 { used / there } else { 0.0 } };
+        (size, done, h)
+    }
+}
+
+/// The first months whose coal a number of trucks is judged by.
+pub const FIRST_MONTHS: usize = 6;
+
+/// A number of trucks tried and what one more would do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FleetTry {
+    pub at: SteadySize,
+    /// Tonnes loaded in the first [`FIRST_MONTHS`]; none where no process loads coal.
+    pub coal: Option<f64>,
+    /// The days sooner one more truck ends, and the tonnes more in those months. None where either leaves tasks undone, as
+    /// one that digs less may end sooner.
+    pub more: Option<(f64, Option<f64>)>,
+}
+
+/// Numbers of trucks tried, beside no limit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FleetTries {
+    pub free_end: f64,
+    pub free_coal: Option<f64>,
+    /// How many of the first months any of the runs reach.
+    pub months: usize,
+    /// In the order asked for.
+    pub tries: Vec<FleetTry>,
+}
+
+/// The scenario run with a fleet at each of `sizes` from start to finish, and at one more than each, its trucks shared as
+/// `share` says and its other fleets as they are.
+pub fn try_fleet(ready: &Prepared, fleet: usize, share: TruckShare, sizes: &[usize]) -> Result<FleetTries, String> {
+    if sizes.is_empty() || sizes.contains(&0) {
+        return Err("a fleet tried has 1 truck or more".into());
+    }
+    let held = Held::new(ready, fleet, share)?;
+    let is_coal: Vec<bool> = (0..ready.plan.processes.len()).map(|p| held.haulage.loads_coal(p)).collect();
+    let early = |ran: &Sequenced, trucks: Option<&TruckRun>| -> (Option<f64>, usize) {
+        let end = ran.end();
+        let mut edges = kind_edges(PeriodKind::Month, &ready.line, end).edges;
+        let months = edges.len().min(FIRST_MONTHS);
+        edges.truncate(FIRST_MONTHS + 1);
+        let coal = is_coal.contains(&true).then(|| cut_run(ready, &ran.events, trucks, &edges, end).done.iter().zip(&is_coal).filter(|(_, c)| **c).map(|(d, _)| d[..months].iter().sum::<f64>()).sum());
+        (coal, months)
+    };
+    let numbers: Vec<usize> = sizes.iter().flat_map(|n| [*n, n + 1]).collect::<BTreeSet<_>>().into_iter().collect();
+    let ran: BTreeMap<usize, (SteadySize, Option<f64>, usize)> = side_by_side(numbers.len(), |i| {
+        let (size, mut done, h) = held.run(numbers[i]);
+        let trucks = TruckRun::new(&h, true, std::mem::take(&mut done.far));
+        let (coal, months) = early(&done, Some(&trucks));
+        (numbers[i], (size, coal, months))
+    })
+    .into_iter()
+    .collect();
+    let (free_coal, free_months) = early(&held.free, None);
+    let tries = sizes
+        .iter()
+        .map(|n| {
+            let ((at, coal, _), (next, next_coal, _)) = (&ran[n], &ran[&(n + 1)]);
+            let more = (at.undone == 0 && next.undone == 0).then(|| ((at.end - next.end) / 24.0, coal.zip(*next_coal).map(|(a, b)| b - a)));
+            FleetTry { at: at.clone(), coal: *coal, more }
+        })
+        .collect();
+    Ok(FleetTries { free_end: held.free.end(), free_coal, months: ran.values().map(|r| r.2).max().unwrap_or(0).max(free_months), tries })
+}
+
 /// How few of a fleet's trucks, the same number from start to finish, end the schedule within each of `days` of when it
 /// would with no limit, its trucks shared as `share` says. The numbers in `also` are tried too, whatever they give. Refused
 /// where the setup's trucks don't read, or nothing in the schedule loads the fleet.
@@ -79,32 +184,12 @@ pub fn steady_fleet(ready: &Prepared, fleet: usize, share: TruckShare, days: &[f
     if days.is_empty() || days.iter().any(|d| !d.is_finite() || *d < 0.0) {
         return Err("days later than no limit are 0 or more".into());
     }
-    let mut haulage: Haulage = ready.haulage.as_deref().ok_or("its trucks and cycle times don't read yet")?.clone();
-    haulage.share = share;
-    let (plan, reach, clocks, line) = (&*ready.plan, &ready.reach, &ready.clocks[..], &ready.line);
-    let free = sequence_free(plan, reach, clocks, line, Some(&haulage));
-    let free_end = free.end();
-    let name = &haulage.fleets[fleet].name;
-    let one = &haulage.fleets[fleet].one;
-    let on: Vec<&Event> = free.events.iter().filter(|e| e.haul.is_some_and(|h| h.fleet == fleet)).collect();
-    if on.is_empty() {
-        return Err(format!("nothing in the schedule loads {name}"));
-    }
-    let busiest = busiest(&on, clocks, one, free_end);
-    let order = (share == TruckShare::Soonest).then(|| haulage.in_line(plan, &free.events, clocks));
-
-    let run = |trucks: usize| -> SteadySize {
-        let h = haulage.steady(fleet, trucks);
-        let done = sequence_in_line(plan, reach, clocks, line, &h, order.as_ref().map(|o| (o, free_end)));
-        let end = done.end();
-        let (mut waited, mut used) = (0.0, 0.0);
-        for (e, haul) in done.events.iter().filter_map(|e| e.haul.filter(|h| h.fleet == fleet).map(|h| (e, h))) {
-            waited += e.waited;
-            used += e.worked * haul.trucks;
-        }
-        let there = h.fleets[fleet].clock.op_at(end);
-        SteadySize { trucks, end, later: (end - free_end) / 24.0, undone: done.undone.len().saturating_sub(free.undone.len()), waited, used: if there > 0.0 { used / there } else { 0.0 } }
-    };
+    let held = Held::new(ready, fleet, share)?;
+    let free_end = held.free.end();
+    let one = &held.haulage.fleets[fleet].one;
+    let on: Vec<&Event> = held.free.events.iter().filter(|e| e.haul.is_some_and(|h| h.fleet == fleet)).collect();
+    let busiest = busiest(&on, &ready.clocks, one, free_end);
+    let run = |trucks: usize| held.run(trucks).0;
     let mut tried: BTreeMap<usize, SteadySize> = BTreeMap::new();
     let try_all = |sizes: Vec<usize>, tried: &mut BTreeMap<usize, SteadySize>| {
         tried.extend(side_by_side(sizes.len(), |i| run(sizes[i])).into_iter().map(|s| (s.trucks, s)));
@@ -136,7 +221,7 @@ pub fn steady_fleet(ready: &Prepared, fleet: usize, share: TruckShare, days: &[f
         try_all(more, &mut tried);
     }
     // Once it's settled, so one far off doesn't have every number between tried.
-    let asked: std::collections::BTreeSet<usize> = also.iter().copied().filter(|n| *n > 0 && !tried.contains_key(n)).collect();
+    let asked: BTreeSet<usize> = also.iter().copied().filter(|n| *n > 0 && !tried.contains_key(n)).collect();
     try_all(asked.into_iter().collect(), &mut tried);
     let fewest = days.iter().map(|&d| (d, tried.values().find(|s| within(s, d)).map(|s| s.trucks))).collect();
     Ok(Steady { free_end, busiest, tried: tried.into_values().collect(), fewest })

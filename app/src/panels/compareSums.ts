@@ -4,10 +4,11 @@
  * scenario is what its plant can run where it has one, else the best its table's plant makes, else its ideal, and the page
  * says which. Under a product on its table's plant are the perfect cut's tonnes of it and the plant's best.
  */
-import type { BlendView } from '@/bridge';
+import type { BlendView, TrucksRunTotal } from '@/bridge';
 import { answerWords, campaignsOf, dayWords, leadView, oneOf, periodWords, sumOf, when } from './blendSums.ts';
 import { tonnePrice, worthSum } from './priceSums.ts';
 import { pilesOf, runSum } from './runSums.ts';
+import { dayWords as dayOf, laterWords } from './truckSums.ts';
 
 const EMPTY = 1;
 const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -16,15 +17,19 @@ export interface Compared {
   id: string;
   name: string;
   view: BlendView;
+  /** What its run came to with its trucks (0136, TH3); none till it's read. */
+  trucks?: TrucksRunTotal | null;
 }
 export interface CompareRow {
   key: string;
   words: string;
   /** Its product's place in `productsIn`, for its colour. */
   product: number | null;
-  unit: '' | 'kt' | '%' | '$M' | '$';
-  /** A scenario each, in tonnes where the unit is kt and $ where it's $M; none where it has no such figure. */
+  unit: '' | 'kt' | '%' | '$M' | '$' | 'h' | 'day';
+  /** A scenario each, in tonnes where the unit is kt, $ where it's $M and hours where it's a day; none where it has no such figure. */
   values: (number | null)[];
+  /** What one says in place of a figure. */
+  said?: (string | null)[];
   strong?: boolean;
   /** Another answer of the row above it. */
   under?: boolean;
@@ -110,12 +115,37 @@ export function compareRows(all: readonly Compared[], base: number): CompareRow[
   const first = [...from.products].sort((a, b) => a.rank - b.rank)[0];
   const year = from.periods[0]?.from.slice(0, 4);
   if (first && year) rows.push(row('early', `${first.name} by ${dayWords(when(`${year}-12-31`))}`, 'kt', (v) => madeByDay(v, first.name, `${year}-12-31`), { product: products.findIndex((p) => alike(p, first.name)) }));
-  return rows.filter((r) => r.values.some((v) => v !== null));
+  return [...rows, ...truckTotals(all)].filter((r) => r.values.some((v) => v !== null) || r.said?.some((w) => w !== null));
+}
+
+/** When each finishes and what its trucks came to, once any has them counted: a row a fleet where any has several. */
+function truckTotals(all: readonly Compared[]): CompareRow[] {
+  const its = all.map((c) => c.trucks?.trucks ?? null);
+  if (!its.some((t) => t !== null)) return [];
+  const row = (key: string, words: string, unit: CompareRow['unit'], of: (t: NonNullable<(typeof its)[number]>) => number | null): CompareRow => ({ key, words, unit, product: null, values: its.map((t) => t && of(t)) });
+  const sum = (t: NonNullable<(typeof its)[number]>, of: 'there' | 'used') => add(t.fleets.map((f) => f[of]));
+  const several = its.some((t) => (t?.fleets.length ?? 0) > 1);
+  const names = its.flatMap((t) => t?.fleets.map((f) => f.name) ?? []).filter((n, k, v) => v.findIndex((m) => alike(m, n)) === k);
+  const fleets = (several ? names : [null]).map((name): CompareRow => {
+    const on = its.map((t) => (name === null ? t?.fleets[0] : t?.fleets.find((f) => alike(f.name, name))) ?? null);
+    // One that changes has no one number to set against another's.
+    const steady = (k: number) => !!its[k]?.limited && on[k] !== null && Math.abs(on[k].most - on[k].least) < 1e-6;
+    const said = on.map((f, k) => (f === null || steady(k) ? null : its[k]?.limited ? `${figure('', f.least)} to ${figure('', f.most)}` : 'no limit'));
+    return { key: name === null ? 'trucks' : `trucks:${name}`, words: name === null ? 'Trucks' : `Trucks, ${name}`, unit: '', product: null, values: on.map((f, k) => (steady(k) ? (f?.most ?? null) : null)), said };
+  });
+  return [
+    { key: 'finish', words: 'Finishes', unit: 'day', product: null, values: all.map((c) => (c.trucks ? Date.parse(`${c.trucks.end.replace(' ', 'T')}Z`) / 3_600_000 : null)) },
+    ...fleets,
+    row('truck-hours', 'Truck hours used', '', (t) => sum(t, 'used')),
+    row('truck-use', 'Share of its truck hours used', '%', (t) => (t.limited && sum(t, 'there') > 0 ? (100 * sum(t, 'used')) / sum(t, 'there') : null)),
+    row('truck-wait', 'Diggers waited for trucks', 'h', (t) => t.waited),
+  ];
 }
 
 /** A figure as the table has it: kt to a tenth under ten, $M under a hundred, a share to a tenth, $ to the cent, a count whole. */
 export function figure(unit: CompareRow['unit'], value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '–';
+  if (unit === 'day') return dayOf(new Date(value * 3_600_000).toISOString());
   if (unit === '%') return value.toFixed(1);
   if (unit === '$') return value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (unit === '$M') return (value / 1e6).toLocaleString('en-AU', Math.abs(value) < 1e8 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 });
@@ -125,6 +155,7 @@ export function figure(unit: CompareRow['unit'], value: number | null): string {
 /** Its difference from the base's, `+12` or `−3`; `same` where it would read as none. */
 export function apart(unit: CompareRow['unit'], value: number | null, base: number | null): string {
   if (value === null || base === null) return '';
+  if (unit === 'day') return laterWords(value - base) ?? 'same';
   const words = figure(unit, Math.abs(value - base));
   return /[1-9]/.test(words) ? `${value < base ? '−' : '+'}${words}` : 'same';
 }
@@ -143,6 +174,10 @@ export function unlike(base: Compared, other: Compared): string[] {
     out.push(`${other.name}'s coal is ${cuts(other)}, ${base.name}'s ${cuts(base)}`);
   }
   if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
+  const its = (name: string) => `${name}'${/s$/i.test(name) ? '' : 's'}`;
+  const [t, u] = [base.trucks?.trucks, other.trucks?.trucks];
+  if (!t !== !u && base.trucks && other.trucks) out.push(`${its((t ? other : base).name)} run has no trucks counted, so it has none to compare`);
+  if (t?.limited && u?.limited && t.share !== u.share) out.push(u.share === 'soonest' ? `${other.name} sends its trucks to the waste needed soonest, ${base.name} shares them evenly` : `${other.name} shares its trucks evenly, ${base.name} sends them to the waste needed soonest`);
   const said = (view: BlendView, k: number) => {
     const p = view.products[k];
     return JSON.stringify([p.highest_cut, p.least ?? null, p.most ?? null, p.specs.map((s) => [s.quality.trim().toLowerCase(), s.least, s.most]).sort()]);
@@ -153,7 +188,6 @@ export function unlike(base: Compared, other: Compared): string[] {
   const ranks = (view: BlendView, of: 'a' | 'b') => [...shared].sort((x, y) => view.products[x[of]].rank - view.products[y[of]].rank).map((p) => p.name).join();
   if (ranks(a, 'a') !== ranks(b, 'b')) out.push(`${other.name} ranks its products otherwise`);
   // What sets their money apart; with no prices in either there's none.
-  const its = (name: string) => `${name}'${/s$/i.test(name) ? '' : 's'}`;
   if (!!a.by_price !== !!b.by_price) out.push(`${its(other.name)} products are made by ${b.by_price ? 'price' : 'rank'}, ${its(base.name)} by ${a.by_price ? 'price' : 'rank'}`);
   if (a.valued && b.valued) {
     const sells = (view: BlendView, k: number) => JSON.stringify((view.products[k].prices ?? []).map((p) => [p.from, p.price, p.moves.map(([q, at, off]) => [q.trim().toLowerCase(), at, off]).sort()]));

@@ -485,6 +485,18 @@ impl PySession {
         to_py(py, &json!(steady))
     }
 
+    /// A scenario run with a fleet at each of `sizes` from start to finish, up to nine, beside no limit (decision 0136): nothing
+    /// is written. `fleet` and `share` as `steady_trucks` has them. `no_limit` and each of `tries` have `trucks`, `finish`,
+    /// `later` (days), `undone`, `waited` (operating hours), `used` (the share of the fleet's hours) and `coal`, the tonnes in
+    /// the first `months`; `sooner` and `more_coal` are the days and tonnes one more truck gains.
+    #[pyo3(signature = (scenario, sizes, fleet="", share=""))]
+    fn try_fleet(&self, py: Python<'_>, scenario: &str, sizes: Vec<usize>, fleet: &str, share: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let tries = py.detach(|| zd_commands::builtin::schedule_try_fleet(self.inner.setups(), project, id, fleet, share, &sizes)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(tries))
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

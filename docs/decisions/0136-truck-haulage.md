@@ -133,12 +133,36 @@ couldn't finish in time, short of trucks, as it does without them.
 
   Timings, release, the same 280,000 tasks: what the page asks after an edit 0.11 s, no limit 0.31 s once a run.
 
+- **Try a fleet and Compare** (branch `schedule/try-a-fleet`, TH3):
+  - **Try a fleet**, on Fleets under the steady number: a range and a button. The scenario is run with the fleet at up to nine
+    numbers (the page asks for five), each held from start to finish, and at one more than each. The table has when each
+    finishes, the coal in the first six months, the hours diggers waited, the share of the truck hours used, and what one
+    more truck does, beside no limit. Nothing is written. It says so once something it was worked from has changed.
+  - **Compare**, on the Blend page, has rows for when each scenario finishes, its trucks, truck hours used, the share of
+    them used and the hours diggers waited, once any run in it has trucks counted. A fleet that changes says `16 to 20`, one
+    with its limit off `no limit`; several fleets have a row each. Different ways of sharing are said under the table.
+
+  `schedule_try_fleet` shares its runs with the finder (`Held` in `steady.rs`), and cuts each into months as a kept run is cut
+  (`cut_run`), so its coal is what Result would show. `schedule_trucks_total` reads the kept output and runs nothing. From
+  Python, `try_fleet`.
+
+  What one more truck does isn't said where either number leaves tasks undone, as a run that digs less may end sooner.
+
+  Tests: four numbers on two strips by hand (finish to the hour, coal to 1 kg, the next truck's days and tonnes), a loader that
+  leaves before the coal's done, a mine with no coal; through the commands and Python; the page's rows and words by hand.
+  `--trucks` presses the button and sets a second scenario beside the first, held to the engine's own figures.
+
+  Timings, release, the same 280,000 tasks on two fleets: five numbers tried (ten runs and no limit) 1.7 s; a run's totals for
+  Compare 0.06 s.
+
 ## Known limits
 
 - Needed soonest is a rule, not an optimiser. With a fleet far too small from start to finish it gains nothing and may end a little
   later than evenly: on the 280,000 tasks with a third of the trucks wanted, 131 days in 36 years.
 - Needed by is when the schedule with no limit needed it. It isn't worked out again as the limited one falls behind.
-- The finder tries whole numbers of one fleet, its other fleets as they are, and it answers for the whole run, not a year of it.
+- The finder and Try a fleet take whole numbers of one fleet, its other fleets as they are, and answer for the whole run, not a
+  year of it.
+- Compare is the blender's, so a scenario with its blend off has no column there and its trucks aren't compared.
 - Trucks a digger stands without, for want of its fewest, aren't offered to those after it in that hour.
 
 - A digger's rate must be what it digs with a truck always under it. One that already allows for waiting counts the wait twice.

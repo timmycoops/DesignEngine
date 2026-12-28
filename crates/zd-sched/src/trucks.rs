@@ -487,6 +487,11 @@ impl Haulage {
         self.loads.iter().any(Option::is_some)
     }
 
+    /// Whether a process loads coal into trucks.
+    pub fn loads_coal(&self, process: usize) -> bool {
+        self.loads[process] == Some(Load::Coal)
+    }
+
     /// Whether a unit on a process loads trucks.
     pub fn loads(&self, unit: usize, process: usize) -> bool {
         self.loads[process].is_some() && self.uses[unit] != Uses::None
@@ -813,6 +818,15 @@ pub struct FleetRun {
 
 /// How a kept run says it went by what's needed soonest; one from before there was a choice was shared evenly.
 const SOONEST: &str = ", soonest";
+
+impl FleetRun {
+    /// The fewest and the most trucks it had on any day to clock hour `end`; none where a truck works no hours to then.
+    pub fn trucks(&self, end: f64) -> Option<(f64, f64)> {
+        let days = (0..).map(|d| 24.0 * f64::from(d)).take_while(|t| *t < end);
+        let had = days.filter_map(|t| Some(self.one.an_hour_at(t)).filter(|h| *h > 0.0).map(|h| self.clock.an_hour_at(t) / h));
+        had.fold(None, |m: Option<(f64, f64)>, n| Some(m.map_or((n, n), |(a, b)| (a.min(n), b.max(n)))))
+    }
+}
 
 impl TruckRun {
     pub fn new(haulage: &Haulage, limited: bool, far: Vec<Vec<(f64, f64)>>) -> TruckRun {

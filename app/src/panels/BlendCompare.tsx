@@ -4,8 +4,8 @@
  * was blended is read; what sets two apart besides their digging is said. Its sums are `compareSums.ts`.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { BlendView } from '@/bridge';
-import { scheduleBlend } from '@/bridge';
+import type { BlendView, TrucksRunTotal } from '@/bridge';
+import { scheduleBlend, scheduleTrucksTotal } from '@/bridge';
 import { Choice, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -21,6 +21,7 @@ interface Read {
   id: string;
   name: string;
   view: BlendView | null;
+  trucks: TrucksRunTotal | null;
   /** Why it has no column, or its figures may be old. */
   why: string;
 }
@@ -39,6 +40,16 @@ function useBlends(id: string, name: string, blend: BlendView): Read[] | null {
       live = false;
     };
   }, [id, key]);
+  // Its trucks are read beside, so a long run's don't hold its blend up.
+  const [ran, setRan] = useState<Map<string, TrucksRunTotal | null>>(new Map());
+  useEffect(() => {
+    let live = true;
+    const ids = [...new Set([id, ...scenarios.map((s) => s.id)])];
+    void Promise.all(ids.map(async (s): Promise<[string, TrucksRunTotal | null]> => [s, await scheduleTrucksTotal(s).catch(() => null)])).then((all) => live && setRan(new Map(all)));
+    return () => {
+      live = false;
+    };
+  }, [id, key]);
   return useMemo(() => {
     if (!read) return null;
     // Its tree may be a moment behind a new scenario: the open one is always there.
@@ -46,18 +57,19 @@ function useBlends(id: string, name: string, blend: BlendView): Read[] | null {
     return all.flatMap((s): Read[] => {
       const got = s.id === id ? blend : read.get(s.id);
       if (got === undefined) return [];
-      if (typeof got === 'string') return [{ id: s.id, name: s.name, view: null, why: got }];
-      if (got.state.mode === 'off') return [{ id: s.id, name: s.name, view: null, why: 'its blend is off' }];
-      if (!got.state.blended || !got.periods.length) return [{ id: s.id, name: s.name, view: null, why: 'not blended yet' }];
-      return [{ id: s.id, name: s.name, view: got, why: got.state.changed ? `out of date: ${got.state.changed}` : '' }];
+      const [its, trucks] = [{ id: s.id, name: s.name }, ran.get(s.id) ?? null];
+      if (typeof got === 'string') return [{ ...its, view: null, trucks, why: got }];
+      if (got.state.mode === 'off') return [{ ...its, view: null, trucks, why: 'its blend is off' }];
+      if (!got.state.blended || !got.periods.length) return [{ ...its, view: null, trucks, why: 'not blended yet' }];
+      return [{ ...its, view: got, trucks, why: got.state.changed ? `out of date: ${got.state.changed}` : '' }];
     });
-  }, [read, tree, id, name, blend]);
+  }, [read, ran, tree, id, name, blend]);
 }
 
 export function CompareSheet({ id, name, blend, look, onLook }: { id: string; name: string; blend: BlendView; look: BlendLook; onLook: (look: BlendLook) => void }) {
   const [root, colours] = useColours();
   const read = useBlends(id, name, blend);
-  const all = useMemo(() => (read ?? []).flatMap((r): Compared[] => (r.view ? [{ id: r.id, name: r.name, view: r.view }] : [])), [read]);
+  const all = useMemo(() => (read ?? []).flatMap((r): Compared[] => (r.view ? [{ id: r.id, name: r.name, view: r.view, trucks: r.trucks }] : [])), [read]);
   const base = Math.max(0, all.findIndex((c) => c.id === look.base));
   // Against the one picked, or the one that's open, or the next there is.
   const others = all.filter((_, k) => k !== base);
@@ -129,13 +141,13 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
                   <td className={cn(TD, r.strong && 'font-semibold', r.under && 'pl-7 text-muted-foreground')}>
                     {r.product !== null && <Swatch colour={productColour(colours, r.product)} />}
                     {r.words}
-                    {r.unit && <span className="ml-1 font-normal text-muted-foreground">{r.unit}</span>}
+                    {r.unit && r.unit !== 'day' && <span className="ml-1 font-normal text-muted-foreground">{r.unit}</span>}
                   </td>
                   {r.values.map((v, k) => {
                     const d = k === base ? '' : apart(r.unit, v, r.values[base]);
                     return (
                       <td key={all[k].id} className={cn(TDN, all[k].id === other?.id && 'bg-primary/10', r.strong && 'font-semibold', r.under && 'text-muted-foreground')} data-value={v ?? ''} data-apart={d}>
-                        {figure(r.unit, v)}
+                        {r.said?.[k] ?? figure(r.unit, v)}
                         {all.length > 1 && <div className="h-4 text-[11px] font-normal text-muted-foreground">{d}</div>}
                       </td>
                     );

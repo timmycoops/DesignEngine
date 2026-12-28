@@ -2,11 +2,14 @@
 // diggers, two draglines and two coal loaders, 7 to 8 trucks to keep a waste digger busy. First with no trucks: set up on a
 // press, one undo; the fleet's calendar and loads, what each process loads, and the cycle times typed; blocks with none
 // stopping the limit, put right on their own row. Run with the limit off, then on; the steady number found, used and run,
-// against the engine's own; shared evenly; a fewest number of trucks; and what's old said on the tab. With
+// against the engine's own; five fleets tried (TH3); shared evenly; a fewest number of trucks; what's old said on the tab; and
+// a second scenario with fewer trucks set beside the first in Compare. With
 // `--pictures <folder>`, stills. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
-import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleNoLimit, scheduleResults, scheduleSetup, scheduleSteadyTrucks, scheduleTrucksPage, undo, writePicture } from '../bridge';
+import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleBlend, scheduleNoLimit, scheduleResults, scheduleSetup, scheduleSteadyTrucks, scheduleTrucksPage, scheduleTrucksTotal, scheduleTryFleet, undo, undoMark, writePicture } from '../bridge';
+import { fleetRows, fleetWords } from '../panels/truckSums';
+import { showBlendSheet } from '../workspace/blendSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showTrucksSheet } from '../workspace/trucksSheet';
 import { showPanel } from '../workspace/Workspace';
@@ -170,7 +173,8 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   await picture('trucks-1-not-counted');
   choice('trucks-limit', 'On')?.click();
   expect("on, it says why it can't run", await until(() => /48 blocks/.test(q('[data-slot="trucks-stops"]')?.textContent ?? '')), q('[data-slot="trucks-stops"]')?.textContent);
-  expect('its tab says one to fix, Run off', /1/.test(mark() ?? '') && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, mark());
+  // The tab's mark follows the scenario's own check, a moment behind the page.
+  expect('its tab says one to fix, Run off', await until(() => /1/.test(mark() ?? '') && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled), mark());
   showTrucksSheet('cycles');
   await until(() => !!q('[data-slot="trucks-no-time"] input'));
   await picture('trucks-2-cycle-times');
@@ -216,7 +220,7 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   await until(() => steady().busy === 'no' && steady().old === 'no' && (q('[data-slot="trucks-steady-chart"]')?.dataset.points ?? '').split(',').every((n) => Number(n) > 0), 30_000);
   results.steady_ms = Math.round(performance.now() - t0);
   const [soonest, evenly] = [await scheduleSteadyTrucks(id, 'Ultra class', 'soonest', [3], [28]), await scheduleSteadyTrucks(id, 'Ultra class', 'evenly', [3], [28])];
-  const n = soonest.fewest[0].trucks;
+  const n = soonest.fewest[0].trucks ?? 0;
   results.fewest = { soonest: n, evenly: evenly.fewest[0].trucks, busiest: soonest.busiest };
   expect("the fewest held steady is the engine's", steady().fewest === String(n) && steady().share === 'soonest', { shown: steady().fewest, own: n });
   const keep = all('[data-slot="trucks-loader"]').map((r) => [r.dataset.unit, Number(r.dataset.trucks)] as const);
@@ -232,11 +236,38 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   expect(`run on ${n}, it ends as the number was found to`, result().steady === String(n) && held?.end === soonest.tried.find((t) => t.trucks === n)?.finish, { end: held?.end, found: soonest.tried.find((t) => t.trucks === n) });
   await picture('trucks-6-steady');
 
-  // Shared evenly, and a fewest number of trucks.
+  // Five fleets tried round the one set: every cell the engine's, the one set as the run was, nothing written.
   showTrucksSheet('fleets');
+  const tries = () => q('[data-slot="trucks-try-body"]')?.dataset ?? ({} as DOMStringMap);
+  const asked = [n - 4, n - 2, n, n + 2, n + 4];
+  await until(() => q('[data-slot="trucks-try-go"]')?.textContent === 'Try five fleets');
+  const boxes = () => all<HTMLInputElement>('[data-slot="trucks-try-body"] input').map((b) => b.value).join();
+  expect('it starts two steps either side of the fleet set', boxes() === `${n - 4},${n + 4}` && tries().tried === '', { boxes: boxes(), tried: tries().tried });
+  const marked = await undoMark();
+  const t1 = performance.now();
+  await press('trucks-try-go');
+  await until(() => tries().busy === 'no' && tries().tried !== '', 30_000);
+  results.try_ms = Math.round(performance.now() - t1);
+  const own5 = await scheduleTryFleet(id, 'Ultra class', 'soonest', asked);
+  const shownRows = all('[data-slot="trucks-try-row"]').map((r) => `${r.dataset.row}|${r.dataset.cells}`);
+  expect("five fleets tried, every row the engine's", tries().tried === asked.join() && shownRows.length === 8 && shownRows.join() === fleetRows(own5).map((r) => `${r.key}|${r.cells.join('|')}`).join(), { tried: tries().tried, shownRows });
+  expect('the fleet set ends as its run did, no limit as it was', own5.tries[2].finish === held?.end && own5.no_limit.finish === free.end, [own5.tries[2].finish, held?.end, own5.no_limit.finish, free.end]);
+  expect('what the next truck does is said, and drawn', q('[data-slot="trucks-try-words"]')?.textContent === fleetWords(own5) && q('[data-slot="trucks-try-chart"]')?.dataset.points === '5' && !!q('[data-slot="trucks-try-chart"] canvas'), q('[data-slot="trucks-try-words"]')?.textContent);
+  const wide = q('[data-slot="trucks-try-table"]');
+  expect('all five fit without scrolling across', !!wide && wide.scrollWidth <= wide.clientWidth, [wide?.scrollWidth, wide?.clientWidth]);
+  expect('nothing written by trying', (await undoMark()) === marked && name()?.set === `:${n}` && page().changed === '', { set: name()?.set, changed: page().changed });
+  results.tries = own5.tries.map((t) => [t.trucks, Math.round(t.later * 10) / 10, Math.round((t.sooner ?? 0) * 10) / 10]);
+  q('[data-slot="trucks-try"]')?.scrollIntoView({ block: 'start' });
+  await picture('trucks-10-try');
+  await type(all<HTMLInputElement>('[data-slot="trucks-try-body"] input')[0], '40');
+  expect('a range the wrong way round is said, and the button is off', await until(() => /less than the first/.test(q('[data-slot="trucks-try-why"]')?.textContent ?? '') && !!q<HTMLButtonElement>('[data-slot="trucks-try-go"]')?.disabled), q('[data-slot="trucks-try-why"]')?.textContent);
+  await type(all<HTMLInputElement>('[data-slot="trucks-try-body"] input')[0], String(n - 4));
+
+  // Shared evenly, and a fewest number of trucks.
   await until(() => !!choice('trucks-share', 'All evenly'));
   choice('trucks-share', 'All evenly')?.click();
   expect('shared evenly is changed since the run', await until(() => steady().share === 'evenly' && page().changed === 'trucks go to all the waste diggers evenly'), page().changed);
+  expect('what was tried says it was before the change', await until(() => tries().old === 'yes' && !!q('[data-slot="trucks-try-old"]')), tries());
   await until(() => steady().busy === 'no' && steady().old === 'no', 30_000);
   expect('and its own fewest shown', steady().fewest === String(evenly.fewest[0].trucks ?? ''), { shown: steady().fewest, own: evenly.fewest });
   showTrucksSheet('result');
@@ -258,6 +289,34 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   await picture('trucks-8-dates');
   q('[data-slot="trucks-loaders"]')?.scrollIntoView({ block: 'end' });
   await picture('trucks-9-loaders');
+
+  // Compare: the same scenario on fewer trucks, both blended. Its rows are what the engine says each run came to.
+  const blendOn = { feed: await table('Feed', 'process\nCoal\n'), products: await table('Products', 'product,rank,quality,at least,at most\nThermal,1,ash,,42\n'), washability: await table('Washability', 'Seam,density,mass,ash\nU,1.4,60,8\n,,40,50\n') };
+  await runCommand('schedule.set', { schedule: id, parts: blendOn, blend: 'automatic' });
+  const fewer = (await runCommand('schedule.copy', { schedule: id, name: 'Fewer trucks' })).record.outputs.find((o) => o.name === 'Fewer trucks')?.id ?? '';
+  const less = await table('Fewer fleet', `fleet,from,trucks,calendar,waste,coal\nUltra class,,${n - 4},Trucks,90,180\n`);
+  await runCommand('schedule.set', { schedule: fewer, parts: { trucks: less } });
+  for (const s of [id, fewer]) {
+    await runCommand('schedule.run', { schedule: s });
+    await runCommand('schedule.blend', { schedule: s });
+  }
+  await show(await projectSummary());
+  pickSchedule(id);
+  focusPart(id, 'blend');
+  await until(() => !!q('[data-slot="blend-page"]'));
+  showBlendSheet('compare');
+  const cellsOf = (row: string) => [...(q(`[data-slot="compare-row"][data-row="${row}"]`)?.querySelectorAll<HTMLElement>('td[data-value]') ?? [])];
+  await until(() => q('[data-slot="blend-compare"]')?.dataset.columns === '2' && cellsOf('finish').length === 2);
+  const totals = await Promise.all([id, fewer].map((s) => scheduleTrucksTotal(s)));
+  const values = (row: string) => cellsOf(row).map((c) => Number(c.dataset.value));
+  const used = totals.map((t) => t?.trucks?.fleets.reduce((a, f) => a + f.used, 0) ?? 0);
+  expect('both blended', (await Promise.all([id, fewer].map((s) => scheduleBlend(s)))).every((v) => v.periods.length > 0));
+  expect("Compare has a row a figure for the trucks, each the engine's", values('trucks').join() === `${n},${n - 4}` && values('truck-hours').every((v, k) => near(v, used[k])) && values('truck-wait').every((v, k) => near(v, totals[k]?.trucks?.waited ?? -1)), { trucks: values('trucks'), hours: values('truck-hours'), used, wait: values('truck-wait') });
+  const ends = totals.map((t) => Date.parse(`${t?.end.replace(' ', 'T')}Z`) / 3_600_000);
+  expect('fewer trucks finish later, and by how long is said', values('finish').every((v, k) => near(v, ends[k])) && ends[1] > ends[0] && /later/.test(cellsOf('finish')[1]?.dataset.apart ?? ''), { finish: values('finish'), apart: cellsOf('finish').map((c) => c.dataset.apart) });
+  results.compared = { trucks: values('trucks'), later: cellsOf('finish')[1]?.dataset.apart };
+  q('[data-slot="compare-row"][data-row="truck-wait"]')?.scrollIntoView({ block: 'end' });
+  await picture('trucks-11-compare');
 
   if (failed.length) results.failed = failed;
   results.checked = failed.length === 0;

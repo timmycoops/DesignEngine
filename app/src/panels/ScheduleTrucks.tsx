@@ -17,13 +17,15 @@ import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishTrucks } from '@/workspace/scheduleSide';
 import { onTrucksSheet, showTrucksSheet, type TrucksSheet, trucksSheet } from '@/workspace/trucksSheet';
 import { cssColour } from './AnalyseView';
-import { alike, BlendCard, Box, escaped, partOf, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
+import { alike, BlendCard, Box, escaped, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
 import { fmt } from './format';
+import { Kept, type Worked } from './kept';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
 import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
+import { TryFleet } from './TrucksTry';
 import {
   addCycle,
   addDate,
@@ -109,37 +111,6 @@ export function useTrucks(view: ScheduleSetupView | null): TrucksHeld {
   return held.of === id ? held : { page: null, error: null };
 }
 
-/** Something worked out beside the app, kept for the session: what it was worked from, what came back, when it was asked. */
-interface Worked<T> {
-  key: string;
-  got: T | null;
-  refused: string;
-  since: number | null;
-}
-class Kept<T> {
-  private held = new Map<string, Worked<T>>();
-  private listeners = new Set<() => void>();
-  listen = (f: () => void) => {
-    this.listeners.add(f);
-    return () => void this.listeners.delete(f);
-  };
-  get = (of: string): Worked<T> | null => this.held.get(of) ?? null;
-  /** Asked for once a key: the answer kept, the one before it on show till then. */
-  async ask(of: string, key: string, work: () => Promise<T>) {
-    const was = this.get(of);
-    if (was?.since !== null && was?.since !== undefined) return;
-    this.put(of, { key, got: was?.got ?? null, refused: '', since: Date.now() });
-    try {
-      this.put(of, { key, got: await work(), refused: '', since: null });
-    } catch (e) {
-      this.put(of, { key, got: null, refused: String(e), since: null });
-    }
-  }
-  private put(of: string, next: Worked<T>) {
-    this.held.set(of, next);
-    this.listeners.forEach((f) => f());
-  }
-}
 const noLimits = new Kept<NoLimitView>();
 const steadies = new Kept<SteadyTrucks>();
 
@@ -156,21 +127,23 @@ function useNoLimit(view: ScheduleSetupView, wanted: boolean, stale: boolean): W
   return h && h.key === key ? h : null;
 }
 
-/** Slower than this, the steady numbers are looked for when asked, not after every edit. */
-const QUICK_MS = 1_500;
-const DAYS = WITHINS.map(Number);
-/**
- * A fleet's steady numbers, each way of sharing: found by themselves on a scenario it's quick on. What they're worked from
- * leaves out the fleet's own number, which they don't turn on.
- */
-function useSteady(view: ScheduleSetupView, fleet: FleetSheet, share: Share) {
+/** What a fleet held at one number is worked from, by revision: all but the fleet's own number, which it doesn't turn on. */
+function useFleetReads(view: ScheduleSetupView, fleet: FleetSheet): string {
   const { summary } = useWorkspace();
   const objects = summary?.objects ?? [];
   const trucks = partOf(view, 'trucks');
   const ids = new Set([view.table?.id, ...view.parts.filter((p) => !['trucks', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'washability', 'surface'].includes(p.part)).map((p) => p.id)]);
   const reads = objects.filter((o) => ids.has(o.id) || o.kind === 'parameter_table').map((o) => `${o.id}:${o.revision}`);
   const others = trucks ? fleetsOf(wide(trucks, TRUCK_COLUMNS)).map((f) => (alike(f.name, fleet.name) ? { ...f, dates: [] } : f)) : [];
-  const key = `${reads.join()}|${JSON.stringify(others)}`;
+  return `${reads.join()}|${JSON.stringify(others)}`;
+}
+
+/** Slower than this, the steady numbers are looked for when asked, not after every edit. */
+const QUICK_MS = 1_500;
+const DAYS = WITHINS.map(Number);
+/** A fleet's steady numbers, each way of sharing: found by themselves on a scenario it's quick on. */
+function useSteady(view: ScheduleSetupView, fleet: FleetSheet, share: Share) {
+  const key = useFleetReads(view, fleet);
   const set = setNumber(fleet);
   const of = (s: Share) => `${view.id}|${fleet.name.toLowerCase()}|${s}`;
   const soonest = useSyncExternalStore(steadies.listen, () => steadies.get(of('soonest')));
@@ -191,16 +164,6 @@ function useSteady(view: ScheduleSetupView, fleet: FleetSheet, share: Share) {
     if (go && next) void find(next);
   }, [go, next, key, set]);
   return { held, old: { soonest: old(soonest), evenly: old(evenly) }, busy, waits: next !== null && !go, find: () => setAsked(key) };
-}
-
-/** Seconds since, counted on while it's shown. */
-function Seconds({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <>{Math.max(0, Math.round((now - since) / 1000))} s</>;
 }
 
 // ---- The look ---------------------------------------------------------------------------------------------------------
@@ -626,7 +589,10 @@ function Fleets({ view, page, held, edit, colours }: { view: ScheduleSetupView; 
   return (
     <>
       {shown && page?.read && fleets.some(loads) && (
-        <SteadyCard key={shown.name} view={view} fleet={shown} edit={edit} colours={colours} onUse={(n) => write((now) => holdSteady(now, fleetsOf(now).find((f) => alike(f.name, shown.name)) ?? shown, n))} pick={fleets.length > 1 && <Choice value={shown.name} options={fleets.map((f) => f.name)} onChange={(name) => setAt(fleets.findIndex((f) => f.name === name))} label="The fleet to find a number for; the others limit it as they're set" />} />
+        <>
+          <SteadyCard key={shown.name} view={view} fleet={shown} edit={edit} colours={colours} onUse={(n) => write((now) => holdSteady(now, fleetsOf(now).find((f) => alike(f.name, shown.name)) ?? shown, n))} pick={fleets.length > 1 && <Choice value={shown.name} options={fleets.map((f) => f.name)} onChange={(name) => setAt(fleets.findIndex((f) => f.name === name))} label="The fleet to find a number for; the others limit it as they're set" />} />
+          <TryCard key={`try-${view.id}-${shown.name}`} view={view} fleet={shown} colours={colours} />
+        </>
       )}
       {fleets.map((f) => (
         <FleetCard key={f.name} view={view} fleet={f} held={held} write={write} only={fleets.length === 1} />
@@ -649,6 +615,11 @@ function Fleets({ view, page, held, edit, colours }: { view: ScheduleSetupView; 
 
 /** The days allowed, kept for the session. */
 let withinWas: Within = '3';
+
+/** Try a fleet, told when what it's worked from changes. */
+function TryCard({ view, fleet, colours }: { view: ScheduleSetupView; fleet: FleetSheet; colours: Colours }) {
+  return <TryFleet view={view} fleet={fleet} read={useFleetReads(view, fleet)} colour={colours.used} />;
+}
 
 function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: ScheduleSetupView; fleet: FleetSheet; edit: PathEdit; colours: Colours; onUse: (n: number) => void; pick: ReactNode }) {
   const [within, setWithin] = useState<Within>(withinWas);

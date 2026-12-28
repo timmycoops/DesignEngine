@@ -8,7 +8,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{schedule_path_tasks, schedule_no_limit, schedule_period_trace, schedule_results, schedule_setup, schedule_steady_trucks, schedule_trucks_page};
+use zd_commands::builtin::{schedule_path_tasks, schedule_no_limit, schedule_period_trace, schedule_results, schedule_setup, schedule_steady_trucks, schedule_trucks_page, schedule_trucks_total, schedule_try_fleet};
 use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -99,6 +99,14 @@ fn a_scenario_is_limited_by_its_trucks_and_cut_by_the_hours_it_dug() {
     let t = months.trucks.as_ref().unwrap();
     // January: 4 trucks for a day, all used; the 4.8 h waited would have used 24 more. 120 truck hours is 5 trucks.
     for (got, hand) in [(t.there[0][0], 96.0), (t.used[0][0], 96.0), (t.short[0][0], 24.0), (t.wanted[0][0].unwrap(), 5.0), (t.waited[0][0], 4.8), (t.used[0][1], 104.0), (t.waited[0][1], 4.8)] {
+        near(got, hand, 1e-6);
+    }
+
+    // For Compare: 4 trucks, then 5, every one of their 200 hours used, and 9.6 h waited.
+    let total = schedule_trucks_total(s.project(), id).unwrap().unwrap();
+    let t = total.trucks.unwrap();
+    assert_eq!((total.end.as_str(), t.limited, t.share, t.fleets[0].name.as_str(), t.fleets[0].least, t.fleets[0].most), (r.end.as_str(), true, "soonest", "793F", 4.0, 5.0));
+    for (got, hand) in [(t.fleets[0].there, 200.0), (t.fleets[0].used, 200.0), (t.waited, 9.6)] {
         near(got, hand, 1e-6);
     }
 
@@ -316,6 +324,20 @@ fn trucks_go_to_the_waste_needed_soonest_and_the_fewest_are_found() {
     assert!(e.contains("it has no fleet 797: 793F"), "{e}");
     assert!(schedule_steady_trucks(s.setups(), s.project(), id, "", "", &[-1.0], &[]).is_err());
 
+    // Tried at 5 and 8 beside no limit: 5 end 11.2 h later, and a sixth sooner by 1.6 h, as EX2 stands on the one left to 16 h, has 4
+    // of its 5 to 24 (6.4 h dug) and all for 9.6 more, its coal done at 41.6. 8 end with no limit, and a ninth does nothing.
+    let t = schedule_try_fleet(s.setups(), s.project(), id, "", "", &[5, 8]).unwrap();
+    assert_eq!((t.fleet.as_str(), t.share, t.months, t.no_limit.finish.as_str(), t.no_limit.trucks), ("793F", "soonest", 2, "2027-02-01 08:00", None));
+    for (x, (later, sooner)) in t.tries.iter().zip([(11.2, 1.6), (0.0, 0.0)]) {
+        near(x.later * 24.0, later, 1e-6);
+        near(x.sooner.unwrap() * 24.0, sooner, 1e-6);
+        near(x.coal.unwrap(), 8_000.0, 1e-3);
+    }
+    assert_eq!(t.tries[0].finish, r.end, "as the run on 5");
+    let e = schedule_try_fleet(s.setups(), s.project(), id, "", "", &[1; 10]).unwrap_err();
+    assert!(e.contains("try 1 to 9 numbers of trucks at once, not 10"), "{e}");
+    assert_eq!(s.project().generation(), before);
+
     // Shared evenly it's another schedule, so the one run is out of date till it's run again.
     let stale = |s: &Session| schedule_path_tasks(s.setups(), s.project(), id, "LD1", None, None, 100).unwrap().stale;
     assert_eq!(stale(&s), None);
@@ -403,6 +425,12 @@ fn timing_a_large_mine_on_its_trucks() {
         let found = schedule_steady_trucks(s.setups(), s.project(), id, "Big", "", &[7.0, 30.0], &[]).unwrap();
         println!("steady trucks, {share}: {:.0} ms, {} numbers tried, {}", found.ms, found.tried.len(), found.said().join(" | "));
     }
+
+    let tried = schedule_try_fleet(s.setups(), s.project(), id, "Big", "", &[18, 20, 22, 24, 26]).unwrap();
+    println!("a fleet tried at five numbers: {:.0} ms", tried.ms);
+    let started = std::time::Instant::now();
+    assert!(schedule_trucks_total(s.project(), id).unwrap().is_some_and(|t| t.trucks.is_some()));
+    println!("its total for Compare: {} ms", started.elapsed().as_millis());
 
     // Three of them leaving short of trucks, each on its day: the run is worked out again for each it would leave unfinished.
     let own = named(&s, "Equipment");

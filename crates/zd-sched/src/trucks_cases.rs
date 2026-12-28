@@ -8,11 +8,11 @@
 use zd_core::{Table, TableColumn, TableLevel};
 
 use crate::inputs::tests::{table, text};
-use crate::periods::{TaskSpans, cut};
+use crate::periods::{TaskSpans, cut_run};
 use crate::sequence::{Sequenced, sequence, sequence_with};
 use crate::setup::{Prepared, SetupTables, check};
 use crate::tasks::tests::strip_table;
-use crate::steady::steady_fleet;
+use crate::steady::{steady_fleet, try_fleet};
 use crate::trucks::{TaskTrucks, TruckCut, TruckRun, TruckShare, Want, cut_trucks, how_far, share_at};
 
 const HOUR: f64 = 1e-9;
@@ -186,7 +186,7 @@ impl Ran {
         let spans = TaskSpans { start: &start, finish: &finish, unit: &unit, process: &process, leaf: &leaf, done: &done, hours: &hours, trucks: Some(trucks) };
         let clocks: Vec<_> = self.at.clocks.iter().cloned().map(Some).collect();
         let end = finish.iter().copied().fold(0.0, f64::max);
-        let c = cut(spans, 2, clocks.len(), edges, end, &clocks);
+        let c = cut_run(&self.at, e, Some(&self.trucks), edges, end);
         let done: Vec<f64> = (0..edges.len()).map(|k| c.done.iter().map(|p| p[k]).sum()).collect();
         (done, cut_trucks(spans, clocks.len(), edges, end, &clocks).expect("trucks"))
     }
@@ -672,6 +672,40 @@ fn the_number_found_does_it_and_one_fewer_does_not() {
     c.limit = false;
     let none = steady_fleet(&c.check().prepared.unwrap(), 0, TruckShare::Evenly, &[3.0], &[]).unwrap_err();
     assert!(none.contains("nothing in the schedule loads Trucks"), "{none}");
+}
+
+/// The same two strips ten days for a day: with no limit coal is dug from day 80 to 160, all 960,000 t of it in the 181 days of
+/// the first six months. The second strip's 40 days of coal start on day 128 with 7 trucks, 152 with 6 (29 of them by day
+/// 181), 176 with 5 (5 of them) and 220 with 4, at 12,000 t a day after the first strip's 480,000 t.
+#[test]
+fn a_fleet_tried_has_its_finish_its_early_coal_and_what_the_next_truck_does() {
+    let ready = two_strips("60", TruckShare::Evenly, 240.0).check().prepared.unwrap();
+    let t = try_fleet(&ready, 0, TruckShare::Soonest, &[4, 5, 6, 7]).unwrap();
+    let near = |got: f64, hand: f64, within: f64| assert!((got - hand).abs() < within, "{got} against {hand}");
+    near(t.free_end, 160.0 * 24.0, HOUR);
+    near(t.free_coal.unwrap(), 960_000.0, 1e-3);
+    assert_eq!((t.months, t.tries.len()), (6, 4));
+    for (x, (trucks, later, coal, sooner, more)) in t.tries.iter().zip([(4, 100.0, 480_000.0, 44.0, 60_000.0), (5, 56.0, 540_000.0, 24.0, 288_000.0), (6, 32.0, 828_000.0, 24.0, 132_000.0), (7, 8.0, 960_000.0, 8.0, 0.0)]) {
+        assert_eq!((x.at.trucks, x.at.undone), (trucks, 0));
+        near(x.at.later, later, HOUR);
+        near(x.coal.unwrap(), coal, 1e-3);
+        let (days, tonnes) = x.more.unwrap();
+        near(days, sooner, HOUR);
+        near(tonnes.unwrap(), more, 1e-3);
+    }
+    assert!(try_fleet(&ready, 0, TruckShare::Soonest, &[]).is_err() && try_fleet(&ready, 0, TruckShare::Soonest, &[3, 0]).is_err());
+
+    // LD1 leaves on 15 June, day 165: the second strip's coal is done by then only with enough trucks, so what's short of it isn't said to be sooner.
+    let mut c = two_strips("60", TruckShare::Evenly, 240.0);
+    c.units[2][3] = "2027-06-15";
+    let t = try_fleet(&c.check().prepared.unwrap(), 0, TruckShare::Soonest, &[4, 9]).unwrap();
+    assert!(t.tries[0].at.undone > 0 && t.tries[0].more.is_none() && t.tries[1].at.undone == 0 && t.tries[1].more == Some((0.0, Some(0.0))), "{t:?}");
+
+    // A schedule that loads no coal has none to say.
+    let mut c = case(&[(8_000.0, 0.0)], "4");
+    c.loads = ["waste", ""];
+    let t = try_fleet(&c.check().prepared.unwrap(), 0, TruckShare::Evenly, &[4]).unwrap();
+    assert!(t.free_coal.is_none() && t.tries[0].coal.is_none() && (t.tries[0].more.unwrap().0 - 2.0 / 24.0).abs() < HOUR, "{t:?}");
 }
 
 /// What the Trucks page shows. EX1 digs 10,000 and 30,000 BCM at 1,000 BCM/h into 100 BCM trucks, 20 minutes on strip 1 and 40

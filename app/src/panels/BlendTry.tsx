@@ -3,13 +3,13 @@
  * and what would be made at five prices with where the mix changes. Nothing is written, so the prices typed stay as they
  * are; what came back is kept for this session, and says so once something it was worked from has changed.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { type BlendTries, type BlendView, type ScheduleSetupView, scheduleTryPrices } from '@/bridge';
 import { PanelButton, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { cssColour } from './AnalyseView';
-import { alike, BlendCard, Box, escaped, Swatch, TD, TDN, TH, THN } from './blendKit';
+import { alike, BlendCard, Box, escaped, Seconds, Swatch, TD, TDN, TH, THN } from './blendKit';
 import { type BlendColours, kt, productColour } from './blendSums';
 import { noPriceWords, plainNumber, pricesFor, type PriceSheet, tonnePrice, unpriced } from './priceSums';
 import { useChart } from './ScheduleResults';
@@ -46,16 +46,6 @@ function useReads(view: ScheduleSetupView, by: string): string {
   const ran = (a: Record<string, unknown>) => a.schedule === view.name && !String(a['schedule table'] ?? '').startsWith('blend');
   const reads = (summary?.objects ?? []).filter((o) => parts.has(o.id) || o.kind === 'parameter_table' || (o.kind === 'table' && ran(o.attributes)));
   return `${by}|${reads.map((o) => `${o.id}:${o.revision}`).join()}`;
-}
-
-/** Seconds since, counted on while it's shown. */
-function Seconds({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <>{Math.max(0, Math.round((now - since) / 1000))} s</>;
 }
 
 export function TryPrice({ view, blend, products, sheets, colours }: { view: ScheduleSetupView; blend: BlendView | null; products: readonly string[]; sheets: readonly PriceSheet[]; colours: BlendColours }) {

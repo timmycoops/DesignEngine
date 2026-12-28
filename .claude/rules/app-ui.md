@@ -87,7 +87,8 @@ changes the map here first, in its own decision.
   Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
   check line open one). `useTrucks` is held by the panel, so its tab says `old` from any page; Run stays on it. No limit is
   worked out once a run and the steady numbers once a setup (`Kept`), beside the app; found again by themselves only while
-  quick. Nothing is drawn as current while the run is old. Any demo gives 7 to 8 trucks a waste digger (Tim, 28 December).
+  quick. Try a fleet (TH3) is `TrucksTry.tsx`; `kept.ts` holds what a page works out beside the app. Compare's truck rows are
+  `compareSums.ts`'s, read by `schedule_trucks_total`. Nothing is drawn as current while the run is old. Any demo gives 7 to 8 trucks a waste digger (Tim, 28 December).
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
   `blendKit.tsx`) has eight sheets, Result, Flow, Compare, Products, Prices, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
   and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;

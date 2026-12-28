@@ -152,8 +152,8 @@ pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_
 pub use schedule_blend_price::WORTH_TABLE;
 pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
 pub use schedule_blend_plant::BlendPlant;
-pub use schedule_steady::{SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks};
-pub use schedule_trucks::{LoadingView, NoLimitView, NoTimeView, RowFitsView, TrucksPageView, schedule_no_limit, schedule_trucks_page};
+pub use schedule_steady::{FleetTriesView, FleetTryView, SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks, schedule_try_fleet};
+pub use schedule_trucks::{FleetTotal, LoadingView, NoLimitView, NoTimeView, RowFitsView, TrucksPageView, TrucksRunTotal, TrucksTotal, schedule_no_limit, schedule_trucks_page, schedule_trucks_total};
 pub use schedule_blend_try::{BlendTries, BlendTry, MOST_TRIED, schedule_try_prices};
 pub use schedule_blend_view::{BlendAtPlant, BlendBalance, BlendBeside, BlendCampaign, BlendCoal, BlendCoalAtPlant, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPile, BlendPlanned, BlendPrice, BlendProduct, BlendQuality, BlendRun, BlendSpec, BlendView, BlendWashing, BlendWay, schedule_blend_fractions, schedule_blend_view};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};

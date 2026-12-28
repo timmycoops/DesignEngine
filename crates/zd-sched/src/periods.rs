@@ -16,7 +16,9 @@ use crate::calendar::{Timeline, UnitClock, when};
 use crate::inputs::Fleet;
 use crate::deps::Lag;
 use crate::sequence::{Event, Release, Why};
+use crate::setup::Prepared;
 use crate::tasks::Plan;
+use crate::trucks::{TaskTrucks, TruckRun};
 
 /// How long a period is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -465,6 +467,23 @@ pub struct Cut {
     pub worked: Vec<Vec<f64>>,
     pub operating: Vec<Vec<f64>>,
     pub dug: Vec<usize>,
+}
+
+/// A run cut into periods before it's kept as an output: as [`cut`] cuts the output, with the trucks it was held to where
+/// they limited it.
+pub fn cut_run(ready: &Prepared, events: &[Event], trucks: Option<&TruckRun>, edges: &[f64], end: f64) -> Cut {
+    let plan = &*ready.plan;
+    let of = |f: &dyn Fn(&Event) -> usize| events.iter().map(|e| f(e) as u32).collect::<Vec<u32>>();
+    let hours = |f: &dyn Fn(&Event) -> f64| events.iter().map(f).collect::<Vec<f64>>();
+    let (unit, process, leaf) = (of(&|e| e.unit), of(&|e| plan.tasks[e.task].process), of(&|e| plan.tasks[e.task].row));
+    let (start, finish, worked, done) = (hours(&|e| e.start), hours(&|e| e.finish), hours(&|e| e.worked), hours(&|e| plan.tasks[e.task].quantity));
+    let fleet: Vec<Option<usize>> = events.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
+    let place: Vec<usize> = events.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();
+    let wanted = hours(&|e| e.haul.map_or(0.0, |h| h.trucks));
+    let trucks = trucks.map(|run| TaskTrucks { run, fleet: &fleet, place: &place, wanted: &wanted });
+    let spans = TaskSpans { unit: &unit, process: &process, leaf: &leaf, start: &start, finish: &finish, done: &done, hours: &worked, trucks };
+    let clocks: Vec<_> = ready.clocks.iter().cloned().map(Some).collect();
+    cut(spans, plan.processes.len(), clocks.len(), edges, end, &clocks)
 }
 
 /// Cuts the tasks at the periods' edges (0125, point 2; 0130, S3): a task across an edge is shared by its unit's
