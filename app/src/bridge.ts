@@ -1189,7 +1189,8 @@ export interface TaskWordsView {
   why: string;
 }
 
-export const scheduleResults = (schedule: string) => invoke<ScheduleResultsView | null>('schedule_results', { schedule });
+/** With a `of`, one of its cases by name: the case's own run, worked out and never saved (0137, CL3). So for all that reads a run. */
+export const scheduleResults = (schedule: string, of?: string | null) => invoke<ScheduleResultsView | null>('schedule_results', { schedule, case: of });
 
 /** Whether a scenario is blended (0135), by which periods, what has changed since, and how it's kept up: '' by itself,
  * 'by hand', or 'off'. */
@@ -1487,6 +1488,38 @@ export interface ScheduleCasesView {
   ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited', string[]>>;
 }
 export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
+/** A change one case has and the other hasn't. `alone` and `out` are places in `runs`: the first case with it made (or taken
+ * out) by itself, and the second with it taken back out (or put back). */
+export interface CaseDifference {
+  name: string;
+  /** Whether it's the first case's, so going to the second takes it out. */
+  off: boolean;
+  changes: CaseChange[];
+  said: string[];
+  alone: number;
+  out: number;
+}
+/** A step of the bridge: more than one difference where a run between them can't be made. */
+export interface CaseStep {
+  differences: number[];
+  from: number;
+  to: number;
+}
+/** Two cases side by side (0137, CL3): `runs[0]` is the first and `runs[1]` the second, every measure against the first. */
+export interface CasesCompared {
+  from: string;
+  to: string;
+  runs: CaseRunView[];
+  differences: CaseDifference[];
+  bridge: CaseStep[];
+  coal: string[];
+  waste: string[];
+  /** When each row of the scheduled table is dug out in each, in hours from the first's first day; none where it isn't. */
+  dug: [(number | null)[], (number | null)[]];
+  ms: number;
+}
+/** An empty name is the scenario as it is. */
+export const scheduleCompareCases = (schedule: string, from: string, to: string) => invoke<CasesCompared>('schedule_compare_cases', { schedule, from, to });
 /** A table of the setup, or a parameter table it reads, with the columns a change may be picked on (`numbers`) and those that
  * say which row is which (`keys`), by their place in `columns`. */
 export interface CaseNumbers {
@@ -1602,9 +1635,9 @@ export interface SchedulePickView {
   diggers_note: string | null;
 }
 
-export const schedulePeriodTrace = (schedule: string, what: string, period: number, process: string) => invoke<PeriodTraceView>('schedule_period_trace', { schedule, what, period, process });
+export const schedulePeriodTrace = (schedule: string, what: string, period: number, process: string, of?: string | null) => invoke<PeriodTraceView>('schedule_period_trace', { schedule, case: of, what, period, process });
 /** A picked solid in a schedule; null for one not in its table. */
-export const schedulePick = (schedule: string, solid: string) => invoke<SchedulePickView | null>('schedule_pick', { schedule, solid });
+export const schedulePick = (schedule: string, solid: string, of?: string | null) => invoke<SchedulePickView | null>('schedule_pick', { schedule, case: of, solid });
 /**
  * The scheduled table's solids each leaf of a schedule's last run is, for the Schedule side to play it in the view
  * (decision 0123): a solid's id and its leaf among the results' leaves, and the layers those solids are on.
@@ -1634,8 +1667,8 @@ export interface ScheduleGround extends GroundData {
   ms: number;
 }
 /** Null with no starting surface picked, or not run. */
-export async function scheduleGround(schedule: string): Promise<ScheduleGround | null> {
-  const buffer = await invoke<ArrayBuffer>('schedule_ground', { schedule });
+export async function scheduleGround(schedule: string, of?: string | null): Promise<ScheduleGround | null> {
+  const buffer = await invoke<ArrayBuffer>('schedule_ground', { schedule, case: of });
   if (buffer.byteLength === 0) return null;
   const { header } = headerOf<Omit<ScheduleGround, 'base' | 'first' | 'dropStart' | 'dropZ'>>(buffer);
   const [nodes, drops] = [header.cols * header.rows, header.drops];
@@ -1659,13 +1692,13 @@ export interface ScheduleOutlines {
   ms: number;
 }
 /** Null when not run, or stopped by a later ask; no period stops one still being worked out. */
-export async function scheduleOutlines(schedule: string, every: GroundPeriod | null): Promise<ScheduleOutlines | null> {
-  const buffer = await invoke<ArrayBuffer>('schedule_outlines', { schedule, every });
+export async function scheduleOutlines(schedule: string, every: GroundPeriod | null, of?: string | null): Promise<ScheduleOutlines | null> {
+  const buffer = await invoke<ArrayBuffer>('schedule_outlines', { schedule, case: of, every });
   if (buffer.byteLength === 0) return null;
   const { header, end } = headerOf<Omit<ScheduleOutlines, 'positions'>>(buffer);
   return { ...header, positions: new Float32Array(buffer, 0, end / 4) };
 }
-export const scheduleSolidLeaves = (schedule: string) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule });
+export const scheduleSolidLeaves = (schedule: string, of?: string | null) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule, case: of });
 /**
  * Where a rates row reaches or a unit may dig, on the scheduled table's solids (decision 0123, SS3): each solid shown
  * with its level, 2 strong (the row keeps it; the unit is first choice there), 1 pale (the unit may dig it after another).
@@ -3584,7 +3617,7 @@ let turn = 0;
  * is loaded again. */
 const nextTurn = () => (turn = Math.max(turn + 1, Date.now()));
 /** The schedule the view plays, so the shell knows when each of its solids is dug; null for none. How many it has. */
-export const playDug = (schedule: string | null) => invoke<number>('play_dug', { schedule, turn: nextTurn() });
+export const playDug = (schedule: string | null, of?: string | null) => invoke<number>('play_dug', { schedule, case: of, turn: nextTurn() });
 /** The starting surface the mined-out topography stands in for on show, or null. */
 export const playOver = (surface: string | null) => invoke<void>('play_over', { surface, turn: nextTurn() });
 
@@ -3657,6 +3690,7 @@ export interface BenchConfig {
   schedule: string | null;
   /** With `--play <project.zdp>`, its schedule played on the Schedule side: ready, frames playing, a year scrubbed (0123, SS2). */
   play: string | null;
+  compare: string | null;
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
   release_logic: string | null;

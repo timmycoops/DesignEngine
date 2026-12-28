@@ -23,7 +23,7 @@ use crate::render::{NodeValues, encode_grid, encode_grid_with, encode_levels, en
 use crate::selection;
 use crate::section::{SectionCut, add_selected, pick_on_section, section_groups, snap_on_section};
 use crate::shared::post_shared_buffer;
-use crate::state::{AppInner, AppState, GoneAt, Locked, RunGoing, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
+use crate::state::{AppInner, AppState, GoneAt, KeptPlay, Locked, RunGoing, Running, SolidCaster, TileId, bounds, geometry_key, is_drawn_surface, tile_solids};
 use crate::synthetic::synthetic_topography;
 
 /// The whole project, in place of what the app holds: after a reload, or when a change didn't follow on from what the
@@ -328,15 +328,9 @@ pub async fn schedule_leaf_values(schedule: ObjectId, values: Vec<f64>, state: S
 
 /// A schedule's Results tab (S2): read from the tables its last run wrote; none until it's run.
 #[tauri::command]
-pub async fn schedule_results(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {
+pub async fn schedule_results(schedule: ObjectId, case: Option<String>, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::ScheduleResultsView>, String> {
     let app = state.app.clone();
-    blocking(move || {
-        let mut app = app.lock();
-        let AppInner { session, traces, .. } = &mut *app;
-        live(session, schedule)?;
-        Ok(traces.results(session.project(), schedule)?.map(|v| (*v).clone()))
-    })
-    .await?
+    blocking(move || Ok(run_off_the_lock(&app, schedule, case.as_deref())?.1.map(|v| (*v).clone()))).await?
 }
 
 /// A scenario's blend for its Blend page (decision 0135, CB2): its state, and each period's products and coal.
@@ -417,6 +411,13 @@ pub async fn schedule_case_places(schedule: ObjectId, part: String, row: usize, 
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_places(setups, project, schedule, &part, row)).await
 }
 
+/// Two of a scenario's cases side by side, the bridge between them and when each block is dug in either; an empty name is
+/// the scenario as it is, and nothing is written (0137, CL3).
+#[tauri::command]
+pub async fn schedule_compare_cases(schedule: ObjectId, from: String, to: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::CasesCompared, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_compare_cases(setups, project, schedule, &from, &to)).await
+}
+
 /// What changes would do to a scenario's setup, in words; nothing is run or written (0137, CL2).
 #[tauri::command]
 pub async fn schedule_changes_said(schedule: ObjectId, changes: Vec<zd_commands::builtin::CaseChange>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::ChangeSaid>, String> {
@@ -454,9 +455,12 @@ pub async fn write_csv(path: String, text: String) -> Result<(), String> {
 /// A period's figure for a process traced to the tasks in it, their leaves, the table's rows and the solids, each step
 /// checked (decision 0123, SS4).
 #[tauri::command]
-pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usize, process: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PeriodTraceView, String> {
+pub async fn schedule_period_trace(schedule: ObjectId, case: Option<String>, what: String, period: usize, process: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PeriodTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
+        if let Some(k) = played_case(&app, schedule, case.as_deref())? {
+            return k.traces().period_trace(&k.setups, &k.project, schedule, &what, period, &process);
+        }
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
         traces.period_trace(session.setups(), session.project(), schedule, &what, period, &process).map_err(|e| session.why_no_schedule_view(schedule, e))
@@ -467,9 +471,15 @@ pub async fn schedule_period_trace(schedule: ObjectId, what: String, period: usi
 /// A picked block's leaf in a schedule: its rows, its solids, what the run dug of it and when, and who may dig it
 /// (decision 0123, SS4). None for a solid not in the schedule's table.
 #[tauri::command]
-pub async fn schedule_pick(schedule: ObjectId, solid: ObjectId, state: State<'_, AppState>) -> Result<Option<PickView>, String> {
+pub async fn schedule_pick(schedule: ObjectId, case: Option<String>, solid: ObjectId, state: State<'_, AppState>) -> Result<Option<PickView>, String> {
     let app = state.app.clone();
     blocking(move || {
+        if let Some(k) = played_case(&app, schedule, case.as_deref())? {
+            let mut traces = k.traces();
+            let Some(leaf) = traces.leaf_trace(&k.project, schedule, solid)? else { return Ok(None) };
+            let diggers = traces.diggers(&k.setups, &k.project, schedule, solid)?.unwrap_or_default();
+            return Ok(Some(PickView { leaf, diggers, diggers_note: None }));
+        }
         let mut app = app.lock();
         let AppInner { session, traces, .. } = &mut *app;
         let Some(leaf) = traces.leaf_trace(session.project(), schedule, solid).map_err(|e| session.why_no_schedule_view(schedule, e))? else { return Ok(None) };
@@ -495,23 +505,51 @@ pub struct PickView {
 /// The scheduled table's solids each leaf of a schedule's last run is, and their layers, for the Schedule side to play it
 /// in the view (decision 0123, SS1).
 #[tauri::command]
-pub async fn schedule_solid_leaves(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SolidLeavesView, String> {
+pub async fn schedule_solid_leaves(schedule: ObjectId, case: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::SolidLeavesView, String> {
     let app = state.app.clone();
     blocking(move || {
         // Read off the session: on a large mine it takes seconds, and an edit made meanwhile would wait for it.
-        let (project, results) = run_off_the_lock(&app, schedule)?;
+        let (project, results) = run_off_the_lock(&app, schedule, case.as_deref())?;
         let Some(results) = results else { return Ok(Default::default()) };
         zd_commands::builtin::solid_leaves_of(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
 
-/// The run and the project as they stand, taken under the lock, to be read off it; no run for a schedule not run.
-fn run_off_the_lock(app: &Locked, schedule: ObjectId) -> Result<(Arc<zd_core::Project>, Option<Arc<zd_commands::builtin::ScheduleResultsView>>), String> {
+type Run = (Arc<zd_core::Project>, Option<Arc<zd_commands::builtin::ScheduleResultsView>>);
+
+/// The run and the project as they stand, taken under the lock, to be read off it; no run for a schedule not run. With one
+/// of its cases, that case's run, and the project as it would be with it.
+fn run_off_the_lock(app: &Locked, schedule: ObjectId, case: Option<&str>) -> Result<Run, String> {
+    if let Some(k) = played_case(app, schedule, case)? {
+        let results = k.traces().results(&k.project, schedule)?;
+        return Ok((k.project.clone(), results));
+    }
     let mut app = app.lock();
     let AppInner { session, traces, .. } = &mut *app;
     live(session, schedule)?;
     Ok((session.shared_project(), traces.results(session.project(), schedule)?))
+}
+
+/// A case run to be played, with the app let go while it runs, and kept until the project changes or another is played;
+/// none asked for is none. Two asks at once run it once: the second waits for the first.
+fn played_case(app: &Locked, schedule: ObjectId, case: Option<&str>) -> Result<Option<Arc<KeptPlay>>, String> {
+    let Some(case) = case.map(str::trim).filter(|c| !c.is_empty()) else { return Ok(None) };
+    let one = app.lock().playing_case.clone();
+    let mut kept = one.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (setups, project) = {
+        let app = app.lock();
+        live(&app.session, schedule)?;
+        (app.session.shared_setups(), app.session.shared())
+    };
+    if let Some(k) = kept.as_ref().filter(|k| k.schedule == schedule && k.case.eq_ignore_ascii_case(case) && k.of == project.generation()) {
+        return Ok(Some(k.clone()));
+    }
+    *kept = None;
+    let with_it = zd_commands::builtin::schedule_case_played(&setups, &project, schedule, case).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?;
+    let k = Arc::new(KeptPlay::new(schedule, case, project.generation(), with_it));
+    *kept = Some(k.clone());
+    Ok(Some(k))
 }
 
 /// The most nodes the mined-out topography is drawn on: a finer or a wider one is thinned to no more.
@@ -533,10 +571,10 @@ pub async fn schedule_starting_surface(schedule: ObjectId, state: State<'_, AppS
 /// each node's starting height from the view's origin (`f32`), where its drops start (`u32`, one more than the nodes),
 /// each drop's hour then each drop's height (`f32`), then a JSON header and its length. Empty with no starting surface.
 #[tauri::command]
-pub async fn schedule_ground(schedule: ObjectId, state: State<'_, AppState>) -> Result<Response, String> {
+pub async fn schedule_ground(schedule: ObjectId, case: Option<String>, state: State<'_, AppState>) -> Result<Response, String> {
     let app = state.app.clone();
     blocking(move || {
-        let (project, results) = run_off_the_lock(&app, schedule)?;
+        let (project, results) = run_off_the_lock(&app, schedule, case.as_deref())?;
         let origin = app.lock().origin().unwrap_or([0.0; 3]);
         let Some(results) = results else { return Ok(Response::new(Vec::new())) };
         let ground = zd_commands::builtin::schedule_ground_view(&project, schedule, results, MOST_GROUND_NODES).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?;
@@ -580,7 +618,7 @@ fn end_with_header(mut out: Vec<u8>, header: &Value) -> Vec<u8> {
 /// origin (`f32`), the periods in order, then a JSON header and its length. Asking again, or with no period, stops one
 /// still being worked out, whose own ask then gets nothing.
 #[tauri::command]
-pub async fn schedule_outlines(schedule: ObjectId, every: Option<zd_commands::builtin::EveryPeriod>, state: State<'_, AppState>) -> Result<Response, String> {
+pub async fn schedule_outlines(schedule: ObjectId, case: Option<String>, every: Option<zd_commands::builtin::EveryPeriod>, state: State<'_, AppState>) -> Result<Response, String> {
     let app = state.app.clone();
     blocking(move || {
         let control = Arc::new(zd_commands::RunControl::new());
@@ -589,7 +627,7 @@ pub async fn schedule_outlines(schedule: ObjectId, every: Option<zd_commands::bu
             was.cancel();
         }
         let Some(every) = every else { return Ok(Response::new(Vec::new())) };
-        let (project, results) = run_off_the_lock(&app, schedule)?;
+        let (project, results) = run_off_the_lock(&app, schedule, case.as_deref())?;
         let origin = app.lock().origin().unwrap_or([0.0; 3]);
         let Some(results) = results else { return Ok(Response::new(Vec::new())) };
         match zd_commands::builtin::schedule_outlines_view(&project, schedule, results, every, control) {
@@ -621,7 +659,7 @@ fn encode_outlines(view: &zd_commands::builtin::OutlinesView, origin: [f64; 3]) 
 /// The schedule the view plays, or none: when each of its solids' digging is done, so a snap, a click or a box passes
 /// over a block dug by the play's hour as the view does. Gives how many solids.
 #[tauri::command]
-pub async fn play_dug(schedule: Option<ObjectId>, turn: u64, state: State<'_, AppState>) -> Result<usize, String> {
+pub async fn play_dug(schedule: Option<ObjectId>, case: Option<String>, turn: u64, state: State<'_, AppState>) -> Result<usize, String> {
     let app = state.app.clone();
     blocking(move || {
         {
@@ -633,7 +671,7 @@ pub async fn play_dug(schedule: Option<ObjectId>, turn: u64, state: State<'_, Ap
             app.play.dug = Default::default();
         }
         let Some(schedule) = schedule else { return Ok(0) };
-        let (project, Some(results)) = run_off_the_lock(&app, schedule)? else { return Ok(0) };
+        let (project, Some(results)) = run_off_the_lock(&app, schedule, case.as_deref())? else { return Ok(0) };
         let dug: HashMap<ObjectId, f64> = zd_commands::builtin::schedule_dug_hours(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?.into_iter().collect();
         let count = dug.len();
         let mut app = app.lock();
@@ -3374,6 +3412,8 @@ pub struct BenchConfig {
     blend: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
+    /// With `--compare <project.zdp>`, Compare, Play it and Make a scenario driven on it (0137, CL3). Counts and timings only.
+    compare: Option<String>,
     /// With `--cases`, the Cases page driven on a made-up pit (0137, CL2).
     cases: bool,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
@@ -3456,6 +3496,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
         trucks: args.iter().any(|a| a == "--trucks"),
+        compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),

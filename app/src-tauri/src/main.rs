@@ -116,6 +116,7 @@ fn main() {
             commands::schedule_no_limit,
             commands::schedule_steady_trucks,
             commands::schedule_cases,
+            commands::schedule_compare_cases,
             commands::schedule_case_numbers,
             commands::schedule_case_places,
             commands::schedule_changes_said,

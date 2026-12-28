@@ -610,6 +610,15 @@ def a_scenario_is_limited_by_its_trucks():
     s.run("schedule.run_cases", schedule=scenario)
     five = s.cases("Base")
     assert five["changed"] is None and abs(five["cases"][0]["run"]["measures"]["later"] + 10 / 24) < 1e-6, five
+    # Side by side (CL3): the one change is the whole 10 h between them; made a scenario of its own, it digs in the case's 40 h.
+    both = s.compare_cases("Base", "", "five")
+    hours = [r["figures"]["finish_hour"] for r in both["runs"]]
+    assert abs(hours[1] - hours[0] + 10) < 1e-6 and [(b["from"], b["to"]) for b in both["bridge"]] == [(0, 1)], both
+    assert [round(d[0], 6) for d in both["dug"]] == [50, 40], both["dug"]
+    s.run("schedule.make_case_scenario", schedule=scenario, case="Five", name="Five trucks")
+    own = next(o["id"] for o in s.objects() if o["name"] == "Five trucks")
+    s.run("schedule.run", schedule=own)
+    assert abs(s.output("Five trucks")["columns"]["Finish hour"][0] - 40) < 1e-6
     s.run("schedule.set", schedule=scenario, truck_share="evenly")
     assert s.steady_trucks("Base", fleet="793f")["share"] == "evenly"
 

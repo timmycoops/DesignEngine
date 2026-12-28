@@ -1103,6 +1103,21 @@ Site,2027-01-30,17.5
     }
     let blocks = s.project().objects().find(|o| o.name == "S1 B1").unwrap().layer.to_string();
     assert_eq!(found.layers, [blocks]);
+
+    // Coloured by a number a leaf (Groups, and Compare's days sooner or later): the same solids, one whose words are in
+    // another case of letters with them, and none for a leaf with no number.
+    leaf_solid(&mut s, "s1", "b1", (0.0, 100.0), (600.0, 650.0));
+    let found = zd_commands::builtin::schedule_solid_leaves(s.project(), id).unwrap();
+    let coloured = |values: &[f64]| zd_commands::builtin::leaf_values_by_solid(s.project(), id, values).unwrap();
+    let rows: Vec<f64> = (0..6).map(f64::from).collect();
+    let mut played: Vec<String> = found.ids.clone();
+    let mut painted: Vec<String> = coloured(&rows).iter().map(|(o, _)| o.to_string()).collect();
+    played.sort();
+    painted.sort();
+    assert_eq!((painted.len(), painted), (7, played));
+    let of = |name: &str| coloured(&rows).into_iter().find(|(o, _)| s.project().object(*o).unwrap().name == name).map(|(_, x)| x);
+    assert_eq!((of("S1 B1"), of("s1 b1"), of("S2 B3")), (Some(0.0), Some(0.0), Some(5.0)));
+    assert_eq!(coloured(&[f64::NAN, 1.0, 2.0, 3.0, 4.0, 5.0]).len(), 5, "S1 B1's two have none");
 }
 
 /// Copy (0123, decision 4; 0130, decision 9): the copy schedules the same table with a copy of each part the original

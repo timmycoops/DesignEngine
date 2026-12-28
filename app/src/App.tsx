@@ -284,18 +284,18 @@ export default function App() {
   const viewSettled = useCallback(() => syncRef.current?.settled() ?? Promise.resolve(), []);
   // Each ask to play is numbered: one asked since supersedes it, so a slow read never starts an old play over a new one.
   const playAsked = useRef(0);
-  const playSchedule = useCallback((schedule: string | null) => {
+  const playSchedule = useCallback(async (schedule: string | null, of: string | null = null): Promise<string | null> => {
     const viewport = viewportRef.current;
     const ask = ++playAsked.current;
     if (!schedule || !viewport) {
       viewport?.stopPlay();
       setPlayed(null);
-      return;
+      return null;
     }
     const asked = performance.now();
     // The run read, and the view drawn as the project is: a play readied while the solids' tiles were still loading
     // (a project opened on the Schedule side, a side's own list just put in front) would find none of them.
-    void Promise.all([scheduleResults(schedule), scheduleSolidLeaves(schedule), syncRef.current?.settled()])
+    return Promise.all([scheduleResults(schedule, of), scheduleSolidLeaves(schedule, of), syncRef.current?.settled()])
       .then(([r, s]) => {
         if (ask !== playAsked.current) return;
         // Not run yet: nothing to play, the side says so.
@@ -317,17 +317,24 @@ export default function App() {
         }, PLAY_COLOURS);
         if (got.solids === 0) {
           viewport.stopPlay();
-          setPlayed({ schedule, results: r, solids: 0, layers: 0, ms: 0, tasksOf: () => [], solidLayers: s.layers });
+          setPlayed({ schedule, of, results: r, solids: 0, layers: 0, ms: 0, tasksOf: () => [], solidLayers: s.layers });
           return;
         }
         const tasksOf = (id: string) => {
           const l = leafOf.get(id);
           return l === undefined ? [] : (indexes[l] ?? []);
         };
-        setPlayed({ schedule, results: r, solids: got.solids, layers: got.layers, ms: performance.now() - fetched, tasksOf, solidLayers: s.layers });
-        setStatus({ text: `${r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
+        setPlayed({ schedule, of, results: r, solids: got.solids, layers: got.layers, ms: performance.now() - fetched, tasksOf, solidLayers: s.layers });
+        setStatus({ text: `${of ? `${of}, a case of ${r.name}` : r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
       })
-      .catch((e) => setStatus({ text: String(e), error: true }));
+      .then(() => null)
+      .catch((e) => {
+        if (ask !== playAsked.current) return null;
+        viewport.stopPlay();
+        setPlayed(null);
+        setStatus({ text: String(e), error: true });
+        return String(e);
+      });
   }, []);
 
   /** The reserves field the blocks are coloured by (decision 0075, point 7). */

@@ -683,7 +683,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} />}
+            {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} quiet={quiet} overlayAt={overlayAt} />}
           </NumberMenu>
           {asking && <CaseNumberDialog view={view} page={cases.page} ask={asking} held={blend} onClose={() => setAsking(null)} />}
           {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}

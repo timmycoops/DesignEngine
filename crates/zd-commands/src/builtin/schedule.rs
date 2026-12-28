@@ -137,6 +137,43 @@ pub(crate) fn output_table(ready: &zd_sched::Prepared, events: &[zd_sched::Event
     output
 }
 
+/// What an output is of: the schedule by name and, where it's one of the project's, by id; the table scheduled; and the
+/// setup it was run from, in the project as it stood.
+pub(crate) struct OutputOf<'a> {
+    pub name: &'a str,
+    pub table_object: &'a zd_core::Object,
+    pub project: &'a zd_core::Project,
+    pub setup: &'a zd_core::Schedule,
+    pub schedule: Option<ObjectId>,
+}
+
+/// What a run's output says of itself: the schedule it's of (`schedule`) and that it's its output (`schedule table`), so a
+/// schedule is found by name, and what it was run from.
+pub(crate) fn output_attributes(of: &OutputOf<'_>, ready: &zd_sched::Prepared, done: &zd_sched::Sequenced, trucks: Option<&zd_sched::TruckRun>) -> zd_core::Attributes {
+    let text = |w: String| zd_core::AttrValue::Text(w);
+    let unit_names: Vec<String> = ready.fleet.units.iter().map(|u| u.name.clone()).collect();
+    let mut attributes = zd_core::Attributes::default();
+    attributes.insert(SCHEDULE_ATTRIBUTE.into(), text(of.name.to_string()));
+    attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), text(OUTPUT_TABLE.into()));
+    attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(of.table_object.revision)));
+    attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), text(of.table_object.id.to_string()));
+    attributes.insert(PATHS_RAN_ATTRIBUTE.into(), text(super::schedule_path_tasks::paths_ran(&unit_names, &ready.reach)));
+    attributes.insert(SETUP_RAN_ATTRIBUTE.into(), text(super::schedule_path_tasks::setup_ran(of.project, of.setup)));
+    let stays = stays_of(ready, &done.waits);
+    if !stays.is_empty() {
+        attributes.insert(PATH_STAYS_ATTRIBUTE.into(), text(serde_json::to_string(&stays).unwrap_or_default()));
+    }
+    attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), text(zd_sched::clocks_words(&unit_names, &ready.clocks)));
+    if let Some(t) = trucks {
+        attributes.insert(TRUCKS_RAN_ATTRIBUTE.into(), text(t.words()));
+    }
+    // A schedule's output is its own (0130, decision 1): out of the Library, deleted with it.
+    if let Some(id) = of.schedule {
+        attributes.insert(zd_core::recipe::OWNER.into(), text(id.to_string()));
+    }
+    attributes
+}
+
 pub struct RunSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -635,16 +672,7 @@ impl Command for RunSchedule {
 
         let output = output_table(ready, events);
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
-        let unit_names: Vec<String> = fleet.units.iter().map(|u| u.name.clone()).collect();
 
-        // Every process's work adds back to the table's total: taken from it, never worked out again. The output says
-        // the schedule it's of (`schedule`) and that it's its output (`schedule table`), so a schedule is found by name.
-        let mut attributes = zd_core::Attributes::default();
-        attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
-        attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(OUTPUT_TABLE.into()));
-        attributes.insert(SCHEDULED_REVISION_ATTRIBUTE.into(), zd_core::AttrValue::Number(f64::from(table_object.revision)));
-        attributes.insert(SCHEDULED_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(table_object.id.to_string()));
-        attributes.insert(PATHS_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(super::schedule_path_tasks::paths_ran(&unit_names, &ready.reach)));
         let setup = zd_core::Schedule {
             table: Some(picked.table),
             processes: Some(picked.processes),
@@ -662,19 +690,9 @@ impl Command for RunSchedule {
             truck_share: share_kept(picked.truck_share).into(),
             ..Default::default()
         };
-        attributes.insert(SETUP_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(super::schedule_path_tasks::setup_ran(inputs.project(), &setup)));
-        let stays = stays_of(ready, &done.waits);
-        if !stays.is_empty() {
-            attributes.insert(PATH_STAYS_ATTRIBUTE.into(), zd_core::AttrValue::Text(serde_json::to_string(&stays).unwrap_or_default()));
-        }
-        attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), zd_core::AttrValue::Text(zd_sched::clocks_words(&unit_names, clocks)));
-        if let Some(t) = &trucks_ran {
-            attributes.insert(TRUCKS_RAN_ATTRIBUTE.into(), zd_core::AttrValue::Text(t.words()));
-        }
-        // A schedule's output is its own (0130, decision 1): out of the Library, deleted with it.
-        if let Some(id) = picked.schedule {
-            attributes.insert(zd_core::recipe::OWNER.into(), zd_core::AttrValue::Text(id.to_string()));
-        }
+        // Every process's work adds back to the table's total: taken from it, never worked out again.
+        let ran = OutputOf { name, table_object, project: inputs.project(), setup: &setup, schedule: picked.schedule };
+        let attributes = output_attributes(&ran, ready, &done, trucks_ran.as_ref());
         let mine = |o: &&std::sync::Arc<zd_core::Object>, what: &str| {
             matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, what)
         };

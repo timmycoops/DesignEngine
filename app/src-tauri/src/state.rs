@@ -106,10 +106,33 @@ pub struct AppInner {
     /// What the Schedule side's results, traces and picks read of a schedule's run, kept until the project changes
     /// (decision 0123, SS4).
     pub traces: zd_commands::builtin::TraceCache,
+    /// The case played in place of its scenario's own run (0137, CL3), behind its own lock so it's run once with the app let go.
+    pub playing_case: Arc<Mutex<Option<Arc<KeptPlay>>>>,
     /// What a schedule playing in the view takes off show, for snaps and picks to pass over too (decision 0123, SS6).
     pub play: Played,
     /// The period outlines last asked for, to stop them once others are.
     pub outlining: Option<Arc<RunControl>>,
+}
+
+/// A scenario's case run to be played: the project as it would be with it, never saved, and what's read of its run.
+pub struct KeptPlay {
+    pub schedule: ObjectId,
+    pub case: String,
+    /// The project it was made from, by its generation: any other and it's run again.
+    pub of: u64,
+    pub project: Arc<zd_core::Project>,
+    pub setups: zd_commands::builtin::SetupCache,
+    traces: Mutex<zd_commands::builtin::TraceCache>,
+}
+
+impl KeptPlay {
+    pub fn new(schedule: ObjectId, case: &str, of: u64, project: zd_core::Project) -> Self {
+        KeptPlay { schedule, case: case.into(), of, project: Arc::new(project), setups: Default::default(), traces: Default::default() }
+    }
+
+    pub fn traces(&self) -> MutexGuard<'_, zd_commands::builtin::TraceCache> {
+        self.traces.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// While a schedule plays: the hour each of its solids is dug by, and the starting surface its mined-out topography
@@ -195,7 +218,7 @@ fn next_log_session() -> u64 {
 impl AppInner {
     pub fn new(session: Session, path: Option<PathBuf>) -> Self {
         let locked_by = session.locked_by();
-        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default(), play: Played::default(), outlining: None }
+        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default(), playing_case: Default::default(), play: Played::default(), outlining: None }
     }
 
     pub fn handle(&mut self) -> u32 {

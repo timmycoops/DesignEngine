@@ -67,6 +67,8 @@ mod schedule_blend_price;
 mod schedule_blend_run;
 mod schedule_blend_try;
 mod schedule_steady;
+mod schedule_case_compare;
+mod schedule_case_made;
 mod schedule_case_picks;
 pub(crate) mod schedule_case_rows;
 mod schedule_cases;
@@ -159,6 +161,8 @@ pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, Blend
 pub use schedule_blend_plant::BlendPlant;
 pub use schedule_case_picks::{CaseNumbers, CasePlace, ChangeSaid, schedule_case_numbers, schedule_case_places, schedule_changes_said};
 pub use schedule_case_rows::CaseChange;
+pub use schedule_case_compare::{CaseDifference, CaseStep, CasesCompared, schedule_compare_cases};
+pub use schedule_case_made::{MakeCaseScenario, MakeCaseScenarioParams, schedule_case_played};
 pub use schedule_cases::{CASE_MONTHS_TABLE, CASE_RUNS_TABLE, CaseFigures, CaseKind, CaseMeasures, CaseRun, CaseRunView, CaseSeries, CaseView, LeverView, RunCases, RunCasesParams, ScheduleCasesView, schedule_case_output, schedule_cases, schedule_try_changes};
 pub use schedule_steady::{FleetTriesView, FleetTryView, SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks, schedule_try_fleet};
 pub use schedule_trucks::{FleetTotal, LoadingView, NoLimitView, NoTimeView, RowFitsView, TrucksPageView, TrucksRunTotal, TrucksTotal, schedule_no_limit, schedule_trucks_page, schedule_trucks_total};
@@ -347,6 +351,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Reserves, PeriodPolygons);
     registry.register(Module::Reserves, NewSchedule);
     registry.register(Module::Reserves, CopySchedule);
+    registry.register(Module::Reserves, MakeCaseScenario);
     registry.register(Module::Reserves, SetSchedule);
     registry.register(Module::Reserves, MakePart);
     registry.register(Module::Reserves, OwnParts);

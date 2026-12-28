@@ -3,7 +3,7 @@
  * by how much each moves it, how a change is said, and the rows an edit of the levers or the cases writes. Pure, so the app's
  * tests read it without the page.
  */
-import type { CaseChange, CaseNumbers, CasePlace, CaseRunView, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
+import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CasesCompared, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
 import type { MeasureKey } from '../workspace/casesSheet.ts';
 import { fmt } from './format.ts';
 
@@ -34,7 +34,7 @@ export interface Measure {
   unit: string;
   over: number;
 }
-export function measureOf(view: ScheduleCasesView, key: MeasureKey): Measure {
+export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: MeasureKey): Measure {
   const words = MEASURE_WORDS[key];
   // Waste is in place, so a cubic metre of it is a BCM; a thousand of them written km3 would be cubic kilometres.
   const said = view.base?.figures?.done.find((d) => view.waste.some((n) => same(n, d.name)))?.unit.trim() ?? '';
@@ -176,6 +176,140 @@ export function leverLead(rows: LeverRow[], m: Measure): Said {
   const ends = [top.low, top.high].filter((e) => e.d !== null).flatMap((e, k) => [plain(`${k ? ', ' : ': '}${e.words} gives `), strong(apartWords(m, e.d))]);
   const none = ran.filter((r) => r.swing < top.swing / 50 || nothing(m, r.swing)).map((r) => r.name);
   return [plain('This plan moves the most with '), strong(top.name), ...ends, plain(`.${none.length ? ` It hardly moves with ${orList(none)}.` : ''}`)];
+}
+
+// ---- Two cases side by side (CL3) -------------------------------------------------------------------------------------
+
+const dayOf = (stamp: string) => Date.parse(`${stamp.slice(0, 10)}T00:00:00Z`) / 86_400_000;
+const ends = (r: CaseRunView) => (r.figures ? dayOf(r.figures.start) + r.figures.finish_hour / 24 : null);
+/** How far one run is from another, neither of them the scenario as it is; as `apart`, none with other tasks left undone. */
+export function between(m: Measure, a: CaseRunView, b: CaseRunView): number | null {
+  if (m.key !== 'finish') return apart(m, a, b);
+  const [x, y] = [ends(a), ends(b)];
+  return x === null || y === null || a.figures?.undone !== b.figures?.undone ? null : y - x;
+}
+/** Where a run sits along the bridge: its own value, a finish by its day. */
+const placeOf = (m: Measure, r: CaseRunView) => (m.key === 'finish' ? ends(r) : valueOf(m, r));
+
+/** A difference in a few words: `Trucks +6`; `Without trucks +6` where going to the second takes it out. */
+export function differenceWords(d: CaseDifference): string {
+  const w = d.changes.length === 1 ? changeWords(d.changes[0]) : d.name || d.changes.map(changeWords).join(', ');
+  return d.off ? `Without ${lower(w)}` : w;
+}
+export interface BridgeRow {
+  words: string;
+  /** The run it lands on, and how far from the one before; the two ends have no step of their own. */
+  run: CaseRunView;
+  from: number | null;
+  to: number | null;
+  d: number | null;
+  end: boolean;
+  /** What its changes did to the setup. */
+  said: string[];
+}
+/** The bridge: the first case, each step, the second. */
+export function bridgeRows(c: CasesCompared, m: Measure, names: [string, string]): BridgeRow[] {
+  const end = (k: number, words: string): BridgeRow => ({ words, run: c.runs[k], from: placeOf(m, c.runs[k]), to: placeOf(m, c.runs[k]), d: null, end: true, said: [] });
+  const steps = c.bridge.map((s): BridgeRow => {
+    const its = s.differences.map((k) => c.differences[k]);
+    const [a, b] = [c.runs[s.from], c.runs[s.to]];
+    return { words: its.map(differenceWords).join(' and '), run: b, from: placeOf(m, a), to: placeOf(m, b), d: between(m, a, b), end: false, said: its.flatMap((d) => d.said) };
+  });
+  return [end(0, names[0]), ...steps, end(1, names[1])];
+}
+export interface Worth {
+  words: string;
+  said: string[];
+  /** In the first case by itself, and taken back out of the second. */
+  alone: CaseRunView;
+  out: CaseRunView;
+  aloneBy: number | null;
+  outBy: number | null;
+}
+export const worthOf = (c: CasesCompared, m: Measure): Worth[] =>
+  c.differences.map((d) => {
+    const [alone, out] = [c.runs[d.alone], c.runs[d.out]];
+    return { words: differenceWords(d), said: d.said, alone, out, aloneBy: between(m, c.runs[0], alone), outBy: between(m, c.runs[1], out) };
+  });
+
+/** How the second stands against the first, which change did the most, and the one that hangs the most on the others. */
+export function compareLead(c: CasesCompared, m: Measure, names: [string, string]): Said {
+  const [a, b] = names;
+  if (!c.differences.length) return [strong(a), plain(' and '), strong(b), plain(same(a, b) ? ' are the same case. Pick two that differ.' : ' make the same changes. Pick two that differ.')];
+  const d = between(m, c.runs[0], c.runs[1]);
+  const by = apartWords(m, d, c.runs[0], c.runs[1]);
+  const first: Said = d === null ? [strong(b), plain(': '), strong(by), plain(` against ${a}.`)] : nothing(m, d) ? [strong(b), plain(` moves ${lower(m.words)} by nothing against ${a}.`)] : [strong(b), plain(m.key === 'finish' ? ' ends ' : ' gives '), strong(by), plain(` ${/(later|sooner|more|less|higher|lower)$/.test(by) ? 'than' : 'against'} ${a}.`)];
+  const steps = bridgeRows(c, m, names).filter((r) => !r.end);
+  const big = [...steps].sort((x, y) => Math.abs(y.d ?? 0) - Math.abs(x.d ?? 0))[0];
+  const most: Said = steps.length > 1 && big?.d && !nothing(m, big.d) ? [plain(' '), strong(big.words), plain(' does the most, '), strong(apartWords(m, big.d)), plain('.')] : [];
+  // Worth one thing by itself and another among the rest: more than a twentieth of the whole apart.
+  const gap = worthOf(c, m)
+    .flatMap((w) => (w.aloneBy === null || w.outBy === null ? [] : [{ ...w, g: Math.abs(-w.outBy - w.aloneBy) }]))
+    .sort((x, y) => y.g - x.g)[0];
+  // The change just said to do the most, worth by itself what it does there: only what undoing it does is news.
+  const again = most.length > 0 && gap && same(gap.words, big.words) && apartWords(m, gap.aloneBy) === apartWords(m, big.d);
+  const hangs: Said = c.differences.length > 1 && gap && !nothing(m, gap.g) && gap.g > Math.abs(d ?? 0) / 20 ? [...(again ? [plain(` Undo it in ${b} and that's `)] : [plain(' '), strong(gap.words), plain(' on its own gives '), strong(apartWords(m, gap.aloneBy)), plain(`; undo it in ${b} and that's `)]), strong(apartWords(m, gap.outBy)), plain('.')] : [];
+  return [...first, ...most, ...hangs];
+}
+
+/** What can be read by month: each process's work, then the reporting fields. */
+export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => [...(r.figures?.done ?? []), ...(r.figures?.fields ?? [])].map((s) => s.name)))];
+const MONTH = new Intl.DateTimeFormat('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** One of them in both, month by month of the calendar, as either may start or end before the other. */
+export function monthsOf(c: CasesCompared, name: string): { months: string[]; unit: string; of: [(number | null)[], (number | null)[]] } {
+  const read = c.runs.slice(0, 2).map((r) => {
+    const s = [...(r.figures?.done ?? []), ...(r.figures?.fields ?? [])].find((x) => x.name === name);
+    return { unit: s?.unit ?? '', at: new Map((r.figures?.from ?? []).map((f, k) => [f.slice(0, 7), s?.months[k] ?? null])) };
+  });
+  const months = [...new Set(read.flatMap((r) => [...r.at.keys()]))].sort();
+  return { months: months.map((k) => MONTH.format(Date.parse(`${k}-01T00:00:00Z`))), unit: read[0].unit || read[1]?.unit || '', of: [months.map((k) => read[0].at.get(k) ?? null), months.map((k) => read[1]?.at.get(k) ?? null)] };
+}
+
+export type DugKind = 'sooner' | 'later' | 'same' | 'first' | 'second' | 'none';
+/** The pit's colours: sooner and later from pale to full by how many days, and what only one of them digs. */
+export const DUG_COLOURS = { sooner: 0x1f5fa8, later: 0xc4622d, same: 0xdfe3e8, first: 0x4b5563, second: 0x7c4fb0 };
+/** When a row is dug in the second against the first: days, and which it is. */
+export function dugApart(c: CasesCompared, row: number): { kind: DugKind; days: number } {
+  const [a, b] = [c.dug[0][row] ?? null, c.dug[1][row] ?? null];
+  if (a === null || b === null) return { kind: a === null ? (b === null ? 'none' : 'second') : 'first', days: 0 };
+  const days = (b - a) / 24;
+  return { kind: days < -0.5 ? 'sooner' : days > 0.5 ? 'later' : 'same', days };
+}
+export interface PitApart {
+  count: Record<DugKind, number>;
+  /** The most days either way. */
+  sooner: number;
+  later: number;
+  /** A row's colour; none for one neither digs. */
+  colour: (row: number) => number | null;
+}
+export function pitApart(c: CasesCompared): PitApart {
+  const all = c.dug[0].map((_, r) => dugApart(c, r));
+  const count: Record<DugKind, number> = { sooner: 0, later: 0, same: 0, first: 0, second: 0, none: 0 };
+  let [sooner, later] = [0, 0];
+  for (const { kind, days } of all) {
+    count[kind]++;
+    sooner = Math.max(sooner, -days);
+    later = Math.max(later, days);
+  }
+  // A week is the least that shows at full: a day or two apart stays pale.
+  const most = Math.max(7, sooner, later);
+  const mixed = (to: number, t: number) => [16, 8, 0].reduce((out, s) => out + (Math.round(((DUG_COLOURS.same >> s) & 255) + (((to >> s) & 255) - ((DUG_COLOURS.same >> s) & 255)) * t) << s), 0);
+  const colour = (row: number) => {
+    const { kind, days } = all[row] ?? { kind: 'none', days: 0 };
+    if (kind === 'none') return null;
+    return kind === 'sooner' || kind === 'later' ? mixed(DUG_COLOURS[kind], 0.2 + 0.8 * (Math.abs(days) / most)) : DUG_COLOURS[kind];
+  };
+  return { count, sooner, later, colour };
+}
+/** When a row is dug in both, in words: `12 Mar 2028 in Base, 2 Feb 2028 in Dig harder, 39 days sooner`. */
+export function dugWords(c: CasesCompared, row: number, names: [string, string]): string {
+  const start = c.runs[0].figures?.start ?? '';
+  const day = (h: number | null | undefined) => (h === null || h === undefined ? 'not dug' : DAY.format((dayOf(start) + h / 24) * 86_400_000));
+  const { kind, days } = dugApart(c, row);
+  if (kind === 'none') return 'not dug in either';
+  const n = Math.round(Math.abs(days));
+  return `${day(c.dug[0][row])} in ${names[0]}, ${day(c.dug[1][row])} in ${names[1]}${kind === 'same' ? ', the same' : kind === 'sooner' || kind === 'later' ? `, ${fmt(n)} day${n === 1 ? '' : 's'} ${kind}` : ''}`;
 }
 
 // ---- Rows an edit writes ----------------------------------------------------------------------------------------------

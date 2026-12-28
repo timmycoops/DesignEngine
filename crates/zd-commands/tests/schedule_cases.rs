@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, CaseKind, CasePlace, CaseRunView, schedule_case_numbers, schedule_case_output, schedule_case_places, schedule_cases, schedule_changes_said, schedule_results, schedule_setup, schedule_try_changes};
+use zd_commands::builtin::{CaseChange, CaseKind, CasePlace, CaseRunView, schedule_case_numbers, schedule_case_output, schedule_case_places, schedule_case_played, schedule_cases, schedule_changes_said, schedule_compare_cases, schedule_results, schedule_setup, schedule_try_changes};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -268,11 +268,8 @@ fn typed(s: &mut Session, id: ObjectId, part: &str, cells: &[(usize, &str, &str)
 
 type Typed = Box<dyn Fn(&mut Session, ObjectId)>;
 
-/// Every kind of change, each case's output against the output of the scenario with the same changes typed in and run:
-/// every task, every column, to the last digit, and its figures by month against that run's results. All run on one
-/// scenario, one after another, so none leaves anything behind for the next.
-#[test]
-fn a_case_digs_what_the_scenario_with_its_changes_typed_in_digs() {
+/// Every kind of change, named, and the same typed into the setup.
+fn every_kind() -> Vec<(&'static str, Vec<CaseChange>, Vec<Typed>)> {
     let cells = |part: &'static str, cells: &'static [(usize, &'static str, &'static str)]| -> Typed { Box::new(move |s, id| typed(s, id, part, cells)) };
     let parameters = |name: &'static str, csv: &'static str| -> Typed {
         Box::new(move |s, _| {
@@ -280,7 +277,7 @@ fn a_case_digs_what_the_scenario_with_its_changes_typed_in_digs() {
             s.run("parameters.save", json!({ "name": name, "table": table, "csv": csv })).unwrap();
         })
     };
-    let all: Vec<(&str, Vec<CaseChange>, Vec<Typed>)> = vec![
+    vec![
         ("none", vec![], vec![]),
         ("a typed rate by a per cent", vec![of("rates", "unit: EX2", "rate", "by %", "10")], vec![cells("rates", &[(2, "rate", "990"), (3, "rate", "957")])]),
         ("a rate that's a column", vec![of("Rates", "unit: EX1", "rate", "by %", "-12.5")], vec![cells("rates", &[(1, "rate", "dig × 0.875")])]),
@@ -314,7 +311,15 @@ fn a_case_digs_what_the_scenario_with_its_changes_typed_in_digs() {
             vec![of("rates", "unit: EX1", "rate", "by %", "10"), of("rates", "unit: EX1", "rate", "by", "-20"), of("Dig rates", "", "bcm_per_hour", "by %", "10"), of("dependencies", "row: 4", "lag", "to", "2 days")],
             vec![cells("rates", &[(1, "rate", "dig × 1.1 - 20")]), parameters("Dig rates", "when Strip,bcm_per_hour\nS1-S3,1111\nS4-S6,803\n"), cells("dependencies", &[(4, "lag", "2 days")])],
         ),
-    ];
+    ]
+}
+
+/// Every kind of change, each case's output against the output of the scenario with the same changes typed in and run:
+/// every task, every column, to the last digit, and its figures by month against that run's results. All run on one
+/// scenario, one after another, so none leaves anything behind for the next.
+#[test]
+fn a_case_digs_what_the_scenario_with_its_changes_typed_in_digs() {
+    let all = every_kind();
 
     let (s, id) = pit();
     let sets: Vec<Vec<CaseChange>> = all.iter().map(|(_, c, _)| c.clone()).collect();
@@ -518,6 +523,152 @@ fn a_number_is_picked_with_the_rows_it_may_be_made_to() {
     assert_eq!(view(&s).to_run, 6, "the scenario changed, so all of them");
 }
 
+/// By hand, on the mine of one block, which ends at 49.6 h as it is (above): the bridge from it to a rate 10 % up and a truck
+/// more. The rate moves nothing, the trucks holding it; the truck then ends it at 40 h, 9.6 h sooner. By itself the truck gives
+/// the same 9.6, taken back out it costs them, and the rate is worth nothing either way. Days to a millionth of an hour.
+#[test]
+fn two_cases_are_bridged_change_by_change() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let cases = part(&mut s, id, "cases");
+    rows(
+        &mut s,
+        cases,
+        &CASES,
+        &[
+            &["Both", "Faster loader", "rates", "unit: LD1", "rate", "by %", "10"],
+            &["Both", "A truck more", "trucks", "", "trucks", "by", "1"],
+            &["No limit", "Faster loader", "rates", "unit: LD1", "rate", "by %", "10"],
+            &["No limit", "Off", "settings", "", "truck limit", "to", "off"],
+            &["Second loader", "Its rate", "rates", "unit: LD1", "rate", "to", "0"],
+            &["Second loader", "LD2", "equipment", "unit: LD1", "", "add like", "LD2"],
+            &["Second loader", "Its own rate", "rates", "unit: LD2", "rate", "to", "800"],
+            &["Same again", "", "Rates", "unit: LD1", "rate", "by %", "10"],
+            &["Same again", "", "trucks", "", "trucks", "by", "1"],
+            &["Gone", "", "rates", "unit: LD7", "rate", "to", "900"],
+        ],
+    );
+    let compare = |s: &Session, a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b).unwrap();
+    let hours = |c: &zd_commands::builtin::CasesCompared, k: usize| c.runs[k].run.figures.as_ref().unwrap().finish_hour;
+
+    let c = compare(&s, "", "both");
+    near(hours(&c, 0), 49.6, 1e-6);
+    near(hours(&c, 1), 40.0, 1e-6);
+    let steps: Vec<(Vec<usize>, f64)> = c.bridge.iter().map(|b| (b.differences.clone(), hours(&c, b.to) - hours(&c, b.from))).collect();
+    assert_eq!(steps.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), [[0], [1]]);
+    near(steps[0].1, 0.0, 1e-6);
+    near(steps[1].1, -9.6, 1e-6);
+    assert_eq!((c.bridge[0].from, c.bridge[1].to), (0, 1), "it starts on the first and lands on the second");
+    assert_eq!(c.differences.iter().map(|d| (d.name.as_str(), d.off)).collect::<Vec<_>>(), [("Faster loader", false), ("A truck more", false)]);
+    assert_eq!(c.differences[0].said, ["Rates: rate 1000 to 1100"]);
+    for (d, (alone, out)) in c.differences.iter().zip([(0.0, 0.0), (-9.6, 9.6)]) {
+        near(hours(&c, d.alone) - hours(&c, 0), alone, 1e-6);
+        near(hours(&c, d.out) - hours(&c, 1), out, 1e-6);
+    }
+    assert_eq!(c.runs.len(), 4, "each run once: neither, both, and either alone");
+    near(c.dug[0][0].unwrap(), 49.6, 1e-6);
+    near(c.dug[1][0].unwrap(), 40.0, 1e-6);
+    near(c.runs[1].measures.as_ref().unwrap().later.unwrap(), -0.4, 1e-6);
+
+    // The faster loader is in both, so only what differs is a step: the truck out, then the limit off. With no limit it digs
+    // 1,100 t/h all the way: 36.363636 h.
+    let c = compare(&s, "Both", "No limit");
+    assert_eq!(c.differences.iter().map(|d| (d.name.as_str(), d.off)).collect::<Vec<_>>(), [("A truck more", true), ("Off", false)]);
+    c.bridge.iter().zip([(40.0, 49.6), (49.6, 40_000.0 / 1_100.0)]).for_each(|(b, (from, to))| {
+        near(hours(&c, b.from), from, 1e-6);
+        near(hours(&c, b.to), to, 1e-6);
+    });
+    near(hours(&c, c.differences[0].out), 40_000.0 / 1_100.0, 1e-6);
+
+    // LD1 with no rate leaves nobody to dig, so that step is made with the one after, which adds a loader; and LD2's rate can't
+    // be set without it, nor can it be taken out from under its rate.
+    let c = compare(&s, "", "Second loader");
+    assert_eq!(c.bridge.iter().map(|b| b.differences.clone()).collect::<Vec<_>>(), [vec![0, 1, 2]]);
+    assert_eq!((c.bridge[0].from, c.bridge[0].to), (0, 1));
+    near(hours(&c, 1), 50.0, 1e-6);
+    let why = |k: usize| c.runs[k].run.refused.clone().unwrap_or_default();
+    assert_eq!(why(c.differences[2].alone), "Its own rate: no row of Rates is unit: LD2 now");
+    assert_eq!(why(c.differences[1].out), "Its own rate: no row of Rates is unit: LD2 now");
+    assert!(!why(c.differences[0].alone).is_empty());
+
+    // The same changes under no name, and a case against itself, are no steps at all.
+    for (a, b) in [("Both", "Same again"), ("Both", "Both"), ("", "")] {
+        let c = compare(&s, a, b);
+        assert!(c.differences.is_empty() && c.bridge.is_empty(), "{a} to {b}");
+        assert_eq!(hours(&c, c.runs.len() - 1), hours(&c, 0));
+    }
+    let refused = |a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b).unwrap_err();
+    assert_eq!(refused("", "Gone"), "Base, Gone: no row of Rates is unit: LD7 now");
+    assert_eq!(refused("Nope", ""), "Base has no case Nope");
+}
+
+/// Every kind of change made a case, then played, and made a scenario of its own and run: each output is the case's own, every
+/// task and every column to the last digit. The scenario it came from, its inputs and the parameter tables are left as they were.
+#[test]
+fn a_case_made_a_scenario_or_played_digs_the_same() {
+    let (mut s, id) = pit();
+    let all: Vec<_> = every_kind().into_iter().filter(|(_, c, _)| !c.is_empty()).collect();
+    let cases = part(&mut s, id, "cases");
+    let written: Vec<Vec<&str>> = all.iter().flat_map(|(name, changes, _)| changes.iter().map(move |c| vec![*name, "", c.part.as_str(), c.place.as_str(), c.column.as_str(), c.how.as_str(), c.to.as_str()])).collect();
+    s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": written })).unwrap();
+    let before: Vec<(ObjectId, u32)> = s.project().objects().map(|o| (o.id, o.revision)).collect();
+    let mut made = 0;
+    for (what, changes, _) in &all {
+        let case = schedule_case_output(s.setups(), s.project(), id, changes).unwrap();
+        let same = |t: &Table, how: &str| {
+            assert_eq!(t.columns.len(), case.columns.len(), "{what}, {how}");
+            t.columns.iter().zip(&case.columns).for_each(|(a, b)| assert!(a == b, "{what}, {how}: {} differs", a.name));
+        };
+
+        let generation = s.project().generation();
+        let played = schedule_case_played(s.setups(), s.project(), id, what).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let output = played.objects().find(|o| o.name == "Base output").unwrap_or_else(|| panic!("{what}: no output"));
+        let Body::Table(t) = &output.body else { panic!("a table") };
+        same(t, "played");
+        let r = schedule_results(&played, id).unwrap().unwrap();
+        assert_eq!(r.tasks.start.len(), case.rows(), "{what}");
+        assert_eq!(s.project().generation(), generation, "nothing is saved");
+
+        let name = format!("Plan of {what}");
+        let run = s.run("schedule.make_case_scenario", json!({ "schedule": id, "case": what, "name": name }));
+        // A formula of the reserves table reads its rates by the table itself, which every scenario shares.
+        if changes.iter().any(|c| c.part == "Dig rates") {
+            let e = run.unwrap_err().to_string();
+            assert!(e.contains(&format!("{what} changes Dig rates, which a formula in Reserves reads")), "{e}");
+            continue;
+        }
+        run.unwrap_or_else(|e| panic!("{what}: {e}"));
+        let new = named(&s, &name);
+        s.run("schedule.run", json!({ "schedule": new })).unwrap_or_else(|e| panic!("{what}, made: {e}"));
+        // Its reasons name the table they read, its own copy where the case changes a parameter table: the one word that's its own.
+        let mut output = table(&s, &format!("{name} output"));
+        for c in output.columns.iter_mut().filter(|c| c.name == "Why") {
+            if let ColumnValues::Text(v) = &mut c.values {
+                v.iter_mut().flatten().for_each(|w| *w = w.replace(&format!("Area settings, {name}"), "Area settings"));
+            }
+        }
+        same(&output, "made a scenario");
+        assert!(schedule_setup(s.project(), new).unwrap().parts.iter().find(|p| p.part == "cases").unwrap().id.is_none(), "{what}: the cases stay with Base");
+        made += 1;
+    }
+    assert_eq!(made, all.len() - 2);
+    for (id, revision) in before {
+        assert_eq!(s.project().object(id).unwrap().revision, revision, "{} is as it was", s.project().object(id).unwrap().name);
+    }
+
+    // What every scenario shares is copied for the one that changes it, and its cells name the copy.
+    let name = "Plan of that lag at its table";
+    assert!(words(&table(&s, &format!("{name} dependencies"))).1.iter().flatten().any(|w| w == &format!("Area settings, {name} › lag_days")));
+    assert_ne!(reads(&s, named(&s, "Plan of a calendar"), "calendars"), reads(&s, id, "calendars"));
+    assert_eq!(reads(&s, named(&s, "Plan of a path"), "calendars"), reads(&s, id, "calendars"));
+
+    let refused = |s: &mut Session, case: &str, name: &str| s.run("schedule.make_case_scenario", json!({ "schedule": id, "case": case, "name": name })).unwrap_err().to_string();
+    assert!(refused(&mut s, "a path", "base").contains("there's already something called base"));
+    assert!(refused(&mut s, "", "New").contains("as it is it's a scenario already"));
+    assert!(refused(&mut s, "Nope", "New").contains("Base has no case Nope"));
+    assert!(refused(&mut s, "a path", " ").contains("give the scenario a name"));
+}
+
 /// Fifty cases of a pit the size of the large mine, 280,000 tasks: how long side by side, against one run. Run with `cargo test --release -p
 /// zd-commands --test schedule_cases -- --ignored timing --nocapture`.
 #[test]
@@ -566,4 +717,12 @@ fn timing_fifty_cases_at_the_large_mine_s_size() {
     let started = std::time::Instant::now();
     let view = schedule_cases(s.setups(), s.project(), id).unwrap();
     println!("the view: {:.0} ms, {} cases", started.elapsed().as_secs_f64() * 1e3, view.cases.len());
+
+    let three = [["C", "Rate", "rates", "process: Waste dig", "rate", "by %", "10"], ["C", "Trucks", "trucks", "", "trucks", "by", "6"], ["C", "Hours", "calendars", "", "utilisation", "by", "3"]];
+    s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": three })).unwrap();
+    let c = schedule_compare_cases(s.setups(), s.project(), id, "", "C").unwrap();
+    println!("compared, three changes: {:.1} s, {} runs", c.ms / 1e3, c.runs.len());
+    let started = std::time::Instant::now();
+    schedule_case_played(s.setups(), s.project(), id, "C").unwrap();
+    println!("a case readied to play: {:.1} s", started.elapsed().as_secs_f64());
 }

@@ -90,6 +90,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "schedule.delete_name",
             "schedule.delete_set",
             "schedule.delete_sort",
+            "schedule.make_case_scenario",
             "schedule.make_part",
             "schedule.new",
             "schedule.own_parts",

@@ -334,9 +334,9 @@ pub fn leaf_values_by_solid(project: &Project, schedule: ObjectId, values: &[f64
     if values.len() != table.rows() {
         return Err(format!("{} values for {}'s {} leaves", values.len(), t.name, table.rows()));
     }
-    const COLUMN: &str = "schedule group colour";
-    let mut with = (**table).clone();
-    with.columns.push(zd_core::TableColumn::number(COLUMN, "", values.iter().map(|x| Some(*x)).collect()));
-    let solids = project.objects().filter(|o| matches!(o.body, Body::Solid(_))).map(|o| (o.id, &o.attributes));
-    Ok(crate::reserves_view::values_by_solid(&with, &t.attributes, COLUMN, false, solids))
+    // Matched as the play matches them (`table_solids`), so a level of numbers or another case of letters is coloured too.
+    let by = table.level_words();
+    let words: Vec<Vec<String>> = (0..table.rows()).map(|r| by.iter().map(|l| l[r].clone()).collect()).collect();
+    let solids = super::schedule_setup::table_solids(project, t, table, &table.level_names(), &words);
+    Ok(solids.into_iter().filter(|(_, leaf)| values[*leaf].is_finite()).map(|(id, leaf)| (id, values[leaf])).collect())
 }
