@@ -191,10 +191,16 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   expect('with the limit off, the most and the fewest wanted are said', /swings from/.test(result().lead ?? '') && result().end === off?.end, result().lead);
   await picture('trucks-3-no-limit');
 
-  // On, with 28.
+  // On, with 28. The Output tab says it's old too, and what changed, until it's run again (0138).
+  const output = () => q('[data-slot="scenario-tab"][data-part="output"]');
+  const outputOld = () => /old/.test(output()?.textContent ?? '');
+  expect('the Output tab says when the run is done', await until(() => !outputOld() && output()?.dataset.mark === ''), output()?.textContent);
   choice('trucks-limit', 'On')?.click();
   expect('changed since the run is said, and the tab says old', await until(() => page().changed === 'the limit is on' && /old/.test(mark() ?? '')), { changed: page().changed, mark: mark() });
+  expect('the Output tab says old, and the trucks changed', await until(outputOld) && /trucks has changed since\nRun it again/.test(output()?.title ?? ''), { words: output()?.textContent, tip: output()?.title });
+  await picture('trucks-3-old');
   await ran();
+  expect('run again, it says when that is done', await until(() => !outputOld()), output()?.textContent);
   const free = await scheduleNoLimit(id);
   await until(() => result().free === free.end);
   const on = await scheduleResults(id);

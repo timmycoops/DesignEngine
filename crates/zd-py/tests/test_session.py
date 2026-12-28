@@ -614,6 +614,19 @@ def a_scenario_is_limited_by_its_trucks():
     s.run("schedule.run_cases", schedule=scenario)
     five = s.cases("Base")
     assert five["changed"] is None and abs(five["cases"][0]["run"]["measures"]["later"] + 10 / 24) < 1e-6, five
+    # Its report (0138): 24 h of the run is January's, the other 26 February's, and with no waste there's no strip ratio.
+    assert s.run_state("Base") == {"ran": True, "changed": []}, s.run_state("Base")
+    report = s.report("Base", by="months", year="January")
+    rows = {r["id"]: r for r in report["physicals"]["rows"]}
+    dug = rows["done 0"]
+    assert report["physicals"]["labels"] == ["Jan 27", "Feb 27"] and dug["how"] == "adds" and "strip ratio" not in rows, report["physicals"]
+    assert abs(dug["values"][0] - 19_200) < 1e-3 and abs(dug["total"] - 40_000) < 1e-3, dug
+    assert report["changed"] == [] and report["ran_at"] and all(c["ok"] for c in report["checks"]), report
+    assert s.report("Base")["by"] == "months then quarters" and s.report("Base")["left_out"][0]["words"] == "By pit"
+    s.run("schedule.set", schedule=scenario, truck_limit=False)
+    assert [c["said"] for c in s.run_state("Base")["changed"]] == [c["said"] for c in s.report("Base")["changed"]] != []
+    s.undo()
+    assert s.run_state("Base")["changed"] == []
     # Side by side (CL3): the one change is the whole 10 h between them; made a scenario of its own, it digs in the case's 40 h.
     both = s.compare_cases("Base", "", "five")
     hours = [r["figures"]["finish_hour"] for r in both["runs"]]

@@ -399,6 +399,12 @@ pub async fn schedule_cases(schedule: ObjectId, state: State<'_, AppState>) -> R
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_cases(setups, project, schedule)).await
 }
 
+/// Whether a scenario has been run, and what its run hangs on that has changed since (0138).
+#[tauri::command]
+pub async fn schedule_run_state(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::RunState, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_run_state(setups, project, schedule)).await
+}
+
 /// The numbers of a scenario's setup a lever or a case may be picked on (0137, CL2).
 #[tauri::command]
 pub async fn schedule_case_numbers(schedule: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CaseNumbers>, String> {

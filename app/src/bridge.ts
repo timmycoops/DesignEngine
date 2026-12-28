@@ -934,7 +934,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'levers' | 'cases' | 'washability' | 'surface';
+  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'levers' | 'cases' | 'reports' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1509,6 +1509,13 @@ export interface ScheduleCasesView {
   priced: boolean;
 }
 export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
+/** Something a run's dates hang on that has changed since: `id` is the table, or none where it's gone. */
+export interface RunChange {
+  id: string | null;
+  said: string;
+}
+/** Whether a scenario has been run, and what has changed since (0138). */
+export const scheduleRunState = (schedule: string) => invoke<{ ran: boolean; changed: RunChange[] }>('schedule_run_state', { schedule });
 /** A change one case has and the other hasn't. `alone` and `out` are places in `runs`: the first case with it made (or taken
  * out) by itself, and the second with it taken back out (or put back). */
 export interface CaseDifference {

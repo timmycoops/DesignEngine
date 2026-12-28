@@ -97,6 +97,9 @@ pub struct Schedule {
     /// Its cases (0137): each a name and the changes it makes to this setup, a row each. None changes the scenario itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cases: Option<ObjectId>,
+    /// Its reports (0138): each a name, the sections it has in order, and the periods it's by, a row a section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports: Option<ObjectId>,
     /// How it's blended (0135, CB2): empty, again as it's run or an input changes; `by hand`, when asked; `off`, not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub blend: String,
@@ -109,7 +112,7 @@ pub struct Schedule {
 }
 
 /// The parts a schedule owns (0130, decision 1): a table of its own each, copied with it and deleted with it.
-pub const OWNED_PARTS: [&str; 20] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "trucks", "cycles", "levers", "cases"];
+pub const OWNED_PARTS: [&str; 21] = ["processes", "rates", "paths", "equipment", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "trucks", "cycles", "levers", "cases", "reports"];
 /// The parts that are inputs (0130, decision 2): objects of the project any schedule may pick, never copied.
 pub const SHARED_PARTS: [&str; 5] = ["table", "calendars", "downtime", "surface", "washability"];
 /// The parts the blender reads (0135): none of them changes what a schedule digs or when.
@@ -121,6 +124,9 @@ pub const TRUCK_PARTS: [&str; 2] = ["trucks", "cycles"];
 /// The parts that try changes on it (0137): none of them changes what the scenario itself digs or when, and each is made when
 /// it's asked for, not with every schedule.
 pub const CASE_PARTS: [&str; 2] = ["levers", "cases"];
+
+/// The part that says what its reports show (0138): it changes nothing the scenario digs, and is made when it's asked for.
+pub const REPORT_PARTS: [&str; 1] = ["reports"];
 
 /// Whether a part is one a schedule owns.
 pub fn is_owned_part(part: &str) -> bool {
@@ -135,7 +141,7 @@ impl Schedule {
 
     /// Every table it names, with its part's name, in the setup's order.
     pub fn parts(&self) -> Vec<(&'static str, ObjectId)> {
-        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields), ("products", self.products), ("prices", self.prices), ("feed", self.feed), ("plant", self.plant), ("stockpiles", self.stockpiles), ("trucks", self.trucks), ("cycles", self.cycles), ("levers", self.levers), ("cases", self.cases), ("washability", self.washability)]
+        [("table", self.table), ("processes", self.processes), ("rates", self.rates), ("paths", self.paths), ("equipment", self.equipment), ("calendars", self.calendars), ("downtime", self.downtime), ("dependencies", self.dependencies), ("sets", self.sets), ("names", self.names), ("groups", self.groups), ("sorts", self.sorts), ("periods", self.periods), ("fields", self.fields), ("products", self.products), ("prices", self.prices), ("feed", self.feed), ("plant", self.plant), ("stockpiles", self.stockpiles), ("trucks", self.trucks), ("cycles", self.cycles), ("levers", self.levers), ("cases", self.cases), ("reports", self.reports), ("washability", self.washability)]
             .into_iter()
             .filter_map(|(k, id)| id.map(|id| (k, id)))
             .collect()

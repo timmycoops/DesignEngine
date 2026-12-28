@@ -15,7 +15,7 @@ import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { blendNow, casesNow, onBlend, onCases, onTrucks, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
+import { blendNow, casesNow, onBlend, onCases, onRun, onTrucks, runNow, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { casesLook, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
@@ -300,7 +300,7 @@ export function ScheduleSidePanel() {
 
 /**
  * The ribbon's tabs (decision 0132, decision 1): a tab a part of the open scenario, each carrying its mark from the check
- * (a tick, how many to fix, a note) or, for Output, when the run is done; a tab opens its part's page and its own groups.
+ * (a tick, how many to fix, a note) or, for Output, when the run is done or that it's older than the setup; a tab opens its part's page and its own groups.
  * None is lit while a shared input's page is open.
  */
 function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | null; results: ScheduleResultsView | null; ran: boolean }) {
@@ -309,12 +309,13 @@ function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | nu
   const blend = useSyncExternalStore(onBlend, blendNow);
   const trucks = useSyncExternalStore(onTrucks, trucksNow);
   const cases = useSyncExternalStore(onCases, casesNow);
+  const run = useSyncExternalStore(onRun, runNow);
   const lines = schedule && check?.id === schedule.id ? check.lines : [];
   const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
   return (
     <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
       {SCHEDULE_TABS.map((t) => {
-        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null, trucks?.id === schedule.id ? trucks : null, cases?.id === schedule.id ? cases : null) : { mark: '' as const, words: '', tip: '' };
+        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null, trucks?.id === schedule.id ? trucks : null, cases?.id === schedule.id ? cases : null, run?.id === schedule.id ? run : null) : { mark: '' as const, words: '', tip: '' };
         const lit = t.id === on;
         return (
           <button

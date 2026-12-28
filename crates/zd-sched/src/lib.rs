@@ -22,6 +22,7 @@
 //! - [`trucks`]: truck fleets, their cycle times, and how a fleet is shared when there aren't enough (0136).
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
+//! - [`report_periods`]: the periods a report is by (0138): months, quarters, years from January or July, or months then quarters.
 //! - [`blend`]: the most product a period's coal allows at the specs, from its washability (0135); [`blend_inputs`], the
 //!   tables it's worked from; [`campaign`], what a plant can run of it.
 //! - [`fields`]: a scenario's reporting fields, carried by each task in proportion to what it dug (0130, S4).
@@ -71,6 +72,7 @@ mod before_cases;
 mod stacks_cases;
 pub mod inputs;
 pub mod periods;
+pub mod report_periods;
 pub mod plant_run;
 #[cfg(test)]
 mod plant_run_cases;
@@ -113,6 +115,7 @@ pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitCloc
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, cut_run, event_log, kind_edges, period_edges};
+pub use report_periods::{ReportBy, YearStart, report_edges};
 pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
 pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence, sequence_with};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check, where_tasks};

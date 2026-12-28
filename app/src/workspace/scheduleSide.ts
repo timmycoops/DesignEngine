@@ -128,6 +128,24 @@ export function publishTrucks(next: TrucksMark): void {
   for (const listener of trucksListeners) listener();
 }
 
+/** The open scenario's run, for the Output tab (0138): each thing that has changed since it was made. */
+export interface RunMark {
+  id: string;
+  changed: readonly string[];
+}
+let run: RunMark | null = null;
+const runListeners = new Set<() => void>();
+export const runNow = (): RunMark | null => run;
+export function onRun(listener: () => void): () => void {
+  runListeners.add(listener);
+  return () => runListeners.delete(listener);
+}
+export function publishRun(next: RunMark): void {
+  if (run?.id === next.id && run.changed.join('\n') === next.changed.join('\n')) return;
+  run = next;
+  for (const listener of runListeners) listener();
+}
+
 /** The open scenario's cases and levers, for their tab (0137, CL2): the runs they are, and how many aren't of what's set now. */
 export interface CasesMark {
   id: string;
@@ -150,7 +168,7 @@ export function publishCases(next: CasesMark): void {
 }
 
 /** The mark a tab carries from the scenario's check, and for Reporting and Output from its run. */
-export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null, cases: CasesMark | null = null): TabMark {
+export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null, cases: CasesMark | null = null, run: RunMark | null = null): TabMark {
   if (tab === 'play') return NO_MARK;
   if (tab === 'cases') {
     if (!cases || cases.runs === 0) return NO_MARK;
@@ -167,6 +185,7 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
   }
   if (tab === 'output') {
     if (!ran) return { mark: '', words: 'not run', tip: 'Run writes it' };
+    if (run?.changed.length) return { mark: 'note', words: 'old', tip: `${run.changed.join('\n')}\nRun it again` };
     if (!results) return NO_MARK;
     const end = new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000);
     return { mark: '', words: end.toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' }), tip: `Done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` };
@@ -269,7 +288,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'levers', 'cases'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'levers', 'cases', 'reports'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

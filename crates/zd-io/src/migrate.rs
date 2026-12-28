@@ -23,7 +23,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 16;
+pub const ZDP_VERSION: u32 = 17;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -111,6 +111,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 15,
         what: "A scenario may have levers and cases, and a rate, a cycle time or a setup cell may move the column it names, as in `Dig rate × 1.1` (decision 0137): an older build would drop the first when it saved and refuse the rest.",
+        rewrite: None,
+    },
+    Migration {
+        from: 16,
+        what: "A scenario may have reports (decision 0138): an older build would drop them when it saved.",
         rewrite: None,
     },
 ];

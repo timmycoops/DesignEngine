@@ -255,7 +255,7 @@ pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId
         }
     }
 
-    let (coal, waste) = coal_and_waste(project, s, &first);
+    let (coal, waste) = coal_and_waste(project, s, first.processes_done());
     let runs = ran.into_iter().map(|(run, _)| CaseRunView { measures: run.figures.as_ref().map(|f| measures(f, &first, &coal, &waste)), changed: false, used_changed: None, run }).collect();
     Ok(CasesCompared { from: from.trim().into(), to: to.trim().into(), runs, differences, bridge, coal, waste, dug, elsewhere, to_blend, ms: started.elapsed().as_secs_f64() * 1e3 })
 }
