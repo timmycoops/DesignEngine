@@ -115,7 +115,7 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 11);
+  await until(() => all('[data-slot="scenario-tab"]').length === 12);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
   expect('Trucks is a tab after Rates', tabs.includes('rates,trucks,dependencies'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="trucks"]')?.click();

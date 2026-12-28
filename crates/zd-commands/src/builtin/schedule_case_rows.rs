@@ -15,6 +15,7 @@ use zd_sched::moved::settled;
 use zd_sched::{ParamRef, Params};
 
 use super::schedule::share_from;
+use super::schedule_case_picks::cannot_be;
 use super::schedule_held::SetupParts;
 use super::schedule_named::{part_key, part_words};
 use super::schedule_setup::{SETUP_PARTS, part_of, words_of};
@@ -26,9 +27,9 @@ pub(crate) const LEVER_COLUMNS: [&str; 7] = ["lever", "part", "where", "column",
 pub(crate) const CASE_COLUMNS: [&str; 7] = ["case", "change", "part", "where", "column", "how", "to"];
 
 /// The setup tables a change may be made to. Its products, prices and plant come with the product each case makes.
-const CHANGED_PARTS: [&str; 13] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles"];
+pub(crate) const CHANGED_PARTS: [&str; 13] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles"];
 /// The part named for what's the scenario's own and in no table: whether its trucks limit it and how they're shared.
-const SETTINGS: &str = "settings";
+pub(crate) const SETTINGS: &str = "settings";
 
 /// One change to a scenario's setup.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -77,7 +78,7 @@ pub struct LeverRows {
 }
 
 /// A table's rows by its column names, trimmed: empty where it hasn't the column.
-fn cells(t: &Table, columns: &[&str]) -> Vec<Vec<String>> {
+pub(crate) fn cells(t: &Table, columns: &[&str]) -> Vec<Vec<String>> {
     let at: Vec<Option<&TableColumn>> = columns.iter().map(|c| t.columns.iter().find(|x| x.name.eq_ignore_ascii_case(c))).collect();
     (0..t.rows()).map(|r| at.iter().map(|c| c.map(|c| words_of(&c.values, r).trim().to_string()).unwrap_or_default()).collect()).collect()
 }
@@ -174,7 +175,7 @@ fn how_of(c: &CaseChange) -> Result<How, String> {
 
 /// The rows of a table a change's `where` keeps, by its columns and by `row`, every one where it's empty. None kept is
 /// refused, as a row that has gone or moved must not leave the change made to nothing, or to another.
-fn rows_kept(t: &Table, place: &str, what: &str) -> Result<Vec<usize>, String> {
+pub(crate) fn rows_kept(t: &Table, place: &str, what: &str) -> Result<Vec<usize>, String> {
     let mut when = filter_from_words(place).map_err(|e| format!("where {e}"))?;
     let has = |k: &str| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(k));
     let numbered = when.keys().find(|k| k.eq_ignore_ascii_case("row") && !has(k)).cloned().and_then(|k| when.remove(&k));
@@ -306,6 +307,9 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
         How::To => Ok(c.to.trim().to_string()),
         _ => moved_cell(part, &column, cell, &how),
     })?;
+    if let Some(((was, is), wrong)) = cells.iter().find_map(|c| Some((c, cannot_be(part, &column, &c.1)?))) {
+        return Err(format!("{words}: {column} {} to {is} is {wrong}", if was.is_empty() { "nothing" } else { was }));
+    }
     trial.parts.put(part, next);
     Ok(cells_said(words, &column, &cells))
 }

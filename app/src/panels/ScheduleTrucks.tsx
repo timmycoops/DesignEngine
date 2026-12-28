@@ -26,6 +26,7 @@ import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { TryFleet } from './TrucksTry';
+import { numberCell } from './caseSums';
 import {
   addCycle,
   addDate,
@@ -825,7 +826,7 @@ function FleetCard({ view, fleet, held, write, only }: { view: ScheduleSetupView
               {fleet.dates.map((d) => (
                 <tr key={d.row} data-slot="trucks-date" data-from={d.from} data-trucks={d.trucks}>
                   <td className="w-32 pr-2">{d.from ? <Box value={d.from} label={`${fleet.name}: from the day, yyyy-mm-dd`} numeric={false} onCommit={(w) => write((now) => setRow(now, d.row, { from: w }))} /> : <span className="px-2">The start</span>}</td>
-                  <td className="w-24 pr-2">
+                  <td className="w-24 pr-2" {...numberCell('trucks', d.row, 'trucks')}>
                     <Box value={d.trucks} label={`${fleet.name}: trucks ${d.from ? `from ${d.from}` : 'from the start'}`} onCommit={(w) => write((now) => setRow(now, d.row, { trucks: w }))} />
                   </td>
                   <td>
@@ -863,7 +864,7 @@ function FleetCard({ view, fleet, held, write, only }: { view: ScheduleSetupView
           {line(
             `One carries, ${what}`,
             what === 'waste' ? 'BCM' : 'tonnes',
-            <span className="w-24">
+            <span className="w-24" {...numberCell('trucks', fleet.dates[0]?.row ?? 0, what)}>
               <Box value={fleet[what]} label={`${fleet.name}: ${what === 'waste' ? 'BCM of waste' : 'tonnes of coal'} a truck`} placeholder="none" onCommit={(w) => write((now) => setFleet(now, fleet.name, { [what]: w }))} />
             </span>,
           )}
@@ -939,7 +940,7 @@ function Loaders({ view, page, fleets, edit }: { view: ScheduleSetupView; page: 
                     </Select>
                   )}
                 </td>
-                <td className={cn('w-20 px-2 py-1', !soonest && 'opacity-50')}>{l && <Box value={cellOf(eq, row, 'fewest trucks')} label={`${unit}: the fewest trucks it's worth running with`} placeholder="any" onCommit={(w) => setCell(edit, eq, row, 'fewest trucks', w)} />}</td>
+                <td className={cn('w-20 px-2 py-1', !soonest && 'opacity-50')} {...numberCell('equipment', row, 'fewest trucks', eq)}>{l && <Box value={cellOf(eq, row, 'fewest trucks')} label={`${unit}: the fewest trucks it's worth running with`} placeholder="any" onCommit={(w) => setCell(edit, eq, row, 'fewest trucks', w)} />}</td>
                 <td className={TDN}>{list((x) => `${fmt(x.rate)} ${x.load === 'coal' ? 't' : 'BCM'}`)}</td>
                 <td className={TDN}>{list((x) => (x.loads === null ? '–' : fmt(x.loads, 1)))}</td>
                 <td className={TDN}>{list((x) => (x.minutes === null ? '–' : fmt(x.minutes, 1)))}</td>
@@ -1002,7 +1003,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
                   <td className="w-52 px-1 py-1">{box(row, 'where', where, 'Anywhere')}</td>
                   <td className="w-28 px-1 py-1">{box(row, 'from', from, 'any')}</td>
                   <td className="w-28 px-1 py-1">{box(row, 'to', to, 'any')}</td>
-                  <td className="w-32 px-1 py-1">{box(row, 'minutes', minutes, 'minutes or a field', 'trucks-minutes')}</td>
+                  <td className="w-32 px-1 py-1" {...numberCell('cycles', row, 'minutes')}>{box(row, 'minutes', minutes, 'minutes or a field', 'trucks-minutes')}</td>
                   <td className={cn(TD, fits?.blocks === 0 && 'text-warning')}>{fitsWords(fits)}</td>
                   <td className="px-1">
                     <TextButton tone="danger" title="Take this row out" onClick={() => write((now) => now.rows.filter((_, k) => k !== row))} data-slot="trucks-remove-cycle">

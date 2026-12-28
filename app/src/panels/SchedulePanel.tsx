@@ -11,10 +11,14 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
+import { setCasesLook } from '@/workspace/casesSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
 import { besideRun, ranOf } from './scheduleRan';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
+import { CasesPage, useCases } from './ScheduleCases';
+import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
+import { numberCell } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
@@ -92,7 +96,7 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'cases'];
 
 /** Reporting's two sheets (0132, decision 6). */
 const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
@@ -277,6 +281,10 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const ran = !!ranOf(summary?.objects ?? [], schedule.name);
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
   const trucks = useTrucks(view);
+  // Its cases and levers (0137, CL2), and the number being picked for one: from any page, so kept here.
+  const cases = useCases(view);
+  const [asking, setAsking] = useState<NumberAsk | null>(null);
+  const [casesRunning, setCasesRunning] = useState(false);
 
   // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is; another page, too.
   useEffect(() => {
@@ -421,6 +429,12 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     // Run from Play keeps playing, from Blend shows it blended again and from Trucks who waited; from a setup page, its
     // output schedule.
     if (tab !== 'play' && tab !== 'blend' && !onTrucksPage) setTab('results');
+  };
+
+  const runCases = async () => {
+    setCasesRunning(true);
+    await edit.run('schedule.run_cases', { schedule: view.id });
+    setCasesRunning(false);
   };
 
   const addUnit = async (copy: boolean) => {
@@ -637,7 +651,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               {picked && <NamedRanges view={view} unit={picked} edit={edit} />}
             </div>
           )}
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
+          <NumberMenu page={cases.page} onAsk={setAsking} className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
             {show === 'equipment' && acrossShown && (
               <AcrossUnits
@@ -669,7 +683,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-          </div>
+            {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} />}
+          </NumberMenu>
+          {asking && <CaseNumberDialog view={view} page={cases.page} ask={asking} held={blend} onClose={() => setAsking(null)} />}
           {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}
         </div>
         </ReachContext.Provider>
@@ -911,13 +927,13 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
         <>
           {eq && unit.row !== undefined && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-slot="schedule-unit-specs">
-              <InlineLabel label="arrives">
+              <InlineLabel label="arrives" cell={numberCell('equipment', unit.row, 'arrives', eq)}>
                 <SetupCell value={cellOf(eq, unit.row, 'arrives')} label="The day it arrives, yyyy-mm-dd; empty is from the start" placeholder="start" onCommit={(w) => void setEq('arrives', w)} />
               </InlineLabel>
-              <InlineLabel label="leaves">
+              <InlineLabel label="leaves" cell={numberCell('equipment', unit.row, 'leaves', eq)}>
                 <SetupCell value={cellOf(eq, unit.row, 'leaves')} label="The day it leaves, yyyy-mm-dd; empty is never" placeholder="never" onCommit={(w) => void setEq('leaves', w)} />
               </InlineLabel>
-              <InlineLabel label="count">
+              <InlineLabel label="count" cell={numberCell('equipment', unit.row, 'count', eq)}>
                 <SetupCell numeric value={unit.count} label="A factor on its hours: 2 is two machines, 0.5 half the hours; empty is 1" placeholder="1" onCommit={(w) => void setEq('count', w)} />
               </InlineLabel>
             </div>
@@ -1371,7 +1387,7 @@ function RatesGrid({
                 const cell = grid.cell(w.name, p);
                 const first = cell[0];
                 return (
-                  <td key={p} className={cn('px-0.5 text-right', first !== undefined && cell.includes(picked ?? -1) && 'bg-primary/10')} data-slot="rates-cell" data-who={w.name} data-process={p} data-rows={cell.map((r) => r + 1).join(' ')} onClick={first !== undefined ? () => onPick(first) : undefined}>
+                  <td key={p} className={cn('px-0.5 text-right', first !== undefined && cell.includes(picked ?? -1) && 'bg-primary/10')} data-slot="rates-cell" {...(first !== undefined ? numberCell('rates', first, 'rate') : {})} data-who={w.name} data-process={p} data-rows={cell.map((r) => r + 1).join(' ')} onClick={first !== undefined ? () => onPick(first) : undefined}>
                     {first === undefined ? (
                       editable ? (
                         <TextButton className="text-muted-foreground" title={`A rates row: ${w.name} on ${p}`} onClick={() => onAdd(w.name, p)} data-slot="rates-cell-add">
@@ -2731,7 +2747,18 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
-                  {p.id && !p.gone && p.part !== 'trucks' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
+                  {p.id && !p.gone && (p.part === 'levers' || p.part === 'cases') && (
+                    <TextButton
+                      onClick={() => {
+                        setCasesLook({ sheet: p.part as 'levers' | 'cases' });
+                        focusPart(view.id, 'cases');
+                      }}
+                      title="Its rows, on the Cases page"
+                    >
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && p.part !== 'trucks' && p.part !== 'cases' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
                     <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
                       Show
                     </TextButton>
@@ -2884,7 +2911,7 @@ function SetupGrid({
           {rows.map((r) => (
             <tr key={r} className={cn('border-b border-border/60', onPick && 'cursor-pointer', picked === r && 'bg-primary/10')} data-slot="setup-row" data-row={r} data-picked={picked === r ? 'yes' : undefined} onClick={onPick ? () => onPick(r) : undefined}>
               {columns.map((c) => (
-                <td key={c.name} className={cn('px-0.5', c.calculated && 'px-1 text-right text-muted-foreground tabular-nums')} title={c.calculated ? c.formula : undefined}>
+                <td key={c.name} {...numberCell(t.part, r, c.name)} className={cn('px-0.5', c.calculated && 'px-1 text-right text-muted-foreground tabular-nums')} title={c.calculated ? c.formula : undefined}>
                   {c.calculated || !t.own_rows ? (
                     (t.rows[r][c.i] ?? '')
                   ) : choices[c.name] ? (
@@ -2987,11 +3014,11 @@ function CardBody({ title, line, children }: { title: string; line: string; chil
   );
 }
 
-function InlineLabel({ label, children }: { label: string; children: ReactNode }) {
+function InlineLabel({ label, cell = {}, children }: { label: string; cell?: Record<string, string>; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1 text-muted-foreground">
       {label}
-      <span className="w-24 text-foreground">{children}</span>
+      <span className="w-24 text-foreground" {...cell}>{children}</span>
     </span>
   );
 }

@@ -51,6 +51,7 @@ const WORDS: Record<string, string> = {
   'solid.compare': 'comparing values',
   'spry.import': 'importing from Spry',
   'deswik.import': 'importing from Deswik',
+  'schedule.run_cases': 'running the cases',
   'face.project': 'running the face design',
   'face.project_step': 'projecting the step',
   'face.build_step': 'building the step',

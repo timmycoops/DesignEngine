@@ -1404,6 +1404,109 @@ export interface FleetTries {
 }
 /** A scenario run with a fleet at each of `sizes` from start to finish; nothing is written (0136, TH3). */
 export const scheduleTryFleet = (schedule: string, fleet: string, share: 'soonest' | 'evenly', sizes: number[]) => invoke<FleetTries>('schedule_try_fleet', { schedule, fleet, share, sizes });
+/** One change of a case, or an end of a lever: a number of the setup and how it moves (0137). */
+export interface CaseChange {
+  change?: string;
+  part: string;
+  where?: string;
+  column?: string;
+  how?: string;
+  to?: string;
+  row?: number | null;
+}
+/** What a change does to the setup, or why it can't be made. */
+export interface ChangeSaid {
+  said: string | null;
+  refused: string | null;
+}
+export interface CaseSeries {
+  name: string;
+  unit: string;
+  months: (number | null)[];
+}
+export interface CaseFigures {
+  start: string;
+  finish: string;
+  finish_hour: number;
+  tasks: number;
+  undone: number;
+  waited: number;
+  months: string[];
+  from: string[];
+  done: CaseSeries[];
+  fields: CaseSeries[];
+  waiting: number[];
+}
+/** What a run is judged by: the days it ends after the scenario as it is (none where it leaves other tasks undone), the coal,
+ * waste and strip ratio of its first twelve months, and the hours its units waited for trucks. */
+export interface CaseMeasures {
+  later: number | null;
+  coal: number | null;
+  waste: number | null;
+  ratio: number | null;
+  waited: number;
+}
+export interface CaseRunView {
+  kind: 'base' | 'case' | 'low' | 'high';
+  name: string;
+  said: string[];
+  refused: string | null;
+  figures: CaseFigures | null;
+  measures: CaseMeasures | null;
+  /** Whether its changes are other than those it was run with. */
+  changed: boolean;
+}
+export interface LeverView {
+  name: string;
+  low_changes: CaseChange[];
+  high_changes: CaseChange[];
+  low_said: ChangeSaid[];
+  high_said: ChangeSaid[];
+  low: CaseRunView | null;
+  high: CaseRunView | null;
+}
+export interface CaseView {
+  name: string;
+  changes: CaseChange[];
+  said: ChangeSaid[];
+  run: CaseRunView | null;
+}
+/** A scenario's levers and cases, and what each came to when they were last run (0137). */
+export interface ScheduleCasesView {
+  name: string;
+  base: CaseRunView | null;
+  levers: LeverView[];
+  cases: CaseView[];
+  changed: string | null;
+  /** How many runs they are with the scenario as it is, and how many aren't of what's set now. */
+  runs: number;
+  to_run: number;
+  coal: string[];
+  waste: string[];
+  /** The levers with the most say first, for each measure. */
+  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited', string[]>>;
+}
+export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
+/** A table of the setup, or a parameter table it reads, with the columns a change may be picked on (`numbers`) and those that
+ * say which row is which (`keys`), by their place in `columns`. */
+export interface CaseNumbers {
+  part: string;
+  words: string;
+  columns: string[];
+  rows: string[][];
+  numbers: number[];
+  keys: number[];
+}
+export const scheduleCaseNumbers = (schedule: string) => invoke<CaseNumbers[]>('schedule_case_numbers', { schedule });
+/** Rows a change may be made to: `where` as it's written, the values it stands for, and the rows, from 0. */
+export interface CasePlace {
+  where: string;
+  on: string[];
+  rows: number[];
+}
+export const scheduleCasePlaces = (schedule: string, part: string, row: number) => invoke<CasePlace[]>('schedule_case_places', { schedule, part, row });
+/** What changes would do, one after another, in words; nothing is run or written. */
+export const scheduleChangesSaid = (schedule: string, changes: CaseChange[]) => invoke<ChangeSaid[]>('schedule_changes_said', { schedule, changes });
 /** What a scenario's last run came to with its trucks, for Compare; `trucks` none where they weren't counted. */
 export interface TrucksRunTotal {
   end: string;
@@ -3561,6 +3664,8 @@ export interface BenchConfig {
   blend: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
+  /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */
+  cases: boolean;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
   dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

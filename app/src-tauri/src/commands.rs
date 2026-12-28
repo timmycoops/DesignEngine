@@ -399,6 +399,30 @@ pub async fn schedule_try_fleet(schedule: ObjectId, fleet: String, share: String
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_try_fleet(setups, project, schedule, &fleet, &share, &sizes)).await
 }
 
+/// A scenario's levers and cases, each with its last run's figures and whether they're of what's set now (0137, CL2).
+#[tauri::command]
+pub async fn schedule_cases(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleCasesView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_cases(setups, project, schedule)).await
+}
+
+/// The numbers of a scenario's setup a lever or a case may be picked on (0137, CL2).
+#[tauri::command]
+pub async fn schedule_case_numbers(schedule: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CaseNumbers>, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_numbers(setups, project, schedule)).await
+}
+
+/// The rows a change picked on a row (from 0) of a part may be made to (0137, CL2).
+#[tauri::command]
+pub async fn schedule_case_places(schedule: ObjectId, part: String, row: usize, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CasePlace>, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_places(setups, project, schedule, &part, row)).await
+}
+
+/// What changes would do to a scenario's setup, in words; nothing is run or written (0137, CL2).
+#[tauri::command]
+pub async fn schedule_changes_said(schedule: ObjectId, changes: Vec<zd_commands::builtin::CaseChange>, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::ChangeSaid>, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_changes_said(setups, project, schedule, &changes)).await
+}
+
 /// What a scenario's last run came to with its trucks, for Compare; none until it's run (0136, TH3).
 #[tauri::command]
 pub async fn schedule_trucks_total(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::TrucksRunTotal>, String> {
@@ -3350,6 +3374,8 @@ pub struct BenchConfig {
     blend: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
+    /// With `--cases`, the Cases page driven on a made-up pit (0137, CL2).
+    cases: bool,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
     dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
@@ -3430,6 +3456,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
         trucks: args.iter().any(|a| a == "--trucks"),
+        cases: args.iter().any(|a| a == "--cases"),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),

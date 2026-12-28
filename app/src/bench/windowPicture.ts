@@ -66,8 +66,8 @@ export async function windowPicture(viewport: Viewport): Promise<string> {
   for (const attr of document.documentElement.attributes) page.setAttribute(attr.name, attr.value);
   const head = document.createElementNS(XHTML, 'head');
   const style = document.createElementNS(XHTML, 'style');
-  // The page is the SVG's width and height, as it is the window's.
-  style.textContent = `${pageCss()}\nhtml, body { width: ${width}px; height: ${height}px; margin: 0; overflow: hidden; }`;
+  // The page is the SVG's width and height, as it is the window's. What fades in would start again, unseen: drawn as it ends.
+  style.textContent = `${pageCss()}\nhtml, body { width: ${width}px; height: ${height}px; margin: 0; overflow: hidden; }\n*, *::before, *::after { animation: none !important; transition: none !important; }`;
   head.appendChild(style);
   page.append(head, copyOf(document.body, pictures));
   const xml = new XMLSerializer().serializeToString(page);

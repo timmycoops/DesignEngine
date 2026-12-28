@@ -35,8 +35,8 @@ const tell = () => {
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
  * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
  */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'blend' | 'play';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'blend', 'play'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'cases' | 'blend' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'cases', 'blend', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Scenario',
   processes: 'Processes',
@@ -49,6 +49,7 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
   periods: 'Reporting periods',
   fields: 'Reporting fields',
   results: 'Output schedule',
+  cases: 'Cases',
   blend: 'Blend',
   play: 'Play',
 };
@@ -57,7 +58,7 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
  * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
  * Reporting holds the periods and the fields as two sheets; Equipment holds the paths.
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'blend' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
@@ -68,6 +69,7 @@ export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: re
   { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
   { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields'], tip: 'The reporting periods the output is cut into, and the fields each task carries' },
   { id: 'output', words: 'Output', parts: ['results'], tip: 'The run\'s output schedule: a row a process on a block, every report cut from it' },
+  { id: 'cases', words: 'Cases', parts: ['cases'], tip: 'What would change the schedule, and by how much: levers each tried low and high, and cases that put changes together' },
   { id: 'blend', words: 'Blend', parts: ['blend'], tip: 'What products the coal the run dug makes, against their specs: the most its washability allows, what holds each back, and where every tonne went' },
   { id: 'play', words: 'Play', parts: ['play'], tip: 'The run playing on the pit: the timeline under the view, the reports beside it' },
 ];
@@ -126,9 +128,35 @@ export function publishTrucks(next: TrucksMark): void {
   for (const listener of trucksListeners) listener();
 }
 
+/** The open scenario's cases and levers, for their tab (0137, CL2): the runs they are, and how many aren't of what's set now. */
+export interface CasesMark {
+  id: string;
+  cases: number;
+  runs: number;
+  toRun: number;
+  changed: string | null;
+}
+let cases: CasesMark | null = null;
+const casesListeners = new Set<() => void>();
+export const casesNow = (): CasesMark | null => cases;
+export function onCases(listener: () => void): () => void {
+  casesListeners.add(listener);
+  return () => casesListeners.delete(listener);
+}
+export function publishCases(next: CasesMark): void {
+  if (cases && cases.id === next.id && cases.cases === next.cases && cases.runs === next.runs && cases.toRun === next.toRun && cases.changed === next.changed) return;
+  cases = next;
+  for (const listener of casesListeners) listener();
+}
+
 /** The mark a tab carries from the scenario's check, and for Reporting and Output from its run. */
-export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null): TabMark {
+export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null, cases: CasesMark | null = null): TabMark {
   if (tab === 'play') return NO_MARK;
+  if (tab === 'cases') {
+    if (!cases || cases.runs === 0) return NO_MARK;
+    if (cases.toRun > 0) return { mark: 'note', words: `${cases.toRun} to run`, tip: cases.changed ? `${cases.changed}: Run cases` : 'Run cases brings them up to date' };
+    return cases.cases > 0 ? { mark: '', words: String(cases.cases), tip: 'Its cases, as run' } : { mark: 'ok', words: '✓', tip: 'Its levers, as run' };
+  }
   if (tab === 'blend') {
     if (!blend || !blend.given) return NO_MARK;
     if (blend.state.mode === 'off') return { mark: '', words: 'off', tip: 'Left out of this scenario' };

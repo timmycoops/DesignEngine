@@ -67,6 +67,7 @@ mod schedule_blend_price;
 mod schedule_blend_run;
 mod schedule_blend_try;
 mod schedule_steady;
+mod schedule_case_picks;
 pub(crate) mod schedule_case_rows;
 mod schedule_cases;
 mod schedule_trucks;
@@ -156,6 +157,7 @@ pub use schedule::{RunSchedule, RunScheduleParams, SCHEDULE_ATTRIBUTE, SCHEDULE_
 pub use schedule_blend_price::WORTH_TABLE;
 pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
 pub use schedule_blend_plant::BlendPlant;
+pub use schedule_case_picks::{CaseNumbers, CasePlace, ChangeSaid, schedule_case_numbers, schedule_case_places, schedule_changes_said};
 pub use schedule_case_rows::CaseChange;
 pub use schedule_cases::{CASE_MONTHS_TABLE, CASE_RUNS_TABLE, CaseFigures, CaseKind, CaseMeasures, CaseRun, CaseRunView, CaseSeries, CaseView, LeverView, RunCases, RunCasesParams, ScheduleCasesView, schedule_case_output, schedule_cases, schedule_try_changes};
 pub use schedule_steady::{FleetTriesView, FleetTryView, SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks, schedule_try_fleet};
