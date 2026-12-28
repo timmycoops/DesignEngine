@@ -2,12 +2,12 @@
 //! the rows one may be made to, and what changes would do, in words, before anything is run. All three go through the same
 //! code a run does, so the page has no reading of its own of what a change means.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
 use zd_core::{Body, Object, ObjectId, ParamValue, ParameterTable, Project, Schedule, Table, TableColumn};
 
+use super::schedule_case_swaps::{made_in_order, whole_part};
 use super::schedule_case_rows::{CHANGED_PARTS, CaseChange, SETTINGS, Trial, cells, change, rows_kept};
 use super::schedule_held::{SetupCache, SetupParts};
 use super::schedule_named::part_words;
@@ -17,12 +17,12 @@ use super::schedule_tree::names_parameter_table;
 /// The numbers, days and switches a change is picked on, and the columns that say which row is which, a part each.
 const PICKED: [(&str, &[&str], &[&str]); 12] = [
     ("rates", &["rate"], &["unit", "process", "where"]),
-    ("equipment", &["count", "arrives", "leaves", "fewest trucks"], &["unit", "class"]),
+    ("equipment", &["count", "arrives", "leaves", "calendar", "fewest trucks"], &["unit", "class"]),
     ("calendars", &["hours", "availability", "utilisation", "count"], &["calendar", "from"]),
     ("downtime", &["hours", "from", "to"], &["who", "from"]),
     ("trucks", &["trucks", "waste", "coal"], &["fleet", "from"]),
     ("cycles", &["minutes"], &["process", "unit", "where", "from", "to"]),
-    ("dependencies", &["lag", "on"], &["rule", "where", "group", "within"]),
+    ("dependencies", &["lag", "on"], &["set", "rule", "where", "from", "to", "group", "within"]),
     ("processes", &["on"], &["process"]),
     ("products", &["at least", "at most", "highest cut", "least tonnes", "most tonnes", "efficiency", "rank"], &["product", "quality"]),
     ("prices", &["price", "base", "off per 1"], &["product", "from", "quality"]),
@@ -209,26 +209,39 @@ pub fn schedule_changes_said(held: &SetupCache, project: &Project, id: ObjectId,
     Ok(Saying::new(held, project, &o.name, s)?.of(changes))
 }
 
+/// Refuses another reserves table that can't be scheduled, saying what it still needs, as a scenario given it would be.
+pub(crate) fn ready_to_use(held: &SetupCache, trial: &Trial, c: &CaseChange) -> Result<(), String> {
+    let Some(o) = trial.used.get("table").filter(|_| whole_part(c) == Some("table")) else { return Ok(()) };
+    match held.not_ready(&trial.parts.table) {
+        said if said.is_empty() => Ok(()),
+        said => Err(format!("{} isn't ready for a schedule. {}", o.name, said.join(". "))),
+    }
+}
+
 /// A scenario's setup to say changes on.
 pub(crate) struct Saying<'a> {
+    held: &'a SetupCache,
     project: &'a Project,
     rest: Arc<Vec<Arc<Object>>>,
     asis: Trial,
 }
 
 impl<'a> Saying<'a> {
-    pub(crate) fn new(held: &SetupCache, project: &'a Project, name: &str, s: &Schedule) -> Result<Saying<'a>, String> {
-        let asis = Trial { parts: setup_parts(project, name, s)?, params: (*held.params(project)).clone(), swapped: HashMap::new() };
-        Ok(Saying { project, rest: held.rest(project), asis })
+    pub(crate) fn new(held: &'a SetupCache, project: &'a Project, name: &str, s: &Schedule) -> Result<Saying<'a>, String> {
+        let asis = Trial::new(setup_parts(project, name, s)?, (*held.params(project)).clone());
+        Ok(Saying { held, project, rest: held.rest(project), asis })
     }
 
     pub(crate) fn of(&self, changes: &[CaseChange]) -> Vec<ChangeSaid> {
         let mut trial = self.asis.clone();
-        let each = changes.iter().map(|c| match change(&mut trial, self.project, &self.rest, c) {
-            Ok(said) => ChangeSaid { said: Some(said), refused: None },
-            Err(e) => ChangeSaid { said: None, refused: Some(e) },
-        });
-        each.collect()
+        let mut out = vec![ChangeSaid::default(); changes.len()];
+        for k in made_in_order(changes) {
+            out[k] = match change(&mut trial, self.project, &self.rest, &changes[k]).and_then(|said| ready_to_use(self.held, &trial, &changes[k]).map(|()| said)) {
+                Ok(said) => ChangeSaid { said: Some(said), refused: None },
+                Err(e) => ChangeSaid { said: None, refused: Some(e) },
+            };
+        }
+        out
     }
 }
 

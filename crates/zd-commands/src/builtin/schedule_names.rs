@@ -212,6 +212,12 @@ const GROUPING_NAMED_IN: [(&str, &str, Naming); 19] = [
     ("feed", "bypass", Naming::Filter),
 ];
 
+/// Whether a cell of a path line, or of a sort or a grouping it goes by, names a sort (or a `grouping`).
+pub(super) fn names_in_path(part: &str, column: &str, cell: &str, name: &str, grouping: bool) -> bool {
+    let at: &[(&str, &str, Naming)] = if grouping { &GROUPING_NAMED_IN } else { &SORT_NAMED_IN };
+    at.iter().any(|(p, c, how)| *p == part && c.eq_ignore_ascii_case(column) && how.renamed(cell, name, name).is_some())
+}
+
 /// Where a sort is named: a path line's order.
 const SORT_NAMED_IN: [(&str, &str, Naming); 1] = [("paths", "order", Naming::Order)];
 

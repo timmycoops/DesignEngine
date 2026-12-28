@@ -405,6 +405,12 @@ pub async fn schedule_case_numbers(schedule: ObjectId, state: State<'_, AppState
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_numbers(setups, project, schedule)).await
 }
 
+/// What a case could use in place of its scenario's own: another table for an input, or another scenario's path (0137, CL5).
+#[tauri::command]
+pub async fn schedule_case_swaps(schedule: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CaseSwap>, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_swaps(setups, project, schedule)).await
+}
+
 /// The rows a change picked on a row (from 0) of a part may be made to (0137, CL2).
 #[tauri::command]
 pub async fn schedule_case_places(schedule: ObjectId, part: String, row: usize, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CasePlace>, String> {

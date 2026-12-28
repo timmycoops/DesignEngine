@@ -3,7 +3,7 @@
  * by how much each moves it, how a change is said, and the rows an edit of the levers or the cases writes. Pure, so the app's
  * tests read it without the page.
  */
-import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
+import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, CaseSwap, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
 import type { MeasureKey } from '../workspace/casesSheet.ts';
 import { fmt } from './format.ts';
 
@@ -98,7 +98,7 @@ export const toneOf = (m: Measure, d: number | null): 'better' | 'worse' | '' =>
 
 // ---- A change in words ------------------------------------------------------------------------------------------------
 
-const PARTS: Record<string, string> = { cycles: 'Cycle times', settings: 'Settings' };
+const PARTS: Record<string, string> = { table: 'Deposit', cycles: 'Cycle times', settings: 'Settings' };
 export const partWords = (part: string) => PARTS[part.trim().toLowerCase()] ?? `${part.trim().charAt(0).toUpperCase()}${part.trim().slice(1)}`;
 const minus = (w: string) => w.trim().replace(/^-/, '−');
 /** How far a change moves its number: `+10 %`, `−1`, `to 900`. */
@@ -110,17 +110,19 @@ export function moveWords(how: string, to: string): string {
   if (h === 'by %') return `${signed} %`;
   if (h === 'by') return signed;
   if (h === 'add like') return `add ${w}`;
+  if (h === 'use') return `use ${w}`;
   return `to ${minus(w)}`;
 }
 /** A change in a few words, by its name and how far it goes: `Ultra class trucks −6`, `Add EX4`. */
 export const changeWords = (c: CaseChange) => {
   const name = c.change?.trim() || placeWords(c);
+  if (same(c.how ?? '', 'use')) return name.toLowerCase().includes((c.to ?? '').trim().toLowerCase()) ? name : `${name}: ${c.to}`;
   return same(c.how ?? '', 'add like') ? (name.toLowerCase().includes((c.to ?? '').trim().toLowerCase()) ? name : `${name}, ${c.to}`) : `${name} ${moveWords(c.how ?? '', c.to ?? '')}`;
 };
 /** What an end of a lever does, its rows' moves joined. */
 export const endWords = (changes: CaseChange[]) => [...new Set(changes.map((c) => moveWords(c.how ?? '', c.to ?? '')))].join(', ') || '–';
 /** Where a change is made: `Rates · unit: EX1 · rate`. */
-export const placeWords = (c: Pick<CaseChange, 'part' | 'where' | 'column'>) => [partWords(c.part), c.where?.trim() || (same(c.part, 'settings') ? '' : 'every row'), c.column?.trim()].filter(Boolean).join(' · ');
+export const placeWords = (c: Pick<CaseChange, 'part' | 'where' | 'column' | 'how'>) => [partWords(c.part), c.where?.trim() || (same(c.part, 'settings') || same(c.how ?? '', 'use') ? '' : 'every row'), c.column?.trim()].filter(Boolean).join(' · ');
 /** A lever's places, each once. */
 export const leverWhere = (l: LeverView) => [...new Set([...l.low_changes, ...l.high_changes].map(placeWords))].join('; ');
 /** Rows to pick between: `EX1 · Prestrip, this row`, `every EX1 row (3)`, `every row (7)`. */
@@ -376,7 +378,7 @@ export function nextCase(taken: string[]): string {
 /** The columns of each part a change may be picked on, for the cells the pages mark to right-click; the engine's own list. */
 export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   rates: ['rate'],
-  equipment: ['count', 'arrives', 'leaves', 'fewest trucks'],
+  equipment: ['count', 'arrives', 'leaves', 'calendar', 'fewest trucks'],
   calendars: ['hours', 'availability', 'utilisation', 'count'],
   downtime: ['hours', 'from', 'to'],
   trucks: ['trucks', 'waste', 'coal'],
@@ -409,15 +411,15 @@ export function numberFrom(words: string | undefined): NumberAt | null {
   return part && column ? { part, row: Number(row), column } : null;
 }
 
-export type How = 'to' | 'by' | 'by %' | 'add like';
-export const HOW_WORDS: Record<How, string> = { to: 'To', by: 'Up or down by', 'by %': 'By a per cent', 'add like': 'Another like it' };
+export type How = 'to' | 'by' | 'by %' | 'add like' | 'use';
+export const HOW_WORDS: Record<How, string> = { to: 'To', by: 'Up or down by', 'by %': 'By a per cent', 'add like': 'Another like it', use: 'Use' };
 const isDay = (w: string) => /^\d{4}-\d{2}-\d{2}/.test(w);
 const isNumber = (w: string) => w !== '' && Number.isFinite(Number(w));
-/** The words a switch or a setting may be; none where any will do. */
-export const choicesFor = (column: string): string[] => (same(column, 'on') ? ['no', 'yes'] : same(column, 'truck limit') ? ['off', 'on'] : same(column, 'truck share') ? ['soonest', 'evenly'] : []);
+/** The words a switch, a setting or a unit's calendar (one of `calendars`) may be; none where any will do. */
+export const choicesFor = (column: string, calendars: string[] = []): string[] => (same(column, 'calendar') ? calendars : same(column, 'on') ? ['no', 'yes'] : same(column, 'truck limit') ? ['off', 'on'] : same(column, 'truck share') ? ['soonest', 'evenly'] : []);
 /** How a cell may be changed: a word only to another, a day by days, a number, or what names one, any way. */
 export function howsFor(column: string, now: string): How[] {
-  if (choicesFor(column).length || !now.trim()) return ['to'];
+  if (choicesFor(column).length || same(column, 'calendar') || !now.trim()) return ['to'];
   return isDay(now) ? ['by', 'to'] : ['by %', 'by', 'to'];
 }
 /** What a change starts as: rates and cycle times 10 %, a calendar's shares 5 points, trucks 15 %, a day 30 days. */
@@ -446,6 +448,10 @@ export function nameFor(n: CaseNumbers, p: CasePlace | undefined, column: string
   const on = (p?.on ?? []).filter((w) => !w.includes(':')).join(' ');
   return on ? `${on} ${column}` : `Every ${column}`;
 }
+/** What a swap is of: `Deposit`, `EX1's path`, `Every path`. */
+export const swapWords = (s: CaseSwap) => (same(s.part, 'paths') ? (s.unit ? `${s.unit}'s path` : 'Every path') : s.words);
+/** A swap's name as a change: `Calendars: Night roster`, `EX1's path from Other end first`. */
+export const swapName = (s: CaseSwap, to: string) => (to ? `${swapWords(s)}${same(s.part, 'paths') ? ' from ' : ': '}${to}` : swapWords(s));
 /** The rows of a table that hold every word typed, in any column. */
 export function rowsHolding(n: CaseNumbers, typed: string): number[] {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);

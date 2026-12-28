@@ -1470,8 +1470,10 @@ export interface CaseRunView {
   refused: string | null;
   figures: CaseFigures | null;
   measures: CaseMeasures | null;
-  /** Whether its changes are other than those it was run with. */
+  /** Whether its changes are other than those it was run with, or what they use isn't as it was. */
   changed: boolean;
+  /** Which of what they use in place of the scenario's own has changed since, by name (CL5). */
+  used_changed: string | null;
 }
 export interface LeverView {
   name: string;
@@ -1535,6 +1537,8 @@ export interface CasesCompared {
   waste: string[];
   /** When each row of the scheduled table is dug out in each, in hours from the first's first day; none where it isn't. */
   dug: [(number | null)[], (number | null)[]];
+  /** How many blocks each digs that the scenario's table hasn't, where a case digs from another. */
+  elsewhere: [number, number];
   /** Whether their coal is blended but wasn't here, as it wasn't asked for. */
   to_blend: boolean;
   ms: number;
@@ -1560,6 +1564,16 @@ export interface CasePlace {
   rows: number[];
 }
 export const scheduleCasePlaces = (schedule: string, part: string, row: number) => invoke<CasePlace[]>('schedule_case_places', { schedule, part, row });
+/** What a case could use in place of its scenario's own (CL5): `now`, and the tables, or for a path the scenarios, to pick from. */
+export interface CaseSwap {
+  part: string;
+  words: string;
+  where: string;
+  unit: string;
+  now: string;
+  choices: string[];
+}
+export const scheduleCaseSwaps = (schedule: string) => invoke<CaseSwap[]>('schedule_case_swaps', { schedule });
 /** What changes would do, one after another, in words; nothing is run or written. */
 export const scheduleChangesSaid = (schedule: string, changes: CaseChange[]) => invoke<ChangeSaid[]>('schedule_changes_said', { schedule, changes });
 /** What a scenario's last run came to with its trucks, for Compare; `trucks` none where they weren't counted. */

@@ -162,4 +162,29 @@ Days sooner or later are given only where the same number of tasks are left undo
   The time is the blender's own: at three densities one blend of the scenario takes 73 s, and a case alone 65 s. That's why Compare
   doesn't wait for it.
 
-  Not covered: which coal feeds the plant, and washability, can't be changed in a case.
+  Not covered: which coal feeds the plant can't be changed in a case, nor a number of the washability (another washability table can be
+  used, CL5).
+
+- **Whole swaps** (branch `schedule/cases-swaps`, CL5). A change may **use** something else in place of what the scenario has.
+  - **Another table**: the reserves table dug from, the calendars, the downtime or the washability. It's written as any change is, `how`
+    being `use` and `to` the table's name. It must have what the scenario's has a need for, and be ready for a schedule; one a run wrote
+    is refused.
+  - **Another scenario's path**, for one unit or all of them, with the sorts and groupings its lines name. It's refused where one of
+    those names already means something else here, or where a unit would be left with both its own lines and its class's.
+  - **A set or a line of dependencies off**, by the set's or the line's own on and off, and a unit on another of the calendars.
+  - Other tables are put in first, so the case's other changes are made to the table it uses. Reserves aren't worked out again.
+  - **On the page**, + Change has "Use another…": what the scenario uses now beside a list of what could be used instead. Compare says
+    how many blocks the other reserves table has that this one hasn't, as they can't be coloured.
+  - What a case uses is kept with its own run. A change to that table, or to that scenario's path, puts out of date the cases that use it, by
+    name, and no other.
+  - Played, or made a scenario, a case points at the table it uses. The table is copied only where the case changes it as well.
+
+  Tests: each swap's whole output equal to that of a scenario set up that way, with no tolerance, played and made a scenario too.
+  By hand, to a millionth of an hour: 40,000 t at 1,000 t/h is 40 h; on a resurvey of 31,000 t, 31 h; on 12 hours a day, 80 h; on both,
+  62 h. Other coal and other curves blended as they would be by hand. The swaps that can't be made each say why. `--cases` picks a roster,
+  a path and a reserves table on the page, and the case ends to the hour as the scenario set up that way.
+
+  Timings, release, 280,000 tasks: a case on another reserves table of the same size, whose tasks and links are all made again, 2.2 s with
+  the scenario's own run; one on another calendar 0.8 s, the rest kept.
+
+  Not covered: the page offers a swap in a case only, not as a lever's low or high.

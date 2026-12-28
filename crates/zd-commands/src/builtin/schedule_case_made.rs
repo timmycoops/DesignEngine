@@ -9,6 +9,7 @@ use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Proje
 
 use super::schedule::{OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, output_attributes, output_table, share_kept};
 use super::schedule_case_rows::{CaseChange, CaseRows, Trial};
+use super::schedule_case_swaps::kept_parts;
 use super::schedule_cases::{Ran, Tried, rows_of};
 use super::schedule_held::{SetupCache, SetupParts};
 use super::schedule_named::part_words;
@@ -51,17 +52,30 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
     let (project, id, name) = (tried.project, tried.schedule.id, &tried.schedule.name);
     let Body::Schedule(was) = &tried.schedule.body else { unreachable!("read above") };
     let mut writes: Vec<Change> = Vec::new();
-    for (part, _) in SETUP_PARTS {
-        let Some(o) = part_of(was, part).and_then(|id| project.object(id)) else { continue };
-        if let Some(t) = written(trial, &tried.parts, part) {
-            writes.push(Change::revise_body(o, Body::Table(t.clone())));
-        }
+    let mut setup = with_settings(was, trial);
+    for part in kept_parts() {
+        let Some(t) = written(trial, &tried.parts, part) else { continue };
+        // The table it uses in place of the scenario's own is read where it is, with any change the case makes to it.
+        let reads = trial.used.get(part).or_else(|| part_of(was, part).and_then(|id| project.object(id)));
+        let id = match reads {
+            Some(o) => {
+                if !matches!(&o.body, Body::Table(own) if Arc::ptr_eq(own, t)) {
+                    writes.push(Change::revise_body(o, Body::Table(t.clone())));
+                }
+                o.id
+            }
+            None => {
+                let new = ObjectId::new();
+                writes.push(Change::CreateAs { id: new, name: format!("{name} {part}"), layer: layer_of(project, tried), attributes: Default::default(), body: Body::Table(t.clone()) });
+                new
+            }
+        };
+        set_part(&mut setup, part, Some(id))?;
     }
     for (pid, o) in &trial.swapped {
         let now = project.object(*pid).ok_or_else(|| format!("no object {pid}"))?;
         writes.push(Change::revise_body(now, o.body.clone()));
     }
-    let setup = with_settings(was, trial);
     if setup != **was {
         writes.push(Change::revise_body(tried.schedule, Body::Schedule(Arc::new(setup.clone()))));
     }
@@ -69,7 +83,7 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
     let mut out = project.clone();
     out.apply(RunId::new(), writes).map_err(failed)?;
 
-    let of = OutputOf { name, table_object: tried.table_object, project: &out, setup: &setup, schedule: Some(id) };
+    let of = OutputOf { name, table_object: trial.used.get("table").unwrap_or(tried.table_object), project: &out, setup: &setup, schedule: Some(id) };
     let attributes = output_attributes(&of, &ran.ready, &ran.done, ran.trucks.as_ref());
     let body = Body::Table(Arc::new(output_table(&ran.ready, &ran.done.events)));
     let earlier = result_tables(out.objects(), name).into_iter().find(|r| r.what == OUTPUT_TABLE).and_then(|r| out.object(r.id));
@@ -80,6 +94,11 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
     };
     out.apply(RunId::new(), vec![output]).map_err(failed)?;
     Ok(out)
+}
+
+/// The layer a scenario is on.
+fn layer_of(project: &Project, tried: &Tried) -> String {
+    project.layer(tried.schedule.layer).map(|l| l.name.clone()).unwrap_or_default()
 }
 
 /// A scenario's own settings as a trial has them.
@@ -145,6 +164,10 @@ impl Command for MakeCaseScenario {
         }
         let tried = Tried::new(inputs.setups(), project, p.schedule).map_err(invalid)?;
         let (trial, _) = tried.trial(&changes).map_err(|e| invalid(format!("{}, {case}: {e}", o.name)))?;
+        for used in trial.used.values() {
+            let _ = inputs.object(used.id);
+        }
+        let scheduled = trial.used.get("table").unwrap_or(tried.table_object);
 
         // A parameter table is every scenario's, so one the case changes is copied for this one, and the cells naming it
         // name the copy. A formula reads it by its id, which a copy isn't, so one that does is refused.
@@ -155,7 +178,7 @@ impl Command for MakeCaseScenario {
             let copy = free_name(inputs, &format!("{}, {name}", changed.name));
             let by_formula = |t: &Table| t.calculated.iter().any(|c| c.reads_parameters(*id) || c.script.contains(&format!("\"{}\"", changed.name)));
             let part = SETUP_PARTS.iter().map(|(part, _)| *part).find(|part| table_now(project, from, &trial, &tried.parts, part).is_some_and(|t| by_formula(&t)));
-            if let Some(what) = part.map(|p| part_words(p).to_string()).or_else(|| by_formula(&tried.parts.table).then(|| tried.table_object.name.clone())) {
+            if let Some(what) = part.map(|p| part_words(p).to_string()).or_else(|| by_formula(&trial.parts.table).then(|| scheduled.name.clone())) {
                 return Err(invalid(format!("{case} changes {}, which a formula in {what} reads: a scenario of its own would need another formula. Change {} on its own page, or take that change out of the case", changed.name, changed.name)));
             }
             writes.push(Change::Create { name: copy.clone(), layer: inputs.layer_name(changed), attributes: changed.attributes.clone(), body: changed.body.clone() });
@@ -166,13 +189,23 @@ impl Command for MakeCaseScenario {
         let me = ObjectId::new();
         let mut schedule = with_settings(from, &trial);
         let mut said: Vec<&str> = Vec::new();
-        for (part, _) in SETUP_PARTS {
-            let Some(was) = part_of(from, part).and_then(|id| project.object(id)) else { continue };
+        for part in kept_parts() {
+            let used = trial.used.get(part);
+            let changed = written(&trial, &tried.parts, part).is_some();
+            let Some(was) = used.or_else(|| part_of(from, part).and_then(|id| project.object(id))) else {
+                // A sort or a grouping a path brought with it, where the scenario had no table of them.
+                if let Some(t) = trial.parts.part(part).filter(|_| changed) {
+                    let new = ObjectId::new();
+                    writes.push(Change::CreateAs { id: new, name: free_name(inputs, &format!("{name} {part}")), layer: inputs.layer_name(o), attributes: owned_by(me, Default::default()), body: Body::Table(t.clone()) });
+                    set_part(&mut schedule, part, Some(new)).map_err(invalid)?;
+                    said.push(part_words(part));
+                }
+                continue;
+            };
             if part == "cases" {
                 set_part(&mut schedule, part, None).map_err(invalid)?;
                 continue;
             }
-            let changed = written(&trial, &tried.parts, part).is_some();
             let mut body = table_now(project, from, &trial, &tried.parts, part).map_or_else(|| was.body.clone(), Body::Table);
             let mut renamed = false;
             for (id, old, new) in &copies {
@@ -187,7 +220,11 @@ impl Command for MakeCaseScenario {
             let new = ObjectId::new();
             let (attributes, table_name) = if is_owned_part(part) {
                 (owned_by(me, was.attributes.clone()), free_name(inputs, &format!("{name} {part}")))
-            } else if changed || renamed {
+            } else if used.is_some() && !renamed && matches!((&was.body, &body), (Body::Table(a), Body::Table(b)) if Arc::ptr_eq(a, b)) {
+                // What it uses is another input scenarios share, so it's picked and not copied.
+                set_part(&mut schedule, part, Some(was.id)).map_err(invalid)?;
+                continue;
+            } else if part != "table" && (changed || renamed) {
                 let copy = free_name(inputs, &format!("{}, {name}", was.name));
                 own.push(copy.clone());
                 (was.attributes.clone(), copy)

@@ -332,6 +332,8 @@ function PitDays({ view, c, names, overlayAt }: { view: ScheduleSetupView; c: Ca
     ...(pit.count.first ? [[DUG_COLOURS.first, `Dug only in ${names[0]}: ${n(pit.count.first)}`] as [number, string]] : []),
     ...(pit.count.second ? [[DUG_COLOURS.second, `Dug only in ${names[1]}: ${n(pit.count.second)}`] as [number, string]] : []),
   ];
+  // A case that digs from another table may have blocks this one hasn't, with no solid here to colour.
+  const elsewhere = c.elsewhere.map((k, i) => (k ? `${names[i]} digs ${n(k)} ${view.table?.name ?? 'this table'} hasn't` : '')).filter(Boolean);
   return createPortal(
     <div className="pointer-events-auto absolute bottom-2 left-2 max-w-[90%] rounded-md border border-border bg-background/95 px-3 py-2 text-xs shadow-md" data-slot="compare-pit" data-shown={shown} data-sooner={pit.count.sooner} data-later={pit.count.later} data-same={pit.count.same}>
       <b className="block">
@@ -341,6 +343,11 @@ function PitDays({ view, c, names, overlayAt }: { view: ScheduleSetupView; c: Ca
         <span key={words} className="block">
           <Swatch colour={hex(colour)} />
           {words}
+        </span>
+      ))}
+      {elsewhere.map((w) => (
+        <span key={w} className="block text-muted-foreground" data-slot="compare-elsewhere">
+          {w}, so they aren't coloured
         </span>
       ))}
       {error && <span className="block text-destructive">{error}</span>}

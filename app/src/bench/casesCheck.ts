@@ -1,7 +1,7 @@
 // `--cases`: the Cases page driven as Tim would (decision 0137, CL2), on the Trucks check's kind of made-up mine: two pits, 96
 // blocks, seven diggers, 28 trucks and the limit on. Levers set up on a press and run; every figure on the page held to the
 // engine's; a lever and a case made from numbers right-clicked on their own pages; a case with three changes, one of them a
-// unit added; a change that can't be made; a number of the scenario changed, so all are out of date; and what's undone. With
+// unit added; a change that can't be made; another roster, another scenario's path and another reserves table (CL5); a number of the scenario changed, so all are out of date; and what's undone. With
 // `--pictures <folder>`, stills. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
 import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleCaseNumbers, scheduleCases, type ScheduleCasesView, scheduleSetup, undo, writePicture } from '../bridge';
@@ -304,6 +304,79 @@ export async function checkCases(viewport: Viewport, log: (line: string) => void
   await picture('cases-7-refused');
   await press('case-remove');
   expect('taken out, one case left', await until(() => all('[data-slot="cases-row"]').length === 2), all('[data-slot="cases-row"]').map((r) => r.dataset.case));
+
+  // Whole swaps (CL5): a case on another roster and another scenario's path, held to the scenario set up that way; then one
+  // that digs from another reserves table, and Compare saying what it digs that this one hasn't.
+  await table('Night roster', 'calendar,from,hours,availability,utilisation\nPit roster,2027-01-01,20,82,74\nTrucks,2027-01-01,20,85,80\n');
+  const again = await table('Resurvey', reserves().replaceAll('North,N6,', 'North,N7,'));
+  await runCommand('table.levels', { table: again, levels: [{ name: 'Pit' }, { name: 'Strip' }, { name: 'Block' }, { name: 'Seam' }] });
+  const pathed = async (name: string) => {
+    const to = (await runCommand('schedule.copy', { schedule: id, name })).record.outputs.find((o) => o.name === name)?.id ?? '';
+    const paths = async () => (await scheduleSetup(to)).parts.find((p) => p.part === 'paths')?.id;
+    if (!(await paths())) await runCommand('schedule.make_part', { schedule: to, part: 'paths' });
+    const columns = (await scheduleSetup(to)).tables.find((t) => t.part === 'paths')?.columns.map((c) => c.name) ?? [];
+    const lines: Record<string, string>[] = [{ unit: 'EX1', line: '1', process: 'Prestrip', place: 'pit: North' }, { unit: 'EX2', line: '1', process: 'Prestrip', place: 'strip: S4-S6' }, { unit: 'EX2', line: '2', process: 'Prestrip', place: 'pit: South' }];
+    await runCommand('table.set_rows', { table: await paths(), columns, rows: lines.map((l) => columns.map((c) => l[c] ?? '')) });
+    return to;
+  };
+  await pathed('Far end first');
+  const swapped = await pathed('Set up by hand');
+  await runCommand('schedule.set', { schedule: swapped, parts: { calendars: (await projectSummary()).objects.find((o) => o.name === 'Night roster')?.id } });
+  await runCommand('schedule.run_cases', { schedule: swapped });
+  const setUp = (await scheduleCases(swapped)).base;
+  await show(await projectSummary());
+  pickSchedule(id);
+  focusPart(id, 'cases');
+  await settled();
+  const useAnother = async (part: string, unit: string, words: string) => {
+    await press('case-add-change');
+    await until(() => !!q('[data-slot="case-number-part"][data-part="swap"]'));
+    q<HTMLButtonElement>('[data-slot="case-number-part"][data-part="swap"]')?.click();
+    const box = `[data-slot="case-swap"][data-part="${part}"][data-unit="${unit}"] select`;
+    const there = await until(() => !!q(box));
+    const select = q<HTMLSelectElement>(box);
+    if (select) {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, words);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const ready = await until(() => picker().ready === 'yes');
+    const what = q('[data-slot="case-number-said"]')?.textContent ?? '';
+    await picture(`cases-7-use-${part}`);
+    await press('case-number-add');
+    await until(() => !q('[data-slot="case-number"]'));
+    return { there, ready, said: what };
+  };
+  const newCase = async (name: string) => {
+    await press('cases-new');
+    await until(() => all('[data-slot="case-change"]').length === 0 && !!q('[data-slot="case-name"] input'));
+    await type(q('[data-slot="case-name"] input'), name);
+    await until(() => page().pick === name);
+  };
+  await newCase('Nights');
+  const roster = await useAnother('calendars', '', 'Night roster');
+  expect('another roster is picked, and said', roster.ready && roster.said === 'Calendars: Night roster in place of Site calendar', roster);
+  const far = await useAnother('paths', '', 'Far end first');
+  expect('every path as another scenario has it', far.ready && /^Paths: every unit's from Far end first, 3 lines/.test(far.said), far);
+  expect('both are in the case', await until(() => all('[data-slot="case-change"]').length === 2 && all('[data-slot="case-change"]').every((c) => !!c.dataset.said)), all('[data-slot="case-change"]').map((c) => c.dataset));
+  await newCase('Survey');
+  const survey = await useAnother('table', '', 'Resurvey');
+  expect('another reserves table too', survey.ready && survey.said === 'Deposit: Resurvey in place of Reserves', survey);
+  expect('a table only the new cases use puts no other out of date', (await settled()).to_run === 2 && !page().changed && mark() === '2 to run', { page: page(), mark: mark() });
+  own = (await run()).own;
+  const nights = own.cases.find((c) => c.name === 'Nights')?.run;
+  expect('the case ends to the hour as the scenario set up that way', !!setUp?.figures && near(setUp.figures.finish_hour, nights?.figures?.finish_hour ?? Number.NaN) && near(setUp.figures.waited, nights?.figures?.waited ?? Number.NaN) && right('Nights', nights ?? null), { hand: setUp?.figures?.finish_hour, cased: nights?.figures?.finish_hour, base: own.base?.figures?.finish_hour });
+  await picture('cases-7-swapped');
+  setCasesLook({ sheet: 'compare', from: '', to: 'Survey' });
+  expect('Compare says what the other table has that this one hasn\'t', await until(() => /^Survey digs 8 blocks Reserves hasn't/.test(q('[data-slot="compare-elsewhere"]')?.textContent ?? ''), 10_000), q('[data-slot="compare-pit"]')?.textContent);
+  await picture('cases-7-compare-survey');
+  setCasesLook({ sheet: 'cases', pick: 'Survey', from: '', to: '' });
+  await until(() => page().pick === 'Survey');
+  await press('case-remove');
+  await until(() => all('[data-slot="cases-row"]').length === 3);
+  setCasesLook({ pick: 'Nights' });
+  await until(() => page().pick === 'Nights');
+  await press('case-remove');
+  await until(() => all('[data-slot="cases-row"]').length === 2);
 
   // Its coal blended (CL4): what a case makes and what that's worth, a price picked on the Blend page, and Compare filling in.
   setCasesLook({ sheet: 'cases', pick: '', measure: 'finish' });

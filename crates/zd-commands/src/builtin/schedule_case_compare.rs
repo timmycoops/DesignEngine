@@ -12,6 +12,7 @@ use zd_sched::side_by_side;
 use super::schedule_case_made::changes_of;
 use super::schedule_case_rows::CaseChange;
 use super::schedule_cases::{CaseKind, CaseRun, CaseRunView, MOST_CASE_RUNS, Ran, Tried, coal_and_waste, measures};
+use super::schedule_fields::leaf_rows;
 use super::schedule_held::SetupCache;
 use super::schedule_named::part_key;
 
@@ -53,6 +54,9 @@ pub struct CasesCompared {
     /// When each leaf of the scheduled table is dug out in each, a leaf a row: hours from the first's first day. None where
     /// it isn't, or has nothing to dig.
     pub dug: [Vec<Option<f64>>; 2],
+    /// How many leaves each digs that the scenario's table hasn't, where a case digs from another (CL5): they're in no row of
+    /// `dug`, and on no block of the pit.
+    pub elsewhere: [usize; 2],
     /// Whether their coal is blended but wasn't here, as it wasn't asked for.
     pub to_blend: bool,
     pub ms: f64,
@@ -128,6 +132,25 @@ fn dug_out(ran: &Ran, leaves: usize) -> Vec<Option<f64>> {
     out
 }
 
+/// When each leaf is dug, in hours, and how many leaves were dug that the scenario's table hasn't.
+type Dug = (Vec<Option<f64>>, usize);
+
+/// The same on the leaves of the scenario's own table, matched by their words at each level where the run dug from another;
+/// and how many it dug that the scenario's table hasn't.
+fn dug_on(tried: &Tried, ran: &Ran) -> Dug {
+    let Some((_, table)) = &ran.table else { return (dug_out(ran, tried.parts.table.rows()), 0) };
+    let plan = &ran.ready.plan;
+    let theirs = dug_out(ran, table.rows());
+    let (mut out, mut elsewhere) = (vec![None; tried.parts.table.rows()], 0);
+    for (at, dug) in leaf_rows(&tried.parts.table, &plan.levels, &plan.words).into_iter().zip(theirs) {
+        match at {
+            Some(row) => out[row] = dug,
+            None => elsewhere += usize::from(dug.is_some()),
+        }
+    }
+    (out, elsewhere)
+}
+
 /// The sets of changes to run, each once.
 #[derive(Default)]
 struct Sets {
@@ -192,11 +215,10 @@ pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId
         return Err(format!("{}: comparing these two takes {} runs, more than {MOST_CASE_RUNS}", tried.schedule.name, sets.changes.len()));
     }
 
-    let leaves = tried.parts.table.rows();
     let kind = |changes: &[CaseChange]| if changes.is_empty() { CaseKind::Base } else { CaseKind::Case };
-    let ran: Vec<(CaseRun, Option<Vec<Option<f64>>>)> = side_by_side(sets.changes.len(), |i| {
+    let ran: Vec<(CaseRun, Option<Dug>)> = side_by_side(sets.changes.len(), |i| {
         let changes = &sets.changes[i];
-        let (run, dug) = tried.case_and(kind(changes), "", changes, |ran| (i == start || i == end).then(|| dug_out(ran, leaves)));
+        let (run, dug) = tried.case_and(kind(changes), "", changes, |ran| (i == start || i == end).then(|| dug_on(&tried, ran)));
         (run, dug.flatten())
     });
     for (k, name) in [(start, from), (end, to)] {
@@ -208,6 +230,8 @@ pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId
     let first = ran[start].0.figures.clone().expect("refused above");
     let last = ran[end].0.figures.as_ref().expect("refused above");
     let dug = [start, end].map(|k| ran[k].1.clone().expect("asked for"));
+    let elsewhere = [dug[0].1, dug[1].1];
+    let dug = dug.map(|d| d.0);
     let day = |w: &str| w.parse::<chrono::NaiveDate>().ok();
     let ahead = day(&last.start).zip(day(&first.start)).map_or(0.0, |(b, a)| (b - a).num_days() as f64 * 24.0);
     let dug = [dug[0].clone(), dug[1].iter().map(|h| h.map(|h| h + ahead)).collect()];
@@ -232,8 +256,8 @@ pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId
     }
 
     let (coal, waste) = coal_and_waste(project, s, &first);
-    let runs = ran.into_iter().map(|(run, _)| CaseRunView { measures: run.figures.as_ref().map(|f| measures(f, &first, &coal, &waste)), changed: false, run }).collect();
-    Ok(CasesCompared { from: from.trim().into(), to: to.trim().into(), runs, differences, bridge, coal, waste, dug, to_blend, ms: started.elapsed().as_secs_f64() * 1e3 })
+    let runs = ran.into_iter().map(|(run, _)| CaseRunView { measures: run.figures.as_ref().map(|f| measures(f, &first, &coal, &waste)), changed: false, used_changed: None, run }).collect();
+    Ok(CasesCompared { from: from.trim().into(), to: to.trim().into(), runs, differences, bridge, coal, waste, dug, elsewhere, to_blend, ms: started.elapsed().as_secs_f64() * 1e3 })
 }
 
 #[cfg(test)]

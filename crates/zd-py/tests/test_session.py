@@ -604,6 +604,10 @@ def a_scenario_is_limited_by_its_trucks():
     assert [r["figures"] and round(r["figures"]["finish_hour"], 6) for r in runs] == [50, 40, 50, None], runs
     assert "no row of Rates is unit: LD9 now" in runs[3]["refused"] and len(s.objects()) == objects, runs
     assert abs(s.case_output("Base", [more])["columns"]["Finish hour"][0] - 40) < 1e-6
+    # Another calendar in place of its own (CL5): 12 h a day, and the trucks are on the one calendar there is, so twice the 50 h.
+    s.run("table.import", name="Half days", csv="calendar,from,hours\nSite,2027-01-31,12\n")
+    half = s.try_changes("Base", [[{"part": "calendars", "how": "use", "to": "Half days"}], [{"part": "calendars", "how": "use", "to": "Gone"}]])
+    assert half[0]["figures"] and abs(half[0]["figures"]["finish_hour"] - 100) < 1e-6 and "there's no table Gone" in half[1]["refused"], half
     s.run("schedule.make_part", schedule=scenario, part="cases")
     cases = next(o["id"] for o in s.objects() if o["name"] == "Base cases")
     s.run("table.set_rows", table=cases, columns=["case", "change", "part", "where", "column", "how", "to"], rows=[["Five", "", "trucks", "", "trucks", "by", "1"]])

@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, CaseKind, CasePlace, CaseRunView, schedule_case_numbers, schedule_case_output, schedule_case_places, schedule_case_played, schedule_cases, schedule_changes_said, schedule_compare_cases, schedule_results, schedule_setup, schedule_try_changes};
+use zd_commands::builtin::{CaseChange, CaseKind, CasePlace, CaseRunView, schedule_case_numbers, schedule_case_output, schedule_case_places, schedule_case_played, schedule_case_swaps, schedule_cases, schedule_changes_said, schedule_compare_cases, schedule_results, schedule_setup, schedule_try_changes};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -46,6 +46,12 @@ fn rows(s: &mut Session, table: ObjectId, columns: &[&str], rows: &[&[&str]]) {
 fn part(s: &mut Session, id: ObjectId, part: &str) -> ObjectId {
     s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
     schedule_setup(s.project(), id).unwrap().parts.into_iter().find(|p| p.part == part).unwrap().id.unwrap()
+}
+
+/// A part's own table, made where the scenario has none.
+fn own(s: &mut Session, id: ObjectId, name: &str) -> ObjectId {
+    let had = schedule_setup(s.project(), id).unwrap().parts.into_iter().find(|p| p.part == name).unwrap().id;
+    had.unwrap_or_else(|| part(s, id, name))
 }
 
 const CASES: [&str; 7] = ["case", "change", "part", "where", "column", "how", "to"];
@@ -248,7 +254,42 @@ fn pit() -> (Session, ObjectId) {
     s.run("schedule.set", json!({ "schedule": id, "truck_limit": true })).unwrap();
     let view = schedule_setup(s.project(), id).unwrap();
     assert!(view.ready, "{:?}", view.check);
+    others(&mut s, id);
     (s, id)
+}
+
+/// What a case could use in place of the pit's own (CL5): a survey with strip 6 gone, a strip 7 and other quantities; a night
+/// roster; a wet season; and a scenario that digs the other end first, by a sort that goes by a grouping of its own.
+fn others(s: &mut Session, id: ObjectId) {
+    let mut csv = format!("Strip,Block,Seam,{WASTE} (m3),{COAL} (t),{ASH} (%)\n", ASH = "Scheduled\\Coal\\ash");
+    for i in 0..48usize {
+        csv.push_str(&format!("S{},B{},{},{},{},{}\n", [1, 2, 3, 4, 5, 7][i / 8], i / 2 % 4 + 1, ["U", "L"][i % 2], 8_000 + (i * 6151) % 3_001, 2_800 + (i * 7919) % 2_003, 9 + i % 5));
+    }
+    let t = import(s, "Resurvey", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let dig = "def formula(row):\n    row.dig = 640 + 90 * (row.Block == \"B1\")\n";
+    s.run("table.calculate", json!({ "table": t, "column": { "name": "dig", "unit": "BCM/h", "script": dig, "rule": { "by": "same", "total": "largest" } } })).unwrap();
+    s.run("table.fields", json!({ "table": t, "fields": [{ "name": COAL, "rule": { "by": "sum" } }, { "name": "Scheduled\\Coal\\ash", "rule": { "by": "weighted_by", "field": "tonnes" } }] })).unwrap();
+    import(s, "Night roster", "calendar,from,hours,availability,utilisation\nSite,2027-01-20,12,88,70\nLoaders,2027-01-20,11,,\nDays,2027-01-20,10,,\n");
+    import(s, "Wet season", "who,from,to,why\nPC,2027-01-24,2027-01-31,Rain\nLD1,2027-02-02,2027-02-03,Rain\n");
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Other end first" })).unwrap();
+    let other = named(s, "Other end first");
+    let (paths, sorts, groups) = (reads(s, other, "paths"), own(s, other, "sorts"), reads(s, other, "groups"));
+    rows(s, paths, &["unit", "line", "process", "place", "order"], &[&OTHER_END[0], &["EX2", "1", "Waste dig", "strip: S1-S3", ""], &OTHER_END[1], &["EX2", "2", "Waste dig", "", ""]]);
+    rows(s, sorts, &["sort", "by"], &[&["Unused", "block"], &["Back first", "Half, block down"]]);
+    rows(s, groups, &["grouping", "group", "how", "value"], &[&["Area", "North", "range", "strip: S1-S3"], &HALF[0], &["Area", "South", "range", ""], &HALF[1]]);
+}
+
+/// EX1's path in that scenario, and the grouping its sort goes by.
+const OTHER_END: [[&str; 5]; 2] = [["EX1", "1", "Waste dig", "strip: S4-S6", "Back first"], ["EX1", "2", "Waste dig", "", ""]];
+const HALF: [[&str; 4]; 2] = [["Half", "Far", "range", "strip: S5-S6"], ["Half", "Near", "range", ""]];
+
+/// A part of a scenario set to another table, as picked on the Setup page.
+fn picked(part: &'static str, name: &'static str) -> Typed {
+    Box::new(move |s, id| {
+        let table = named(s, name);
+        s.run("schedule.set", json!({ "schedule": id, "parts": { (part): table } })).unwrap();
+    })
 }
 
 /// Cells of a part typed over, as a planner would: (row from 1, column, words); a row past the end is a new one.
@@ -306,6 +347,30 @@ fn every_kind() -> Vec<(&'static str, Vec<CaseChange>, Vec<Typed>)> {
         ("downtime", vec![of("downtime", "who: EX1", "to", "by", "4")], vec![cells("downtime", &[(1, "to", "2027-01-31")])]),
         ("the trucks not a limit", vec![of("settings", "", "truck limit", "to", "off")], vec![Box::new(|s, id| drop(s.run("schedule.set", json!({ "schedule": id, "truck_limit": false })).unwrap()))]),
         ("the trucks shared evenly", vec![of("settings", "", "truck share", "to", "evenly")], vec![Box::new(|s, id| drop(s.run("schedule.set", json!({ "schedule": id, "truck_share": "evenly" })).unwrap()))]),
+        ("another reserves table", vec![of("table", "", "", "use", "Resurvey")], vec![picked("table", "Resurvey")]),
+        ("another roster", vec![of("Calendars", "", "", "use", "night roster")], vec![picked("calendars", "Night roster")]),
+        ("other downtime", vec![of("downtime", "", "", "use", "Wet season")], vec![picked("downtime", "Wet season")]),
+        ("a unit on another calendar", vec![of("equipment", "unit: EX1", "calendar", "to", "Loaders")], vec![cells("equipment", &[(1, "calendar", "Loaders")])]),
+        (
+            "another path",
+            vec![of("paths", "unit: EX1", "", "use", "Other end first")],
+            vec![Box::new(|s, id| {
+                let (paths, sorts, groups) = (reads(s, id, "paths"), own(s, id, "sorts"), reads(s, id, "groups"));
+                rows(s, paths, &["unit", "line", "process", "place", "order"], &[&OTHER_END[0], &OTHER_END[1], &["EX2", "1", "Waste dig", "strip: S4-S6", ""], &["EX2", "2", "Waste dig", "", ""]]);
+                rows(s, sorts, &["sort", "by"], &[&["Back first", "Half, block down"]]);
+                rows(s, groups, &["grouping", "group", "how", "value"], &[&["Area", "North", "range", "strip: S1-S3"], &["Area", "South", "range", ""], &HALF[0], &HALF[1]]);
+            })],
+        ),
+        // The utilisation is the night roster's, though its row comes first.
+        (
+            "all of it",
+            vec![of("calendars", "calendar: Site", "utilisation", "by", "5"), of("calendars", "", "", "use", "Night roster"), of("table", "", "", "use", "Resurvey"), of("rates", "unit: EX1", "rate", "by %", "10")],
+            vec![picked("table", "Resurvey"), Box::new(|s, id| {
+                let night = named(s, "Night roster");
+                s.run("schedule.set", json!({ "schedule": id, "parts": { "calendars": night } })).unwrap();
+                typed(s, id, "calendars", &[(1, "utilisation", "75")]);
+            }), cells("rates", &[(1, "rate", "dig × 1.1")])],
+        ),
         (
             "one after another",
             vec![of("rates", "unit: EX1", "rate", "by %", "10"), of("rates", "unit: EX1", "rate", "by", "-20"), of("Dig rates", "", "bcm_per_hour", "by %", "10"), of("dependencies", "row: 4", "lag", "to", "2 days")],
@@ -389,7 +454,9 @@ fn a_cell_that_moves_what_it_names_is_that_number_moved() {
 /// What a case can't do is refused in words that say what to put right.
 #[test]
 fn a_change_that_can_t_be_made_says_why() {
-    let (s, id) = pit();
+    let (mut s, id) = pit();
+    let off = import(&mut s, "Off list", &format!("Strip,Block,Seam,{WASTE} (m3),{COAL} (t)\nS1,B1,U,1,1\nS1,B2,X,1,1\n"));
+    s.run("table.levels", json!({ "table": off, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U"], "fixed": true }] })).unwrap();
     let cases: Vec<(CaseChange, &str)> = vec![
         (of("rates", "digger: EX1", "rate", "by", "1"), "Rates has no column digger (it has unit, process, where, rate"),
         (of("rates", "unit: EX7", "rate", "by", "1"), "no row of Rates is unit: EX7 now"),
@@ -398,7 +465,7 @@ fn a_change_that_can_t_be_made_says_why() {
         (of("rates", "", "", "by", "1"), "it doesn't say which column it changes"),
         (of("rates", "", "rate", "by", "ten"), "by \"ten\" isn't a number"),
         (of("rates", "", "rate", "by %", "-150"), "by -150 % would take it below zero"),
-        (of("rates", "", "rate", "times", "2"), "how is \"times\": to, by, by % or add like"),
+        (of("rates", "", "rate", "times", "2"), "how is \"times\": to, by, by %, add like or use"),
         (of("rates", "", "unit", "by", "1"), "unit is \"EX1\", words, so it can't be moved"),
         (of("equipment", "unit: EX1", "arrives", "by", "1"), "arrives is empty there, so there's no number to move"),
         (of("equipment", "class: PC", "", "add like", "EX9"), "add like needs one unit to go by, and where keeps 2"),
@@ -410,6 +477,17 @@ fn a_change_that_can_t_be_made_says_why() {
         (of("Haulage", "", "n", "by", "1"), "there's no part or parameter table Haulage"),
         (of("Unread", "", "n", "by", "1"), "nothing in the schedule reads Unread"),
         (of("Dig rates", "", "speed", "by", "1"), "Dig rates has no column speed (it has bcm_per_hour)"),
+        (of("table", "", "", "use", "Nope"), "there's no table Nope"),
+        (of("table", "", "", "use", "Night roster"), "Waste dig: the table has no field Scheduled\\Waste\\volume"),
+        (of("table", "", "", "use", "Off list"), "Off list isn't ready for a schedule. "),
+        (of("calendars", "", "", "use", "Wet season"), "Wet season has no column calendar, so it isn't Calendars"),
+        (of("calendars", "", "", "use", ""), "it doesn't say which table to use for Calendars"),
+        (of("calendars", "calendar: Site", "", "use", "Night roster"), "a swap is of the whole of it, not only where calendar: Site"),
+        (of("calendars", "", "hours", "use", "Night roster"), "a swap is of the whole of it, not its hours"),
+        (of("rates", "", "", "use", "Night roster"), "or another scenario's path, not another Rates"),
+        (of("paths", "unit: EX1", "", "use", "Nope"), "there's no scenario Nope"),
+        (of("paths", "unit: LD1", "", "use", "Other end first"), "Other end first has no path for LD1"),
+        (of("paths", "unit: EX1; line: 1", "", "use", "Other end first"), "a path is swapped for a unit, not only where line is so"),
         (of("settings", "", "truck limit", "to", "maybe"), "the truck limit is \"maybe\": on or off"),
         // One that's made but leaves a setup its check refuses says what the check does.
         (of("rates", "", "rate", "to", "digg"), "digg"),
@@ -491,7 +569,7 @@ fn a_number_is_picked_with_the_rows_it_may_be_made_to() {
                 let cells: Vec<&str> = p.rows.iter().map(|&r| n.rows[r][c].as_str()).collect();
                 // An empty availability is 100 %, the most there is.
                 let step = if ["availability", "utilisation"].contains(&n.columns[c].as_str()) { "-1" } else { "1" };
-                let said = if n.part == "settings" { one("to", ["off", "evenly"][c]) } else if n.columns[c] == "on" { one("to", "no") } else { one("by", step) };
+                let said = if n.part == "settings" { one("to", ["off", "evenly"][c]) } else if n.columns[c] == "on" { one("to", "no") } else if n.columns[c] == "calendar" { one("to", "Loaders") } else { one("by", step) };
                 match said.refused {
                     None => assert!(said.said.is_some()),
                     Some(e) => assert!(cells.contains(&"") && e.contains("empty there"), "{} {:?} {}: {e}", n.part, p, n.columns[c]),
@@ -662,6 +740,12 @@ fn a_case_made_a_scenario_or_played_digs_the_same() {
     assert_ne!(reads(&s, named(&s, "Plan of a calendar"), "calendars"), reads(&s, id, "calendars"));
     assert_eq!(reads(&s, named(&s, "Plan of a path"), "calendars"), reads(&s, id, "calendars"));
 
+    // What a case uses is picked, not copied, but where the case changes it too.
+    assert_eq!(reads(&s, named(&s, "Plan of another roster"), "calendars"), named(&s, "Night roster"));
+    let all = named(&s, "Plan of all of it");
+    assert_eq!(reads(&s, all, "table"), named(&s, "Resurvey"));
+    assert!(![named(&s, "Night roster"), reads(&s, id, "calendars")].contains(&reads(&s, all, "calendars")));
+
     let refused = |s: &mut Session, case: &str, name: &str| s.run("schedule.make_case_scenario", json!({ "schedule": id, "case": case, "name": name })).unwrap_err().to_string();
     assert!(refused(&mut s, "a path", "base").contains("there's already something called base"));
     assert!(refused(&mut s, "", "New").contains("as it is it's a scenario already"));
@@ -725,4 +809,151 @@ fn timing_fifty_cases_at_the_large_mine_s_size() {
     let started = std::time::Instant::now();
     schedule_case_played(s.setups(), s.project(), id, "C").unwrap();
     println!("a case readied to play: {:.1} s", started.elapsed().as_secs_f64());
+
+    // Whole swaps (CL5): another reserves table of the same size, and another calendar.
+    let survey = import(&mut s, "Resurvey", &csv);
+    s.run("table.levels", json!({ "table": survey, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    import(&mut s, "Night roster", "calendar,from,hours,availability,utilisation\nSite,2027-01-01,20,90,80\n");
+    s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": [["Survey", "", "table", "", "", "use", "Resurvey"]] })).unwrap();
+    timed(&mut s, "a case on another reserves table, with the scenario", "schedule.run_cases", json!({ "schedule": id }));
+    s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": [["Survey", "", "table", "", "", "use", "Resurvey"], ["Nights", "", "calendars", "", "", "use", "Night roster"]] })).unwrap();
+    timed(&mut s, "a case on another calendar, the rest kept", "schedule.run_cases", json!({ "schedule": id }));
+}
+
+/// By hand, on the mine of one block (above), 40,000 t at 1,000 t/h with its trucks no limit, 40 h as it is. Another reserves
+/// table has 25,000 t in that block and 6,000 t in one the scenario's hasn't: 31 h, the first dug by 25 h and the other one
+/// said as elsewhere. A calendar of 12 hours a day is half the hours: 80 h; both, 62 h. Hours to a millionth.
+#[test]
+fn another_table_comes_to_what_it_would_by_hand() {
+    let mut s = session();
+    let id = mine(&mut s);
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": false })).unwrap();
+    let survey = import(&mut s, "Resurvey", &format!("Strip,Block,Seam,{COAL} (t)\nS1,B1,U,25000\nS1,B2,U,6000\n"));
+    s.run("table.levels", json!({ "table": survey, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let half = import(&mut s, "Half days", "calendar,from,hours\nSite,2027-01-31,12\n");
+    let cases = part(&mut s, id, "cases");
+    let table = ["Survey", "", "table", "", "", "use", "Resurvey"];
+    let written: [&[&str]; 4] = [&table, &["Half", "", "calendars", "", "", "use", "Half days"], &["Both", "The survey", "table", "", "", "use", "Resurvey"], &["Both", "Half days", "calendars", "", "", "use", "Half days"]];
+    rows(&mut s, cases, &CASES, &written);
+    run_cases(&mut s, id);
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    for (case, hand) in view.cases.iter().zip([31.0, 80.0, 62.0]) {
+        let run = &case.run.as_ref().unwrap().run;
+        near(run.figures.as_ref().unwrap_or_else(|| panic!("{:?}", run.refused)).finish_hour, hand, 1e-6);
+    }
+    assert_eq!(view.cases[0].said[0].said.as_deref(), Some("Deposit: Resurvey in place of Reserves"));
+
+    let c = schedule_compare_cases(s.setups(), s.project(), id, "", "Survey", true).unwrap();
+    near(c.dug[0][0].unwrap(), 40.0, 1e-6);
+    near(c.dug[1][0].unwrap(), 25.0, 1e-6);
+    assert_eq!((c.dug[1].len(), c.elsewhere), (1, [0, 1]));
+
+    // A change to a table only some cases use puts those out of date, by its name, and no other; one to a table none uses does nothing.
+    let changed = |s: &Session| {
+        let v = schedule_cases(s.setups(), s.project(), id).unwrap();
+        assert_eq!(v.changed, None, "the scenario itself is as it was");
+        let each: Vec<Option<String>> = v.cases.iter().map(|c| c.run.as_ref().unwrap()).map(|r| (assert_eq!(r.changed, r.used_changed.is_some()), r.used_changed.clone()).1).collect();
+        assert_eq!(v.to_run, each.iter().flatten().count());
+        each
+    };
+    let names = |n: [&str; 3]| n.map(|n| (!n.is_empty()).then(|| n.to_string())).to_vec();
+    assert_eq!(changed(&s), names(["", "", ""]));
+    import(&mut s, "Spare days", "calendar,from,hours\nSite,2027-01-31,6\n");
+    assert_eq!(changed(&s), names(["", "", ""]));
+    rows(&mut s, half, &["calendar", "from", "hours"], &[&["Site", "2027-01-31", "6"]]);
+    assert_eq!(changed(&s), names(["", "Half days", "Half days"]));
+    assert!(run_cases(&mut s, id).starts_with("Base: 2 runs, 2 kept"));
+    let half_now = schedule_cases(s.setups(), s.project(), id).unwrap();
+    near(half_now.cases[1].run.as_ref().unwrap().run.figures.as_ref().unwrap().finish_hour, 160.0, 1e-6);
+    s.run("table.set_rows", json!({ "table": survey, "columns": ["Strip", "Block", "Seam", COAL], "rows": [["S1", "B1", "U", "25000"], ["S1", "B2", "U", "7000"]] })).unwrap();
+    assert_eq!(changed(&s), names(["Resurvey", "", "Resurvey"]));
+
+    // One deleted holds back only the cases that use it.
+    s.run("object.delete", json!({ "object": half })).unwrap();
+    assert_eq!(changed(&s), names(["Resurvey", "Half days", "Resurvey"]));
+    run_cases(&mut s, id);
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    let refused: Vec<Option<String>> = view.cases.iter().map(|c| c.run.as_ref().unwrap().run.refused.clone()).collect();
+    assert_eq!(refused, [None, Some("there's no table Half days".into()), Some("Half days: there's no table Half days".into())]);
+}
+
+/// Another scenario's path: a change to it there puts the cases that use it out of date, by its name. Its lines go by their own
+/// sort, so one here of the same name that says something else refuses the case, and one that says the same is left as it is.
+/// The swap goes before a change to the path it takes out. The swaps there are to pick are those that could be made.
+#[test]
+fn another_scenario_s_path_brings_what_it_goes_by() {
+    let (mut s, id) = pit();
+    let swap = of("paths", "unit: EX1", "", "use", "Other end first");
+    let said = |s: &Session, c: &[CaseChange]| schedule_changes_said(s.setups(), s.project(), id, c).unwrap().pop().unwrap();
+    assert_eq!(said(&s, std::slice::from_ref(&swap)).said.as_deref(), Some("Paths: EX1's from Other end first, 2 lines in place of 2, with its sort Back first and grouping Half"));
+    let line = of("paths", "unit: EX1; line: 1", "place", "to", "strip: S2-S5");
+    assert_eq!(said(&s, &[line.clone(), swap.clone()]).refused.as_deref(), Some("an earlier change is to EX1's path: put this one before it"));
+    assert!(said(&s, &[swap.clone(), line]).said.is_some());
+
+    let cases = part(&mut s, id, "cases");
+    rows(&mut s, cases, &CASES, &[&["Other end", "", "paths", "unit: EX1", "", "use", "Other end first"]]);
+    run_cases(&mut s, id);
+    let changed = |s: &Session| schedule_cases(s.setups(), s.project(), id).unwrap().cases[0].run.as_ref().unwrap().used_changed.clone();
+    assert_eq!(changed(&s), None);
+    let other = named(&s, "Other end first");
+    typed(&mut s, other, "sorts", &[(2, "by", "Half, block up")]);
+    assert_eq!(changed(&s).as_deref(), Some("Other end first"));
+
+    let sorts = own(&mut s, id, "sorts");
+    rows(&mut s, sorts, &["sort", "by"], &[&["back first", "half, block up"]]);
+    assert_eq!(said(&s, std::slice::from_ref(&swap)).said.as_deref(), Some("Paths: EX1's from Other end first, 2 lines in place of 2, with its grouping Half"));
+    rows(&mut s, sorts, &["sort", "by"], &[&["Back first", "block"]]);
+    assert_eq!(said(&s, std::slice::from_ref(&swap)).refused.as_deref(), Some("Other end first's path goes by its sort Back first, which is another here: give one of them another name"));
+
+    let swaps = schedule_case_swaps(s.setups(), s.project(), id).unwrap();
+    let said: Vec<(&str, &str, &str, Vec<&str>)> = swaps.iter().map(|w| (w.part.as_str(), w.unit.as_str(), w.now.as_str(), w.choices.iter().map(String::as_str).collect())).collect();
+    assert_eq!(
+        said,
+        [
+            ("table", "", "Reserves", vec!["Resurvey"]),
+            ("calendars", "", "Calendars", vec!["Night roster"]),
+            ("downtime", "", "Downtime", vec!["Wet season"]),
+            ("paths", "", "4 lines", vec!["Other end first"]),
+            ("paths", "EX1", "2 lines", vec!["Other end first"]),
+            ("paths", "EX2", "2 lines", vec!["Other end first"]),
+        ]
+    );
+
+    // With no path of its own a unit can still take one, after those there are.
+    let paths = reads(&s, id, "paths");
+    rows(&mut s, paths, &["unit", "line", "process", "place"], &[&["EX2", "1", "Waste dig", ""]]);
+    let swaps = schedule_case_swaps(s.setups(), s.project(), id).unwrap();
+    assert_eq!(swaps.iter().filter(|w| w.part == "paths").map(|w| (w.unit.as_str(), w.now.as_str())).collect::<Vec<_>>(), [("", "1 line"), ("EX2", "1 line"), ("EX1", "")]);
+    rows(&mut s, sorts, &["sort", "by"], &[&["", ""]]);
+    let said = schedule_changes_said(s.setups(), s.project(), id, &[swap]).unwrap().remove(0);
+    assert_eq!(said.said.as_deref(), Some("Paths: EX1's from Other end first, 2 lines in place of 0, with its sort Back first and grouping Half"));
+}
+
+/// A set of dependencies switched off, every line of it, and one line off: the same as those lines typed no, to the last digit.
+#[test]
+fn a_set_or_a_line_of_dependencies_is_switched_off() {
+    let made = || {
+        let (mut s, id) = pit();
+        let deps = reads(&s, id, "dependencies");
+        rows(&mut s, deps, &["rule", "within", "lag", "set"], &[&["process order", "", "", ""], &["down the stack", "", "", "Slow"], &["along the strip", "", "60 h", "Slow"], &["across strips", "Area", "Area settings › lag_days", ""]]);
+        let sets = own(&mut s, id, "sets");
+        rows(&mut s, sets, &["set", "pits"], &[&["Slow", "Area: North, South"]]);
+        (s, id)
+    };
+    let (s, id) = made();
+    let mut finishes = vec![schedule_case_output(s.setups(), s.project(), id, &[]).unwrap()];
+    for (place, off) in [("set: Slow", vec![2, 3]), ("rule: along the strip", vec![3])] {
+        let mine = schedule_case_output(s.setups(), s.project(), id, &[of("dependencies", place, "on", "to", "no")]).unwrap_or_else(|e| panic!("{place}: {e}"));
+        let (mut t, tid) = made();
+        let deps = reads(&t, tid, "dependencies");
+        let (mut columns, mut lines) = words(match &t.project().object(deps).unwrap().body { Body::Table(t) => t, _ => panic!("a table") });
+        columns.push("on".into());
+        lines.iter_mut().enumerate().for_each(|(r, l)| l.push(if off.contains(&(r + 1)) { "no".into() } else { String::new() }));
+        t.run("table.set_rows", json!({ "table": deps, "columns": columns, "rows": lines })).unwrap();
+        t.run("schedule.run", json!({ "schedule": tid })).unwrap();
+        let hand = table(&t, "Base output");
+        assert!(mine.columns.iter().zip(&hand.columns).all(|(a, b)| a == b), "{place}");
+        assert!(finishes.iter().all(|f| f.columns != mine.columns), "{place} changes it");
+        finishes.push(mine);
+    }
 }

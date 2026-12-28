@@ -2,7 +2,7 @@
 // by how much each moves it, a change in words, and a number picked. Hand sums. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measuresFor, rowThatSays, saidCell, addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
+import { measuresFor, rowThatSays, saidCell, addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, swapName, swapWords, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
 
 // The scenario ends at hour 48,000 with 2.4 Mt; a run `later` days after it with `coal` t and `waited` h.
 const run = (kind, name, later, coal, waited = 100, more = {}) => ({
@@ -265,4 +265,17 @@ test("a blend's number is picked on the row that says it", () => {
   assert.deepEqual(firstMove('at most', '10'), { how: 'by %', low: '-5', high: '5' });
   assert.deepEqual(firstMove('density', '1.45'), { how: 'by', low: '-0.05', high: '0.05' });
   assert.deepEqual(firstMove('efficiency', '100'), { how: 'by', low: '-1', high: '' });
+});
+
+test('a swap is said by what it is of and what it uses', () => {
+  const roster = { part: 'calendars', words: 'Calendars', where: '', unit: '', now: 'Site calendar', choices: ['Night roster'] };
+  const path = { part: 'paths', words: 'Paths', where: 'unit: EX1', unit: 'EX1', now: '2 lines', choices: ['Other end first'] };
+  assert.deepEqual([swapWords(roster), swapWords(path), swapWords({ ...path, unit: '' })], ['Calendars', "EX1's path", 'Every path']);
+  assert.deepEqual([swapName(roster, ''), swapName(roster, 'Night roster'), swapName(path, 'Other end first')], ['Calendars', 'Calendars: Night roster', "EX1's path from Other end first"]);
+  const change = { part: 'table', where: '', column: '', how: 'use', to: 'Resurvey' };
+  assert.equal(placeWords(change), 'Deposit');
+  assert.deepEqual([changeWords(change), changeWords({ ...change, change: 'New survey' }), changeWords({ ...change, change: 'Deposit: Resurvey' })], ['Deposit: Resurvey', 'New survey: Resurvey', 'Deposit: Resurvey']);
+  assert.equal(moveWords('use', 'Resurvey'), 'use Resurvey');
+  // A unit's calendar is another by name, never a number to move.
+  assert.deepEqual([howsFor('calendar', 'Site'), firstMove('calendar', 'Site')], [['to'], { how: 'to', low: '', high: '' }]);
 });
