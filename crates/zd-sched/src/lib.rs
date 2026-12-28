@@ -106,7 +106,7 @@ pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock, clocks_from_words, clocks_words};
 pub use inputs::{Calendars, Fleet, Process, RateOf, RateRow, Unit};
 pub use fields::{Carried, Carry, ReportField};
-pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, event_log, kind_edges, period_edges};
+pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, cut_run, event_log, kind_edges, period_edges};
 pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
 pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence, sequence_with};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check, where_tasks};
@@ -115,6 +115,6 @@ pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
-pub use steady::{Steady, SteadySize, steady_fleet};
+pub use steady::{FIRST_MONTHS, FleetTries, FleetTry, Steady, SteadySize, steady_fleet, try_fleet};
 pub use trucks::{Haul, Haulage, Loading, NoTime, RowFits, TaskTrucks, TruckCut, TruckRun, TruckShare, cut_trucks};
 pub use tasks::{Looped, Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};

@@ -594,6 +594,9 @@ def a_scenario_is_limited_by_its_trucks():
     assert found["busiest"] == 5 and [w["trucks"] for w in found["fewest"]] == [5, 4] and found["share"] == "soonest", found
     assert abs(next(t["later"] for t in found["tried"] if t["trucks"] == 4) - 10 / 24) < 1e-6 and len(s.objects()) == objects, found
     assert columns["Needed by hour"] == [40] and columns["Place in line"] == [1], columns
+    # 4 tried: done 10 h later, and the fifth truck takes back all of it.
+    tried = s.try_fleet("Base", [4])
+    assert abs(tried["tries"][0]["sooner"] - 10 / 24) < 1e-6 and abs(tried["tries"][0]["coal"] - 40_000) < 1e-3 and tried["no_limit"]["trucks"] is None, tried
     s.run("schedule.set", schedule=scenario, truck_share="evenly")
     assert s.steady_trucks("Base", fleet="793f")["share"] == "evenly"
 

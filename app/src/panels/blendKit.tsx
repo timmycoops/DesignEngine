@@ -96,6 +96,16 @@ export const TDN = `${TD} text-right tabular-nums`;
 /** A row picked with the keyboard as with a click. */
 export const picks = (act: () => void) => ({ tabIndex: 0, onClick: act, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && act() });
 
+/** Seconds since, counted on while it's shown. */
+export function Seconds({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{Math.max(0, Math.round((now - since) / 1000))} s</>;
+}
+
 export const escaped = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
 /** A period chart's room at its left and right. */
 export const LEFT = 52;

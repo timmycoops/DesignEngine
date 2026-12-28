@@ -60,6 +60,29 @@ test('what each is worth, and what sets its money apart', () => {
   assert.deepEqual(unlike(valued(BASE, {}, at(100)), valued(FAST, {}, [{ ...at(100)[0], least: 40_000 }, PRODUCTS[1]])), ['Two loaders has other limits on Thermal']);
 });
 
+test("each scenario's trucks, once any has them counted", () => {
+  const fleet = (name, least, most, there, used) => ({ name, least, most, there, used });
+  const ran = (c, end, trucks) => ({ ...c, trucks: { end, trucks } });
+  const steady = ran(BASE, '2027-10-08 02:00', { limited: true, share: 'soonest', fleets: [fleet('Ultra', 19, 19, 80_000, 60_000)], waited: 120 });
+  const grows = ran(FAST, '2027-11-23 10:39', { limited: true, share: 'evenly', fleets: [fleet('Ultra', 16, 20, 80_000, 72_000)], waited: 2_223.4 });
+  const free = ran({ ...FAST, id: 'c', name: 'Free' }, '2027-10-07 20:00', { limited: false, share: 'soonest', fleets: [fleet('Ultra', 19, 19, 80_000, 60_000)], waited: 0 });
+  const rows = compareRows([steady, grows, free], 0);
+  const shown = (key) => { const r = row(rows, key); return r.values.map((v, k) => r.said?.[k] ?? figure(r.unit, v)); };
+  assert.deepEqual(rows.slice(-5).map((r) => r.words), ['Finishes', 'Trucks', 'Truck hours used', 'Share of its truck hours used', 'Diggers waited for trucks']);
+  assert.deepEqual(['finish', 'trucks', 'truck-hours', 'truck-use', 'truck-wait'].map(shown), [['8 Oct 2027', '23 Nov 2027', '7 Oct 2027'], ['19', '16 to 20', 'no limit'], ['60,000', '72,000', '60,000'], ['75.0', '90.0', '–'], ['120', '2,223', '0']]);
+  const [first, second, third] = row(rows, 'finish').values;
+  assert.deepEqual([apart('day', second, first), apart('day', third, first), apart('day', first, first)], ['46 days later', 'less than a day sooner', 'same']);
+  assert.deepEqual(unlike(steady, grows), ['Two loaders shares its trucks evenly, Base sends them to the waste needed soonest']);
+  assert.deepEqual(unlike(steady, free), [], 'no limit is said in its row');
+
+  // Several fleets have a row each, by name; one with none counted is said, and none at all has no rows.
+  const two = ran(FAST, '2027-11-23 10:39', { limited: true, share: 'soonest', fleets: [fleet('ultra', 12, 12, 1, 1), fleet('Small', 6, 6, 1, 1)], waited: 0 });
+  const by = compareRows([steady, two], 0);
+  assert.deepEqual([row(by, 'trucks:Ultra').values, row(by, 'trucks:Small').values], [[19, 12], [null, 6]]);
+  assert.deepEqual(unlike(steady, ran(FAST, '2027-11-23 10:39', null)), ["Two loaders' run has no trucks counted, so it has none to compare"]);
+  assert.ok(!compareRows([ran(BASE, '2027-10-08 02:00', null), FAST], 0).some((r) => r.key === 'finish'));
+});
+
 test("what isn't the digging's is said", () => {
   assert.deepEqual(unlike(BASE, FAST), []);
   const ideal = { ...FAST, view: { ...FAST.view, planned: false, rated: false, state: { ...FAST.view.state, by: 'quarter' }, periods: FAST.view.periods.map((p) => ({ ...p, run: null, campaigns: [] })) } };

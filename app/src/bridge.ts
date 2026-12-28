@@ -1380,6 +1380,36 @@ export interface SteadyTrucks {
   tried: { trucks: number; finish: string; later: number; undone: number; waited: number; used: number }[];
   ms: number;
 }
+/** A schedule with a fleet at one number, or with no limit (`trucks` none): `later` in days, `coal` the tonnes loaded in the first months. */
+export interface FleetTry {
+  trucks: number | null;
+  finish: string;
+  later: number;
+  undone: number;
+  waited: number;
+  used: number | null;
+  coal: number | null;
+  /** The days sooner one more truck ends and the tonnes more in those months; none where either leaves tasks undone. */
+  sooner: number | null;
+  more_coal: number | null;
+}
+export interface FleetTries {
+  fleet: string;
+  share: 'soonest' | 'evenly';
+  months: number;
+  no_limit: FleetTry;
+  tries: FleetTry[];
+  ms: number;
+}
+/** A scenario run with a fleet at each of `sizes` from start to finish; nothing is written (0136, TH3). */
+export const scheduleTryFleet = (schedule: string, fleet: string, share: 'soonest' | 'evenly', sizes: number[]) => invoke<FleetTries>('schedule_try_fleet', { schedule, fleet, share, sizes });
+/** What a scenario's last run came to with its trucks, for Compare; `trucks` none where they weren't counted. */
+export interface TrucksRunTotal {
+  end: string;
+  /** Each fleet's fewest and most trucks on any day, and its truck hours there and used; `waited` the hours its units did. */
+  trucks: { limited: boolean; share: 'soonest' | 'evenly'; fleets: { name: string; least: number; most: number; there: number; used: number }[]; waited: number } | null;
+}
+export const scheduleTrucksTotal = (schedule: string) => invoke<TrucksRunTotal | null>('schedule_trucks_total', { schedule });
 export const scheduleSteadyTrucks = (schedule: string, fleet: string, share: 'soonest' | 'evenly', days: number[], also: number[]) => invoke<SteadyTrucks>('schedule_steady_trucks', { schedule, fleet, share, days, also });
 /** Rows as a CSV written to a path the save dialog gave. */
 export const writeCsv = (path: string, text: string) => invoke<void>('write_csv', { path, text });

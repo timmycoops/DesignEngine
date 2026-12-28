@@ -3,7 +3,7 @@
 // `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addCycle, addDate, addFleet, calendarWords, changedWords, coalAgainst, CYCLE_COLUMNS, fewestIn, fitsWords, fleetsOf, holdSteady, hoursRows, laterWords, leadWords, leftOut, missingWords, placesFor, removeFleet, setFleet, setNumber, setRow, sixWords, steadyLine, steadyNumber, triedWords, TRUCK_COLUMNS, truckPeriods, truckRows, wordsOf } from '../src/panels/truckSums.ts';
+import { addCycle, addDate, addFleet, calendarWords, changedWords, coalAgainst, CYCLE_COLUMNS, fewestIn, firstSizes, fitsWords, fleetRows, fleetsOf, fleetWords, holdSteady, hoursRows, laterWords, leadWords, leftOut, missingWords, placesFor, removeFleet, setFleet, setNumber, setRow, sixWords, sizesBetween, standsIn, steadyLine, steadyNumber, triedWords, TRUCK_COLUMNS, truckPeriods, truckRows, tryButton, wordsOf } from '../src/panels/truckSums.ts';
 
 const near = (got, want) => assert.ok(Math.abs(got - want) <= 1e-9, `${got} is not ${want}`);
 // Two months of one fleet of 20 trucks, 500 hours a truck: 10,000 truck hours there. In the first all are used and 4 more
@@ -148,6 +148,50 @@ test('the steady number: numbers that leave work undone are off the line', () =>
   // A number set that wasn't tried is asked for; none at all never is, or it would be asked for without end.
   assert.deepEqual([leftOut(s, 28), leftOut(s, 19), leftOut(s, 0), leftOut(s, null), leftOut(null, 28)], [true, false, false, false, false]);
   assert.deepEqual(s.tried.map(triedWords), ['leaves 3 tasks not done', 'the same day', '4 days later']);
+});
+
+/** Four numbers tried beside no limit, which ends 8 October with 5.65 Mt in six months. */
+const none = { trucks: null, finish: '2027-10-08 02:00', later: 0, undone: 0, waited: 0, used: null, coal: 5_650_000, sooner: null, more_coal: null };
+const tried = (trucks, finish, later, coal, sooner, more_coal, more = {}) => ({ trucks, finish, later, undone: 0, waited: 1_200, used: 0.874, coal, sooner, more_coal, ...more });
+const TRIES = { fleet: 'Ultra', share: 'soonest', months: 6, no_limit: none, tries: [tried(15, '2027-11-27 02:00', 50, 4_250_000, 14, 280_000), tried(17, '2027-10-28 14:00', 20.5, 4_900_000, 11, 300_000), tried(19, '2027-10-08 02:00', 0, 5_648_000, 0, 1_000), tried(21, '2027-10-08 02:00', 0, 5_650_000, 0, 0)], ms: 50 };
+
+test('the numbers of trucks to try', () => {
+  const fleet = (...trucks) => ({ name: 'Ultra', calendar: '', waste: '', coal: '', dates: trucks.map((n, row) => ({ row, from: row ? `202${7 + row}-01-01` : '', trucks: n })) });
+  // Two steps of a tenth either side, so the number set is the middle one.
+  assert.deepEqual([firstSizes(fleet('19')), firstSizes(fleet('6')), firstSizes(fleet('1')), firstSizes(fleet('')), firstSizes(fleet('30', '20'))], [{ from: '15', to: '23' }, { from: '4', to: '8' }, { from: '1', to: '5' }, { from: '', to: '' }, { from: '24', to: '36' }]);
+  assert.deepEqual(sizesBetween('15', '23'), { sizes: [15, 17, 19, 21, 23] });
+  assert.deepEqual(sizesBetween('10', '20'), { sizes: [10, 13, 15, 18, 20] });
+  assert.deepEqual([sizesBetween('15', '17'), sizesBetween('8', '8')], [{ sizes: [15, 16, 17] }, { sizes: [8] }]);
+  assert.deepEqual([tryButton(sizesBetween('15', '23')), tryButton(sizesBetween('15', '17')), tryButton(sizesBetween('', ''))], ['Try five fleets', 'Try three fleets', 'Try five fleets']);
+  for (const [a, b, why] of [['', '20', /whole numbers/], ['5.5', '20', /whole numbers/], ['0', '4', /fewest is 1/], ['20', '10', /less than the first/], ['1', '5000', /1,000/]]) assert.match(sizesBetween(a, b).why, why);
+  assert.equal(standsIn(fleet('19')), '');
+  assert.equal(standsIn(fleet('30', '20')), 'Each is held from start to finish, in place of 30, then 20 from 1 Jan 2028.');
+});
+
+test('fleets tried, a row a figure with no limit first', () => {
+  const rows = Object.fromEntries(fleetRows(TRIES).map((r) => [r.key, r.cells]));
+  assert.deepEqual(rows, {
+    finish: ['8 Oct 2027', '27 Nov 2027', '28 Oct 2027', '8 Oct 2027', '8 Oct 2027'],
+    later: ['', '50 days later', '21 days later', 'the same day', 'the same day'],
+    coal: ['5.65', '4.25', '4.90', '5.65', '5.65'],
+    less: ['', '\u22121.40', '\u22120.75', 'same', 'same'],
+    waited: ['\u2013', '1,200', '1,200', '1,200', '1,200'],
+    used: ['\u2013', '87%', '87%', '87%', '87%'],
+    sooner: ['', '14 days sooner', '11 days sooner', 'the same day', 'the same day'],
+    more: ['', '+0.28', '+0.30', 'same', 'same'],
+  });
+  const waste = fleetRows({ ...TRIES, no_limit: { ...none, coal: null }, tries: TRIES.tries.map((t) => ({ ...t, coal: null, more_coal: null })) });
+  assert.deepEqual(waste.map((r) => r.key), ['finish', 'later', 'waited', 'used', 'sooner'], 'with no coal loaded there are no rows of it');
+});
+
+test('what the next truck is worth, in words', () => {
+  assert.equal(fleetWords(TRIES), 'With 15 trucks, one more finishes it 14 days sooner, with 0.28 Mt more coal in the first 6 months. By 19, one more changes nothing.');
+  assert.equal(fleetWords({ ...TRIES, tries: TRIES.tries.slice(2) }), 'From 19 trucks up, one more changes nothing.');
+  // One that leaves work undone has no next truck to say; more may finish later under needed soonest; coal alone may move.
+  const odd = [tried(5, '2028-01-01 00:00', 85, 1e6, null, null, { undone: 12 }), tried(9, '2028-01-01 00:00', 85, 2e6, -2, 0), tried(13, '2028-01-01 00:00', 85, 2e6, 0, 90_000)];
+  assert.equal(fleetWords({ ...TRIES, tries: odd }), '5 trucks leave work not done. With 9 trucks, one more finishes it 2 days later.');
+  assert.equal(fleetWords({ ...TRIES, months: 1, tries: odd.slice(2) }), 'With 13 trucks, one more finishes it the same day with 0.09 Mt more coal in the first month.');
+  assert.deepEqual(fleetRows({ ...TRIES, tries: odd }).find((r) => r.key === 'later').cells[1], 'leaves 12 tasks not done');
 });
 
 test('a cycle time added for blocks with none is last, for their process and place', () => {

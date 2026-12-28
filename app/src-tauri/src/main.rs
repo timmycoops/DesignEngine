@@ -115,6 +115,8 @@ fn main() {
             commands::schedule_trucks_page,
             commands::schedule_no_limit,
             commands::schedule_steady_trucks,
+            commands::schedule_try_fleet,
+            commands::schedule_trucks_total,
             commands::write_csv,
             commands::schedule_task,
             commands::schedule_solid_leaves,

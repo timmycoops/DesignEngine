@@ -393,6 +393,18 @@ pub async fn schedule_steady_trucks(schedule: ObjectId, fleet: String, share: St
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_steady_trucks(setups, project, schedule, &fleet, &share, &days, &also)).await
 }
 
+/// A scenario run with a fleet at each of a few numbers, and one more than each; nothing is written (0136, TH3).
+#[tauri::command]
+pub async fn schedule_try_fleet(schedule: ObjectId, fleet: String, share: String, sizes: Vec<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::FleetTriesView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_try_fleet(setups, project, schedule, &fleet, &share, &sizes)).await
+}
+
+/// What a scenario's last run came to with its trucks, for Compare; none until it's run (0136, TH3).
+#[tauri::command]
+pub async fn schedule_trucks_total(schedule: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::TrucksRunTotal>, String> {
+    aside(state.app.clone(), schedule, move |_, project| zd_commands::builtin::schedule_trucks_total(project, schedule)).await
+}
+
 /// Work on a schedule that only reads, with the app let go while it's done.
 async fn aside<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, work: impl FnOnce(&zd_commands::builtin::SetupCache, &zd_core::Project) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     blocking(move || {
