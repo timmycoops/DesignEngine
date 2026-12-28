@@ -644,7 +644,7 @@ fn row(id: String, group: &str, name: &str, unit: &str, made: RowMade, values: V
 fn work_out(rows: &mut [ReportRow], periods: usize) {
     let at: HashMap<String, usize> = rows.iter().enumerate().map(|(k, r)| (r.id.clone(), k)).collect();
     let added = |v: &[Option<f64>]| v.iter().flatten().sum::<f64>();
-    let over = |a: f64, b: f64, times: f64| (b != 0.0).then(|| times * a / b);
+    let over = |a: f64, b: f64, times: f64| (b != 0.0).then_some(times * a / b);
     for k in 0..rows.len() {
         if let RowMade::Sum { of } = &rows[k].made {
             let of: Vec<usize> = of.iter().map(|id| at[id]).collect();
