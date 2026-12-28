@@ -769,7 +769,7 @@ impl CaseFigures {
 }
 
 /// Which processes dig coal and which dig waste, of those `done` names with their units: as they say they load trucks, else, of
-/// those that dig, by their unit.
+/// those that dig, by their unit. `no` says only that it loads no trucks: a dragline's waste is still waste.
 pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Vec<String>, Vec<String>) {
     let Some(t) = part_table(project, s.processes) else { return Default::default() };
     let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
@@ -786,7 +786,7 @@ pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl Int
             _ => "",
         };
         let dug = digs.iter().any(|d| d.digs && d.name.eq_ignore_ascii_case(name));
-        match if load.is_empty() && dug { by_unit() } else { load.as_str() } {
+        match if matches!(load.as_str(), "" | "no") && dug { by_unit() } else { load.as_str() } {
             "coal" => out.0.push(name.to_string()),
             "waste" => out.1.push(name.to_string()),
             _ => {}

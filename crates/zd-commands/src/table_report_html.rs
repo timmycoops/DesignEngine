@@ -299,13 +299,13 @@ impl Axis {
         Axis { lo: (lo / step).floor() * step, hi: (hi / step).ceil() * step, step }
     }
 
-    fn ticks(&self) -> Vec<f64> {
+    pub(crate) fn ticks(&self) -> Vec<f64> {
         let n = ((self.hi - self.lo) / self.step).round() as usize;
         (0..=n).map(|i| self.lo + i as f64 * self.step).collect()
     }
 
     /// A tick in as few places as its step needs.
-    fn words(&self, v: f64) -> String {
+    pub(crate) fn words(&self, v: f64) -> String {
         let mut dp = (-self.step.log10()).ceil().max(0.0) as usize;
         if ((self.step * 10f64.powi(dp as i32)).fract()).abs() > 1e-9 {
             dp += 1;

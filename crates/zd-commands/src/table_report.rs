@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use zd_core::{Body, ObjectId};
 
-use crate::report::{civil, reports_folder};
+use crate::report::now_ms;
 use crate::table_chart::{ChartView, table_chart};
 use crate::table_checks::{CheckOutcome, CheckResult, table_checks};
 use crate::table_ready::{ScheduleReady, table_ready};
@@ -86,21 +86,8 @@ impl Session {
     /// `<project> reports/<table> table report <date> <time>.html`. Returns where it went.
     pub fn write_table_report(&self, table: ObjectId, utc_offset_minutes: i32, folder: Option<&Path>) -> Result<PathBuf, CommandError> {
         let report = self.table_report(table, utc_offset_minutes)?;
-        let folder = match folder {
-            Some(f) => f.to_path_buf(),
-            None => reports_folder(&self.file().ok_or_else(|| CommandError::Invalid("save the project first: a report goes in a folder beside it".into()))?),
-        };
-        std::fs::create_dir_all(&folder).map_err(|e| CommandError::Invalid(format!("can't make the reports folder {}: {e}", folder.display())))?;
-        let (date, time) = civil(report.made_unix_ms, utc_offset_minutes);
-        let stem = format!("{}{TABLE_REPORT}{date} {}", crate::report::file_safe(&report.table), time.replace(':', ""));
-        let mut path = folder.join(format!("{stem}.html"));
-        let mut n = 2;
-        while path.exists() {
-            path = folder.join(format!("{stem} {n}.html"));
-            n += 1;
-        }
-        std::fs::write(&path, crate::table_report_html::page(&report)).map_err(|e| CommandError::Invalid(format!("can't write the report {}: {e}", path.display())))?;
-        Ok(path)
+        let name = format!("{}{}", crate::report::file_safe(&report.table), TABLE_REPORT.trim_end());
+        self.write_report_file(&name, (report.made_unix_ms, utc_offset_minutes), folder, "html", crate::table_report_html::page(&report).as_bytes())
     }
 }
 
@@ -110,8 +97,4 @@ pub const TABLE_REPORT: &str = " table report ";
 /// A table's reports beside the project, newest first (workstream 3c-b): listed on Analyse with Open.
 pub fn table_reports(project_file: &Path, table: &str) -> Vec<PathBuf> {
     crate::report::reports_named(project_file, &format!("{}{TABLE_REPORT}", crate::report::file_safe(table)))
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

@@ -16,6 +16,7 @@ pub mod modules;
 mod registry;
 pub mod report;
 pub mod reserves_view;
+pub mod schedule_report_html;
 pub mod objects_own;
 pub mod row_units;
 pub mod table_calc;

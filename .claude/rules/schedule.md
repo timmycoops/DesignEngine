@@ -77,7 +77,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **Reports** (`schedule_report.rs`, `schedule_report_rows.rs`, `report_periods.rs`, 0138; the scenario's own, `REPORT_PARTS`, made when
   asked for, and nothing a run hangs on). Every figure is worked out in `schedule_report`, never in the app or the workbook: a row
   says how it's made (`RowMade`), and its total is what that formula gives. A view of a run reads it through `run_read` and
-  `cut_into` in `schedule_results.rs`. What changed since a run is `changes_since`, one list for every page that says so.
+  `cut_into` in `schedule_results.rs`. What changed since a run is `changes_since`, one list for every page that says so. The page
+  (`schedule_report_html.rs`) only lays out a report's rows: no script, nothing fetched, and no figure of its own. Which processes are
+  coal and which waste is `coal_and_waste`, for every page: `no` in `truck load` means no trucks, never no waste.
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
