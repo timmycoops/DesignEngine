@@ -100,7 +100,7 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
 
   Timing: 280,000 tasks, 79 months: 0.67 s for the page with its figures, 0.7 MB.
 
-  Known limits: the Gantt, the pit pictures and the cases aren't on the page yet (RP5).
+  Known limits: the Gantt, the pit pictures and the cases came with RP5, below.
 
 - **The workbook** (branch `schedule/report-workbook`, RP3). The same report as an Excel file, by `rust_xlsxwriter` 0.107:
   Summary, Charts, Physicals, Monthly, By pit, Equipment, Trucks, Tasks and Checks, always in that order. A section the report
@@ -123,7 +123,7 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
 
   Timing: 280,000 tasks, 79 months: 4.6 s to write, 18.7 MB; Excel opens it in 1.9 s.
 
-  Known limits: the cases, the Gantt and the pit pictures aren't in the workbook yet (RP5).
+  Known limits: the cases, the Gantt and the pit pictures came with RP5, below.
 
 - **The Report sheet** (branch `schedule/report-sheet`, RP4). Reporting has a third sheet, Report, beside Periods and Fields.
   - Down its side: the scenario's reports, the picked one's name, its sections ticked and put in order, and the files made of it, each
@@ -144,3 +144,30 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
   Timing: 280,000 tasks: 0.45 s for the page's preview and 0.7 s for the workbook's.
 
   Known limits: the order is the page's only, as a workbook's sheets keep theirs so links to them hold.
+
+- **Cases, the Gantt and pit pictures** (branch `schedule/report-cases-gantt-pictures`, RP5), on the page and in the workbook.
+  - **The Gantt**: a bar is a unit's stay in one strip before it moves to another, in its pit's colour. Past 2,000 bars it's drawn by the
+    level above and says so; with no level above, it's left out and says why. The workbook has a row a bar, with its dates, hours and
+    what it dug, and the days of each month it's there as live formulas.
+  - **Cases**: the scenario as it is, then each case, with its finish, waste, coal, strip ratio, product, worth and what it changes. They're
+    the Cases page's own figures, over the same first months, and nothing is run for them. Cases older than the setup say so.
+  - **Pit pictures**: at most five dates, evenly apart at the end of a month, quarter or more, then the finish. The engine picks the dates
+    and the app takes the pictures, as only it draws the pit; Python's page and workbook leave them out and say so.
+  - They show the solids on show, on white, in the Mining look, with the mined-out ground where there's a starting surface. With none,
+    the pit once it's all dug would be a blank picture, so its blocks are left in, pale, and the key says why.
+  - They're taken with the whole pit in, or from the view on Play (Use Play's view). That's kept with the report in words a planner can
+    read: `looking 329, 34 down, at 512340 E 7451200 N 85 RL, 900 m high`, in a new `view` column of the Reports table. The file version
+    stays at 17: a report with no `view` has the whole pit in.
+  - A report now reads its table's calculated fields from the setup's cache. On the large mine they were worked out again at every look.
+
+  Tests: a mine by hand, its bars to a millionth of an hour, its pictures' dates and blocks dug, and its cases against the Cases page's;
+  all read back off the page and the workbook. The view's words and the whole pit's frame by hand, to a millionth. In the built app
+  (`--report-pictures <project>`): in plan, the solids are drawn within two pixels of where their eastings and northings say; the view, the
+  play and the canvas are left as they were; and with a starting surface every picture has its ground.
+
+  Timing: a picture is 15 ms on 526 solids and 46 ms on the large mine's 140,220. 280,000 tasks: 0.49 s for the page's preview, 0.70 s for the
+  workbook's. The large mine's page, over 123 years, went from 2.3 s to 0.8 s. Ticking Pit pictures there takes 3.9 s, about 1.5 s of
+  it the dates, the pictures and the page, and the rest the edit and drawing it.
+
+  Known limits: the ground is in the colours the view has it in, by RL as a rule, with no key for them. A case's own pit isn't pictured,
+  only the scenario's.

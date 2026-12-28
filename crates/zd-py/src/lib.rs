@@ -519,7 +519,7 @@ impl PySession {
     fn report(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
-        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year, ..Default::default() };
         let report = py.detach(|| zd_commands::builtin::schedule_report(self.inner.setups(), project, id, &ask)).map_err(CommandError::new_err)?;
         let mut out = json!(report);
         out["ran_at"] = json!(zd_commands::builtin::schedule_ran_at(project, self.inner.log(), id));
@@ -533,7 +533,7 @@ impl PySession {
     #[allow(clippy::too_many_arguments)]
     fn write_report(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>, folder: Option<std::path::PathBuf>, utc_offset_minutes: Option<i32>) -> PyResult<String> {
         let id = zd_commands::builtin::scenario_named(self.inner.project(), scenario).map_err(CommandError::new_err)?.id;
-        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year, ..Default::default() };
         let path = py.detach(|| self.inner.write_schedule_report(id, &ask, utc_offset_minutes.unwrap_or(0), folder.as_deref())).map_err(|e| CommandError::new_err(e.to_string()))?;
         Ok(path.display().to_string())
     }
@@ -544,7 +544,7 @@ impl PySession {
     #[allow(clippy::too_many_arguments)]
     fn write_workbook(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>, folder: Option<std::path::PathBuf>, utc_offset_minutes: Option<i32>) -> PyResult<String> {
         let id = zd_commands::builtin::scenario_named(self.inner.project(), scenario).map_err(CommandError::new_err)?.id;
-        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year, ..Default::default() };
         let path = py.detach(|| self.inner.write_schedule_workbook(id, &ask, utc_offset_minutes.unwrap_or(0), folder.as_deref())).map_err(|e| CommandError::new_err(e.to_string()))?;
         Ok(path.display().to_string())
     }

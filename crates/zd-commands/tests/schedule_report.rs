@@ -475,7 +475,7 @@ fn reports_are_a_part_of_the_scenario() {
     let ask = |name: &str| schedule_report(s.setups(), s.project(), id, &ReportAsk { name: name.into(), ..ReportAsk::default() });
     let board = ask("board").unwrap();
     assert_eq!((board.report.as_str(), board.by, board.year_starts, board.physicals.labels.len()), ("Board", "years", "January", 1));
-    assert_eq!((board.sections.as_slice(), board.left_out[0].why.as_str()), (&[ReportSection::Summary, ReportSection::ByPit][..], "none has been run"));
+    assert_eq!((board.sections.as_slice(), board.left_out[0].why.as_str()), (&[ReportSection::Summary, ReportSection::ByPit][..], "the scenario has none"));
     assert_eq!((ask("Mine plan").unwrap().sections, ask("Bare").unwrap().by), (vec![ReportSection::Physicals], "quarters"));
     assert_eq!(ask("Weekly").unwrap_err(), "Base has no report Weekly: it has Board, Mine plan, Bare");
     let odd = schedule_report(s.setups(), s.project(), id, &ReportAsk { by: Some("weeks".into()), ..ReportAsk::default() }).unwrap_err();
@@ -604,7 +604,7 @@ fn every_figure_on_the_page_is_the_report_s_own() {
     read += ["months", "years"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
     let html = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
     assert_eq!(between(&html, "<p id=\"said\">", "</p>"), "Base finishes on 5 Aug 2027, digging 720 kBCM of waste for 288 kt of coal, a strip ratio of 2.50 BCM/t.");
-    assert_eq!(between(&html, "<p id=\"left-out\">", "</p>"), "Trucks, as the run had no trucks; Gantt, as the page can&#39;t show it yet.");
+    assert_eq!(between(&html, "<p id=\"left-out\">", "</p>"), "Trucks, as the run had no trucks.");
     let top: Vec<&str> = between(&html, "id=\"top\">", "</header>").split("</b>").map(|x| &x[x.rfind('>').unwrap() + 1..]).take(4).collect();
     assert_eq!(top, ["5 Aug 2027", "720 kBCM", "288 kt", "2.50 BCM/t"]);
     // The charts are by month whatever the report is by: 540, 180 and no waste, so two columns, and coal in July and August.

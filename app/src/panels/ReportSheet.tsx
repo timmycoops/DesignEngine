@@ -4,16 +4,18 @@
  * in the project's reports folder and opens it. The engine makes the preview as it makes the file, so the sheet works out no
  * figure of its own.
  */
-import { ArrowDown, ArrowUp, Copy, FileSpreadsheet, FileText, Files, Play, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, Copy, FileSpreadsheet, FileText, Files, Maximize, Play, Plus, Trash2 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { type BookCell, type BookSheet, makeScheduleReport, openReport, type ReportFile, type ReportListed, type ReportPreview, type ReportsListed, scheduleReportFiles, scheduleReportList, scheduleReportPage, scheduleReportSheets, type ScheduleSetupView, scheduleSetup } from '@/bridge';
+import { type BookCell, type BookSheet, makeScheduleReport, openReport, type ReportFile, type ReportListed, type ReportPictures, type ReportPreview, type ReportsListed, scheduleReportFiles, scheduleReportList, scheduleReportPage, scheduleReportSheets, type ScheduleSetupView, scheduleSetup } from '@/bridge';
 import { Check, Choice, ok, PanelButton, refused, type Said, Select } from '@/design-system/kit';
+import { viewWords } from '@/viewport/pictureView';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { onReportLook, reportLook, setReportLook } from '@/workspace/reportSheet';
 import { alike, Box, partOf, rowsFor } from './blendKit';
 import { added, byWords, cellName, changed, copied, freeName, gridOf, holds, letters, listed, moved, REPORT_COLUMNS, rowsSaid, runsOn, SECTION_WORDS, ticked, written, yearWords } from './reportRows';
+import { PICTURES, type PitNow, reportPictures } from './reportPictures';
 import type { BlendHeld } from './ScheduleBlend';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
@@ -51,23 +53,30 @@ interface Shown {
   list: ReportsListed | null;
   page: ReportPreview<string> | null;
   book: ReportPreview<BookSheet[]> | null;
+  /** The pit pictures it was made with. */
+  pictures: ReportPictures | null;
   error: string | null;
 }
-const NOTHING: Shown = { of: '', list: null, page: null, book: null, error: null };
+const NOTHING: Shown = { of: '', list: null, page: null, book: null, pictures: null, error: null };
 
 /** The report as it would be made now, asked for once its list is read; what was shown stays until it comes. */
-function usePreview(view: ScheduleSetupView, list: ReportsListed | null, name: string | null, workbook: boolean, ran: boolean): Shown & { waiting: boolean } {
+function usePreview(view: ScheduleSetupView, list: ReportsListed | null, report: ReportListed | null, workbook: boolean, ran: boolean, pit: PitNow): Shown & { waiting: boolean } {
   const [held, setHeld] = useState<Shown>(NOTHING);
+  const name = report?.name ?? null;
   const of = `${view.id} ${workbook ? 'workbook' : 'page'} ${name}`;
+  // What its pictures are of, by what it says: every edit brings a new summary, most with the same in it.
+  const pictured = report?.sections.includes(PICTURES) ? JSON.stringify([pit.summary?.display, pit.summary?.layers, pit.sectionOpen]) : '';
   useEffect(() => {
-    if (!list || name === null || !ran) return;
+    if (!list || !report || !ran) return;
     let live = true;
     const show = (more: Partial<Shown>) => live && setHeld({ ...NOTHING, of, list, ...more });
-    (workbook ? scheduleReportSheets(view.id, name, ROWS).then((book) => show({ book })) : scheduleReportPage(view.id, name).then((page) => show({ page }))).catch((e) => show({ error: words(e) }));
+    void reportPictures(view.id, report, pit)
+      .then((pictures) => (!live ? undefined : workbook ? scheduleReportSheets(view.id, report.name, ROWS, pictures).then((book) => show({ book, pictures })) : scheduleReportPage(view.id, report.name, pictures).then((page) => show({ page, pictures }))))
+      .catch((e) => show({ error: words(e) }));
     return () => {
       live = false;
     };
-  }, [list, of, ran]);
+  }, [list, of, ran, pictured, pictured ? pit.played : null]);
   return { ...(held.of === of ? held : NOTHING), waiting: held.of !== of || held.list !== list };
 }
 
@@ -89,13 +98,14 @@ function useFiles(view: ScheduleSetupView, name: string | null, saved: boolean):
 // ---- The sheet --------------------------------------------------------------------------------------------------------
 
 export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: ScheduleSetupView; held: BlendHeld; run: ReportRun; say: (said: Said) => void; ribbonSlot: HTMLElement | null }) {
-  const { summary } = useWorkspace();
+  const { summary, played, viewportNow, viewSettled, sectionOpen } = useWorkspace();
+  const pit: PitNow = { viewport: viewportNow(), played, summary, sectionOpen, settled: viewSettled };
   const look = useSyncExternalStore(onReportLook, reportLook);
   const { list, error } = useReports(view);
   const reports = list?.reports ?? [];
   const report = reports.find((r) => alike(r.name, look.pick)) ?? reports[0] ?? null;
   const saved = !!summary?.path;
-  const preview = usePreview(view, list, report?.name ?? null, look.shown === 'workbook', run.ran);
+  const preview = usePreview(view, list, report, look.shown === 'workbook', run.ran, pit);
   const said = preview.page ?? preview.book;
   const [files, readFiles] = useFiles(view, report?.name ?? null, saved);
   const [making, setMaking] = useState(false);
@@ -131,7 +141,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
     if (!report) return;
     setMaking(true);
     try {
-      const made = await makeScheduleReport(view.id, report.name, { page, workbook });
+      const made = await makeScheduleReport(view.id, report.name, { page, workbook }, await reportPictures(view.id, report, pit));
       say(ok(`Made beside the project and opened: ${made.map((f) => f.path.split(/[\\/]/).pop()).join(' and ')}`));
     } catch (e) {
       say(refused(words(e)));
@@ -196,6 +206,18 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
           </Select>
         </div>
       </RibbonGroup>
+      {report.sections.includes(PICTURES) && (
+        <RibbonGroup name="Pit pictures" slot="report-pictures-group">
+          <RibbonRow>
+            <RibbonButton icon={<Camera />} disabled={!pit.viewport || !played} onClick={() => { const from = viewportNow()?.pictureView(); if (from) edit(() => ({ view: viewWords(from) }), `${report.name}'s pictures are taken from the view on Play`); }} title="Takes its pictures from where the view on Play is now: turn, pan and zoom it there first" slot="report-use-view">
+              Use Play's view
+            </RibbonButton>
+            <RibbonButton icon={<Maximize />} disabled={!report.view} onClick={() => edit(() => ({ view: '' }), `${report.name}'s pictures have the whole pit in`)} title={report.view ? `The whole pit again, in place of ${report.view}` : 'Its pictures have the whole pit in already'} slot="report-whole-pit">
+              Whole pit
+            </RibbonButton>
+          </RibbonRow>
+        </RibbonGroup>
+      )}
     </>
   );
 
@@ -246,7 +268,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
           <>
             {said.changed.length > 0 && <OldRun said={said.changed} view={view} run={run} />}
             {preview.page && <PagePreview html={preview.page.made} name={report.name} of={`${view.id} ${report.name}`} />}
-            {preview.book && <BookPreview sheets={preview.book.made} look={look} />}
+            {preview.book && <BookPreview sheets={preview.book.made} look={look} pictures={preview.pictures} />}
           </>
         ) : (
           <p className="p-3 text-muted-foreground">Making its {look.shown}…</p>
@@ -344,12 +366,13 @@ const LOOKS: Record<BookCell['look'], string> = {
   warn: 'font-semibold text-[#8a5200]',
   head: 'border-b-[#a9adb8] font-semibold',
   group: 'bg-[#eef0f4] font-semibold',
+  bar: 'bg-[#bdd8f7]',
   bold: 'font-semibold',
   text: '',
 };
 
 /** The workbook as Excel opens it: a cell picked shows its formula, and the sheets are along the foot. Paper, whatever the look. */
-function BookPreview({ sheets, look }: { sheets: BookSheet[]; look: ReturnType<typeof reportLook> }) {
+function BookPreview({ sheets, look, pictures }: { sheets: BookSheet[]; look: ReturnType<typeof reportLook>; pictures: ReportPictures | null }) {
   const sheet = sheets.find((s) => s.name === look.sheet) ?? sheets[0];
   const grid = gridOf(sheet);
   const { row, column } = look.cell;
@@ -400,9 +423,11 @@ function BookPreview({ sheets, look }: { sheets: BookSheet[]; look: ReturnType<t
                 <th className={cn('sticky left-0 z-10 border-r border-b border-[#d5d9df] bg-[#f3f4f6] font-normal text-[#5d6570]', r + 1 === row && 'bg-[#dfe5ee]')}>{r + 1}</th>
                 {cells.map((c, k) => {
                   const on = r + 1 === row && k === column;
+                  const picture = sheet.pictures.find((p) => p.row === r + 1 && p.column === k);
                   return (
-                    <td key={k} className={cn('cursor-cell border-b border-transparent px-1 whitespace-nowrap', c && LOOKS[c.look], c?.right && 'text-right tabular-nums', !runsOn(cells, k) && 'overflow-hidden', on && 'outline-2 -outline-offset-1 outline-[#1f6f43]')} role="gridcell" aria-selected={on} onClick={() => pick(r + 1, k)} data-slot={c ? 'report-cell' : undefined} data-at={c ? cellName(r + 1, k) : undefined}>
+                    <td key={k} className={cn('cursor-cell border-b border-transparent px-1 whitespace-nowrap', c && LOOKS[c.look], c?.right && 'text-right tabular-nums', picture ? 'relative' : !runsOn(cells, k) && 'overflow-hidden', on && 'outline-2 -outline-offset-1 outline-[#1f6f43]')} role="gridcell" aria-selected={on} style={c?.fill ? { background: c.fill } : undefined} onClick={() => pick(r + 1, k)} data-slot={c ? 'report-cell' : undefined} data-at={c ? cellName(r + 1, k) : undefined}>
                       {c?.shown}
+                      {picture && <img className="absolute top-0 left-0 z-[5] max-w-none border border-[#d5d9df]" style={{ width: picture.wide }} src={`data:image/jpeg;base64,${pictures?.each[picture.which]?.file ?? ''}`} alt="" data-slot="report-book-picture" />}
                     </td>
                   );
                 })}

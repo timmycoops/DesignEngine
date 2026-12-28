@@ -4,7 +4,7 @@
  */
 import type { BookCell, BookSheet, ReportListed } from '../bridge.ts';
 
-export const REPORT_COLUMNS = ['report', 'section', 'periods', 'year starts'];
+export const REPORT_COLUMNS = ['report', 'section', 'periods', 'year starts', 'view'];
 
 /** What each section is, in a line. */
 export const SECTION_WORDS: Record<string, string> = {
@@ -15,7 +15,7 @@ export const SECTION_WORDS: Record<string, string> = {
   Equipment: 'What each unit dug, and its hours',
   Trucks: 'Wanted, used and waited for',
   Gantt: 'Each unit, strip by strip',
-  'Pit pictures': 'The pit at the end of each period',
+  'Pit pictures': 'The pit at a few dates, and at the finish',
   Cases: 'Each against the scenario',
   Checks: 'It all adds up, and what it ran on',
 };
@@ -81,12 +81,12 @@ export function copied(reports: readonly ReportListed[], name: string): ReportLi
 export const changed = (reports: readonly ReportListed[], name: string, to: Partial<ReportListed>): ReportListed[] => reports.map((r) => (r.name === name ? { ...r, ...to } : r));
 
 /**
- * The reports' table with these reports in it: a row a section in order, what it's by on its first. A column of the site's own
+ * The reports' table with these reports in it: a row a section in order, what it's by and its pictures' view on its first. A column of the site's own
  * keeps what a report's section had in it; `was` is the name a report had where it's been given another.
  */
 export function written(t: Rows, reports: readonly ReportListed[], was: { from: string; to: string } | null = null): string[][] {
   const at = (name: string) => t.columns.findIndex((c) => same(c.name, name));
-  const [report, section, periods, year] = REPORT_COLUMNS.map(at);
+  const [report, section, periods, year, view] = REPORT_COLUMNS.map(at);
   return reports.flatMap((r) => {
     const before = was && same(was.to, r.name) ? was.from : r.name;
     return (r.sections.length ? r.sections : ['']).map((s, k) => {
@@ -95,6 +95,7 @@ export function written(t: Rows, reports: readonly ReportListed[], was: { from: 
       row[section] = s;
       row[periods] = k === 0 ? r.by : '';
       row[year] = k === 0 ? r.year_starts : '';
+      if (view >= 0) row[view] = k === 0 ? r.view : '';
       return row;
     });
   });
@@ -113,8 +114,8 @@ export interface Grid {
 }
 /** A sheet's cells as rows, and how many columns it has; at least as many as fill a page. */
 export function gridOf(sheet: BookSheet): Grid {
-  const columns = Math.max(sheet.widths.length, 6, ...sheet.cells.map((c) => c.column + 1));
-  const down = Math.max(1, ...sheet.cells.map((c) => c.row));
+  const columns = Math.max(sheet.widths.length, 6, ...sheet.cells.map((c) => c.column + 1), ...sheet.pictures.map((p) => p.column + 10));
+  const down = Math.max(1, ...sheet.cells.map((c) => c.row), ...sheet.pictures.map((p) => p.row + p.rows - 1));
   const rows = Array.from({ length: down }, () => new Array<BookCell | undefined>(columns).fill(undefined));
   for (const c of sheet.cells) rows[c.row - 1][c.column] = c;
   return { columns, rows };

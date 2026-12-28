@@ -259,6 +259,8 @@ impl Reader<'_> {
         let mut next = || a.next().unwrap();
         match name {
             "SUM" => Val::N(a.map(Val::sum).sum()),
+            "MIN" => Val::N(a.map(|v| v.n()).fold(f64::INFINITY, f64::min)),
+            "MAX" => Val::N(a.map(|v| v.n()).fold(f64::NEG_INFINITY, f64::max)),
             "ABS" => Val::N(next().n().abs()),
             "IF" => {
                 let (test, yes, no) = (next(), next(), next());

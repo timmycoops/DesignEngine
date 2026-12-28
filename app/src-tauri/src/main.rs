@@ -116,6 +116,7 @@ fn main() {
             commands::schedule_no_limit,
             commands::schedule_steady_trucks,
             commands::schedule_report_list,
+            commands::schedule_report_days,
             commands::schedule_report_page,
             commands::schedule_report_sheets,
             commands::make_schedule_report,

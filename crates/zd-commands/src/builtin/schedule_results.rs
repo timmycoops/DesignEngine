@@ -3,7 +3,9 @@
 //! hours its units' clocks counted, with the scenario's reporting fields (S4) cut by the same shares. The tasks go as columns of numbers (a unit, a process, a leaf, a start and a finish
 //! each) for the Gantt; a task's words and why it started then are read one at a time, as the Gantt is hovered.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{Duration, NaiveDateTime};
 use serde::Serialize;
@@ -12,6 +14,7 @@ use zd_sched::periods::{Cut, PeriodEdges, PeriodKind, ReportingRow, TaskSpans};
 use zd_sched::{Timeline, UnitClock};
 
 use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
+use super::schedule_held::SetupCache;
 use super::schedule_setup::ResultTableView;
 
 /// The tables a schedule's run wrote: its output, and any a run before S3 wrote (events, by month, by quarter, by
@@ -221,14 +224,26 @@ fn named<'a>(t: &'a Table, prefix: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 /// The field each process reads, from the schedule's processes table, and its total in the scheduled table.
-fn table_totals(project: &Project, id: ObjectId) -> HashMap<String, (String, Option<f64>, bool)> {
+fn table_totals(held: Option<&SetupCache>, project: &Project, id: ObjectId) -> HashMap<String, (String, Option<f64>, bool)> {
     let mut totals = HashMap::new();
     let Some(Body::Schedule(s)) = project.object(id).map(|o| &o.body) else { return totals };
-    let worked = |t: &Table| crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| t.clone());
-    let Some(processes) = s.processes.and_then(|p| table_of(project, p)).map(worked) else { return totals };
+    // As they're kept where nothing asked for is calculated: a scheduled table is too wide to copy for a total.
+    fn worked<'a>(t: &'a Table, wanted: &dyn Fn(&str) -> bool, project: &Project) -> Cow<'a, Table> {
+        crate::table_calc::with_worked_out(t, wanted, project).ok().and_then(|(w, _)| w).map_or(Cow::Borrowed(t), Cow::Owned)
+    }
+    let Some(processes) = s.processes.and_then(|p| table_of(project, p)).map(|t| worked(t, &|_| true, project)) else { return totals };
     let Ok(processes) = zd_sched::inputs::processes_from_table(&processes) else { return totals };
-    let scheduled = s.table.and_then(|t| table_of(project, t)).map(worked);
-    for p in processes {
+    let fields = |n: &str| processes.iter().any(|p| p.field.eq_ignore_ascii_case(n));
+    let scheduled = s.table.and_then(|t| match (&project.object(t)?.body, held) {
+        // Kept: on a large mine's rows a calculated field takes most of a second, and a report asks again at each change.
+        (Body::Table(t), Some(held)) => Some(Cow::Owned(held.worked_out(t, project))),
+        (Body::Table(t), None) => Some(match worked(t, &fields, project) {
+            Cow::Borrowed(_) => Cow::Borrowed(t),
+            Cow::Owned(w) => Cow::Owned(Arc::new(w)),
+        }),
+        _ => None,
+    });
+    for p in &processes {
         let total = scheduled.as_ref().and_then(|t| {
             let c = t.columns.iter().find(|c| c.name == p.field).or_else(|| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&p.field)))?;
             match &c.values {
@@ -340,7 +355,7 @@ impl RunRead<'_> {
 }
 
 /// A schedule's last run; none until it's run.
-pub(crate) fn run_read(project: &Project, id: ObjectId) -> Result<Option<RunRead<'_>>, String> {
+pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: ObjectId) -> Result<Option<RunRead<'a>>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(_) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let Some((output, log)) = output_of(project, &o.name) else { return Ok(None) };
@@ -395,7 +410,7 @@ pub(crate) fn run_read(project: &Project, id: ObjectId) -> Result<Option<RunRead
     let end = words(log, "Finish").into_iter().zip(&tasks.finish).filter(|(_, f)| **f >= end_hour).map(|(w, _)| w).next().unwrap_or_default();
 
     // What each process did, against the table's total.
-    let totals = table_totals(project, id);
+    let totals = table_totals(held, project, id);
     let mut processes: Vec<ProcessDoneView> = done_cols
         .iter()
         .map(|(name, col)| {
@@ -419,7 +434,7 @@ pub(crate) fn run_read(project: &Project, id: ObjectId) -> Result<Option<RunRead
 
 /// The Results tab's view of a schedule; none until it's run.
 pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<ScheduleResultsView>, String> {
-    let Some(run) = run_read(project, id)? else { return Ok(None) };
+    let Some(run) = run_read(None, project, id)? else { return Ok(None) };
     let o = project.object(id).expect("read");
     let results = result_tables(project.objects(), &o.name);
     let start = run.first.map(|d| d.to_string()).unwrap_or_default();

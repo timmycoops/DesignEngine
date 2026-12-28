@@ -62,7 +62,7 @@ fn every_cell_is_the_report_s_and_every_formula_comes_to_it() {
     for by in ["months", "quarters", "years", "months then quarters"] {
         let v = schedule_report(s.setups(), s.project(), id, &ask(by)).unwrap();
         let book = Book::read(&s.schedule_report_workbook(id, &ask(by), 600).unwrap());
-        assert_eq!(book.names, ["Summary", "Charts", "Physicals", "Monthly", "By pit", "Equipment", "Tasks", "Checks"], "no trucks, so no Trucks");
+        assert_eq!(book.names, ["Summary", "Charts", "Physicals", "Monthly", "By pit", "Equipment", "Gantt", "Tasks", "Checks"], "no trucks, so no Trucks");
         assert!(!v.sections.contains(&ReportSection::Trucks));
         let read: usize = [("Physicals", &v.physicals), ("Monthly", &v.by_month), ("By pit", &v.pits), ("Equipment", &v.equipment)].map(|(n, r)| sheet_is(&book, n, r)).iter().sum();
         let formulas = book.formulas_hold();
@@ -202,7 +202,7 @@ fn a_page_s_preview_is_the_file_and_what_was_made_is_listed() {
     };
     assert_eq!(but_when(&preview.made), but_when(&std::fs::read_to_string(&page).unwrap()));
     assert_eq!(preview.changed, Vec::<String>::new());
-    assert_eq!(preview.left_out.iter().map(|l| (l.section, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks"), ("Gantt", "a report can't show it yet")]);
+    assert_eq!(preview.left_out.iter().map(|l| (l.section, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks")]);
 
     let book = from.write_workbook(&ask, 600, None).unwrap();
     std::fs::copy(&page, page.with_file_name("Base Mine plan B 2027-01-01 0900.html")).unwrap();

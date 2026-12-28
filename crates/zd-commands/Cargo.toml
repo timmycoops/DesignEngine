@@ -13,6 +13,7 @@ zd-io.workspace = true
 zd-reserves.workspace = true
 zd-script.workspace = true
 zd-sched.workspace = true
+base64.workspace = true
 chrono.workspace = true
 rust_xlsxwriter.workspace = true
 serde.workspace = true

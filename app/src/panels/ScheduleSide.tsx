@@ -28,7 +28,7 @@ import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
 import { ScenarioTree, type TreeForm } from './ScenarioTree';
-import { besideRun, ranOf } from './scheduleRan';
+import { ranOf, runKeyOf, solidsKeyOf } from './scheduleRan';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
@@ -79,7 +79,7 @@ export function ScheduleSidePanel() {
   const side = useSyncExternalStore(onSideChange, sideNow);
   const shown = side === 'schedule';
   const asked = useSyncExternalStore(onPicked, pickedSchedule);
-  const { summary, viewportHost, playSchedule, played, setLayerVisible } = useWorkspace();
+  const { summary, viewportHost, playSchedule, played, setLayerVisible, viewportNow } = useWorkspace();
   const objects = useMemo(() => summary?.objects ?? [], [summary]);
   const schedules = objects.filter((o) => o.kind === 'schedule');
   const schedule = schedules.find((s) => s.id === asked) ?? schedules[0] ?? null;
@@ -114,16 +114,18 @@ export function ScheduleSidePanel() {
     return () => returnView(at);
   }, [shown, withView, viewportHost]);
 
+  // Play's own view shape, for a report's pictures taken from it; asked again once the run plays, as the view may come later than this.
+  useEffect(() => {
+    const viewport = viewportNow();
+    viewport?.showsPlay(shown && page === 'play');
+    return () => viewport?.showsPlay(false);
+  }, [shown, page, played, viewportNow]);
+
   // The run readied to play whenever this side is in front with a schedule, again as its run or its solids' layers
   // change; stopped as the side goes, so Design shows the solids as they are.
-  const runKey = schedule
-    ? objects
-        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name && !besideRun(o.attributes['schedule table']))
-        .map((o) => `${o.id}:${o.revision}`)
-        .join(',')
-    : '';
+  const runKey = schedule ? runKeyOf(objects, schedule.name) : '';
   const layersKey = (summary?.layers ?? []).map((l) => `${l.id}:${l.visible ? 1 : 0}`).join(',');
-  const solidsKey = (summary?.solid_layers ?? []).map((l) => JSON.stringify(l)).join(',');
+  const solidsKey = solidsKeyOf(summary);
   // Only once this side's list of what's on show is in front (SS5): before that, the view still shows Design's.
   const inFront = shown && (summary?.display.front ?? 'design') === 'schedule';
   const releasing = onRelease && inFront;

@@ -8,7 +8,7 @@ use serde::Serialize;
 use zd_core::{ObjectId, Project};
 use zd_sched::{ReportBy, YearStart};
 
-use crate::builtin::{ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, schedule_ran_at, schedule_report, schedule_reports};
+use crate::builtin::{PictureAt, ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports};
 use crate::report::{file_safe, now_ms, reports_folder, reports_named, write_report_file};
 use crate::schedule_report_html::{PageMade, page};
 use crate::{CommandError, Session};
@@ -36,6 +36,8 @@ pub struct ReportListed {
     pub sections: Vec<&'static str>,
     pub by: &'static str,
     pub year_starts: &'static str,
+    /// Where its pictures of the pit are taken from; empty is the whole pit.
+    pub view: String,
 }
 
 /// A scenario's reports, and what one may have.
@@ -65,11 +67,6 @@ pub struct NotThere {
     pub why: String,
 }
 
-/// The sections nothing draws yet.
-pub(crate) fn not_drawn(section: ReportSection) -> bool {
-    matches!(section, ReportSection::Gantt | ReportSection::Pictures | ReportSection::Cases)
-}
-
 /// A scenario's reports as the sheet lists them.
 pub fn schedule_reports_listed(project: &Project, schedule: ObjectId) -> Result<ReportsListed, String> {
     let mut reports = schedule_reports(project, schedule)?;
@@ -77,7 +74,7 @@ pub fn schedule_reports_listed(project: &Project, schedule: ObjectId) -> Result<
     if !own {
         reports.push(ReportRows::first());
     }
-    let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), name: r.name };
+    let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), view: r.view, name: r.name };
     Ok(ReportsListed {
         own,
         reports: reports.into_iter().map(listed).collect(),
@@ -94,16 +91,19 @@ pub fn schedule_report_files(project_file: &Path, scenario: &str, report: &str) 
 
 impl<T> ReportPreview<T> {
     pub(crate) fn of(view: &ScheduleReportView, made: T) -> Self {
-        let later = view.sections.iter().filter(|s| not_drawn(**s)).map(|s| NotThere { section: s.words(), why: "a report can't show it yet".into() });
         ReportPreview {
             made,
-            left_out: view.left_out.iter().map(|l| NotThere { section: l.words, why: l.why.clone() }).chain(later).collect(),
+            left_out: view.left_out.iter().map(|l| NotThere { section: l.words, why: l.why.clone() }).collect(),
             changed: view.changed.iter().map(|c| c.said.clone()).collect(),
         }
     }
 }
 
 impl ReportFrom {
+    pub(crate) fn setups(&self) -> &SetupCache {
+        &self.setups
+    }
+
     pub(crate) fn project(&self) -> &Project {
         &self.project
     }
@@ -120,8 +120,14 @@ impl ReportFrom {
             ran_unix_ms: self.ran_unix_ms,
             made_unix_ms: now_ms(),
             utc_offset_minutes,
+            pictures: ask.pictures.clone(),
         };
         Ok((view, made))
+    }
+
+    /// The days it wants pictures of the pit at.
+    pub fn days(&self, ask: &ReportAsk) -> Result<Vec<PictureAt>, CommandError> {
+        schedule_report_days(&self.setups, &self.project, self.schedule, ask).map_err(CommandError::Invalid)
     }
 
     /// The report as its page: what the file would have.

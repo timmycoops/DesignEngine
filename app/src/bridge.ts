@@ -1522,7 +1522,25 @@ export interface ReportListed {
   sections: string[];
   by: string;
   year_starts: string;
+  /** Where its pictures of the pit are taken from (`pictureView.ts`); empty is the whole pit. */
+  view: string;
 }
+/** A day a report wants a picture of the pit at. */
+export interface PictureAt {
+  /** The run's clock hour. */
+  hour: number;
+  day: string;
+  dug: number;
+  of: number;
+  by: string;
+}
+/** The pit drawn at each of them, a JPEG in base64, and what its colours are; or why it couldn't be. */
+export interface ReportPictures {
+  each: { hour: number; file: string }[];
+  key: { words: string; colour: string }[];
+  none: string | null;
+}
+export const scheduleReportDays = (schedule: string, report: string) => invoke<PictureAt[]>('schedule_report_days', { schedule, report });
 /** A scenario's reports, and what one may have. `own` is false while it has none, the one listed what it has the figures of. */
 export interface ReportsListed {
   own: boolean;
@@ -1541,15 +1559,17 @@ export interface ReportPreview<T> {
 }
 const utcOffsetMinutes = () => -new Date().getTimezoneOffset();
 /** A report's page as it would be made now; nothing is written. */
-export const scheduleReportPage = (schedule: string, report: string) => invoke<ReportPreview<string>>('schedule_report_page', { schedule, report, utcOffsetMinutes: utcOffsetMinutes() });
+export const scheduleReportPage = (schedule: string, report: string, pictures: ReportPictures | null = null) => invoke<ReportPreview<string>>('schedule_report_page', { schedule, report, pictures, utcOffsetMinutes: utcOffsetMinutes() });
 /** A cell of a workbook's preview, its row from 1 and its column from 0. `holds` is its formula, or its number to the last digit. */
 export interface BookCell {
   row: number;
   column: number;
   shown: string;
   holds: string | null;
-  look: 'title' | 'quiet' | 'warn' | 'head' | 'group' | 'bold' | 'text';
+  look: 'title' | 'quiet' | 'warn' | 'head' | 'group' | 'bar' | 'bold' | 'text';
   right: boolean;
+  /** The colour it's filled with where that's a key's. */
+  fill: string | null;
 }
 export interface BookSheet {
   name: string;
@@ -1559,11 +1579,13 @@ export interface BookSheet {
   widths: number[];
   cells: BookCell[];
   charts: string[];
+  /** The report's pictures on it, each by its place among them: the cell its corner is at, its width in pixels and the rows it covers. */
+  pictures: { which: number; row: number; column: number; wide: number; rows: number }[];
 }
 /** A report's workbook as it would be made now, the first `rows` of each sheet; nothing is written. */
-export const scheduleReportSheets = (schedule: string, report: string, rows: number) => invoke<ReportPreview<BookSheet[]>>('schedule_report_sheets', { schedule, report, rows, utcOffsetMinutes: utcOffsetMinutes() });
+export const scheduleReportSheets = (schedule: string, report: string, rows: number, pictures: ReportPictures | null = null) => invoke<ReportPreview<BookSheet[]>>('schedule_report_sheets', { schedule, report, rows, pictures, utcOffsetMinutes: utcOffsetMinutes() });
 /** Writes a report as a page, a workbook or both beside the project, and opens each. */
-export const makeScheduleReport = (schedule: string, report: string, what: { page: boolean; workbook: boolean }) => invoke<ReportFile[]>('make_schedule_report', { schedule, report, ...what, utcOffsetMinutes: utcOffsetMinutes() });
+export const makeScheduleReport = (schedule: string, report: string, what: { page: boolean; workbook: boolean }, pictures: ReportPictures | null = null) => invoke<ReportFile[]>('make_schedule_report', { schedule, report, pictures, ...what, utcOffsetMinutes: utcOffsetMinutes() });
 /** The pages and workbooks made of a report, newest first; none while the project isn't saved. */
 export const scheduleReportFiles = (schedule: string, report: string) => invoke<ReportFile[]>('schedule_report_files', { schedule, report });
 /** A change one case has and the other hasn't. `alone` and `out` are places in `runs`: the first case with it made (or taken
@@ -3793,6 +3815,8 @@ export interface BenchConfig {
   trucks: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */
   cases: boolean;
+  /** With `--report-pictures <project.zdp>`, a report's pit pictures taken on a project with a run (0138, RP5). Counts and timings only. */
+  report_pictures: string | null;
   /** With `--reports`, the Report sheet driven on a made-up pit saved in this folder (0138, RP4). */
   reports: string | null;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */

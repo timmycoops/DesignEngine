@@ -1,5 +1,5 @@
 //! A scenario's reports as their table holds them (decision 0138): a row a section, in the order the report has them, with what
-//! it's by and the month its years start in said on any of its rows.
+//! it's by, the month its years start in and where its pictures are taken from said on any of its rows.
 
 use serde::Serialize;
 use zd_core::Table;
@@ -7,7 +7,7 @@ use zd_sched::{ReportBy, YearStart};
 
 use super::schedule_case_rows::cells;
 
-pub(crate) const REPORT_COLUMNS: [&str; 4] = ["report", "section", "periods", "year starts"];
+pub(crate) const REPORT_COLUMNS: [&str; 5] = ["report", "section", "periods", "year starts", "view"];
 
 /// What a scenario's first report is called.
 const FIRST: &str = "Mine plan";
@@ -75,32 +75,34 @@ pub struct ReportRows {
     pub sections: Vec<ReportSection>,
     pub by: ReportBy,
     pub year: YearStart,
+    /// Where its pictures of the pit are taken from, as the app writes it; empty is the whole pit.
+    pub view: String,
 }
 
 impl ReportRows {
     /// The report a scenario starts with, and has the figures of while it has none of its own.
     pub fn first() -> ReportRows {
-        ReportRows { name: FIRST.into(), sections: ReportSection::ALL.into_iter().filter(|s| s.at_first()).collect(), by: ReportBy::default(), year: YearStart::default() }
+        ReportRows { name: FIRST.into(), sections: ReportSection::ALL.into_iter().filter(|s| s.at_first()).collect(), by: ReportBy::default(), year: YearStart::default(), view: String::new() }
     }
 }
 
 /// The rows a new reports table is made with.
 pub(crate) fn first_rows() -> Vec<Vec<&'static str>> {
     let first = ReportRows::first();
-    first.sections.iter().enumerate().map(|(k, s)| vec![FIRST, s.words(), if k == 0 { first.by.words() } else { "" }, if k == 0 { first.year.words() } else { "" }]).collect()
+    first.sections.iter().enumerate().map(|(k, s)| vec![FIRST, s.words(), if k == 0 { first.by.words() } else { "" }, if k == 0 { first.year.words() } else { "" }, ""]).collect()
 }
 
 /// The reports of a table, in the order they first come. A row with no section only says what its report is by.
 pub(crate) fn reports_from_table(t: &Table) -> Result<Vec<ReportRows>, String> {
-    let mut out: Vec<(ReportRows, [bool; 2])> = Vec::new();
+    let mut out: Vec<(ReportRows, [bool; 3])> = Vec::new();
     for (r, row) in cells(t, &REPORT_COLUMNS).into_iter().enumerate().filter(|(_, row)| row.iter().any(|w| !w.is_empty())) {
-        let [name, section, by, year] = row.try_into().expect("a cell a column");
+        let [name, section, by, year, view] = row.try_into().expect("a cell a column");
         let n = r + 1;
         if name.is_empty() {
             return Err(format!("reports row {n} doesn't say its report"));
         }
         let at = out.iter().position(|(x, _)| x.name.eq_ignore_ascii_case(&name)).unwrap_or_else(|| {
-            out.push((ReportRows { name, sections: Vec::new(), by: ReportBy::default(), year: YearStart::default() }, [false; 2]));
+            out.push((ReportRows { name, sections: Vec::new(), by: ReportBy::default(), year: YearStart::default(), view: String::new() }, [false; 3]));
             out.len() - 1
         });
         let (report, said) = &mut out[at];
@@ -125,6 +127,12 @@ pub(crate) fn reports_from_table(t: &Table) -> Result<Vec<ReportRows>, String> {
                 return Err(format!("reports row {n}: {}'s year starts in {} above", report.name, report.year.words()));
             }
             (report.year, said[1]) = (read, true);
+        }
+        if !view.is_empty() {
+            if said[2] && view != report.view {
+                return Err(format!("reports row {n}: {}'s pictures are taken from another view above", report.name));
+            }
+            (report.view, said[2]) = (view, true);
         }
     }
     Ok(out.into_iter().map(|(report, _)| report).collect())

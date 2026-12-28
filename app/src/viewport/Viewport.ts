@@ -13,7 +13,8 @@ import { valueBands } from './bands';
 import { SolidFlags } from './solidFlags';
 import { type GroundData, rayOnGround } from './groundMath';
 import { MinedOutGround } from './minedOut';
-import { goneBy, play, PLAY_COLOURS, PlayTable, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { ACROSS, PICTURE, type PictureView, towards, viewOf, wholeView } from './pictureView';
+import { goneBy, play, PLAY_COLOURS, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -143,6 +144,8 @@ function savedFieldOfView(): number {
   return Number.isFinite(saved) && saved >= FIELD_OF_VIEW_MIN && saved <= FIELD_OF_VIEW_MAX ? saved : FIELD_OF_VIEW_DEFAULT;
 }
 
+/** How much of a picture its JPEG keeps: edges between blocks stay clean, at a few hundred kB. */
+const PICTURE_QUALITY = 0.88;
 /** How strongly something selected glows: enough to find it, with its shading and colours still readable. */
 const LIT = 0.15;
 /** A copy drawn over everything comes after the opaque surfaces and the see-through ones, which sort below 1. */
@@ -260,6 +263,11 @@ export class Viewport {
   /** The section view: flat too, square onto a vertical plane with RL up. */
   readonly sectionCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100_000);
   private sectioned = false;
+  /** Whether the Play page is in front, and how much wider than high its view last was: on a page with no view it's kept elsewhere, a strip. */
+  private onPlay = false;
+  private playAcross: number = ACROSS;
+  /** The camera a picture is being taken from; null but for that. */
+  private pictured: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null;
   /**
    * The 3D view with no perspective (0044): it copies the 3D camera after every move (`syncCamera`), looking the same way
    * at the same target, its half height the 3D camera's distance to the target times tan of half the field of view, so the
@@ -332,8 +340,9 @@ export class Viewport {
     return new Viewport(renderer, camera, backend, adapterName, host);
   }
 
-  /** The camera in use: the 3D one (perspective or orthographic), the plan one or the section one. */
+  /** The camera in use: the 3D one (perspective or orthographic), the plan one or the section one; a picture's own while one is taken. */
   get camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    if (this.pictured) return this.pictured;
     return this.sectioned ? this.sectionCamera : this.plan ? this.orthographic : this.ortho3d ? this.orthographic3d : this.perspective;
   }
 
@@ -353,6 +362,7 @@ export class Viewport {
 
   /** No perspective: plan, section or orthographic 3D. A pixel measures the same everywhere in it. */
   get noPerspective(): boolean {
+    if (this.pictured) return this.pictured instanceof THREE.OrthographicCamera;
     return this.plan || this.sectioned || this.ortho3d;
   }
 
@@ -652,7 +662,7 @@ export class Viewport {
 
   /** tan of half the 3D field of view: half the screen height over the distance. */
   private get halfTan(): number {
-    return Math.tan(THREE.MathUtils.degToRad(this.perspective.fov / 2));
+    return Math.tan(THREE.MathUtils.degToRad((this.pictured instanceof THREE.PerspectiveCamera ? this.pictured : this.perspective).fov / 2));
   }
 
   /** How far the 3D camera sits so a distance it would have at 45 degrees shows the same on screen. */
@@ -701,6 +711,99 @@ export class Viewport {
     this.plan = pose.plan;
     this.controls.update();
     if (was !== pose.plan) this.onPlanChange?.(pose.plan);
+  }
+
+  /** The Play page comes in front, or goes: its view's shape is kept for a report's pictures. */
+  showsPlay(on: boolean): void {
+    this.onPlay = on;
+    this.keepPlayShape();
+  }
+
+  private keepPlayShape(): void {
+    const { clientWidth: w, clientHeight: h } = this.host;
+    if (this.onPlay && w > 0 && h > 0) this.playAcross = w / h;
+  }
+
+  /** The view as Play has it, for a report's pictures (0138, RP5). */
+  pictureView(): PictureView {
+    const { target } = this.controls;
+    const offset = this.perspective.position.clone().sub(target);
+    const flat = this.orthographic;
+    const high = this.plan ? (flat.top - flat.bottom) / flat.zoom : 2 * offset.length() * this.halfTan;
+    return viewOf(this.plan, target.toArray().map((v, k) => v + this.origin[k]) as Vec3, offset.toArray(), high, this.playAcross);
+  }
+
+  /** The solids that play and are on show, all of them in a picture; null with none. */
+  wholePit(): PictureView | null {
+    const box = new THREE.Box3();
+    for (const { group } of this.playing) {
+      if (!group.visible) continue;
+      for (const child of group.children) {
+        const own = (child as THREE.Mesh).geometry?.boundingBox;
+        if (own) box.union(own);
+      }
+    }
+    if (box.isEmpty()) return null;
+    const on = (v: THREE.Vector3) => v.toArray().map((x, k) => x + this.origin[k]);
+    return wholeView(on(box.min), on(box.max));
+  }
+
+  /**
+   * The pit as the run played has it at `hour`, from `from`, as a JPEG's data URL (0138, RP5): the layers on show in the Mining
+   * look on white, whatever the view itself has, with no outline, route or mark over them; `ghost` leaves the dug blocks in, pale.
+   * Drawn on the view's own canvas at the
+   * picture's size and read in one go, then all of it put back, so nothing is seen of it.
+   */
+  takePicture(from: PictureView, hour: number, ghost = false): string {
+    const middle = new THREE.Vector3(...from.at.map((v, k) => v - this.origin[k]));
+    const half = from.high / 2;
+    const reach = this.sceneRadius * 6 + from.high;
+    const camera = from.plan ? new THREE.OrthographicCamera(-half * ACROSS, half * ACROSS, half, -half, 0.1, 2 * reach) : new THREE.PerspectiveCamera(FIELD_OF_VIEW_DEFAULT, ACROSS, 1, 1);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const far = half / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      camera.up.set(0, 0, 1);
+      camera.position.copy(middle).addScaledVector(new THREE.Vector3(...towards(from)), far);
+      [camera.near, camera.far] = [Math.max(0.05, far / 5000), far + reach];
+    } else {
+      camera.up.set(0, 1, 0);
+      camera.position.set(middle.x, middle.y, middle.z + reach);
+    }
+    // Straight down has no up of its own but north.
+    if (from.down > 89.9) camera.up.set(0, 1, 0);
+    camera.lookAt(middle);
+    camera.updateProjectionMatrix();
+
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const ratio = this.renderer.getPixelRatio();
+    const background = this.scene.background;
+    const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach] as { value: number }[];
+    const held = uniforms.map((u) => u.value);
+    const over = [this.outlines?.lines, this.route].filter((o): o is NonNullable<typeof o> => !!o?.visible);
+    try {
+      this.pictured = camera;
+      setPlayLook(ghost ? { ...PLAY_LOOKS.mining, done: 'ghost' } : PLAY_LOOKS.mining);
+      setPlaySpeed(0);
+      play.reach.value = 0;
+      play.now.value = hour;
+      for (const o of over) o.visible = false;
+      this.scene.background = new THREE.Color(0xffffff);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(PICTURE.width, PICTURE.height, false);
+      this.chooseDetail();
+      this.draw();
+      return this.renderer.domElement.toDataURL('image/jpeg', PICTURE_QUALITY);
+    } finally {
+      this.pictured = null;
+      uniforms.forEach((u, k) => (u.value = held[k]));
+      for (const o of over) o.visible = true;
+      this.scene.background = background;
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(size.x, size.y);
+      if (this.host.clientWidth > 0 && this.host.clientHeight > 0) {
+        this.chooseDetail();
+        this.draw();
+      }
+    }
   }
 
   /**
@@ -1561,6 +1664,7 @@ export class Viewport {
   private resize(): void {
     const { clientWidth: w, clientHeight: h } = this.host;
     if (w === 0 || h === 0) return;
+    this.keepPlayShape();
     this.renderer.setSize(w, h);
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();

@@ -146,6 +146,17 @@ export async function checkReports(viewport: Viewport, folder: string, log: (lin
   q(`${section('By pit')} [data-slot="report-tick"]`)?.click();
   expect('two quick changes both hold', await edited((n) => n.reports[0].sections.includes('Equipment') && !n.reports[0].sections.includes('By pit')), inIt());
 
+  // ---- The cases and the pit pictures (RP5), each with why it can't be there: this pit has no case, and no solids
+  await press(`${section('Cases')} [data-slot="report-tick"]`);
+  expect('Cases ticked, it says there are none', (await edited((n) => n.reports[0].sections.includes('Cases'))) && q(section('Cases'))?.dataset.left === 'the scenario has none', q(section('Cases'))?.dataset.left);
+  await press(`${section('Pit pictures')} [data-slot="report-tick"]`);
+  expect('Pit pictures ticked, it says there are no solids', (await edited((n) => n.reports[0].sections.includes('Pit pictures'))) && (await until(() => q(section('Pit pictures'))?.dataset.left === 'its table has no solids to draw')), q(section('Pit pictures'))?.dataset.left);
+  expect('and the ribbon has where they are taken from', !!q('[data-slot="report-use-view"]') && q<HTMLButtonElement>('[data-slot="report-whole-pit"]')?.disabled === true);
+  for (const s of ['Cases', 'Pit pictures']) await press(`${section(s)} [data-slot="report-tick"]`);
+  expect('both unticked', await edited((n) => !n.reports[0].sections.includes('Cases') && !n.reports[0].sections.includes('Pit pictures')));
+  expect('a bar a stay on the page', (frame()?.contentDocument?.querySelectorAll('#gantt rect').length ?? 0) > 20, frame()?.contentDocument?.querySelectorAll('#gantt rect').length);
+  results.bars = frame()?.contentDocument?.querySelectorAll('#gantt rect').length;
+
   // ---- Its periods and year
   select('report-by', 'years');
   expect('it is by years', await edited((n) => n.reports[0].by === 'years'));

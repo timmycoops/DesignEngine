@@ -15,12 +15,14 @@ use zd_sched::{ReportBy, Timeline, YearStart, report_edges};
 
 use super::schedule_blend::{same, schedule_blend_state};
 use super::schedule_blend_view::schedule_blend_view;
-use super::schedule_cases::{CASE_RUNS_TABLE, coal_and_waste};
+use super::schedule_cases::coal_and_waste;
 use super::schedule_held::SetupCache;
 use super::schedule_named::part_words;
 use super::schedule_path_tasks::{RunChange, changes_since};
+use super::schedule_report_cases::{ReportCases, cases_of};
+use super::schedule_report_gantt::{PictureAt, ReportGantt, gantt_of, pictures_of};
 use super::schedule_report_rows::{ReportRows, ReportSection, reports_from_table};
-use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, result_tables, run_read};
+use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, run_read};
 use super::schedule_setup::{checked_as_is, part_of};
 
 /// The most pits a report has rows for: a table whose top level has more names than this isn't laid out by pit.
@@ -160,6 +162,10 @@ pub struct ScheduleReportView {
     pub pits: ReportSheet,
     pub equipment: ReportSheet,
     pub trucks: ReportSheet,
+    /// Each unit's strips, the days its pictures are of, and its cases: those the report has.
+    pub gantt: Option<ReportGantt>,
+    pub pictures: Vec<PictureAt>,
+    pub cases: Option<ReportCases>,
     pub checks: Vec<ReportCheck>,
     pub read: Vec<ReportRead>,
 }
@@ -171,6 +177,61 @@ pub struct ReportAsk {
     pub name: String,
     pub by: Option<String>,
     pub year_starts: Option<String>,
+    /// The pit as the app drew it at the report's days; a report made without the app has none.
+    pub pictures: PicturesTaken,
+}
+
+/// Pictures of the pit, taken by the app at the days a report asks for.
+#[derive(Debug, Clone, Default)]
+pub struct PicturesTaken {
+    pub each: Vec<PictureTaken>,
+    /// What its colours are.
+    pub key: Vec<PictureLook>,
+    /// Why there are none, where the app could take none.
+    pub none: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PictureTaken {
+    /// The run's clock hour it's of.
+    pub hour: f64,
+    /// A JPEG or a PNG.
+    pub file: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PictureLook {
+    pub words: String,
+    /// `#rrggbb`.
+    pub colour: String,
+}
+
+impl PicturesTaken {
+    /// The picture of each of a report's days. Why there's none to show, where one of them has none that can be read.
+    pub(crate) fn of(&self, days: &[PictureAt]) -> Result<Vec<&[u8]>, String> {
+        if let Some(why) = &self.none {
+            return Err(why.clone());
+        }
+        if self.each.is_empty() {
+            return Err("only the app can take them, from its Report sheet".into());
+        }
+        let one = |d: &PictureAt| {
+            let p = self.each.iter().find(|p| (p.hour - d.hour).abs() < 1e-6).ok_or("the run isn't the one they were taken of")?;
+            picture_kind(&p.file).map(|_| p.file.as_slice()).ok_or("one of them isn't a picture that can be read")
+        };
+        days.iter().map(one).collect::<Result<_, &str>>().map_err(String::from)
+    }
+}
+
+/// What a picture's file is, by how it starts.
+pub(crate) fn picture_kind(file: &[u8]) -> Option<&'static str> {
+    if file.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpeg")
+    } else if file.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else {
+        None
+    }
 }
 
 /// Whether a scenario's run is as its setup is now.
@@ -228,12 +289,23 @@ fn asked(project: &Project, id: ObjectId, scenario: &str, ask: &ReportAsk) -> Re
     Ok(report)
 }
 
+/// The days a report wants pictures of the pit at, for the app to take them; none where it has no pictures in it.
+pub fn schedule_report_days(held: &SetupCache, project: &Project, id: ObjectId, ask: &ReportAsk) -> Result<Vec<PictureAt>, String> {
+    let (o, _) = schedule_of(project, id)?;
+    let report = asked(project, id, &o.name, ask)?;
+    if !report.sections.contains(&ReportSection::Pictures) {
+        return Ok(Vec::new());
+    }
+    let Some(run) = run_read(Some(held), project, id)? else { return Ok(Vec::new()) };
+    Ok(run.first.map(|start| pictures_of(&run, &Timeline { start }, report.year)).unwrap_or_default())
+}
+
 /// A scenario's report worked out from its last run and its last blend. Refused where it hasn't been run.
 pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: &ReportAsk) -> Result<ScheduleReportView, String> {
     let (o, s) = schedule_of(project, id)?;
     let report = asked(project, id, &o.name, ask)?;
     let not_run = || format!("{} hasn't been run, so there's nothing to report: run it first", o.name);
-    let run = run_read(project, id)?.ok_or_else(not_run)?;
+    let run = run_read(Some(held), project, id)?.ok_or_else(not_run)?;
     let line = Timeline { start: run.first.ok_or_else(not_run)? };
 
     let mut said = run.reported.said.clone();
@@ -259,11 +331,17 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let equipment = sheets.equipment(&edges, &cut, &split.units);
     let trucks = sheets.trucks(&edges, &cut);
 
+    let asks = |section: ReportSection| report.sections.contains(&section);
+    let gantt = asks(ReportSection::Gantt).then(|| gantt_of(&run, &line));
+    let cases = asks(ReportSection::Cases).then(|| cases_of(held, project, id));
+    let pictures = if asks(ReportSection::Pictures) { pictures_of(&run, &line, report.year) } else { Vec::new() };
     let why_not = |section: ReportSection| -> Option<String> {
         match section {
             ReportSection::ByPit => places.as_ref().err().cloned(),
             ReportSection::Trucks => trucks.rows.is_empty().then(|| "the run had no trucks".to_string()),
-            ReportSection::Cases => (!result_tables(project.objects(), &o.name).iter().any(|r| r.what == CASE_RUNS_TABLE)).then(|| "none has been run".to_string()),
+            ReportSection::Gantt => gantt.as_ref().and_then(|g| g.as_ref().err().cloned()),
+            ReportSection::Pictures => ask.pictures.of(&pictures).err(),
+            ReportSection::Cases => cases.as_ref().and_then(|c| c.as_ref().err().cloned()),
             _ => None,
         }
     };
@@ -293,6 +371,9 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         pits,
         equipment,
         trucks,
+        gantt: gantt.and_then(Result::ok),
+        pictures,
+        cases: cases.and_then(Result::ok),
         checks,
         read,
     })
@@ -332,10 +413,10 @@ pub(crate) struct TaskField {
 }
 
 /// The tasks of a scenario's last run. Refused where it hasn't been run.
-pub(crate) fn schedule_report_tasks(project: &Project, id: ObjectId) -> Result<ReportTasks, String> {
+pub(crate) fn schedule_report_tasks(held: &SetupCache, project: &Project, id: ObjectId) -> Result<ReportTasks, String> {
     let (o, _) = schedule_of(project, id)?;
     let not_run = || format!("{} hasn't been run, so there's nothing to report: run it first", o.name);
-    let run = run_read(project, id)?.ok_or_else(not_run)?;
+    let run = run_read(Some(held), project, id)?.ok_or_else(not_run)?;
     let first = run.first.ok_or_else(not_run)?;
     let t = run.tasks;
     Ok(ReportTasks {
