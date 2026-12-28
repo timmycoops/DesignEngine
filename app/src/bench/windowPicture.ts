@@ -1,7 +1,7 @@
 // A picture of the whole window from inside the app, for the bench: the page's own elements copied with the style
 // sheets they're drawn by, laid out again inside an SVG and drawn to a canvas, with the view's canvas as the picture it
-// holds. Nothing reads the screen. What it leaves out: scroll positions, web fonts, and text typed into a box since it
-// was drawn (typed values are copied over as attributes).
+// holds, and a frame's page as a picture of its own. Nothing reads the screen. What it leaves out: scroll positions but a
+// frame's, web fonts, and text typed into a box since it was drawn (typed values are copied over as attributes).
 import type { Viewport } from '../viewport/Viewport';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
@@ -20,10 +20,10 @@ function pageCss(): string {
 }
 
 /** A copy of an element and what's in it, canvases as pictures and inputs holding what they show. */
-function copyOf(node: Element, pictures: Map<HTMLCanvasElement, string>): Element {
-  if (node instanceof HTMLCanvasElement) {
+function copyOf(node: Element, pictures: Map<Element, string>): Element {
+  if (node instanceof HTMLCanvasElement || node instanceof HTMLIFrameElement) {
     const img = document.createElement('img');
-    for (const attr of node.attributes) if (attr.name !== 'width' && attr.name !== 'height') img.setAttribute(attr.name, attr.value);
+    for (const attr of node.attributes) if (!['width', 'height', 'srcdoc'].includes(attr.name)) img.setAttribute(attr.name, attr.value);
     img.setAttribute('src', pictures.get(node) ?? '');
     img.style.width = `${node.clientWidth}px`;
     img.style.height = `${node.clientHeight}px`;
@@ -53,13 +53,24 @@ function copyOf(node: Element, pictures: Map<HTMLCanvasElement, string>): Elemen
 export async function windowPicture(viewport: Viewport): Promise<string> {
   for (let i = 0; i < 3; i++) await viewport.nextFrame();
   viewport.draw();
-  const pictures = new Map<HTMLCanvasElement, string>();
+  const pictures = new Map<Element, string>();
   for (const canvas of document.querySelectorAll('canvas')) {
     try {
       pictures.set(canvas, canvas.toDataURL('image/png'));
     } catch {
       // Left blank.
     }
+  }
+  for (const frame of document.querySelectorAll('iframe')) {
+    const [of, size] = [frame.contentDocument, frame.getBoundingClientRect()];
+    if (!of || !size.width) continue;
+    const page = { width: Math.round(size.width), height: Math.round(size.height) };
+    const at = of.documentElement.scrollTop;
+    const copy = of.documentElement.cloneNode(true) as HTMLElement;
+    const css = document.createElementNS(XHTML, 'style');
+    css.textContent = `html { width: ${page.width}px; height: ${page.height}px; overflow: hidden; } body { margin-top: ${-at}px !important; }`;
+    copy.querySelector('head')?.appendChild(css);
+    pictures.set(frame, await drawn(copy, page.width, page.height));
   }
   const { innerWidth: width, innerHeight: height } = window;
   const page = document.createElementNS(XHTML, 'html');
@@ -70,6 +81,11 @@ export async function windowPicture(viewport: Viewport): Promise<string> {
   style.textContent = `${pageCss()}\nhtml, body { width: ${width}px; height: ${height}px; margin: 0; overflow: hidden; }\n*, *::before, *::after { animation: none !important; transition: none !important; }`;
   head.appendChild(style);
   page.append(head, copyOf(document.body, pictures));
+  return drawn(page, width, height);
+}
+
+/** A page of its own drawn to a picture, by an SVG that holds it. */
+async function drawn(page: Element, width: number, height: number): Promise<string> {
   const xml = new XMLSerializer().serializeToString(page);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject x="0" y="0" width="${width}" height="${height}">${xml}</foreignObject></svg>`;
   const image = new Image();

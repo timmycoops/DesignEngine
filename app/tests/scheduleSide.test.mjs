@@ -5,7 +5,7 @@ import test from 'node:test';
 import { homeView, lendView, returnView, viewLent } from '../src/viewport/viewHome.ts';
 import { onSideChange, setSideNow, sideNow } from '../src/workspace/sideNow.ts';
 import { onPicked, openSchedule, pickedSchedule, pickSchedule, setScheduleShower } from '../src/workspace/scheduleSide.ts';
-import { rememberSide, sideOf } from '../src/workspace/stage.ts';
+import { keepStage, rememberSide, rememberStage, sideOf, stageOf } from '../src/workspace/stage.ts';
 
 /** An element enough for the canvas to move between: it holds one child and knows its parent. */
 function box(name) {
@@ -83,4 +83,16 @@ test('the Schedule side is remembered for a project like the others', () => {
   rememberSide('C:/pits/a.zdp', 'schedule', storage);
   assert.equal(sideOf('C:/pits/a.zdp', storage), 'schedule');
   assert.equal(sideOf('C:/pits/b.zdp', storage), 'design');
+});
+
+test('a project saved for the first time, or to another file, stays on the side it is on', () => {
+  const kept = new Map();
+  const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  rememberSide(null, 'schedule', storage);
+  rememberStage(null, 'solids', storage);
+  keepStage(null, 'C:/pits/new.zdp', storage);
+  assert.deepEqual([sideOf('C:/pits/new.zdp', storage), stageOf('C:/pits/new.zdp', storage)], ['schedule', 'solids']);
+  rememberSide('C:/pits/new.zdp', 'tables', storage);
+  keepStage('C:/pits/new.zdp', 'C:/pits/copy.zdp', storage);
+  assert.equal(sideOf('C:/pits/copy.zdp', storage), 'tables');
 });

@@ -7,6 +7,7 @@ mod workbook;
 use serde_json::json;
 use zd_commands::Session;
 use zd_commands::builtin::{ReportAsk, ReportSection, schedule_report};
+use zd_commands::schedule_report_sheet::{schedule_report_files, schedule_reports_listed};
 use zd_core::{Body, ObjectId};
 use workbook::{Book, Val, sheet_is};
 
@@ -127,5 +128,87 @@ fn a_workbook_says_when_its_run_is_old_and_is_never_written_over() {
     let folder = std::env::temp_dir().join(format!("zd-schedule-book-{}", ObjectId::new()));
     let made: Vec<_> = (0..2).map(|_| s.write_schedule_workbook(id, &ReportAsk::default(), 0, Some(&folder)).unwrap()).collect();
     assert!(made[0] != made[1] && made.iter().all(|p| p.is_file() && p.extension().is_some_and(|e| e == "xlsx")), "{made:?}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// What the Report sheet shows of a workbook is the file's own: every cell of its first rows, a formula as it's written and a
+/// figure to the last digit, and nothing of the file's left out. Twelve rows of each here, where the sheets have more.
+#[test]
+fn a_workbook_s_preview_is_the_file() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let ask = ask("months then quarters");
+    let book = Book::read(&s.schedule_report_workbook(id, &ask, 600).unwrap());
+    for upto in [12, 60] {
+        let sheets = s.schedule_report_from(id).workbook_sheets(&ask, 600, upto).unwrap().made;
+        assert_eq!(sheets.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), book.names);
+        let mut read = 0;
+        for x in &sheets {
+            let file = &book.sheets[&x.name].cells;
+            for c in &x.cells {
+                let at = (c.row, u32::from(c.column) + 1);
+                let (stored, formula) = file.get(&at).unwrap_or_else(|| panic!("{} has no {at:?}", x.name));
+                let whole = c.holds.as_deref().unwrap_or(&c.shown);
+                match (formula, stored) {
+                    (Some(f), _) => assert_eq!(whole.trim_start_matches('='), f, "{} {at:?}", x.name),
+                    (None, Val::S(w)) => assert_eq!(whole, w, "{} {at:?}", x.name),
+                    (None, Val::Empty) => assert!(whole.is_empty() && c.look == "group", "{} {at:?}", x.name),
+                    // A day is shown as one, and is a number in the file.
+                    (None, Val::N(n)) => assert!(whole.parse::<f64>().map_or(c.shown.contains("27"), |v| v == *n), "{} {at:?}: {whole} is not {n}", x.name),
+                    other => panic!("{} {at:?}: {other:?}", x.name),
+                }
+                if let (Some(_), Val::N(n)) = (formula, stored) {
+                    let shown: f64 = c.shown.replace(',', "").parse().unwrap();
+                    let places = c.shown.split_once('.').map_or(0, |(_, d)| d.len() as i32);
+                    assert!((shown - n).abs() <= 0.500001 * 10f64.powi(-places), "{} {at:?}: {shown} is not {n}", x.name);
+                }
+                read += 1;
+            }
+            let there = |v: &(Val, Option<String>)| v.1.is_some() || !matches!(&v.0, Val::Empty) && v.0 != Val::S(String::new());
+            let wanted = file.iter().filter(|(at, v)| at.0 <= upto && there(v)).count();
+            // A group's heading is coloured right across, so its empty cells are kept too.
+            assert_eq!(x.cells.iter().filter(|c| !c.shown.is_empty() || c.holds.is_some()).count(), wanted, "{}", x.name);
+            assert_eq!(x.rows, file.iter().filter(|(_, v)| there(v)).map(|(at, _)| at.0).max().unwrap(), "{}: how many rows the file has", x.name);
+        }
+        assert!(read > 200, "{read}");
+        assert_eq!(sheets[1].charts, ["Waste, kBCM", "Coal, kt", "Strip ratio, BCM/t"]);
+    }
+}
+
+/// A page's preview is its file, and the files made are listed newest first, a report whose name starts the same left out. With
+/// no reports of its own a scenario lists the one it has the figures of.
+#[test]
+fn a_page_s_preview_is_the_file_and_what_was_made_is_listed() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let listed = schedule_reports_listed(s.project(), id).unwrap();
+    assert!(!listed.own && listed.reports.len() == 1 && listed.sections.len() == 10);
+    assert_eq!((listed.reports[0].name.as_str(), listed.reports[0].sections.len(), listed.reports[0].by), ("Mine plan", 8, "months then quarters"));
+
+    let ask = ReportAsk::default();
+    let from = s.schedule_report_from(id);
+    assert!(from.write_page(&ask, 600, None).unwrap_err().to_string().contains("save the project first"));
+    let folder = std::env::temp_dir().join(format!("zd-report-sheet-{}", ObjectId::new()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Demo.zdp");
+    s.save(&file).unwrap();
+    assert_eq!(schedule_report_files(&file, "Base", "Mine plan"), Vec::<std::path::PathBuf>::new());
+    let from = s.schedule_report_from(id);
+    let (preview, page) = (from.page(&ask, 600).unwrap(), from.write_page(&ask, 600, None).unwrap());
+    // All but the minute it was made in.
+    let but_when = |h: &str| {
+        let at = h.find(" · made ").unwrap() + " · made ".len();
+        format!("{}{}", &h[..at], &h[at + h[at..].find(" · ").unwrap()..])
+    };
+    assert_eq!(but_when(&preview.made), but_when(&std::fs::read_to_string(&page).unwrap()));
+    assert_eq!(preview.changed, Vec::<String>::new());
+    assert_eq!(preview.left_out.iter().map(|l| (l.section, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks"), ("Gantt", "a report can't show it yet")]);
+
+    let book = from.write_workbook(&ask, 600, None).unwrap();
+    std::fs::copy(&page, page.with_file_name("Base Mine plan B 2027-01-01 0900.html")).unwrap();
+    std::fs::write(page.with_file_name("Base Mine plan 2027-01-01 0900.txt"), "not a report").unwrap();
+    let mut made = schedule_report_files(&file, "Base", "Mine plan");
+    made.sort();
+    assert_eq!(made, [page, book], "both, by the scenario and the report");
     std::fs::remove_dir_all(&folder).unwrap();
 }

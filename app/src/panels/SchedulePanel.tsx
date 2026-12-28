@@ -17,6 +17,7 @@ import { startingSurfaces } from './minedOut';
 import { besideRun, ranOf } from './scheduleRan';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { CasesPage, useCases } from './ScheduleCases';
+import { ReportSheet } from './ReportSheet';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
 import { numberCell } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
@@ -96,11 +97,12 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'cases'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
 
-/** Reporting's two sheets (0132, decision 6). */
-const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
-const REPORTING_WORDS: Record<'periods' | 'fields', string> = { periods: 'Reporting periods', fields: 'Reporting fields' };
+/** Reporting's sheets (0132, decision 6), and the reports made of a run (0138, RP4). */
+type ReportingSheet = 'periods' | 'fields' | 'reports';
+const REPORTING_SHEETS: readonly ReportingSheet[] = ['periods', 'fields', 'reports'];
+const REPORTING_WORDS: Record<ReportingSheet, string> = { periods: 'Periods', fields: 'Fields', reports: 'Report' };
 
 /** The Groups page's two sheets (0133, decision 7), and the one left open. */
 /** The Dependencies page's sheets (0134): the rules, and their release logic on the pit. */
@@ -427,9 +429,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing, from Blend shows it blended again and from Trucks who waited; from a setup page, its
-    // output schedule.
-    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage) setTab('results');
+    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited and from a report the report made
+    // of it; from a setup page, its output schedule.
+    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && show !== 'reports') setTab('results');
   };
 
   const runCases = async () => {
@@ -493,7 +495,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     setAcross(false);
     if (acrossAsked) focusPart(view.id, 'equipment');
   };
-  const onReporting = tab === 'setup' && (show === 'periods' || show === 'fields');
+  const onReporting = tab === 'setup' && (REPORTING_SHEETS as readonly string[]).includes(show);
 
   const ribbon = (
     <>
@@ -567,7 +569,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
         <RibbonGroup name="Show" slot="schedule-reporting-group">
           <RibbonRow>
             <span className="self-center" data-slot="reporting-sheets" data-on={show}>
-              <Choice value={show as 'periods' | 'fields'} options={REPORTING_SHEETS} labels={REPORTING_WORDS} onChange={(next) => focusPart(view.id, next)} label="Reporting periods or reporting fields" />
+              <Choice value={show as ReportingSheet} options={REPORTING_SHEETS} labels={REPORTING_WORDS} onChange={(next) => focusPart(view.id, next)} label="The reporting periods, the reporting fields, or a report made of its run" />
             </span>
           </RibbonRow>
         </RibbonGroup>
@@ -652,7 +654,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               {picked && <NamedRanges view={view} unit={picked} edit={edit} />}
             </div>
           )}
-          <NumberMenu page={cases.page} onAsk={setAsking} className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md border border-border p-3" data-slot="schedule-card" data-show={show}>
+          <NumberMenu page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1 rounded-md border border-border', show === 'reports' ? 'flex overflow-hidden' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
             {show === 'equipment' && acrossShown && (
               <AcrossUnits
@@ -684,6 +686,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'reports' && <ReportSheet view={view} held={blend} run={{ ran, running, run }} say={setSaid} ribbonSlot={pageSlot} />}
             {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} quiet={quiet} overlayAt={overlayAt} />}
           </NumberMenu>
           {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}
@@ -2712,6 +2715,9 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
     trucks: 'fleet, from, trucks, calendar, waste, coal: how many trucks there are from each date and what one carries (optional)',
     cycles: 'unit, process, where, from, to, minutes: a truck\'s cycle time, the first row that fits (optional)',
+    levers: 'lever, part, where, column, how, low, high: what is tried low and high to see what moves the plan (optional)',
+    cases: 'case, change, part, where, column, how, to: each case the scenario with its changes made (optional)',
+    reports: 'report, section, periods, year starts: the reports made of its run, a row a section in order (optional: without it, one with what it has the figures of)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">

@@ -405,6 +405,59 @@ pub async fn schedule_run_state(schedule: ObjectId, state: State<'_, AppState>) 
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_run_state(setups, project, schedule)).await
 }
 
+/// A scenario's reports, and the sections, periods and years one may have (0138, RP4).
+#[tauri::command]
+pub async fn schedule_report_list(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportsListed, String> {
+    aside(state.app.clone(), schedule, move |_, project| zd_commands::schedule_report_sheet::schedule_reports_listed(project, schedule)).await
+}
+
+/// Work on a scenario's report, by its name, with the app let go while it's done.
+async fn of_report<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, report: String, work: impl FnOnce(&zd_commands::schedule_report_sheet::ReportFrom, &zd_commands::builtin::ReportAsk) -> Result<T, zd_commands::CommandError> + Send + 'static) -> Result<T, String> {
+    blocking(move || {
+        let from = app.lock().session.schedule_report_from(schedule);
+        let ask = zd_commands::builtin::ReportAsk { name: report, ..Default::default() };
+        work(&from, &ask).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e.to_string()))
+    })
+    .await?
+}
+
+/// A report's page as it would be made now, what's left off it and what has changed since the run; nothing is written (0138, RP4).
+#[tauri::command]
+pub async fn schedule_report_page(schedule: ObjectId, report: String, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<String>, String> {
+    of_report(state.app.clone(), schedule, report, move |from, ask| from.page(ask, utc_offset_minutes)).await
+}
+
+/// A report's workbook as it would be made now, the first `rows` of each sheet; nothing is written (0138, RP4).
+#[tauri::command]
+pub async fn schedule_report_sheets(schedule: ObjectId, report: String, rows: u32, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<Vec<zd_commands::schedule_report_xlsx::BookSheet>>, String> {
+    of_report(state.app.clone(), schedule, report, move |from, ask| from.workbook_sheets(ask, utc_offset_minutes, rows)).await
+}
+
+/// Writes a report as a page, a workbook or both in the project's reports folder, and opens each in what the machine opens it
+/// with (0138, RP4).
+#[tauri::command]
+pub async fn make_schedule_report(schedule: ObjectId, report: String, page: bool, workbook: bool, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
+    let paths = of_report(state.app.clone(), schedule, report, move |from, ask| {
+        let page = page.then(|| from.write_page(ask, utc_offset_minutes, None)).transpose()?;
+        let book = workbook.then(|| from.write_workbook(ask, utc_offset_minutes, None)).transpose()?;
+        Ok(page.into_iter().chain(book).collect::<Vec<_>>())
+    })
+    .await?;
+    for path in &paths {
+        open_file(path)?;
+    }
+    paths.iter().map(|p| report_file(p).ok_or_else(|| format!("the report was written but can't be read back: {}", p.display()))).collect()
+}
+
+/// The pages and workbooks made of a report beside the project, newest first (0138, RP4).
+#[tauri::command]
+pub fn schedule_report_files(schedule: ObjectId, report: String, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
+    let app = state.app.lock();
+    let Some(file) = app.session.file() else { return Ok(Vec::new()) };
+    let name = app.session.project().object(schedule).map(|o| o.name.clone()).unwrap_or_default();
+    Ok(zd_commands::schedule_report_sheet::schedule_report_files(&file, &name, &report).iter().filter_map(|p| report_file(p)).collect())
+}
+
 /// The numbers of a scenario's setup a lever or a case may be picked on (0137, CL2).
 #[tauri::command]
 pub async fn schedule_case_numbers(schedule: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::CaseNumbers>, String> {
@@ -1114,7 +1167,7 @@ pub async fn add_workflow_step(workflow: ObjectId, at: Option<usize>, command: S
     .await?
 }
 
-/// A workflow report written beside the project (decision 0068).
+/// A report written beside the project (decision 0068): a page, or a scenario's workbook (0138).
 #[derive(Serialize)]
 pub struct ReportFile {
     path: String,
@@ -1141,7 +1194,7 @@ pub async fn write_workflow_report(workflow: ObjectId, utc_offset_minutes: i32, 
         app.session.write_workflow_report(workflow, utc_offset_minutes, None).map_err(|e| e.to_string())
     })
     .await??;
-    open_in_browser(&path)?;
+    open_file(&path)?;
     report_file(&path).ok_or_else(|| format!("the report was written but can't be read back: {}", path.display()))
 }
 
@@ -1164,7 +1217,7 @@ pub async fn write_table_report(table: ObjectId, utc_offset_minutes: i32, state:
         app.session.write_table_report(table, utc_offset_minutes, None).map_err(|e| e.to_string())
     })
     .await??;
-    open_in_browser(&path)?;
+    open_file(&path)?;
     report_file(&path).ok_or_else(|| format!("the report was written but can't be read back: {}", path.display()))
 }
 
@@ -1177,7 +1230,7 @@ pub fn table_reports(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<
     Ok(zd_commands::table_report::table_reports(&file, &name).iter().filter_map(|p| report_file(p)).collect())
 }
 
-/// Opens a report, a workflow's or a table's, in the default browser: only a page in the project's reports folder.
+/// Opens a report in the default browser, or a workbook in Excel: only a file of the project's reports folder.
 #[tauri::command]
 pub fn open_report(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let app = state.app.lock();
@@ -1185,14 +1238,17 @@ pub fn open_report(path: String, state: State<'_, AppState>) -> Result<(), Strin
     let path = std::path::PathBuf::from(path);
     let folder = std::fs::canonicalize(zd_commands::report::reports_folder(&file)).ok();
     let inside = folder.is_some() && path.parent().and_then(|p| std::fs::canonicalize(p).ok()) == folder;
-    if !inside || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("html")) {
+    if !inside || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("html") || x.eq_ignore_ascii_case("xlsx")) {
         return Err("only a report in the project's reports folder opens from here".into());
     }
-    open_in_browser(&path)
+    open_file(&path)
 }
 
-/// The page in the machine's default browser.
-fn open_in_browser(path: &std::path::Path) -> Result<(), String> {
+/// A page in the machine's default browser, or a workbook in Excel. A check drives the app unattended, so it opens nothing.
+fn open_file(path: &std::path::Path) -> Result<(), String> {
+    if bench_config().is_some() {
+        return Ok(());
+    }
     #[cfg(windows)]
     let opened = std::process::Command::new("explorer").arg(path).spawn();
     #[cfg(target_os = "macos")]
@@ -3428,6 +3484,8 @@ pub struct BenchConfig {
     compare: Option<String>,
     /// With `--cases`, the Cases page driven on a made-up pit (0137, CL2).
     cases: bool,
+    /// With `--reports`, the Report sheet driven on a made-up pit saved in this folder (0138, RP4).
+    reports: Option<String>,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
     dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
@@ -3510,6 +3568,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         trucks: args.iter().any(|a| a == "--trucks"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),
+        reports: args.iter().position(|a| a == "--reports").and_then(|i| args.get(i + 1)).cloned(),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),

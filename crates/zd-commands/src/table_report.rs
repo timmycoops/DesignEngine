@@ -96,5 +96,5 @@ pub const TABLE_REPORT: &str = " table report ";
 
 /// A table's reports beside the project, newest first (workstream 3c-b): listed on Analyse with Open.
 pub fn table_reports(project_file: &Path, table: &str) -> Vec<PathBuf> {
-    crate::report::reports_named(project_file, &format!("{}{TABLE_REPORT}", crate::report::file_safe(table)))
+    crate::report::reports_named(project_file, &format!("{}{TABLE_REPORT}", crate::report::file_safe(table)), &["html"])
 }
