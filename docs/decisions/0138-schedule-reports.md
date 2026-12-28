@@ -101,3 +101,26 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
   Timing: 280,000 tasks, 79 months: 0.67 s for the page with its figures, 0.7 MB.
 
   Known limits: the Gantt, the pit pictures and the cases aren't on the page yet (RP5).
+
+- **The workbook** (branch `schedule/report-workbook`, RP3). The same report as an Excel file, by `rust_xlsxwriter` 0.107:
+  Summary, Charts, Physicals, Monthly, By pit, Equipment, Trucks, Tasks and Checks, always in that order. A section the report
+  leaves out has no sheet; the Summary, Monthly and Tasks are always there.
+  - `Session::write_schedule_workbook` writes it, in Python `write_workbook`, named and placed as the page and never over another.
+  - Every sheet of periods is laid out the one way so a site's workbook can link to it: labels in row 3, dates in 4 and 5, years in
+    6, and the first figure in C8.
+  - A period's own figures are numbers at full precision. Sums, ratios, yields, totals, weighted qualities, years and checks are
+    live formulas with the engine's figure stored beside each. A total over nothing is empty, never 0.
+  - A year adds its months from the Monthly sheet, as a report's own period can run over a year's end.
+  - The checks are worked out again by Excel from the sheets they're of, with one more a process: the tasks listed against what was dug.
+  - Tasks is a table Excel knows by name, a row a task. Past 1,048,576 rows it goes on to Tasks 2, and the Summary says so.
+  - Charts are Excel's own, stacked columns off the Monthly sheet, in the page's colours.
+  - A run older than its setup says so on every sheet.
+
+  Tests: every figure read back from the file and set against the report's to the last digit, by five kinds of period and on mines with
+  trucks and with products; every formula worked out again by a reader in the tests, to a part in a thousand million. The mine by hand:
+  720,000 BCM over 288,000 t is 2.5, its ash 16.666667 %. A sheet made short in a test fills, goes on to the next, and the checks add both.
+  Recalculated in Excel itself, three workbooks' 3,794 formulas all came to what was stored.
+
+  Timing: 280,000 tasks, 79 months: 4.6 s to write, 18.7 MB; Excel opens it in 1.9 s.
+
+  Known limits: the cases, the Gantt and the pit pictures aren't in the workbook yet (RP5), and it's made from Python until RP4.

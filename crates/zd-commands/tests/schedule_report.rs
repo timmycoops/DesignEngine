@@ -2,10 +2,13 @@
 //! thousandth, ratios and qualities to a millionth. The same run by months, quarters and years adds to the same totals, to a
 //! part in a thousand million. Tonnes a blend makes are held to 0.1 t, its solver's rounding.
 
+mod workbook;
+
 use serde_json::json;
 use zd_commands::Session;
 use zd_commands::builtin::{ReportAsk, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, schedule_blend_view, schedule_ran_at, schedule_report, schedule_reports, schedule_results, schedule_run_state, schedule_setup};
 use zd_core::{Body, ObjectId};
+use workbook::{Book, sheet_is};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
 const ASH: &str = "Scheduled\\Coal\\ash";
@@ -564,10 +567,15 @@ fn page_is_the_report(s: &Session, id: ObjectId, words: &str) -> usize {
     for not in ["http", "<script", "src=", "@import", "url("] {
         assert!(!html.contains(not), "{not} on a page that opens with no network");
     }
+    // And as a workbook (RP3), every formula worked out again.
+    let book = Book::read(&s.schedule_report_workbook(id, &ask, 600).unwrap());
+    assert!(book.formulas_hold() > 20);
+    sheet_is(&book, "Monthly", &v.by_month);
     let mut read = 0;
     for (sheet, of, section) in [("physicals", &v.physicals, ReportSection::Physicals), ("pits", &v.pits, ReportSection::ByPit), ("equipment", &v.equipment, ReportSection::Equipment), ("trucks", &v.trucks, ReportSection::Trucks)] {
         if v.sections.contains(&section) {
             read += page_has(&html, sheet, of, |_| true);
+            sheet_is(&book, ["Physicals", "By pit", "Equipment", "Trucks"][["physicals", "pits", "equipment", "trucks"].iter().position(|n| *n == sheet).unwrap()], of);
         } else {
             assert!(tables(&html, sheet).is_empty(), "{sheet} is left out");
         }

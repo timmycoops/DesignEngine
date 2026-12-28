@@ -9,6 +9,7 @@ import os
 import pathlib
 import struct
 import tempfile
+import zipfile
 
 import zd
 
@@ -630,6 +631,13 @@ def a_scenario_is_limited_by_its_trucks():
             page = f.read()
     assert os.path.basename(path).startswith("Base Mine plan 20") and "http" not in page and "<script" not in page, path
     assert '<td title="19,200 t">19.2</td><td title="20,800 t">20.8</td><td class="t" title="40,000 t">40.0</td>' in page, page
+    # As a workbook (RP3): the coal's total a formula with the engine's own figure stored.
+    with tempfile.TemporaryDirectory() as folder:
+        path = s.write_workbook("Base", by="months", year="January", folder=folder)
+        with zipfile.ZipFile(path) as z:
+            sheets = [z.read(n).decode() for n in z.namelist() if n.startswith("xl/worksheets/sheet")]
+    assert os.path.basename(path).startswith("Base Mine plan 20") and path.endswith(".xlsx"), path
+    assert any("<v>40000</v>" in x and "<f>SUM(C" in x for x in sheets), sheets[1][:2000]
     s.run("schedule.set", schedule=scenario, truck_limit=False)
     assert [c["said"] for c in s.run_state("Base")["changed"]] == [c["said"] for c in s.report("Base")["changed"]] != []
     s.undo()

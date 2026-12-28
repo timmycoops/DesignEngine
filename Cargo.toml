@@ -60,6 +60,8 @@ allocative = "0.3.6"
 anyhow = "1"
 spade = "2.15.1"
 meshopt = "0.7.0"
+# Excel output for schedule reports (docs/decisions/0100-scheduler.md, 0138).
+rust_xlsxwriter = "0.107"
 # Calendar dates for the scheduler (decision 0100, decision 9): already in the build through other crates, now direct.
 # Dates only, no clock or time zone.
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
