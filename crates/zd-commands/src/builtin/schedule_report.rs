@@ -102,6 +102,25 @@ pub struct ReportCheck {
     /// How far apart they may be.
     pub within: f64,
     pub ok: bool,
+    /// The rows each figure is the totals of, for a workbook to add up again; none for one that's only the run's own.
+    pub got_of: Option<RowsOf>,
+    pub want_of: Option<RowsOf>,
+}
+
+/// Rows of one sheet of a report whose totals make a figure: some added, some taken off.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RowsOf {
+    pub sheet: SheetOf,
+    pub add: Vec<String>,
+    pub less: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetOf {
+    Physicals,
+    Pits,
+    Equipment,
 }
 
 /// Something the run was made from.
@@ -276,6 +295,63 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         trucks,
         checks,
         read,
+    })
+}
+
+/// A run's tasks as a workbook lists them: each a row, what it's of an index into its names.
+pub(crate) struct ReportTasks {
+    pub levels: Vec<String>,
+    pub units: Vec<String>,
+    pub processes: Vec<TaskProcess>,
+    pub leaves: Vec<Vec<String>>,
+    /// The run's first day, as Excel counts days.
+    pub first_day: f64,
+    pub unit: Vec<u32>,
+    pub process: Vec<u32>,
+    pub leaf: Vec<u32>,
+    /// Clock hours from the first day.
+    pub start: Vec<f64>,
+    pub finish: Vec<f64>,
+    pub hours: Vec<f64>,
+    pub done: Vec<f64>,
+    pub fields: Vec<TaskField>,
+}
+
+pub(crate) struct TaskProcess {
+    pub name: String,
+    pub unit: String,
+    /// What it dug of the whole run.
+    pub done: f64,
+}
+
+/// A reporting field, each task's own value; none on a task that doesn't carry it.
+pub(crate) struct TaskField {
+    pub name: String,
+    pub unit: String,
+    pub each: Vec<Option<f64>>,
+}
+
+/// The tasks of a scenario's last run. Refused where it hasn't been run.
+pub(crate) fn schedule_report_tasks(project: &Project, id: ObjectId) -> Result<ReportTasks, String> {
+    let (o, _) = schedule_of(project, id)?;
+    let not_run = || format!("{} hasn't been run, so there's nothing to report: run it first", o.name);
+    let run = run_read(project, id)?.ok_or_else(not_run)?;
+    let first = run.first.ok_or_else(not_run)?;
+    let t = run.tasks;
+    Ok(ReportTasks {
+        levels: run.levels,
+        units: run.units,
+        processes: run.processes.into_iter().map(|p| TaskProcess { name: p.name, unit: p.unit, done: p.done }).collect(),
+        leaves: run.leaves,
+        first_day: crate::schedule_report_xlsx::serial(first),
+        unit: t.unit,
+        process: t.process,
+        leaf: t.leaf,
+        start: t.start,
+        finish: t.finish,
+        hours: run.hours,
+        done: t.done,
+        fields: run.reported.views.into_iter().zip(run.reported.carried).map(|(v, c)| TaskField { name: v.name, unit: v.unit, each: c.each }).collect(),
     })
 }
 
@@ -609,37 +685,52 @@ impl Sheets<'_> {
         let mut out = Vec::new();
         for (q, p) in self.run.processes.iter().enumerate() {
             if let Some(in_table) = p.in_table {
-                out.push(agree(format!("{}: what was dug against the table", p.name), &p.unit, p.done, in_table));
+                out.push(ReportCheck::agree(format!("{}: what was dug against the table", p.name), &p.unit, p.done, in_table));
             }
             if let Some(t) = total(physicals, &done_id(q)) {
-                out.push(agree(format!("{}: the periods against what was dug", p.name), &p.unit, t, p.done));
+                out.push(ReportCheck { got_of: RowsOf::adding(SheetOf::Physicals, vec![done_id(q)]), ..ReportCheck::agree(format!("{}: the periods against what was dug", p.name), &p.unit, t, p.done) });
             }
-            let by_unit = self.run.units.iter().filter_map(|u| total(equipment, &format!("{u} {}", done_id(q)))).sum();
-            out.push(agree(format!("{}: the units against what was dug", p.name), &p.unit, by_unit, p.done));
+            let of: Vec<String> = self.run.units.iter().map(|u| format!("{u} {}", done_id(q))).filter(|id| total(equipment, id).is_some()).collect();
+            let by_unit = of.iter().filter_map(|id| total(equipment, id)).sum();
+            out.push(ReportCheck { got_of: RowsOf::adding(SheetOf::Equipment, of), ..ReportCheck::agree(format!("{}: the units against what was dug", p.name), &p.unit, by_unit, p.done) });
         }
         for (kind, of, adds) in [(WASTE, &self.kinds.waste, self.kinds.waste_adds), (COAL, &self.kinds.coal, self.kinds.coal_adds)] {
             if !pits.rows.is_empty() && !of.is_empty() && adds {
-                let by_pit = pits.rows.iter().filter(|r| r.name == kind && r.made == RowMade::Adds).filter_map(|r| r.total).sum();
-                out.push(agree(format!("{kind}: the pits against what was dug"), &self.run.processes[of[0]].unit, by_pit, of.iter().map(|&q| self.run.processes[q].done).sum()));
+                let rows = || pits.rows.iter().filter(|r| r.name == kind && r.made == RowMade::Adds);
+                let by_pit = rows().filter_map(|r| r.total).sum();
+                let check = ReportCheck::agree(format!("{kind}: the pits against what was dug"), &self.run.processes[of[0]].unit, by_pit, of.iter().map(|&q| self.run.processes[q].done).sum());
+                out.push(ReportCheck { got_of: RowsOf::adding(SheetOf::Pits, rows().map(|r| r.id.clone()).collect()), ..check });
             }
         }
         for unit in self.run.units.iter().zip(&self.run.clocks).filter(|(_, c)| c.is_some()).map(|(u, _)| u) {
             if let Some((worked, operating)) = total(equipment, &format!("{unit} worked")).zip(total(equipment, &format!("{unit} operating"))) {
-                let check = agree(format!("{unit}: hours worked against its operating hours"), "h", worked, operating);
-                out.push(ReportCheck { at_most: true, ok: worked <= operating + check.within, ..check });
+                let check = ReportCheck::agree(format!("{unit}: hours worked against its operating hours"), "h", worked, operating);
+                let of = |what: &str| RowsOf::adding(SheetOf::Equipment, vec![format!("{unit} {what}")]);
+                out.push(ReportCheck { at_most: true, ok: worked <= operating + check.within, got_of: of("worked"), want_of: of("operating"), ..check });
             }
         }
         if let Some(fed) = total(physicals, "fed") {
             let of = |id: &str| total(physicals, id).unwrap_or(0.0);
-            out.push(agree("Coal to the plant against its products and rejects, less water added".into(), "t", of("products") + of("rejects") - of("water"), fed));
+            let check = ReportCheck::agree("Coal to the plant against its products and rejects, less water added".into(), "t", of("products") + of("rejects") - of("water"), fed);
+            let there = |ids: &[&str]| ids.iter().filter(|id| physicals.rows.iter().any(|r| r.id == **id)).map(|id| id.to_string()).collect::<Vec<_>>();
+            let made = RowsOf { sheet: SheetOf::Physicals, add: there(&["products", "rejects"]), less: there(&["water"]) };
+            out.push(ReportCheck { got_of: Some(made), want_of: RowsOf::adding(SheetOf::Physicals, there(&["fed"])), ..check });
         }
         out
     }
 }
 
-fn agree(said: String, unit: &str, got: f64, want: f64) -> ReportCheck {
-    let within = SAME_AMOUNT.max(SAME_SHARE * want.abs());
-    ReportCheck { said, unit: unit.into(), got, want, at_most: false, within, ok: (got - want).abs() <= within }
+impl ReportCheck {
+    pub(crate) fn agree(said: String, unit: &str, got: f64, want: f64) -> ReportCheck {
+        let within = SAME_AMOUNT.max(SAME_SHARE * want.abs());
+        ReportCheck { said, unit: unit.into(), got, want, at_most: false, within, ok: (got - want).abs() <= within, got_of: None, want_of: None }
+    }
+}
+
+impl RowsOf {
+    fn adding(sheet: SheetOf, add: Vec<String>) -> Option<RowsOf> {
+        Some(RowsOf { sheet, add, less: Vec::new() })
+    }
 }
 
 fn done_id(process: usize) -> String {

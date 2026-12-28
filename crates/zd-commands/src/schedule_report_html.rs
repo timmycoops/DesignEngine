@@ -20,13 +20,13 @@ pub const PERIODS_ACROSS: usize = 12;
 
 /// How far up a strip ratio's chart goes, in times the whole run's: a month of prestrip with a truck of coal in it would flatten
 /// every other.
-const RATIO_MOST: f64 = 4.0;
+pub(crate) const RATIO_MOST: f64 = 4.0;
 
 /// The colours of a chart's parts, in order, each set checked for colour-blind readers; past the last they're drawn as one.
-const WASTES: [&str; 6] = ["#f47230", "#00b894", "#f2a600", "#6a4ce2", "#ee7fac", "#008a17"];
-const COALS: [&str; 6] = ["#3a4048", "#f2a600", "#257de0", "#00b894", "#ec4647", "#6a4ce2"];
-const PRODUCTS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#ec4647", "#008a17"];
-const GREY: &str = "#8b93a0";
+pub(crate) const WASTES: [&str; 6] = ["#f47230", "#00b894", "#f2a600", "#6a4ce2", "#ee7fac", "#008a17"];
+pub(crate) const COALS: [&str; 6] = ["#3a4048", "#f2a600", "#257de0", "#00b894", "#ec4647", "#6a4ce2"];
+pub(crate) const PRODUCTS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#ec4647", "#008a17"];
+pub(crate) const GREY: &str = "#8b93a0";
 
 const STYLE: &str = r#"
 :root{color-scheme:light;--ink:#1b1f24;--mut:#5d6570;--line:#e3e6ea;--rule:#aab1bb;--ok:#1e7b45;--bad:#b3261e}
@@ -76,6 +76,13 @@ impl Session {
     }
 
     fn report_and_page(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade, String), CommandError> {
+        let (view, made) = self.report_made(schedule, ask, utc_offset_minutes)?;
+        let page = page(&view, &made);
+        Ok((view, made, page))
+    }
+
+    /// A report's figures, and what a page or a workbook says of itself beside them.
+    pub(crate) fn report_made(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade), CommandError> {
         let view = schedule_report(self.setups(), self.project(), schedule, ask).map_err(CommandError::Invalid)?;
         let made = PageMade {
             project: self.file().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
@@ -83,8 +90,7 @@ impl Session {
             made_unix_ms: now_ms(),
             utc_offset_minutes,
         };
-        let page = page(&view, &made);
-        Ok((view, made, page))
+        Ok((view, made))
     }
 }
 
@@ -96,7 +102,7 @@ struct Shown {
 }
 
 /// `bcm` and `m3` as they're written, whatever the table has.
-fn unit_words(unit: &str) -> String {
+pub(crate) fn unit_words(unit: &str) -> String {
     let word = |u: &str| match u.to_lowercase().as_str() {
         "bcm" | "lcm" => u.to_uppercase(),
         "m3" => "m³".into(),
@@ -106,13 +112,13 @@ fn unit_words(unit: &str) -> String {
 }
 
 /// An amount's unit in thousands. A thousand cubic metres isn't a km³, which is a cubic kilometre.
-fn thousands(unit: &str) -> String {
+pub(crate) fn thousands(unit: &str) -> String {
     let unit = unit_words(unit);
     if unit == "m³" { "'000 m³".into() } else { format!("k{unit}") }
 }
 
 /// Whether a unit is an amount of ground, shown in thousands and millions.
-fn is_amount(unit: &str) -> bool {
+pub(crate) fn is_amount(unit: &str) -> bool {
     matches!(unit.trim().to_lowercase().as_str(), "bcm" | "lcm" | "m3" | "m³" | "t" | "tonnes")
 }
 
@@ -123,7 +129,13 @@ fn shown(r: &ReportRow) -> Shown {
         let places = if most >= 1e5 { 0 } else if most >= 1e4 { 1 } else { 2 };
         return Shown { per: 1e3, places, unit: thousands(&unit) };
     }
-    let places = match unit.as_str() {
+    Shown { per: 1.0, places: places_of(r), unit }
+}
+
+/// How many places a row's figures are read to, as they are.
+pub(crate) fn places_of(r: &ReportRow) -> usize {
+    let most = r.values.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
+    match unit_words(&r.unit).as_str() {
         "h" => usize::from(most < 10.0),
         "" => usize::from(r.values.iter().flatten().any(|v| (v - v.round()).abs() > 1e-6)),
         "%" if most >= 10.0 => 1,
@@ -131,8 +143,7 @@ fn shown(r: &ReportRow) -> Shown {
         _ if most >= 100.0 => 1,
         _ if most >= 1.0 => 2,
         _ => 3,
-    };
-    Shown { per: 1.0, places, unit }
+    }
 }
 
 /// A figure whole, as hovering it says.
@@ -164,17 +175,17 @@ fn big(v: f64, unit: &str) -> String {
 }
 
 /// `2027-08-05 00:00` as `5 Aug 2027`.
-fn day(stamp: &str) -> String {
+pub(crate) fn day(stamp: &str) -> String {
     let date = stamp.split(' ').next().unwrap_or(stamp);
     date.parse::<chrono::NaiveDate>().map_or_else(|_| stamp.to_string(), |d| d.format("%-d %b %Y").to_string())
 }
 
-fn when(unix_ms: u64, utc_offset_minutes: i32) -> String {
+pub(crate) fn when(unix_ms: u64, utc_offset_minutes: i32) -> String {
     let (date, time) = civil(unix_ms, utc_offset_minutes);
     format!("{} {time}", day(&date))
 }
 
-fn list(words: &[String]) -> String {
+pub(crate) fn list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),
@@ -232,7 +243,7 @@ fn head(h: &mut String, v: &ScheduleReportView, made: &PageMade, title: &str) {
     h.push_str("</div></header>");
 }
 
-fn capital(words: &str) -> String {
+pub(crate) fn capital(words: &str) -> String {
     let mut c = words.chars();
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }

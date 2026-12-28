@@ -538,6 +538,17 @@ impl PySession {
         Ok(path.display().to_string())
     }
 
+    /// The report as an Excel workbook (decision 0138, RP3), as `write_report` has it: its sums, ratios and totals live formulas,
+    /// every task a row. Returns the workbook's path.
+    #[pyo3(signature = (scenario, name="", by=None, year=None, folder=None, utc_offset_minutes=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn write_workbook(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>, folder: Option<std::path::PathBuf>, utc_offset_minutes: Option<i32>) -> PyResult<String> {
+        let id = zd_commands::builtin::scenario_named(self.inner.project(), scenario).map_err(CommandError::new_err)?.id;
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let path = py.detach(|| self.inner.write_schedule_workbook(id, &ask, utc_offset_minutes.unwrap_or(0), folder.as_deref())).map_err(|e| CommandError::new_err(e.to_string()))?;
+        Ok(path.display().to_string())
+    }
+
     /// Whether a scenario has been run (`ran`), and what its run hangs on that has `changed` since, each `said` (decision 0138).
     fn run_state(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
