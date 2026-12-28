@@ -346,26 +346,34 @@ fn summary(ws: &mut Worksheet, v: &ScheduleReportView, monthly: &Placed<'_>, che
     Ok(())
 }
 
+/// One chart: its rows stacked in these colours, and the highest it's drawn to where a month runs far past the rest.
+struct Drawn<'a> {
+    title: String,
+    rows: Vec<&'a ReportRow>,
+    colours: &'a [&'a str],
+    most: Option<f64>,
+}
+
 /// Excel's own charts, off the Monthly sheet.
 fn charts(ws: &mut Worksheet, v: &ScheduleReportView, monthly: &Placed<'_>, l: &Looks) -> Result<(), XlsxError> {
     let s = monthly.sheet;
     let long = s.labels.len() > 36;
     let (width, down) = (if long { 1260 } else { 620 }, 17);
     let of = |group: &str, kind: &str| s.rows.iter().filter(|r| r.group == group && r.id.starts_with(kind) && r.values.iter().flatten().any(|v| *v != 0.0)).collect::<Vec<_>>();
-    let mut drawn: Vec<(String, Vec<&ReportRow>, &[&str], Option<f64>)> = Vec::new();
+    let mut drawn: Vec<Drawn<'_>> = Vec::new();
     for (what, kind, colours) in [(WASTE, "done ", &WASTES[..]), (COAL, "done ", &COALS), (PRODUCT, "product ", &PRODUCTS)] {
         let rows = of(what, kind);
         if v.headline.iter().any(|h| h.what == what) {
-            drawn.push((what.into(), rows, colours, None));
+            drawn.push(Drawn { title: what.into(), rows, colours, most: None });
         } else {
             // In different units they can't be stacked, so each is its own.
-            drawn.extend(rows.into_iter().enumerate().map(|(k, r)| (r.name.clone(), vec![r], &colours[k % colours.len()..], None)));
+            drawn.extend(rows.into_iter().enumerate().map(|(k, r)| Drawn { title: r.name.clone(), rows: vec![r], colours: &colours[k % colours.len()..], most: None }));
         }
     }
     let ratio: Vec<&ReportRow> = s.rows.iter().filter(|r| r.id == "strip ratio").collect();
     let most = ratio.first().and_then(|r| r.total).map(|t| t * RATIO_MOST).filter(|m| *m > 0.0 && ratio[0].values.iter().flatten().any(|v| v > m));
-    drawn.push(("Strip ratio".into(), ratio, &[GREY], most));
-    for (k, (title, rows, colours, most)) in drawn.iter().filter(|(_, rows, ..)| !rows.is_empty()).enumerate() {
+    drawn.push(Drawn { title: "Strip ratio".into(), rows: ratio, colours: &[GREY], most });
+    for (k, Drawn { title, rows, colours, most }) in drawn.iter().filter(|d| !d.rows.is_empty()).enumerate() {
         let amount = is_amount(&rows[0].unit);
         let unit = if amount { thousands(&rows[0].unit) } else { unit_words(&rows[0].unit) };
         let mut chart = Chart::new(ChartType::ColumnStacked);
