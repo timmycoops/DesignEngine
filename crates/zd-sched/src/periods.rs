@@ -469,21 +469,53 @@ pub struct Cut {
     pub dug: Vec<usize>,
 }
 
+/// A run's tasks as columns, before it's kept as an output.
+#[derive(Debug, Clone, Default)]
+pub struct RunColumns {
+    pub unit: Vec<u32>,
+    pub process: Vec<u32>,
+    /// Each task's row of the scheduled table.
+    pub leaf: Vec<u32>,
+    pub start: Vec<f64>,
+    pub finish: Vec<f64>,
+    pub done: Vec<f64>,
+    pub hours: Vec<f64>,
+    fleet: Vec<Option<usize>>,
+    place: Vec<usize>,
+    wanted: Vec<f64>,
+}
+
+impl RunColumns {
+    pub fn new(ready: &Prepared, events: &[Event]) -> RunColumns {
+        let plan = &*ready.plan;
+        let of = |f: &dyn Fn(&Event) -> usize| events.iter().map(|e| f(e) as u32).collect::<Vec<u32>>();
+        let hours = |f: &dyn Fn(&Event) -> f64| events.iter().map(f).collect::<Vec<f64>>();
+        RunColumns {
+            unit: of(&|e| e.unit),
+            process: of(&|e| plan.tasks[e.task].process),
+            leaf: of(&|e| plan.tasks[e.task].row),
+            start: hours(&|e| e.start),
+            finish: hours(&|e| e.finish),
+            done: hours(&|e| plan.tasks[e.task].quantity),
+            hours: hours(&|e| e.worked),
+            fleet: events.iter().map(|e| e.haul.map(|h| h.fleet)).collect(),
+            place: events.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect(),
+            wanted: hours(&|e| e.haul.map_or(0.0, |h| h.trucks)),
+        }
+    }
+
+    /// To cut by period, with the trucks it was held to where they limited it.
+    pub fn spans<'a>(&'a self, trucks: Option<&'a TruckRun>) -> TaskSpans<'a> {
+        let trucks = trucks.map(|run| TaskTrucks { run, fleet: &self.fleet, place: &self.place, wanted: &self.wanted });
+        TaskSpans { unit: &self.unit, process: &self.process, leaf: &self.leaf, start: &self.start, finish: &self.finish, done: &self.done, hours: &self.hours, trucks }
+    }
+}
+
 /// A run cut into periods before it's kept as an output: as [`cut`] cuts the output, with the trucks it was held to where
 /// they limited it.
 pub fn cut_run(ready: &Prepared, events: &[Event], trucks: Option<&TruckRun>, edges: &[f64], end: f64) -> Cut {
-    let plan = &*ready.plan;
-    let of = |f: &dyn Fn(&Event) -> usize| events.iter().map(|e| f(e) as u32).collect::<Vec<u32>>();
-    let hours = |f: &dyn Fn(&Event) -> f64| events.iter().map(f).collect::<Vec<f64>>();
-    let (unit, process, leaf) = (of(&|e| e.unit), of(&|e| plan.tasks[e.task].process), of(&|e| plan.tasks[e.task].row));
-    let (start, finish, worked, done) = (hours(&|e| e.start), hours(&|e| e.finish), hours(&|e| e.worked), hours(&|e| plan.tasks[e.task].quantity));
-    let fleet: Vec<Option<usize>> = events.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
-    let place: Vec<usize> = events.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();
-    let wanted = hours(&|e| e.haul.map_or(0.0, |h| h.trucks));
-    let trucks = trucks.map(|run| TaskTrucks { run, fleet: &fleet, place: &place, wanted: &wanted });
-    let spans = TaskSpans { unit: &unit, process: &process, leaf: &leaf, start: &start, finish: &finish, done: &done, hours: &worked, trucks };
     let clocks: Vec<_> = ready.clocks.iter().cloned().map(Some).collect();
-    cut(spans, plan.processes.len(), clocks.len(), edges, end, &clocks)
+    cut(RunColumns::new(ready, events).spans(trucks), ready.plan.processes.len(), clocks.len(), edges, end, &clocks)
 }
 
 /// Cuts the tasks at the periods' edges (0125, point 2; 0130, S3): a task across an edge is shared by its unit's

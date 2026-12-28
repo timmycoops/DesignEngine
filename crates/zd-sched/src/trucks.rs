@@ -400,9 +400,9 @@ fn cycle_rows(table: &Table, scheduled: &Table, processes: &[Process], off: &[St
             Some(x) if x.is_finite() && x > 0.0 => (RateOf::Hourly(x), None),
             Some(x) => return Err(format!("{what}: a cycle of {x} minutes, which must be above zero")),
             None if minutes_words[r].is_empty() => return Err(format!("{what}: no minutes")),
-            None => match find(&minutes_words[r]).map(|c| &c.values) {
-                Some(ColumnValues::Number(v)) => (RateOf::Field(minutes_words[r].clone()), Some(v.clone())),
-                Some(ColumnValues::Text(_)) => return Err(format!("{what}: the field {} holds words, not minutes", minutes_words[r])),
+            None => match crate::moved::column_moved(scheduled, &minutes_words[r]).map(|(c, m)| (&c.values, m)) {
+                Some((ColumnValues::Number(v), m)) => (RateOf::Field(minutes_words[r].clone()), Some(v.iter().map(|x| x.map(|x| m.of(x))).collect())),
+                Some((ColumnValues::Text(_), _)) => return Err(format!("{what}: the field {} holds words, not minutes", minutes_words[r])),
                 None => return Err(format!("{what}: minutes is {}, which isn't a number or a field of the table", minutes_words[r])),
             },
         };

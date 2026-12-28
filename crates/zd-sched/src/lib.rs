@@ -13,6 +13,7 @@
 //! - [`stacks`]: what each pit stacks and what it's called, the places with no shared name, and names suggested for them.
 //! - [`groups`]: the schedule's own groupings of the leaves (0122), made by the Groups table without touching the table.
 //! - [`params`]: setup cells naming a parameter's column (`Area settings › lag_days`), read for each record (0122, D2b).
+//! - [`moved`]: a cell that moves the column it names (`Dig rate × 1.1`), as a case writes one (0137).
 //! - [`assign`]: the rates rows worked out against the table: for a unit and a task, the first row that fits, its rate.
 //! - [`paths`]: each unit's equipment path (0130 S5): what it may dig and in what order it goes after it.
 //! - [`calendar`]: each unit's clock, its operating hours against clock hours.
@@ -47,6 +48,7 @@ mod price_cases;
 pub mod deps;
 pub mod fields;
 pub mod groups;
+pub mod moved;
 pub mod names;
 pub mod sets;
 pub mod stacks;

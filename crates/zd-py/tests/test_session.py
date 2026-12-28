@@ -597,6 +597,19 @@ def a_scenario_is_limited_by_its_trucks():
     # 4 tried: done 10 h later, and the fifth truck takes back all of it.
     tried = s.try_fleet("Base", [4])
     assert abs(tried["tries"][0]["sooner"] - 10 / 24) < 1e-6 and abs(tried["tries"][0]["coal"] - 40_000) < 1e-3 and tried["no_limit"]["trucks"] is None, tried
+    # Cases (0137): a fifth truck is the same 10 h sooner; a rate 10 % up is held by the 4 trucks at 800 t/h, so no sooner.
+    more = {"part": "trucks", "column": "trucks", "how": "by", "to": "1"}
+    faster = {"part": "rates", "where": "unit: LD1", "column": "rate", "how": "by %", "to": "10"}
+    runs = s.try_changes("Base", [[], [more], [faster], [{**faster, "where": "unit: LD9"}]])
+    assert [r["figures"] and round(r["figures"]["finish_hour"], 6) for r in runs] == [50, 40, 50, None], runs
+    assert "no row of Rates is unit: LD9 now" in runs[3]["refused"] and len(s.objects()) == objects, runs
+    assert abs(s.case_output("Base", [more])["columns"]["Finish hour"][0] - 40) < 1e-6
+    s.run("schedule.make_part", schedule=scenario, part="cases")
+    cases = next(o["id"] for o in s.objects() if o["name"] == "Base cases")
+    s.run("table.set_rows", table=cases, columns=["case", "change", "part", "where", "column", "how", "to"], rows=[["Five", "", "trucks", "", "trucks", "by", "1"]])
+    s.run("schedule.run_cases", schedule=scenario)
+    five = s.cases("Base")
+    assert five["changed"] is None and abs(five["cases"][0]["run"]["measures"]["later"] + 10 / 24) < 1e-6, five
     s.run("schedule.set", schedule=scenario, truck_share="evenly")
     assert s.steady_trucks("Base", fleet="793f")["share"] == "evenly"
 

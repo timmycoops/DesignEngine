@@ -12,6 +12,7 @@ import { cssColour } from './AnalyseView';
 import { alike, BlendCard, Box, escaped, Seconds, Swatch, TD, TDN, TH, THN } from './blendKit';
 import { type BlendColours, kt, productColour } from './blendSums';
 import { noPriceWords, plainNumber, pricesFor, type PriceSheet, tonnePrice, unpriced } from './priceSums';
+import { besideRun } from './scheduleRan';
 import { useChart } from './ScheduleResults';
 import { firstRange, mixStep, mixWords, pricesBetween, standsFor, tryRows } from './trySums';
 
@@ -43,7 +44,7 @@ function put(id: string, change: Partial<Held>) {
 function useReads(view: ScheduleSetupView, by: string): string {
   const { summary } = useWorkspace();
   const parts = new Set([view.table?.id, ...view.parts.filter((p) => ['products', 'prices', 'feed', 'plant', 'stockpiles', 'calendars', 'downtime', 'washability'].includes(p.part)).map((p) => p.id)]);
-  const ran = (a: Record<string, unknown>) => a.schedule === view.name && !String(a['schedule table'] ?? '').startsWith('blend');
+  const ran = (a: Record<string, unknown>) => a.schedule === view.name && !besideRun(a['schedule table']);
   const reads = (summary?.objects ?? []).filter((o) => parts.has(o.id) || o.kind === 'parameter_table' || (o.kind === 'table' && ran(o.attributes)));
   return `${by}|${reads.map((o) => `${o.id}:${o.revision}`).join()}`;
 }

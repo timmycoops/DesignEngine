@@ -47,7 +47,7 @@ pub struct ScheduleTreeView {
 }
 
 /// The parts the tree lists, in the setup's order, and the input role each shared one is listed under.
-const TREE_PARTS: [(&str, Option<&str>); 23] = [
+const TREE_PARTS: [(&str, Option<&str>); 25] = [
     ("table", Some("deposit")),
     ("surface", Some("surface")),
     ("calendars", Some("calendars")),
@@ -70,6 +70,8 @@ const TREE_PARTS: [(&str, Option<&str>); 23] = [
     ("stockpiles", None),
     ("trucks", None),
     ("cycles", None),
+    ("levers", None),
+    ("cases", None),
     ("washability", Some("washability")),
 ];
 
@@ -115,11 +117,11 @@ pub fn schedule_tree(held: &SetupCache, project: &Project) -> ScheduleTreeView {
     ScheduleTreeView { scenarios, inputs }
 }
 
-/// Whether a table names a parameter table: a cell `Area settings › lag_days`, or a calculated column bound to it.
+/// Whether a table names a parameter table: a cell `Area settings › lag_days`, or a calculated column that reads it.
 pub(crate) fn names_parameter_table(body: &Body, id: ObjectId, name: &str) -> bool {
     let Body::Table(t) = body else { return false };
     // `Area settings › n` or `Area settings > n`, as a whole cell or after a field (`Length: Area settings › length`).
     let names = |w: &String| [Some(w.as_str()), w.split_once(':').map(|(_, w)| w)].into_iter().flatten().any(|w| zd_sched::ParamRef::read(w).is_some_and(|p| p.table.eq_ignore_ascii_case(name)));
     let in_cells = t.columns.iter().any(|c| matches!(&c.values, ColumnValues::Text(w) if w.iter().flatten().any(names)));
-    in_cells || t.calculated.iter().any(|c| c.parameters.contains(&id) || c.script.contains(&format!("\"{name}\"")))
+    in_cells || t.calculated.iter().any(|c| c.reads_parameters(id) || c.script.contains(&format!("\"{name}\"")))
 }

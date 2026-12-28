@@ -20,7 +20,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 21] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 23] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -42,6 +42,8 @@ pub const SETUP_PARTS: [(&str, &[&str]); 21] = [
     ("washability", &zd_sched::blend_inputs::WASHABILITY_COLUMNS),
     ("trucks", &zd_sched::trucks::TRUCK_COLUMNS),
     ("cycles", &zd_sched::trucks::CYCLE_COLUMNS),
+    ("levers", &super::schedule_case_rows::LEVER_COLUMNS),
+    ("cases", &super::schedule_case_rows::CASE_COLUMNS),
 ];
 
 /// The rows a new dependencies table is made with: the three rules a schedule has with none.
@@ -72,6 +74,8 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "washability" => s.washability,
         "trucks" => s.trucks,
         "cycles" => s.cycles,
+        "levers" => s.levers,
+        "cases" => s.cases,
         _ => None,
     }
 }
@@ -101,7 +105,9 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "washability" => s.washability = id,
         "trucks" => s.trucks = id,
         "cycles" => s.cycles = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles, washability, trucks or cycles")),
+        "levers" => s.levers = id,
+        "cases" => s.cases = id,
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles, washability, trucks, cycles, levers or cases")),
     }
     Ok(())
 }
@@ -375,9 +381,9 @@ impl Command for NewSchedule {
         let mut made = Vec::new();
         let mut said_parts = Vec::new();
         let mut reads = Vec::new();
-        // The blender's tables are made when a scenario is blended (0135) and its trucks' when it has some (0136), not with
-        // every one.
-        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| !zd_core::BLEND_PARTS.contains(part) && !zd_core::TRUCK_PARTS.contains(part)) {
+        // The blender's tables are made when a scenario is blended (0135), its trucks' when it has some (0136) and its levers and
+        // cases when some are tried (0137), not with every one.
+        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| ![&zd_core::BLEND_PARTS[..], &zd_core::TRUCK_PARTS, &zd_core::CASE_PARTS].iter().any(|made| made.contains(part))) {
             let given = match part {
                 "processes" => p.processes,
                 "rates" => p.rates,
@@ -660,7 +666,8 @@ pub struct MakePart;
 #[serde(deny_unknown_fields)]
 pub struct MakePartParams {
     pub schedule: ObjectId,
-    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles`, `washability`, `trucks` or `cycles`.
+    /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles`, `washability`, `trucks`, `cycles`,
+    /// `levers` (filled in from the setup) or `cases`.
     pub part: String,
 }
 
@@ -673,7 +680,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles, washability, trucks or cycles")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles, washability, trucks, cycles, levers (filled in from the setup) or cases")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -718,6 +725,8 @@ impl Command for MakePart {
         if let (Some(at), Some([first, _, ..])) = (columns.iter().position(|c| part == "plant" && *c == "calendar"), calendars.as_ref().map(|c| c.list.as_slice())) {
             rows[0][at] = &first.name;
         }
+        let levers: Vec<Vec<String>> = if part == "levers" { super::schedule_case_rows::first_levers(inputs.project(), s) } else { Vec::new() };
+        rows.extend(levers.iter().map(|r| r.iter().map(String::as_str).collect::<Vec<_>>()));
         let changes = vec![
             Change::CreateAs { id, name: name.clone(), layer, attributes, body: Body::Table(Arc::new(setup_table(columns, &rows))) },
             Change::revise_body(o, Body::Schedule(Arc::new(next))),
@@ -1157,7 +1166,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability", "trucks", "cycles"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability", "trucks", "cycles", "levers", "cases"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1368,20 +1377,42 @@ pub(crate) fn checked_setup_with<'a>(held: &SetupCache, project: &'a Project, id
     Ok((o, table_object, t, ready))
 }
 
+/// The tables a schedule named `name` reads, as they are in the project; refused where one it can't do without isn't there.
+pub(super) fn setup_parts(project: &Project, name: &str, s: &Schedule) -> Result<SetupParts, String> {
+    let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
+    let need = |pid: Option<ObjectId>, what: &str| table_named(pid).ok_or_else(|| format!("{name} has no {what} yet"));
+    Ok(SetupParts {
+        table: need(s.table, "table to schedule")?,
+        processes: need(s.processes, "processes table")?,
+        rates: need(s.rates, "rates table")?,
+        calendars: need(s.calendars, "calendars table")?,
+        paths: table_named(s.paths),
+        sorts: table_named(s.sorts),
+        equipment: table_named(s.equipment),
+        downtime: table_named(s.downtime),
+        dependencies: table_named(s.dependencies),
+        sets: table_named(s.sets),
+        names: table_named(s.names),
+        groups: table_named(s.groups),
+        trucks: table_named(s.trucks),
+        cycles: table_named(s.cycles),
+        truck_limit: s.truck_limit,
+        truck_share: share_of(s),
+    })
+}
+
 /// A schedule, its table's object, the table, and its setup checked, whether or not it passes.
 pub(super) type CheckedAsIs<'a> = (&'a Arc<zd_core::Object>, &'a Arc<zd_core::Object>, Arc<Table>, Arc<Checked>);
 
 pub(super) fn checked_as_is<'a>(held: &SetupCache, project: &'a Project, id: ObjectId, instead: Option<(Arc<Table>, Option<Arc<Table>>)>) -> Result<CheckedAsIs<'a>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
-    let table_named = |pid: Option<ObjectId>| pid.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
-    let need = |pid: Option<ObjectId>, what: &str| table_named(pid).ok_or_else(|| format!("{} has no {what} yet", o.name));
-    let t = need(s.table, "table to schedule")?;
-    let (p, r, c) = (need(s.processes, "processes table")?, need(s.rates, "rates table")?, need(s.calendars, "calendars table")?);
-    let (e, d, k, g, pa) = (table_named(s.equipment), table_named(s.downtime), table_named(s.dependencies), table_named(s.groups), table_named(s.paths));
+    let mut picked = setup_parts(project, &o.name, s)?;
+    let t = picked.table.clone();
     let table_object = project.object(s.table.expect("needed")).expect("found");
-    let (rates, paths) = instead.unwrap_or((r, pa));
-    let picked = SetupParts { table: t.clone(), processes: p, rates, paths, sorts: table_named(s.sorts), equipment: e, calendars: c, downtime: d, dependencies: k, sets: table_named(s.sets), names: table_named(s.names), groups: g, trucks: table_named(s.trucks), cycles: table_named(s.cycles), truck_limit: s.truck_limit, truck_share: share_of(s) };
+    if let Some((rates, paths)) = instead {
+        (picked.rates, picked.paths) = (rates, paths);
+    }
     let checked = held.check(project, table_object, &picked, project).map_err(|e| e.replace("{table}", &table_object.name))?;
     Ok((o, table_object, t, checked))
 }

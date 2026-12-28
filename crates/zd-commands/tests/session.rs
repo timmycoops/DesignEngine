@@ -98,6 +98,7 @@ fn registry_lists_every_builtin_with_a_spec() {
             "schedule.period_polygons",
             "schedule.put_in_group",
             "schedule.run",
+            "schedule.run_cases",
             "schedule.save_grouping",
             "schedule.save_name",
             "schedule.save_path_range",

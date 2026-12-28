@@ -348,7 +348,7 @@ pub struct CheckBase {
     downtime: Result<Vec<Downtime>, String>,
     fleet: Result<Arc<Fleet>, (Part, String)>,
     /// The table with its groupings on it as levels; none where it has none.
-    with_groups: Option<Table>,
+    with_groups: Option<Arc<Table>>,
     /// Those groupings; none where it has none, or they can't be made.
     groups: Arc<Groups>,
     plan: Result<Arc<Plan>, (Part, String)>,
@@ -368,6 +368,18 @@ fn first_day(fleet: &Fleet, cals: &Calendars) -> NaiveDate {
 impl CheckBase {
     /// Everything of a check but its paths and sorts, which `s` may give and are left unread.
     pub fn new(s: SetupTables<'_>) -> CheckBase {
+        CheckBase::of(s, None)
+    }
+
+    /// As [`CheckBase::new`], with the groups, tasks and links of a check already made: right only where `s` has the same
+    /// table, processes, groups, dependencies, sets, names, places and parameters `kept` was made from. On a large mine
+    /// they are most of a check, and a case that moves a rate, a calendar or a fleet changes none of them (0137).
+    pub fn again(s: SetupTables<'_>, kept: &CheckBase) -> CheckBase {
+        CheckBase::of(s, Some(kept))
+    }
+
+    fn of(s: SetupTables<'_>, kept: Option<&CheckBase>) -> CheckBase {
+        let kept = kept.filter(|k| k.plan.is_ok());
         let mut lines = Vec::new();
         let processes = inputs::processes_from_table(s.processes).and_then(|all| linked(s.table, &all));
         let calendars = inputs::calendars_from_table(s.calendars);
@@ -413,9 +425,10 @@ impl CheckBase {
         // The groups, worked out before the tasks are linked.
         let no_places = Places::default();
         let no_params = Params::default();
-        let grouped: Result<Groups, String> = match s.groups {
-            None => Ok(Groups::default()),
-            Some(t) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out_with(s.table, &rows, s.places.unwrap_or(&no_places), s.params.unwrap_or(&no_params))),
+        let grouped: Result<Arc<Groups>, String> = match (kept, s.groups) {
+            (Some(k), _) => Ok(k.groups.clone()),
+            (_, None) => Ok(Arc::default()),
+            (_, Some(t)) => groups::group_rows_from_table(t).and_then(|rows| groups::work_out_with(s.table, &rows, s.places.unwrap_or(&no_places), s.params.unwrap_or(&no_params))).map(Arc::new),
         };
         if s.groups.is_some() {
             lines.push(match &grouped {
@@ -424,8 +437,11 @@ impl CheckBase {
                 Err(e) => line(Part::Groups, GROUPS, Err(e.clone())),
             });
         }
-        let with_groups = grouped.as_ref().ok().filter(|g| !g.list.is_empty()).map(|g| g.on(s.table));
-        let table = with_groups.as_ref().unwrap_or(s.table);
+        let with_groups = match kept {
+            Some(k) => k.with_groups.clone(),
+            None => grouped.as_ref().ok().filter(|g| !g.list.is_empty()).map(|g| Arc::new(g.on(s.table))),
+        };
+        let table = with_groups.as_deref().unwrap_or(s.table);
 
         // The plan and the assignment.
         let rules = s.dependencies.map_or_else(|| Ok(default_rules()), rules_from_table);
@@ -439,6 +455,7 @@ impl CheckBase {
         };
         let mut looped = None;
         let plan = match (&processes, &rules, &grouped, &naming) {
+            _ if kept.is_some() => kept.expect("just seen").plan.clone(),
             (Err(_), ..) => Err((Part::Processes, String::new())),
             (_, _, Err(_), _) => Err((Part::Groups, String::new())),
             (_, Err(e), ..) => Err((Part::Dependencies, e.clone())),
@@ -491,7 +508,7 @@ impl CheckBase {
             _ => None,
         };
 
-        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, groups: Arc::new(grouped.unwrap_or_default()), plan, looped, assign, haulage, truck_limit: s.truck_limit }
+        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, groups: grouped.unwrap_or_default(), plan, looped, assign, haulage, truck_limit: s.truck_limit }
     }
 
     /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
@@ -499,7 +516,7 @@ impl CheckBase {
     pub fn check(&self, scheduled: &Table, given: PathTables<'_>) -> Check {
         let CheckBase { processes, calendars, downtime, fleet, plan, .. } = self;
         let mut lines = self.lines.clone();
-        let table = self.with_groups.as_ref().unwrap_or(scheduled);
+        let table = self.with_groups.as_deref().unwrap_or(scheduled);
 
         // The paths, read once the fleet and the plan are.
         let reach: Result<Option<Reach>, (Part, String)> = match (processes, plan, fleet, &self.assign) {

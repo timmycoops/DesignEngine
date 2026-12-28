@@ -48,6 +48,47 @@ pub(crate) struct SetupParts {
 }
 
 impl SetupParts {
+    /// One of its tables by its part's name; none where it has none, or there's no such part.
+    pub(crate) fn part(&self, part: &str) -> Option<&Arc<Table>> {
+        match part {
+            "processes" => Some(&self.processes),
+            "rates" => Some(&self.rates),
+            "calendars" => Some(&self.calendars),
+            "paths" => self.paths.as_ref(),
+            "sorts" => self.sorts.as_ref(),
+            "equipment" => self.equipment.as_ref(),
+            "downtime" => self.downtime.as_ref(),
+            "dependencies" => self.dependencies.as_ref(),
+            "sets" => self.sets.as_ref(),
+            "names" => self.names.as_ref(),
+            "groups" => self.groups.as_ref(),
+            "trucks" => self.trucks.as_ref(),
+            "cycles" => self.cycles.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Another table in a part's place.
+    pub(crate) fn put(&mut self, part: &str, table: Table) {
+        let table = Arc::new(table);
+        match part {
+            "processes" => self.processes = table,
+            "rates" => self.rates = table,
+            "calendars" => self.calendars = table,
+            "paths" => self.paths = Some(table),
+            "sorts" => self.sorts = Some(table),
+            "equipment" => self.equipment = Some(table),
+            "downtime" => self.downtime = Some(table),
+            "dependencies" => self.dependencies = Some(table),
+            "sets" => self.sets = Some(table),
+            "names" => self.names = Some(table),
+            "groups" => self.groups = Some(table),
+            "trucks" => self.trucks = Some(table),
+            "cycles" => self.cycles = Some(table),
+            other => unreachable!("no setup table {other}"),
+        }
+    }
+
     fn given<'a>(&'a self, places: Option<&'a Places>, params: &'a Params) -> Given<'a> {
         Given {
             table: &self.table,
@@ -88,6 +129,10 @@ impl SetupParts {
             && self.truck_limit == o.truck_limit
             && self.truck_share == o.truck_share
     }
+}
+
+fn same_table_part(a: &SetupParts, b: &SetupParts, part: &str) -> bool {
+    same_table(&a.part(part).cloned(), &b.part(part).cloned())
 }
 
 fn same_table(a: &Option<Arc<Table>>, b: &Option<Arc<Table>>) -> bool {
@@ -203,7 +248,7 @@ struct PathsChecked {
 }
 
 /// A setup's base with everything it was made from.
-struct Base {
+pub(crate) struct Base {
     /// Its tables, the paths and sorts left out.
     parts: SetupParts,
     params: Arc<Params>,
@@ -415,22 +460,74 @@ impl SetupCache {
             }
         }
         let placed = RefCell::new(None);
-        // The middle in plan of each row's solids, together where a leaf has several.
         let centres = |plan: &Plan| {
-            let leaves = self.solid_leaves(project, table_object, &parts.table, plan);
-            let mut sums = vec![([0.0f64; 2], 0usize); parts.table.rows()];
-            for s in leaves.iter() {
-                let (sum, n) = &mut sums[s.leaf];
-                (sum[0], sum[1], *n) = (sum[0] + s.top[0], sum[1] + s.top[1], *n + 1);
-            }
+            let (at, leaves) = self.centres(project, table_object, &parts.table, plan);
             *placed.borrow_mut() = Some(leaves);
-            sums.into_iter().map(|(s, n)| (n > 0).then_some([s[0] / n as f64, s[1] / n as f64])).collect()
+            at
         };
         let given = worked.tables(given);
         let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), PathTables { paths: given.paths, sorts: given.sorts, centres: Some(&centres) });
         let checked = Arc::new(Checked { check, said: base.said.clone() });
         *lock(&base.checked) = Some(PathsChecked { paths: parts.paths.clone(), sorts: parts.sorts.clone(), placed: placed.into_inner(), checked: checked.clone() });
         Ok(checked)
+    }
+
+    /// The middle in plan of each row's solids, together where a leaf has several, and those solids.
+    fn centres(&self, project: &Project, table_object: &Arc<Object>, table: &Table, plan: &Plan) -> (Vec<Option<[f64; 2]>>, Arc<Vec<SolidLeaf>>) {
+        let leaves = self.solid_leaves(project, table_object, table, plan);
+        let mut sums = vec![([0.0f64; 2], 0usize); table.rows()];
+        for s in leaves.iter() {
+            let (sum, n) = &mut sums[s.leaf];
+            (sum[0], sum[1], *n) = (sum[0] + s.top[0], sum[1] + s.top[1], *n + 1);
+        }
+        (sums.into_iter().map(|(s, n)| (n > 0).then_some([s[0] / n as f64, s[1] / n as f64])).collect(), leaves)
+    }
+
+    /// The base kept of a setup just checked, for others like it to be checked on; none once two more setups have been.
+    pub(crate) fn base_of(&self, parts: &SetupParts) -> Option<Arc<Base>> {
+        lock(&self.held).bases.iter().find(|b| b.parts.same_but_paths(parts)).cloned()
+    }
+
+    /// A setup like one already checked, with some of its tables or parameters changed (0137): checked as
+    /// [`SetupCache::check`] checks it, remaking only what the change reaches, and not kept, so trying fifty cases doesn't
+    /// push out the scenario on screen. `params` are the project's with any changed in place, as `lookup` gives them.
+    pub(crate) fn check_changed(&self, project: &Project, table_object: &Arc<Object>, base: &Base, parts: &SetupParts, params: &Params, lookup: ParameterLookup<'_>) -> Result<Checked, String> {
+        let places = parts.groups.as_deref().is_some_and(groups_in_plan).then(|| self.places(project, &self.survey(project), table_object, &parts.table));
+        let given = parts.given(places.as_deref(), params);
+        let noting = Noting::new(lookup);
+        let mut worked = work_out_setup(given, &noting)?;
+        let setup_read = noting.read.into_inner();
+        let named = columns_named(given, &worked);
+
+        let same_table = named == base.named && same_read(&base.table_read, &read_again(&base.table_read, lookup));
+        let (given, said) = if same_table {
+            (Given { table: base.worked.as_ref().unwrap_or(&parts.table), ..given }, base.said.clone())
+        } else {
+            let (table, said) = work_out_table(&parts.table, &named, lookup)?;
+            worked.table = table;
+            (given, said)
+        };
+        let tables = worked.tables(given);
+        // What the tasks and their links are made of. A formula that reads something else may change any of it.
+        let same_plan = same_table
+            && Arc::ptr_eq(&parts.processes, &base.parts.processes)
+            && ["dependencies", "sets", "names", "groups"].iter().all(|p| same_table_part(parts, &base.parts, p))
+            && same_read(&base.setup_read, &setup_read)
+            && same_params(&base.params, params)
+            && base.places == places;
+        let made = match (same_plan, base.parts.same_but_paths(parts)) {
+            (true, true) => None,
+            (true, false) => Some(CheckBase::again(tables, &base.base)),
+            _ => Some(CheckBase::new(tables)),
+        };
+        let centres = |plan: &Plan| self.centres(project, table_object, &parts.table, plan).0;
+        let check = made.as_ref().unwrap_or(&base.base).check(tables.table, PathTables { paths: tables.paths, sorts: tables.sorts, centres: Some(&centres) });
+        Ok(Checked { check, said })
+    }
+
+    /// The project's parameter tables by name, as a check reads them.
+    pub(crate) fn params(&self, project: &Project) -> Arc<Params> {
+        self.survey(project).params
     }
 
     /// The scheduled table's solids and the leaf each is, matched by their words as the play matches them; a solid of

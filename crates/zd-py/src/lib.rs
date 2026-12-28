@@ -497,6 +497,37 @@ impl PySession {
         to_py(py, &json!(tries))
     }
 
+    /// A scenario's levers and cases with what each came to when `schedule.run_cases` last ran them (decision 0137): `base`,
+    /// `cases` (`name`, `changes`, `run`), `levers` (`name`, `low`, `high`), `ranked` (the levers by how much they move each
+    /// measure) and `changed`, what's other than it was since. A run has `figures` (`finish`, `done` and `fields` by month) or
+    /// why it was `refused`, and its `measures` against the scenario as it is: `later` (days), and over the first twelve
+    /// months `coal`, `waste` and `ratio`.
+    fn cases(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
+    /// A scenario run with each of `sets` of changes, side by side (decision 0137): nothing is written. A change is a dict as a
+    /// Cases row has it: `part`, `where`, `column`, `how` (`to`, `by`, `by %` or `add like`) and `to`; an empty set is the
+    /// scenario as it is. Each run has `said` (what its changes did), and `figures` or why it was `refused`.
+    fn try_changes(&self, py: Python<'_>, scenario: &str, sets: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let sets: Vec<Vec<zd_commands::builtin::CaseChange>> = serde_json::from_value(from_py(sets)?).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let runs = py.detach(|| zd_commands::builtin::schedule_try_changes(self.inner.setups(), project, id, &sets)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(runs))
+    }
+
+    /// The output schedule a scenario would have with these `changes` made, as `output` gives a run's; nothing is written.
+    fn case_output(&self, py: Python<'_>, scenario: &str, changes: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let changes: Vec<zd_commands::builtin::CaseChange> = serde_json::from_value(from_py(changes)?).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let output = py.detach(|| zd_commands::builtin::schedule_case_output(self.inner.setups(), project, id, &changes)).map_err(CommandError::new_err)?;
+        to_py(py, &table_json(&output))
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

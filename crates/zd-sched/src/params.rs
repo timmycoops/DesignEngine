@@ -12,6 +12,8 @@ use std::sync::Arc;
 use zd_core::leaves::rows_fitting;
 use zd_core::{ParamValue, ParameterTable, Table};
 
+use crate::moved::{Move, moved};
+
 /// A parameter's column, as a setup cell names it: `Area settings › lag_days`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParamRef {
@@ -96,7 +98,9 @@ impl Params {
                 if names.is_empty() { " (the project has none)".to_string() } else { format!(" (the project has {})", names.join(", ")) }
             ));
         };
-        let Some(column) = t.column(&p.column) else {
+        // One by that very name, else the one the cell moves (`lag_days × 1.1`, 0137).
+        let found = t.column(&p.column).map(|c| (c, Move::NONE)).or_else(|| moved(&p.column).and_then(|(name, m)| t.column(name).map(|c| (c, m))));
+        let Some((column, by)) = found else {
             return Err(format!("{name} has no column {} (it has {})", p.column, t.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
         };
         let has = |k: &str| k.eq_ignore_ascii_case("range") || table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(k));
@@ -122,7 +126,13 @@ impl Params {
                 }
             }
         }
-        let values = t.rows.iter().map(|row| row.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&column.name)).map(|(_, v)| v.clone())).collect();
+        let values = t.rows.iter().map(|row| row.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&column.name)).map(|(_, v)| if let ParamValue::Number(x) = v { ParamValue::Number(by.of(*x)) } else { v.clone() }));
+        let values: Vec<Option<ParamValue>> = values.collect();
+        if !by.is_none()
+            && let Some(row) = values.iter().position(|v| matches!(v, Some(ParamValue::Text(_))))
+        {
+            return Err(format!("{} moves words: {name} row {} gives {} as words, not a number", p.words(), row + 1, column.name));
+        }
         Ok(ParamRead { param: ParamRef { table: name.to_string(), column: column.name.clone() }, unit: column.unit.clone(), row_of, values })
     }
 
