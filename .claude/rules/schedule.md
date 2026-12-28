@@ -62,7 +62,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   neither marks a run as old). A change is made in a copy of the setup's tables, then checked and run as any setup is
   (`SetupCache::check_changed`), so a case equals the scenario with it typed in, to the last digit: a new part, column or setting must
   keep `a_case_digs_what_the_scenario_with_its_changes_typed_in_digs` true and gets a line in it. A new setup table goes in
-  `CHANGED_PARTS` and `SetupParts::part`/`put`, and in `same_plan` if the tasks or links read it. A change whose `where` fits no row is refused,
+  `CHANGED_PARTS` and `SetupParts::part`/`put`, and in `same_plan` if the tasks or links read it. A run asks `ReadySetup::to_run`, which refuses
+  all `schedule.run` does; `ReadySetup::of` is for showing a setup that isn't ready. A change whose `where` fits no row is refused,
   never made to nothing. A cell may move the column or parameter it names (`moved.rs`: `Dig rate × 1.1`): read rates, cycle
   times and `ParamRef`s through it. What the runs wrote carries `schedule table` starting `case`: leave it out of a run's own
   output, as the blend's is (`besideRun`).

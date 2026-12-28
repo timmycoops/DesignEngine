@@ -81,3 +81,24 @@ Days sooner or later are given only where the same number of tasks are left undo
   | Run again with nothing changed | 0.02 s |
 
   Not covered: a polygon edited since, or a solid moved, isn't said as a change, as it isn't for a run.
+
+- **The Cases page** (branch `schedule/cases-page`, CL2), a tab between Output and Blend whose mark says how many are to run.
+  - **Levers**: which moves the plan most, in words; each low and high as bars from the scenario as it is, the most say first; or as a
+    table, its names, lows and highs to change. **Cases**: every case against the scenario, and the one picked with each change's own
+    words. By finish, coal, waste, strip ratio or hours waited for trucks. Where other tasks are left undone no days are given: how
+    many more are left is said instead. What isn't of what's set now is greyed, and Run cases runs only that.
+  - **+ Lever** and **+ Change** ask which number, which rows (that one, its unit's, its process's, all), and how far, and say what
+    it would do before it's added. A right-click on a rate, a unit's numbers, a calendar's, a fleet's trucks or a cycle time does
+    the same from its own page. A lag written in the Dependencies lines is reached through + Change.
+  - The numbers to pick, the rows a change may be made to and its words are the engine's (`schedule_case_picks.rs`), by the code a run uses.
+
+  The app's check found a fault in CL1: a case whose trucks or cycle times couldn't be read, or with work no unit may do, was run
+  anyway, without its truck limit. 28 trucks less 40 ended 17 days sooner. It's refused now wherever `schedule.run` refuses it
+  (`ReadySetup::to_run`), and a number below zero, or an availability above 100 %, is refused as the change is made.
+
+  Tests: every number offered, on every row and every place offered for it, moves or says why not; a case is refused where the
+  scenario with the change typed in is, by the same words, and not with the limit off. The page's words and sums by hand. `--cases`
+  drives the page on a made-up pit of 96 blocks: 7 levers and 2 cases, every figure held to the engine's (a part in 10⁹), and a case
+  of three changes ends to the hour as the scenario with them typed in. Read at 280,000 tasks with 50 cases in 38 ms.
+
+  Left for CL3: Compare month by month, Play it, and Make a scenario.

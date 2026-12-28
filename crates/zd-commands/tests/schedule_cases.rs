@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, CaseKind, CaseRunView, schedule_case_output, schedule_cases, schedule_results, schedule_setup, schedule_try_changes};
+use zd_commands::builtin::{CaseChange, CaseKind, CasePlace, CaseRunView, schedule_case_numbers, schedule_case_output, schedule_case_places, schedule_cases, schedule_changes_said, schedule_results, schedule_setup, schedule_try_changes};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -409,7 +409,15 @@ fn a_change_that_can_t_be_made_says_why() {
         // One that's made but leaves a setup its check refuses says what the check does.
         (of("rates", "", "rate", "to", "digg"), "digg"),
         (of("rates", "unit: EX1", "rate", "by", "-900"), "dig - 900 takes the rate below zero on 24 rows of the table"),
-        (of("rates", "unit: EX2", "rate", "by", "-900"), "rates row 3: the rate is below zero"),
+        (of("rates", "unit: EX2", "rate", "by", "-900"), "Rates: rate 870 to -30 is below zero"),
+        (of("trucks", "", "trucks", "by", "-40"), "Trucks: trucks 7 to -33 is below zero"),
+        (of("trucks", "", "trucks", "to", "-1"), "Trucks: trucks 7 to -1 is below zero"),
+        (of("dependencies", "rule: along the strip", "lag", "by", "-13"), "Dependencies: lag 12 h to -1 h is below zero"),
+        (of("calendars", "calendar: Site", "availability", "by", "11"), "Calendars: availability 90 to 101 is above 100 %"),
+        // What only refuses a run, the rest of the setup reading well: its trucks, and work no unit may do.
+        (of("trucks", "", "trucks", "to", "some"), "trucks is \"some\", how many there are, 0 or more"),
+        (of("cycles", "process: Coal dig", "minutes", "to", ""), "cycles row 2: no minutes"),
+        (of("rates", "unit: LD1; process: Coal dig", "rate", "to", "0"), "Coal dig: 48 tasks no unit may do"),
         (of("equipment", "", "count", "to", "0"), ""),
     ];
     let sets: Vec<Vec<CaseChange>> = cases.iter().map(|(c, _)| vec![c.clone()]).collect();
@@ -419,6 +427,95 @@ fn a_change_that_can_t_be_made_says_why() {
         assert!(said.contains(says) && !said.is_empty(), "{change:?}: {said}");
         assert_eq!(run.kind, CaseKind::Case);
     }
+}
+
+/// A case is refused where the scenario with its change typed in is, and only there: with the truck limit off, trucks that
+/// and cycle times that can't be read are no matter to either. Nothing is run on a scenario its own check refuses.
+#[test]
+fn a_case_is_refused_as_the_scenario_would_be() {
+    let (mut s, id) = pit();
+    let no_time = of("cycles", "process: Coal dig", "minutes", "to", "");
+    let off = of("settings", "", "truck limit", "to", "off");
+    let runs = schedule_try_changes(s.setups(), s.project(), id, &[vec![no_time.clone()], vec![no_time, off.clone()], vec![off]]).unwrap();
+    assert!(runs[0].refused.is_some() && runs[0].figures.is_none());
+    let finish = |k: usize| runs[k].figures.as_ref().unwrap().finish_hour;
+    assert_eq!(finish(1), finish(2), "without a limit its trucks change nothing");
+    typed(&mut s, id, "cycles", &[(2, "minutes", "")]);
+    let own = s.run("schedule.run", json!({ "schedule": id })).unwrap_err().to_string();
+    assert!(own.contains(runs[0].refused.as_deref().unwrap()), "{own}");
+    let none = schedule_try_changes(s.setups(), s.project(), id, &[vec![]]).unwrap_err();
+    assert!(none.contains("nothing can be tried until its setup is checked") && none.contains("no minutes"), "{none}");
+}
+
+/// What the Cases page picks from: every number of the setup a change may be made to, each picked and moved with nothing
+/// refused, and the rows it may be made to, held to the rows of the table by hand. What a change does is said as a run says it.
+#[test]
+fn a_number_is_picked_with_the_rows_it_may_be_made_to() {
+    let (mut s, id) = pit();
+    let numbers = schedule_case_numbers(s.setups(), s.project(), id).unwrap();
+    let parts: Vec<&str> = numbers.iter().map(|n| n.part.as_str()).collect();
+    assert_eq!(parts, ["rates", "equipment", "calendars", "downtime", "trucks", "cycles", "dependencies", "processes", "Dig rates", "Area settings", "settings"], "Unread isn't read, so it isn't offered");
+    let of_part = |part: &str| numbers.iter().find(|n| n.part == part).unwrap();
+    let names = |part: &str| of_part(part).numbers.iter().map(|&c| of_part(part).columns[c].as_str()).collect::<Vec<_>>();
+    assert_eq!(names("rates"), ["rate"]);
+    assert_eq!(names("calendars"), ["hours", "availability", "utilisation", "count"], "a count the table hasn't yet too");
+    assert_eq!(names("Dig rates"), ["bcm_per_hour"]);
+    assert_eq!(of_part("settings").rows, [["on", "soonest"]]);
+    assert_eq!(of_part("Dig rates").rows, [["S1-S3", "1010"], ["S4-S6", "730"]]);
+
+    let places = |s: &Session, part: &str, row: usize| schedule_case_places(s.setups(), s.project(), id, part, row).unwrap();
+    let place = |place: &str, on: &[&str], rows: &[usize]| CasePlace { place: place.into(), on: on.iter().map(|w| w.to_string()).collect(), rows: rows.to_vec() };
+    assert_eq!(
+        places(&s, "rates", 1),
+        [place("unit: EX2; process: Waste dig; where: strip: S1-S4", &["EX2", "Waste dig", "strip: S1-S4"], &[1]), place("unit: EX2", &["EX2"], &[1, 2]), place("process: Waste dig", &["Waste dig"], &[0, 1, 2, 4]), place("", &[], &[0, 1, 2, 3, 4])],
+        "its unit named as well as its place"
+    );
+    assert_eq!(places(&s, "rates", 0)[0], place("unit: EX1", &["EX1"], &[0]), "by as few words as say it");
+    assert_eq!(places(&s, "equipment", 0), [place("unit: EX1", &["EX1"], &[0]), place("class: PC", &["PC"], &[0, 1]), place("", &[], &[0, 1, 2])]);
+    assert_eq!(places(&s, "trucks", 0), [place("fleet: 793F", &["793F"], &[0])], "one row is all of them");
+    assert_eq!(places(&s, "Dig rates", 1).iter().map(|p| p.rows.clone()).collect::<Vec<_>>(), [vec![1], vec![0, 1]]);
+    assert!(schedule_case_places(s.setups(), s.project(), id, "rates", 9).unwrap_err().contains("no row 10"));
+
+    // Every number there is, on every place offered for every row: it moves, or it's an empty one, a rate of 0 or words.
+    let mut tried = 0;
+    for n in &numbers {
+        for (row, &c) in (0..n.rows.len()).flat_map(|r| n.numbers.iter().map(move |c| (r, c))) {
+            for p in places(&s, &n.part, row) {
+                assert!(p.rows.contains(&row));
+                let one = |how: &str, to: &str| schedule_changes_said(s.setups(), s.project(), id, &[of(&n.part, &p.place, &n.columns[c], how, to)]).unwrap().remove(0);
+                let cells: Vec<&str> = p.rows.iter().map(|&r| n.rows[r][c].as_str()).collect();
+                // An empty availability is 100 %, the most there is.
+                let step = if ["availability", "utilisation"].contains(&n.columns[c].as_str()) { "-1" } else { "1" };
+                let said = if n.part == "settings" { one("to", ["off", "evenly"][c]) } else if n.columns[c] == "on" { one("to", "no") } else { one("by", step) };
+                match said.refused {
+                    None => assert!(said.said.is_some()),
+                    Some(e) => assert!(cells.contains(&"") && e.contains("empty there"), "{} {:?} {}: {e}", n.part, p, n.columns[c]),
+                }
+                tried += 1;
+            }
+        }
+    }
+    assert!(tried > 60, "{tried}");
+
+    // Said one after another, one that can't be made holding up none after it; and in the view as the table has them.
+    let two = [of("rates", "unit: EX7", "rate", "by", "1"), of("trucks", "", "trucks", "by", "1"), of("trucks", "", "trucks", "by", "1")];
+    let said = schedule_changes_said(s.setups(), s.project(), id, &two).unwrap();
+    assert_eq!(said[0].refused.as_deref(), Some("no row of Rates is unit: EX7 now"));
+    assert_eq!((said[1].said.as_deref(), said[2].said.as_deref()), (Some("Trucks: trucks 7 to 8"), Some("Trucks: trucks 8 to 9")));
+    let (levers, cases) = (part(&mut s, id, "levers"), part(&mut s, id, "cases"));
+    rows(&mut s, levers, &LEVERS, &[&["Trucks", "trucks", "", "trucks", "by", "-1", "1"], &["Up only", "cycles", "", "minutes", "by %", "", "10"]]);
+    rows(&mut s, cases, &CASES, &[&["Two more", "", "trucks", "", "trucks", "by", "2"], &["Gone", "", "rates", "unit: EX7", "rate", "by", "1"]]);
+    let view = |s: &Session| schedule_cases(s.setups(), s.project(), id).unwrap();
+    let v = view(&s);
+    assert_eq!((v.runs, v.to_run), (6, 6), "the scenario as it is, two cases and three ends, none run");
+    assert_eq!(v.levers[0].low_said[0].said.as_deref(), Some("Trucks: trucks 7 to 6"));
+    assert_eq!(v.cases[1].said[0].refused, said[0].refused);
+    run_cases(&mut s, id);
+    assert_eq!(view(&s).to_run, 0, "one that can't be made has been tried");
+    rows(&mut s, cases, &CASES, &[&["Two more", "", "trucks", "", "trucks", "by", "3"], &["New", "", "", "", "", "", ""]]);
+    assert_eq!((view(&s).runs, view(&s).to_run), (6, 2));
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": false })).unwrap();
+    assert_eq!(view(&s).to_run, 6, "the scenario changed, so all of them");
 }
 
 /// Fifty cases of a pit the size of the large mine, 280,000 tasks: how long side by side, against one run. Run with `cargo test --release -p

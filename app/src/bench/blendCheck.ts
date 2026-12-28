@@ -146,9 +146,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 11);
+  await until(() => all('[data-slot="scenario-tab"]').length === 12);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Blend is a tab between Output and Play', tabs.endsWith('output,blend,play'), tabs);
+  expect('Blend is a tab between Cases and Play', tabs.endsWith('output,cases,blend,play'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="blend"]')?.click();
   await until(() => page().given === 'no');
   expect('nothing to blend with yet: a CSV or typing offered, Blend off', !!q('[data-slot="blend-first"]') && !!q<HTMLButtonElement>('[data-slot="blend-run"]')?.disabled);

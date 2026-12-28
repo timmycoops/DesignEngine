@@ -18,6 +18,7 @@ use zd_sched::periods::{PeriodKind, RunColumns};
 use zd_sched::{Params, Sequenced, TruckRun, side_by_side};
 
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, days_said, output_table};
+use super::schedule_case_picks::{ChangeSaid, Saying};
 use super::schedule_case_rows::{CaseChange, CaseRows, LeverRows, Trial, TrialLookup, cases_from_table, change, levers_from_table};
 use super::schedule_fields::{TasksCarrying, carried, report_fields};
 use super::schedule_held::{Base, ReadySetup, SetupCache, SetupParts};
@@ -147,8 +148,7 @@ impl<'a> Tried<'a> {
             return Err(format!("{} isn't ready for a schedule. {}", table_object.name, not_ready.join(". ")));
         }
         let checked = held.check(project, table_object, &parts, project).map_err(|e| named(e.replace("{table}", &table_object.name)))?;
-        let refusal = checked.check.refusal();
-        let ready = ReadySetup::of(checked).ok_or_else(|| named(format!("nothing can be tried until its setup is checked. {refusal}")))?;
+        let ready = ReadySetup::to_run(checked).map_err(|refusal| named(format!("nothing can be tried until its setup is checked. {refusal}")))?;
         let base = held.base_of(&parts).ok_or_else(|| named("its setup changed as it was read: try again".into()))?;
         Ok(Tried { held, project, schedule, table_object, rest: held.rest(project), params: held.params(project), base, ready, worked: held.worked_out(&parts.table, project), parts })
     }
@@ -165,8 +165,7 @@ impl<'a> Tried<'a> {
             }
             let lookup = TrialLookup { project: self.project, swapped: &trial.swapped };
             let checked = self.held.check_changed(self.project, self.table_object, &self.base, &trial.parts, &trial.params, &lookup).map_err(|e| e.replace("{table}", &self.table_object.name))?;
-            let refusal = checked.check.refusal();
-            ready = ReadySetup::of(Arc::new(checked)).ok_or(refusal)?;
+            ready = ReadySetup::to_run(Arc::new(checked))?;
             if self.parts.table.calculated.iter().any(|c| trial.swapped.keys().any(|p| c.reads_parameters(*p))) {
                 worked = crate::table_calc::with_worked_out(&self.parts.table, &|_| true, &lookup).ok().and_then(|(w, _)| w);
             }
@@ -531,6 +530,8 @@ pub struct CaseRunView {
 pub struct CaseView {
     pub name: String,
     pub changes: Vec<CaseChange>,
+    /// What each change does to the setup as it is now, or why it can't be made any more.
+    pub said: Vec<ChangeSaid>,
     pub run: Option<CaseRunView>,
 }
 
@@ -539,6 +540,8 @@ pub struct LeverView {
     pub name: String,
     pub low_changes: Vec<CaseChange>,
     pub high_changes: Vec<CaseChange>,
+    pub low_said: Vec<ChangeSaid>,
+    pub high_said: Vec<ChangeSaid>,
     pub low: Option<CaseRunView>,
     pub high: Option<CaseRunView>,
 }
@@ -552,6 +555,9 @@ pub struct ScheduleCasesView {
     pub cases: Vec<CaseView>,
     /// What has changed in the scenario since, by name; none where nothing has, or they've never been run.
     pub changed: Option<String>,
+    /// How many runs its cases and levers are with the scenario as it is, and how many of them aren't of what's set now.
+    pub runs: usize,
+    pub to_run: usize,
     /// Which processes the coal and the waste of the measures are.
     pub coal: Vec<String>,
     pub waste: Vec<String>,
@@ -606,15 +612,25 @@ pub fn schedule_cases(held: &SetupCache, project: &Project, id: ObjectId) -> Res
         Some(CaseRunView { run: run.clone(), measures, changed: run.mark != mark_of(changes) })
     };
     let changed = (!runs.is_empty()).then(|| changed_from(held, project, o, s, &marks)).flatten();
-    let levers: Vec<LeverView> = levers.into_iter().map(|l| LeverView { low: of(CaseKind::Low, &l.name, &l.low).filter(|_| !l.low.is_empty()), high: of(CaseKind::High, &l.name, &l.high).filter(|_| !l.high.is_empty()), name: l.name, low_changes: l.low, high_changes: l.high }).collect();
+    // What a change does is said only where there's a setup to make it in.
+    let saying = Saying::new(held, project, &o.name, s).ok();
+    let say = |changes: &[CaseChange]| saying.as_ref().map(|s| s.of(changes)).unwrap_or_default();
+    let levers: Vec<LeverView> = levers.into_iter().map(|l| LeverView { low_said: say(&l.low), high_said: say(&l.high), low: of(CaseKind::Low, &l.name, &l.low).filter(|_| !l.low.is_empty()), high: of(CaseKind::High, &l.name, &l.high).filter(|_| !l.high.is_empty()), name: l.name, low_changes: l.low, high_changes: l.high }).collect();
     let as_is = of(CaseKind::Base, "", &[]);
+    let cases: Vec<CaseView> = cases.into_iter().map(|c| CaseView { said: say(&c.changes), run: of(CaseKind::Case, &c.name, &c.changes), name: c.name, changes: c.changes }).collect();
+    let ends = levers.iter().flat_map(|l| [(&l.low, l.low_changes.is_empty()), (&l.high, l.high_changes.is_empty())]).filter(|(_, none)| !none).map(|(r, _)| r);
+    let each: Vec<bool> = cases.iter().map(|c| &c.run).chain(ends).map(|r| r.as_ref().is_none_or(|r| r.changed)).collect();
+    let runs = if each.is_empty() { 0 } else { each.len() + 1 };
+    let to_run = if as_is.is_none() || changed.is_some() { runs } else { each.iter().filter(|x| **x).count() };
     let ranked = as_is.as_ref().and_then(|b| b.measures.as_ref()).map(|b| ranked(&levers, b)).unwrap_or_default();
     Ok(ScheduleCasesView {
         name: o.name.clone(),
         base: as_is,
-        cases: cases.into_iter().map(|c| CaseView { run: of(CaseKind::Case, &c.name, &c.changes), name: c.name, changes: c.changes }).collect(),
+        cases,
         levers,
         changed,
+        runs,
+        to_run,
         coal,
         waste,
         ranked,

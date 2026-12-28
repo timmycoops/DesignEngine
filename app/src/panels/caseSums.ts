@@ -1,0 +1,285 @@
+/**
+ * The words and sums behind the Cases page (decision 0137, CL2): what a run came to against the scenario as it is, the levers
+ * by how much each moves it, how a change is said, and the rows an edit of the levers or the cases writes. Pure, so the app's
+ * tests read it without the page.
+ */
+import type { CaseChange, CaseNumbers, CasePlace, CaseRunView, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
+import type { MeasureKey } from '../workspace/casesSheet.ts';
+import { fmt } from './format.ts';
+
+export interface Rows {
+  columns: { name: string }[];
+  rows: string[][];
+}
+export const LEVER_COLUMNS = ['lever', 'part', 'where', 'column', 'how', 'low', 'high'];
+export const CASE_COLUMNS = ['case', 'change', 'part', 'where', 'column', 'how', 'to'];
+
+export const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const at = (t: Rows, name: string) => t.columns.findIndex((c) => same(c.name, name));
+const cell = (t: Rows, row: string[], name: string) => (row[at(t, name)] ?? '').trim();
+const put = (t: Rows, row: string[], values: Record<string, string>) => t.columns.map((c, i) => Object.entries(values).find(([k]) => same(k, c.name))?.[1] ?? row[i] ?? '');
+const blank = (t: Rows) => t.columns.map(() => '');
+
+// ---- What a run is judged by ------------------------------------------------------------------------------------------
+
+export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited'];
+export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks' };
+/** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead. */
+const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse' };
+
+/** A measure as this scenario writes it: its unit and how many decimals. */
+export interface Measure {
+  key: MeasureKey;
+  words: string;
+  unit: string;
+  over: number;
+}
+export function measureOf(view: ScheduleCasesView, key: MeasureKey): Measure {
+  const words = MEASURE_WORDS[key];
+  // Waste is in place, so a cubic metre of it is a BCM; a thousand of them written km3 would be cubic kilometres.
+  const said = view.base?.figures?.done.find((d) => view.waste.some((n) => same(n, d.name)))?.unit.trim() ?? '';
+  const waste = /^(|bcm|m3|m³)$/i.test(said) ? 'BCM' : said;
+  const of = (unit: string, base: number | null | undefined) => ((base ?? 0) >= 1e6 ? { key, words, unit: `k${unit}`, over: 1e3 } : { key, words, unit, over: 1 });
+  if (key === 'coal') return of('t', view.base?.measures?.coal);
+  if (key === 'waste') return of(waste, view.base?.measures?.waste);
+  if (key === 'ratio') return { key, words, unit: `${waste}/t`, over: 1 };
+  return { key, words, unit: key === 'finish' ? 'd' : 'h', over: 1 };
+}
+
+const DAY = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const dayWords = (stamp: string) => {
+  const t = Date.parse(`${stamp.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(t) ? stamp : DAY.format(t);
+};
+/** A number in a measure's unit; a small difference with a decimal. */
+const size = (m: Measure, v: number, apart = false) => {
+  const x = Math.abs(v / m.over);
+  return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || m.key !== 'coal' && m.key !== 'waste') ? 1 : 0);
+};
+const nothing = (m: Measure, d: number) => Number(size(m, d, true).replace(/,/g, '')) === 0;
+
+export const valueOf = (m: Measure, r: CaseRunView | null): number | null => (!r?.figures || !r.measures ? null : m.key === 'finish' ? r.figures.finish_hour / 24 : r.measures[m.key]);
+export function valueWords(m: Measure, r: CaseRunView | null): string {
+  const v = valueOf(m, r);
+  if (v === null || !r?.figures) return '–';
+  return m.key === 'finish' ? dayWords(r.figures.finish) : `${size(m, v)} ${m.unit}`;
+}
+/** How far a run is from the scenario as it is; none where either has no figure, or it ends with other tasks left undone. */
+export function apart(m: Measure, base: CaseRunView | null, r: CaseRunView | null): number | null {
+  if (m.key === 'finish') return r?.measures?.later ?? null;
+  const [a, b] = [valueOf(m, base), valueOf(m, r)];
+  return a === null || b === null ? null : b - a;
+}
+/** The same in words: `22 days later`, `154 kt more`, `no change`. */
+export function apartWords(m: Measure, d: number | null, base: CaseRunView | null = null, r: CaseRunView | null = null): string {
+  if (d === null) {
+    const left = (r?.figures?.undone ?? 0) - (base?.figures?.undone ?? 0);
+    return m.key === 'finish' && r?.figures && left !== 0 ? `${fmt(Math.abs(left))} ${left > 0 ? 'more' : 'fewer'} task${Math.abs(left) === 1 ? '' : 's'} left undone` : '–';
+  }
+  if (nothing(m, d)) return 'no change';
+  const n = size(m, d, true);
+  if (m.key === 'finish') return `${n} day${n === '1.0' || n === '1' ? '' : 's'} ${d < 0 ? 'sooner' : 'later'}`;
+  if (m.key === 'ratio') return `${n} ${m.unit} ${d > 0 ? 'higher' : 'lower'}`;
+  return `${n} ${m.unit} ${d > 0 ? 'more' : 'less'}`;
+}
+/** The same signed: `+22 d`, `−154`. */
+export const apartShort = (m: Measure, d: number | null) => (d === null ? '–' : nothing(m, d) ? '0' : `${d > 0 ? '+' : '−'}${size(m, d, true)}${m.key === 'finish' ? ' d' : ''}`);
+export const toneOf = (m: Measure, d: number | null): 'better' | 'worse' | '' => (d === null || nothing(m, d) || !MORE_IS[m.key] ? '' : d > 0 === (MORE_IS[m.key] === 'better') ? 'better' : 'worse');
+
+// ---- A change in words ------------------------------------------------------------------------------------------------
+
+const PARTS: Record<string, string> = { cycles: 'Cycle times', settings: 'Settings' };
+export const partWords = (part: string) => PARTS[part.trim().toLowerCase()] ?? `${part.trim().charAt(0).toUpperCase()}${part.trim().slice(1)}`;
+const minus = (w: string) => w.trim().replace(/^-/, '−');
+/** How far a change moves its number: `+10 %`, `−1`, `to 900`. */
+export function moveWords(how: string, to: string): string {
+  const w = to.trim();
+  if (!w) return '–';
+  const signed = /^[-−+]/.test(w) ? minus(w) : `+${w}`;
+  const h = how.trim().toLowerCase();
+  if (h === 'by %') return `${signed} %`;
+  if (h === 'by') return signed;
+  if (h === 'add like') return `add ${w}`;
+  return `to ${minus(w)}`;
+}
+/** A change in a few words, by its name and how far it goes: `Ultra class trucks −6`, `Add EX4`. */
+export const changeWords = (c: CaseChange) => {
+  const name = c.change?.trim() || placeWords(c);
+  return same(c.how ?? '', 'add like') ? (name.toLowerCase().includes((c.to ?? '').trim().toLowerCase()) ? name : `${name}, ${c.to}`) : `${name} ${moveWords(c.how ?? '', c.to ?? '')}`;
+};
+/** What an end of a lever does, its rows' moves joined. */
+export const endWords = (changes: CaseChange[]) => [...new Set(changes.map((c) => moveWords(c.how ?? '', c.to ?? '')))].join(', ') || '–';
+/** Where a change is made: `Rates · unit: EX1 · rate`. */
+export const placeWords = (c: Pick<CaseChange, 'part' | 'where' | 'column'>) => [partWords(c.part), c.where?.trim() || (same(c.part, 'settings') ? '' : 'every row'), c.column?.trim()].filter(Boolean).join(' · ');
+/** A lever's places, each once. */
+export const leverWhere = (l: LeverView) => [...new Set([...l.low_changes, ...l.high_changes].map(placeWords))].join('; ');
+/** Rows to pick between: `EX1 · Prestrip, this row`, `every EX1 row (3)`, `every row (7)`. */
+export function rowsWords(p: CasePlace, all: number, only: boolean): string {
+  if (p.on.length === 0 && (only || p.rows.length === all)) return all === 1 ? 'The one row there is' : p.rows.length === 1 ? 'This row' : `Every row (${fmt(all)})`;
+  const on = p.on.join(' · ');
+  return p.rows.length === 1 ? `${on || 'This row'}${on ? ', this row' : ''}` : `Every ${on} row (${fmt(p.rows.length)})`;
+}
+
+// ---- The levers -------------------------------------------------------------------------------------------------------
+
+export interface End {
+  run: CaseRunView | null;
+  words: string;
+  value: string;
+  d: number | null;
+  /** What it does, or why it can't be made or run. */
+  said: string[];
+  refused: string | null;
+}
+export interface LeverRow {
+  name: string;
+  where: string;
+  low: End;
+  high: End;
+  /** The most either end moves the measure. */
+  swing: number;
+  /** Whether either end isn't of what's set now. */
+  old: boolean;
+}
+const refusedOf = (said: ChangeSaid[], run: CaseRunView | null) => said.find((s) => s.refused)?.refused ?? (run && !run.changed ? run.refused : null);
+/** The levers, the one with the most say on a measure first, as the engine ranks them; those not run last, as written. */
+export function leverRows(view: ScheduleCasesView, m: Measure): LeverRow[] {
+  const end = (changes: CaseChange[], said: ChangeSaid[], run: CaseRunView | null): End => ({ run, words: endWords(changes), value: valueWords(m, run), d: apart(m, view.base, run), said: said.flatMap((s) => s.said ?? s.refused ?? []), refused: refusedOf(said, run) });
+  const order = view.ranked[m.key === 'finish' ? 'later' : m.key] ?? [];
+  const place = (n: string) => {
+    const k = order.findIndex((o) => same(o, n));
+    return k < 0 ? order.length : k;
+  };
+  return view.levers
+    .map((l, k) => {
+      const [low, high] = [end(l.low_changes, l.low_said, l.low), end(l.high_changes, l.high_said, l.high)];
+      const waits = (changes: CaseChange[], run: CaseRunView | null) => changes.length > 0 && (!run || run.changed);
+      return { k, name: l.name, where: leverWhere(l), low, high, swing: Math.max(Math.abs(low.d ?? 0), Math.abs(high.d ?? 0)), old: !!view.changed || waits(l.low_changes, l.low) || waits(l.high_changes, l.high) };
+    })
+    .sort((a, b) => place(a.name) - place(b.name) || a.k - b.k)
+    .map(({ k: _, ...r }) => r);
+}
+
+export type Said = { words: string; strong?: boolean }[];
+const strong = (words: string) => ({ words, strong: true });
+const plain = (words: string) => ({ words });
+export const wordsOf = (said: Said) => said.map((s) => s.words).join('');
+const lower = (w: string) => (/^[A-Z][a-z]/.test(w) ? w.charAt(0).toLowerCase() + w.slice(1) : w);
+const orList = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} or ${l[l.length - 1]}` : l[0]);
+/** Which lever moves the plan the most, and which hardly do: less than a fiftieth of it. */
+export function leverLead(rows: LeverRow[], m: Measure): Said {
+  const ran = rows.filter((r) => r.low.run?.figures || r.high.run?.figures);
+  if (!rows.length) return [plain('Add a lever to see what it moves.')];
+  if (!ran.length) return [plain('Run cases tries each lever low, then high, with everything else as it is.')];
+  const top = ran[0];
+  if (nothing(m, top.swing)) return [plain(`None of these moves ${lower(m.words)}.`)];
+  const ends = [top.low, top.high].filter((e) => e.d !== null).flatMap((e, k) => [plain(`${k ? ', ' : ': '}${e.words} gives `), strong(apartWords(m, e.d))]);
+  const none = ran.filter((r) => r.swing < top.swing / 50 || nothing(m, r.swing)).map((r) => r.name);
+  return [plain('This plan moves the most with '), strong(top.name), ...ends, plain(`.${none.length ? ` It hardly moves with ${orList(none)}.` : ''}`)];
+}
+
+// ---- Rows an edit writes ----------------------------------------------------------------------------------------------
+
+/** The rows of a lever or a case, by its name, from 0. */
+export const rowsNamed = (t: Rows, column: 'lever' | 'case', name: string) => t.rows.flatMap((r, k) => (same(cell(t, r, column), name) ? [k] : []));
+export const setRow = (t: Rows, row: number, values: Record<string, string>) => t.rows.map((r, k) => (k === row ? put(t, r, values) : r));
+export const renamed = (t: Rows, column: 'lever' | 'case', name: string, to: string) => t.rows.map((r) => (same(cell(t, r, column), name) ? put(t, r, { [column]: to }) : r));
+export const without = (t: Rows, column: 'lever' | 'case', name: string) => t.rows.filter((r) => !same(cell(t, r, column), name));
+export const addLever = (t: Rows, values: Record<string, string>) => [...t.rows, put(t, blank(t), values)];
+/** A change last in its case; a case with no changes yet has it on the row that names it. */
+export function addChange(t: Rows, name: string, values: Record<string, string>): string[][] {
+  const its = rowsNamed(t, 'case', name);
+  const bare = its.find((k) => !cell(t, t.rows[k], 'part') && !cell(t, t.rows[k], 'to'));
+  const row = put(t, blank(t), { ...values, case: name });
+  if (bare !== undefined) return t.rows.map((r, k) => (k === bare ? put(t, r, { ...values, case: name }) : r));
+  const to = its.length ? its[its.length - 1] + 1 : t.rows.length;
+  return [...t.rows.slice(0, to), row, ...t.rows.slice(to)];
+}
+/** A change taken out: a case's last leaves its name, so the case is still there with none. */
+export function removeChange(t: Rows, row: number): string[][] {
+  const name = cell(t, t.rows[row], 'case');
+  if (rowsNamed(t, 'case', name).length > 1) return t.rows.filter((_, k) => k !== row);
+  return t.rows.map((r, k) => (k === row ? put(t, blank(t), { case: name }) : r));
+}
+export function copied(t: Rows, name: string, to: string): string[][] {
+  const its = rowsNamed(t, 'case', name);
+  const last = its[its.length - 1] ?? t.rows.length - 1;
+  return [...t.rows.slice(0, last + 1), ...its.map((k) => put(t, t.rows[k], { case: to })), ...t.rows.slice(last + 1)];
+}
+/** A name not taken yet: the words, then with 2, 3… */
+export function freeName(words: string, taken: string[]): string {
+  let name = words;
+  for (let k = 2; taken.some((n) => same(n, name)); k++) name = `${words} ${k}`;
+  return name;
+}
+/** The next case's name: Case 1, Case 2… */
+export function nextCase(taken: string[]): string {
+  let k = 1;
+  while (taken.some((n) => same(n, `Case ${k}`))) k++;
+  return `Case ${k}`;
+}
+
+// ---- Picking a number -------------------------------------------------------------------------------------------------
+
+/** The columns of each part a change may be picked on, for the cells the pages mark to right-click; the engine's own list. */
+export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
+  rates: ['rate'],
+  equipment: ['count', 'arrives', 'leaves', 'fewest trucks'],
+  calendars: ['hours', 'availability', 'utilisation', 'count'],
+  downtime: ['hours', 'from', 'to'],
+  trucks: ['trucks', 'waste', 'coal'],
+  cycles: ['minutes'],
+  dependencies: ['lag', 'on'],
+  processes: ['on'],
+};
+/** What a cell that shows a number of the setup carries, so a right-click on it knows which; nothing on any other, or where
+ * its table hasn't that column yet. */
+export const numberCell = (part: string, row: number, column: string, t?: Pick<Rows, 'columns'> | null): Record<string, string> => (NUMBER_COLUMNS[part]?.some((c) => same(c, column)) && (!t || t.columns.some((c) => same(c.name, column))) ? { 'data-number': `${part}|${row}|${column.toLowerCase()}` } : {});
+export interface NumberAt {
+  part: string;
+  row: number;
+  column: string;
+}
+export function numberFrom(words: string | undefined): NumberAt | null {
+  const [part, row, column] = (words ?? '').split('|');
+  return part && column ? { part, row: Number(row), column } : null;
+}
+
+export type How = 'to' | 'by' | 'by %' | 'add like';
+export const HOW_WORDS: Record<How, string> = { to: 'To', by: 'Up or down by', 'by %': 'By a per cent', 'add like': 'Another like it' };
+const isDay = (w: string) => /^\d{4}-\d{2}-\d{2}/.test(w);
+const isNumber = (w: string) => w !== '' && Number.isFinite(Number(w));
+/** The words a switch or a setting may be; none where any will do. */
+export const choicesFor = (column: string): string[] => (same(column, 'on') ? ['no', 'yes'] : same(column, 'truck limit') ? ['off', 'on'] : same(column, 'truck share') ? ['soonest', 'evenly'] : []);
+/** How a cell may be changed: a word only to another, a day by days, a number, or what names one, any way. */
+export function howsFor(column: string, now: string): How[] {
+  if (choicesFor(column).length || !now.trim()) return ['to'];
+  return isDay(now) ? ['by', 'to'] : ['by %', 'by', 'to'];
+}
+/** What a change starts as: rates and cycle times 10 %, a calendar's shares 5 points, trucks 15 %, a day 30 days. */
+export function firstMove(column: string, now: string): { how: How; low: string; high: string } {
+  const hows = howsFor(column, now);
+  const n = Number(now);
+  if (hows.length === 1) return { how: 'to', low: '', high: choicesFor(column).find((c) => !same(c, now)) ?? '' };
+  if (isDay(now)) return { how: 'by', low: '-30', high: '30' };
+  if (same(column, 'availability') || same(column, 'utilisation')) return { how: 'by', low: '-5', high: isNumber(now) && n + 5 > 100 ? '' : '5' };
+  if (isNumber(now) && (same(column, 'trucks') || same(column, 'count') || same(column, 'fewest trucks'))) {
+    const by = Math.max(1, Math.round(n * 0.15));
+    return { how: 'by', low: n > by ? String(-by) : '', high: String(by) };
+  }
+  return { how: 'by %', low: '-10', high: '10' };
+}
+/** The rows a change picked on a cell starts on: what a truck carries is its fleet's, on each of its rows; else that row. */
+export const firstPlace = (column: string, places: CasePlace[]) => ((same(column, 'waste') || same(column, 'coal')) && places.length > 1 ? Math.max(0, places.findIndex((p) => p.on.length === 1 && p.rows.length > 1)) : 0);
+/** A lever's or a change's name from what it moves: `EX1 Prestrip rate`, `Every rate`. */
+export function nameFor(n: CaseNumbers, p: CasePlace | undefined, column: string, how: How, to: string): string {
+  if (how === 'add like') return to.trim() ? `Add ${to.trim()}` : 'Another unit';
+  if (same(n.part, 'settings')) return column.charAt(0).toUpperCase() + column.slice(1);
+  const on = (p?.on ?? []).filter((w) => !w.includes(':')).join(' ');
+  return on ? `${on} ${column}` : `Every ${column}`;
+}
+/** The rows of a table that hold every word typed, in any column. */
+export function rowsHolding(n: CaseNumbers, typed: string): number[] {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  return n.rows.flatMap((r, k) => (words.every((w) => r.some((c) => c.toLowerCase().includes(w))) ? [k] : []));
+}

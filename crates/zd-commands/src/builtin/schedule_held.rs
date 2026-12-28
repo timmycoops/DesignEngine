@@ -204,14 +204,22 @@ pub(crate) struct Checked {
     pub said: Vec<String>,
 }
 
-/// A setup whose check passes, read as what a run would use.
+/// A setup checked as far as its tasks and units, read as what a run would use.
 #[derive(Clone)]
 pub(crate) struct ReadySetup(Arc<Checked>);
 
 impl ReadySetup {
-    /// None where the check refuses.
+    /// What there is to show of it: none where the check couldn't get that far. It may still refuse a run, over a task no
+    /// unit may do or its trucks, so what runs it asks `to_run`.
     pub fn of(checked: Arc<Checked>) -> Option<ReadySetup> {
         checked.check.prepared.is_some().then_some(ReadySetup(checked))
+    }
+
+    /// To run: refused, as `schedule.run` refuses it, for anything its check does.
+    pub fn to_run(checked: Arc<Checked>) -> Result<ReadySetup, String> {
+        let refusal = checked.check.refusal();
+        let ready = checked.check.ready();
+        ReadySetup::of(checked).filter(|_| ready).ok_or(refusal)
     }
 }
 
@@ -219,7 +227,7 @@ impl Deref for ReadySetup {
     type Target = Prepared;
 
     fn deref(&self) -> &Prepared {
-        self.0.check.prepared.as_ref().expect("made only of a check that passes")
+        self.0.check.prepared.as_ref().expect("made only of a check that has it")
     }
 }
 
