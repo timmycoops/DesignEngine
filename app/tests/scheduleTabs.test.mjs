@@ -9,7 +9,7 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'reporting', 'output', 'blend', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'blend', 'play'],
   );
 });
 
@@ -41,6 +41,17 @@ test("the check's marks: how many to fix, a note, a tick, nothing where the chec
   assert.deepEqual(tabMark('equipment', lines, null, false), { mark: 'note', words: '!', tip: 'paths: paths said' });
   assert.deepEqual(tabMark('processes', lines, null, false), { mark: '', words: '', tip: '' });
   assert.deepEqual(tabMark('play', lines, null, true), { mark: '', words: '', tip: '' });
+});
+
+test('Trucks carries the cycle times too, and says when its run is old', () => {
+  assert.equal(tabOfPart('trucks'), 'trucks');
+  const lines = [line('trucks', true), line('cycles', false)];
+  assert.equal(tabMark('trucks', lines, null, true).mark, 'fix');
+  const ok = [line('trucks', true), line('cycles', true)];
+  assert.equal(tabMark('trucks', ok, null, true, null, { id: 'a', old: null }).mark, 'ok');
+  assert.deepEqual(tabMark('trucks', ok, null, true, null, { id: 'a', old: 'Rates has changed since' }), { mark: 'note', words: 'old', tip: 'Rates has changed since: Run it again' });
+  // Not run, there is no run to be old.
+  assert.equal(tabMark('trucks', ok, null, false, null, { id: 'a', old: 'x' }).mark, 'ok');
 });
 
 test('Output says not run, or the month the run is done; Reporting counts its fields or notes what it cannot read', () => {

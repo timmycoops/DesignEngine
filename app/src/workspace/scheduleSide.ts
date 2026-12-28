@@ -35,13 +35,14 @@ const tell = () => {
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
  * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
  */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'blend' | 'play';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'blend', 'play'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'results' | 'blend' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'results', 'blend', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Scenario',
   processes: 'Processes',
   equipment: 'Equipment',
   rates: 'Rates',
+  trucks: 'Trucks',
   paths: 'Paths',
   dependencies: 'Dependencies',
   groups: 'Groups',
@@ -56,12 +57,13 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
  * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
  * Reporting holds the periods and the fields as two sheets; Equipment holds the paths.
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'blend' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
   { id: 'equipment', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
   { id: 'rates', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'trucks', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
   { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
   { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
   { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields'], tip: 'The reporting periods the output is cut into, and the fields each task carries' },
@@ -106,8 +108,26 @@ export function publishBlend(next: BlendMark | null): void {
   for (const listener of blendListeners) listener();
 }
 
+/** The open scenario's trucks, for their tab (0136, TH2): what has changed since its run, if anything has. */
+export interface TrucksMark {
+  id: string;
+  old: string | null;
+}
+let trucks: TrucksMark | null = null;
+const trucksListeners = new Set<() => void>();
+export const trucksNow = (): TrucksMark | null => trucks;
+export function onTrucks(listener: () => void): () => void {
+  trucksListeners.add(listener);
+  return () => trucksListeners.delete(listener);
+}
+export function publishTrucks(next: TrucksMark): void {
+  if (trucks?.id === next.id && trucks.old === next.old) return;
+  trucks = next;
+  for (const listener of trucksListeners) listener();
+}
+
 /** The mark a tab carries from the scenario's check, and for Reporting and Output from its run. */
-export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null): TabMark {
+export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], results: ScheduleResultsView | null, ran: boolean, blend: BlendMark | null = null, trucks: TrucksMark | null = null): TabMark {
   if (tab === 'play') return NO_MARK;
   if (tab === 'blend') {
     if (!blend || !blend.given) return NO_MARK;
@@ -139,6 +159,7 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
   const note = mine.filter((l) => !l.ok && !l.refuses);
   if (fix.length) return { mark: 'fix', words: String(fix.length), tip: fix.map((l) => `${l.title}: ${l.said}`).join('\n') };
   if (note.length) return { mark: 'note', words: '!', tip: note.map((l) => `${l.title}: ${l.said}`).join('\n') };
+  if (tab === 'trucks' && ran && trucks?.old) return { mark: 'note', words: 'old', tip: `${trucks.old}: Run it again` };
   return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
 }
 
@@ -201,8 +222,8 @@ export function partOfCheck(line: { part: string }): ScenarioPart | null {
   if (line.part === 'sorts') return 'groups';
   // The sets and the shared names are what the dependencies are written with (0134).
   if (line.part === 'sets' || line.part === 'names') return 'dependencies';
-  // Trucks and cycle times are picked under Settings and filled in on Tables until they have a page (0136, TH2).
-  if (line.part === 'trucks' || line.part === 'cycles') return 'settings';
+  // The cycle times are a sheet of the Trucks page (0136, TH2).
+  if (line.part === 'cycles') return 'trucks';
   // What it's blended with is the Blend page's (0135).
   if (['products', 'prices', 'feed', 'plant', 'stockpiles', 'washability'].includes(line.part)) return 'blend';
   return (SCENARIO_PARTS as readonly string[]).includes(line.part) ? (line.part as ScenarioPart) : null;

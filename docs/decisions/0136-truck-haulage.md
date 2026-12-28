@@ -64,7 +64,6 @@ couldn't finish in time, short of trucks, as it does without them.
     Python has them under `trucks` in `output_periods`.
   - The check has a line for trucks and cycle times. It refuses only with the limit on.
   - A task is cut at a period's end by the hours it was dug, so a month has the tonnes the trucks let it have.
-  - Trucks and cycle times are picked under Settings and filled in on Tables until their page is built (TH2).
 
   Tests: 17 cases by hand in the engine, to a billionth of an hour and a millionth of a BCM or tonne; more trucks than are wanted
   gives the schedule with no limit, to the bit; truck hours never pass what there were; quantities add back. Through the
@@ -85,9 +84,8 @@ couldn't finish in time, short of trucks, as it does without them.
   | On, short, three diggers leaving | 4.0 s | not timed |
 
 - **Steady trucks** (branch `schedule/steady-trucks`, TH2a): `truck_share` on `schedule.set` and `schedule.run` (`soonest` or
-  `evenly`), `fewest trucks` on Equipment, and `schedule_steady_trucks`, in Python `steady_trucks(scenario, fleet, days)`. The output
+  `evenly`), `fewest trucks` on Equipment, and `schedule_steady_trucks`, in Python `steady_trucks(scenario, fleet, days, share, also)`. The output
   has each task's place in line and when it was needed by, and the run says how much later it ends than with no limit.
-  The page is TH2b.
 
   Tests: 6 more by hand in the engine: who goes first and when each is done, by what waits and not the order dug; what's
   needed worked back through waste in front, with a lag and part way through; a digger with too few trucks standing; and the
@@ -110,6 +108,30 @@ couldn't finish in time, short of trucks, as it does without them.
 
   Timings, release, the same 280,000 tasks: limit off 3.5 s; needed soonest with trucks to spare 4.0 s, short all the way 4.1 s, short
   with three diggers leaving 4.2 s; evenly short 3.6 s. The fewest steady trucks, 13 whole runs side by side, 4.3 s.
+
+- **The Trucks page** (branch `schedule/trucks-page`, TH2b), a tab after Rates, as agreed on its picture:
+  - **Result**: trucks by month (by quarter or year on a long schedule) used and short against how many there were, as a
+    chart or a table; what each digger's hours went on; coal so far against no limit. With the limit off it says how far the
+    number wanted swings.
+  - **Fleets**: the fewest trucks to hold within 3, 7, 14 or 30 days of no limit, both ways of sharing, and Use to set it; each
+    fleet's dates, calendar and loads; who loads them, their place in line, the fewest trucks each is worth running with, and
+    the trucks that keep each busy.
+  - **Cycle times**: the table read top down with what each row fits. Blocks with no time are rows of their own, to type on.
+    What each process loads is under it.
+  - The limit is switched on the ribbon. What has changed since the run is said on the page and on the tab. Run stays on
+    the page.
+
+  Three questions the page asks, all worked out beside the app with nothing written: `schedule_trucks_page` (what each row fits,
+  what keeps each digger busy, blocks with no time, whether the run is old), `schedule_no_limit` (once a run) and
+  `schedule_steady_trucks`. The steady numbers are found again by themselves after an edit while they take under 1.5 s,
+  otherwise when asked.
+
+  Tests: what each row fits, what keeps each digger busy and the blocks with no time, by hand in the engine and through the
+  commands; no limit the same whether the switch is on or off; the page's sums and words, 18 cases by hand. The whole page is
+  driven by `--trucks` on a made-up pit of 96 blocks, held to the engine's own figures. There 19 trucks held from start to
+  finish end the same day as no limit, which wants 29 at its busiest; shared evenly it takes 26.
+
+  Timings, release, the same 280,000 tasks: what the page asks after an edit 0.11 s, no limit 0.31 s once a run.
 
 ## Known limits
 

@@ -52,7 +52,7 @@ export const Pill = ({ tone, children }: { tone: keyof typeof PILLS; children: R
   </span>
 );
 /** A box kept when it's left or Enter is pressed; Esc puts it back. */
-export function Box({ value, label, numeric = true, placeholder, onCommit }: { value: string; label: string; numeric?: boolean; placeholder?: string; onCommit: (value: string) => void }) {
+export function Box({ value, label, numeric = true, placeholder, list, onCommit }: { value: string; label: string; numeric?: boolean; placeholder?: string; list?: string; onCommit: (value: string) => void }) {
   const [text, setText] = useState(value);
   // Taken up as it's drawn, not after: an effect would undo what's typed as the box first shows.
   const [was, setWas] = useState(value);
@@ -67,6 +67,7 @@ export function Box({ value, label, numeric = true, placeholder, onCommit }: { v
       label={label}
       numeric={numeric}
       placeholder={placeholder}
+      list={list}
       className="border-input"
       edited={text !== value}
       onBlur={(e) => {

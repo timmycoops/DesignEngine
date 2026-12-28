@@ -6,7 +6,7 @@ use zd_core::{ObjectId, Project};
 use zd_sched::calendar::when;
 use zd_sched::Prepared;
 
-use super::schedule::days_said;
+use super::schedule::{days_said, share_from};
 use super::schedule_held::SetupCache;
 use super::schedule_setup::checked_setup;
 
@@ -60,18 +60,20 @@ fn fleet_at(ready: &Prepared, fleet: &str) -> Result<usize, String> {
 
 /// The fewest of a scenario's `fleet` (its only one when empty) that can be held from start to finish and end within each
 /// of `days` of when it would with no limit, whatever its own numbers and whether or not its limit is on. Its other fleets
-/// limit it as they are.
-pub fn schedule_steady_trucks(held: &SetupCache, project: &Project, id: ObjectId, fleet: &str, days: &[f64]) -> Result<SteadyTrucks, String> {
+/// limit it as they are. Trucks go as `share` says (`soonest` or `evenly`), the scenario's own way when empty; the numbers in
+/// `also` are run too, whatever they give.
+pub fn schedule_steady_trucks(held: &SetupCache, project: &Project, id: ObjectId, fleet: &str, share: &str, days: &[f64], also: &[usize]) -> Result<SteadyTrucks, String> {
     let started = std::time::Instant::now();
     let (o, _, _, ready) = checked_setup(held, project, id)?;
     let named = |e: String| format!("{}: {e}", o.name);
     let at = fleet_at(&ready, fleet).map_err(named)?;
-    let s = zd_sched::steady_fleet(&ready, at, days).map_err(named)?;
     let haulage = ready.haulage.as_ref().expect("read above");
+    let share = if share.trim().is_empty() { haulage.share } else { share_from(share).map_err(|e| named(e.to_string()))? };
+    let s = zd_sched::steady_fleet(&ready, at, share, days, also).map_err(named)?;
     let day = |t: f64| when(ready.line.at(t));
     Ok(SteadyTrucks {
         fleet: haulage.fleets[at].name.clone(),
-        share: haulage.share.word(),
+        share: share.word(),
         no_limit: day(s.free_end),
         busiest: s.busiest,
         fewest: s.fewest.into_iter().map(|(days, trucks)| SteadyWithin { days, trucks }).collect(),

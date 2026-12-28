@@ -12,7 +12,7 @@ use crate::calendar::UnitClock;
 use crate::sequence::{Event, sequence_free, sequence_in_line};
 use crate::setup::Prepared;
 use crate::side_by_side;
-use crate::trucks::TruckShare;
+use crate::trucks::{Haulage, TruckShare};
 
 /// The most numbers of trucks tried a first time; those between the one that's enough and the one that isn't come after.
 const FIRST_TRIED: usize = 16;
@@ -73,14 +73,16 @@ fn busiest(events: &[&Event], clocks: &[UnitClock], one: &UnitClock, end: f64) -
 }
 
 /// How few of a fleet's trucks, the same number from start to finish, end the schedule within each of `days` of when it
-/// would with no limit. Refused where the setup's trucks don't read, or nothing in the schedule loads the fleet.
-pub fn steady_fleet(ready: &Prepared, fleet: usize, days: &[f64]) -> Result<Steady, String> {
+/// would with no limit, its trucks shared as `share` says. The numbers in `also` are tried too, whatever they give. Refused
+/// where the setup's trucks don't read, or nothing in the schedule loads the fleet.
+pub fn steady_fleet(ready: &Prepared, fleet: usize, share: TruckShare, days: &[f64], also: &[usize]) -> Result<Steady, String> {
     if days.is_empty() || days.iter().any(|d| !d.is_finite() || *d < 0.0) {
         return Err("days later than no limit are 0 or more".into());
     }
-    let haulage = ready.haulage.as_deref().ok_or("its trucks and cycle times don't read yet")?;
+    let mut haulage: Haulage = ready.haulage.as_deref().ok_or("its trucks and cycle times don't read yet")?.clone();
+    haulage.share = share;
     let (plan, reach, clocks, line) = (&*ready.plan, &ready.reach, &ready.clocks[..], &ready.line);
-    let free = sequence_free(plan, reach, clocks, line, Some(haulage));
+    let free = sequence_free(plan, reach, clocks, line, Some(&haulage));
     let free_end = free.end();
     let name = &haulage.fleets[fleet].name;
     let one = &haulage.fleets[fleet].one;
@@ -89,7 +91,7 @@ pub fn steady_fleet(ready: &Prepared, fleet: usize, days: &[f64]) -> Result<Stea
         return Err(format!("nothing in the schedule loads {name}"));
     }
     let busiest = busiest(&on, clocks, one, free_end);
-    let order = (haulage.share == TruckShare::Soonest).then(|| haulage.in_line(plan, &free.events, clocks));
+    let order = (share == TruckShare::Soonest).then(|| haulage.in_line(plan, &free.events, clocks));
 
     let run = |trucks: usize| -> SteadySize {
         let h = haulage.steady(fleet, trucks);
@@ -133,6 +135,9 @@ pub fn steady_fleet(ready: &Prepared, fleet: usize, days: &[f64]) -> Result<Stea
         }
         try_all(more, &mut tried);
     }
+    // Once it's settled, so one far off doesn't have every number between tried.
+    let asked: std::collections::BTreeSet<usize> = also.iter().copied().filter(|n| *n > 0 && !tried.contains_key(n)).collect();
+    try_all(asked.into_iter().collect(), &mut tried);
     let fewest = days.iter().map(|&d| (d, tried.values().find(|s| within(s, d)).map(|s| s.trucks))).collect();
     Ok(Steady { free_end, busiest, tried: tried.into_values().collect(), fewest })
 }

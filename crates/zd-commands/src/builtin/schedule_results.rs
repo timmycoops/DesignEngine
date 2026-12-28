@@ -117,6 +117,8 @@ pub struct PeriodsView {
 /// (none in a period they work no hours), and the operating hours each unit waited.
 #[derive(Debug, Clone, Serialize)]
 pub struct PeriodTrucksView {
+    /// How many trucks each fleet had, on average.
+    pub trucks: Vec<Vec<Option<f64>>>,
     pub there: Vec<Vec<f64>>,
     pub used: Vec<Vec<f64>>,
     pub short: Vec<Vec<f64>>,
@@ -284,7 +286,7 @@ pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingR
 
 /// A set of periods and the output cut into them, as the view has them.
 fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
-    let trucks = trucks.map(|t| PeriodTrucksView { there: t.there, used: t.used, short: t.short, wanted: t.wanted, waited: t.waited });
+    let trucks = trucks.map(|t| PeriodTrucksView { trucks: t.trucks, there: t.there, used: t.used, short: t.short, wanted: t.wanted, waited: t.waited });
     PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug, fields, trucks }
 }
 

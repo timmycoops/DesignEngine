@@ -115,6 +115,8 @@ pub struct Prepared {
     pub clocks: Vec<UnitClock>,
     /// Its trucks (0136), where it has fleets and cycle times that read, and whether they limit it.
     pub haulage: Option<Arc<Haulage>>,
+    /// Its trucks as their tables read, though a unit has no fleet or a block no cycle time: what the Trucks page shows.
+    pub trucks_read: Option<Arc<Haulage>>,
     pub truck_limit: bool,
 }
 
@@ -259,7 +261,7 @@ fn unit_words(plan: &Plan, p: usize) -> String {
 
 /// Where some tasks are, in the fewest filter words that keep their blocks; none where the table has no strip and block
 /// levels or the words can't say them.
-fn where_tasks(table: &Table, plan: &Plan, tasks: &[usize]) -> Option<String> {
+pub fn where_tasks(table: &Table, plan: &Plan, tasks: &[usize]) -> Option<String> {
     let levels = table.level_names();
     let (strip, block) = crate::tasks::strip_and_block(&levels).ok()?;
     let words = table.level_words();
@@ -627,7 +629,7 @@ impl CheckBase {
         lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
         let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
-        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks, haulage: haulage.and_then(Result::ok), truck_limit: self.truck_limit };
+        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks, trucks_read: self.haulage.as_ref().and_then(|h| h.as_ref().ok().cloned()), haulage: haulage.and_then(Result::ok), truck_limit: self.truck_limit };
         let rules = rule_links(Some(&prepared.plan));
         Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), looped: None, capacity, unit_hours, rules }
     }

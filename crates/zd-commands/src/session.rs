@@ -599,6 +599,11 @@ impl Session {
         &self.setups
     }
 
+    /// The same to hold while the session is let go: long work on [`Session::shared`]'s project.
+    pub fn shared_setups(&self) -> Arc<SetupCache> {
+        self.setups.clone()
+    }
+
     /// The project as it stands, shared and not copied, to read off the session while it carries on (decision 0060).
     pub fn shared_project(&self) -> Arc<Project> {
         self.project.clone()

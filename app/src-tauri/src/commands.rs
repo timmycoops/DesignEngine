@@ -374,6 +374,37 @@ pub async fn schedule_try_prices(schedule: ObjectId, by: String, product: String
     .await?
 }
 
+/// What the Trucks page shows beside its tables and its run (0136, TH2): worked out on the project as it is, the app not held.
+#[tauri::command]
+pub async fn schedule_trucks_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TrucksPageView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_trucks_page(setups, project, schedule)).await
+}
+
+/// A scenario's schedule with no truck limit by month, to hold its run against; nothing is written (0136, TH2).
+#[tauri::command]
+pub async fn schedule_no_limit(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::NoLimitView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_no_limit(setups, project, schedule)).await
+}
+
+/// The fewest trucks a fleet can hold and end within so many days of no limit, the numbers in `also` tried too; nothing is
+/// written (0136).
+#[tauri::command]
+pub async fn schedule_steady_trucks(schedule: ObjectId, fleet: String, share: String, days: Vec<f64>, also: Vec<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::SteadyTrucks, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_steady_trucks(setups, project, schedule, &fleet, &share, &days, &also)).await
+}
+
+/// Work on a schedule that only reads, with the app let go while it's done.
+async fn aside<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, work: impl FnOnce(&zd_commands::builtin::SetupCache, &zd_core::Project) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    blocking(move || {
+        let (setups, project) = {
+            let app = app.lock();
+            (app.session.shared_setups(), app.session.shared())
+        };
+        work(&setups, &project).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
 /// Rows a page shows written as a CSV, to a path the save dialog gave (CB2), which has asked before replacing a file.
 #[tauri::command]
 pub async fn write_csv(path: String, text: String) -> Result<(), String> {
@@ -3131,6 +3162,8 @@ pub struct BenchConfig {
     release_logic: Option<String>,
     /// With `--blend`, the Blend page driven on a made-up pit it makes itself (0135, CB2).
     blend: bool,
+    /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
+    trucks: bool,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
     dependency_pad: Option<String>,
     /// With `--ready <project.zdp>`, Ready for a schedule driven on Build and the Tables list (Build a table plan, 5b).
@@ -3210,6 +3243,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
+        trucks: args.iter().any(|a| a == "--trucks"),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
