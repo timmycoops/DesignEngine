@@ -8,7 +8,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{schedule_path_tasks, schedule_period_trace, schedule_results, schedule_setup, schedule_steady_trucks};
+use zd_commands::builtin::{schedule_path_tasks, schedule_no_limit, schedule_period_trace, schedule_results, schedule_setup, schedule_steady_trucks, schedule_trucks_page};
 use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -206,6 +206,51 @@ fn a_block_with_no_cycle_time_stops_the_run_and_a_copy_has_its_own_trucks() {
     run(&mut s, id);
 }
 
+/// The Trucks page of the mine above: 10 loads an hour on 30 minutes keep 5 trucks busy, and with no limit it's done at 40 h,
+/// 24,000 t of it in January, where 4 trucks dug 19,200.
+#[test]
+fn the_trucks_page_has_what_each_row_fits_and_the_schedule_with_no_limit() {
+    let mut s = session();
+    let id = mine(&mut s);
+    limit(&mut s, id, true);
+    let page = |s: &Session| schedule_trucks_page(s.setups(), s.project(), id).unwrap();
+    let p = page(&s);
+    assert!(p.read && p.missing.is_empty() && p.stale.is_none() && p.fleets == ["793F"], "{p:?}");
+    let l = &p.loading[0];
+    assert_eq!((l.unit.as_str(), l.process.as_str(), l.load, l.fleet.as_deref()), ("LD1", "Coal dig", "coal", Some("793F")));
+    for (got, hand) in [(l.rate, 1000.0), (l.loads.unwrap(), 10.0), (l.minutes.unwrap(), 30.0), (l.trucks.unwrap(), 5.0)] {
+        near(got, hand, 1e-9);
+    }
+    assert_eq!((p.rows.len(), p.rows[0].row, p.rows[0].blocks, p.rows[0].least), (1, 1, 1, Some(30.0)));
+
+    run(&mut s, id);
+    let before = s.project().generation();
+    let free = schedule_no_limit(s.setups(), s.project(), id).unwrap();
+    near(free.end_hour, 40.0, 1e-6);
+    assert_eq!((free.labels.len(), free.undone, free.processes[0].as_str(), free.end.as_str()), (2, 0, "Coal dig", "2027-02-01 16:00"));
+    near(free.done[0][0], 24_000.0, 1e-3);
+    near(free.done[0][1], 16_000.0, 1e-3);
+    assert_eq!(s.project().generation(), before, "nothing written");
+    assert_eq!(page(&s).stale, None);
+
+    // A number changed: the run isn't what's set. A cycle time taken out: the block is named with the limit on or off.
+    let trucks = named(&s, "Base trucks");
+    rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["793F", "", "6", "", "", "100"]]);
+    assert_eq!(page(&s).stale.as_deref(), Some("Base trucks has changed since"));
+    let cycles = named(&s, "Base cycle times");
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "seam: L", "", "", "30"]]);
+    for on in [false, true] {
+        limit(&mut s, id, on);
+        let p = page(&s);
+        let m = &p.missing[0];
+        assert_eq!((m.process.as_str(), m.blocks, m.place.as_deref(), m.from.as_deref()), ("Coal dig", 1, Some("strip: S1; block: B1"), None));
+        assert!(m.units == ["LD1"] && p.rows[0].blocks == 0 && p.loading[0].trucks.is_none(), "{p:?}");
+    }
+    // One read from a table that doesn't read says no more than that.
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "", "", "", "-5"]]);
+    assert!(!page(&s).read);
+}
+
 /// Two strips of 16,000 BCM of waste, EX1 on one and EX2 on the other at 1,000 BCM/h and 5 trucks each, and 4,000 t of coal
 /// behind each on LD1 at 500 t/h and 2 trucks, round the clock from 31 January. With no limit the waste is done at 16 h, the
 /// coal at 24 and 32. On 5 trucks sent to what's needed soonest, EX1 has them to 16 h, then EX2 what the coal leaves, 3 of
@@ -257,14 +302,19 @@ fn trucks_go_to_the_waste_needed_soonest_and_the_fewest_are_found() {
     // The fewest held all the way, asked with nothing written: 10 at once with no limit; 8 do as well (9.6 h dug by 16, done
     // at 22.4, before its coal at 24).
     let before = s.project().generation();
-    let found = schedule_steady_trucks(s.setups(), s.project(), id, "", &[0.0, 0.5]).unwrap();
+    let found = schedule_steady_trucks(s.setups(), s.project(), id, "", "", &[0.0, 0.5], &[]).unwrap();
     assert_eq!((found.busiest, found.fleet.as_str(), found.no_limit.as_str()), (10, "793F", "2027-02-01 08:00"));
     assert_eq!(found.fewest.iter().map(|w| w.trucks).collect::<Vec<_>>(), [Some(8), Some(5)]);
     assert!(found.said()[2].contains("Within 0.5 days: 5 trucks all the way"), "{:?}", found.said());
+    // Shared evenly instead, asked for alone: at the start each digger wants 5, so it takes all 10. A number that's far too few
+    // is run when it's asked for.
+    let even = schedule_steady_trucks(s.setups(), s.project(), id, "", "evenly", &[0.0], &[3]).unwrap();
+    assert_eq!((even.share, even.fewest[0].trucks, even.tried[0].trucks), ("evenly", Some(10), 3));
+    assert!(schedule_steady_trucks(s.setups(), s.project(), id, "", "nearest", &[0.0], &[]).is_err());
     assert_eq!(s.project().generation(), before);
-    let e = schedule_steady_trucks(s.setups(), s.project(), id, "797", &[3.0]).unwrap_err();
+    let e = schedule_steady_trucks(s.setups(), s.project(), id, "797", "", &[3.0], &[]).unwrap_err();
     assert!(e.contains("it has no fleet 797: 793F"), "{e}");
-    assert!(schedule_steady_trucks(s.setups(), s.project(), id, "", &[-1.0]).is_err());
+    assert!(schedule_steady_trucks(s.setups(), s.project(), id, "", "", &[-1.0], &[]).is_err());
 
     // Shared evenly it's another schedule, so the one run is out of date till it's run again.
     let stale = |s: &Session| schedule_path_tasks(s.setups(), s.project(), id, "LD1", None, None, 100).unwrap().stale;
@@ -337,13 +387,20 @@ fn timing_a_large_mine_on_its_trucks() {
         finish.push(r.end_hour);
     }
     assert!(finish[1] == finish[0] && finish[2] > finish[0] && finish[3] > finish[0], "{finish:?}");
+    // What the Trucks page asks beside its tables, on the run just made: read again after each edit, and once a run.
+    let started = std::time::Instant::now();
+    let page = schedule_trucks_page(s.setups(), s.project(), id).unwrap();
+    let read = started.elapsed().as_millis();
+    let free = schedule_no_limit(s.setups(), s.project(), id).unwrap();
+    println!("trucks page: {read} ms, no limit {:.0} ms", free.ms);
+    assert!(page.read && page.missing.is_empty() && page.rows.len() == 1 && free.end_hour == finish[0]);
     // The other fleet with enough, so what's found is this one's.
     rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["Big", "", "22", "Haul", "120", "180"], &["Small", "", "60", "Haul", "90", "130"]]);
     for share in ["evenly", "soonest"] {
         if share == "soonest" {
             s.run("schedule.set", json!({ "schedule": id, "truck_share": share })).unwrap();
         }
-        let found = schedule_steady_trucks(s.setups(), s.project(), id, "Big", &[7.0, 30.0]).unwrap();
+        let found = schedule_steady_trucks(s.setups(), s.project(), id, "Big", "", &[7.0, 30.0], &[]).unwrap();
         println!("steady trucks, {share}: {:.0} ms, {} numbers tried, {}", found.ms, found.tried.len(), found.said().join(" | "));
     }
 

@@ -1122,6 +1122,8 @@ export interface PeriodsView {
  * unit going, `[fleet][period]`; the operating hours each unit waited, `[unit][period]`.
  */
 export interface PeriodTrucksView {
+  /** How many trucks there were, on average; none in a period they work no hours. */
+  trucks: (number | null)[][];
   there: number[][];
   used: number[][];
   short: number[][];
@@ -1340,6 +1342,45 @@ export interface BlendTries {
   ms: number;
 }
 export const scheduleTryPrices = (schedule: string, by: string, product: string, prices: number[]) => invoke<BlendTries>('schedule_try_prices', { schedule, by, product, prices });
+/** What the Trucks page shows beside its tables and its run (0136, TH2). */
+export interface TrucksPageView {
+  /** Whether its trucks and cycle times read as tables; the check says why not. */
+  read: boolean;
+  fleets: string[];
+  /** Each unit's loading of each process it digs into trucks. */
+  loading: { unit: string; process: string; load: 'waste' | 'coal'; fleet: string | null; priority: number; rate: number; loads: number | null; minutes: number | null; trucks: number | null }[];
+  /** The blocks each cycles row (from 1) gives a time to, its shortest and its longest. */
+  rows: { row: number; blocks: number; least: number | null; most: number | null }[];
+  /** Blocks with no cycle time: from what day, who digs them, and where in filter words. */
+  missing: { process: string; from: string | null; units: string[]; blocks: number; place: string | null }[];
+  /** What has changed since the run. */
+  stale: string | null;
+}
+export const scheduleTrucksPage = (schedule: string) => invoke<TrucksPageView>('schedule_trucks_page', { schedule });
+/** A scenario's schedule with no truck limit, by month: `done[process][month]`; nothing is written. */
+export interface NoLimitView {
+  end: string;
+  end_hour: number;
+  undone: number;
+  labels: string[];
+  edges: number[];
+  processes: string[];
+  done: number[][];
+  ms: number;
+}
+export const scheduleNoLimit = (schedule: string) => invoke<NoLimitView>('schedule_no_limit', { schedule });
+/** The fewest trucks a fleet can hold the whole way and end within each of `days` of no limit; nothing is written. */
+export interface SteadyTrucks {
+  fleet: string;
+  share: 'soonest' | 'evenly';
+  no_limit: string;
+  busiest: number;
+  fewest: { days: number; trucks: number | null }[];
+  /** Every number tried, fewest first: `later` in days, `waited` in hours, `used` a share of the fleet's hours. */
+  tried: { trucks: number; finish: string; later: number; undone: number; waited: number; used: number }[];
+  ms: number;
+}
+export const scheduleSteadyTrucks = (schedule: string, fleet: string, share: 'soonest' | 'evenly', days: number[], also: number[]) => invoke<SteadyTrucks>('schedule_steady_trucks', { schedule, fleet, share, days, also });
 /** Rows as a CSV written to a path the save dialog gave. */
 export const writeCsv = (path: string, text: string) => invoke<void>('write_csv', { path, text });
 /** One source's coal by density, in a period by its label or, with none, over the run. */
@@ -3389,6 +3430,8 @@ export interface BenchConfig {
   release_logic: string | null;
   /** The Blend page driven on a made-up pit (0135, CB2). */
   blend: boolean;
+  /** The Trucks page driven on a made-up pit (0136, TH2). */
+  trucks: boolean;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
   dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */

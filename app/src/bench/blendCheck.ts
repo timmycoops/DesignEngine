@@ -146,7 +146,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 10);
+  await until(() => all('[data-slot="scenario-tab"]').length === 11);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
   expect('Blend is a tab between Output and Play', tabs.endsWith('output,blend,play'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="blend"]')?.click();

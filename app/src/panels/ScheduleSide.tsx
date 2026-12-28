@@ -15,7 +15,7 @@ import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
-import { blendNow, onBlend, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
+import { blendNow, onBlend, onTrucks, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
@@ -279,12 +279,13 @@ function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | nu
   const focus = useSyncExternalStore(onPicked, focusNow);
   const check = useSyncExternalStore(onCheck, checkNow);
   const blend = useSyncExternalStore(onBlend, blendNow);
+  const trucks = useSyncExternalStore(onTrucks, trucksNow);
   const lines = schedule && check?.id === schedule.id ? check.lines : [];
   const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
   return (
     <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
       {SCHEDULE_TABS.map((t) => {
-        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null) : { mark: '' as const, words: '', tip: '' };
+        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null, trucks?.id === schedule.id ? trucks : null) : { mark: '' as const, words: '', tip: '' };
         const lit = t.id === on;
         return (
           <button

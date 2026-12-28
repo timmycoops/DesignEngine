@@ -624,7 +624,7 @@ fn a_digger_with_too_few_trucks_stands_unless_it_is_first() {
 /// with 7, 3.2 by then and done at 12.8, 0.8 later; 6, 3.2 later; 5, 5.6; 4, 10. Evenly 9 end 0.89 later and 8 end 2.
 #[test]
 fn the_fewest_steady_trucks_are_found_by_running_them() {
-    let steady = |share, days: &[f64]| steady_fleet(&two_strips("60", share, 24.0).check().prepared.unwrap(), 0, days).unwrap();
+    let steady = |share, days: &[f64]| steady_fleet(&two_strips("60", TruckShare::Evenly, 24.0).check().prepared.unwrap(), 0, share, days, &[]).unwrap();
     let s = steady(TruckShare::Soonest, &[0.0, 1.0, 4.0, 6.0, 10.0]);
     assert_eq!((s.free_end, s.busiest), (16.0 * 24.0, 10));
     assert_eq!(s.fewest, [(0.0, Some(8)), (1.0, Some(7)), (4.0, Some(6)), (6.0, Some(5)), (10.0, Some(4))]);
@@ -651,7 +651,7 @@ fn the_number_found_does_it_and_one_fewer_does_not() {
         c.calendars = vec![["Site", "2027-01-01", "20", "85"], ["Haul", "2027-01-01", "22", "90"]];
         c.trucks[0][3] = "Haul";
         c.share = share;
-        let s = steady_fleet(&c.check().prepared.unwrap(), 0, &[1.0, 3.0]).unwrap();
+        let s = steady_fleet(&c.check().prepared.unwrap(), 0, share, &[1.0, 3.0], &[]).unwrap();
         for (days, n) in &s.fewest {
             let n = n.unwrap();
             for trucks in [n, n - 1] {
@@ -663,13 +663,46 @@ fn the_number_found_does_it_and_one_fewer_does_not() {
             }
         }
         c.downtime = vec![["Trucks", "2027-01-02", "2027-01-20"]];
-        let s = steady_fleet(&c.check().prepared.unwrap(), 0, &[1.0]).unwrap();
+        let s = steady_fleet(&c.check().prepared.unwrap(), 0, share, &[1.0], &[]).unwrap();
         assert_eq!(s.fewest, [(1.0, None)]);
     }
     let mut c = case(&[(8_000.0, 0.0)], "4");
     c.units[0][1] = "none";
     c.units[1][1] = "none";
     c.limit = false;
-    let none = steady_fleet(&c.check().prepared.unwrap(), 0, &[3.0]).unwrap_err();
+    let none = steady_fleet(&c.check().prepared.unwrap(), 0, TruckShare::Evenly, &[3.0], &[]).unwrap_err();
     assert!(none.contains("nothing in the schedule loads Trucks"), "{none}");
+}
+
+/// What the Trucks page shows. EX1 digs 10,000 and 30,000 BCM at 1,000 BCM/h into 100 BCM trucks, 20 minutes on strip 1 and 40
+/// on strip 2: 10 loads an hour, 35 minutes a load on average, so 5.833 trucks. LD1's coal is 24 minutes until 5 January, then
+/// 30 on strip 1 alone: strip 2's 5,000 t has no time from the 5th, though it's dug before then with no limit.
+#[test]
+fn a_page_says_what_each_row_fits_and_what_keeps_each_digger_busy() {
+    let mut c = case(&[(10_000.0, 4_000.0), (30_000.0, 5_000.0)], "10");
+    c.cycles = vec![["", "Waste dig", "strip: 1", "", "", "20"], ["", "Waste dig", "", "", "", "40"], ["", "Coal dig", "", "", "2027-01-04", "24"], ["LD1", "Coal dig", "strip: 1", "", "", "30"]];
+    let checked = c.check();
+    assert!(!checked.ready() && checked.refusal().contains("Coal dig: 1 task with no cycle time from 2027-01-05 (LD1)"), "{}", checked.refusal());
+    let at = checked.prepared.unwrap();
+    assert!(at.haulage.is_none(), "not run on");
+    let h = at.trucks_read.unwrap();
+    let rows: Vec<_> = h.row_fits(&at.plan, &at.reach).into_iter().map(|r| (r.row, r.blocks, r.minutes.unwrap())).collect();
+    assert_eq!(rows, [(1, 1, (20.0, 20.0)), (2, 1, (40.0, 40.0)), (3, 2, (24.0, 24.0)), (4, 1, (30.0, 30.0))]);
+    let none = h.no_times(&at.plan, &at.reach);
+    assert_eq!((none.len(), none[0].process, none[0].from.to_string().as_str(), none[0].units.as_slice()), (1, 1, "2027-01-05", &[1][..]));
+    assert_eq!(none[0].tasks.iter().map(|&t| at.plan.tasks[t].row).collect::<Vec<_>>(), [1]);
+    let loading = h.loading(&at.plan, &at.reach);
+    let near = |got: Option<f64>, hand: f64| assert!((got.unwrap() - hand).abs() < HOUR, "{got:?} against {hand}");
+    near(loading[0].loads, 10.0);
+    near(loading[0].minutes, 35.0);
+    near(loading[0].trucks(), 35.0 / 6.0);
+    // The coal, 5 loads an hour on 24 minutes from the start.
+    assert_eq!((loading.len(), loading[1].unit, loading[1].priority), (2, 1, 1.0));
+    near(loading[1].trucks(), 2.0);
+
+    // A digger on none has no line and needs no time.
+    c.units[1][1] = "none";
+    let at = c.check().prepared.unwrap();
+    let h = at.trucks_read.unwrap();
+    assert!(h.no_times(&at.plan, &at.reach).is_empty() && h.loading(&at.plan, &at.reach).len() == 1);
 }

@@ -202,7 +202,7 @@ pub(crate) fn setup_ran(project: &Project, s: &Schedule) -> String {
 
 /// What a run's dates hang on that has changed since, in words: the paths as it read them, then its table, then the rest
 /// of its setup. None where they're all still what it dug by.
-fn changed_since(project: &Project, schedule: &Object, output: &Object, table: &Object, reach: &Reach, units: &[String], u: usize) -> Option<String> {
+pub(crate) fn changed_since(project: &Project, schedule: &Object, output: &Object, table: &Object, reach: &Reach, units: &[String], u: usize) -> Option<String> {
     let kept = |name: &str| match output.attributes.get(name) {
         Some(AttrValue::Text(w)) => Some(w.lines().filter_map(|l| l.split_once('\t')).collect::<HashMap<&str, &str>>()),
         _ => None,

@@ -10,8 +10,10 @@ import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
+import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { ranOf } from './scheduleRan';
+import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
@@ -88,7 +90,7 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dependencies', 'groups', 'periods', 'fields'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields'];
 
 /** Reporting's two sheets (0132, decision 6). */
 const REPORTING_SHEETS: readonly ('periods' | 'fields')[] = ['periods', 'fields'];
@@ -222,7 +224,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [across, setAcross] = useState(false);
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
-  const results = useResultsView(tab === 'results' ? schedule.id : null);
+  const onTrucksPage = tab === 'setup' && show === 'trucks' && !quiet;
+  const results = useResultsView(tab === 'results' || onTrucksPage ? schedule.id : null);
   const [blendLook, setBlendLook] = useState<BlendLook>(NEW_BLEND_LOOK);
 
   // Every edit waits for the one before it, so rows written whole never cross.
@@ -269,6 +272,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   // The blend (0135, CB2): kept here, not on its tab, so a run from any page is blended with it.
   const ran = !!ranOf(summary?.objects ?? [], schedule.name);
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
+  const trucks = useTrucks(view);
 
   // Playing, or the side put away: the reach goes, so the play (or Design) shows as it is; another page, too.
   useEffect(() => {
@@ -387,8 +391,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing and from Blend shows it blended again; from a setup page, its output schedule.
-    if (tab !== 'play' && tab !== 'blend') setTab('results');
+    // Run from Play keeps playing, from Blend shows it blended again and from Trucks who waited; from a setup page, its
+    // output schedule.
+    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage) setTab('results');
   };
 
   const addUnit = async (copy: boolean) => {
@@ -631,6 +636,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ))}
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'trucks' && <TrucksPage view={view} units={units} held={blend} trucks={trucks} edit={edit} run={{ results, ran, running, run }} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -2686,7 +2692,18 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                   </Select>
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap">
-                  {p.id && !p.gone && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
+                  {p.id && !p.gone && (p.part === 'trucks' || p.part === 'cycles') && (
+                    <TextButton
+                      onClick={() => {
+                        showTrucksSheet(p.part === 'trucks' ? 'fleets' : 'cycles');
+                        focusPart(view.id, 'trucks');
+                      }}
+                      title="Its rows, on the Trucks page"
+                    >
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && p.part !== 'trucks' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
                     <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
                       Show
                     </TextButton>

@@ -477,11 +477,11 @@ impl PySession {
     /// answer has `no_limit` (when it ends), `busiest` (the most working at once with no limit), `fewest` (for each of
     /// `days`, `trucks`, none where no number does it) and `tried`, each number run: `trucks`, `finish`, `later` (days),
     /// `undone`, `waited` (operating hours) and `used` (the share of the fleet's hours).
-    #[pyo3(signature = (scenario, fleet="", days=vec![3.0, 7.0, 14.0, 30.0]))]
-    fn steady_trucks(&self, py: Python<'_>, scenario: &str, fleet: &str, days: Vec<f64>) -> PyResult<Py<PyAny>> {
+    #[pyo3(signature = (scenario, fleet="", days=vec![3.0, 7.0, 14.0, 30.0], share="", also=vec![]))]
+    fn steady_trucks(&self, py: Python<'_>, scenario: &str, fleet: &str, days: Vec<f64>, share: &str, also: Vec<usize>) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
-        let steady = py.detach(|| zd_commands::builtin::schedule_steady_trucks(self.inner.setups(), project, id, fleet, &days)).map_err(CommandError::new_err)?;
+        let steady = py.detach(|| zd_commands::builtin::schedule_steady_trucks(self.inner.setups(), project, id, fleet, share, &days, &also)).map_err(CommandError::new_err)?;
         to_py(py, &json!(steady))
     }
 

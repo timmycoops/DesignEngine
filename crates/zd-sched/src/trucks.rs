@@ -89,7 +89,7 @@ impl Load {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Load::Waste => "waste",
             Load::Coal => "coal",
@@ -184,6 +184,49 @@ pub struct Haul {
     pub trucks: f64,
     /// The smallest share of them its unit is worth running with; 0 for any.
     pub least: f64,
+}
+
+/// Tasks of a process with no cycle time from a day on, and the units that may dig them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NoTime {
+    pub process: usize,
+    /// The first day a unit would have none.
+    pub from: NaiveDate,
+    pub tasks: Vec<usize>,
+    pub units: Vec<usize>,
+}
+
+/// The blocks a cycles row gives a time to on some day of the schedule, and the shortest and longest of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowFits {
+    /// Its row in the table, from 1.
+    pub row: usize,
+    pub blocks: usize,
+    pub minutes: Option<(f64, f64)>,
+}
+
+/// What a unit loads of a process over every task on its path, at the cycle times of the schedule's first day: its loads an
+/// hour × the average cycle ÷ 60 is the trucks that keep it busy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loading {
+    pub unit: usize,
+    pub process: usize,
+    pub load: Load,
+    /// None where there are several and it names none.
+    pub fleet: Option<usize>,
+    pub priority: f64,
+    /// What it digs an operating hour, its quantity over its hours.
+    pub rate: f64,
+    /// Its loads an operating hour; none where its fleet doesn't say what a truck carries.
+    pub loads: Option<f64>,
+    /// Its average cycle, a load at a time; none where any block has none.
+    pub minutes: Option<f64>,
+}
+
+impl Loading {
+    pub fn trucks(&self) -> Option<f64> {
+        Some(self.loads? * self.minutes? / 60.0)
+    }
 }
 
 /// The tables the trucks are read from.
@@ -463,6 +506,14 @@ impl Haulage {
         self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).find(|r| r.keeps[task.row] && r.on(day))
     }
 
+    /// The row that fits a unit on a task from the schedule's first day, then from each day that may change it: one a row
+    /// that keeps the task starts on, or the day after it ends.
+    fn rows_by_day<'a>(&'a self, unit: usize, task: &'a Task) -> impl Iterator<Item = (NaiveDate, Option<&'a CycleRow>)> {
+        let mine = move || self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).filter(|r| r.keeps[task.row]);
+        let next = move |day: &NaiveDate| mine().flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten().filter(|d| d > day).min();
+        std::iter::successors(Some(self.line.start), next).map(move |day| (day, self.row_for(unit, task, day)))
+    }
+
     /// The trucks a unit wants on a task it starts at clock hour `at`, digging at `rate` an operating hour. None where it
     /// loads none, or nothing says how long the cycle takes ([`Haulage::missing`] refuses a limited run for that).
     pub fn haul(&self, unit: usize, task: &Task, at: f64, rate: f64) -> Option<Haul> {
@@ -527,16 +578,83 @@ impl Haulage {
 
     /// The first day from the schedule's start a unit would have no cycle time on a task.
     fn gap(&self, unit: usize, task: &Task) -> Option<NaiveDate> {
-        let mut day = self.line.start;
-        loop {
-            match self.row_for(unit, task, day) {
-                Some(r) if r.minutes(task.row).is_some() => {}
-                _ => return Some(day),
+        self.rows_by_day(unit, task).find(|(_, r)| r.and_then(|r| r.minutes(task.row)).is_none()).map(|(day, _)| day)
+    }
+
+    /// Each unit that may dig a task, once.
+    fn diggers(reach: &Reach, task: usize) -> impl Iterator<Item = usize> {
+        let holders = &reach.holders[task];
+        holders.iter().enumerate().filter(|(n, h)| holders[..*n].iter().all(|x| x.0 != h.0)).map(|(_, h)| h.0)
+    }
+
+    /// The tasks with no cycle time, by process and the first day it's missing from, over the units on a fleet.
+    pub fn no_times(&self, plan: &Plan, reach: &Reach) -> Vec<NoTime> {
+        let mut none: BTreeMap<(usize, NaiveDate), NoTime> = BTreeMap::new();
+        for (t, task) in plan.tasks.iter().enumerate().filter(|(_, task)| self.loads[task.process].is_some()) {
+            for u in Self::diggers(reach, t).filter(|&u| matches!(self.uses[u], Uses::Fleet(_))) {
+                let Some(from) = self.gap(u, task) else { continue };
+                let at = none.entry((task.process, from)).or_insert_with(|| NoTime { process: task.process, from, tasks: Vec::new(), units: Vec::new() });
+                if at.tasks.last() != Some(&t) {
+                    at.tasks.push(t);
+                }
+                if !at.units.contains(&u) {
+                    at.units.push(u);
+                }
             }
-            // Which row fits changes only on a day a row that keeps the task starts, or the day after one ends.
-            let next = self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).filter(|r| r.keeps[task.row]);
-            day = next.flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten().filter(|d| *d > day).min()?;
         }
+        none.into_values().collect()
+    }
+
+    /// What each cycles row gives a time to, in the table's order; none for one of a process switched off.
+    pub fn row_fits(&self, plan: &Plan, reach: &Reach) -> Vec<RowFits> {
+        let mut out: Vec<RowFits> = self.rows.iter().map(|r| RowFits { row: r.row, blocks: 0, minutes: None }).collect();
+        let mut seen: Vec<Vec<bool>> = self.rows.iter().map(|r| vec![false; r.keeps.len()]).collect();
+        for (t, task) in plan.tasks.iter().enumerate().filter(|(_, task)| self.loads[task.process].is_some()) {
+            for u in Self::diggers(reach, t).filter(|&u| self.uses[u] != Uses::None) {
+                for r in self.rows_by_day(u, task).filter_map(|(_, r)| r) {
+                    let i = self.rows.iter().position(|x| x.row == r.row).expect("one of its rows");
+                    let Some(m) = r.minutes(task.row).filter(|_| !std::mem::replace(&mut seen[i][task.row], true)) else { continue };
+                    out[i].blocks += 1;
+                    out[i].minutes = Some(out[i].minutes.map_or((m, m), |(a, b)| (a.min(m), b.max(m))));
+                }
+            }
+        }
+        out
+    }
+
+    /// What each unit loads, a row a unit and process, in the fleet's order.
+    pub fn loading(&self, plan: &Plan, reach: &Reach) -> Vec<Loading> {
+        let mut out = Vec::new();
+        for (u, steps) in reach.steps.iter().enumerate().filter(|(u, _)| self.uses[*u] != Uses::None) {
+            // Of each process: its quantity, its hours, and its quantity × minutes, none once a block has no time.
+            let mut of: BTreeMap<usize, (f64, f64, Option<f64>)> = BTreeMap::new();
+            for (t, fit) in steps.iter().flat_map(|s| s.tasks.iter().zip(&s.fits)) {
+                let task = &plan.tasks[*t];
+                if self.loads[task.process].is_none() || fit.rate <= 0.0 || task.quantity <= 0.0 {
+                    continue;
+                }
+                let at = of.entry(task.process).or_insert((0.0, 0.0, Some(0.0)));
+                let minutes = self.row_for(u, task, self.line.start).and_then(|r| r.minutes(task.row));
+                *at = (at.0 + task.quantity, at.1 + task.quantity / fit.rate, at.2.zip(minutes).map(|(sum, m)| sum + task.quantity * m));
+            }
+            let fleet = if let Uses::Fleet(f) = self.uses[u] { Some(f) } else { None };
+            out.extend(of.into_iter().map(|(process, (quantity, hours, minutes))| {
+                let load = self.loads[process].expect("kept above");
+                let (rate, carries) = (quantity / hours, fleet.and_then(|f| self.fleets[f].carries(load)));
+                Loading { unit: u, process, load, fleet, priority: self.own[u].unwrap_or(load.priority()), rate, loads: carries.map(|c| rate / c), minutes: minutes.map(|m| m / quantity) }
+            }));
+        }
+        out
+    }
+
+    /// A unit's fewest trucks worth running with, if it says.
+    pub fn fewest_of(&self, unit: usize) -> Option<f64> {
+        self.fewest[unit]
+    }
+
+    /// A unit's own place in line, if it has one.
+    pub fn own_priority(&self, unit: usize) -> Option<f64> {
+        self.own[unit]
     }
 
     /// What stops a run with the limit on: a unit on trucks with no fleet, a fleet with no load, a task with no cycle
@@ -547,15 +665,9 @@ impl Haulage {
         }
         let mut unsaid: Vec<&str> = Vec::new();
         let mut light: Vec<String> = Vec::new();
-        // The tasks with no time and the units that may dig them, by process and the first day it's missing from.
-        type NoTime<'a> = (Vec<usize>, Vec<&'a str>);
-        let mut none: BTreeMap<(usize, NaiveDate), NoTime> = BTreeMap::new();
         for (t, task) in plan.tasks.iter().enumerate() {
             let Some(load) = self.loads[task.process] else { continue };
-            for (n, &(u, ..)) in reach.holders[t].iter().enumerate() {
-                if reach.holders[t][..n].iter().any(|h| h.0 == u) {
-                    continue;
-                }
+            for u in Self::diggers(reach, t) {
                 let name = fleet.units[u].name.as_str();
                 match self.uses[u] {
                     Uses::None => continue,
@@ -573,15 +685,6 @@ impl Haulage {
                     }
                     Uses::Fleet(_) => {}
                 }
-                if let Some(day) = self.gap(u, task) {
-                    let (tasks, units) = none.entry((task.process, day)).or_default();
-                    if tasks.last() != Some(&t) {
-                        tasks.push(t);
-                    }
-                    if !units.contains(&name) {
-                        units.push(name);
-                    }
-                }
             }
         }
         if !unsaid.is_empty() {
@@ -590,10 +693,12 @@ impl Haulage {
         if !light.is_empty() {
             return Err((Part::Trucks, light.join(" ")));
         }
+        let none = self.no_times(plan, reach);
         if !none.is_empty() {
-            let said = none.iter().map(|((p, day), (tasks, units))| {
-                let from = if *day > self.line.start { format!(" from {day}") } else { String::new() };
-                format!("{}: {} task{} with no cycle time{from} ({}): {}.", plan.processes[*p].name, crate::setup::amount(tasks.len() as f64), if tasks.len() == 1 { "" } else { "s" }, units.join(", "), place(tasks))
+            let said = none.iter().map(|NoTime { process, from, tasks, units }| {
+                let from = if *from > self.line.start { format!(" from {from}") } else { String::new() };
+                let units: Vec<&str> = units.iter().map(|&u| fleet.units[u].name.as_str()).collect();
+                format!("{}: {} task{} with no cycle time{from} ({}): {}.", plan.processes[*process].name, crate::setup::amount(tasks.len() as f64), if tasks.len() == 1 { "" } else { "s" }, units.join(", "), place(tasks))
             });
             return Err((Part::Cycles, said.collect::<Vec<_>>().join(" ")));
         }
@@ -817,6 +922,8 @@ impl TaskTrucks<'_> {
 /// unit waited for them. `[fleet][period]` and `[unit][period]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TruckCut {
+    /// How many trucks there were, on average over a truck's hours; none in a period it works none.
+    pub trucks: Vec<Vec<Option<f64>>>,
     pub there: Vec<Vec<f64>>,
     pub used: Vec<Vec<f64>>,
     /// The hours more its units would have used with enough; with no limit, those used past what there were.
@@ -862,6 +969,8 @@ pub fn cut_trucks(tasks: TaskSpans<'_>, units: usize, edges: &[f64], end: f64, c
         }
     }
     let every = |f: usize, k: usize| if trucks.run.limited { out.used[f][k] + out.short[f][k] } else { out.used[f][k] };
-    out.wanted = (0..fleets).map(|f| (0..periods).map(|k| Some(hours(&trucks.run.fleets[f].one, k)).filter(|h| *h > 0.0).map(|h| every(f, k) / h)).collect()).collect();
+    let as_trucks = |of: &dyn Fn(usize, usize) -> f64| -> Vec<Vec<Option<f64>>> { (0..fleets).map(|f| (0..periods).map(|k| Some(hours(&trucks.run.fleets[f].one, k)).filter(|h| *h > 0.0).map(|h| of(f, k) / h)).collect()).collect() };
+    out.trucks = as_trucks(&|f, k| out.there[f][k]);
+    out.wanted = as_trucks(&every);
     Some(out)
 }

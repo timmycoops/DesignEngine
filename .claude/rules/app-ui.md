@@ -62,7 +62,7 @@ changes the map here first, in its own decision.
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
   Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
-  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dependencies, Groups, Reporting, Output, Blend,
+  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Trucks, Dependencies, Groups, Reporting, Output, Blend,
   Play,
   each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
   the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
@@ -83,6 +83,11 @@ changes the map here first, in its own decision.
   **Dependencies** (0134) has three sheets, Lines, Table and Release logic. Lines (`DependencyPad.tsx`) is text in the
   path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
+  **Trucks** (0136, TH2; `ScheduleTrucks.tsx`, its sums, words and table rows `truckSums.ts`, pure and tested, drawn with
+  Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
+  check line open one). `useTrucks` is held by the panel, so its tab says `old` from any page; Run stays on it. No limit is
+  worked out once a run and the steady numbers once a setup (`Kept`), beside the app; found again by themselves only while
+  quick. Nothing is drawn as current while the run is old. Any demo gives 7 to 8 trucks a waste digger (Tim, 28 December).
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
   `blendKit.tsx`) has eight sheets, Result, Flow, Compare, Products, Prices, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
   and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
