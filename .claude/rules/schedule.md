@@ -30,6 +30,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   or those in no set, whole, the others left as they were. The text is only another way to read the table: a rule or a
   column added to the engine is added to `dependencyText.ts` too, both ways, and its test reads every dependencies table
   in the engine's tests to text and back.
+- **The Names page** (`schedule_name_page.rs`, `zd_sched::stacks`, 0134 DP4) writes `schedule.set_names`, the whole table.
+  A row that takes a whole level by a column (`seam: *; Common seam: Upper`) is read first, so a place typed wins wherever
+  its row is. A stretch is blocks of a pit that go by the same words; suggestions go by words, then by count and order with
+  the partings between, never by where a seam lies, and are only written when taken.
 - **A loop keeps its plan** (`Looped`, on the check): the tasks and rules in it, for the pit. A line is drawn on the pit
   from the linked tasks alone (`schedule_rule_reach`), so units, rates and paths needn't pass first.
 - **A path is a row a line** of the Paths table (`zd_sched::paths`): the first line on a unit's path to name a task has

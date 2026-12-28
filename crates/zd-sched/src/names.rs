@@ -5,7 +5,8 @@
 //! The Names table has a row a place: `name` and `where`, the leaves it stands for as filter words (`pit: South; seam:
 //! VU1-VU2`). A name's rows add up. What it names is the lowest level its `where` names, the same on each of its rows, so
 //! a name can change part way through a pit (`pit: South; strip: S40-S60; seam: K1`). A leaf two names of a level take is
-//! the later row's.
+//! the later row's. A row that takes every word of its level by a column of the table (`seam: *; Common seam: Upper`) is
+//! read before the rest, so a place typed for a name wins over the column wherever its row is.
 //!
 //! The names of a level in the table's order, top row first, are the deposit's order: where a block hasn't the seam a
 //! dependency names, it says which of the block's own are above it and which below ([`Levels::stand_in`]).
@@ -54,23 +55,24 @@ pub fn shared_name_refused(name: &str) -> Option<String> {
 
 /// The Names table read, empty rows passed over; a row with no name, or a name with no place, is refused.
 pub fn name_rows_from_table(table: &Table) -> Result<Vec<NameRow>, String> {
+    name_rows_each(table).into_iter().map(|r| r.map_err(|(row, e)| format!("names row {row}: {e}"))).collect()
+}
+
+/// Each row of the Names table that isn't empty, read by itself: one that can't be with its row, from 1, and why.
+pub fn name_rows_each(table: &Table) -> Vec<Result<NameRow, (usize, String)>> {
     let (names, places) = (words_or_empty(table, "name"), words_or_empty(table, "where"));
-    let mut out = Vec::new();
-    for (r, (name, place)) in names.iter().zip(&places).enumerate() {
-        let say = |e: String| format!("names row {}: {e}", r + 1);
-        if name.is_empty() && place.is_empty() {
-            continue;
-        }
+    let read = |name: &String, place: &str| -> Result<BTreeMap<String, String>, String> {
         if let Some(why) = shared_name_refused(name) {
-            return Err(say(why));
+            return Err(why);
         }
-        let when = zd_core::filter_from_words(place).map_err(|e| say(format!("where: {e}")))?;
+        let when = zd_core::filter_from_words(place).map_err(|e| format!("where: {e}"))?;
         if when.is_empty() {
-            return Err(say(format!("say where {name} is, like pit: South; seam: VU1-VU2")));
+            return Err(format!("say where {name} is, like pit: South; seam: VU1-VU2"));
         }
-        out.push(NameRow { row: r + 1, name: name.clone(), when });
-    }
-    Ok(out)
+        Ok(when)
+    };
+    let rows = names.iter().zip(&places).enumerate().filter(|(_, (name, place))| !name.is_empty() || !place.is_empty());
+    rows.map(|(r, (name, place))| read(name, place).map(|when| NameRow { row: r + 1, name: name.clone(), when }).map_err(|e| (r + 1, e))).collect()
 }
 
 /// A shared name worked out on the table.
@@ -181,8 +183,9 @@ impl<'a> Levels<'a> {
         self.names.list.iter().position(|n| n.level == k && n.name.eq_ignore_ascii_case(word.trim())).map(|i| i as u32)
     }
 
-    fn name_of(&self, k: usize, r: usize) -> Option<u32> {
-        self.names.of.get(k).and_then(|of| of.get(r).copied().flatten())
+    /// The shared name a leaf has at a level, by its place in the list.
+    pub fn name_of(&self, k: usize, r: usize) -> Option<u32> {
+        self.names.name_of(k, r)
     }
 
     /// Whether each of a level's own words fits an item of a filter's list: as every filter reads it, or between the two
@@ -238,12 +241,26 @@ impl<'a> Levels<'a> {
         keep
     }
 
+    /// Whether a row takes its level by a column of the table: every word of it, with something else said.
+    fn by_a_column(&self, row: &NameRow) -> bool {
+        let level = row.when.iter().filter_map(|(key, list)| Some((self.level(key)?, list))).max_by_key(|(k, _)| *k);
+        level.is_some_and(|(_, list)| list.trim() == "*") && row.when.keys().any(|key| self.level(key).is_none())
+    }
+
     /// The shared names of these rows, put on: refused where one names no level, two levels, no leaf, or a word some
     /// other leaf of its level has as its own.
     pub fn with_names(mut self, rows: &[NameRow]) -> Result<Levels<'a>, String> {
+        self.names = self.names_of(rows).map_err(|(row, e)| format!("names row {row}: {e}"))?;
+        Ok(self)
+    }
+
+    /// The shared names of these rows; why they can't be, with the row it's on.
+    pub fn names_of(&self, rows: &[NameRow]) -> Result<Names, (usize, String)> {
         let mut names = Names { list: Vec::new(), of: vec![Vec::new(); self.levels.len()] };
+        // Each row's leaves, put on once every row is read: a column's first, then the places typed.
+        let mut takes: Vec<(bool, usize, usize, Vec<usize>)> = Vec::with_capacity(rows.len());
         for row in rows {
-            let say = |e: String| format!("names row {}: {e}", row.row);
+            let say = |e: String| (row.row, e);
             if let Some(key) = row.when.keys().find(|k| !k.eq_ignore_ascii_case("range") && !self.table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(k))) {
                 return Err(say(format!("where names {key}, which the table hasn't")));
             }
@@ -262,6 +279,10 @@ impl<'a> Levels<'a> {
                     names.list.len() - 1
                 }
             };
+            takes.push((!self.by_a_column(row), i, level, leaves));
+        }
+        takes.sort_by_key(|t| t.0);
+        for (_, i, level, leaves) in takes {
             if names.of[level].is_empty() {
                 names.of[level] = vec![None; self.rows()];
             }
@@ -274,11 +295,10 @@ impl<'a> Levels<'a> {
                 && let Some(r) = (0..self.at.len()).find(|&r| self.at[r][n.level] == p && of[r] != Some(i as u32))
             {
                 let on = self.words[r][..=n.level].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
-                return Err(format!("names row {}: {on} is a {} of its own called {}, and isn't one of this name's places: give the shared name another word", n.row, self.levels[n.level], n.name));
+                return Err((n.row, format!("{on} is a {} of its own called {}, and isn't one of this name's places: give the shared name another word", self.levels[n.level], n.name)));
             }
         }
-        self.names = names;
-        Ok(self)
+        Ok(names)
     }
 
     /// The horizon a word names at a level below the block; none where neither the names nor the table have it.
@@ -395,6 +415,11 @@ impl<'a> Levels<'a> {
 }
 
 impl Names {
+    /// The shared name a leaf has at a level, by its place in the list.
+    pub fn name_of(&self, k: usize, r: usize) -> Option<u32> {
+        self.of.get(k).and_then(|of| of.get(r).copied().flatten())
+    }
+
     /// For the check: `5 names: Upper on 1,200 leaves, …`.
     pub fn said(&self) -> String {
         let each: Vec<String> = self.list.iter().take(8).map(|n| format!("{} on {} lea{}", n.name, crate::setup::amount(n.leaves as f64), if n.leaves == 1 { "f" } else { "ves" })).collect();

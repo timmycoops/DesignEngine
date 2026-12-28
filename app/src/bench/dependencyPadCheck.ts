@@ -2,7 +2,8 @@
 // synthetic mine of three pits (`testdata/synthetic/several_pits.py`): a page for each set and Between pits; the cursor's
 // line drawn on the pit; a mistake said and not written; a line written, counted and undone; a loop named by its lines and
 // shown; two places picked on the pit made into a line, on the page it belongs; one pit's lines standing out; a set made,
-// given a pit and taken away; the table a click away. Its words are the synthetic project's own.
+// given a pit and taken away; the Names page (DP4): South's names taken out, seen dashed and red on the pit, suggested,
+// taken and written; a bed named by a click; the table a click away. Its words are the synthetic project's own.
 // `--dependency-pad time:<project.zdp>`: opened, a line written and drawn, on any project: counts and timings only. With
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
@@ -39,6 +40,21 @@ const open = async (set: string) => {
   return until(() => page() === set && pad());
 };
 const problem = () => q('[data-slot="dependency-problem"]');
+const namesPage = () => q('[data-slot="names-page"]');
+const namesEditor = () => EditorView.findFromDOM(q('[data-slot="names-text"]')!)!;
+const namesText = () => namesEditor().state.doc.toString();
+const putNames = (words: string) => {
+  const v = namesEditor(), doc = v.state.toText(words);
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor: doc.length }, userEvent: 'input.paste' });
+  v.focus();
+};
+const beds = () => all<SVGGElement>('[data-slot="name-bed"]');
+const wanting = () => beds().filter((b) => b.dataset.wants === 'yes').map((b) => `${b.closest<SVGGElement>('[data-slot="name-stack"]')?.dataset.at} ${b.dataset.word}`);
+const suggestions = () => all('[data-slot="names-suggestion"]').map((s) => `${s.dataset.name} = ${s.dataset.place}`);
+const openNames = async () => {
+  q<HTMLButtonElement>('[data-slot="dependency-names"]')?.click();
+  return until(() => namesPage()?.dataset.read === 'yes' && namesPage(), 60_000);
+};
 const pickBar = () => q('[data-slot="dependency-pick"]');
 /** The text set whole, as pasting over it does, the cursor at the end of a line (from 0) or of it all. */
 const put = (words: string, row?: number) => {
@@ -115,6 +131,7 @@ export async function checkDependencyPad(viewport: Viewport, asked: string, log:
     // The pause in typing is in it.
     results.written_ms = Math.round(performance.now() - t0);
     results.made = said().at(-1);
+    results.text_lines = was.split('\n').length;
     t0 = performance.now();
     const summary = await undo();
     results.undo_engine_ms = Math.round(performance.now() - t0);
@@ -130,6 +147,23 @@ export async function checkDependencyPad(viewport: Viewport, asked: string, log:
     await show(summary);
     results.view_again_ms = Math.round(performance.now() - t0);
     expect('undone in one', !!(await until(() => text() === was && state() === 'written', 60_000)), { state: state(), lines: lines().length });
+    t0 = performance.now();
+    await openNames();
+    results.names_read_ms = Math.round(performance.now() - t0);
+    await open('');
+    t0 = performance.now();
+    await openNames();
+    results.names_read_again_ms = Math.round(performance.now() - t0);
+    results.names_columns = all('[data-slot="name-stack"]').length;
+    // Its first coal seam named: written, read again and drawn, the pause in typing in it.
+    const seam = beds().find((b) => b.getAttribute('role'))?.dataset.word;
+    t0 = performance.now();
+    putNames(`First coal: ${seam}`);
+    const drawnName = await until(() => /First coal on the pit/.test(document.body.textContent ?? ''), 20_000);
+    await viewport.nextFrame();
+    results.name_written_and_drawn_ms = drawnName ? Math.round(performance.now() - t0) : null;
+    results.with_names_drawn = await frames(viewport, 4);
+    await picture('large-names');
     return { ...results, failed };
   }
 
@@ -234,9 +268,64 @@ export async function checkDependencyPad(viewport: Viewport, asked: string, log:
   q<HTMLButtonElement>('[data-slot="sets-delete"]')?.click();
   expect('and taken away, back on Between pits', !!(await until(() => page() === '' && all('[data-slot="dependency-page"]').length === 4)));
 
+  // ---- Names ----
+  await openNames();
+  const names = namesText();
+  expect('the Names page has a line a name, top down', names === 'Upper: North / U; South / VU1, VU2; South / S70-S100 / K1\nMiddle: North / MD\nLower: North / L; South / VL, K2; East / RL60', names);
+  expect('a column for each stretch that goes by its own words, all named', wanting().length === 0 && suggestions().length === 0, { at: all('[data-slot="name-stack"]').map((s) => s.dataset.at), wanting: wanting() });
+  await until(() => /shared names on the pit/.test(document.body.textContent ?? ''));
+  await until(() => q('[data-slot="names-zoom"]'));
+  q<HTMLButtonElement>('[data-slot="names-zoom"]')?.click();
+  await wait(600);
+  await picture('9-names');
+  made = await changes();
+  const mark = () => namesPage()?.dataset.state === 'written';
+  /** A change typed or clicked, waited for until it's written and the stacks are read again. */
+  const wrote = async (then: () => unknown) => {
+    await until(() => !mark(), 3_000);
+    return until(() => mark() && then());
+  };
+  putNames('Upper: North / U\nMiddle: North / MD\nLower: North / L; East / RL60');
+  const gone = await wrote(() => wanting().length > 0 && wanting());
+  expect("South's names taken out: its coal wants names, and no waste does", !!gone && !!(gone as string[]).length && (gone as string[]).every((w) => /^South/.test(w) && / (VU1|VU2|VL|K1|K2)$/.test(w)) && (await changes()) === made + 1, gone);
+  // Six strips of three seams and four of two, six blocks each.
+  await until(() => /156 leaves want a name, in red/.test(document.body.textContent ?? ''));
+  expect('and is counted red on the pit: 156 leaves', /156 leaves want a name, in red/.test(document.body.textContent ?? '') && namesPage()?.dataset.unnamed === '156', namesPage()?.dataset.unnamed);
+  results.suggested = suggestions();
+  results.unmatched = q('[data-slot="names-unmatched"]')?.textContent ?? '';
+  await picture('10-names-missing');
+  // A bed named by a click.
+  const k1 = beds().find((b) => b.dataset.word === 'K1' && b.dataset.wants === 'yes');
+  k1?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await until(() => q('[data-slot="names-bed"]')?.dataset.word === 'K1');
+  await picture('11-name-a-seam');
+  all<HTMLButtonElement>('[data-slot="names-give"]').find((b) => b.dataset.name === 'Upper')?.click();
+  const clicked = await wrote(() => /^Upper: North \/ U; South \/ .*K1$/m.test(namesText()) && !wanting().some((w) => / K1$/.test(w)));
+  expect('a seam clicked and named goes on its line, and is written', clicked === true && (await changes()) === made + 2, namesText());
+  // One seam left without: what's suggested is taken.
+  putNames(names.replace(', K2', ''));
+  await wrote(() => suggestions().length > 0);
+  expect('a seam in the same place in the stack is suggested', suggestions().join('|') === 'Lower = pit: South; seam: K2' && namesPage()?.dataset.unnamed === '24', { suggested: suggestions(), unnamed: namesPage()?.dataset.unnamed });
+  await picture('12-name-suggested');
+  q<HTMLButtonElement>('[data-slot="names-take-all"]')?.click();
+  await wrote(() => wanting().length === 0);
+  expect('and taken is a place on its line like any other, one change', namesText().endsWith('Lower: North / L; South / VL; East / RL60; South / K2') && (await changes()) === made + 4, { text: namesText(), changes: (await changes()) - made });
+  // A name in use isn't lost: another word for the same places is followed in the lines that use it.
+  putNames(names);
+  await wrote(() => wanting().length === 0);
+  putNames(names.replace(/^Upper:/, 'Top:'));
+  await wrote(() => /^Top:/.test(namesText()));
+  await open('Coal ahead');
+  expect('a name given another word is followed in the dependencies', /seam Middle before strip \+1 \/ seam Top/.test(text()), text());
+  await openNames();
+  putNames(names);
+  await wrote(() => namesText() === names);
+  await open('Coal ahead');
+  expect('and back', /seam Upper/.test(text()), text());
+
   q<HTMLButtonElement>('[data-slot="dependency-table"]')?.click();
   expect('the table is a click away', !!(await until(() => q('[data-slot="setup-grid"][data-part="dependencies"], [data-part="dependencies"] [data-slot="setup-row"], [data-slot="rules-show"]'))));
-  await picture('9-table');
+  await picture('13-table');
   expect('the check still passes', (await scheduleSetup(id)).check.every((l) => l.ok || !l.refuses));
   results.failed = failed;
   return results;

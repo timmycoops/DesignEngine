@@ -156,7 +156,6 @@ DP1 release logic; DP2 the engine (`before` lines, `strip +1`, gaps at every lev
     (this record's agreed answer), so a schedule that uses groups may come out different when it is next run.
   - Until DP3's pad, a long `from` or `to` is cut off in its narrow cell on the Rules sheet; Release logic says each line
     in full.
-  - Shared names from a column of the reserves are DP4.
 
 - **DP3, the pad** (branch `schedule/dependency-pad`). Dependencies opens on **Lines**, with the pit beside it; Table and
   Release logic are the other two sheets.
@@ -199,4 +198,39 @@ DP1 release logic; DP2 the engine (`before` lines, `strip +1`, gaps at every lev
   Known limits:
   - A click while a line is drawn picks from the whole pit, as the blocks laid flat are only drawn so; it brings the
     whole pit back and the bar says what was picked.
-  - A line picked on the pit names the pits' own words, not a shared name. The Names page is DP4.
+  - A line picked on the pit names the pits' own words, not a shared name.
+
+- **DP4, the Names page** (branch `schedule/dependency-names`). **Names** is a tab beside the sets' pages and Between pits.
+  - **A name is a line**: `Upper: North / U; South / VU1, VU2; South / S70-S100 / K1`, its places set off by semicolons,
+    each a row of the Names table. A place may leave out what's between, and a word two levels have is written with its
+    level (`North / bench 1`). The lines' order, top down, is the deposit's order (decision 10). The editor, the choices,
+    the mistakes and the writing are the pads' own (`namesText.ts`, `NamesPage.tsx`).
+  - **What each pit stacks** is drawn under them: a column for each stretch of a pit that goes by its own words, joined
+    where the names say two are one. A seam changing name part way through a pit is a column of its own. A seam pinching
+    out isn't: that's a gap, which decision 5 fills. Coal seams want names and the partings between them don't; every
+    bench does. Where every pit goes by the same words, nothing does.
+  - **What has no name yet** is dashed there and red on the pit; click it and say what it is. The cursor's name is drawn
+    alone with it, and Esc brings every name back, a colour each.
+  - **Suggestions**, by the same word first, then by order: as many seams, with the same partings, between the same named
+    seams above and below. Where no name could fit, new ones start from the fullest stretch's own words. Nothing is
+    written until it's taken, one or all; what can't be matched is listed for the planner. Nothing looks at where a seam
+    lies.
+  - **A column of common names** in the reserves names everything in one click (`Upper: seam * where Common seam is
+    Upper`). A place typed wins over it wherever its line is.
+  - `schedule.set_names` writes the page as one undo. A name given another word for the same places is followed in the
+    lines and sets that use it; one still in use isn't taken away, and it says where.
+
+  Tests: 8 of the stacks, worked out by hand (`stacks_cases.rs`), 3 through the commands and the pit, 8 of the text.
+  `--dependency-pad` takes South's names out on the three-pit mine (156 leaves red), names a seam by a click, takes a
+  suggestion, and gives a name another word, followed in its lines.
+
+  | Large mine (140,220 leaves) | Result |
+  |---|---|
+  | The page read, first time and again | 1.6 s, 0.2 s |
+  | A name written, read again and drawn on the pit | 5.0 to 5.7 s, 0.7 s of it the pause in typing |
+  | Turning, with the names drawn | 56 frames a second |
+
+  Known limits:
+  - Where the table has no partings, seams are matched by their count and order alone, so a suggestion is one to look at.
+  - A seam that splits (VU1 and VU2 for U) isn't matched by order, as the counts differ: it's listed to be named by hand.
+  - At most 60 stretches are drawn; the pit shows them all.

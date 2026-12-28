@@ -81,7 +81,9 @@ changes the map here first, in its own decision.
   beside the dependencies' Lines. The
   timeline stays mounted while the run is ready, hidden off Play, so the date carries across pages.
   **Dependencies** (0134) has three sheets, Lines, Table and Release logic. Lines (`DependencyPad.tsx`) is text in the
-  path pad's own editor, a page a set and Between pits; what the two pads share of keeping text and table together is
+  path pad's own editor, a page a set, Between pits, and Names (`NamesPage.tsx`, its text `namesText.ts`, the stacks drawn
+  by `NameStacks.tsx`; a name's colour is `nameLook.ts`'s, the same on its line, in the stacks and on the pit, red kept for
+  what wants a name); what the pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
   **Trucks** (0136, TH2; `ScheduleTrucks.tsx`, its sums, words and table rows `truckSums.ts`, pure and tested, drawn with
   Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
