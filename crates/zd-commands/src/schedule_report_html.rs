@@ -397,7 +397,7 @@ fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], co
         let _ = write!(h, "<line x1=\"{left:.1}\" x2=\"{width}\" y1=\"{0:.1}\" y2=\"{0:.1}\" stroke=\"#e3e6ea\"/><text x=\"{1:.1}\" y=\"{2:.1}\" text-anchor=\"end\">{3}</text>", y(t), left - 6.0, y(t) + 4.0, axis.words(t));
     }
     let gap = (band * 0.2).min(3.0);
-    for p in 0..n {
+    for (p, period) in s.labels.iter().enumerate() {
         let mut under = 0.0;
         for (k, colour) in colours.iter().enumerate().take(parts) {
             let v = at(k, p);
@@ -407,7 +407,7 @@ fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], co
             let (bottom, top) = (y(under), y(under + v));
             // A gap between two parts, where there's room for one.
             let between = if under > 0.0 && bottom - top > 3.0 { 1.5 } else { 0.0 };
-            let _ = write!(h, "<rect x=\"{:.2}\" y=\"{top:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{colour}\"><title>{}, {}: {}</title></rect>", left + p as f64 * band + gap / 2.0, band - gap, bottom - top - between, esc(&name(k)), esc(&s.labels[p]), esc(&whole(v * per, &first.unit)));
+            let _ = write!(h, "<rect x=\"{:.2}\" y=\"{top:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{colour}\"><title>{}, {}: {}</title></rect>", left + p as f64 * band + gap / 2.0, band - gap, bottom - top - between, esc(&name(k)), esc(period), esc(&whole(v * per, &first.unit)));
             under += v;
         }
     }
