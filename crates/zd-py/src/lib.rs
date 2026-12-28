@@ -513,7 +513,7 @@ impl PySession {
     /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
     /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
     /// `pits`, `equipment` and `trucks` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
-    /// `total` and `how` they're made. `left_out` says which sections have nothing behind them, `changed` what is other than it
+    /// `total` and `how` they're made. `headline` names the rows the top of a page says, `left_out` says which sections have nothing behind them, `changed` what is other than it
     /// was when it was run, `checks` the figures that should agree, and `ran_at` when it was run, in ms since 1970.
     #[pyo3(signature = (scenario, name="", by=None, year=None))]
     fn report(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>) -> PyResult<Py<PyAny>> {
@@ -524,6 +524,18 @@ impl PySession {
         let mut out = json!(report);
         out["ran_at"] = json!(zd_commands::builtin::schedule_ran_at(project, self.inner.log(), id));
         to_py(py, &out)
+    }
+
+    /// Writes a scenario's report as one page that opens offline and prints on A3 or A4 landscape (decision 0138), its figures
+    /// `report`'s own, into `folder`, or the project's `<project> reports` folder beside its file, as
+    /// `<scenario> <report> <date> <time>.html`, never over another. Returns the page's path.
+    #[pyo3(signature = (scenario, name="", by=None, year=None, folder=None, utc_offset_minutes=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn write_report(&self, py: Python<'_>, scenario: &str, name: &str, by: Option<String>, year: Option<String>, folder: Option<std::path::PathBuf>, utc_offset_minutes: Option<i32>) -> PyResult<String> {
+        let id = zd_commands::builtin::scenario_named(self.inner.project(), scenario).map_err(CommandError::new_err)?.id;
+        let ask = zd_commands::builtin::ReportAsk { name: name.into(), by, year_starts: year };
+        let path = py.detach(|| self.inner.write_schedule_report(id, &ask, utc_offset_minutes.unwrap_or(0), folder.as_deref())).map_err(|e| CommandError::new_err(e.to_string()))?;
+        Ok(path.display().to_string())
     }
 
     /// Whether a scenario has been run (`ran`), and what its run hangs on that has `changed` since, each `said` (decision 0138).

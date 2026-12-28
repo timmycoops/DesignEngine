@@ -78,3 +78,26 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
 
   Known limits: an edited polygon or a moved solid isn't named as a change, as the run reads the table and not the solids. The Gantt,
   the pit pictures and the cases are sections a report may have, with no figures yet (RP5). There's no screen for a report until RP4.
+
+- **The page** (branch `schedule/report-page`, RP2). One HTML file that opens offline, with no script and nothing fetched: the finish and
+  the main figures, a summary by year, physicals, charts, by pit, equipment, trucks, the checks and what it ran on.
+  - `Session::write_schedule_report` writes it, in Python `write_report`, as `<scenario> <report> <date> <time>.html` in the project's
+    reports folder, never over another. The workflow and table reports now write through the same code, so neither do they.
+  - Waste and coal are shown in thousands, the whole figure on hover. `m3` is written `m³` and its thousands `'000 m³`, as a km³ is a
+    cubic kilometre.
+  - Charts are always by month, with their figures in a table under them. More than six parts are drawn as one "others". A month
+    whose strip ratio is over four times the run's is cut at the top and said.
+  - Printed landscape on A3 or A4, a table of more than 12 periods goes in blocks of 12, and a pit, unit or group stays on one page.
+  - A run older than its setup, or a check that's apart, is said in a bar at the top. A section with nothing to show yet is named
+    under Left out.
+  - **A dragline's waste is waste.** `no` in `truck load` says a process loads no trucks, and was read as neither coal nor waste, so a
+    dragline's waste was left out of the total and the strip ratio. It now goes by its unit, as an empty one does. The Cases page's waste
+    and strip ratio over the first months go by the same rule, so they change on a mine with draglines.
+
+  Tests: every figure on the page read back and set against the report's, by sheet, row and period; the printed blocks hold every
+  period once; an old run is said, and a second page in the same minute gets its own name. By hand, 480,000 BCM of prestrip and 240,000 of
+  dragline over 288,000 t is 2.5, with a rehandle that isn't dug in neither.
+
+  Timing: 280,000 tasks, 79 months: 0.67 s for the page with its figures, 0.7 MB.
+
+  Known limits: the Gantt, the pit pictures and the cases aren't on the page yet (RP5).

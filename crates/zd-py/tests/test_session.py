@@ -623,6 +623,13 @@ def a_scenario_is_limited_by_its_trucks():
     assert abs(dug["values"][0] - 19_200) < 1e-3 and abs(dug["total"] - 40_000) < 1e-3, dug
     assert report["changed"] == [] and report["ran_at"] and all(c["ok"] for c in report["checks"]), report
     assert s.report("Base")["by"] == "months then quarters" and s.report("Base")["left_out"][0]["words"] == "By pit"
+    # As a page (RP2): its figures the report's, and nothing in it to fetch.
+    with tempfile.TemporaryDirectory() as folder:
+        path = s.write_report("Base", by="months", year="January", folder=folder)
+        with open(path, encoding="utf-8") as f:
+            page = f.read()
+    assert os.path.basename(path).startswith("Base Mine plan 20") and "http" not in page and "<script" not in page, path
+    assert '<td title="19,200 t">19.2</td><td title="20,800 t">20.8</td><td class="t" title="40,000 t">40.0</td>' in page, page
     s.run("schedule.set", schedule=scenario, truck_limit=False)
     assert [c["said"] for c in s.run_state("Base")["changed"]] == [c["said"] for c in s.report("Base")["changed"]] != []
     s.undo()

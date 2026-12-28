@@ -83,6 +83,13 @@ pub struct LeftOut {
     pub why: String,
 }
 
+/// A figure the top of a report says, and the row of its physicals it's the total of.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Headline {
+    pub what: &'static str,
+    pub row: String,
+}
+
 /// Two figures that should agree.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReportCheck {
@@ -125,6 +132,8 @@ pub struct ScheduleReportView {
     pub changed: Vec<RunChange>,
     /// What a reader should know of the figures: a blend that's out of date, a field that can't be read.
     pub said: Vec<String>,
+    /// Waste, coal, strip ratio, product and yield, those it has.
+    pub headline: Vec<Headline>,
     pub physicals: ReportSheet,
     /// The same by month, for charts, which need periods of one length, and by year.
     pub by_month: ReportSheet,
@@ -241,6 +250,9 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     };
     let left_out: Vec<LeftOut> = report.sections.iter().filter_map(|&section| why_not(section).map(|why| LeftOut { section, words: section.words(), why })).collect();
     let checks = sheets.checks(&physicals, &pits, &equipment);
+    let named = |id: &str| Some(id.to_string());
+    let headline = [(WASTE, sheets.total_of(WASTE)), (COAL, sheets.total_of(COAL)), ("Strip ratio", named("strip ratio")), (PRODUCT, named("products")), ("Yield", named("yield"))];
+    let headline = headline.into_iter().filter_map(|(what, row)| Some(Headline { what, row: row.filter(|id| physicals.rows.iter().any(|r| r.id == *id))? })).collect();
     let read = s.parts().into_iter().filter(|(part, _)| !zd_core::CASE_PARTS.contains(part) && !zd_core::REPORT_PARTS.contains(part));
     let read = read.filter_map(|(part, _)| part_of(s, part).and_then(|id| project.object(id)).map(|t| ReportRead { part: part_words(part), id: t.id, name: t.name.clone() })).collect();
     Ok(ScheduleReportView {
@@ -255,6 +267,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         tasks: run.tasks.start.len(),
         changed: schedule_run_state(held, project, id)?.changed,
         said,
+        headline,
         physicals,
         by_month,
         by_year,
@@ -289,10 +302,11 @@ struct Kinds {
     over: Vec<bool>,
 }
 
-const WASTE: &str = "Waste";
-const COAL: &str = "Coal";
+pub(crate) const WASTE: &str = "Waste";
+pub(crate) const COAL: &str = "Coal";
 const OTHER: &str = "Other work";
-const PRODUCT: &str = "Product";
+pub(crate) const PRODUCT: &str = "Product";
+pub(crate) const WAITED: &str = "Waited for trucks";
 
 impl Kinds {
     fn of(project: &Project, s: &Schedule, run: &RunRead<'_>, said: &mut Vec<String>) -> Kinds {
@@ -576,8 +590,13 @@ impl Sheets<'_> {
                 rows.push(row(id("share"), name, "Share of them used", "%", RowMade::Over { of: id("used"), per: id("there"), times: 100.0 }, Vec::new()));
                 rows.push(row(id("short"), name, "Truck hours short", "h", RowMade::Adds, some(&t.short[f])));
             }
+            let mut waits = Vec::new();
             for (unit, waited) in self.run.units.iter().zip(&t.waited).filter(|(_, w)| w.iter().any(|x| *x > 0.0)) {
-                rows.push(row(format!("{unit} waited"), "Waited for trucks", unit, "h", RowMade::Adds, some(waited)));
+                waits.push(format!("{unit} waited"));
+                rows.push(row(format!("{unit} waited"), WAITED, unit, "h", RowMade::Adds, some(waited)));
+            }
+            if waits.len() > 1 {
+                rows.push(row("waited".into(), WAITED, "All of them", "h", RowMade::Sum { of: waits }, Vec::new()));
             }
         }
         self.sheet(p, rows)

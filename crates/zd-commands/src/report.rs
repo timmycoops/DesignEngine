@@ -253,21 +253,29 @@ impl Session {
     /// `<project> reports/<workflow> <date> <time>.html`. Returns where it went.
     pub fn write_workflow_report(&self, workflow: ObjectId, utc_offset_minutes: i32, folder: Option<&Path>) -> Result<PathBuf, CommandError> {
         let report = self.workflow_report(workflow, utc_offset_minutes)?;
+        self.write_report_file(&file_safe(&report.workflow), (report.made_unix_ms, utc_offset_minutes), folder, "html", crate::report_html::page(&report).as_bytes())
+    }
+
+    /// Writes a report into `folder`, or the project's reports folder beside its file, as `<name> <date> <time>.<kind>`, never over
+    /// another: one made in the same minute has a number after it. Returns where it went.
+    pub(crate) fn write_report_file(&self, name: &str, (made_unix_ms, utc_offset_minutes): (u64, i32), folder: Option<&Path>, kind: &str, contents: &[u8]) -> Result<PathBuf, CommandError> {
         let folder = match folder {
             Some(f) => f.to_path_buf(),
             None => reports_folder(&self.file().ok_or_else(|| CommandError::Invalid("save the project first: a report goes in a folder beside it".into()))?),
         };
         std::fs::create_dir_all(&folder).map_err(|e| CommandError::Invalid(format!("can't make the reports folder {}: {e}", folder.display())))?;
-        let (date, time) = civil(report.made_unix_ms, utc_offset_minutes);
-        let stem = format!("{} {} {}", file_safe(&report.workflow), date, time.replace(':', ""));
-        let mut path = folder.join(format!("{stem}.html"));
-        let mut n = 2;
-        while path.exists() {
-            path = folder.join(format!("{stem} {n}.html"));
-            n += 1;
+        let (date, time) = civil(made_unix_ms, utc_offset_minutes);
+        let stem = format!("{name} {date} {}", time.replace(':', ""));
+        let mut n = 1;
+        loop {
+            let path = folder.join(if n == 1 { format!("{stem}.{kind}") } else { format!("{stem} {n}.{kind}") });
+            let written = std::fs::File::create_new(&path).and_then(|mut f| std::io::Write::write_all(&mut f, contents));
+            match written {
+                Ok(()) => return Ok(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(CommandError::Invalid(format!("can't write the report {}: {e}", path.display()))),
+            }
         }
-        std::fs::write(&path, crate::report_html::page(&report)).map_err(|e| CommandError::Invalid(format!("can't write the report {}: {e}", path.display())))?;
-        Ok(path)
     }
 
     fn case_figures(&self, w: &Workflow, case: &str, as_case: &Workflow, log: &LogView<'_>) -> CaseFigures {
@@ -885,7 +893,7 @@ pub fn civil(unix_ms: u64, offset_minutes: i32) -> (String, String) {
     (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}:{:02}", of_day / 3600, of_day % 3600 / 60))
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 

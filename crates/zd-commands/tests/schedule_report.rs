@@ -165,6 +165,26 @@ fn a_small_mine_comes_to_what_it_does_by_hand() {
     assert!(schedule_ran_at(s.project(), s.log(), id).is_some());
 }
 
+/// The same mine with a dragline: `no` on its truck load says it loads no trucks, not that it digs no waste. EX1 prestrips
+/// 480,000 BCM and DL1 digs 240,000, so there's 720,000 of waste to 288,000 t, 2.5, and a rehandle that isn't dug is neither.
+#[test]
+fn a_dragline_s_waste_is_waste_though_it_loads_no_trucks() {
+    let mut s = session();
+    let t = import(&mut s, "Reserves", &format!("Pit,Block,{WASTE} (bcm),Dragline (bcm),Rehandle (bcm),{COAL} (t)\nNorth,B1,480000,240000,60000,288000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Pit" }, { "name": "Block" }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs,truck load\nPrestrip,{WASTE},1,yes,waste\nDragline,Dragline,2,yes,no\nRehandle,Rehandle,3,no,no\nCoal dig,{COAL},4,yes,coal\n"));
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Prestrip,1000\nDL1,Dragline,1000\nDL1,Rehandle,1000\nLD1,Coal dig,400\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\nDL1,Site\nLD1,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-06-16,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    run(&mut s, id);
+    let v = by(&s, id, "years", "January");
+    is(&v.physicals, "Waste", "Total waste", &some(&[720_000.0]), Some(720_000.0), 1e-3);
+    is(&v.physicals, "Coal", "Strip ratio", &some(&[2.5]), Some(2.5), 1e-6);
+    is(&v.physicals, "Other work", "Rehandle", &some(&[60_000.0]), Some(60_000.0), 1e-3);
+}
+
 /// Whatever it's by, a report comes to the same totals, and what the Output page shows of a month is what it has.
 #[test]
 fn months_quarters_and_years_come_to_the_same_totals() {
@@ -477,4 +497,174 @@ fn reports_are_a_part_of_the_scenario() {
         rows(&mut s, table, &REPORTS, &wrong);
         assert_eq!(schedule_report(s.setups(), s.project(), id, &ReportAsk::default()).unwrap_err(), why);
     }
+}
+
+/// A page's table: its rows by id, each its unit and its cells as written.
+type Read = Vec<(String, String, Vec<String>)>;
+
+fn between<'a>(s: &'a str, a: &str, b: &str) -> &'a str {
+    let from = s.find(a).unwrap_or_else(|| panic!("no {a}")) + a.len();
+    &s[from..from + s[from..].find(b).unwrap_or_else(|| panic!("no {b} after {a}"))]
+}
+
+/// Every table of a sheet on the page: what's on the screen first, then what's printed.
+fn tables(html: &str, sheet: &str) -> Vec<Read> {
+    let of = |table: &str| {
+        let rows = table.split("<tr").filter(|r| r.contains("data-row=\""));
+        let read = |r: &str| {
+            let cells: Vec<&str> = r.split("<td").skip(1).map(|c| between(c, ">", "</td>")).collect();
+            (between(r, "data-row=\"", "\"").to_string(), between(cells[0], "<span>", "</span>").to_string(), cells[1..].iter().map(|c| c.to_string()).collect())
+        };
+        rows.map(read).collect()
+    };
+    html.split(&format!("<table data-sheet=\"{sheet}\"")).skip(1).map(|t| of(&t[..t.find("</table>").unwrap()])).collect()
+}
+
+/// A cell against its figure: to half its last place, in thousands where its unit says so; a dash where there's none.
+fn reads_as(cell: &str, unit: &str, want: Option<f64>) {
+    let Some(want) = want else { return assert!(cell == "–" || cell.is_empty(), "{cell} where there's none") };
+    let per = if ["kBCM", "kt"].contains(&unit) || unit.ends_with("000 m³") { 1e3 } else { 1.0 };
+    let places = cell.split_once('.').map_or(0, |(_, d)| d.len());
+    let got: f64 = cell.replace(',', "").parse().unwrap_or_else(|_| panic!("{cell:?} isn't a figure"));
+    near(got, want / per, 0.5 * 10f64.powi(-(places as i32)) + 1e-9);
+}
+
+/// Every row of a sheet that's shown is on the page once, in its order, with every period and its total; and on paper its blocks
+/// have the same cells, no more than 12 periods across. Returns how many figures were read.
+fn page_has(html: &str, id: &str, sheet: &ReportSheet, shown: impl Fn(&ReportRow) -> bool) -> usize {
+    let rows: Vec<&ReportRow> = sheet.rows.iter().filter(|r| !r.behind && shown(r)).collect();
+    let all = tables(html, id);
+    let screen = &all[0];
+    assert_eq!(screen.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), "{id}");
+    for ((_, unit, cells), r) in screen.iter().zip(&rows) {
+        assert_eq!(cells.len(), sheet.labels.len() + 1, "{id} {}", r.name);
+        for (cell, want) in cells.iter().zip(r.values.iter().chain([&r.total])) {
+            reads_as(cell, unit, *want);
+        }
+    }
+    if sheet.labels.len() > 12 {
+        assert_eq!(all.len(), 1 + sheet.labels.len().div_ceil(12), "{id}");
+        assert!(all[1..].iter().flatten().all(|r| r.2.len() <= 13), "{id}");
+        for (k, row) in screen.iter().enumerate() {
+            let printed: Vec<&String> = all[1..].iter().flat_map(|t| &t[k].2).collect();
+            assert_eq!(printed, row.2.iter().collect::<Vec<_>>(), "{id} {} on paper", row.0);
+        }
+    } else {
+        assert_eq!(all.len(), 1, "{id}: the same table on a screen and on paper");
+    }
+    rows.len() * (sheet.labels.len() + 1)
+}
+
+/// Every figure on the page read back against the report's own, whatever it's by; nothing fetched and no script; and the same
+/// page from Session.
+fn page_is_the_report(s: &Session, id: ObjectId, words: &str) -> usize {
+    let ask = ReportAsk { by: Some(words.into()), ..ReportAsk::default() };
+    let v = schedule_report(s.setups(), s.project(), id, &ask).unwrap();
+    let html = s.schedule_report_page(id, &ask, 600).unwrap();
+    for not in ["http", "<script", "src=", "@import", "url("] {
+        assert!(!html.contains(not), "{not} on a page that opens with no network");
+    }
+    let mut read = 0;
+    for (sheet, of, section) in [("physicals", &v.physicals, ReportSection::Physicals), ("pits", &v.pits, ReportSection::ByPit), ("equipment", &v.equipment, ReportSection::Equipment), ("trucks", &v.trucks, ReportSection::Trucks)] {
+        if v.sections.contains(&section) {
+            read += page_has(&html, sheet, of, |_| true);
+        } else {
+            assert!(tables(&html, sheet).is_empty(), "{sheet} is left out");
+        }
+    }
+    let products = v.physicals.rows.iter().filter(|r| r.id.starts_with("product ")).count();
+    read += page_has(&html, "by_year", &v.by_year, |r| v.headline.iter().any(|h| h.row == r.id) || products > 1 && r.id.starts_with("product "));
+    if words != "months" {
+        read += page_has(&html, "by_month", &v.by_month, |_| true);
+    }
+    for c in &v.checks {
+        assert!(html.contains(&c.said), "{}", c.said);
+    }
+    assert_eq!(between(&html, "data-sheet=\"checks\"", "</table>").matches("✓").count(), v.checks.len());
+    read
+}
+
+/// Every figure of three mines read back off their pages: the small one by hand, one with trucks and more periods than paper is
+/// wide, and one with products.
+#[test]
+fn every_figure_on_the_page_is_the_report_s_own() {
+    let mut read = 0;
+    let mut s = session();
+    let id = mine(&mut s);
+    assert!(s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap_err().to_string().contains("Base hasn't been run"));
+    run(&mut s, id);
+    read += ["months", "years"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
+    let html = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
+    assert_eq!(between(&html, "<p id=\"said\">", "</p>"), "Base finishes on 5 Aug 2027, digging 720 kBCM of waste for 288 kt of coal, a strip ratio of 2.50 BCM/t.");
+    assert_eq!(between(&html, "<p id=\"left-out\">", "</p>"), "Trucks, as the run had no trucks; Gantt, as the page can&#39;t show it yet.");
+    let top: Vec<&str> = between(&html, "id=\"top\">", "</header>").split("</b>").map(|x| &x[x.rfind('>').unwrap() + 1..]).take(4).collect();
+    assert_eq!(top, ["5 Aug 2027", "720 kBCM", "288 kt", "2.50 BCM/t"]);
+    // The charts are by month whatever the report is by: 540, 180 and no waste, so two columns, and coal in July and August.
+    let chart = |name: &str| between(&html, &format!("data-chart=\"{name}\""), "</svg>").to_string();
+    assert!(chart("Waste").contains("Prestrip, Jun 27: 540,000 BCM") && chart("Waste").matches("<rect").count() == 2);
+    assert!(chart("Coal").contains("Coal dig, Aug 27: 38,400 t") && chart("Coal").matches("<rect").count() == 2);
+
+    let mut s = session();
+    let id = pit(&mut s);
+    run(&mut s, id);
+    read += ["months", "quarters", "months then quarters", "reporting periods"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
+    let v = by(&s, id, "months", "July");
+    let waits: Vec<&ReportRow> = v.trucks.rows.iter().filter(|r| r.group == "Waited for trucks").collect();
+    assert!(waits.len() < 2 || waits.last().unwrap().name == "All of them", "{waits:?}");
+    totals_are_their_formulas(&v.trucks);
+
+    let mut s = session();
+    let id = blended(&mut s);
+    run(&mut s, id);
+    s.run("schedule.blend", json!({ "schedule": id, "by": "month" })).unwrap();
+    read += page_is_the_report(&s, id, "months");
+    let html = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
+    assert!(between(&html, "<p id=\"said\">", "</p>").ends_with("It makes 55.5 kt of product at a yield of 77.1 %."), "{}", between(&html, "<p id=\"said\">", "</p>"));
+    assert!(read > 500, "{read} figures");
+}
+
+/// A run over more months than paper is wide: 1,000 BCM/h on 13 months' worth prints as two blocks with the same cells.
+#[test]
+fn a_table_too_wide_for_paper_is_printed_in_blocks() {
+    let mut s = session();
+    let t = import(&mut s, "Reserves", &format!("Pit,Strip,{WASTE} (bcm),{COAL} (t)\nNorth,S1,18000000,400000\nSouth,S1,600000,400000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Pit" }, { "name": "Strip" }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs\nPrestrip,{WASTE},1,yes\nCoal dig,{COAL},2,yes\n"));
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Prestrip,1000\nLD1,Coal dig,400\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\nLD1,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    run(&mut s, id);
+    let v = by(&s, id, "months", "July");
+    assert!(v.physicals.labels.len() > 24, "{}", v.physicals.labels.len());
+    assert!(page_is_the_report(&s, id, "months") > 500);
+}
+
+/// A run older than its setup says so at the top with what changed, a name can't be read as part of the page, and a report made
+/// twice in a minute is two files.
+#[test]
+fn a_page_says_when_its_run_is_old_and_is_never_written_over() {
+    let mut s = session();
+    let id = mine(&mut s);
+    run(&mut s, id);
+    assert!(!s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap().contains("id=\"changed\""));
+    let (rates, calendars) = (named(&s, "Rates"), named(&s, "Calendars"));
+    typed(&mut s, rates, 1, "rate", "900");
+    typed(&mut s, calendars, 1, "hours", "20");
+    let html = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
+    assert_eq!(between(&html, "id=\"changed\">", "</div>"), "<b>From a run older than its setup.</b> Rates has changed since and Calendars has changed since. Run it again for figures that match.");
+
+    let table = part(&mut s, id, "reports");
+    rows(&mut s, table, &REPORTS, &[&["<Board> & \"co\"", "Summary", "years", ""]]);
+    let page = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
+    assert!(page.contains("<h1>Base: &lt;Board&gt; &amp; &quot;co&quot;</h1>") && !page.contains("<Board>"));
+    let e = s.write_schedule_report(id, &ReportAsk::default(), 0, None).unwrap_err().to_string();
+    assert!(e.contains("save the project first"), "{e}");
+    let folder = std::env::temp_dir().join(format!("zd-schedule-report-{}", ObjectId::new()));
+    let made: Vec<_> = (0..3).map(|_| s.write_schedule_report(id, &ReportAsk::default(), 0, Some(&folder)).unwrap()).collect();
+    assert!(made[0] != made[1] && made[1] != made[2] && made.iter().all(|p| p.is_file()), "{made:?}");
+    let name = made[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("Base _Board_ & _co_ 20") && name.ends_with(".html"), "{name}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
