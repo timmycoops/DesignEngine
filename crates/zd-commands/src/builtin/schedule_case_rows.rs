@@ -45,7 +45,7 @@ pub struct CaseChange {
     pub place: String,
     #[serde(default)]
     pub column: String,
-    /// `to` (or empty), `by`, `by %` or `add like`.
+    /// `to` (or empty), `by`, `by %`, `add like`, or `use`: another table, or another scenario's path ([`super::schedule_case_swaps`]).
     #[serde(default)]
     pub how: String,
     #[serde(default)]
@@ -132,6 +132,17 @@ pub(crate) struct Trial {
     pub parts: SetupParts,
     pub params: Params,
     pub swapped: HashMap<ObjectId, Arc<Object>>,
+    /// The tables used in place of the scenario's own, by part (CL5), as the project has them.
+    pub used: HashMap<&'static str, Arc<Object>>,
+    /// The scenario's paths before any change.
+    pub first_paths: Option<Arc<Table>>,
+}
+
+impl Trial {
+    /// A setup with nothing changed yet.
+    pub(crate) fn new(parts: SetupParts, params: Params) -> Trial {
+        Trial { first_paths: parts.paths.clone(), parts, params, swapped: HashMap::new(), used: HashMap::new() }
+    }
 }
 
 /// The project as a trial's formulas read it.
@@ -169,7 +180,7 @@ fn how_of(c: &CaseChange) -> Result<How, String> {
             None => Err(format!("by {:?} % isn't a number", c.to)),
         },
         "add like" => Ok(How::AddLike),
-        w => Err(format!("how is {w:?}: to, by, by % or add like")),
+        w => Err(format!("how is {w:?}: to, by, by %, add like or use")),
     }
 }
 
@@ -277,6 +288,9 @@ fn cells_said(what: &str, column: &str, cells: &[(String, String)]) -> String {
 /// One change made to a setup, and what it did in words; `rest` is every object of the project but its solids. Refused
 /// where it can't be made, saying why.
 pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>], c: &CaseChange) -> Result<String, String> {
+    if c.how.trim().eq_ignore_ascii_case(super::schedule_case_swaps::USE) {
+        return super::schedule_case_swaps::use_another(trial, project, rest, c);
+    }
     let how = how_of(c)?;
     if c.part.trim().eq_ignore_ascii_case(SETTINGS) {
         return change_settings(trial, c, &how);
@@ -284,7 +298,7 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
     let Some(part) = part_key(&c.part) else { return change_parameter(trial, rest, c, &how) };
     let words = part_words(part);
     if part == "table" || part == "surface" {
-        return Err(format!("{words} can't be changed in a case: what comes from reserves comes in as another reserves table"));
+        return Err(format!("{words} can't be changed in a case: what comes from reserves comes in as another reserves table, with use"));
     }
     if !CHANGED_PARTS.contains(&part) {
         return Err(format!("a case can't change {words} yet"));

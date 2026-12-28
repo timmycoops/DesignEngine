@@ -22,6 +22,8 @@ use crate::table_calc::{ParameterLookup, ReadById};
 
 /// How many setups are kept: two scenarios looked at in turn.
 const KEPT: usize = 2;
+/// How many tables' readiness is kept: a scenario's own and those its cases could use.
+const TABLES_KEPT: usize = 8;
 
 /// The scheduled table, as an object and as it's read, and what its pits stack.
 pub(crate) type KeptStacks = (Arc<Object>, Arc<Table>, Arc<Stacks>);
@@ -53,6 +55,7 @@ impl SetupParts {
     /// One of its tables by its part's name; none where it has none, or there's no such part.
     pub(crate) fn part(&self, part: &str) -> Option<&Arc<Table>> {
         match part {
+            "table" => Some(&self.table),
             "processes" => Some(&self.processes),
             "rates" => Some(&self.rates),
             "calendars" => Some(&self.calendars),
@@ -91,6 +94,17 @@ impl SetupParts {
                 let part = zd_core::BLEND_PARTS.into_iter().find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
                 self.blend.insert(part, table);
             }
+        }
+    }
+
+    /// A table held already in a part's place, the one scheduled too.
+    pub(crate) fn put_held(&mut self, part: &str, table: Arc<Table>) {
+        match part {
+            "table" => self.table = table,
+            "calendars" => self.calendars = table,
+            "downtime" => self.downtime = Some(table),
+            "washability" => drop(self.blend.insert("washability", table)),
+            other => unreachable!("no other table is used for {other}"),
         }
     }
 
@@ -330,7 +344,8 @@ struct Held {
     leaves: Option<Arc<KeptLeaves>>,
     places: Option<Arc<KeptPlaces>>,
     worked: Option<Arc<KeptWorked>>,
-    not_ready: Option<(Arc<Table>, Vec<String>)>,
+    /// Why tables can't be scheduled, the last asked about first.
+    not_ready: Vec<(Arc<Table>, Vec<String>)>,
     /// The release logic last worked out with rules left out to try: of which plan, and which rules.
     released: Option<(Weak<Plan>, Vec<usize>, Released)>,
     /// What a schedule's pits stack, last worked out: at which generation of the project, and for which schedule.
@@ -517,7 +532,7 @@ impl SetupCache {
         let setup_read = noting.read.into_inner();
         let named = columns_named(given, &worked);
 
-        let same_table = named == base.named && same_read(&base.table_read, &read_again(&base.table_read, lookup));
+        let same_table = Arc::ptr_eq(&parts.table, &base.parts.table) && named == base.named && same_read(&base.table_read, &read_again(&base.table_read, lookup));
         let (given, said) = if same_table {
             (Given { table: base.worked.as_ref().unwrap_or(&parts.table), ..given }, base.said.clone())
         } else {
@@ -623,15 +638,15 @@ impl SetupCache {
         Ok(made)
     }
 
-    /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the table last asked about.
+    /// Why a table can't be scheduled ([`structure_not_ready`]), kept for the tables last asked about.
     pub(crate) fn not_ready(&self, table: &Arc<Table>) -> Vec<String> {
-        if let Some((t, said)) = &lock(&self.held).not_ready
-            && Arc::ptr_eq(t, table)
-        {
+        if let Some((_, said)) = lock(&self.held).not_ready.iter().find(|(t, _)| Arc::ptr_eq(t, table)) {
             return said.clone();
         }
         let said = structure_not_ready(table);
-        lock(&self.held).not_ready = Some((table.clone(), said.clone()));
+        let kept = &mut lock(&self.held).not_ready;
+        kept.insert(0, (table.clone(), said.clone()));
+        kept.truncate(TABLES_KEPT);
         said
     }
 }

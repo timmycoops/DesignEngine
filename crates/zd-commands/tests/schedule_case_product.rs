@@ -144,6 +144,41 @@ fn a_spec_and_a_price_come_to_what_they_would_by_hand() {
     assert!(tries(&s, id, &[vec![]])[0].product.is_none());
 }
 
+/// Other washability and another reserves table (CL5), by hand on the same mine at 10 % ash (tonnes, ash in tens of tonnes).
+///
+/// - U floating at 6 % and not 8: January's floats are 21.6 kt of U and 6 of L, 201.6 of ash, so x of L's sinks at 40 %:
+///   201.6 + 40x = 10 (27.6 + x), 2.48, 30.08 kt in all. February's are 7.2 and 6, 115.2, and 0.56: 13.76 kt. It digs the same.
+/// - A table of 30 kt of U alone, dug in 30 h of January: 18 kt of floats at 8 % and x of its sinks at 50 %:
+///   144 + 50x = 10 (18 + x), 0.9: 18.9 kt.
+#[test]
+fn other_coal_and_other_curves_come_to_what_they_would_by_hand() {
+    let (mut s, id) = small();
+    let curves = import(&mut s, "Cleaner", "Seam,density,mass,ash\nU,1.4,60,6\n,,40,50\nL,1.4,50,12\n,,50,40\n");
+    let survey = import(&mut s, "Resurvey", &format!("Strip,Block,Seam,{COAL} (t)\nS1,B1,U,30000\n"));
+    s.run("table.levels", json!({ "table": survey, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let swaps = [of("washability", "", "", "use", "Cleaner"), of("table", "", "", "use", "Resurvey")];
+    let runs = tries(&s, id, &[vec![], vec![swaps[0].clone()], vec![swaps[1].clone()]]);
+    for (f, want) in runs[1..].iter().zip([vec![30_080.0, 13_760.0], vec![18_900.0]]) {
+        let coking = &product(f).made[0].months;
+        assert_eq!(coking.len(), want.len());
+        coking.iter().zip(want).for_each(|(g, w)| near(g.unwrap(), w, 0.1));
+    }
+    assert_eq!((&runs[1].done, runs[1].finish_hour), (&runs[0].done, 72.0));
+    near(runs[2].finish_hour, 30.0, 1e-6);
+
+    // Run as cases, the curves changed put the one that uses them out of date by name.
+    let cases = part(&mut s, id, "cases");
+    rows(&mut s, cases, &CASES, &[&["Cleaner coal", "", "washability", "", "", "use", "Cleaner"], &["Survey", "", "table", "", "", "use", "Resurvey"]]);
+    s.run("schedule.run_cases", json!({ "schedule": id })).unwrap();
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    assert_eq!(view.changed, None);
+    assert!(view.cases.iter().zip(&runs[1..]).all(|(c, f)| c.run.as_ref().unwrap().run.figures.as_ref() == Some(f)), "kept as they were found");
+    rows(&mut s, curves, &["Seam", "density", "mass", "ash"], &[&["U", "1.4", "60", "7"], &["", "", "40", "50"], &["L", "1.4", "50", "12"], &["", "", "50", "40"]]);
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    assert_eq!(view.cases.iter().map(|c| c.run.as_ref().unwrap().used_changed.as_deref()).collect::<Vec<_>>(), [Some("Cleaner"), None]);
+    assert_eq!((view.changed, view.to_run), (None, 1));
+}
+
 /// A pit that runs into April: 6 strips of 4 blocks, U over L, two loaders; its plant washes slower than they dig, so it runs on
 /// past the pit, on its own calendar, off its own piles; its products are made by price, one price from a parameter table
 /// by a calculated column.

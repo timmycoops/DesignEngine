@@ -119,6 +119,7 @@ fn main() {
             commands::schedule_compare_cases,
             commands::schedule_case_numbers,
             commands::schedule_case_places,
+            commands::schedule_case_swaps,
             commands::schedule_changes_said,
             commands::schedule_try_fleet,
             commands::schedule_trucks_total,

@@ -262,7 +262,7 @@ function CaseList({ view, page, m, pick }: { view: ScheduleSetupView; page: Sche
     </button>
   );
   const said = (c: CaseView): [string, string] => {
-    if (page.changed || !c.run || c.run.changed) return [c.run ? 'changed, not run' : 'not run', 'text-warning'];
+    if (page.changed || !c.run || c.run.changed) return [c.run?.used_changed && !page.changed ? `${c.run.used_changed} changed, not run` : c.run ? 'changed, not run' : 'not run', 'text-warning'];
     if (c.run.refused) return ["can't be run", 'text-destructive'];
     const d = apart(m, page.base, c.run);
     return [apartWords(m, d, page.base, c.run), TONE[toneOf(m, d)]];
@@ -529,12 +529,12 @@ function CaseCard({ view, page, c, edit, ask }: { view: ScheduleSetupView; page:
       <div key={row} className="grid grid-cols-[minmax(0,1fr)_7rem_1.25rem] items-start gap-x-2 border-b border-border/60 px-3 py-2 last:border-b-0" data-slot="case-change" data-row={row} data-said={does?.said ?? ''} data-refused={does?.refused ?? ''}>
         <span className="min-w-0">
           {x.change && <b className="block">{x.change}</b>}
-          <span className="block text-muted-foreground">{placeWords(x)}</span>
+          {!alike(x.how ?? '', 'use') && <span className="block text-muted-foreground">{placeWords(x)}</span>}
           {does && <span className={cn('block', does.refused && 'text-destructive')}>{does.refused ?? does.said}</span>}
         </span>
         <span className="flex items-center gap-1" title={moveWords(x.how ?? '', x.to ?? '')}>
-          <span className="shrink-0 text-muted-foreground">{alike(x.how ?? '', 'add like') ? 'add' : /^by/i.test(x.how ?? '') ? 'by' : 'to'}</span>
-          <Box value={x.to ?? ''} label={`${x.change || placeWords(x)}: ${alike(x.how ?? '', 'add like') ? "the new unit's name" : 'how far it goes'}`} onCommit={(w) => w && void write((now) => setRow(now, row, { to: w }))} />
+          <span className="shrink-0 text-muted-foreground">{alike(x.how ?? '', 'add like') ? 'add' : alike(x.how ?? '', 'use') ? 'use' : /^by/i.test(x.how ?? '') ? 'by' : 'to'}</span>
+          <Box value={x.to ?? ''} label={`${x.change || placeWords(x)}: ${alike(x.how ?? '', 'add like') ? "the new unit's name" : alike(x.how ?? '', 'use') ? 'what the case uses' : 'how far it goes'}`} numeric={!alike(x.how ?? '', 'use')} onCommit={(w) => w && void write((now) => setRow(now, row, { to: w }))} />
           {alike(x.how ?? '', 'by %') && <span className="shrink-0">%</span>}
         </span>
         <TextButton tone="danger" title="Take this change out" onClick={() => void write((now) => removeChange(now, row))} data-slot="case-change-remove">
