@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic), 0135 (the coal blender), 0136 (trucks).
+(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -58,12 +58,20 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   (`Schedule.truck_share`, `Haulage::in_line`): the free run is placed first and gives the line, so each task then has a place of its
   own, while evenly has a place a priority: test anything new both ways (`TruckShare::ALL`). `steady.rs` finds the fewest steady trucks and
   writes nothing; its answers are whole runs, so they must stay equal to a run with that number typed in.
+- **Cases and levers** (`schedule_cases.rs`, `schedule_case_rows.rs`, 0137; the scenario's own, `CASE_PARTS`, made when asked for, and
+  neither marks a run as old). A change is made in a copy of the setup's tables, then checked and run as any setup is
+  (`SetupCache::check_changed`), so a case equals the scenario with it typed in, to the last digit: a new part, column or setting must
+  keep `a_case_digs_what_the_scenario_with_its_changes_typed_in_digs` true and gets a line in it. A new setup table goes in
+  `CHANGED_PARTS` and `SetupParts::part`/`put`, and in `same_plan` if the tasks or links read it. A change whose `where` fits no row is refused,
+  never made to nothing. A cell may move the column or parameter it names (`moved.rs`: `Dig rate × 1.1`): read rates, cycle
+  times and `ParamRef`s through it. What the runs wrote carries `schedule table` starting `case`: leave it out of a run's own
+  output, as the blend's is (`besideRun`).
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what
   goes into products comes from the solver: rejects and coal not placed are what's left, so coal adds up by construction.
   A solver is behind `Solver`, and every hand case runs on HiGHS and on the tests' own simplex. Anything new it reads goes
   in `read_marks`. The page reads `schedule_blend_view.rs`, never the tables, and what it wrote carries `schedule table`
-  starting `blend`: leave those out wherever a run's own output is looked for (`isBlend`). The campaign plan (`campaign.rs`)
+  starting `blend`: leave those out wherever a run's own output is looked for (`besideRun`). The campaign plan (`campaign.rs`)
   is worked out only where there's a Plant: which campaigns run by whole numbers, to `NEAR`, then their tonnes exactly (`campaign/choose.rs`: in parts
   first, the search only where that falls short, and the fewest proven only where few could run).
   With a feed rate it's run a period after another (`plant_run.rs`, its tables `schedule_blend_run.rs`), each starting with

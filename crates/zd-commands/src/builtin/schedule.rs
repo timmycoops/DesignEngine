@@ -119,6 +119,24 @@ fn waits_said(ready: &zd_sched::Prepared, unit: usize, waits: &[zd_sched::StayWa
     Some(said)
 }
 
+/// The output (0130, decision 7) of a run: the event log with each task's operating start and finish (SS4), so periods are
+/// cut from it when shown, a task across an edge split as the run counted.
+pub(crate) fn output_table(ready: &zd_sched::Prepared, events: &[zd_sched::Event]) -> Table {
+    let mut output = event_log(&ready.plan, &ready.fleet, events, &ready.line);
+    // Each task's path line (0130 S5), after its rates row: empty where its process is open to every unit.
+    let at = output.columns.iter().position(|c| c.name == "Rates row").map_or(output.columns.len(), |k| k + 1);
+    output.columns.insert(at, zd_sched::paths::path_column(&ready.reach, events));
+    zd_sched::paths::name_path_lines(&ready.reach, events, &mut output);
+    output.columns.extend(zd_sched::periods::operating_columns(events, &ready.clocks));
+    // The group and label of the line each task was dug on (0133), where a line has either.
+    output.columns.extend(zd_sched::paths::piece_columns(&ready.reach, events));
+    // The trucks each task was loaded into and how long its unit waited for them (0136), where it has any.
+    if let Some(h) = ready.haulage.as_deref() {
+        output.columns.extend(zd_sched::trucks::truck_columns(h, events));
+    }
+    output
+}
+
 pub struct RunSchedule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,6 +506,8 @@ fn names_in_setup(tables: &[&Table], params: Option<&zd_sched::Params>) -> std::
                     names.extend(t.filters.iter().map(|f| f.to_lowercase()));
                 }
                 names.insert(cell.to_lowercase());
+                // The column a cell moves (`Dig rate × 1.1`, 0137).
+                names.extend(zd_sched::moved::moved(cell).map(|(name, _)| name.to_lowercase()));
                 if cell.contains(':')
                     && let Ok(filter) = zd_core::filter_from_words(cell)
                 {
@@ -613,20 +633,7 @@ impl Command for RunSchedule {
         let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
-        // The output (0130, decision 7): the event log with each task's operating start and finish (SS4), and each unit's
-        // clock kept beside it, so periods are cut from it when shown, a task across an edge split as the run counted.
-        let mut output = event_log(plan, fleet, events, line);
-        // Each task's path line (0130 S5), after its rates row: empty where its process is open to every unit.
-        let at = output.columns.iter().position(|c| c.name == "Rates row").map_or(output.columns.len(), |k| k + 1);
-        output.columns.insert(at, zd_sched::paths::path_column(&ready.reach, events));
-        zd_sched::paths::name_path_lines(&ready.reach, events, &mut output);
-        output.columns.extend(zd_sched::periods::operating_columns(events, clocks));
-        // The group and label of the line each task was dug on (0133), where a line has either.
-        output.columns.extend(zd_sched::paths::piece_columns(&ready.reach, events));
-        // The trucks each task was loaded into and how long its unit waited for them (0136), where it has any.
-        if let Some(h) = haulage {
-            output.columns.extend(zd_sched::trucks::truck_columns(h, events));
-        }
+        let output = output_table(ready, events);
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
         let unit_names: Vec<String> = fleet.units.iter().map(|u| u.name.clone()).collect();
 

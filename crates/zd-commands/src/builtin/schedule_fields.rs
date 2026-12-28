@@ -112,6 +112,32 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
         })
         .map(|ps| ps.into_iter().map(|p| (p.name.to_lowercase(), p.field)).collect())
         .unwrap_or_default();
+    let of = TasksCarrying { table_name: &table_object.name, table, worked, processes, process_field: &process_field, process: &tasks.process, done: &tasks.done, row: &task_row };
+    let read = carried(fields, of);
+    out.views = read.views;
+    out.carried = read.carried;
+    out.said.extend(read.said);
+    out
+}
+
+/// A run's tasks and the table they carry fields of, as it's scheduled and with its calculated columns worked out.
+pub(crate) struct TasksCarrying<'a> {
+    pub table_name: &'a str,
+    pub table: &'a Table,
+    pub worked: &'a Table,
+    pub processes: &'a [String],
+    /// The field each process digs, by its name in lower case.
+    pub process_field: &'a HashMap<String, String>,
+    /// Each task's process, what it dug and its row of the table.
+    pub process: &'a [u32],
+    pub done: &'a [f64],
+    pub row: &'a [Option<usize>],
+}
+
+/// Reporting fields carried by a run's tasks, each in proportion to what it dug of its leaf.
+pub(crate) fn carried(fields: Vec<ReportField>, of: TasksCarrying<'_>) -> Reported {
+    let mut out = Reported::default();
+    let TasksCarrying { table_name, table, worked, processes, process_field, process, done, row: task_row } = of;
     let numbers = |name: &str| -> Option<&Vec<Option<f64>>> {
         let c = worked.columns.iter().find(|c| c.name == name).or_else(|| worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)))?;
         match &c.values {
@@ -126,11 +152,11 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
             continue;
         };
         let Some(quantity) = process_field.get(&processes[p].to_lowercase()).and_then(|q| numbers(q)) else {
-            out.said.push(format!("{}: the field {} digs can't be read from {}", f.shown, processes[p], table_object.name));
+            out.said.push(format!("{}: the field {} digs can't be read from {}", f.shown, processes[p], table_name));
             continue;
         };
         let Some(values) = numbers(&f.field) else {
-            out.said.push(format!("{}: {} has no field of numbers {}", f.shown, table_object.name, f.field));
+            out.said.push(format!("{}: {} has no field of numbers {}", f.shown, table_name, f.field));
             continue;
         };
         let column = worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&f.field)).expect("found by numbers");
@@ -140,17 +166,17 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
             continue;
         };
         // The part of its leaf's quantity each task of the process dug.
-        let share: Vec<f64> = (0..tasks.leaf.len())
-            .map(|t| match (tasks.process[t] as usize == p, task_row[t].and_then(|r| quantity[r])) {
-                (true, Some(q)) if q > 0.0 => tasks.done[t] / q,
+        let share: Vec<f64> = (0..process.len())
+            .map(|t| match (process[t] as usize == p, task_row[t].and_then(|r| quantity[r])) {
+                (true, Some(q)) if q > 0.0 => done[t] / q,
                 _ => 0.0,
             })
             .collect();
-        let lost = (0..share.len()).filter(|t| tasks.process[*t] as usize == p && task_row[*t].is_none()).count();
+        let lost = (0..share.len()).filter(|t| process[*t] as usize == p && task_row[*t].is_none()).count();
         if lost > 0 {
-            out.said.push(format!("{}: {lost} task{} of {} found no row of {} by its words, and carry none of it", f.shown, if lost == 1 { "" } else { "s" }, processes[p], table_object.name));
+            out.said.push(format!("{}: {lost} task{} of {} found no row of {} by its words, and carry none of it", f.shown, if lost == 1 { "" } else { "s" }, processes[p], table_name));
         }
-        match zd_sched::fields::carry(worked, &column.name, &rule, values, &task_row, &share) {
+        match zd_sched::fields::carry(worked, &column.name, &rule, values, task_row, &share) {
             Ok(c) => {
                 out.views.push(ReportFieldView {
                     name: f.shown.clone(),

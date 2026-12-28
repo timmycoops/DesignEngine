@@ -47,9 +47,19 @@ impl Assign {
             keeps.push(keep);
             field_rates.push(match &r.rate {
                 RateOf::Hourly(_) => None,
-                RateOf::Field(name) => match find(name).map(|c| &c.values) {
-                    Some(ColumnValues::Number(v)) => Some(v.clone()),
-                    Some(ColumnValues::Text(_)) => return Err(format!("rates row {}: the rate field {name} holds words, not numbers", r.row)),
+                // A rate of zero says the unit may not, however it's moved.
+                RateOf::Field(name) => match crate::moved::column_moved(table, name).map(|(c, m)| (&c.values, m)) {
+                    Some((ColumnValues::Number(v), m)) if m.is_none() => Some(v.clone()),
+                    Some((ColumnValues::Number(v), m)) => {
+                        let moved: Vec<Option<f64>> = v.iter().map(|x| x.map(|x| if x == 0.0 { 0.0 } else { m.of(x) })).collect();
+                        // Below zero it would only stop the unit digging there, with nothing said; typed, it's refused.
+                        let below = moved.iter().zip(v).filter(|(new, old)| new.is_some_and(|x| x < 0.0) && old.is_some_and(|x| x > 0.0)).count();
+                        if below > 0 {
+                            return Err(format!("rates row {}: {name} takes the rate below zero on {below} row{} of the table", r.row, if below == 1 { "" } else { "s" }));
+                        }
+                        Some(moved)
+                    }
+                    Some((ColumnValues::Text(_), _)) => return Err(format!("rates row {}: the rate field {name} holds words, not numbers", r.row)),
                     None => return Err(format!("rates row {}: the rate names {name}, which isn't a number or a field of the table", r.row)),
                 },
             });

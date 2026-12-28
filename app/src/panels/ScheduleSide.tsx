@@ -27,7 +27,7 @@ import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
 import { ScenarioTree, type TreeForm } from './ScenarioTree';
-import { isBlend, ranOf } from './scheduleRan';
+import { besideRun, ranOf } from './scheduleRan';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
@@ -111,7 +111,7 @@ export function ScheduleSidePanel() {
   // change; stopped as the side goes, so Design shows the solids as they are.
   const runKey = schedule
     ? objects
-        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name && !isBlend(o))
+        .filter((o) => o.kind === 'table' && o.attributes.schedule === schedule.name && !besideRun(o.attributes['schedule table']))
         .map((o) => `${o.id}:${o.revision}`)
         .join(',')
     : '';

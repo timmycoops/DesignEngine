@@ -13,7 +13,7 @@ import { showBlendSheet } from '@/workspace/blendSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
-import { ranOf } from './scheduleRan';
+import { besideRun, ranOf } from './scheduleRan';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
@@ -563,8 +563,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
         <RibbonGroup name="Its run's output">
           <RibbonRow>
             {!ran && <span className="text-muted-foreground">Not run yet: Run writes it.</span>}
-            {/* What a blend wrote is on the Blend tab. */}
-            {view.results.filter((r) => !r.what.startsWith('blend')).map((r) => (
+            {/* What a blend wrote is on the Blend tab, and what its cases came to is theirs. */}
+            {view.results.filter((r) => !besideRun(r.what)).map((r) => (
               <PanelButton key={r.id} row title={`${r.name}: ${RESULT_TIPS[r.what] ?? r.what}`} onClick={() => {
                   openItem('results', r.id);
                   openTool('case');

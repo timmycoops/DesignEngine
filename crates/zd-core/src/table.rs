@@ -150,6 +150,13 @@ pub struct CalculatedColumn {
     pub lookup_names: Vec<String>,
 }
 
+impl CalculatedColumn {
+    /// Whether its formula reads a parameter table: bound to it, or looking it up by name.
+    pub fn reads_parameters(&self, id: crate::ObjectId) -> bool {
+        self.parameters.contains(&id) || self.lookups.contains(&id)
+    }
+}
+
 /// Which blocks a reserves table is run on (the Build Plan's "Table setup plan", decision 1): every solid on these layers
 /// that fits the filter, in the bench rules' words, so a block added to a layer is taken up; or, where a run took only
 /// some of a layer's solids, exactly these.

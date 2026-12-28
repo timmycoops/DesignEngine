@@ -1,0 +1,472 @@
+//! A scenario's cases and levers through the commands (decision 0137, CL1). First a pit limited by its trucks worked out by
+//! hand, tonnes to a thousandth and hours to a millionth; then a pit with every kind of table, where each case's whole output
+//! is compared with the same scenario's once the case's changes are typed in: equal to the last digit, no tolerance.
+
+use serde_json::json;
+use zd_commands::Session;
+use zd_commands::builtin::{CaseChange, CaseKind, CaseRunView, schedule_case_output, schedule_cases, schedule_results, schedule_setup, schedule_try_changes};
+use zd_core::{Body, ColumnValues, ObjectId, Table};
+
+const COAL: &str = "Scheduled\\Coal\\tonnes";
+const WASTE: &str = "Scheduled\\Waste\\volume";
+
+fn session() -> Session {
+    Session::new(zd_commands::Registry::with_builtins())
+}
+
+fn import(s: &mut Session, name: &str, csv: &str) -> ObjectId {
+    s.run("table.import", json!({ "name": name, "csv": csv })).unwrap().outputs[0].id
+}
+
+fn named(s: &Session, name: &str) -> ObjectId {
+    s.project().objects().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn table(s: &Session, name: &str) -> Table {
+    let Body::Table(t) = &s.project().object(named(s, name)).unwrap().body else { panic!("{name} isn't a table") };
+    (**t).clone()
+}
+
+fn words(t: &Table) -> (Vec<String>, Vec<Vec<String>>) {
+    let cell = |v: &ColumnValues, r: usize| match v {
+        ColumnValues::Number(v) => v[r].map(|x| x.to_string()).unwrap_or_default(),
+        ColumnValues::Text(v) => v[r].clone().unwrap_or_default(),
+    };
+    (t.columns.iter().map(|c| c.name.clone()).collect(), (0..t.rows()).map(|r| t.columns.iter().map(|c| cell(&c.values, r)).collect()).collect())
+}
+
+fn near(got: f64, hand: f64, within: f64) {
+    assert!((got - hand).abs() <= within, "{got} against {hand} by hand");
+}
+
+fn rows(s: &mut Session, table: ObjectId, columns: &[&str], rows: &[&[&str]]) {
+    s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+}
+
+fn part(s: &mut Session, id: ObjectId, part: &str) -> ObjectId {
+    s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
+    schedule_setup(s.project(), id).unwrap().parts.into_iter().find(|p| p.part == part).unwrap().id.unwrap()
+}
+
+const CASES: [&str; 7] = ["case", "change", "part", "where", "column", "how", "to"];
+const LEVERS: [&str; 7] = ["lever", "part", "where", "column", "how", "low", "high"];
+
+fn run_cases(s: &mut Session, id: ObjectId) -> String {
+    s.run("schedule.run_cases", json!({ "schedule": id })).unwrap().messages.join("\n")
+}
+
+fn of(part: &str, place: &str, column: &str, how: &str, to: &str) -> CaseChange {
+    CaseChange { part: part.into(), place: place.into(), column: column.into(), how: how.into(), to: to.into(), ..CaseChange::default() }
+}
+
+/// One block of 40,000 t dug by one loader at 1,000 t/h round the clock from 31 January 2027. A truck carries 100 t on a
+/// 30 minute cycle, so the loader keeps 5 busy; there are 4 till 2 February and 5 from then, and it ends at 49.6 h having
+/// waited 9.6 (the mine of `schedule_trucks.rs`).
+fn mine(s: &mut Session) -> ObjectId {
+    let t = import(s, "Reserves", &format!("Strip,Block,Seam,{COAL} (t)\nS1,B1,U,40000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let processes = import(s, "Processes", &format!("process,field,order,digs,truck load\nCoal dig,{COAL},1,yes,coal\n"));
+    let rates = import(s, "Rates", "unit,process,rate\nLD1,Coal dig,1000\n");
+    let equipment = import(s, "Equipment", "unit,calendar\nLD1,Site\n");
+    let calendars = import(s, "Calendars", "calendar,from,hours\nSite,2027-01-31,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(s, "Base");
+    let (trucks, cycles) = (part(s, id, "trucks"), part(s, id, "cycles"));
+    rows(s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["793F", "", "4", "", "", "100"], &["793F", "2027-02-02", "5", "", "", ""]]);
+    rows(s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "", "", "", "30"]]);
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": true })).unwrap();
+    id
+}
+
+/// By hand, each against the 49.6 h it takes as it is:
+///
+/// - A dig rate 10 % up digs no sooner, the trucks being what holds it: 800 t/h on 4 trucks, then 1,000 on 5. It would dig
+///   in 36.363636 h, so it waits 13.236364.
+/// - One truck more, 5 then 6, keeps it going: 40 h, 9.6 h (0.4 days) sooner, none waited. A 24 minute cycle needs 4: the same.
+/// - One truck fewer, 3 then 4: 600 t/h for 48 h is 28,800 t, and 11,200 at 800 t/h is 14 h more: 62 h, 12.4 h later.
+/// - The rate up with the truck too: 1,000 t/h on 5 trucks for 40 h, all of it.
+/// - A change to a loader there isn't stops its own case, named, and no other.
+#[test]
+fn cases_and_levers_come_to_what_they_would_by_hand() {
+    let mut s = session();
+    let id = mine(&mut s);
+    assert!(s.run("schedule.run_cases", json!({ "schedule": id })).unwrap_err().to_string().contains("Base: it has no cases and no levers to try yet"));
+    let (levers, cases) = (part(&mut s, id, "levers"), part(&mut s, id, "cases"));
+
+    // What a new Levers table starts with: the calendar works all its hours already, so only the low is tried, and one truck
+    // is 15 % of five.
+    assert_eq!(
+        words(&table(&s, "Base levers")).1,
+        [
+            ["Coal dig rate", "rates", "", "rate", "by %", "-10", "10"],
+            ["Site utilisation", "calendars", "", "utilisation", "by", "-5", ""],
+            ["Site availability", "calendars", "", "availability", "by", "-5", ""],
+            ["793F trucks", "trucks", "", "trucks", "by", "-1", "1"],
+            ["Cycle times", "cycles", "", "minutes", "by %", "-10", "10"],
+        ]
+    );
+    rows(&mut s, levers, &LEVERS, &[&["Rate", "Rates", "", "rate", "by %", "", "10"], &["Trucks", "trucks", "", "trucks", "by", "-1", "1"], &["Cycle", "cycles", "process: Coal dig", "minutes", "by %", "-20", ""]]);
+    rows(
+        &mut s,
+        cases,
+        &CASES,
+        &[
+            &["Both", "Faster loader", "rates", "unit: LD1", "rate", "by %", "10"],
+            &["Both", "A truck more", "trucks", "", "trucks", "by", "1"],
+            &["No limit", "", "settings", "", "truck limit", "to", "off"],
+            &["Gone", "Second loader", "rates", "unit: LD2", "rate", "to", "900"],
+            &["As it is", "", "", "", "", "", ""],
+        ],
+    );
+    let said = run_cases(&mut s, id);
+    assert!(said.starts_with("Base: 9 runs (") && said.contains("as it is it ends 2027-02-02 01:36"), "{said}");
+    assert!(said.contains("Gone not run: Second loader: no row of Rates is unit: LD2 now"), "{said}");
+    assert!(said.contains("As it is: ends 2027-02-02 01:36, the same day"), "{said}");
+
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    assert_eq!((view.changed.clone(), view.coal.clone(), view.waste.len()), (None, vec!["Coal dig".to_string()], 0));
+    let check = |r: &Option<CaseRunView>, finish: f64, waited: f64| {
+        let r = r.as_ref().unwrap();
+        let (f, m) = (r.run.figures.as_ref().unwrap_or_else(|| panic!("{:?}", r.run)), r.measures.as_ref().unwrap());
+        near(f.finish_hour, finish, 1e-6);
+        near(f.waited, waited, 1e-6);
+        near(m.later.unwrap(), (finish - 49.6) / 24.0, 1e-6);
+        near(m.coal.unwrap(), 40_000.0, 1e-3);
+        assert!(!r.changed);
+    };
+    check(&view.base, 49.6, 9.6);
+    let lever = |name: &str| view.levers.iter().find(|l| l.name == name).unwrap();
+    check(&lever("Rate").high, 49.6, 49.6 - 40.0 / 1.1);
+    check(&lever("Trucks").high, 40.0, 0.0);
+    check(&lever("Trucks").low, 62.0, 22.0);
+    check(&lever("Cycle").low, 40.0, 0.0);
+    assert!(lever("Rate").low.is_none() && lever("Cycle").high.is_none(), "an end left empty isn't run");
+    assert_eq!(view.ranked["later"], ["Trucks", "Cycle"], "the rate changes nothing: the trucks hold it");
+    assert_eq!(view.ranked["waited"], ["Trucks", "Cycle", "Rate"], "12.4 h, 9.6 h and 3.6 h");
+    let case = |name: &str| view.cases.iter().find(|c| c.name == name).unwrap();
+    check(&case("Both").run, 40.0, 40.0 - 40.0 / 1.1);
+    check(&case("No limit").run, 40.0, 0.0);
+    check(&case("As it is").run, 49.6, 9.6);
+    assert_eq!(case("Both").run.as_ref().unwrap().run.said, ["Rates: rate 1000 to 1100", "Trucks: trucks on 2 rows, the first 4 to 5"]);
+    let gone = case("Gone").run.as_ref().unwrap();
+    assert!(gone.run.figures.is_none() && gone.measures.is_none() && gone.run.refused.is_some());
+    assert_eq!(case("Gone").changes[0].row, Some(4), "the row to put right");
+
+    // By month: January is its first day, 19,200 t as it is and 24,000 with the truck.
+    let months = |r: &Option<CaseRunView>| r.as_ref().unwrap().run.figures.clone().unwrap();
+    let base = months(&view.base);
+    assert_eq!((base.months.len(), base.from.clone(), base.done[0].unit.as_str()), (2, vec!["2027-01-31".to_string(), "2027-02-01".into()], "t"));
+    near(base.done[0].months[0].unwrap(), 19_200.0, 1e-3);
+    near(base.waiting[0], 4.8, 1e-6);
+    near(months(&lever("Trucks").high).done[0].months[0].unwrap(), 24_000.0, 1e-3);
+}
+
+/// Running them writes two tables of the scenario's own and nothing else: no output where it had none, none changed where
+/// it had one, and its results are still its results. What hasn't changed isn't run again; what has is said.
+#[test]
+fn the_scenario_s_own_run_is_left_alone_and_only_what_changed_is_run_again() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let cases = part(&mut s, id, "cases");
+    let one = |to: &'static str| -> Vec<&'static str> { vec!["More", "", "trucks", "", "trucks", "by", to] };
+    let two = ["Rate", "", "rates", "", "rate", "to", "900"];
+    rows(&mut s, cases, &CASES, &[&one("1"), &two]);
+    run_cases(&mut s, id);
+    assert!(!s.project().objects().any(|o| o.name == "Base output"));
+    assert!(schedule_results(s.project(), id).unwrap().is_none(), "a scenario with only its cases run hasn't been run");
+
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let before = s.project().object(named(&s, "Base output")).unwrap().revision;
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    assert_eq!(view.changed, None, "a run of its own changes nothing they read");
+    let said = run_cases(&mut s, id);
+    assert!(said.starts_with("Base: 0 runs, 3 kept with nothing changed since"), "{said}");
+    assert_eq!(schedule_cases(s.setups(), s.project(), id).unwrap(), view, "read back as they were run");
+    assert_eq!(s.project().object(named(&s, "Base output")).unwrap().revision, before);
+    assert!(schedule_results(s.project(), id).unwrap().is_some());
+
+    // A case's own change: it alone is out of date, and it alone is run.
+    rows(&mut s, cases, &CASES, &[&one("2"), &two]);
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    assert_eq!((view.changed, view.cases[0].run.as_ref().unwrap().changed, view.cases[1].run.as_ref().unwrap().changed), (None, true, false));
+    assert!(run_cases(&mut s, id).starts_with("Base: 1 run, 2 kept"));
+
+    // The scenario's: every one is out of date, by the table's name.
+    let rates = reads(&s, id, "rates");
+    rows(&mut s, rates, &["unit", "process", "where", "rate"], &[&["LD1", "Coal dig", "", "1200"]]);
+    assert_eq!(schedule_cases(s.setups(), s.project(), id).unwrap().changed.as_deref(), Some("Rates"));
+    assert!(run_cases(&mut s, id).starts_with("Base: 3 runs ("));
+    let again = s.run("schedule.run_cases", json!({ "schedule": id, "again": true })).unwrap().messages.join("\n");
+    assert!(again.starts_with("Base: 3 runs ("), "{again}");
+
+    // A copy has its own, and a scenario deleted takes them with it.
+    s.run("schedule.copy", json!({ "schedule": id, "name": "Wet" })).unwrap();
+    let wet = named(&s, "Wet");
+    assert_eq!(schedule_cases(s.setups(), s.project(), wet).unwrap().cases.len(), 2);
+    assert_ne!(reads(&s, wet, "cases"), cases);
+    run_cases(&mut s, wet);
+    s.run("object.delete", json!({ "object": wet })).unwrap();
+    assert!(!s.project().objects().any(|o| o.name.starts_with("Wet")));
+}
+
+fn reads(s: &Session, id: ObjectId, part: &str) -> ObjectId {
+    schedule_setup(s.project(), id).unwrap().parts.into_iter().find(|p| p.part == part).unwrap().id.unwrap()
+}
+
+/// A pit that reads something of every kind: 6 strips of 4 blocks, U over L, quantities that differ from leaf to leaf; a rate
+/// from a calculated column that looks one up, another typed, a lag from a parameter table, a group by range, paths, a sort,
+/// downtime, two calendars, a unit that arrives late, and trucks that hold it.
+fn pit() -> (Session, ObjectId) {
+    let mut s = session();
+    let mut csv = format!("Strip,Block,Seam,{WASTE} (m3),{COAL} (t),{ASH} (%)\n", ASH = "Scheduled\\Coal\\ash");
+    for i in 0..48usize {
+        csv.push_str(&format!("S{},B{},{},{},{},{}\n", i / 8 + 1, i / 2 % 4 + 1, ["U", "L"][i % 2], 9_000 + (i * 7919) % 4_001, 3_000 + (i * 104_729) % 2_503, 8 + i % 7));
+    }
+    let t = import(&mut s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    s.run("parameters.save", json!({ "name": "Dig rates", "csv": "when Strip,bcm_per_hour\nS1-S3,1010\nS4-S6,730\n" })).unwrap();
+    s.run("parameters.save", json!({ "name": "Area settings", "csv": "when Area,lag_days (days)\nNorth,1\nSouth,3\n" })).unwrap();
+    s.run("parameters.save", json!({ "name": "Unread", "csv": "n\n1\n" })).unwrap();
+    let dig = "def formula(row):\n    row.dig = lookup(\"Dig rates\", \"bcm_per_hour\", strip=row.Strip)\n";
+    s.run("table.calculate", json!({ "table": t, "column": { "name": "dig", "unit": "BCM/h", "script": dig, "rule": { "by": "same", "total": "largest" } } })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs,truck load,on\nWaste dig,{WASTE},1,yes,waste,yes\nCoal dig,{COAL},2,yes,coal,yes\n"));
+    let rates = import(&mut s, "Rates", "unit,process,where,rate\nEX1,Waste dig,,dig\nEX2,Waste dig,strip: S1-S4,900\nEX2,Waste dig,,870\nLD1,Coal dig,,510\nLD1,Waste dig,,0\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours,availability,utilisation\nSite,2027-01-20,24,90,80\nLoaders,2027-01-20,20,,\n");
+    let equipment = import(&mut s, "Equipment", "unit,class,calendar,arrives,count\nEX1,PC,Site,,\nEX2,PC,Site,2027-01-23,\nLD1,,Loaders,,1\n");
+    let downtime = import(&mut s, "Downtime", "who,from,to,why\nEX1,2027-01-25,2027-01-27,Service\n");
+    let groups = import(&mut s, "Groups", "grouping,group,how,value\nArea,North,range,strip: S1-S3\nArea,South,range,\n");
+    let deps = import(&mut s, "Dependencies", "rule,within,lag\nprocess order,,\ndown the stack,,\nalong the strip,,12 h\nacross strips,Area,Area settings › lag_days\n");
+    let paths = import(&mut s, "Paths", "unit,line,process,place\nEX1,1,Waste dig,strip: S1-S3\nEX2,1,Waste dig,strip: S4-S6\nEX1,2,Waste dig,\nEX2,2,Waste dig,\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "calendars": calendars, "equipment": equipment, "downtime": downtime, "groups": groups, "dependencies": deps, "paths": paths })).unwrap();
+    let id = named(&s, "Base");
+    let (trucks, cycles) = (part(&mut s, id, "trucks"), part(&mut s, id, "cycles"));
+    rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["793F", "", "7", "Site", "90", "200"]]);
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Waste dig", "", "", "", "27"], &["LD1", "Coal dig", "", "", "", "33"]]);
+    let fields = reads(&s, id, "fields");
+    rows(&mut s, fields, &["field", "process", "as"], &[&["Scheduled\\Coal\\ash", "Coal dig", "Ash"], &[COAL, "Coal dig", "Coal"]]);
+    s.run("table.fields", json!({ "table": t, "fields": [{ "name": COAL, "rule": { "by": "sum" } }, { "name": "Scheduled\\Coal\\ash", "rule": { "by": "weighted_by", "field": "tonnes" } }] })).unwrap();
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": true })).unwrap();
+    let view = schedule_setup(s.project(), id).unwrap();
+    assert!(view.ready, "{:?}", view.check);
+    (s, id)
+}
+
+/// Cells of a part typed over, as a planner would: (row from 1, column, words); a row past the end is a new one.
+fn typed(s: &mut Session, id: ObjectId, part: &str, cells: &[(usize, &str, &str)]) {
+    let table = reads(s, id, part);
+    let Body::Table(t) = &s.project().object(table).unwrap().body else { panic!("a table") };
+    let (columns, mut rows) = words(t);
+    for (row, column, to) in cells {
+        while rows.len() < *row {
+            rows.push(vec![String::new(); columns.len()]);
+        }
+        let c = columns.iter().position(|c| c == column).unwrap_or_else(|| panic!("no {column} in {part}"));
+        rows[row - 1][c] = to.to_string();
+    }
+    s.run("table.set_rows", json!({ "table": table, "columns": columns, "rows": rows })).unwrap();
+}
+
+type Typed = Box<dyn Fn(&mut Session, ObjectId)>;
+
+/// Every kind of change, each case's output against the output of the scenario with the same changes typed in and run:
+/// every task, every column, to the last digit, and its figures by month against that run's results. All run on one
+/// scenario, one after another, so none leaves anything behind for the next.
+#[test]
+fn a_case_digs_what_the_scenario_with_its_changes_typed_in_digs() {
+    let cells = |part: &'static str, cells: &'static [(usize, &'static str, &'static str)]| -> Typed { Box::new(move |s, id| typed(s, id, part, cells)) };
+    let parameters = |name: &'static str, csv: &'static str| -> Typed {
+        Box::new(move |s, _| {
+            let table = named(s, name);
+            s.run("parameters.save", json!({ "name": name, "table": table, "csv": csv })).unwrap();
+        })
+    };
+    let all: Vec<(&str, Vec<CaseChange>, Vec<Typed>)> = vec![
+        ("none", vec![], vec![]),
+        ("a typed rate by a per cent", vec![of("rates", "unit: EX2", "rate", "by %", "10")], vec![cells("rates", &[(2, "rate", "990"), (3, "rate", "957")])]),
+        ("a rate that's a column", vec![of("Rates", "unit: EX1", "rate", "by %", "-12.5")], vec![cells("rates", &[(1, "rate", "dig × 0.875")])]),
+        ("that rate at its table", vec![of("Dig rates", "strip: S4-S6", "bcm_per_hour", "by", "120")], vec![parameters("Dig rates", "when Strip,bcm_per_hour\nS1-S3,1010\nS4-S6,850\n")]),
+        ("rows by number", vec![of("rates", "row: 2, 3", "rate", "to", "1200")], vec![cells("rates", &[(2, "rate", "1200"), (3, "rate", "1200")])]),
+        ("a calendar", vec![of("calendars", "calendar: Site", "utilisation", "by", "5"), of("calendars", "calendar: Loaders", "availability", "by", "-15")], vec![cells("calendars", &[(1, "utilisation", "85"), (2, "availability", "85")])]),
+        ("an earlier start", vec![of("calendars", "", "from", "by", "-3")], vec![cells("calendars", &[(1, "from", "2027-01-17"), (2, "from", "2027-01-17")])]),
+        ("a unit sooner, and two of another", vec![of("equipment", "unit: EX2", "arrives", "by", "-2"), of("equipment", "unit: LD1", "count", "by", "1")], vec![cells("equipment", &[(2, "arrives", "2027-01-21"), (3, "count", "2")])]),
+        ("a unit parked", vec![of("equipment", "unit: EX2", "count", "to", "0")], vec![cells("equipment", &[(2, "count", "0")])]),
+        (
+            "a unit like another",
+            vec![of("equipment", "unit: EX2", "", "add like", "EX9")],
+            vec![
+                cells("equipment", &[(4, "unit", "EX9"), (4, "class", "PC"), (4, "calendar", "Site"), (4, "arrives", "2027-01-23")]),
+                cells("rates", &[(6, "unit", "EX9"), (6, "process", "Waste dig"), (6, "where", "strip: S1-S4"), (6, "rate", "900"), (7, "unit", "EX9"), (7, "process", "Waste dig"), (7, "rate", "870")]),
+                cells("paths", &[(5, "unit", "EX9"), (5, "line", "1"), (5, "process", "Waste dig"), (5, "place", "strip: S4-S6"), (6, "unit", "EX9"), (6, "line", "2"), (6, "process", "Waste dig")]),
+            ],
+        ),
+        ("a path", vec![of("paths", "unit: EX1; line: 1", "place", "to", "strip: S2-S5")], vec![cells("paths", &[(1, "place", "strip: S2-S5")])]),
+        ("a lag typed", vec![of("dependencies", "rule: along the strip", "lag", "by %", "50")], vec![cells("dependencies", &[(3, "lag", "18 h")])]),
+        ("a lag from a table", vec![of("dependencies", "rule: across strips", "lag", "by", "0.5")], vec![cells("dependencies", &[(4, "lag", "Area settings › lag_days + 0.5")])]),
+        ("that lag at its table", vec![of("area settings", "area: South", "lag_days", "to", "5")], vec![parameters("Area settings", "when Area,lag_days (days)\nNorth,1\nSouth,5\n")]),
+        ("a group", vec![of("groups", "group: North", "value", "to", "strip: S1-S2")], vec![cells("groups", &[(1, "value", "strip: S1-S2")])]),
+        ("trucks and cycles", vec![of("trucks", "fleet: 793F", "trucks", "by", "-2"), of("Cycle times", "process: Waste dig", "minutes", "by %", "10")], vec![cells("trucks", &[(1, "trucks", "5")]), cells("cycles", &[(1, "minutes", "29.7")])]),
+        ("a process off", vec![of("processes", "process: Coal dig", "on", "to", "no")], vec![cells("processes", &[(2, "on", "no")])]),
+        ("downtime", vec![of("downtime", "who: EX1", "to", "by", "4")], vec![cells("downtime", &[(1, "to", "2027-01-31")])]),
+        ("the trucks not a limit", vec![of("settings", "", "truck limit", "to", "off")], vec![Box::new(|s, id| drop(s.run("schedule.set", json!({ "schedule": id, "truck_limit": false })).unwrap()))]),
+        ("the trucks shared evenly", vec![of("settings", "", "truck share", "to", "evenly")], vec![Box::new(|s, id| drop(s.run("schedule.set", json!({ "schedule": id, "truck_share": "evenly" })).unwrap()))]),
+        (
+            "one after another",
+            vec![of("rates", "unit: EX1", "rate", "by %", "10"), of("rates", "unit: EX1", "rate", "by", "-20"), of("Dig rates", "", "bcm_per_hour", "by %", "10"), of("dependencies", "row: 4", "lag", "to", "2 days")],
+            vec![cells("rates", &[(1, "rate", "dig × 1.1 - 20")]), parameters("Dig rates", "when Strip,bcm_per_hour\nS1-S3,1111\nS4-S6,803\n"), cells("dependencies", &[(4, "lag", "2 days")])],
+        ),
+    ];
+
+    let (s, id) = pit();
+    let sets: Vec<Vec<CaseChange>> = all.iter().map(|(_, c, _)| c.clone()).collect();
+    let figures = schedule_try_changes(s.setups(), s.project(), id, &sets).unwrap();
+    let mut finishes = std::collections::BTreeSet::new();
+    for ((what, changes, typing), case) in all.iter().zip(&figures) {
+        let mine = schedule_case_output(s.setups(), s.project(), id, changes).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (mut t, tid) = pit();
+        typing.iter().for_each(|f| f(&mut t, tid));
+        t.run("schedule.run", json!({ "schedule": tid })).unwrap_or_else(|e| panic!("{what}, typed in: {e}"));
+        let hand = table(&t, "Base output");
+        assert_eq!(mine.columns.len(), hand.columns.len(), "{what}");
+        for (a, b) in mine.columns.iter().zip(&hand.columns) {
+            assert!(a == b, "{what}: {} differs", a.name);
+        }
+
+        let r = schedule_results(t.project(), tid).unwrap().unwrap();
+        let months = r.periods.iter().find(|p| p.what == "by month").unwrap();
+        let f = case.figures.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", case.refused));
+        assert_eq!((f.tasks, &f.months), (hand.rows(), &months.labels), "{what}");
+        for (p, process) in r.processes.iter().enumerate() {
+            let mine = f.done.iter().find(|d| d.name == process.name).unwrap();
+            mine.months.iter().zip(&months.done[p]).for_each(|(a, b)| near(a.unwrap(), *b, 1e-6));
+        }
+        assert_eq!(f.fields.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), r.fields.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), "{what}");
+        for (a, b) in f.fields.iter().zip(&months.fields) {
+            for (a, b) in a.months.iter().zip(b) {
+                assert_eq!(a.is_some(), b.is_some(), "{what}");
+                near(a.unwrap_or(0.0), b.unwrap_or(0.0), 1e-6);
+            }
+        }
+        finishes.insert(f.finish_hour.to_bits());
+    }
+    assert!(finishes.len() > all.len() / 2, "the changes change it: {} finishes of {}", finishes.len(), all.len());
+    assert_eq!(s.setups().made(), 1, "the scenario checked once, none of its cases kept");
+}
+
+/// A cell that moves what it names comes to the number moved, held to that number worked out another way: a rate from a field by
+/// its lookup's table 10 % up, a lag from a parameter table by the days typed, and a cycle time from a field by a calculated
+/// column 2.5 times it. Every task finishes at the same hour, within a millionth.
+#[test]
+fn a_cell_that_moves_what_it_names_is_that_number_moved() {
+    let (mut s, id) = pit();
+    let t = named(&s, "Reserves");
+    let ash = "Scheduled\\Coal\\ash";
+    s.run("table.calculate", json!({ "table": t, "column": { "name": "minutes", "unit": "min", "script": "def formula(row):\n    row.minutes = row[\"Scheduled\\\\Coal\\\\ash\"] * 2.5\n", "rule": { "by": "same", "total": "largest" } } })).unwrap();
+    let pairs = [
+        (of("rates", "unit: EX1", "rate", "by %", "10"), vec![of("Dig rates", "", "bcm_per_hour", "by %", "10")]),
+        (of("dependencies", "row: 4", "lag", "by", "0.5"), vec![of("Area settings", "area: North", "lag_days", "to", "1.5"), of("Area settings", "area: South", "lag_days", "to", "3.5")]),
+        (of("cycles", "", "minutes", "by %", "150"), vec![of("cycles", "", "minutes", "to", "minutes")]),
+    ];
+    let hours = |changes: &[CaseChange]| {
+        let out = schedule_case_output(s.setups(), s.project(), id, changes).unwrap();
+        let ColumnValues::Number(v) = &out.column("Finish hour").unwrap().values else { panic!("hours") };
+        v.iter().map(|x| x.unwrap()).collect::<Vec<f64>>()
+    };
+    let named_ash = of("cycles", "", "minutes", "to", ash);
+    let as_it_is = [hours(&[]), hours(std::slice::from_ref(&named_ash))];
+    for (k, (moved, other)) in pairs.into_iter().enumerate() {
+        let moved = if k == 2 { vec![named_ash.clone(), moved] } else { vec![moved] };
+        let (a, b) = (hours(&moved), hours(&other));
+        assert!(a.len() == b.len() && a != as_it_is[usize::from(k == 2)], "{moved:?} changes something");
+        a.iter().zip(&b).for_each(|(a, b)| near(*a, *b, 1e-6));
+    }
+}
+
+/// What a case can't do is refused in words that say what to put right.
+#[test]
+fn a_change_that_can_t_be_made_says_why() {
+    let (s, id) = pit();
+    let cases: Vec<(CaseChange, &str)> = vec![
+        (of("rates", "digger: EX1", "rate", "by", "1"), "Rates has no column digger (it has unit, process, where, rate"),
+        (of("rates", "unit: EX7", "rate", "by", "1"), "no row of Rates is unit: EX7 now"),
+        (of("rates", "row: 9", "rate", "by", "1"), "no row of Rates is row: 9 now"),
+        (of("rates", "", "speed", "by", "1"), "Rates has no column speed"),
+        (of("rates", "", "", "by", "1"), "it doesn't say which column it changes"),
+        (of("rates", "", "rate", "by", "ten"), "by \"ten\" isn't a number"),
+        (of("rates", "", "rate", "by %", "-150"), "by -150 % would take it below zero"),
+        (of("rates", "", "rate", "times", "2"), "how is \"times\": to, by, by % or add like"),
+        (of("rates", "", "unit", "by", "1"), "unit is \"EX1\", words, so it can't be moved"),
+        (of("equipment", "unit: EX1", "arrives", "by", "1"), "arrives is empty there, so there's no number to move"),
+        (of("equipment", "class: PC", "", "add like", "EX9"), "add like needs one unit to go by, and where keeps 2"),
+        (of("equipment", "unit: EX1", "", "add like", "LD1"), "the equipment has LD1 already"),
+        (of("rates", "unit: EX1", "", "add like", "EX9"), "add like is for equipment"),
+        (of("table", "", WASTE, "by %", "5"), "Deposit can't be changed in a case: what comes from reserves comes in as another reserves table"),
+        (of("prices", "", "price", "by %", "5"), "a case can't change Prices yet"),
+        (of("sets", "name: Usual", "on", "to", "no"), "Sets"),
+        (of("Haulage", "", "n", "by", "1"), "there's no part or parameter table Haulage"),
+        (of("Unread", "", "n", "by", "1"), "nothing in the schedule reads Unread"),
+        (of("Dig rates", "", "speed", "by", "1"), "Dig rates has no column speed (it has bcm_per_hour)"),
+        (of("settings", "", "truck limit", "to", "maybe"), "the truck limit is \"maybe\": on or off"),
+        // One that's made but leaves a setup its check refuses says what the check does.
+        (of("rates", "", "rate", "to", "digg"), "digg"),
+        (of("rates", "unit: EX1", "rate", "by", "-900"), "dig - 900 takes the rate below zero on 24 rows of the table"),
+        (of("rates", "unit: EX2", "rate", "by", "-900"), "rates row 3: the rate is below zero"),
+        (of("equipment", "", "count", "to", "0"), ""),
+    ];
+    let sets: Vec<Vec<CaseChange>> = cases.iter().map(|(c, _)| vec![c.clone()]).collect();
+    let runs = schedule_try_changes(s.setups(), s.project(), id, &sets).unwrap();
+    for ((change, says), run) in cases.iter().zip(&runs) {
+        let said = run.refused.as_deref().unwrap_or_else(|| panic!("{change:?} ran"));
+        assert!(said.contains(says) && !said.is_empty(), "{change:?}: {said}");
+        assert_eq!(run.kind, CaseKind::Case);
+    }
+}
+
+/// Fifty cases of a pit the size of the large mine, 280,000 tasks: how long side by side, against one run. Run with `cargo test --release -p
+/// zd-commands --test schedule_cases -- --ignored timing --nocapture`.
+#[test]
+#[ignore]
+fn timing_fifty_cases_at_the_large_mine_s_size() {
+    let mut s = session();
+    let mut csv = format!("Strip,Block,Seam,{WASTE} (m3),{COAL} (t)\n");
+    for i in 0..140_000usize {
+        csv.push_str(&format!("S{},B{},{},{},{}\n", i / 700 + 1, i / 2 % 350 + 1, ["U", "L"][i % 2], 9_000 + (i * 7919) % 4_001, 3_000 + (i * 104_729) % 2_503));
+    }
+    let t = import(&mut s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["U", "L"], "fixed": true }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs,truck load\nWaste dig,{WASTE},1,yes,waste\nCoal dig,{COAL},2,yes,coal\n"));
+    let rates = import(&mut s, "Rates", "unit,process,rate\nPC,Waste dig,1500\nLoader,Coal dig,900\n");
+    let equipment = import(&mut s, "Equipment", "unit,class,calendar\nEX1,PC,Site\nEX2,PC,Site\nEX3,PC,Site\nEX4,PC,Site\nLD1,Loader,Site\nLD2,Loader,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,90,80\n");
+    s.run("schedule.new", json!({ "name": "Big", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Big");
+    let (trucks, cycles) = (part(&mut s, id, "trucks"), part(&mut s, id, "cycles"));
+    rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["793F", "", "40", "Site", "90", "200"]]);
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "", "", "", "30"]]);
+    s.run("schedule.set", json!({ "schedule": id, "truck_limit": true })).unwrap();
+    let timed = |s: &mut Session, what: &str, command: &str, params: serde_json::Value| {
+        let started = std::time::Instant::now();
+        let said = s.run(command, params).unwrap().messages[0].clone();
+        println!("{what}: {:.1} s ({said})", started.elapsed().as_secs_f64());
+    };
+    timed(&mut s, "one run, checked first", "schedule.run", json!({ "schedule": id }));
+    timed(&mut s, "one run", "schedule.run", json!({ "schedule": id }));
+
+    let cases = part(&mut s, id, "cases");
+    let write = |s: &mut Session, of: &dyn Fn(usize) -> [String; 5]| {
+        let all: Vec<Vec<String>> = (0..50).map(|k| [vec![format!("Case {k}"), String::new()], of(k).to_vec()].concat()).collect();
+        s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": all })).unwrap();
+    };
+    let row = |w: [&str; 4], to: String| [w[0].to_string(), w[1].into(), w[2].into(), w[3].into(), to];
+    write(&mut s, &|k| match k % 3 {
+        0 => row(["rates", "process: Waste dig", "rate", "by %"], (k as i64 - 25).to_string()),
+        1 => row(["trucks", "", "trucks", "by"], (k as i64 - 25).to_string()),
+        _ => row(["calendars", "", "utilisation", "by"], format!("-{}", k as f64 / 4.0)),
+    });
+    timed(&mut s, "50 cases of rates, trucks and hours, with the scenario", "schedule.run_cases", json!({ "schedule": id }));
+    timed(&mut s, "the same with nothing changed", "schedule.run_cases", json!({ "schedule": id }));
+    write(&mut s, &|k| row(["dependencies", "rule: along the strip", "lag", "to"], format!("{} h", k + 1)));
+    timed(&mut s, "50 cases of a lag, each making its links again", "schedule.run_cases", json!({ "schedule": id }));
+    let started = std::time::Instant::now();
+    let view = schedule_cases(s.setups(), s.project(), id).unwrap();
+    println!("the view: {:.0} ms, {} cases", started.elapsed().as_secs_f64() * 1e3, view.cases.len());
+}
