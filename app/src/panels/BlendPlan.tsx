@@ -16,6 +16,7 @@ import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
 import { Line, Makes } from './BlendRun';
 import { calendarOf, calendarsIn, hoursOf, hoursWords, shutdownsOf } from './runSums';
+import { saidCell } from './caseSums';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PLANT_COLUMNS, PRODUCT_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import {
   addDensity,
@@ -392,7 +393,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
   const otherSold = on?.sold.filter((x) => plant.product && Math.abs(x - Number(plant.product)) > 0.005) ?? [];
   const box = (key: 'rate' | 'rom' | 'product' | 'rejects' | 'cost', label: string, placeholder: string, unit: string) => (
     <>
-      <span className="w-20">
+      <span className="w-20" {...(key === 'rate' || key === 'cost' ? saidCell('plant', t, key === 'rate' ? 'feed rate' : 'wash cost') : {})}>
         <Box value={plant[key]} label={label} placeholder={placeholder} onCommit={(w) => write((r) => setPlant(r, { [key]: w }))} />
       </span>
       <span className="text-muted-foreground">{unit}</span>
@@ -461,7 +462,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
           )}
           {!on && <Line label="Standard densities" small="what it can be set to" slot="densities">
             {plant.densities.map((d, k) => (
-              <span key={`${k}:${d}`} className="w-20">
+              <span key={`${k}:${d}`} className="w-20" {...saidCell('plant', t, 'density', { density: d })}>
                 <Box value={d} label={`Density ${k + 1}`} onCommit={(w) => write((r) => setDensity(r, k, w))} />
               </span>
             ))}
@@ -477,12 +478,12 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
             {!one && <span className="text-muted-foreground">Empty one to take it out.</span>}
           </Line>}
           <Line label="Shortest campaign" small={rated ? 'running days' : 'days'} slot="shortest">
-            <span className="w-20">
+            <span className="w-20" {...saidCell('plant', t, 'shortest campaign')}>
               <Box value={plant.shortest} label="The shortest campaign, days" placeholder="none" onCommit={(w) => write((r) => setPlant(r, { shortest: w }))} />
             </span>
           </Line>
           <Line label="Most density changes" small="a month" slot="changes">
-            <span className="w-20">
+            <span className="w-20" {...saidCell('plant', t, 'most changes')}>
               <Box value={plant.changes} label="The most density changes a month" placeholder="no limit" onCommit={(w) => write((r) => setPlant(r, { changes: w }))} />
             </span>
           </Line>

@@ -3,7 +3,7 @@
  * by how much each moves it, how a change is said, and the rows an edit of the levers or the cases writes. Pure, so the app's
  * tests read it without the page.
  */
-import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CasesCompared, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
+import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
 import type { MeasureKey } from '../workspace/casesSheet.ts';
 import { fmt } from './format.ts';
 
@@ -22,10 +22,13 @@ const blank = (t: Rows) => t.columns.map(() => '');
 
 // ---- What a run is judged by ------------------------------------------------------------------------------------------
 
-export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited'];
-export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks' };
+export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth'];
+/** Those of what the coal makes: only a scenario with a blend has them, and its worth only with prices. */
+export const ofBlend = (key: MeasureKey) => key === 'product' || key === 'worth';
+export const measuresFor = (page: Pick<ScheduleCasesView, 'blended' | 'priced'> | null) => MEASURES.filter((k) => !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced)));
+export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months' };
 /** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead. */
-const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse' };
+const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better' };
 
 /** A measure as this scenario writes it: its unit and how many decimals. */
 export interface Measure {
@@ -41,6 +44,8 @@ export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: 
   const waste = /^(|bcm|m3|m³)$/i.test(said) ? 'BCM' : said;
   const of = (unit: string, base: number | null | undefined) => ((base ?? 0) >= 1e6 ? { key, words, unit: `k${unit}`, over: 1e3 } : { key, words, unit, over: 1 });
   if (key === 'coal') return of('t', view.base?.measures?.coal);
+  if (key === 'product') return of('t', view.base?.measures?.product);
+  if (key === 'worth') return Math.abs(view.base?.measures?.worth ?? 0) >= 1e6 ? { key, words, unit: 'M', over: 1e6 } : { key, words, unit: '', over: 1 };
   if (key === 'waste') return of(waste, view.base?.measures?.waste);
   if (key === 'ratio') return { key, words, unit: `${waste}/t`, over: 1 };
   return { key, words, unit: key === 'finish' ? 'd' : 'h', over: 1 };
@@ -54,15 +59,19 @@ const dayWords = (stamp: string) => {
 /** A number in a measure's unit; a small difference with a decimal. */
 const size = (m: Measure, v: number, apart = false) => {
   const x = Math.abs(v / m.over);
-  return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || m.key !== 'coal' && m.key !== 'waste') ? 1 : 0);
+  if (m.key === 'worth') return fmt(x, m.over > 1 && x < (apart ? 10 : 100) ? 1 : 0);
+  return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || !['coal', 'waste', 'product'].includes(m.key)) ? 1 : 0);
 };
-const nothing = (m: Measure, d: number) => Number(size(m, d, true).replace(/,/g, '')) === 0;
+/** A size with its unit: `154 kt`, `$3.4 M`. */
+const inUnit = (m: Measure, n: string) => (m.key === 'worth' ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`);
+/** Whether a difference would read as none: a blend's rounding is one. */
+export const nothing = (m: Measure, d: number) => Number(size(m, d, true).replace(/,/g, '')) === 0;
 
 export const valueOf = (m: Measure, r: CaseRunView | null): number | null => (!r?.figures || !r.measures ? null : m.key === 'finish' ? r.figures.finish_hour / 24 : r.measures[m.key]);
 export function valueWords(m: Measure, r: CaseRunView | null): string {
   const v = valueOf(m, r);
   if (v === null || !r?.figures) return '–';
-  return m.key === 'finish' ? dayWords(r.figures.finish) : `${size(m, v)} ${m.unit}`;
+  return m.key === 'finish' ? dayWords(r.figures.finish) : `${v < 0 ? '−' : ''}${inUnit(m, size(m, v))}`;
 }
 /** How far a run is from the scenario as it is; none where either has no figure, or it ends with other tasks left undone. */
 export function apart(m: Measure, base: CaseRunView | null, r: CaseRunView | null): number | null {
@@ -73,6 +82,7 @@ export function apart(m: Measure, base: CaseRunView | null, r: CaseRunView | nul
 /** The same in words: `22 days later`, `154 kt more`, `no change`. */
 export function apartWords(m: Measure, d: number | null, base: CaseRunView | null = null, r: CaseRunView | null = null): string {
   if (d === null) {
+    if (ofBlend(m.key) && r?.figures?.not_blended) return "can't be blended";
     const left = (r?.figures?.undone ?? 0) - (base?.figures?.undone ?? 0);
     return m.key === 'finish' && r?.figures && left !== 0 ? `${fmt(Math.abs(left))} ${left > 0 ? 'more' : 'fewer'} task${Math.abs(left) === 1 ? '' : 's'} left undone` : '–';
   }
@@ -80,7 +90,7 @@ export function apartWords(m: Measure, d: number | null, base: CaseRunView | nul
   const n = size(m, d, true);
   if (m.key === 'finish') return `${n} day${n === '1.0' || n === '1' ? '' : 's'} ${d < 0 ? 'sooner' : 'later'}`;
   if (m.key === 'ratio') return `${n} ${m.unit} ${d > 0 ? 'higher' : 'lower'}`;
-  return `${n} ${m.unit} ${d > 0 ? 'more' : 'less'}`;
+  return `${inUnit(m, n)} ${d > 0 ? 'more' : 'less'}`;
 }
 /** The same signed: `+22 d`, `−154`. */
 export const apartShort = (m: Measure, d: number | null) => (d === null ? '–' : nothing(m, d) ? '0' : `${d > 0 ? '+' : '−'}${size(m, d, true)}${m.key === 'finish' ? ' d' : ''}`);
@@ -130,6 +140,8 @@ export interface End {
   /** What it does, or why it can't be made or run. */
   said: string[];
   refused: string | null;
+  /** Why it has no product, where that's what they're judged by. */
+  not_blended: string | null;
 }
 export interface LeverRow {
   name: string;
@@ -144,7 +156,7 @@ export interface LeverRow {
 const refusedOf = (said: ChangeSaid[], run: CaseRunView | null) => said.find((s) => s.refused)?.refused ?? (run && !run.changed ? run.refused : null);
 /** The levers, the one with the most say on a measure first, as the engine ranks them; those not run last, as written. */
 export function leverRows(view: ScheduleCasesView, m: Measure): LeverRow[] {
-  const end = (changes: CaseChange[], said: ChangeSaid[], run: CaseRunView | null): End => ({ run, words: endWords(changes), value: valueWords(m, run), d: apart(m, view.base, run), said: said.flatMap((s) => s.said ?? s.refused ?? []), refused: refusedOf(said, run) });
+  const end = (changes: CaseChange[], said: ChangeSaid[], run: CaseRunView | null): End => ({ run, words: endWords(changes), value: valueWords(m, run), d: apart(m, view.base, run), said: said.flatMap((s) => s.said ?? s.refused ?? []), refused: refusedOf(said, run), not_blended: ofBlend(m.key) ? (run?.figures?.not_blended ?? null) : null });
   const order = view.ranked[m.key === 'finish' ? 'later' : m.key] ?? [];
   const place = (n: string) => {
     const k = order.findIndex((o) => same(o, n));
@@ -252,13 +264,19 @@ export function compareLead(c: CasesCompared, m: Measure, names: [string, string
   return [...first, ...most, ...hangs];
 }
 
-/** What can be read by month: each process's work, then the reporting fields. */
-export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => [...(r.figures?.done ?? []), ...(r.figures?.fields ?? [])].map((s) => s.name)))];
+/** A run by month: each process's work, the reporting fields, then what its coal makes, altogether, by product and in money. */
+function seriesOf(r: CaseRunView): CaseSeries[] {
+  const [f, p] = [r.figures, r.figures?.product];
+  const made = p ? [{ name: 'Product made', unit: 't', months: (f?.months ?? []).map((_, k) => p.made.reduce((sum, m) => sum + (m.months[k] ?? 0), 0)) }, ...p.made.map((m) => ({ ...m, name: `Product made: ${m.name}` })), ...(p.worth.length ? [{ name: 'Product worth', unit: '$', months: p.worth }] : [])] : [];
+  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made];
+}
+/** What can be read by month. */
+export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => seriesOf(r).map((s) => s.name)))];
 const MONTH = new Intl.DateTimeFormat('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 /** One of them in both, month by month of the calendar, as either may start or end before the other. */
 export function monthsOf(c: CasesCompared, name: string): { months: string[]; unit: string; of: [(number | null)[], (number | null)[]] } {
   const read = c.runs.slice(0, 2).map((r) => {
-    const s = [...(r.figures?.done ?? []), ...(r.figures?.fields ?? [])].find((x) => x.name === name);
+    const s = seriesOf(r).find((x) => x.name === name);
     return { unit: s?.unit ?? '', at: new Map((r.figures?.from ?? []).map((f, k) => [f.slice(0, 7), s?.months[k] ?? null])) };
   });
   const months = [...new Set(read.flatMap((r) => [...r.at.keys()]))].sort();
@@ -365,10 +383,22 @@ export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   cycles: ['minutes'],
   dependencies: ['lag', 'on'],
   processes: ['on'],
+  products: ['at least', 'at most', 'highest cut', 'least tonnes', 'most tonnes', 'efficiency', 'rank'],
+  prices: ['price', 'base', 'off per 1'],
+  plant: ['density', 'feed rate', 'shortest campaign', 'most changes', 'wash cost'],
+  stockpiles: ['start', 'room', 'trains'],
 };
 /** What a cell that shows a number of the setup carries, so a right-click on it knows which; nothing on any other, or where
  * its table hasn't that column yet. */
 export const numberCell = (part: string, row: number, column: string, t?: Pick<Rows, 'columns'> | null): Record<string, string> => (NUMBER_COLUMNS[part]?.some((c) => same(c, column)) && (!t || t.columns.some((c) => same(c.name, column))) ? { 'data-number': `${part}|${row}|${column.toLowerCase()}` } : {});
+/** The row that says a number said once on any of these: the first with it, else the first of them. */
+export const rowThatSays = (t: Rows, rows: readonly number[], column: string) => rows.find((r) => cell(t, t.rows[r] ?? [], column)) ?? rows[0];
+/** Its cell marked, where the table has a row for it; `on` holds a row to words in other columns. */
+export function saidCell(part: string, t: Rows | null, column: string, on: Record<string, string> = {}): Record<string, string> {
+  if (!t) return {};
+  const row = rowThatSays(t, t.rows.flatMap((r, k) => (Object.entries(on).every(([c, w]) => same(cell(t, r, c), w)) ? [k] : [])), column);
+  return row === undefined ? {} : numberCell(part, row, column, t);
+}
 export interface NumberAt {
   part: string;
   row: number;
@@ -396,6 +426,10 @@ export function firstMove(column: string, now: string): { how: How; low: string;
   const n = Number(now);
   if (hows.length === 1) return { how: 'to', low: '', high: choicesFor(column).find((c) => !same(c, now)) ?? '' };
   if (isDay(now)) return { how: 'by', low: '-30', high: '30' };
+  // A limit moves a little, a cut by the step a washery is tested at.
+  if (same(column, 'at least') || same(column, 'at most')) return { how: 'by %', low: '-5', high: '5' };
+  if (same(column, 'density') || same(column, 'highest cut')) return { how: 'by', low: '-0.05', high: '0.05' };
+  if (same(column, 'rank') || same(column, 'most changes') || same(column, 'efficiency')) return { how: 'by', low: n > 1 ? '-1' : '', high: same(column, 'efficiency') && n + 1 > 100 ? '' : '1' };
   if (same(column, 'availability') || same(column, 'utilisation')) return { how: 'by', low: '-5', high: isNumber(now) && n + 5 > 100 ? '' : '5' };
   if (isNumber(now) && (same(column, 'trucks') || same(column, 'count') || same(column, 'fewest trucks'))) {
     const by = Math.max(1, Math.round(n * 0.15));

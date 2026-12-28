@@ -12,6 +12,7 @@ import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { openItem } from '@/workspace/tablesSide';
 import { cssColour } from './AnalyseView';
+import { numberCell, saidCell } from './caseSums';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
 import { answerIn, type BlendColours, COLOURS_DARK, kt, oneOf, periodWords, productColour, productsOf, type Rows, sumOf } from './blendSums';
@@ -360,7 +361,8 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
     const given = pileGiven(rows, kind, name, members);
     const label = name || 'All the coal';
     const box = (what: 'start' | 'room', placeholder: string) => (
-      <td className="w-32 px-2 py-1">
+      // Two rows of one pile are added up, so there's no one number to pick.
+      <td className="w-32 px-2 py-1" {...(t && given.rows.length === 1 ? numberCell('stockpiles', given.rows[0], what, t) : {})}>
         <Box value={given[what]} label={`${label} ${what === 'start' ? 'on it at the start' : 'room'}, tonnes`} placeholder={placeholder} onCommit={(w) => write((r) => setPile(r, kind, name, members, { [what]: w }))} />
       </td>
     );
@@ -435,7 +437,7 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
       </BlendCard>
       <BlendCard slot="blend-product-piles" title="Product piles and trains" flush>
         <Line label="Trains" small="the most railed a month, all products" slot="trains">
-          <span className="w-28">
+          <span className="w-28" {...saidCell('stockpiles', t ?? null, 'trains')}>
             <Box value={trainsOf(rows)} label="The most railed a month, tonnes" placeholder="no limit" onCommit={(w) => write((r) => setTrains(r, w))} />
           </span>
           <span className="text-muted-foreground">t</span>

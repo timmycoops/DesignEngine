@@ -2,13 +2,13 @@
 // by how much each moves it, a change in words, and a number picked. Hand sums. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
+import { measuresFor, rowThatSays, saidCell, addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
 
 // The scenario ends at hour 48,000 with 2.4 Mt; a run `later` days after it with `coal` t and `waited` h.
 const run = (kind, name, later, coal, waited = 100, more = {}) => ({
   kind, name, said: [], refused: null, changed: false,
   figures: { start: '2027-01-01', finish: '2032-06-23 00:00', finish_hour: 48_000 + (later ?? 0) * 24, undone: 0, tasks: 10, waited, months: [], from: [], done: [{ name: 'Coal', unit: 't', months: [] }, { name: 'Prestrip', unit: 'bcm', months: [] }], fields: [], waiting: [] },
-  measures: { later, coal, waste: 20e6, ratio: 20e6 / coal, waited },
+  measures: { later, coal, waste: 20e6, ratio: 20e6 / coal, waited, product: null, worth: null },
   ...more,
 });
 const by = (part, how, to, where = '') => ({ part, how, to, where, column: part === 'rates' ? 'rate' : part });
@@ -219,4 +219,50 @@ test('the pit by how many days sooner or later each block is dug', () => {
   assert.equal(dugWords(c, 1, names), '21 Jan 2027 in Base, 19 Jan 2027 in Dig harder, 2 days sooner');
   assert.equal(dugWords(c, 4, names), '5 Jan 2027 in Base, not dug in Dig harder');
   assert.equal(dugWords(c, 5, names), 'not dug in either');
+});
+
+test("what a case's coal makes, in tonnes and money", () => {
+  const made = (name, product, worth, more = {}) => {
+    const r = run('case', name, 0, 2.4e6);
+    Object.assign(r.measures, { product, worth });
+    r.figures.months = ['2027-01', '2027-02'];
+    r.figures.from = ['2027-01-01', '2027-02-01'];
+    r.figures.product = { answer: 'plan', short: 0, made: [{ name: 'Coking', unit: 't', months: [10, 20] }, { name: 'Thermal', unit: 't', months: [5, null] }], worth: [1500, -200] };
+    return Object.assign(r, more);
+  };
+  const v = view({ base: made('Base', 1.8e6, 212.4e6) });
+  const [product, worth] = ['product', 'worth'].map((k) => measureOf(v, k));
+  assert.equal(valueWords(product, v.base), '1,800 kt');
+  assert.equal(valueWords(worth, v.base), '$212 M');
+  const more = made('More', 1.85e6, 207.1e6);
+  assert.equal(apartWords(product, apart(product, v.base, more)), '50 kt more');
+  assert.equal(apartWords(worth, apart(worth, v.base, more)), '$5.3 M less');
+  assert.deepEqual([toneOf(product, 5e4), toneOf(worth, -5.3e6)], ['better', 'worse']);
+  assert.equal(valueWords(worth, made('Loss', 1, -3.26e6)), '−$3.3 M');
+  // One whose coal can't be blended is still a schedule: it has a finish and no product.
+  const none = made('None', null, null);
+  Object.assign(none.figures, { product: null, not_blended: 'plant row 2: density is 5' });
+  assert.equal(apartWords(product, apart(product, v.base, none), v.base, none), "can't be blended");
+  assert.equal(apartWords(measureOf(v, 'finish'), 0, v.base, none), 'no change');
+  // By month: altogether, each product and the money.
+  const c = { runs: [v.base, more], differences: [], bridge: [] };
+  assert.deepEqual(seriesNames(c).slice(-4), ['Product made', 'Product made: Coking', 'Product made: Thermal', 'Product worth']);
+  assert.deepEqual(monthsOf(c, 'Product made').of[0], [15, 20]);
+  assert.deepEqual([monthsOf(c, 'Product worth').unit, monthsOf(c, 'Product worth').of[1]], ['$', [1500, -200]]);
+  // Judged by them only where there's a blend, and by worth only where there are prices.
+  assert.deepEqual(measuresFor({ blended: true, priced: false }).slice(-2), ['waited', 'product']);
+  assert.equal(measuresFor({ blended: false, priced: true }).length, 5);
+  assert.equal(measuresFor(null).length, 5);
+});
+
+test("a blend's number is picked on the row that says it", () => {
+  const t = { columns: ['product', 'rank', 'quality', 'at most', 'least tonnes'].map((name) => ({ name })), rows: [['Coking', '1', 'ash', '10', ''], ['Coking', '', 'vm', '', '5000'], ['Thermal', '2', 'ash', '28', '']] };
+  assert.equal(rowThatSays(t, [0, 1], 'least tonnes'), 1);
+  assert.deepEqual(saidCell('products', t, 'least tonnes', { product: 'coking' }), { 'data-number': 'products|1|least tonnes' });
+  assert.deepEqual(saidCell('products', t, 'rank', { product: 'Thermal' }), { 'data-number': 'products|2|rank' });
+  assert.deepEqual(saidCell('products', t, 'least tonnes', { product: 'Thermal' }), { 'data-number': 'products|2|least tonnes' }, 'none said: its first row');
+  assert.deepEqual([saidCell('products', t, 'rank', { product: 'PCI' }), saidCell('products', t, 'highest cut', { product: 'Coking' }), saidCell('prices', null, 'price')], [{}, {}, {}]);
+  assert.deepEqual(firstMove('at most', '10'), { how: 'by %', low: '-5', high: '5' });
+  assert.deepEqual(firstMove('density', '1.45'), { how: 'by', low: '-0.05', high: '0.05' });
+  assert.deepEqual(firstMove('efficiency', '100'), { how: 'by', low: '-1', high: '' });
 });

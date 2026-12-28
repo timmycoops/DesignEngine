@@ -53,6 +53,8 @@ pub struct CasesCompared {
     /// When each leaf of the scheduled table is dug out in each, a leaf a row: hours from the first's first day. None where
     /// it isn't, or has nothing to dig.
     pub dug: [Vec<Option<f64>>; 2],
+    /// Whether their coal is blended but wasn't here, as it wasn't asked for.
+    pub to_blend: bool,
     pub ms: f64,
 }
 
@@ -143,11 +145,16 @@ impl Sets {
     }
 }
 
-/// Two of a scenario's cases side by side, by name; an empty name is the scenario as it is.
-pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId, from: &str, to: &str) -> Result<CasesCompared, String> {
+/// Two of a scenario's cases side by side, by name; an empty name is the scenario as it is. Without `product` their coal isn't
+/// blended, for a page to show their schedules while it is: a blend can take far longer than the run it's of.
+pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId, from: &str, to: &str, product: bool) -> Result<CasesCompared, String> {
     let started = Instant::now();
     let (a, b) = (changes_of(project, id, from)?, changes_of(project, id, to)?);
-    let tried = Tried::new(held, project, id)?;
+    let mut tried = Tried::new(held, project, id)?;
+    let to_blend = !product && tried.blend_by.is_some();
+    if to_blend {
+        tried.blend_by = None;
+    }
     let Body::Schedule(s) = &tried.schedule.body else { unreachable!("read above") };
     let (in_a, in_b) = (as_changes(&a), as_changes(&b));
     let marks = |rows: &[CaseChange], changes: &[Vec<usize>]| changes.iter().map(|r| r.iter().map(|&r| does(&rows[r])).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>();
@@ -226,7 +233,7 @@ pub fn schedule_compare_cases(held: &SetupCache, project: &Project, id: ObjectId
 
     let (coal, waste) = coal_and_waste(project, s, &first);
     let runs = ran.into_iter().map(|(run, _)| CaseRunView { measures: run.figures.as_ref().map(|f| measures(f, &first, &coal, &waste)), changed: false, run }).collect();
-    Ok(CasesCompared { from: from.trim().into(), to: to.trim().into(), runs, differences, bridge, coal, waste, dug, ms: started.elapsed().as_secs_f64() * 1e3 })
+    Ok(CasesCompared { from: from.trim().into(), to: to.trim().into(), runs, differences, bridge, coal, waste, dug, to_blend, ms: started.elapsed().as_secs_f64() * 1e3 })
 }
 
 #[cfg(test)]

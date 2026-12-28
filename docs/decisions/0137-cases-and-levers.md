@@ -133,3 +133,33 @@ Days sooner or later are given only where the same number of tasks are left undo
 
   Not covered: Compare reads the setup now, so where the scenario was changed since its run, its finish there isn't the one on Output.
   A case played is run again after any change to the project.
+
+- **Product** (branch `schedule/cases-product`, CL4). Every run of a scenario with a blend is blended too, unless its blend is off.
+  - A case's coal goes through the blender as the scenario's own does: its products and specs, by rank or price, its plant, hours,
+    stockpiles and trains, over the periods it blends by, then spread evenly by days onto months. It's judged by **product** and
+    **product worth** over the first twelve months, worth only where there are prices, net of washing as the Blend page has it.
+  - **Limits, tonnes wanted, cut densities, prices, feed rate, densities and piles** are numbers to change, in a case or as a lever,
+    from + Change or a right-click on the Blend page. The first levers add the feed rate, each product's limits and, where it's made by
+    price, each price.
+  - **Only the blend runs again** where a change doesn't touch the digging: those cases share the scenario's own run. A case that can't
+    be blended keeps its schedule and says why; one short of the least tonnes wanted says how short.
+  - **Compare** shows the schedules first and fills product in when its blends finish.
+  - A blend is solved to its own rounding, so a lever that moves product or worth by under a millionth is said not to move it.
+
+  Tests: product by hand (Coking at 9 % ash against 10 %, 0.1 t); 11 kinds of change blended equal to the scenario with them typed in and
+  blended by month; a quarter spread over 31, 28 and 31 days; a case made a scenario makes the same. `--cases` holds every product
+  figure on the page to the engine's (a part in 10⁹), makes a price a lever from the Blend page, and follows Compare filling in.
+
+  Timings, release, 48,000 records, 12 seams in 4 pits, 11 runs:
+
+  | Blend | Time |
+  |---|---|
+  | Off | 0.2 s |
+  | Perfect cuts | 9 s |
+  | A plant with hours, one density | 5.5 to 6 s |
+  | A plant at three densities, two products a wash | 66 s; Compare of three changes, 8 runs, 139 s |
+
+  The time is the blender's own: at three densities one blend of the scenario takes 73 s, and a case alone 65 s. That's why Compare
+  doesn't wait for it.
+
+  Not covered: which coal feeds the plant, and washability, can't be changed in a case.

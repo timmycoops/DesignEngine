@@ -26,8 +26,8 @@ use crate::table_calc::ReadById;
 pub(crate) const LEVER_COLUMNS: [&str; 7] = ["lever", "part", "where", "column", "how", "low", "high"];
 pub(crate) const CASE_COLUMNS: [&str; 7] = ["case", "change", "part", "where", "column", "how", "to"];
 
-/// The setup tables a change may be made to. Its products, prices and plant come with the product each case makes.
-pub(crate) const CHANGED_PARTS: [&str; 13] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles"];
+/// The setup tables a change may be made to; the last five are the blender's, which no change to makes a schedule run again.
+pub(crate) const CHANGED_PARTS: [&str; 18] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles", "products", "prices", "feed", "plant", "stockpiles"];
 /// The part named for what's the scenario's own and in no table: whether its trucks limit it and how they're shared.
 pub(crate) const SETTINGS: &str = "settings";
 
@@ -303,6 +303,7 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
         return add_like(trial, table, part, &rows, c.to.trim());
     }
     let column = column_for(&mut table, part, c.column.trim(), words)?;
+    let rows = rows_that_say(&table, part, &column, rows);
     let (next, cells) = with_cells(&table, &column, &rows, |cell| match how {
         How::To => Ok(c.to.trim().to_string()),
         _ => moved_cell(part, &column, cell, &how),
@@ -312,6 +313,17 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
     }
     trial.parts.put(part, next);
     Ok(cells_said(words, &column, &cells))
+}
+
+/// Of the rows a change is made to, those that say its number. The blender's tables say a product's rank or a plant's rate
+/// once, on any one of its rows, and leave the rest empty; where none says it, it's said on every one.
+fn rows_that_say(t: &Table, part: &str, column: &str, rows: Vec<usize>) -> Vec<usize> {
+    if !zd_core::BLEND_PARTS.contains(&part) {
+        return rows;
+    }
+    let cells = cells(t, &[column]);
+    let say: Vec<usize> = rows.iter().copied().filter(|&r| !cells[r][0].is_empty()).collect();
+    if say.is_empty() { rows } else { say }
 }
 
 /// The column of a part a change names, as the table has it: added, empty, where the part may have it and this one hasn't.
@@ -514,6 +526,28 @@ pub(crate) fn first_levers(project: &Project, s: &Schedule) -> Vec<Vec<String>> 
         }
         if table("cycles").is_some_and(|t| t.rows() > 0) {
             lever("Cycle times".into(), "cycles", String::new(), "minutes", "by %", "-10".into(), "10".into());
+        }
+    }
+    if s.blend == "off" {
+        return out;
+    }
+    if worked("plant").is_some_and(|t| cells(&t, &["feed rate"]).iter().any(|c| !c[0].is_empty())) {
+        lever("Plant feed rate".into(), "plant", String::new(), "feed rate", "by %", "-10".into(), "10".into());
+    }
+    if let Some(products) = worked("products") {
+        for (r, row) in cells(&products, &["product", "quality", "at least", "at most"]).iter().enumerate() {
+            for (column, _) in ["at least", "at most"].iter().zip(&row[2..]).filter(|(_, limit)| !limit.is_empty()) {
+                let name = [&row[0], &row[1], *column].join(" ");
+                let alone = format!("product: {}; quality: {}", row[0], row[1]);
+                let place = if rows_kept(&products, &alone, "").is_ok_and(|kept| kept == [r]) { alone } else { format!("row: {}", r + 1) };
+                lever(name, "products", place, column, "by %", "-5".into(), "5".into());
+            }
+        }
+    }
+    // Made by rank, a price changes nothing that's made.
+    if let Some(prices) = worked("prices").filter(|_| s.made_by == super::schedule_blend_price::BY_PRICE) {
+        for product in each(&named(&prices, "product")).iter().filter(|p| !p.is_empty()) {
+            lever(format!("{product} price"), "prices", place_for(&prices, "product", product), "price", "by %", "-10".into(), "10".into());
         }
     }
     out

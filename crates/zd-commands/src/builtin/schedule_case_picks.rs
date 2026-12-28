@@ -15,7 +15,7 @@ use super::schedule_setup::{setup_parts, words_of};
 use super::schedule_tree::names_parameter_table;
 
 /// The numbers, days and switches a change is picked on, and the columns that say which row is which, a part each.
-const PICKED: [(&str, &[&str], &[&str]); 8] = [
+const PICKED: [(&str, &[&str], &[&str]); 12] = [
     ("rates", &["rate"], &["unit", "process", "where"]),
     ("equipment", &["count", "arrives", "leaves", "fewest trucks"], &["unit", "class"]),
     ("calendars", &["hours", "availability", "utilisation", "count"], &["calendar", "from"]),
@@ -24,10 +24,14 @@ const PICKED: [(&str, &[&str], &[&str]); 8] = [
     ("cycles", &["minutes"], &["process", "unit", "where", "from", "to"]),
     ("dependencies", &["lag", "on"], &["rule", "where", "group", "within"]),
     ("processes", &["on"], &["process"]),
+    ("products", &["at least", "at most", "highest cut", "least tonnes", "most tonnes", "efficiency", "rank"], &["product", "quality"]),
+    ("prices", &["price", "base", "off per 1"], &["product", "from", "quality"]),
+    ("plant", &["density", "feed rate", "shortest campaign", "most changes", "wash cost"], &["density"]),
+    ("stockpiles", &["start", "room", "trains"], &["pile", "kind"]),
 ];
 
-/// Whether what a change makes of a cell is a number that can't be: every one picked is 0 or more, and an availability or a
-/// utilisation 100 % at most. The check refuses a run on each; this says so as the change is made.
+/// Whether what a change makes of a cell is a number that can't be: every one picked is 0 or more, but what comes off a
+/// price, as one may go up with its quality; and an availability, a utilisation or an efficiency is 100 % at most. The check refuses a run on each; this says so as the change is made.
 pub(crate) fn cannot_be(part: &str, column: &str, cell: &str) -> Option<&'static str> {
     let is = |c: &&str| c.eq_ignore_ascii_case(column);
     PICKED.iter().find(|(p, numbers, _)| *p == part && numbers.iter().any(is))?;
@@ -35,8 +39,8 @@ pub(crate) fn cannot_be(part: &str, column: &str, cell: &str) -> Option<&'static
     let end = cell.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(cell.len());
     let x: f64 = cell[..end].parse().ok()?;
     match x {
-        x if x < 0.0 => Some("below zero"),
-        x if x > 100.0 && ["availability", "utilisation"].iter().any(is) => Some("above 100 %"),
+        x if x < 0.0 && !is(&"off per 1") => Some("below zero"),
+        x if x > 100.0 && ["availability", "utilisation", "efficiency"].iter().any(is) => Some("above 100 %"),
         _ => None,
     }
 }

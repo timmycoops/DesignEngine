@@ -96,6 +96,7 @@ changes the map here first, in its own decision.
   Run cases. A number is picked in `CaseNumber.tsx`: a cell that shows one of the setup's carries `numberCell(part, row, column, table)`, and
   `NumberMenu` round the page's card gives it the right-click; a new page of numbers marks its cells so. `NUMBER_COLUMNS` is the
   engine's `PICKED`, held to it by `--cases`. What a change does is said by the engine, never worked out here.
+  Product and its worth (CL4) are measures only where `measuresFor` says; a blend's cell is marked with `saidCell`, which finds the row that says the number.
   **Compare** (CL3; `CompareCases.tsx`, its sums in `caseSums.ts`) is its third sheet and sits beside the view: the run is let go
   (`letGo` in `ScheduleSide`) and the blocks painted with `showReach`'s `paint`, put back as it's left. **Play it** sets `played` in
   `casesSheet.ts`: only Play plays the case (`playedCase`), every read of the run there takes the case's name as its last argument,

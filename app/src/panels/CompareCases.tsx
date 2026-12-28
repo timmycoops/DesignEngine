@@ -16,7 +16,7 @@ import { casesLook, type MeasureKey, onCasesLook, setCasesLook } from '@/workspa
 import { useWorkspace } from '@/workspace/context';
 import { cssColour } from './AnalyseView';
 import { alike, BlendCard, escaped, Seconds, Swatch, TDN, TH, THN } from './blendKit';
-import { apartWords, bridgeRows, type BridgeRow, compareLead, DUG_COLOURS, dugWords, type Measure, measureOf, monthsOf, pitApart, seriesNames, toneOf, valueWords, type Worth, wordsOf, worthOf } from './caseSums';
+import { apartWords, bridgeRows, type BridgeRow, compareLead, DUG_COLOURS, dugWords, type Measure, measureOf, monthsOf, ofBlend, pitApart, seriesNames, toneOf, valueWords, type Worth, wordsOf, worthOf } from './caseSums';
 import { fmt } from './format';
 import { useChart } from './ScheduleResults';
 
@@ -29,7 +29,7 @@ const TONE = { better: 'text-ok', worse: 'text-destructive', '': 'text-muted-for
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
 /** The last compared, kept as the page is left and come back to. */
-let kept: { key: string; got: Promise<CasesCompared> } | null = null;
+let kept: { key: string; got: Promise<CasesCompared>; blended: Promise<CasesCompared> | null } | null = null;
 
 /** The two picked, held to the cases there are: from the scenario as it is, to the first case, until others are picked. */
 export function comparePicks(page: ScheduleCasesView): [string, string] {
@@ -39,8 +39,8 @@ export function comparePicks(page: ScheduleCasesView): [string, string] {
   return [from, look.to === '' && from !== '' ? '' : (there(look.to) ?? page.cases[0]?.name ?? '')];
 }
 
-export function CompareSheet({ view, page, dark, quiet, overlayAt }: { view: ScheduleSetupView; page: ScheduleCasesView; dark: boolean; quiet: boolean; overlayAt: HTMLElement | null }) {
-  const look = useSyncExternalStore(onCasesLook, casesLook);
+export function CompareSheet({ view, page, measure, dark, quiet, overlayAt }: { view: ScheduleSetupView; page: ScheduleCasesView; measure: MeasureKey; dark: boolean; quiet: boolean; overlayAt: HTMLElement | null }) {
+  useSyncExternalStore(onCasesLook, casesLook);
   const { summary } = useWorkspace();
   const [from, to] = comparePicks(page);
   const names: [string, string] = [from || view.name, to || view.name];
@@ -49,18 +49,26 @@ export function CompareSheet({ view, page, dark, quiet, overlayAt }: { view: Sch
   // what a run writes, nor a layer shown.
   const setup = useMemo(() => (summary?.objects ?? []).filter((o) => ['table', 'parameter_table', 'schedule'].includes(o.kind) && o.attributes.schedule === undefined).map((o) => `${o.id}:${o.revision}`).join(','), [summary?.objects]);
   const key = `${view.id}|${from}|${to}|${setup}`;
-  const [held, setHeld] = useState<{ key: string; c: CasesCompared | null; error: string | null; since: number }>({ key: '', c: null, error: null, since: 0 });
+  const [held, setHeld] = useState<{ key: string; c: CasesCompared | null; error: string | null; since: number; blending: boolean }>({ key: '', c: null, error: null, since: 0, blending: false });
   useEffect(() => {
     let live = true;
     const since = Date.now();
     setHeld((h) => ({ ...h, since }));
-    if (kept?.key !== key) kept = { key, got: scheduleCompareCases(view.id, from, to) };
+    if (kept?.key !== key) kept = { key, got: scheduleCompareCases(view.id, from, to, false), blended: null };
     const asked = kept;
+    // The schedules first, then the same again with each run's coal blended, which can take far longer: the pit stays as it was.
     asked.got
-      .then((c) => live && setHeld({ key, c, error: null, since }))
+      .then(async (c) => {
+        if (!live) return;
+        setHeld({ key, c, error: null, since, blending: c.to_blend });
+        if (!c.to_blend) return;
+        asked.blended ??= scheduleCompareCases(view.id, from, to, true);
+        const b = await asked.blended;
+        if (live) setHeld({ key, c: { ...b, dug: c.dug }, error: null, since, blending: false });
+      })
       .catch((e) => {
         if (kept === asked) kept = null;
-        if (live) setHeld({ key, c: null, error: String(e), since });
+        if (live) setHeld({ key, c: null, error: String(e), since, blending: false });
       });
     return () => {
       live = false;
@@ -78,7 +86,7 @@ export function CompareSheet({ view, page, dark, quiet, overlayAt }: { view: Sch
     </Select>
   );
   return (
-    <div className="flex flex-col gap-3" data-slot="compare" data-from={from} data-to={to} data-state={held.key !== key ? 'working' : held.error ? 'refused' : 'done'} data-runs={c?.runs.length ?? 0} data-ms={c ? Math.round(c.ms) : ''}>
+    <div className="flex flex-col gap-3" data-slot="compare" data-from={from} data-to={to} data-state={held.key !== key ? 'working' : held.error ? 'refused' : held.blending ? 'blending' : 'done'} data-runs={c?.runs.length ?? 0} data-ms={c ? Math.round(c.ms) : ''}>
       <div className="flex flex-wrap items-center gap-2">
         {pick('from')}
         <span className="text-muted-foreground">to</span>
@@ -97,7 +105,12 @@ export function CompareSheet({ view, page, dark, quiet, overlayAt }: { view: Sch
           {held.error}
         </p>
       )}
-      {c && <Compared c={c} names={names} measure={look.measure} colours={colours} />}
+      {c && held.blending && (
+        <p className="text-muted-foreground" role="status" data-slot="compare-blending">
+          Blending each run's coal for what it makes… <Seconds since={held.since} />
+        </p>
+      )}
+      {c && !(held.blending && ofBlend(measure)) && <Compared c={c} names={names} measure={measure} colours={colours} />}
       <PitDays view={view} c={quiet ? null : c} names={names} overlayAt={overlayAt} />
     </div>
   );
@@ -206,7 +219,7 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
     // Waste in place is BCM, and a thousand of any other m3 is never written km3, which is cubic kilometres.
     const cubic = /^(m3|m³|bcm)$/i.test(data.unit.trim());
     const said = cubic && c.waste.some((n) => alike(n, name)) ? 'BCM' : data.unit;
-    const [over, unit] = most >= 1e6 ? [1e3, cubic && said !== 'BCM' ? `'000 ${said}` : `k${said}`] : [1, said];
+    const [over, unit] = data.unit === '$' ? (most >= 1e6 ? [1e6, '$ M'] : [1, '$']) : most >= 1e6 ? [1e3, cubic && said !== 'BCM' ? `'000 ${said}` : `k${said}`] : [1, said];
     const digits = most / over < 100 ? 1 : 0;
     const series = (k: 0 | 1, colour: string) => ({ type: 'line', name: names[k], data: data.of[k], symbol: 'none', lineStyle: { color: colour, width: 2 }, itemStyle: { color: colour } });
     chart.current.setOption(
@@ -272,7 +285,7 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
  * two dates over the view. */
 function PitDays({ view, c, names, overlayAt }: { view: ScheduleSetupView; c: CasesCompared | null; names: [string, string]; overlayAt: HTMLElement | null }) {
   const { viewportNow, summary, selection, setLayerVisible } = useWorkspace();
-  const pit = useMemo(() => (c && c.differences.length ? pitApart(c) : null), [c]);
+  const pit = useMemo(() => (c && c.differences.length ? pitApart(c) : null), [c?.dug, c?.differences.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [rows, setRows] = useState<Map<string, number> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(0);

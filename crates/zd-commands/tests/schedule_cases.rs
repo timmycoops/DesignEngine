@@ -405,7 +405,7 @@ fn a_change_that_can_t_be_made_says_why() {
         (of("equipment", "unit: EX1", "", "add like", "LD1"), "the equipment has LD1 already"),
         (of("rates", "unit: EX1", "", "add like", "EX9"), "add like is for equipment"),
         (of("table", "", WASTE, "by %", "5"), "Deposit can't be changed in a case: what comes from reserves comes in as another reserves table"),
-        (of("prices", "", "price", "by %", "5"), "a case can't change Prices yet"),
+        (of("prices", "", "price", "by %", "5"), "the scenario has no Prices to change"),
         (of("sets", "name: Usual", "on", "to", "no"), "Sets"),
         (of("Haulage", "", "n", "by", "1"), "there's no part or parameter table Haulage"),
         (of("Unread", "", "n", "by", "1"), "nothing in the schedule reads Unread"),
@@ -548,7 +548,7 @@ fn two_cases_are_bridged_change_by_change() {
             &["Gone", "", "rates", "unit: LD7", "rate", "to", "900"],
         ],
     );
-    let compare = |s: &Session, a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b).unwrap();
+    let compare = |s: &Session, a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b, true).unwrap();
     let hours = |c: &zd_commands::builtin::CasesCompared, k: usize| c.runs[k].run.figures.as_ref().unwrap().finish_hour;
 
     let c = compare(&s, "", "both");
@@ -597,7 +597,7 @@ fn two_cases_are_bridged_change_by_change() {
         assert!(c.differences.is_empty() && c.bridge.is_empty(), "{a} to {b}");
         assert_eq!(hours(&c, c.runs.len() - 1), hours(&c, 0));
     }
-    let refused = |a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b).unwrap_err();
+    let refused = |a: &str, b: &str| schedule_compare_cases(s.setups(), s.project(), id, a, b, true).unwrap_err();
     assert_eq!(refused("", "Gone"), "Base, Gone: no row of Rates is unit: LD7 now");
     assert_eq!(refused("Nope", ""), "Base has no case Nope");
 }
@@ -720,7 +720,7 @@ fn timing_fifty_cases_at_the_large_mine_s_size() {
 
     let three = [["C", "Rate", "rates", "process: Waste dig", "rate", "by %", "10"], ["C", "Trucks", "trucks", "", "trucks", "by", "6"], ["C", "Hours", "calendars", "", "utilisation", "by", "3"]];
     s.run("table.set_rows", json!({ "table": cases, "columns": CASES, "rows": three })).unwrap();
-    let c = schedule_compare_cases(s.setups(), s.project(), id, "", "C").unwrap();
+    let c = schedule_compare_cases(s.setups(), s.project(), id, "", "C", true).unwrap();
     println!("compared, three changes: {:.1} s, {} runs", c.ms / 1e3, c.runs.len());
     let started = std::time::Instant::now();
     schedule_case_played(s.setups(), s.project(), id, "C").unwrap();

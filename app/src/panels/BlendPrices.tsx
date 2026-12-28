@@ -11,6 +11,7 @@ import { PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { openItem } from '@/workspace/tablesSide';
+import { saidCell } from './caseSums';
 import { BlendCard, Box, partOf, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, rowsFor, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { alike, answersOf, type BlendColours, leadView, plantOf, productColour, productsOf, qualityWords, type Rows, setPlant, sumOf, washQualities } from './blendSums';
 import { changedRows, dateTyped, fromWords, millions, movesOf, plainNumber, priceCell, priceDates, type PriceSheet, pricesFor, pricesOf, removeDate, renamePrices, setMove, setPrice, soldAt, unpriced, unpricedWords, worthLead, worthSum } from './priceSums';
@@ -285,7 +286,7 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
                     )}
                   </td>
                   {['', ...dates].map((from) => (
-                    <td key={from} className="px-2 py-1">
+                    <td key={from} className="px-2 py-1" {...(n === 0 ? saidCell('prices', t ?? null, 'price', { product: name, from }) : {})}>
                       {n === 0 && priceBox(from)}
                     </td>
                   ))}
@@ -310,8 +311,8 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
                           <Box value={m.quality} label={`The quality ${name}'s price moves with`} numeric={false} placeholder="none" onCommit={(w) => write((rows) => setMove(rows, name, n, { quality: w }))} />
                         )}
                       </td>
-                      <td className="w-24 px-2 py-1">{m.quality && <Box value={m.base} label={`${name} base ${m.quality}`} placeholder="–" onCommit={(w) => write((rows) => setMove(rows, name, n, { base: plainNumber(w) }))} />}</td>
-                      <td className="w-32 px-2 py-1">{m.quality && <Money value={m.off} label={`${name} $ off for each 1 ${m.quality} over`} placeholder="–" onCommit={(w) => write((rows) => setMove(rows, name, n, { off: plainNumber(w) }))} />}</td>
+                      <td className="w-24 px-2 py-1" {...(m.quality ? saidCell('prices', t ?? null, 'base', { product: name, quality: m.quality }) : {})}>{m.quality && <Box value={m.base} label={`${name} base ${m.quality}`} placeholder="–" onCommit={(w) => write((rows) => setMove(rows, name, n, { base: plainNumber(w) }))} />}</td>
+                      <td className="w-32 px-2 py-1" {...(m.quality ? saidCell('prices', t ?? null, 'off per 1', { product: name, quality: m.quality }) : {})}>{m.quality && <Money value={m.off} label={`${name} $ off for each 1 ${m.quality} over`} placeholder="–" onCommit={(w) => write((rows) => setMove(rows, name, n, { off: plainNumber(w) }))} />}</td>
                     </>
                   )}
                   <td className={TDN} data-slot={n === 0 ? 'blend-sold-for' : undefined}>

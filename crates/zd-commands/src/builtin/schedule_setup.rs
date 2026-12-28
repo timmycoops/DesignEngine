@@ -1229,7 +1229,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         let (t, p, r, c) = (scheduled.as_ref().expect("picked").1.clone(), get("processes").expect("picked"), get("rates").expect("picked"), get("calendars").expect("picked"));
         let (e, d, k, g, pa, so) = (get("equipment"), get("downtime"), get("dependencies"), get("groups"), get("paths"), get("sorts"));
         let table_object = project.object(s.table.expect("picked")).expect("found");
-        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g, trucks: get("trucks"), cycles: get("cycles"), truck_limit: s.truck_limit, truck_share: share_of(s) };
+        let picked = SetupParts { table: t, processes: p, rates: r, paths: pa, sorts: so, equipment: e, calendars: c, downtime: d, dependencies: k, sets: get("sets"), names: get("names"), groups: g, trucks: get("trucks"), cycles: get("cycles"), truck_limit: s.truck_limit, truck_share: share_of(s), blend: Default::default() };
         match held.check(project, table_object, &picked, project) {
             Err(e) => check.push(check_line("schedule", "Every formula gives a value", false, e.replace("{table}", &t_name(&scheduled)))),
             Ok(w) => {
@@ -1398,6 +1398,7 @@ pub(super) fn setup_parts(project: &Project, name: &str, s: &Schedule) -> Result
         cycles: table_named(s.cycles),
         truck_limit: s.truck_limit,
         truck_share: share_of(s),
+        blend: zd_core::BLEND_PARTS.into_iter().filter_map(|p| Some((p, table_named(part_of(s, p))?))).collect(),
     })
 }
 

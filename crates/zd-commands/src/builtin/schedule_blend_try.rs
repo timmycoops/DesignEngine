@@ -78,20 +78,47 @@ type Tried = Vec<(Total, Total, bool)>;
 
 fn tried(w: &Worked, ways: &[Vec<Vec<Product>>]) -> Result<(Tried, &'static str), String> {
     let Worked { feeds, rows, plant, coal, run, .. } = w;
-    let mixer = Mixer::new(coal, feeds, rows, plant.as_ref());
     if let (Some(plant), Some(run)) = (plant, run) {
+        let mixer = Mixer::new(coal, feeds, rows, Some(plant));
         let each: Vec<&[Vec<Product>]> = ways.iter().map(Vec::as_slice).collect();
         let runs = ran(coal, &mixer.order, &each, plant, run, &|s, h| mixer.on_pile(s, h))?;
         let beside = runs.into_iter().filter_map(|r| r.beside).map(|b| (b.by_price, b.by_rank, b.rank_kept)).collect();
         return Ok((beside, "plan"));
     }
-    let count = coal.fed.keys().next_back().map_or(0, |k| k.0 + 1);
-    let months: Vec<(usize, Vec<usize>, Vec<Source>)> = zd_sched::side_by_side(count, |p| mixer.dug_in(p)).into_iter().enumerate().map(|(p, (of, sources, _))| (p, of, sources)).filter(|m| !m.2.is_empty()).collect();
-    let labels = &coal.periods.labels;
-    // Its periods worked side by side already, so one way after another.
-    let blends = |products: &[Vec<Product>]| -> Result<Vec<Blend>, String> {
-        if let Some(plant) = plant {
-            let dug: Vec<_> = months.iter().map(|(p, of, sources)| mixer.to_plan(*p, of, sources.clone())).collect();
+    let evenly = Evenly::of(w);
+    let total = |blends: &[Blend], products: &[Vec<Product>]| total_of(rows.len(), evenly.months.iter().zip(blends).map(|(m, b)| (b, m.2.as_slice(), products[m.0].as_slice())));
+    let ranked = evenly.blends(&by_rank(&ways[0]))?;
+    let tries = ways.iter().map(|products| Ok((total(&evenly.blends(products)?, products), total(&ranked, products), false))).collect::<Result<_, String>>()?;
+    Ok((tries, evenly.answer()))
+}
+
+/// The coal of each period washed evenly through it, where the plant has no hours or piles to run by.
+struct Evenly<'a> {
+    w: &'a Worked,
+    mixer: Mixer<'a>,
+    /// The periods with coal, which sources each has, and those.
+    months: Vec<(usize, Vec<usize>, Vec<Source>)>,
+}
+
+impl<'a> Evenly<'a> {
+    fn of(w: &'a Worked) -> Evenly<'a> {
+        let mixer = Mixer::new(&w.coal, &w.feeds, &w.rows, w.plant.as_ref());
+        let count = w.coal.fed.keys().next_back().map_or(0, |k| k.0 + 1);
+        let months = zd_sched::side_by_side(count, |p| mixer.dug_in(p)).into_iter().enumerate().map(|(p, (of, sources, _))| (p, of, sources)).filter(|m| !m.2.is_empty()).collect();
+        Evenly { w, mixer, months }
+    }
+
+    /// Which answer its blends are.
+    fn answer(&self) -> &'static str {
+        if self.w.plant.is_some() { "plan" } else if self.w.coal.plant.is_some() { "plant" } else { "ideal" }
+    }
+
+    /// Each of its periods blended, a thread each up to the machine's: one way of choosing after another, then.
+    fn blends(&self, products: &[Vec<Product>]) -> Result<Vec<Blend>, String> {
+        let (coal, months) = (&self.w.coal, &self.months);
+        let labels = &coal.periods.labels;
+        if let Some(plant) = &self.w.plant {
+            let dug: Vec<_> = months.iter().map(|(p, of, sources)| self.mixer.to_plan(*p, of, sources.clone())).collect();
             let of: Vec<Vec<Product>> = months.iter().map(|m| products[m.0].clone()).collect();
             let plans = campaign_plans(&dug, &of, &plant.plant, &Highs).map_err(|(n, e)| format!("{}: {e}", labels[months[n].0]))?;
             return Ok(plans.into_iter().map(|p| p.blend).collect());
@@ -105,9 +132,22 @@ fn tried(w: &Worked, ways: &[Vec<Vec<Product>>]) -> Result<(Tried, &'static str)
             made.map_err(|e| format!("{}: {e}", labels[*p]))
         };
         zd_sched::side_by_side(months.len(), one).into_iter().collect()
-    };
-    let total = |blends: &[Blend], products: &[Vec<Product>]| total_of(rows.len(), months.iter().zip(blends).map(|(m, b)| (b, m.2.as_slice(), products[m.0].as_slice())));
-    let ranked = blends(&by_rank(&ways[0]))?;
-    let tries = ways.iter().map(|products| Ok((total(&blends(products)?, products), total(&ranked, products), false))).collect::<Result<_, String>>()?;
-    Ok((tries, if plant.is_some() { "plan" } else if coal.plant.is_some() { "plant" } else { "ideal" }))
+    }
+}
+
+/// A period by its place, its blend, and the coal that went into it.
+pub(super) type BlendedPeriod = (usize, Blend, Vec<Source>);
+
+/// What the coal makes in each period by the answer that counts, chosen as `products` say, and which answer that is. It's
+/// what `schedule.blend` writes for that answer, without the others beside it.
+pub(super) fn counted(w: &Worked, products: &[Vec<Product>]) -> Result<(Vec<BlendedPeriod>, &'static str), String> {
+    if let (Some(plant), Some(run)) = (&w.plant, &w.run) {
+        let mixer = Mixer::new(&w.coal, &w.feeds, &w.rows, Some(plant));
+        let ran = ran(&w.coal, &mixer.order, &[products], plant, run, &|s, h| mixer.on_pile(s, h))?.swap_remove(0);
+        return Ok((ran.ran.into_iter().map(|r| (r.period, r.plan.blend, r.sources)).collect(), "plan"));
+    }
+    let evenly = Evenly::of(w);
+    let blends = evenly.blends(products)?;
+    let answer = evenly.answer();
+    Ok((evenly.months.into_iter().zip(blends).map(|((p, _, sources), b)| (p, b, sources)).collect(), answer))
 }

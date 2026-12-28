@@ -7,6 +7,7 @@ import type { DockviewApi } from 'dockview-react';
 import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleCaseNumbers, scheduleCases, type ScheduleCasesView, scheduleSetup, undo, writePicture } from '../bridge';
 import { NUMBER_COLUMNS } from '../panels/caseSums';
 import { casesLook, setCasesLook } from '../workspace/casesSheet';
+import { showBlendSheet } from '../workspace/blendSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showTrucksSheet } from '../workspace/trucksSheet';
 import { showPanel } from '../workspace/Workspace';
@@ -303,6 +304,86 @@ export async function checkCases(viewport: Viewport, log: (line: string) => void
   await picture('cases-7-refused');
   await press('case-remove');
   expect('taken out, one case left', await until(() => all('[data-slot="cases-row"]').length === 2), all('[data-slot="cases-row"]').map((r) => r.dataset.case));
+
+  // Its coal blended (CL4): what a case makes and what that's worth, a price picked on the Blend page, and Compare filling in.
+  setCasesLook({ sheet: 'cases', pick: '', measure: 'finish' });
+  const judged = () => all<HTMLOptionElement>('[data-slot="cases-measure"] option').map((o) => o.value).join();
+  expect('with no blend it has no product to be judged by', judged() === 'finish,coal,waste,ratio,waited', judged());
+  const blend = {
+    feed: await table('Feed', 'process\nCoal\n'),
+    products: await table('Products', 'product,rank,quality,at most,least tonnes\nCoking,1,ash,10,\nThermal,2,ash,30,\n'),
+    prices: await table('Prices', 'product,price\nCoking,180\nThermal,95\n'),
+    washability: await table('Washability', 'Seam,density,mass,ash\nU,1.4,60,8\n,1.6,15,24\n,,25,60\n'),
+  };
+  await runCommand('schedule.set', { schedule: id, parts: blend, made_by: 'price' });
+  await show(await projectSummary());
+  own = await settled();
+  expect('a blend given, they are out of date and judged by product and its worth too', own.blended && own.priced && own.to_run === own.runs && judged() === 'finish,coal,waste,ratio,waited,product,worth', { judged: judged(), to_run: own.to_run });
+  const marked = await scheduleCaseNumbers(id);
+  const blendParts = marked.filter((n) => ['products', 'prices'].includes(n.part)).map((n) => [n.part, n.numbers.map((c) => n.columns[c].toLowerCase()).sort().join(), NUMBER_COLUMNS[n.part].filter((c) => n.columns.some((x) => x.toLowerCase() === c)).sort().join()]);
+  expect("the blend's numbers marked are the ones the engine offers", blendParts.length === 2 && blendParts.every(([, a, b]) => a === b), blendParts);
+  showBlendSheet('prices');
+  focusPart(id, 'blend');
+  await until(() => !!q('[data-number="prices|1|price"] input'));
+  rightClick(q('[data-number="prices|1|price"] input'));
+  await until(() => !!menuLine('Add to a case'));
+  expect('a price is right-clicked on the Blend page', !!menuLine('Make it a lever…'), all('[data-slot="right-click-line"]').map((l) => l.dataset.line));
+  await picture('cases-8-price-menu');
+  menuLine('Make it a lever…')?.click();
+  expect('and picked as a lever, 10 % either way', await until(() => picker().at === '1|price' && picker().ready === 'yes' && /95 to 104\.5/.test(q('[data-slot="case-number-said"]')?.textContent ?? '')), { picker: picker(), said: q('[data-slot="case-number-said"]')?.textContent });
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const caseTable = (await scheduleSetup(id)).parts.find((p) => p.part === 'cases')?.id;
+  const changes = [
+    ['Dig harder', 'Trucks', 'trucks', '', 'trucks', 'by', '6'],
+    ['Dig harder', 'Tighter ash', 'products', 'product: Coking', 'at most', 'by', '-1'],
+    ['Dearer thermal', 'Thermal price', 'prices', 'product: Thermal', 'price', 'by %', '120'],
+    ["Can't be made", 'No ash', 'products', 'product: Coking', 'efficiency', 'to', '0'],
+  ];
+  await runCommand('table.set_rows', { table: caseTable, columns: ['case', 'change', 'part', 'where', 'column', 'how', 'to'], rows: changes });
+  await show(await projectSummary());
+  focusPart(id, 'cases');
+  await until(() => !!q('[data-slot="cases-page"]'));
+  setCasesLook({ sheet: 'cases', pick: 'Dearer thermal', measure: 'worth' });
+  await settled();
+  const blended = await run();
+  own = blended.own;
+  results.blended_ms = blended.ms;
+  const cellOf = (name: string, key: string) => q(`[data-slot="cases-row"][data-case="${name}"] td[data-measure="${key}"]`);
+  const agrees = (name: string, r: ScheduleCasesView['base']) => (['product', 'worth'] as const).every((k) => near(Number(cellOf(name, k)?.dataset.value), r?.measures?.[k] ?? Number.NaN));
+  const [harder, dearer, not] = own.cases.map((c) => c.run);
+  expect("each case's product and worth are the engine's", agrees('', own.base) && agrees('Dig harder', harder) && agrees('Dearer thermal', dearer), { base: own.base?.measures, harder: harder?.measures, dearer: dearer?.measures });
+  expect('a dearer product is worth more and digs the same', (dearer?.measures?.worth ?? 0) > (own.base?.measures?.worth ?? 0) && dearer?.figures?.finish_hour === own.base?.figures?.finish_hour, dearer?.measures);
+  expect("one that can't be blended still has its schedule, and says why", !!not?.figures?.not_blended && not.figures.finish_hour === own.base?.figures?.finish_hour && /can't be blended/.test(cellOf("Can't be made", 'product')?.textContent ?? ''), { said: not?.figures?.not_blended, cell: cellOf("Can't be made", 'product')?.textContent });
+  await picture('cases-9-product');
+  setCasesLook({ sheet: 'levers' });
+  await settled();
+  const byWorth = barsAgree(own, (r) => (r?.measures?.worth ?? Number.NaN) - (own.base?.measures?.worth ?? Number.NaN));
+  expect('the levers by what the product is worth', byWorth.good && !own.ranked.worth?.length && /^None of these/.test(q('[data-slot="levers-lead"]')?.dataset.lead ?? '') && all('[data-slot="lever-bar"] rect[rx]').every((b) => b.getBoundingClientRect().width < 5), { byWorth, ranked: own.ranked.worth });
+  const cost = (await scheduleSetup(id)).parts.find((p) => p.part === 'levers')?.id;
+  await runCommand('table.set_rows', { table: cost, columns: ['lever', 'part', 'where', 'column', 'how', 'low', 'high'], rows: [['Coking price', 'prices', 'product: Coking', 'price', 'by %', '-10', '10'], ['Coking ash', 'products', 'product: Coking', 'at most', 'by', '-1', '1'], ['Coal rate', 'rates', 'process: Coal', 'rate', 'by %', '-10', '10']] });
+  await show(await projectSummary());
+  await settled();
+  own = (await run()).own;
+  const onBlend = barsAgree(own, (r) => (r?.measures?.worth ?? Number.NaN) - (own.base?.measures?.worth ?? Number.NaN));
+  expect('a price and a limit move it, the most first', onBlend.good && onBlend.order[0] === 'Coking price' && own.ranked.worth?.join() === 'Coking price,Coking ash', { onBlend, ranked: own.ranked.worth });
+  await picture('cases-10-worth');
+  setCasesLook({ sheet: 'compare', from: '', to: 'Dig harder' });
+  const comparing = () => q('[data-slot="compare"]')?.dataset ?? ({} as DOMStringMap);
+  const states = new Set<string>();
+  await until(() => {
+    states.add(comparing().state ?? '');
+    return comparing().state === 'done' && !!q('[data-slot="compare-lead"]');
+  }, 60_000);
+  const steps = all('[data-slot="bridge-row"]').map((r) => Number(r.dataset.to));
+  expect('Compare fills in the product, and its bridge lands on the case', states.has('blending') && steps.length === 4 && near(steps[0], own.base?.measures?.worth ?? 0) && near(steps[3], harder?.measures?.worth ?? 0), { states: [...states], steps });
+  const series = all<HTMLOptionElement>('[data-slot="compare-series"] option').map((o) => o.value);
+  expect('by month it has what is made, each product and its worth', ['Product made', 'Product made: Coking', 'Product made: Thermal', 'Product worth'].every((n) => series.includes(n)), series);
+  const monthly = q<HTMLSelectElement>('[data-slot="compare-series"]');
+  if (monthly) {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(monthly, 'Product worth');
+    monthly.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  await picture('cases-11-compare');
 
   if (failed.length) results.failed = failed;
   results.checked = failed.length === 0;

@@ -16,7 +16,7 @@ import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook 
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishCases } from '@/workspace/scheduleSide';
 import { alike, BlendCard, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, MEASURES, moveWords, nextCase, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
+import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
 import { comparePicks, CompareSheet } from './CompareCases';
 import { fmt } from './format';
@@ -74,6 +74,8 @@ const Head = ({ title, line }: { title: string; line: string }) => (
   </div>
 );
 
+/** Which answer of the blend a case's product is. */
+const ANSWER = { plan: 'the campaign plan the plant can run', plant: "the best of the table's own plant", ideal: 'perfect cuts' };
 export interface CasesRun {
   running: boolean;
   run: () => Promise<void>;
@@ -87,7 +89,9 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
   const [dark, setDark] = useState(false);
   const page = cases.page;
   const none = !partOf(view, 'levers') && !partOf(view, 'cases');
-  const m = page ? measureOf(page, look.measure) : null;
+  const measures = measuresFor(page);
+  const measure = measures.includes(look.measure) ? look.measure : 'finish';
+  const m = page ? measureOf(page, measure) : null;
   const picked = page?.cases.find((c) => alike(c.name, look.pick)) ?? null;
   const toRun = page?.to_run ?? 0;
   const canRun = view.ready && toRun > 0 && !run.running;
@@ -155,8 +159,8 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
             <RibbonGroup name="Measure" slot="cases-measure-group">
               <RibbonRow>
                 <span className="self-center" data-slot="cases-measure">
-                  <Select className="h-7 w-52" aria-label="What they're judged by" value={look.measure} onChange={(e) => setCasesLook({ measure: e.target.value as MeasureKey })}>
-                    {MEASURES.map((k) => (
+                  <Select className="h-7 w-52" aria-label="What they're judged by" value={measure} onChange={(e) => setCasesLook({ measure: e.target.value as MeasureKey })}>
+                    {measures.map((k) => (
                       <option key={k} value={k}>
                         {MEASURE_WORDS[k]}
                       </option>
@@ -170,7 +174,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
         )}
       <div ref={(el) => {
           if (el) setDark(!!el.closest('.dark'));
-        }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={look.measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
+        }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
         {page && m && look.sheet !== 'compare' && <CaseList view={view} page={page} m={m} pick={picked?.name ?? ''} />}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           {look.sheet === 'levers' ? <Head title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <Head title="Compare" line="What each change is worth, and when each block is dug" /> : <Head title="Cases" line={`Each is ${view.name} with only these changes`} />}
@@ -184,7 +188,12 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
                   {view.name} couldn't be run as it is: {page.base.refused}
                 </p>
               )}
-              {look.sheet === 'compare' ? page.cases.length ? <CompareSheet view={view} page={page} dark={dark} quiet={quiet} overlayAt={overlayAt} /> : <p className="text-muted-foreground">Make a case first: Compare holds two side by side, or one against {view.name} as it is.</p> : look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} picked={picked} edit={edit} ask={ask} />}
+              {look.sheet !== 'compare' && page.base?.figures?.not_blended && !page.changed && (
+                <p className="text-destructive" data-slot="cases-base-not-blended">
+                  {view.name}'s coal couldn't be blended: {page.base.figures.not_blended}
+                </p>
+              )}
+              {look.sheet === 'compare' ? page.cases.length ? <CompareSheet view={view} page={page} measure={measure} dark={dark} quiet={quiet} overlayAt={overlayAt} /> : <p className="text-muted-foreground">Make a case first: Compare holds two side by side, or one against {view.name} as it is.</p> : look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} picked={picked} edit={edit} ask={ask} />}
             </>
           )}
         </div>
@@ -204,7 +213,7 @@ function NoCases({ view, held, ask }: { view: ScheduleSetupView; held: BlendHeld
   return (
     <BlendCard slot="cases-none" title="No levers or cases yet">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="max-w-[70ch] min-w-60 flex-1">Start with the usual levers: dig rates and cycle times 10 % either way, utilisation and availability 5 points, trucks 15 %. Each is tried on its own, so you see what the plan turns on.</span>
+        <span className="max-w-[70ch] min-w-60 flex-1">Start with the usual levers: dig rates and cycle times 10 % either way, utilisation and availability 5 points, trucks 15 %, and where its coal is blended the limits on its products 5 %, their prices and the plant's feed rate 10 %. Each is tried on its own, so you see what the plan turns on.</span>
         <PanelButton variant="default" onClick={start} data-slot="cases-start">
           <SlidersHorizontal className="size-3.5" /> Set up levers
         </PanelButton>
@@ -310,7 +319,9 @@ function Levers({ view, page, m, edit, ask, colours }: { view: ScheduleSetupView
 /** Each lever's low and high as bars from the scenario as it is, the most say first; the figures said where a bar is pointed at. */
 function LeverBars({ rows, m, colours }: { rows: LeverRow[]; m: Measure; colours: Colours }) {
   const [tip, setTip] = useState<{ x: number; y: number; lines: string[] } | null>(null);
-  const most = Math.max(...rows.map((r) => r.swing), 1e-9);
+  const top = Math.max(...rows.map((r) => r.swing), 1e-9);
+  // Where none of them moves it, what's left is rounding: nothing to draw a bar of.
+  const most = nothing(m, top) ? Number.POSITIVE_INFINITY : top;
   const span = 38;
   const bar = (r: LeverRow, e: End, colour: string, y: number, end: 'low' | 'high') => {
     if (e.refused) return <text key={end} x="50.8%" y={y + 9.5} fontSize="11" fill="currentColor" className="text-destructive">can't be run</text>;
@@ -349,7 +360,7 @@ function LeverBars({ rows, m, colours }: { rows: LeverRow[]; m: Measure; colours
             <line x1="50%" x2="50%" y1="0" y2="32" stroke="currentColor" strokeOpacity="0.55" />
           </svg>
           <span className="whitespace-nowrap">{r.high.words}</span>
-          {(r.low.refused || r.high.refused) && <span className="col-span-4 text-destructive">{r.low.refused ?? r.high.refused}</span>}
+          {[r.low, r.high].some((e) => e.refused ?? e.not_blended) && <span className="col-span-4 text-destructive">{r.low.refused ?? r.high.refused ?? r.low.not_blended ?? r.high.not_blended}</span>}
         </div>
       ))}
       {tip &&
@@ -432,7 +443,7 @@ function LeverTable({ view, rows, m, edit }: { view: ScheduleSetupView; rows: Le
 
 function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; page: ScheduleCasesView; picked: CaseView | null; edit: PathEdit; ask: (what: NumberAsk) => void }) {
   const waits = [page.base, ...page.cases.map((c) => c.run)].some((r) => (r?.measures?.waited ?? 0) > 0) || view.truck_limit;
-  const shown = MEASURES.filter((k) => (k !== 'waited' || waits) && (k !== 'waste' || page.waste.length > 0) && (k !== 'ratio' || (page.waste.length > 0 && page.coal.length > 0)) && (k !== 'coal' || page.coal.length > 0 || !page.base)).map((k) => measureOf(page, k));
+  const shown = measuresFor(page).filter((k) => (k !== 'waited' || waits) && (k !== 'waste' || page.waste.length > 0) && (k !== 'ratio' || (page.waste.length > 0 && page.coal.length > 0)) && (k !== 'coal' || page.coal.length > 0 || !page.base)).map((k) => measureOf(page, k));
   const click = (name: string) => ({ tabIndex: 0, onClick: () => setCasesLook({ pick: name }), onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && setCasesLook({ pick: name }) });
   const figures = (run: CaseView['run'], base: boolean) =>
     run?.refused && !run.changed ? (
@@ -445,6 +456,7 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
         return (
           <td key={m.key} className={TDN} data-measure={m.key} data-value={run?.figures ? (m.key === 'finish' ? run.figures.finish_hour : (run.measures?.[m.key] ?? '')) : ''} data-apart={d ?? ''}>
             {valueWords(m, run)}
+            {m.key === 'product' && (run?.figures?.product?.short ?? 0) > 0.5 && <span className="block text-warning">{fmt(run?.figures?.product?.short ?? 0)} t short of the least</span>}
             {!base && run?.figures && <span className={cn('block', TONE[toneOf(m, d)])}>{d === null ? apartWords(m, null, page.base, run) : apartShort(m, d)}</span>}
           </td>
         );
@@ -459,7 +471,7 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
               <th className={TH}>Case</th>
               <th className={TH}>What it changes</th>
               {shown.map((m) => (
-                <th key={m.key} className={THN}>
+                <th key={m.key} className={cn(THN, 'align-bottom whitespace-normal')}>
                   {m.words}
                 </th>
               ))}
@@ -492,7 +504,12 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
         )}
         <BlendCard slot="cases-how" title="What happens to it">
           <p className="mb-2 max-w-[60ch]">A case keeps its list of changes and its figures by month. Change {view.name} and the case changes with it.</p>
-          <p className="max-w-[60ch] text-muted-foreground">You can also right-click a number on Rates, Equipment, Trucks or a calendar's page to put it in a case, or make it a lever.</p>
+          {page.base?.figures?.product && (
+            <p className="mb-2 max-w-[60ch]" data-slot="cases-answer" data-answer={page.base.figures.product.answer}>
+              Product is what {view.name}'s own blend makes of the case's coal: {ANSWER[page.base.figures.product.answer]}.
+            </p>
+          )}
+          <p className="max-w-[60ch] text-muted-foreground">You can also right-click a number on Rates, Equipment, Trucks, Blend or a calendar's page to put it in a case, or make it a lever.</p>
         </BlendCard>
       </div>
     </>
@@ -564,6 +581,11 @@ function CaseCard({ view, page, c, edit, ask }: { view: ScheduleSetupView; page:
         </span>
       }
     >
+      {c.run?.figures?.not_blended && !c.run.changed && (
+        <p className="border-b border-border/60 px-3 py-2 text-destructive" data-slot="case-not-blended">
+          Its coal can't be blended: {c.run.figures.not_blended}
+        </p>
+      )}
       {c.changes.length === 0 && <p className="px-3 py-2 text-muted-foreground">Nothing yet: it's {view.name} as it is.</p>}
       {c.changes.map(line)}
       <div className="border-t border-border px-3 py-2">
