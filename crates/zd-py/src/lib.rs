@@ -472,6 +472,19 @@ impl PySession {
         to_py(py, &json!(tries))
     }
 
+    /// The fewest of a scenario's trucks that can be held from start to finish and end within each of `days` of when it would
+    /// with no limit (decision 0136): nothing is written. `fleet` is one of its fleets, its only one where none is given. The
+    /// answer has `no_limit` (when it ends), `busiest` (the most working at once with no limit), `fewest` (for each of
+    /// `days`, `trucks`, none where no number does it) and `tried`, each number run: `trucks`, `finish`, `later` (days),
+    /// `undone`, `waited` (operating hours) and `used` (the share of the fleet's hours).
+    #[pyo3(signature = (scenario, fleet="", days=vec![3.0, 7.0, 14.0, 30.0]))]
+    fn steady_trucks(&self, py: Python<'_>, scenario: &str, fleet: &str, days: Vec<f64>) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let steady = py.detach(|| zd_commands::builtin::schedule_steady_trucks(self.inner.setups(), project, id, fleet, &days)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(steady))
+    }
+
     /// A table's own report's figures (decision 0117, workstream 3c-a), worked out now: its rows, levels, inputs and
     /// steps, when a run last wrote it, whether a schedule can map it, its checks, each saved chart worked out (or why it
     /// can't be), and its views by name.

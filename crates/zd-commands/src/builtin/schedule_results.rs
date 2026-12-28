@@ -128,6 +128,8 @@ pub struct PeriodTrucksView {
 #[derive(Debug, Clone, Serialize)]
 pub struct TrucksRanView {
     pub limited: bool,
+    /// Who had them when there weren't enough, after coal: `soonest` or `evenly`.
+    pub share: &'static str,
     pub fleets: Vec<String>,
 }
 
@@ -145,7 +147,12 @@ impl KeptTrucks {
         let Some(AttrValue::Text(w)) = output.attributes.get(super::schedule::TRUCKS_RAN_ATTRIBUTE) else { return None };
         let run = zd_sched::TruckRun::from_words(w)?;
         let fleet = words(log, zd_sched::trucks::FLEET).iter().map(|n| run.fleets.iter().position(|f| f.name == *n)).collect();
-        let place = numbers(log, zd_sched::trucks::PLACE).iter().map(|x| run.places.iter().position(|p| p == x).unwrap_or(0)).collect();
+        // Where they went by what's needed soonest each task has a place of its own; else its priority's.
+        let place = if run.limited && run.share == zd_sched::TruckShare::Soonest {
+            numbers(log, zd_sched::trucks::IN_LINE).iter().map(|x| (x.max(1.0) - 1.0) as usize).collect()
+        } else {
+            numbers(log, zd_sched::trucks::PLACE).iter().map(|x| run.places.iter().position(|p| p == x).unwrap_or(0)).collect()
+        };
         Some(KeptTrucks { fleet, place, wanted: numbers(log, zd_sched::trucks::WANTED), run })
     }
 
@@ -417,7 +424,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         fields: reported.views,
         fields_said: reported.said,
         fields_part,
-        trucks: trucks.map(|t| TrucksRanView { limited: t.run.limited, fleets: t.run.fleets.into_iter().map(|f| f.name).collect() }),
+        trucks: trucks.map(|t| TrucksRanView { limited: t.run.limited, share: t.run.share.word(), fleets: t.run.fleets.into_iter().map(|f| f.name).collect() }),
         tasks,
         leaves,
         output: output.id,

@@ -71,6 +71,7 @@ mod plant_run_cases;
 pub mod release;
 pub mod sequence;
 pub mod setup;
+pub mod steady;
 pub mod tasks;
 pub mod trucks;
 #[cfg(test)]
@@ -114,5 +115,6 @@ pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use sorts::{Sort, sorts_from_table};
 pub use params::{Num, ParamRead, ParamRef, Params};
-pub use trucks::{Haul, Haulage, TaskTrucks, TruckCut, TruckRun, cut_trucks};
+pub use steady::{Steady, SteadySize, steady_fleet};
+pub use trucks::{Haul, Haulage, TaskTrucks, TruckCut, TruckRun, TruckShare, cut_trucks};
 pub use tasks::{Looped, Naming, Plan, Task, Wait, plan_tasks, plan_tasks_grouped, plan_tasks_named, plan_tasks_setup, plan_tasks_with};

@@ -87,6 +87,10 @@ pub struct Schedule {
     /// Whether its trucks limit it (0136); not, and they're only counted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truck_limit: bool,
+    /// How its trucks are shared when there aren't enough (0136): empty, the waste needed soonest first; `evenly`, each
+    /// waste digger short by the same proportion.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub truck_share: String,
     /// How it's blended (0135, CB2): empty, again as it's run or an input changes; `by hand`, when asked; `off`, not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub blend: String,

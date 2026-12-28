@@ -11,7 +11,7 @@ use zd_core::{AttrValue, Body, ColumnValues, Object, ObjectId, Project, Schedule
 use zd_sched::paths::{Mark, directed};
 use zd_sched::{Plan, Reach, Step};
 
-use super::schedule::{PATHS_RAN_ATTRIBUTE, SETUP_RAN_ATTRIBUTE};
+use super::schedule::{PATHS_RAN_ATTRIBUTE, SETUP_RAN_ATTRIBUTE, share_of};
 use super::schedule_held::SetupCache;
 use super::schedule_path_edits::words_table;
 use super::schedule_results::output_of;
@@ -172,6 +172,10 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         // The same trucks limiting it or only counted are two schedules (0136).
         if *part == "trucks" {
             mark.word(if s.truck_limit { "limit" } else { "count" });
+            // Shared evenly is what a run was before there was a choice, so it says no more than one did then.
+            if s.truck_limit && share_of(s) == zd_sched::TruckShare::Soonest {
+                mark.word("soonest");
+            }
         }
         t.calculated.iter().for_each(|c| (mark.word(&c.name), mark.word(&c.script)).0);
         out.push((o, mark.hex()));

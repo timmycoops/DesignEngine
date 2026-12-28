@@ -19,6 +19,10 @@
 //! want, those first in line are served in full and those at the place it runs out at share what's left evenly, each
 //! short by the same proportion; the units after them wait. A unit short of trucks digs at its rate for that share of its
 //! hours and waits the rest ([`crate::sequence`]).
+//!
+//! Who's first is the priority, and within one priority the scenario's own choice ([`TruckShare`]): the block needed
+//! soonest ([`Haulage::in_line`]), so one steady fleet goes where it holds nothing up; or everyone alike. Needed soonest, a
+//! unit may have a fewest number of trucks under `fewest trucks` on **Equipment**: given fewer it stands, and so do they.
 
 use std::collections::BTreeMap;
 
@@ -26,7 +30,8 @@ use chrono::{Duration, NaiveDate};
 use zd_core::leaves::rows_fitting;
 use zd_core::{ColumnValues, FieldRule, Table, TableColumn};
 
-use crate::calendar::{Downtime, Timeline, UnitClock};
+use crate::calendar::{Downtime, Timeline, UnitClock, when};
+use crate::deps::Lag;
 use crate::inputs::{Calendars, Fleet, Process, RateOf, column, maybe_date, numbers, only_calendar, optional, words, words_or_empty};
 use crate::paths::Reach;
 use crate::periods::TaskSpans;
@@ -41,6 +46,32 @@ pub const CYCLE_COLUMNS: [&str; 6] = ["unit", "process", "where", "from", "to", 
 pub const LOAD_COLUMN: &str = "truck load";
 pub const FLEET_COLUMN: &str = "truck fleet";
 pub const PRIORITY_COLUMN: &str = "truck priority";
+pub const FEWEST_COLUMN: &str = "fewest trucks";
+
+/// How a fleet is shared among the units of one priority when there aren't enough.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TruckShare {
+    /// The block needed soonest first.
+    #[default]
+    Soonest,
+    /// Each short by the same proportion.
+    Evenly,
+}
+
+impl TruckShare {
+    pub const ALL: [TruckShare; 2] = [TruckShare::Soonest, TruckShare::Evenly];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            TruckShare::Soonest => "soonest",
+            TruckShare::Evenly => "evenly",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<TruckShare> {
+        TruckShare::ALL.into_iter().find(|s| s.word().eq_ignore_ascii_case(word.trim()))
+    }
+}
 
 /// What a process loads into trucks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,13 +173,17 @@ enum Uses {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Haul {
     pub fleet: usize,
-    /// Its place in line, among [`Haulage::places`].
+    /// Its unit's priority, and its place in line, first served 0: the priority's among [`Haulage::places`], or in a run
+    /// that goes by what's needed soonest its own.
+    pub priority: f64,
     pub place: usize,
     /// How long the whole cycle takes and the cycles row that said so, from 1.
     pub minutes: f64,
     pub row: usize,
     /// The trucks it keeps busy while it digs at its rate.
     pub trucks: f64,
+    /// The smallest share of them its unit is worth running with; 0 for any.
+    pub least: f64,
 }
 
 /// The tables the trucks are read from.
@@ -158,6 +193,7 @@ pub struct TruckTables<'a> {
     pub cycles: &'a Table,
     pub processes: &'a Table,
     pub equipment: Option<&'a Table>,
+    pub share: TruckShare,
 }
 
 /// A scenario's trucks worked out against its table, its tasks and its units.
@@ -166,11 +202,15 @@ pub struct Haulage {
     pub fleets: Vec<TruckFleet>,
     /// Every place in line there is, first served first.
     pub places: Vec<f64>,
+    /// How those of one priority share.
+    pub share: TruckShare,
     /// What each process loads.
     loads: Vec<Option<Load>>,
     uses: Vec<Uses>,
     /// Each unit's own place in line, if it has one.
     own: Vec<Option<f64>>,
+    /// The fewest trucks each unit is worth running with, if it says.
+    fewest: Vec<Option<f64>>,
     rows: Vec<CycleRow>,
     /// For each unit and process, the cycles rows that name them, in the table's order.
     rows_of: Vec<Vec<Vec<usize>>>,
@@ -359,7 +399,9 @@ impl Haulage {
         let named = words_or_empty(equipment, FLEET_COLUMN);
         let priority_words = words_or_empty(equipment, PRIORITY_COLUMN);
         let priority = optional(equipment, PRIORITY_COLUMN).map(numbers).unwrap_or_else(|| vec![None; equipment.rows()]);
-        let (mut uses, mut own) = (Vec::new(), Vec::new());
+        let fewest_words = words_or_empty(equipment, FEWEST_COLUMN);
+        let fewest_given = optional(equipment, FEWEST_COLUMN).map(numbers).unwrap_or_else(|| vec![None; equipment.rows()]);
+        let (mut uses, mut own, mut fewest) = (Vec::new(), Vec::new(), Vec::new());
         for u in &fleet.units {
             let row = names.iter().position(|n| n.eq_ignore_ascii_case(&u.name));
             let word = row.map_or("", |r| named[r].trim());
@@ -374,6 +416,11 @@ impl Haulage {
                 None | Some((None, "")) => None,
                 Some((_, w)) => return Err((Part::Equipment, format!("{}: its {PRIORITY_COLUMN} is {w:?}, a number: 1 is coal's, 2 waste's", u.name))),
             });
+            fewest.push(match row.map(|r| (fewest_given[r], fewest_words[r].as_str())) {
+                Some((Some(x), _)) if x.is_finite() && x >= 0.0 => Some(x).filter(|x| *x > 0.0),
+                None | Some((None, "")) => None,
+                Some((_, w)) => return Err((Part::Equipment, format!("{}: its {FEWEST_COLUMN} is {w:?}, the fewest it's worth running with, 0 or more", u.name))),
+            });
         }
         let mut places: Vec<f64> = own.iter().flatten().copied().chain([Load::Coal.priority(), Load::Waste.priority()]).collect();
         places.sort_by(f64::total_cmp);
@@ -382,7 +429,14 @@ impl Haulage {
         let read = cycle_rows(t.cycles, scheduled, &plan.processes, off, fleet).map_err(|e| (Part::Cycles, e))?;
         let fits = |u: usize, p: usize, (who, process): &Named| (who.is_empty() || fleet.units[u].is(who)) && process.is_none_or(|x| x == p);
         let rows_of = (0..fleet.units.len()).map(|u| (0..plan.processes.len()).map(|p| (0..read.len()).filter(|&i| fits(u, p, &read[i].0)).collect()).collect()).collect();
-        Ok(Haulage { fleets, places, loads, uses, own, rows: read.into_iter().map(|r| r.1).collect(), rows_of, line: Timeline { start } })
+        Ok(Haulage { fleets, places, share: t.share, loads, uses, own, fewest, rows: read.into_iter().map(|r| r.1).collect(), rows_of, line: Timeline { start } })
+    }
+
+    /// These trucks with one fleet a steady number from start to finish, whatever its rows say.
+    pub(crate) fn steady(&self, fleet: usize, trucks: usize) -> Haulage {
+        let mut h = self.clone();
+        h.fleets[fleet].clock = h.fleets[fleet].one.times(trucks as f64);
+        h
     }
 
     /// Whether any process loads trucks.
@@ -419,7 +473,56 @@ impl Haulage {
         let minutes = row.minutes(task.row)?;
         let rank = self.own[unit].unwrap_or(load.priority());
         let place = self.places.iter().position(|p| *p == rank).expect("every place is listed");
-        Some(Haul { fleet, place, minutes, row: row.row, trucks: rate / carries * minutes / 60.0 })
+        let trucks = rate / carries * minutes / 60.0;
+        // A block that wants fewer than its unit's fewest is worth digging with all it wants.
+        let least = self.fewest[unit].filter(|_| self.share == TruckShare::Soonest).map_or(0.0, |f| (f / trucks).min(1.0));
+        Some(Haul { fleet, priority: rank, place, minutes, row: row.row, trucks, least })
+    }
+
+    /// When each task is needed by, and the line that puts them in, from a run with no limit (`free`, in the order it
+    /// placed them).
+    ///
+    /// Waste loaded into trucks is needed by the time what waits for it starts in that run: the dragline or the coal behind
+    /// it when they started, more trucked waste as late as it could start and still be done when it's needed itself; what
+    /// nothing waits for, by the end of the run. Everything else is needed when that run did it. So nothing is needed before
+    /// that run had it done.
+    pub fn in_line(&self, plan: &Plan, free: &[Event], clocks: &[UnitClock]) -> InLine {
+        let waste = |e: &Event| self.loads(e.unit, plan.tasks[e.task].process) && self.loads[plan.tasks[e.task].process] == Some(Load::Waste);
+        let mut event = vec![usize::MAX; plan.tasks.len()];
+        for (i, e) in free.iter().enumerate() {
+            event[e.task] = i;
+        }
+        let end = free.iter().map(|e| e.finish).fold(0.0, f64::max);
+        let mut needed = vec![f64::INFINITY; plan.tasks.len()];
+        // By when the waste each event's task is waited for by must be done, taken from what waits as it's passed: what
+        // waits is always placed after what it waits for.
+        let mut by = vec![end; free.len()];
+        for i in (0..free.len()).rev() {
+            let e = &free[i];
+            let start = if waste(e) {
+                needed[e.task] = by[i];
+                clocks[e.unit].time_after(0.0, clocks[e.unit].op_at(by[i]) - e.worked).unwrap_or(e.start).max(e.start)
+            } else {
+                needed[e.task] = e.finish;
+                e.start
+            };
+            for (w, _) in plan.tasks[e.task].waits_on.iter().zip(plan.release.needed.of(e.task)).filter(|(_, need)| **need) {
+                let on = event[w.on];
+                let done = match w.lag {
+                    Lag::None => start,
+                    Lag::Hours(h) => start - h,
+                    Lag::Share(x) => clocks[free[on].unit].time_after(start, (1.0 - x) * free[on].worked).unwrap_or(start),
+                };
+                by[on] = by[on].min(done);
+            }
+        }
+        let mut order: Vec<usize> = (0..plan.tasks.len()).collect();
+        order.sort_by(|&a, &b| needed[a].total_cmp(&needed[b]).then(a.cmp(&b)));
+        let mut rank = vec![0; order.len()];
+        for (k, t) in order.into_iter().enumerate() {
+            rank[t] = k;
+        }
+        InLine { needed, rank }
     }
 
     /// The first day from the schedule's start a unit would have no cycle time on a task.
@@ -497,6 +600,15 @@ impl Haulage {
         Ok(())
     }
 
+    /// The units with a fewest number of trucks, or that it isn't used, in a sentence; none where no unit has one.
+    pub fn fewest_said(&self, fleet: &Fleet) -> Option<String> {
+        let each: Vec<String> = fleet.units.iter().zip(&self.fewest).filter_map(|(u, f)| f.map(|f| format!("{} {f}", u.name))).collect();
+        (!each.is_empty()).then(|| match self.share {
+            TruckShare::Soonest => format!("Fewest worth running with: {}.", each.join(", ")),
+            TruckShare::Evenly => format!("The fewest trucks given ({}) are only used where trucks go to the waste needed soonest.", each.join(", ")),
+        })
+    }
+
     /// The fleets and what loads them, in a sentence each.
     pub fn said(&self, plan: &Plan) -> String {
         let mut out: Vec<String> = Vec::new();
@@ -515,17 +627,55 @@ impl Haulage {
     }
 }
 
-/// How far down the line a fleet's trucks go, from what each unit working wants (its place in line and its truck hours a
-/// clock hour) and the truck hours there are. Every place before the whole part of it is served in full, the one at it
-/// by the part left over, and those after not at all; as many as there are places is enough for everyone.
-pub fn how_far(wants: &[(usize, f64)], places: usize, there: f64) -> f64 {
-    let mut left = there;
-    for place in 0..places {
-        let want: f64 = wants.iter().filter(|w| w.0 == place).map(|w| w.1).sum();
+/// The line a run that goes by what's needed soonest shares its trucks in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InLine {
+    /// The clock hour each task is needed by; past any for one the run with no limit never did.
+    pub needed: Vec<f64>,
+    /// Each task's place by that, first needed 0.
+    rank: Vec<usize>,
+}
+
+impl InLine {
+    /// How many places there are for a number of priorities.
+    pub(crate) fn places(&self, priorities: usize) -> usize {
+        priorities * self.rank.len()
+    }
+
+    /// A task's own place in line: its unit's priority, then when it's needed.
+    pub(crate) fn place(&self, priority: usize, task: usize) -> usize {
+        priority * self.rank.len() + self.rank[task]
+    }
+}
+
+/// What a unit working wants of its fleet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Want {
+    /// Its place in line.
+    pub place: usize,
+    /// Its truck hours a clock hour.
+    pub hours: f64,
+    /// The smallest share of them it's worth running with; 0 for any.
+    pub least: f64,
+}
+
+/// How far down the line a fleet's trucks go, from what each unit working wants and the truck hours there are. Every place
+/// before the whole part of it is served in full, the one at it by the part left over, and those after not at all; as many
+/// as there are places is enough for everyone. Where that part is under what its unit is worth running with, none: unless
+/// no one before it has any, so that something is always dug.
+pub fn how_far(wants: &[Want], places: usize, there: f64) -> f64 {
+    let mut line: Vec<Want> = wants.to_vec();
+    line.sort_by_key(|w| w.place);
+    let (mut left, mut served) = (there, false);
+    for at in line.chunk_by(|a, b| a.place == b.place) {
+        let want: f64 = at.iter().map(|w| w.hours).sum();
         // A want met but for the last bits of its sum is met.
         if want > left * (1.0 + 1e-12) {
-            return place as f64 + (left / want).max(0.0);
+            let part = (left / want).max(0.0);
+            let least = at.iter().map(|w| w.least).fold(0.0, f64::max);
+            return at[0].place as f64 + if served && part < least * (1.0 - 1e-9) { 0.0 } else { part };
         }
+        served |= want > 0.0;
         left = (left - want).max(0.0);
     }
     places as f64
@@ -541,6 +691,8 @@ pub fn share_at(far: f64, place: usize) -> f64 {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TruckRun {
     pub limited: bool,
+    /// How they were shared where it was. By what's needed soonest, a task's place in line is its own, kept with it.
+    pub share: TruckShare,
     pub places: Vec<f64>,
     pub fleets: Vec<FleetRun>,
 }
@@ -554,20 +706,23 @@ pub struct FleetRun {
     pub far: Vec<(f64, f64)>,
 }
 
+/// How a kept run says it went by what's needed soonest; one from before there was a choice was shared evenly.
+const SOONEST: &str = ", soonest";
+
 impl TruckRun {
     pub fn new(haulage: &Haulage, limited: bool, far: Vec<Vec<(f64, f64)>>) -> TruckRun {
         let mut far = far.into_iter();
         let fleets = haulage.fleets.iter().map(|f| FleetRun { name: f.name.clone(), clock: f.clock.clone(), one: f.one.clone(), far: far.next().unwrap_or_default() }).collect();
-        TruckRun { limited, places: haulage.places.clone(), fleets }
+        TruckRun { limited, share: haulage.share, places: haulage.places.clone(), fleets }
     }
 
-    /// As words: whether it was limited and the places, then a line a fleet: its name, its hours and one truck's as
+    /// As words: whether it was limited (and by what's needed soonest) and the places, then a line a fleet: its name, its hours and one truck's as
     /// operating runs (`days*hours`), and how far down the line from each hour (`hour:far`), each number written so it
     /// reads back exactly.
     pub fn words(&self) -> String {
         let runs = |c: &UnitClock| c.operating_runs().iter().map(|(_, n, h)| format!("{n}*{h}")).collect::<Vec<_>>().join(" ");
         let places: Vec<String> = self.places.iter().map(f64::to_string).collect();
-        let mut out = vec![format!("{}\t{}", if self.limited { "limited" } else { "not limited" }, places.join(" "))];
+        let mut out = vec![format!("{}\t{}", if self.limited { "limited" } else { "not limited" }.to_string() + if self.share == TruckShare::Soonest { SOONEST } else { "" }, places.join(" "))];
         out.extend(self.fleets.iter().map(|f| {
             let far: Vec<String> = f.far.iter().map(|(t, x)| format!("{t}:{x}")).collect();
             format!("{}\t{}\t{}\t{}", f.name, runs(&f.clock), runs(&f.one), far.join(" "))
@@ -579,6 +734,7 @@ impl TruckRun {
     pub fn from_words(words: &str) -> Option<TruckRun> {
         let mut lines = words.lines();
         let (limited, places) = lines.next()?.split_once('\t')?;
+        let (limited, share) = limited.strip_suffix(SOONEST).map_or((limited, TruckShare::Evenly), |w| (w, TruckShare::Soonest));
         let runs = |w: &str| -> Option<UnitClock> {
             let runs: Option<Vec<(usize, usize, f64)>> = w.split_whitespace().map(|r| r.split_once('*').and_then(|(n, h)| Some((0, n.parse().ok()?, h.parse().ok()?)))).collect();
             Some(UnitClock::from_operating_runs(&runs?))
@@ -591,7 +747,7 @@ impl TruckRun {
                 Some(FleetRun { name: name.to_string(), clock: runs(clock)?, one: runs(one)?, far: far? })
             })
             .collect();
-        Some(TruckRun { limited: limited == "limited", places: places.split_whitespace().map(|p| p.parse().ok()).collect::<Option<_>>()?, fleets: fleets? })
+        Some(TruckRun { limited: limited == "limited", share, places: places.split_whitespace().map(|p| p.parse().ok()).collect::<Option<_>>()?, fleets: fleets? })
     }
 }
 
@@ -602,18 +758,28 @@ pub const PLACE: &str = "Truck priority";
 pub const WANTED: &str = "Trucks wanted";
 pub const HOURS: &str = "Truck hours";
 pub const WAITED: &str = "Waiting for trucks";
+/// And where the trucks went by what's needed soonest, each task's own place in line (1 first) and when it was needed by.
+pub const IN_LINE: &str = "Place in line";
+pub const NEEDED: &str = "Needed by";
+pub const NEEDED_HOUR: &str = "Needed by hour";
 
 pub fn truck_columns(haulage: &Haulage, events: &[Event]) -> Vec<TableColumn> {
     let of = |f: &dyn Fn(&Event, &Haul) -> f64| events.iter().map(|e| e.haul.as_ref().map(|h| f(e, h))).collect::<Vec<_>>();
-    vec![
+    let mut columns = vec![
         TableColumn::text(FLEET, events.iter().map(|e| e.haul.as_ref().map(|h| haulage.fleets[h.fleet].name.clone())).collect()),
-        TableColumn::number(PLACE, "", of(&|_, h| haulage.places[h.place])),
+        TableColumn::number(PLACE, "", of(&|_, h| h.priority)),
         TableColumn::number("Cycle time", "min", of(&|_, h| h.minutes)),
         TableColumn::number("Cycles row", "", of(&|_, h| h.row as f64)),
         TableColumn::number(WANTED, "", of(&|_, h| h.trucks)),
         TableColumn::adding(HOURS, "h", FieldRule::AddsUp, of(&|e, h| e.worked * h.trucks)),
         TableColumn::adding(WAITED, "h", FieldRule::AddsUp, of(&|e, _| e.waited)),
-    ]
+    ];
+    if events.iter().any(|e| e.needed.is_some()) {
+        columns.push(TableColumn::number(IN_LINE, "", of(&|_, h| h.place as f64 + 1.0)));
+        columns.push(TableColumn::text(NEEDED, events.iter().map(|e| e.needed.map(|t| when(haulage.line.at(t)))).collect()));
+        columns.push(TableColumn::number(NEEDED_HOUR, "h", events.iter().map(|e| e.needed).collect()));
+    }
+    columns
 }
 
 /// The trucks of a run's tasks, a row a task as [`TaskSpans`]: the fleet it was loaded into (none for one that wasn't), its

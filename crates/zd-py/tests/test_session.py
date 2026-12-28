@@ -588,6 +588,14 @@ def a_scenario_is_limited_by_its_trucks():
     assert limited["limited"] and abs(limited["waited"]["LD1"][0] - 4.8) < 1e-6 and abs(limited["wanted"]["793F"][0] - 5) < 1e-6, limited
     columns = s.output("Base")["columns"]
     assert abs(columns["Finish hour"][0] - 50) < 1e-6 and abs(columns["Waiting for trucks"][0] - 10) < 1e-6, columns
+    # The fewest held all the way: with no limit it ends at 40 h, and 4 end 10 h or 0.42 days later. Nothing is written.
+    objects = len(s.objects())
+    found = s.steady_trucks("Base", days=[0, 0.5])
+    assert found["busiest"] == 5 and [w["trucks"] for w in found["fewest"]] == [5, 4] and found["share"] == "soonest", found
+    assert abs(next(t["later"] for t in found["tried"] if t["trucks"] == 4) - 10 / 24) < 1e-6 and len(s.objects()) == objects, found
+    assert columns["Needed by hour"] == [40] and columns["Place in line"] == [1], columns
+    s.run("schedule.set", schedule=scenario, truck_share="evenly")
+    assert s.steady_trucks("Base", fleet="793f")["share"] == "evenly"
 
 
 def a_scenario_is_blended():

@@ -8,7 +8,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{schedule_path_tasks, schedule_period_trace, schedule_results, schedule_setup};
+use zd_commands::builtin::{schedule_path_tasks, schedule_period_trace, schedule_results, schedule_setup, schedule_steady_trucks};
 use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Table};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
@@ -206,8 +206,83 @@ fn a_block_with_no_cycle_time_stops_the_run_and_a_copy_has_its_own_trucks() {
     run(&mut s, id);
 }
 
+/// Two strips of 16,000 BCM of waste, EX1 on one and EX2 on the other at 1,000 BCM/h and 5 trucks each, and 4,000 t of coal
+/// behind each on LD1 at 500 t/h and 2 trucks, round the clock from 31 January. With no limit the waste is done at 16 h, the
+/// coal at 24 and 32. On 5 trucks sent to what's needed soonest, EX1 has them to 16 h, then EX2 what the coal leaves, 3 of
+/// its 5 to 24 h (4.8 h dug), and all 5 for its other 11.2 h: done at 35.2 and its coal at 43.2, 11.2 h or 0.5 days later.
+/// January is its first 24 h: 20,800 BCM, 4,000 t and every one of its 120 truck hours. Shared evenly it ends at 48.
+#[test]
+fn trucks_go_to_the_waste_needed_soonest_and_the_fewest_are_found() {
+    const WASTE: &str = "Scheduled\\Waste\\volume";
+    let mut s = session();
+    let t = import(&mut s, "Reserves", &format!("Strip,Block,Seam,{WASTE} (m3),{COAL} (t)\nS1,B1,U,16000,4000\nS2,B1,U,16000,4000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs,truck load\nWaste dig,{WASTE},1,yes,waste\nCoal dig,{COAL},2,yes,coal\n"));
+    let rates = import(&mut s, "Rates", "unit,process,where,rate\nEX1,Waste dig,strip: S1,1000\nEX2,Waste dig,strip: S2,1000\nLD1,Coal dig,,500\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar,fewest trucks\nEX1,Site,\nEX2,Site,3\nLD1,Site,\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-31,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    let (trucks, cycles) = (import(&mut s, "Fleets", "fleet,trucks,waste,coal\n793F,5,100,100\n"), import(&mut s, "Cycles", "process,minutes\nWaste dig,30\nCoal dig,24\n"));
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "trucks": trucks, "cycles": cycles }, "truck_limit": true })).unwrap();
+    let view = schedule_setup(s.project(), id).unwrap();
+    assert_eq!(view.truck_share, "soonest", "a new scenario's");
+    assert!(view.check.iter().any(|l| l.said.contains("then the waste needed soonest") && l.said.contains("Fewest worth running with: EX2 3.")), "{:?}", view.check);
+
+    let said = run(&mut s, id);
+    assert!(said.contains("It ends 0.5 days later than it would with no truck limit, on 2027-02-01 08:00"), "{said}");
+    let out = table(&s, "Base output");
+    let all = |c: &str| match &out.column(c).unwrap_or_else(|| panic!("no {c}")).values {
+        ColumnValues::Number(v) => v.iter().map(|x| x.unwrap()).collect::<Vec<_>>(),
+        ColumnValues::Text(_) => panic!("{c} is words"),
+    };
+    // In the order placed: EX1, EX2, then the coal.
+    for (column, hand) in [("Finish hour", [16.0, 35.2, 24.0, 43.2]), ("Needed by hour", [16.0, 24.0, 24.0, 32.0]), ("Place in line", [3.0, 4.0, 1.0, 2.0]), ("Truck priority", [2.0, 2.0, 1.0, 1.0])] {
+        for (got, hand) in all(column).into_iter().zip(hand) {
+            near(got, hand, 1e-6);
+        }
+    }
+    let ColumnValues::Text(by) = &out.column("Needed by").unwrap().values else { panic!("words") };
+    assert_eq!(by[1].as_deref(), Some("2027-02-01 00:00"));
+
+    // Read back from the output, a month is cut as it dug.
+    let r = schedule_results(s.project(), id).unwrap().unwrap();
+    assert!(r.trucks.as_ref().is_some_and(|t| t.limited && t.share == "soonest"));
+    let months = r.periods.iter().find(|p| p.what == "by month").unwrap();
+    let t = months.trucks.as_ref().unwrap();
+    for (got, hand) in [(months.done[0][0], 20_800.0), (months.done[0][1], 11_200.0), (months.done[1][0], 4_000.0), (t.used[0][0], 120.0), (t.waited[1][0], 19.2), (t.waited[0][0], 0.0), (t.waited[1][1], 0.0)] {
+        near(got, hand, 1e-3);
+    }
+
+    // The fewest held all the way, asked with nothing written: 10 at once with no limit; 8 do as well (9.6 h dug by 16, done
+    // at 22.4, before its coal at 24).
+    let before = s.project().generation();
+    let found = schedule_steady_trucks(s.setups(), s.project(), id, "", &[0.0, 0.5]).unwrap();
+    assert_eq!((found.busiest, found.fleet.as_str(), found.no_limit.as_str()), (10, "793F", "2027-02-01 08:00"));
+    assert_eq!(found.fewest.iter().map(|w| w.trucks).collect::<Vec<_>>(), [Some(8), Some(5)]);
+    assert!(found.said()[2].contains("Within 0.5 days: 5 trucks all the way"), "{:?}", found.said());
+    assert_eq!(s.project().generation(), before);
+    let e = schedule_steady_trucks(s.setups(), s.project(), id, "797", &[3.0]).unwrap_err();
+    assert!(e.contains("it has no fleet 797: 793F"), "{e}");
+    assert!(schedule_steady_trucks(s.setups(), s.project(), id, "", &[-1.0]).is_err());
+
+    // Shared evenly it's another schedule, so the one run is out of date till it's run again.
+    let stale = |s: &Session| schedule_path_tasks(s.setups(), s.project(), id, "LD1", None, None, 100).unwrap().stale;
+    assert_eq!(stale(&s), None);
+    let said = s.run("schedule.set", json!({ "schedule": id, "truck_share": "evenly" })).unwrap().messages.join(" ");
+    assert!(said.contains("trucks to coal, then waste shared evenly"), "{said}");
+    assert!(stale(&s).is_some());
+    let said = run(&mut s, id);
+    assert!(!said.contains("with no truck limit") && stale(&s).is_none(), "{said}");
+    assert!(table(&s, "Base output").column("Needed by").is_none());
+    near(schedule_results(s.project(), id).unwrap().unwrap().end_hour, 48.0, 1e-6);
+    let e = s.run("schedule.set", json!({ "schedule": id, "truck_share": "nearest" })).unwrap_err().to_string();
+    assert!(e.contains("soonest or evenly"), "{e}");
+}
+
 /// The size of the large made-up mine: 100 strips of 700 blocks and 2 seams, 280,000 tasks, 12 diggers and 4 loaders on two
-/// fleets, with the limit off, on with enough trucks and on with two thirds of them. Timings only: run by hand in release.
+/// fleets, with the limit off, on with enough trucks and on with two thirds of them, each way of sharing them; then the fewest
+/// steady trucks found. Timings only: run by hand in release.
 #[test]
 #[ignore = "a timing"]
 fn timing_a_large_mine_on_its_trucks() {
@@ -237,11 +312,18 @@ fn timing_a_large_mine_on_its_trucks() {
     let (trucks, cycles) = (named(&s, "Base trucks"), named(&s, "Base cycle times"));
     rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "", "", "", "haul"]]);
     let mut finish = Vec::new();
-    for (what, on, big, small) in [("off", false, "60", "60"), ("on, enough", true, "400", "400"), ("on, short", true, "22", "11")] {
-        rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["Big", "", big, "Haul", "120", "180"], &["Small", "", small, "Haul", "90", "130"]]);
+    let mut shared = "soonest";
+    for (what, on, big, small, share) in [("off", false, "60", "60", "soonest"), ("on, enough", true, "400", "400", "soonest"), ("on, short", true, "22", "11", "soonest"), ("on, short, evenly", true, "22", "11", "evenly")] {
+        if share == shared {
+            rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["Big", "", big, "Haul", "120", "180"], &["Small", "", small, "Haul", "90", "130"]]);
+        }
         let now = schedule_setup(s.project(), id).unwrap().truck_limit;
         if now != on {
             limit(&mut s, id, on);
+        }
+        if share != shared {
+            s.run("schedule.set", json!({ "schedule": id, "truck_share": share })).unwrap();
+            shared = share;
         }
         let started = std::time::Instant::now();
         let said = run(&mut s, id);
@@ -254,7 +336,16 @@ fn timing_a_large_mine_on_its_trucks() {
         println!("trucks {what}: run {ran} ms, results {shown} ms, {} kept, {}", kept, said.lines().filter(|l| l.contains(" tasks on ") || l.starts_with("Big") || l.starts_with("Small")).collect::<Vec<_>>().join(" | "));
         finish.push(r.end_hour);
     }
-    assert!(finish[1] == finish[0] && finish[2] > finish[0], "{finish:?}");
+    assert!(finish[1] == finish[0] && finish[2] > finish[0] && finish[3] > finish[0], "{finish:?}");
+    // The other fleet with enough, so what's found is this one's.
+    rows(&mut s, trucks, &["fleet", "from", "trucks", "calendar", "waste", "coal"], &[&["Big", "", "22", "Haul", "120", "180"], &["Small", "", "60", "Haul", "90", "130"]]);
+    for share in ["evenly", "soonest"] {
+        if share == "soonest" {
+            s.run("schedule.set", json!({ "schedule": id, "truck_share": share })).unwrap();
+        }
+        let found = schedule_steady_trucks(s.setups(), s.project(), id, "Big", &[7.0, 30.0]).unwrap();
+        println!("steady trucks, {share}: {:.0} ms, {} numbers tried, {}", found.ms, found.tried.len(), found.said().join(" | "));
+    }
 
     // Three of them leaving short of trucks, each on its day: the run is worked out again for each it would leave unfinished.
     let own = named(&s, "Equipment");

@@ -12,7 +12,8 @@ use crate::periods::{TaskSpans, cut};
 use crate::sequence::{Sequenced, sequence, sequence_with};
 use crate::setup::{Prepared, SetupTables, check};
 use crate::tasks::tests::strip_table;
-use crate::trucks::{TaskTrucks, TruckCut, TruckRun, cut_trucks, how_far, share_at};
+use crate::steady::steady_fleet;
+use crate::trucks::{TaskTrucks, TruckCut, TruckRun, TruckShare, Want, cut_trucks, how_far, share_at};
 
 const HOUR: f64 = 1e-9;
 
@@ -36,6 +37,9 @@ struct Case {
     /// `rule, lag, where`, in place of the three every schedule has; none for those.
     rules: Vec<[&'static str; 3]>,
     limit: bool,
+    share: TruckShare,
+    /// `fewest trucks`, a unit each; none, and the column isn't there.
+    fewest: Vec<&'static str>,
 }
 
 fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
@@ -77,6 +81,8 @@ fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         downtime: Vec::new(),
         rules: Vec::new(),
         limit: true,
+        share: TruckShare::Evenly,
+        fewest: Vec::new(),
     }
 }
 
@@ -94,7 +100,10 @@ impl Case {
             text("field", &["Scheduled\\Waste\\volume", "Scheduled\\Coal\\tonnes"]),
             text("truck load", &self.loads),
         ]);
-        let equipment = words(["unit", "truck fleet", "truck priority", "leaves"], &["truck priority"], &self.units);
+        let mut equipment = words(["unit", "truck fleet", "truck priority", "leaves"], &["truck priority"], &self.units);
+        if !self.fewest.is_empty() {
+            equipment.columns.push(text("fewest trucks", &self.fewest));
+        }
         let rates = words(["unit", "process", "where", "rate"], &["rate"], &self.rates);
         let trucks = words(["fleet", "from", "trucks", "calendar", "waste", "coal"], &["trucks", "waste", "coal"], &self.trucks);
         let cycles = words(["unit", "process", "where", "from", "to", "minutes"], &[], &self.cycles);
@@ -109,7 +118,7 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: None, sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: None, sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit, truck_share: self.share })
     }
 
     fn run(&self) -> Ran {
@@ -121,7 +130,7 @@ impl Case {
         let trucks = TruckRun::new(&haulage, self.limit, std::mem::take(&mut s.far));
         // Kept with the output and read back, it's the same to the last bit.
         let back = TruckRun::from_words(&trucks.words()).expect("reads back");
-        assert_eq!((back.limited, &back.places, back.words()), (trucks.limited, &trucks.places, trucks.words()));
+        assert_eq!((back.limited, back.share, &back.places, back.words()), (trucks.limited, self.share, &trucks.places, trucks.words()));
         Ran { at, s, trucks: back }
     }
 
@@ -185,6 +194,7 @@ impl Ran {
 
 #[test]
 fn a_fleet_is_shared_first_in_line_first_and_evenly_where_it_runs_out() {
+    let how_far = |wants: &[(usize, f64)], places, there| how_far(&wants.iter().map(|&(place, hours)| Want { place, hours, least: 0.0 }).collect::<Vec<_>>(), places, there);
     // Coal wants 2 and is first, waste wants 5: of 4 trucks waste has 2 of its 5.
     let far = how_far(&[(0, 2.0), (1, 5.0)], 2, 4.0);
     assert!(share_at(far, 0) == 1.0 && (share_at(far, 1) - 0.4).abs() < 1e-12);
@@ -325,7 +335,14 @@ fn what_follows_waits_for_its_real_finish() {
 /// seams with a digger and a loader; and with none of the tables it's the same again.
 #[test]
 fn enough_trucks_change_nothing() {
+    for share in TruckShare::ALL {
+        enough_trucks(share);
+    }
+}
+
+fn enough_trucks(share: TruckShare) {
     let mut c = case(&[], "7");
+    c.share = share;
     c.scheduled = strip_table(4, 10);
     let limited = c.run();
     c.limit = false;
@@ -342,9 +359,16 @@ fn enough_trucks_change_nothing() {
 /// and tonne dug, each unit's waiting what its tasks say, cut into days.
 #[test]
 fn truck_hours_never_pass_what_there_were_and_quantities_add_back() {
+    for share in TruckShare::ALL {
+        never_more_than_there_were(share);
+    }
+}
+
+fn never_more_than_there_were(share: TruckShare) {
     let mut last = 0.0;
     for trucks in ["7", "6", "5", "4", "3", "2", "1"] {
         let mut c = case(&[], trucks);
+        c.share = share;
         c.scheduled = strip_table(3, 6);
         c.calendars = vec![["Site", "2027-01-01", "20", "85"], ["Haul", "2027-01-01", "22", "90"]];
         c.trucks[0][3] = "Haul";
@@ -463,8 +487,15 @@ fn a_share_done_is_when_it_is_dug_not_when_it_would_have_been() {
 /// and going: on each fleet never more truck hours than there were on any day, and every task adds up.
 #[test]
 fn many_diggers_on_two_fleets_add_up() {
+    many_diggers(TruckShare::Evenly, &[]);
+    many_diggers(TruckShare::Soonest, &[]);
+    many_diggers(TruckShare::Soonest, &["4", "3", "2", "", "1"]);
+}
+
+fn many_diggers(share: TruckShare, fewest: &[&'static str]) {
     for (big, small) in [("30", "20"), ("9", "6"), ("5", "2"), ("2", "1")] {
         let mut c = case(&[], big);
+        (c.share, c.fewest) = (share, fewest.to_vec());
         c.scheduled = strip_table(5, 8);
         c.units = vec![["EX1", "Trucks", "", ""], ["EX2", "Trucks", "1.5", ""], ["EX3", "Small", "", ""], ["LD1", "Small", "", ""], ["LD2", "Trucks", "", ""]];
         c.rates = vec![["EX1", "Waste dig", "", "1000"], ["EX2", "Waste dig", "", "700"], ["EX3", "Waste dig", "", "450"], ["LD1", "Coal dig", "", "500"], ["LD2", "Coal dig", "", "350"]];
@@ -486,4 +517,159 @@ fn many_diggers_on_two_fleets_add_up() {
             }
         }
     }
+}
+
+/// EX1 on strip 1's waste and EX2 on strip 2's, LD1 on the coal behind each as it's uncovered, `days` 1 for quantities in
+/// hours and 24 for the same in days: 8 of waste a strip on 5 trucks each and 4 of coal on 2. With no limit the waste is
+/// done at 8, strip 1's coal at 12 and strip 2's at 16: strip 1's waste is needed by 8 and strip 2's by 12.
+fn two_strips(trucks: &'static str, share: TruckShare, days: f64) -> Case {
+    let mut c = case(&[(8_000.0 * days, 2_000.0 * days), (8_000.0 * days, 2_000.0 * days)], trucks);
+    c.units.insert(1, ["EX2", "", "", ""]);
+    c.rates = vec![["EX1", "Waste dig", "strip: 1", "1000"], ["EX2", "Waste dig", "strip: 2", "1000"], ["LD1", "Coal dig", "", "500"]];
+    c.share = share;
+    c
+}
+
+/// 5 trucks for the 10 wanted. Needed soonest: all on strip 1 to 8 h, then the coal's 2 come first and EX2 has 3 of its 5 to
+/// 12 h (2.4 h dug) and all 5 for the other 5.6: done at 17.6, its coal at 21.6. Evenly, each digs half the time: both done
+/// at 16, coal to 20 and 24.
+#[test]
+fn trucks_go_to_the_waste_needed_soonest() {
+    let r = two_strips("5", TruckShare::Soonest, 1.0).run();
+    r.is(0, 0, (0.0, 8.0, 0.0));
+    r.is(1, 0, (0.0, 17.6, 9.6));
+    r.is(2, 0, (8.0, 12.0, 0.0));
+    r.is(2, 1, (17.6, 21.6, 0.0));
+    r.adds_up();
+    assert_eq!(r.s.free_end, Some(16.0));
+    let needed = |u: usize| r.s.events.iter().filter(|e| e.unit == u).map(|e| e.needed.unwrap()).collect::<Vec<_>>();
+    assert_eq!((needed(0), needed(1), needed(2)), (vec![8.0], vec![12.0], vec![12.0, 16.0]));
+    // Coal's places first, then the waste's, each by when it's needed and none left out.
+    let place = |u: usize| r.s.events.iter().filter(|e| e.unit == u).map(|e| e.haul.unwrap().place).collect::<Vec<_>>();
+    assert_eq!((place(2), place(0), place(1)), (vec![0, 1], vec![2], vec![3]));
+
+    let r = two_strips("5", TruckShare::Evenly, 1.0).run();
+    r.is(0, 0, (0.0, 16.0, 8.0));
+    r.is(1, 0, (0.0, 16.0, 8.0));
+    r.is(2, 1, (20.0, 24.0, 0.0));
+    assert!(r.s.free_end.is_none() && r.s.events.iter().all(|e| e.needed.is_none()));
+}
+
+/// Coal behind strip 2 only: its waste is needed by 8 h and strip 1's by the end at 12, so EX2 goes first however the strips
+/// are numbered. EX1 then has 3 of 5 to 12 h and all of them to 17.6.
+#[test]
+fn needed_soonest_is_by_what_waits_not_by_the_order_dug() {
+    let mut c = two_strips("5", TruckShare::Soonest, 1.0);
+    c.scheduled.columns[4] = TableColumn::number("Scheduled\\Coal\\tonnes", "t", vec![None, Some(2_000.0)]);
+    let r = c.run();
+    r.is(1, 0, (0.0, 8.0, 0.0));
+    r.is(2, 0, (8.0, 12.0, 0.0));
+    r.is(0, 0, (0.0, 17.6, 9.6));
+    // A priority of its own still goes before: EX1 put first has its 5 to 8 h, and EX2 what's left after.
+    c.units[0][2] = "1.5";
+    let r = c.run();
+    r.is(0, 0, (0.0, 8.0, 0.0));
+    r.is(1, 0, (0.0, 16.0, 8.0));
+}
+
+/// Down a chain: B1 (8 h of waste), then B2 (4 h) with coal behind it that LD1, 20 h on other coal, starts at 20. B2 is needed
+/// by 20, so must start by 16, and B1 is needed by then; two hours sooner with a 2 h lag between them; and where B2 may start
+/// with half of B1 dug, by 20, the 4 h left of it after 16.
+#[test]
+fn what_is_needed_works_back_through_the_waste_in_front() {
+    for (lag, first) in [("", 16.0), ("2 h", 14.0), ("50 %", 20.0)] {
+        let mut c = case(&[(8_000.0, 0.0), (4_000.0, 2_000.0), (0.0, 10_000.0)], "99");
+        c.scheduled.columns[0] = TableColumn::text("Strip", ["1", "1", "2"].iter().map(|w| Some(w.to_string())).collect());
+        c.scheduled.columns[1] = TableColumn::text("Block", ["B1", "B2", "B1"].iter().map(|w| Some(w.to_string())).collect());
+        c.rules = vec![["process order", "", ""], ["along the strip", lag, ""]];
+        c.share = TruckShare::Soonest;
+        let r = c.run();
+        let needed: Vec<f64> = r.s.events.iter().filter(|e| e.unit == 0).map(|e| e.needed.unwrap()).collect();
+        assert!((needed[0] - first).abs() < HOUR && (needed[1] - 20.0).abs() < HOUR, "{lag:?}: {needed:?}");
+        // Never before the run with no limit had it done, which with trucks to spare is this one.
+        assert!(r.s.events.iter().all(|e| e.needed.unwrap() >= e.finish - HOUR));
+    }
+}
+
+/// EX2 isn't worth running with under 4: while the coal has 2 of the 5 it has none, not 3, and digs its 8 h from 12 to 20.
+/// With 3 its fewest it runs as before. One with more its fewest than its block wants runs once it has all it wants. The first
+/// in line has what there is, however few, so nothing hangs. Shared evenly it isn't used, and the check says so.
+#[test]
+fn a_digger_with_too_few_trucks_stands_unless_it_is_first() {
+    let mut c = two_strips("5", TruckShare::Soonest, 1.0);
+    for (fewest, done) in [("4", 20.0), ("3", 17.6), ("9", 20.0), ("0", 17.6)] {
+        c.fewest = vec!["", fewest, ""];
+        let r = c.run();
+        r.is(0, 0, (0.0, 8.0, 0.0));
+        r.is(1, 0, (0.0, done, done - 8.0));
+        r.adds_up();
+    }
+    c.fewest = vec!["5", "5", ""];
+    c.trucks[0][2] = "4";
+    let r = c.run();
+    // 4 of 5: 10 h, then coal to 14 with 2 of 4, 2 too few for EX2, which is first again after it: 8 / 0.8 = 10 h.
+    r.is(0, 0, (0.0, 10.0, 2.0));
+    r.is(1, 0, (0.0, 24.0, 16.0));
+    let said = |c: &Case| c.check().lines.into_iter().find(|l| l.title.starts_with("Trucks")).unwrap().said;
+    assert!(said(&c).contains("then the waste needed soonest.") && said(&c).contains("Fewest worth running with: EX1 5, EX2 5."), "{}", said(&c));
+    c.share = TruckShare::Evenly;
+    assert!(said(&c).contains("only used where trucks go to the waste needed soonest"), "{}", said(&c));
+    c.run().is(1, 0, (0.0, 20.0, 12.0));
+    c.fewest[0] = "some";
+    assert!(c.refused().contains("EX1: its fewest trucks is \"some\""), "{}", c.refused());
+}
+
+/// The same two strips in days, ending on day 16 with no limit and 10 trucks at once. Needed soonest, EX1 has its 5 and EX2
+/// what's left to day 8: with 8 trucks it has dug 4.8 by then and is done at 11.2, before its coal at 12, so nothing's later;
+/// with 7, 3.2 by then and done at 12.8, 0.8 later; 6, 3.2 later; 5, 5.6; 4, 10. Evenly 9 end 0.89 later and 8 end 2.
+#[test]
+fn the_fewest_steady_trucks_are_found_by_running_them() {
+    let steady = |share, days: &[f64]| steady_fleet(&two_strips("60", share, 24.0).check().prepared.unwrap(), 0, days).unwrap();
+    let s = steady(TruckShare::Soonest, &[0.0, 1.0, 4.0, 6.0, 10.0]);
+    assert_eq!((s.free_end, s.busiest), (16.0 * 24.0, 10));
+    assert_eq!(s.fewest, [(0.0, Some(8)), (1.0, Some(7)), (4.0, Some(6)), (6.0, Some(5)), (10.0, Some(4))]);
+    for (trucks, later) in [(10, 0.0), (8, 0.0), (7, 0.8), (6, 3.2), (5, 5.6), (4, 10.0)] {
+        let t = s.tried.iter().find(|t| t.trucks == trucks).unwrap();
+        assert!((t.later - later).abs() < HOUR && t.undone == 0, "{t:?}");
+    }
+    // 5 hold 21.6 days × 5 truck days; 2 × 8 × 5 + 2 × 4 × 2 of them are used.
+    let five = s.tried.iter().find(|t| t.trucks == 5).unwrap();
+    assert!((five.used - 96.0 / 108.0).abs() < HOUR && (five.waited - 9.6 * 24.0).abs() < HOUR, "{five:?}");
+    assert_eq!(steady(TruckShare::Evenly, &[0.0, 1.0, 2.0]).fewest, [(0.0, Some(10)), (1.0, Some(9)), (2.0, Some(8))]);
+}
+
+/// The answers are the runs' own: a fleet given the number found ends when the finder said, and with one fewer too late,
+/// on a pit where trucks work other hours than the units and stand for a day. Where the trucks' own hours hold it up whatever
+/// there are, there's no answer.
+#[test]
+fn the_number_found_does_it_and_one_fewer_does_not() {
+    for share in TruckShare::ALL {
+        let mut c = case(&[], "40");
+        c.scheduled = strip_table(5, 8);
+        c.units = vec![["EX1", "", "", ""], ["EX2", "", "", ""], ["LD1", "", "", ""]];
+        c.rates = vec![["EX1", "Waste dig", "", "1000"], ["EX2", "Waste dig", "", "700"], ["LD1", "Coal dig", "", "500"]];
+        c.calendars = vec![["Site", "2027-01-01", "20", "85"], ["Haul", "2027-01-01", "22", "90"]];
+        c.trucks[0][3] = "Haul";
+        c.share = share;
+        let s = steady_fleet(&c.check().prepared.unwrap(), 0, &[1.0, 3.0]).unwrap();
+        for (days, n) in &s.fewest {
+            let n = n.unwrap();
+            for trucks in [n, n - 1] {
+                c.trucks[0][2] = trucks.to_string().leak();
+                let end = c.run().s.end();
+                assert_eq!((end - s.free_end) / 24.0 <= days + 1e-6, trucks == n, "{share:?} {days} days, {trucks} trucks");
+                let tried = s.tried.iter().find(|t| t.trucks == trucks).unwrap();
+                assert!((tried.end - end).abs() < 1e-6, "{} said, {end} run", tried.end);
+            }
+        }
+        c.downtime = vec![["Trucks", "2027-01-02", "2027-01-20"]];
+        let s = steady_fleet(&c.check().prepared.unwrap(), 0, &[1.0]).unwrap();
+        assert_eq!(s.fewest, [(1.0, None)]);
+    }
+    let mut c = case(&[(8_000.0, 0.0)], "4");
+    c.units[0][1] = "none";
+    c.units[1][1] = "none";
+    c.limit = false;
+    let none = steady_fleet(&c.check().prepared.unwrap(), 0, &[3.0]).unwrap_err();
+    assert!(none.contains("nothing in the schedule loads Trucks"), "{none}");
 }
