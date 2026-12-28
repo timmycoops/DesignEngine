@@ -212,3 +212,34 @@ fn a_page_s_preview_is_the_file_and_what_was_made_is_listed() {
     assert_eq!(made, [page, book], "both, by the scenario and the report");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// 140,000 blocks of waste and coal in 7 pits, about 280,000 tasks: what the sheet waits for as a section is ticked. Run with
+/// `cargo test --release -p zd-commands --test schedule_report_book -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing"]
+fn previews_of_a_large_mine() {
+    let mut s = session();
+    let mut csv = format!("Pit,Strip,Block,Seam,{WASTE} (bcm),{COAL} (t)\n");
+    for i in 0..140_000 {
+        csv += &format!("P{},S{},B{},M{},{},{}\n", i / 20_000 + 1, i / 400 % 50 + 1, i / 10 % 40 + 1, i % 10 + 1, 5000 + i * 7919 % 4001, 2000 + i * 104_729 % 1503);
+    }
+    let t = import(&mut s, "Reserves", &csv);
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Pit" }, { "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let units = |line: &dyn Fn(&str, u32) -> String| (1..=14).map(|k| line("EX", k)).chain((1..=8).map(|k| line("LD", k))).collect::<String>();
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs\nPrestrip,{WASTE},1,yes\nCoal dig,{COAL},2,yes\n"));
+    let rates = import(&mut s, "Rates", &format!("unit,process,rate\n{}", units(&|u, k| format!("{u}{k},{}\n", if u == "EX" { "Prestrip,2500" } else { "Coal dig,1200" }))));
+    let equipment = import(&mut s, "Equipment", &format!("unit,calendar\n{}", units(&|u, k| format!("{u}{k},Site\n"))));
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours,availability,utilisation\nSite,2027-01-01,24,88,80\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    for turn in 1..=2 {
+        let start = std::time::Instant::now();
+        let from = s.schedule_report_from(id);
+        let held = start.elapsed();
+        let page = from.page(&ReportAsk::default(), 0).unwrap();
+        let paged = start.elapsed();
+        let book = from.workbook_sheets(&ReportAsk::default(), 0, 60).unwrap();
+        println!("turn {turn}: held {held:.1?}, the page {:.2?} ({} kB), the workbook's first rows {:.2?} ({} rows in the file)", paged - held, page.made.len() / 1024, start.elapsed() - paged, book.made.iter().map(|b| b.rows).max().unwrap());
+    }
+}

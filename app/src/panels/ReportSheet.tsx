@@ -227,7 +227,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
             <Box value={report.name} label="The report's name, as its files have it" numeric={false} onCommit={rename} />
           </div>
         </section>
-        <Sections report={report} all={list.sections} left={said?.left_out ?? []} onTick={(s, on) => edit((r, now) => ({ sections: ticked(r.sections, now.sections, s, on) }), `${s} ${on ? 'goes in' : 'left out of'} ${report.name}`)} onMove={(s, by) => edit((r) => ({ sections: moved(r.sections, s, by) }), `${s} moved ${by < 0 ? 'up' : 'down'}`)} />
+        <Sections report={report} all={list.sections} workbook={look.shown === 'workbook'} left={said?.left_out ?? []} onTick={(s, on) => edit((r, now) => ({ sections: ticked(r.sections, now.sections, s, on) }), `${s} ${on ? 'goes in' : 'left out of'} ${report.name}`)} onMove={(s, by) => edit((r) => ({ sections: moved(r.sections, s, by) }), `${s} moved ${by < 0 ? 'up' : 'down'}`)} />
         <Made files={files} saved={saved} say={say} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -257,10 +257,11 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
 }
 
 /** What goes in, in order: each ticked or not, and moved past the next one that is. */
-function Sections({ report, all, left, onTick, onMove }: { report: ReportListed; all: string[]; left: ReportPreview<unknown>['left_out']; onTick: (section: string, on: boolean) => void; onMove: (section: string, by: -1 | 1) => void }) {
+function Sections({ report, all, workbook, left, onTick, onMove }: { report: ReportListed; all: string[]; workbook: boolean; left: ReportPreview<unknown>['left_out']; onTick: (section: string, on: boolean) => void; onMove: (section: string, by: -1 | 1) => void }) {
   return (
     <section className="flex flex-col gap-0.5" data-slot="report-sections" data-in={report.sections.join()}>
       <h3 className="px-2 pb-1 font-semibold text-muted-foreground">What goes in, in this order</h3>
+      {workbook && <p className="px-2 pb-1 text-muted-foreground">The order is the page's. A workbook's sheets always come in their own, so another workbook can link to them.</p>}
       {listed(report.sections, all).map(({ section, on }) => {
         const why = on ? left.find((l) => l.section === section)?.why : undefined;
         const at = report.sections.indexOf(section);

@@ -67,9 +67,14 @@ impl ReportFrom {
     }
 
     fn for_workbook(&self, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade, ReportTasks), CommandError> {
-        let (view, made) = self.made(ask, utc_offset_minutes)?;
-        let tasks = schedule_report_tasks(self.project(), self.schedule()).map_err(CommandError::Invalid)?;
-        Ok((view, made, tasks))
+        // Neither waits on the other, and each reads every task.
+        std::thread::scope(|both| {
+            let tasks = both.spawn(|| schedule_report_tasks(self.project(), self.schedule()));
+            let figures = self.made(ask, utc_offset_minutes);
+            let tasks = tasks.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let (view, made) = figures?;
+            Ok((view, made, tasks.map_err(CommandError::Invalid)?))
+        })
     }
 
     fn report_and_workbook(&self, ask: &ReportAsk, utc_offset_minutes: i32, rows_a_sheet: usize) -> Result<(ScheduleReportView, PageMade, Vec<u8>), CommandError> {
@@ -628,7 +633,9 @@ fn tasks(book: &mut Workbook, t: &ReportTasks, sheets: &[TaskSheet], (of, old): 
                 say(w, TASK_HEADS, c as u16, words, &l.head)?;
             }
         }
-        for r in from..from + (upto.map_or(*last, |n| n.min(*last)).saturating_sub(TASK_HEADS)) as usize {
+        // A preview's table is only as long as its rows: the library visits every row of one.
+        let end = upto.map_or(*last, |n| n.min(*last)).max(TASK_HEADS + 1);
+        for r in from..from + (end.min(*last) - TASK_HEADS) as usize {
             let (row, p) = (TASK_HEADS + 1 + (r - from) as u32, t.process[r] as usize);
             figure(w, row, 0, (r + 1) as f64, &l.text)?;
             say(w, row, 1, &t.processes[p].name, &l.text)?;
@@ -651,7 +658,7 @@ fn tasks(book: &mut Workbook, t: &ReportTasks, sheets: &[TaskSheet], (of, old): 
         }
         from += (last - TASK_HEADS) as usize;
         let table = Table::new().set_name(name.replace(' ', "_")).set_style(TableStyle::Light1).set_banded_rows(false).set_columns(&columns);
-        w.ws.add_table(TASK_HEADS - 1, 0, last - 1, heads.len() as u16 - 1, &table)?;
+        w.ws.add_table(TASK_HEADS - 1, 0, end - 1, heads.len() as u16 - 1, &table)?;
         w.widths(0, heads.len() as u16 - 1, 14.0)?;
         w.widths(5 + t.levels.len() as u16, 6 + t.levels.len() as u16, 17.0)?;
         w.ws.set_freeze_panes(TASK_HEADS, 0)?;
