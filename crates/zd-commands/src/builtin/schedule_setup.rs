@@ -236,7 +236,7 @@ pub(crate) fn owning_schedule<'a>(inputs: &'a Inputs<'_>, o: &Object) -> Option<
 }
 
 /// `base`, or `base 2`, `base 3` … : the first name nothing in the project has.
-fn free_name(inputs: &Inputs<'_>, base: &str) -> String {
+pub(crate) fn free_name(inputs: &Inputs<'_>, base: &str) -> String {
     let taken = |n: &str| inputs.objects().any(|x| x.name.eq_ignore_ascii_case(n));
     std::iter::once(base.to_string()).chain((2..).map(|k| format!("{base} {k}"))).find(|n| !taken(n)).expect("a free name")
 }

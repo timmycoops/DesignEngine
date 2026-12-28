@@ -2,7 +2,7 @@
 // by how much each moves it, a change in words, and a number picked. Hand sums. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addChange, addLever, apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
+import { addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
 
 // The scenario ends at hour 48,000 with 2.4 Mt; a run `later` days after it with `coal` t and `waited` h.
 const run = (kind, name, later, coal, waited = 100, more = {}) => ({
@@ -135,4 +135,88 @@ test('only a cell that holds a number carries which it is', () => {
   assert.deepEqual(numberCell('equipment', 0, 'count', table(['unit', 'Count'], [])), { 'data-number': 'equipment|0|count' });
   assert.deepEqual(numberFrom('equipment|2|fewest trucks'), { part: 'equipment', row: 2, column: 'fewest trucks' });
   assert.equal(numberFrom(undefined), null);
+});
+
+// ---- Compare (CL3) ----------------------------------------------------------------------------------------------------
+
+// From `Base`, to `Dig harder`: rates 10 % up (worth 2 days by itself), then six trucks (nothing by themselves), 22 together.
+const change = (name, how, to) => ({ change: name, part: 'rates', where: '', column: 'rate', how, to });
+const compared = (more = {}) => ({
+  from: '', to: 'Dig harder', coal: ['Coal'], waste: ['Prestrip'], ms: 1,
+  runs: [run('base', '', 0, 2.4e6), run('case', '', -22, 2.6e6), run('case', '', -2, 2.42e6), run('case', '', 0, 2.4e6)],
+  differences: [
+    { name: 'Rates', off: false, changes: [change('Rates', 'by %', '10')], said: ['Rates: rate 1900 to 2090'], alone: 2, out: 3 },
+    { name: 'Trucks', off: false, changes: [change('Trucks', 'by', '6')], said: ['Trucks: trucks 28 to 34'], alone: 3, out: 2 },
+  ],
+  bridge: [{ differences: [0], from: 0, to: 2 }, { differences: [1], from: 2, to: 1 }],
+  dug: [[240, 480, 720, null, 100, null], [240, 432, 960, 50, null, null]],
+  ...more,
+});
+const names = ['Base', 'Dig harder'];
+
+test('the bridge steps from one case to the other and adds up', () => {
+  const c = compared();
+  for (const key of ['finish', 'coal', 'waited']) {
+    const m = measureOf({ base: c.runs[0], waste: c.waste }, key);
+    const rows = bridgeRows(c, m, names);
+    assert.deepEqual(rows.map((r) => r.words), ['Base', 'Rates +10 %', 'Trucks +6', 'Dig harder']);
+    rows.slice(1).forEach((r, k) => r.end || assert.equal(r.from, rows[k].to, 'each from where the one before left it'));
+    const sum = rows.reduce((t, r) => t + (r.d ?? 0), 0);
+    assert.ok(Math.abs(sum - between(m, c.runs[0], c.runs[1])) < 1e-9, key);
+  }
+  const m = measureOf({ base: c.runs[0], waste: c.waste }, 'finish');
+  assert.deepEqual(bridgeRows(c, m, names).map((r) => r.d), [null, -2, -20, null]);
+  assert.deepEqual(worthOf(c, m).map((w) => [w.words, w.aloneBy, w.outBy]), [['Rates +10 %', -2, 22], ['Trucks +6', 0, 20]]);
+  assert.equal(wordsOf(compareLead(c, m, names)), "Dig harder ends 22 days sooner than Base. Trucks +6 does the most, 20 days sooner. Rates +10 % on its own gives 2.0 days sooner; undo it in Dig harder and that's 22 days later.");
+});
+
+test('the change that does the most is not said twice over', () => {
+  const c = compared();
+  c.runs[2].figures.finish_hour = 48_000 - 18 * 24;
+  c.runs[2].measures.later = -18;
+  const m = measureOf({ base: c.runs[0], waste: c.waste }, 'finish');
+  const said = wordsOf(compareLead(c, m, names));
+  assert.equal(said.split('Rates +10 %').length, 2, said);
+  assert.match(said, /Rates \+10 % does the most, 18 days sooner\. Undo it in Dig harder and that's 22 days later\.$/);
+});
+
+test('a change going out says so, two that go together are one step, and one that starts sooner ends sooner', () => {
+  const c = compared();
+  c.differences[1].off = true;
+  assert.equal(differenceWords(c.differences[1]), 'Without trucks +6');
+  c.bridge = [{ differences: [0, 1], from: 0, to: 1 }];
+  const m = measureOf({ base: c.runs[0], waste: c.waste }, 'finish');
+  assert.deepEqual(bridgeRows(c, m, names).map((r) => r.words), ['Base', 'Rates +10 % and Without trucks +6', 'Dig harder']);
+  // The same hours from a start ten days sooner is ten days sooner; other tasks left undone isn't held against it.
+  const early = run('case', '', 0, 1);
+  early.figures.start = '2026-12-22';
+  assert.equal(between(m, c.runs[0], early), -10);
+  early.figures.undone = 3;
+  assert.equal(between(m, c.runs[0], early), null);
+  assert.match(wordsOf(compareLead({ ...c, differences: [], bridge: [] }, m, names)), /make the same changes/);
+  assert.match(wordsOf(compareLead({ ...c, differences: [], bridge: [] }, m, ['Base', 'Base'])), /are the same case/);
+});
+
+test('both by month of the calendar, though one starts and ends before the other', () => {
+  const c = compared();
+  const months = (from, coal) => ({ from, done: [{ name: 'Coal', unit: 't', months: coal }], fields: [{ name: 'Ash', unit: '%', months: coal.map(() => 9) }] });
+  Object.assign(c.runs[0].figures, months(['2027-01-20', '2027-02-01', '2027-03-01'], [5, 10, 4]));
+  Object.assign(c.runs[1].figures, months(['2026-12-20', '2027-01-01', '2027-02-01'], [3, 9, 7]));
+  assert.deepEqual(seriesNames(c), ['Coal', 'Ash']);
+  assert.deepEqual(monthsOf(c, 'Coal'), { months: ['Dec 2026', 'Jan 2027', 'Feb 2027', 'Mar 2027'], unit: 't', of: [[null, 5, 10, 4], [3, 9, 7, null]] });
+});
+
+test('the pit by how many days sooner or later each block is dug', () => {
+  const c = compared();
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((r) => dugApart(c, r).kind), ['same', 'sooner', 'later', 'second', 'first', 'none']);
+  const p = pitApart(c);
+  assert.deepEqual(p.count, { same: 1, sooner: 1, later: 1, second: 1, first: 1, none: 1 });
+  assert.deepEqual([p.sooner, p.later], [2, 10]);
+  assert.equal(p.colour(2), DUG_COLOURS.later, 'the most days apart is the full colour');
+  assert.equal(p.colour(0), DUG_COLOURS.same);
+  assert.equal(p.colour(5), null);
+  assert.ok(![DUG_COLOURS.same, DUG_COLOURS.sooner].includes(p.colour(1)), 'two days is part way');
+  assert.equal(dugWords(c, 1, names), '21 Jan 2027 in Base, 19 Jan 2027 in Dig harder, 2 days sooner');
+  assert.equal(dugWords(c, 4, names), '5 Jan 2027 in Base, not dug in Dig harder');
+  assert.equal(dugWords(c, 5, names), 'not dug in either');
 });

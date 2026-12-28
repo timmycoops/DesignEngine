@@ -35,8 +35,8 @@ export interface LiveGround {
   periods: ScheduleOutlines['periods'];
 }
 
-/** Draws them as asked while Play is in front. `basis` changes with the run and the solids it's drawn on. */
-export function useLiveGround(results: ScheduleResultsView, basis: string, visible: boolean, say: (said: Said) => void): LiveGround {
+/** Draws them as asked while Play is in front, of the run or, with `of`, of that case of it. `basis` changes with the run and the solids it's drawn on. */
+export function useLiveGround(results: ScheduleResultsView, of: string | null, basis: string, visible: boolean, say: (said: Said) => void): LiveGround {
   const { summary, viewportNow } = useWorkspace();
   const saying = useRef(say);
   saying.current = say;
@@ -53,9 +53,9 @@ export function useLiveGround(results: ScheduleResultsView, basis: string, visib
 
   // The shell told when each solid is dug, so a snap or a click passes over what's gone.
   useEffect(() => {
-    void playDug(schedule).catch(() => undefined);
+    void playDug(schedule, of).catch(() => undefined);
     return () => void playDug(null).catch(() => undefined);
-  }, [schedule, basis]);
+  }, [schedule, of, basis]);
 
   const revision = summary?.objects.find((o) => o.id === schedule)?.revision;
   useEffect(() => {
@@ -81,7 +81,7 @@ export function useLiveGround(results: ScheduleResultsView, basis: string, visib
     if (viewport.groundKey === groundKey) show();
     else {
       setGround('working');
-      if (groundAsked?.key !== groundKey) groundAsked = { key: groundKey, got: scheduleGround(schedule) };
+      if (groundAsked?.key !== groundKey) groundAsked = { key: groundKey, got: scheduleGround(schedule, of) };
       const asked = groundAsked;
       void asked.got
         .then((g) => {
@@ -122,7 +122,7 @@ export function useLiveGround(results: ScheduleResultsView, basis: string, visib
     };
     const ask = async () => {
       // One stopped by an ask before this one gives nothing: asked once more.
-      const got = (await scheduleOutlines(schedule, GROUND_PERIOD[kind])) ?? (live ? await scheduleOutlines(schedule, GROUND_PERIOD[kind]) : null);
+      const got = (await scheduleOutlines(schedule, GROUND_PERIOD[kind], of)) ?? (live ? await scheduleOutlines(schedule, GROUND_PERIOD[kind], of) : null);
       if (!live) return;
       if (!got) return setOutlines('off');
       outlinesHeld = { key: outlinesKey, got };
@@ -179,7 +179,7 @@ export function ShowGroup({ live, say }: { live: LiveGround; say: (said: Said) =
 }
 
 /** Periods, which the outlines, the reports and Make go by; then Make. */
-export function MakeGroups({ results, live, say }: { results: ScheduleResultsView; live: LiveGround; say: (said: Said) => void }) {
+export function MakeGroups({ results, of, live, say }: { results: ScheduleResultsView; of: string | null; live: LiveGround; say: (said: Said) => void }) {
   const { summary, runRecord, setLayerVisible } = useWorkspace();
   const kind = useSyncExternalStore(onDate, periodKind);
   const [as, setAs] = useState(kept.as);
@@ -213,13 +213,14 @@ export function MakeGroups({ results, live, say }: { results: ScheduleResultsVie
       </RibbonGroup>
       <RibbonGroup name="Make" slot="schedule-make-group">
         <RibbonRow>
-          <RibbonButton icon={<Mountain />} disabled={making} onClick={() => void make('schedule.surface_at', surfaces, { at: dateWords(results.start, play.now.value as number), output: as })} title="Saves the mined-out topography at the date, on its layer. A block part dug is left standing whole" slot="make-surface-now">
+          {of !== null && <span className="max-w-32 self-center text-muted-foreground" data-slot="make-of-case">Make {of} a scenario to save these.</span>}
+          <RibbonButton icon={<Mountain />} disabled={making || of !== null} onClick={() => void make('schedule.surface_at', surfaces, { at: dateWords(results.start, play.now.value as number), output: as })} title="Saves the mined-out topography at the date, on its layer. A block part dug is left standing whole" slot="make-surface-now">
             Surface now
           </RibbonButton>
-          <RibbonButton icon={<CalendarRange />} disabled={making} onClick={() => void make('schedule.surface_at', surfaces, { every: GROUND_PERIOD[kind], output: as })} title={`Saves the mined-out topography at the end of each ${each}, on its layer`} slot="make-surface-each">
+          <RibbonButton icon={<CalendarRange />} disabled={making || of !== null} onClick={() => void make('schedule.surface_at', surfaces, { every: GROUND_PERIOD[kind], output: as })} title={`Saves the mined-out topography at the end of each ${each}, on its layer`} slot="make-surface-each">
             Each period
           </RibbonButton>
-          <RibbonButton icon={<Shapes />} disabled={making} onClick={() => void make('schedule.period_polygons', 'Period polygons', { every: GROUND_PERIOD[kind] })} title={`Saves what was dug in each ${each} as closed strings, its period and units on each`} slot="make-polygons">
+          <RibbonButton icon={<Shapes />} disabled={making || of !== null} onClick={() => void make('schedule.period_polygons', 'Period polygons', { every: GROUND_PERIOD[kind] })} title={`Saves what was dug in each ${each} as closed strings, its period and units on each`} slot="make-polygons">
             Polygons
           </RibbonButton>
           <Select className="h-7 w-24 self-center" aria-label="Surfaces as a grid or exact" title="Surfaces as a grid (quick) or exact (every block's own floor and walls, slower)" value={as} onChange={(e) => setAs(e.target.value as 'grid' | 'surface')} data-slot="make-as">

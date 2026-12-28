@@ -16,6 +16,7 @@ import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayL
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { blendNow, casesNow, onBlend, onCases, onTrucks, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
+import { casesLook, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
@@ -94,7 +95,13 @@ export function ScheduleSidePanel() {
   const onRelease = page === 'part' && focus.kind === 'part' && focus.part === 'dependencies' && sheet === 'release';
   // The lines are written beside the pit: the cursor's drawn on it, and picked places made into one.
   const onLines = page === 'part' && focus.kind === 'part' && focus.part === 'dependencies' && sheet === 'lines';
-  const besideView = page === 'part' && (reachOn || onRelease || onLines);
+  // Compare paints the pit beside its page by how many days sooner or later each block is dug (0137, CL3), in place of the run.
+  const caseLook = useSyncExternalStore(onCasesLook, casesLook);
+  const cases = useSyncExternalStore(onCases, casesNow);
+  const comparing = page === 'part' && focus.kind === 'part' && focus.part === 'cases' && caseLook.sheet === 'compare' && (cases?.id === schedule?.id ? (cases?.cases ?? 0) : 0) > 0;
+  // One of its cases played in place of its own run, on Play only: every other page is the scenario's.
+  const playedCase = page === 'play' && schedule && caseLook.played?.schedule === schedule.id ? caseLook.played.name : null;
+  const besideView = page === 'part' && (reachOn || onRelease || onLines || comparing);
   const withReports = page === 'play' || page === 'none';
   const withView = page === 'equipment' || page === 'play' || page === 'none' || besideView;
 
@@ -123,16 +130,34 @@ export function ScheduleSidePanel() {
   const drawnKey = `${layersKey}|${solidsKey}`;
   const release = useRelease(schedule?.id ?? null, releasing, drawnKey);
   // While the release logic has the solids the run is let go, once: what's drawn changing is the release logic's to follow.
-  const runDrawn = releasing ? '' : `${runKey}|${drawnKey}`;
+  const letGo = releasing || comparing;
+  // A case is run from the setup as it stands, so it's readied again as any of that changes too.
+  const caseKey = useMemo(
+    () =>
+      playedCase === null
+        ? ''
+        : objects
+            .filter((o) => ['table', 'parameter_table', 'schedule'].includes(o.kind) && o.attributes.schedule === undefined)
+            .map((o) => `${o.id}:${o.revision}`)
+            .join(','),
+    [playedCase, objects],
+  );
+  const runDrawn = letGo ? '' : `${playedCase === null ? runKey : caseKey}|${drawnKey}`;
+  const [caseSaid, setCaseSaid] = useState<string | null>(null);
   useEffect(() => {
-    if (!inFront || !schedule || releasing) {
-      playSchedule(null);
+    setCaseSaid(null);
+    if (!inFront || !schedule || letGo) {
+      void playSchedule(null);
       return;
     }
-    playSchedule(schedule.id);
-  }, [inFront, schedule?.id, releasing, runDrawn, playSchedule]);
-  useEffect(() => () => playSchedule(null), [playSchedule]);
-  const playedResults = played && played.schedule === schedule?.id ? played.results : null;
+    let live = true;
+    void playSchedule(schedule.id, playedCase).then((e) => live && setCaseSaid(playedCase === null ? null : e));
+    return () => {
+      live = false;
+    };
+  }, [inFront, schedule?.id, letGo, playedCase, runDrawn, playSchedule]);
+  useEffect(() => () => void playSchedule(null), [playSchedule]);
+  const playedResults = played && played.schedule === schedule?.id && played.of === playedCase ? played.results : null;
   // The reports read the run again as the scenario's own parts change (its reporting fields and periods, 0130 S4), without
   // readying the play again: what was dug and when stays the run's.
   const partsKey = schedule
@@ -149,7 +174,7 @@ export function ScheduleSidePanel() {
     // Off Play the reports aren't on show, so they wait: read again once as Play opens, not after every edit to a path.
     if (!withReports || !playedResults || !base.current || partsKey === base.current.key) return;
     let live = true;
-    void scheduleResults(playedResults.id)
+    void scheduleResults(playedResults.id, playedCase)
       .then((v) => live && v && setReread({ of: playedResults, key: partsKey, view: v }))
       .catch(() => undefined);
     return () => {
@@ -186,13 +211,13 @@ export function ScheduleSidePanel() {
   const lastEnd = useRef(new Map<string, number>());
   const ranNow = useRef<string | null>(null);
   useEffect(() => {
-    if (!results || !schedule || results.id !== schedule.id) return;
+    if (!results || !schedule || results.id !== schedule.id || playedCase !== null) return;
     const was = lastEnd.current.get(schedule.id);
     lastEnd.current.set(schedule.id, results.end_hour);
     if (ranNow.current !== schedule.id) return;
     ranNow.current = null;
     if (was !== undefined) setSaid(ok(finishMoved(schedule.name, results, was)));
-  }, [results, schedule]);
+  }, [results, schedule, playedCase]);
 
   // The layers a run's solids are on, but none on show.
   const layerName = (id: string) => summary?.layers.find((l) => l.id === id)?.name ?? id;
@@ -201,10 +226,11 @@ export function ScheduleSidePanel() {
   const hiddenLayers = releasing ? (releaseHidden.length === release.layers.length ? releaseHidden : []) : played && played.solids === 0 ? notShown(played.solidLayers) : [];
 
   const ran = !!schedule && !!ranOf(objects, schedule.name);
-  // The tabs and the tree keep what that run said while the release logic has the solids.
+  // The tabs and the tree keep what the scenario's own run said while the release logic, Compare or a case has the solids.
   const lastResults = useRef<{ of: string; results: ScheduleResultsView } | null>(null);
-  if (results) lastResults.current = { of: `${schedule?.id}|${runKey}`, results };
-  const tabResults = results ?? (releasing && lastResults.current?.of === `${schedule?.id}|${runKey}` ? lastResults.current.results : null);
+  const ownResults = playedCase === null ? results : null;
+  if (ownResults) lastResults.current = { of: `${schedule?.id}|${runKey}`, results: ownResults };
+  const tabResults = ownResults ?? ((letGo || playedCase !== null) && lastResults.current?.of === `${schedule?.id}|${runKey}` ? lastResults.current.results : null);
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
       <ScheduleTabs schedule={schedule} results={tabResults} ran={ran} />
@@ -244,15 +270,16 @@ export function ScheduleSidePanel() {
               {shown && <StageTools />}
               <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
               {releasing && <ReleaseClock key={schedule?.id} release={release} />}
-              <StageNote schedule={schedule} ran={ran} releasing={onRelease} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
+              {playedCase !== null && schedule && <CaseNote name={playedCase} schedule={schedule.name} said={caseSaid} ready={results !== null} />}
+              <StageNote schedule={schedule} ran={ran || playedCase !== null} releasing={onRelease || comparing} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             </div>
             {/* The reports follow the date beside the play (0123, point 9). */}
-            {withReports && (results && played ? <ScheduleReports key={results.id} view={results} /> : shown && <PickedAside />)}
+            {withReports && (results && played ? <ScheduleReports key={`${results.id}|${playedCase ?? ''}`} view={results} of={playedCase} /> : shown && <PickedAside />)}
           </div>
         )}
         {/* Kept while the run is ready, so the date carries from page to page (a row of the output takes it there); on show,
             its keys and pins and its groups on the ribbon, on Play only. */}
-        {results && played && <Timeline key={results.id} results={results} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} basis={`${runKey}|${solidsKey}`} say={setSaid} />}
+        {results && played && <Timeline key={results.id} results={results} of={playedCase} shown={shown} visible={page === 'play'} playing={playing} onPlaying={setPlaying} pinsInto={pinsInto} ribbonAt={playRibbonAt} basis={`${playedCase === null ? runKey : `${playedCase}|${caseKey}`}|${solidsKey}`} say={setSaid} />}
         {schedule && (
           <div className={cn('flex min-h-0 min-w-0 flex-col', page === 'equipment' ? 'shrink-0' : page === 'play' ? 'hidden' : onRelease ? 'w-[27rem] shrink-0' : 'flex-1', besideView && 'order-1')} data-slot="schedule-page-wrap">
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
@@ -397,6 +424,25 @@ function SideLeft({ children }: { children: ReactNode }) {
   );
 }
 
+/** Which case plays in place of the scenario's own run, and the way back to it. */
+function CaseNote({ name, schedule, said, ready }: { name: string; schedule: string; said: string | null; ready: boolean }) {
+  return (
+    <div className="absolute top-12 left-1/2 z-10 flex max-w-[80%] -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm" role="status" data-slot="playing-case" data-case={name} data-state={said ? 'refused' : ready ? 'playing' : 'running'}>
+      <span className={said ? 'text-destructive' : undefined}>
+        {said ?? (
+          <>
+            {ready ? 'Playing' : 'Running'} <b>{name}</b>, a case of {schedule}
+            {ready ? '. Nothing is saved' : '…'}
+          </>
+        )}
+      </span>
+      <TextButton tone="primary" onClick={() => setCasesLook({ played: null })} data-slot="playing-case-back">
+        Back to {schedule}
+      </TextButton>
+    </div>
+  );
+}
+
 /** What the stage says over the view when there's nothing to play: no schedule, not run, or its solids not on show. */
 function StageNote({ schedule, ran, releasing, results, hidden, onShow }: { schedule: ObjectSummary | null; ran: boolean; releasing: boolean; results: ScheduleResultsView | null; hidden: { id: string; name: string }[]; onShow: (layer: string) => void }) {
   const box = 'absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm';
@@ -439,9 +485,9 @@ function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) 
  * each unit's colour with what it digs now (a click shows that unit's solids only). One number a frame goes to the GPU,
  * the time; the words change a few times a second.
  */
-function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbonAt, basis, say }: { results: ScheduleResultsView; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null; basis: string; say: (said: Said) => void }) {
+function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, ribbonAt, basis, say }: { results: ScheduleResultsView; of: string | null; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null; basis: string; say: (said: Said) => void }) {
   const { viewportNow } = useWorkspace();
-  const live = useLiveGround(results, basis, shown && visible, say);
+  const live = useLiveGround(results, of, basis, shown && visible, say);
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
     // Back and on a month at a time: the finest of months, quarters and years; the reporting periods' shifts are shown, not stepped.
@@ -707,7 +753,7 @@ function Timeline({ results, shown, visible, playing, onPlaying, pinsInto, ribbo
                 </Select>
               </RibbonRow>
             </RibbonGroup>
-            <MakeGroups results={results} live={live} say={say} />
+            <MakeGroups results={results} of={of} live={live} say={say} />
           </>,
           ribbonAt,
         )}

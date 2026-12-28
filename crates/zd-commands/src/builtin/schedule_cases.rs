@@ -112,13 +112,13 @@ pub struct CaseRun {
 }
 
 /// A scenario ready to be tried with changes.
-struct Tried<'a> {
+pub(super) struct Tried<'a> {
     held: &'a SetupCache,
-    project: &'a Project,
-    schedule: &'a Arc<Object>,
-    table_object: &'a Arc<Object>,
+    pub(super) project: &'a Project,
+    pub(super) schedule: &'a Arc<Object>,
+    pub(super) table_object: &'a Arc<Object>,
     rest: Arc<Vec<Arc<Object>>>,
-    parts: SetupParts,
+    pub(super) parts: SetupParts,
     params: Arc<Params>,
     base: Arc<Base>,
     ready: ReadySetup,
@@ -127,17 +127,17 @@ struct Tried<'a> {
 }
 
 /// A whole run of a setup.
-struct Ran {
-    ready: ReadySetup,
-    done: Sequenced,
-    trucks: Option<TruckRun>,
-    said: Vec<String>,
+pub(super) struct Ran {
+    pub(super) ready: ReadySetup,
+    pub(super) done: Sequenced,
+    pub(super) trucks: Option<TruckRun>,
+    pub(super) said: Vec<String>,
     /// The scheduled table worked out again, where a change reaches its formulas.
     worked: Option<Table>,
 }
 
 impl<'a> Tried<'a> {
-    fn new(held: &'a SetupCache, project: &'a Project, id: ObjectId) -> Result<Tried<'a>, String> {
+    pub(super) fn new(held: &'a SetupCache, project: &'a Project, id: ObjectId) -> Result<Tried<'a>, String> {
         let schedule = project.object(id).ok_or_else(|| format!("no object {id}"))?;
         let Body::Schedule(s) = &schedule.body else { return Err(format!("{} isn't a schedule", schedule.name)) };
         let named = |e: String| format!("{}: {e}", schedule.name);
@@ -153,23 +153,37 @@ impl<'a> Tried<'a> {
         Ok(Tried { held, project, schedule, table_object, rest: held.rest(project), params: held.params(project), base, ready, worked: held.worked_out(&parts.table, project), parts })
     }
 
-    /// The scenario run with these changes made, one after another; as it is with none.
-    fn run(&self, changes: &[CaseChange]) -> Result<Ran, String> {
+    /// The setup with these changes made in its tables, one after another, and what each did in words.
+    pub(super) fn trial(&self, changes: &[CaseChange]) -> Result<(Trial, Vec<String>), String> {
+        let mut trial = Trial { parts: self.parts.clone(), params: (*self.params).clone(), swapped: HashMap::new() };
         let mut said = Vec::new();
-        let (mut ready, mut worked) = (self.ready.clone(), None);
-        if !changes.is_empty() {
-            let mut trial = Trial { parts: self.parts.clone(), params: (*self.params).clone(), swapped: HashMap::new() };
-            for c in changes {
-                let which = if c.change.trim().is_empty() { String::new() } else { format!("{}: ", c.change.trim()) };
-                said.push(change(&mut trial, self.project, &self.rest, c).map_err(|e| format!("{which}{e}"))?);
-            }
-            let lookup = TrialLookup { project: self.project, swapped: &trial.swapped };
-            let checked = self.held.check_changed(self.project, self.table_object, &self.base, &trial.parts, &trial.params, &lookup).map_err(|e| e.replace("{table}", &self.table_object.name))?;
-            ready = ReadySetup::to_run(Arc::new(checked))?;
-            if self.parts.table.calculated.iter().any(|c| trial.swapped.keys().any(|p| c.reads_parameters(*p))) {
-                worked = crate::table_calc::with_worked_out(&self.parts.table, &|_| true, &lookup).ok().and_then(|(w, _)| w);
-            }
+        for c in changes {
+            let which = if c.change.trim().is_empty() { String::new() } else { format!("{}: ", c.change.trim()) };
+            said.push(change(&mut trial, self.project, &self.rest, c).map_err(|e| format!("{which}{e}"))?);
         }
+        Ok((trial, said))
+    }
+
+    /// The scenario run with these changes made; as it is with none.
+    pub(super) fn run(&self, changes: &[CaseChange]) -> Result<Ran, String> {
+        if changes.is_empty() {
+            return self.run_ready(self.ready.clone(), Vec::new(), None);
+        }
+        let (trial, said) = self.trial(changes)?;
+        self.run_trial(&trial, said)
+    }
+
+    /// A setup already changed, checked and run.
+    pub(super) fn run_trial(&self, trial: &Trial, said: Vec<String>) -> Result<Ran, String> {
+        let lookup = TrialLookup { project: self.project, swapped: &trial.swapped };
+        let checked = self.held.check_changed(self.project, self.table_object, &self.base, &trial.parts, &trial.params, &lookup).map_err(|e| e.replace("{table}", &self.table_object.name))?;
+        let ready = ReadySetup::to_run(Arc::new(checked))?;
+        let reached = self.parts.table.calculated.iter().any(|c| trial.swapped.keys().any(|p| c.reads_parameters(*p)));
+        let worked = if reached { crate::table_calc::with_worked_out(&self.parts.table, &|_| true, &lookup).ok().and_then(|(w, _)| w) } else { None };
+        self.run_ready(ready, said, worked)
+    }
+
+    fn run_ready(&self, ready: ReadySetup, said: Vec<String>, worked: Option<Table>) -> Result<Ran, String> {
         let haulage = ready.haulage.as_deref();
         let mut done = zd_sched::sequence_with(&ready.plan, &ready.reach, &ready.clocks, &ready.line, haulage, ready.truck_limit);
         let trucks = haulage.map(|h| TruckRun::new(h, ready.truck_limit, std::mem::take(&mut done.far)));
@@ -180,7 +194,7 @@ impl<'a> Tried<'a> {
     }
 
     /// What a run came to, by month.
-    fn figures(&self, ran: &Ran) -> CaseFigures {
+    pub(super) fn figures(&self, ran: &Ran) -> CaseFigures {
         let (ready, plan) = (&ran.ready, &ran.ready.plan);
         let end = ran.done.end();
         let edges = zd_sched::kind_edges(PeriodKind::Month, &ready.line, end);
@@ -223,11 +237,19 @@ impl<'a> Tried<'a> {
 
     /// A run and what it came to, or why it couldn't be run.
     fn case(&self, kind: CaseKind, name: &str, changes: &[CaseChange]) -> CaseRun {
+        self.case_and(kind, name, changes, |_| ()).0
+    }
+
+    /// The same, with something more read off the run before it's let go.
+    pub(super) fn case_and<T>(&self, kind: CaseKind, name: &str, changes: &[CaseChange], also: impl FnOnce(&Ran) -> T) -> (CaseRun, Option<T>) {
         let ran = self.run(changes);
         let mark = mark_of(changes);
         match ran {
-            Ok(ran) => CaseRun { kind, name: name.into(), figures: Some(self.figures(&ran)), said: ran.said, refused: None, mark },
-            Err(e) => CaseRun { kind, name: name.into(), figures: None, said: Vec::new(), refused: Some(e), mark },
+            Ok(ran) => {
+                let more = also(&ran);
+                (CaseRun { kind, name: name.into(), figures: Some(self.figures(&ran)), said: ran.said, refused: None, mark }, Some(more))
+            }
+            Err(e) => (CaseRun { kind, name: name.into(), figures: None, said: Vec::new(), refused: Some(e), mark }, None),
         }
     }
 }
@@ -260,7 +282,7 @@ fn part_table(project: &Project, id: Option<ObjectId>) -> Option<&Table> {
 }
 
 /// The scenario's levers and cases as their tables have them now.
-fn rows_of(project: &Project, s: &Schedule) -> Result<(Vec<LeverRows>, Vec<CaseRows>), String> {
+pub(super) fn rows_of(project: &Project, s: &Schedule) -> Result<(Vec<LeverRows>, Vec<CaseRows>), String> {
     let levers = part_table(project, s.levers).map(levers_from_table).transpose()?.unwrap_or_default();
     let cases = part_table(project, s.cases).map(cases_from_table).transpose()?.unwrap_or_default();
     Ok((levers, cases))
@@ -566,7 +588,7 @@ pub struct ScheduleCasesView {
 }
 
 /// Which processes dig coal and which dig waste: as they say they load trucks, else, of those that dig, by their unit.
-fn coal_and_waste(project: &Project, s: &Schedule, base: &CaseFigures) -> (Vec<String>, Vec<String>) {
+pub(super) fn coal_and_waste(project: &Project, s: &Schedule, base: &CaseFigures) -> (Vec<String>, Vec<String>) {
     let Some(t) = part_table(project, s.processes) else { return Default::default() };
     let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
     let t = worked.as_ref().unwrap_or(t);
@@ -591,7 +613,7 @@ fn coal_and_waste(project: &Project, s: &Schedule, base: &CaseFigures) -> (Vec<S
     out
 }
 
-fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], waste: &[String]) -> CaseMeasures {
+pub(super) fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], waste: &[String]) -> CaseMeasures {
     let early = |of: &[String]| (!of.is_empty()).then(|| f.done.iter().filter(|s| of.contains(&s.name)).flat_map(|s| s.months.iter().take(EARLY_MONTHS)).flatten().sum::<f64>());
     let (coal, waste) = (early(coal), early(waste));
     CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited }

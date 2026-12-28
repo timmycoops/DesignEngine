@@ -25,7 +25,7 @@ interface TraceAsk {
   process: string;
 }
 
-export function ScheduleReports({ view }: { view: ScheduleResultsView }) {
+export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView; of?: string | null }) {
   const { hour, kind } = useScheduleDate();
   const [open, setOpen] = useState(true);
   const [trace, setTrace] = useState<TraceAsk | null>(null);
@@ -52,10 +52,10 @@ export function ScheduleReports({ view }: { view: ScheduleResultsView }) {
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-auto py-1" data-slot="schedule-reports-body">
         {trace ? (
-          <Trace view={view} ask={trace} onBack={() => setTrace(null)} />
+          <Trace view={view} of={of} ask={trace} onBack={() => setTrace(null)} />
         ) : (
           <>
-            <Picked view={view} hour={hour} />
+            <Picked view={view} of={of} hour={hour} />
             <PeriodCard view={view} pick={pick} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
             <ReportPart title={`A bar a ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="click one to go to its start">
               <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={96} />
@@ -211,7 +211,7 @@ function Checks({ checks }: { checks: { step: string; ok: boolean; said: string 
 
 /** A period's figure traced: the period table, the tasks in it split at its edges, each leaf against the table, and the
  * solids. A leaf's click picks its solids and frames them. */
-function Trace({ view, ask, onBack }: { view: ScheduleResultsView; ask: TraceAsk; onBack: () => void }) {
+function Trace({ view, of, ask, onBack }: { view: ScheduleResultsView; of: string | null; ask: TraceAsk; onBack: () => void }) {
   const { setSelection, zoomTo } = useWorkspace();
   const [traced, setTraced] = useState<PeriodTraceView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -219,13 +219,13 @@ function Trace({ view, ask, onBack }: { view: ScheduleResultsView; ask: TraceAsk
     let live = true;
     setTraced(null);
     setError(null);
-    schedulePeriodTrace(view.id, ask.what, ask.period, ask.process)
+    schedulePeriodTrace(view.id, ask.what, ask.period, ask.process, of)
       .then((t) => live && setTraced(t))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [view, ask.what, ask.period, ask.process]);
+  }, [view, of, ask.what, ask.period, ask.process]);
   const back = (
     <TextButton tone="primary" onClick={onBack} data-slot="schedule-trace-back">
       <ChevronLeft className="inline size-3" /> Reports
@@ -326,7 +326,7 @@ export function PickedAside() {
 
 /** A block picked in the view, if it's one of the schedule's: its leaf, what the run digs of it and when, why then, and
  * who may dig it. */
-function Picked({ view, hour }: { view: ScheduleResultsView; hour: number }) {
+function Picked({ view, of, hour }: { view: ScheduleResultsView; of: string | null; hour: number }) {
   const { selected, selection, summary, openPanel } = useWorkspace();
   const solid = selection.length === 1 && selected && summary?.objects.find((o) => o.id === selected)?.kind === 'solid' ? selected : null;
   const [picked, setPicked] = useState<SchedulePickView | null>(null);
@@ -339,13 +339,13 @@ function Picked({ view, hour }: { view: ScheduleResultsView; hour: number }) {
     setAsked(null);
     setError(null);
     if (!solid) return;
-    schedulePick(view.id, solid)
+    schedulePick(view.id, solid, of)
       .then((p) => live && (setPicked(p), setAsked(solid)))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [view, solid]);
+  }, [view, of, solid]);
   const edit = () => openPanel('properties');
   if (selection.length === 0) return null;
   // Anything else picked, or a solid on no leaf of the schedule's table: its Properties, shown only (0123, SS5).

@@ -1,14 +1,20 @@
-// What the Cases page shows (decision 0137, CL2): the levers or the cases, the case picked, and what they're judged by. Kept
+// What the Cases page shows (decision 0137, CL2, CL3): the levers, the cases or two of them side by side, the case picked, what
+// they're judged by, and the case Play plays. Kept
 // here so a number right-clicked on another page can open its case, and remembered from page to page.
-export type CasesSheet = 'levers' | 'cases';
+export type CasesSheet = 'levers' | 'cases' | 'compare';
 export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited';
 export interface CasesLook {
   sheet: CasesSheet;
   /** The case picked, by name; empty is the scenario as it is. */
   pick: string;
   measure: MeasureKey;
+  /** The two Compare holds side by side, by name; empty is the scenario as it is. */
+  from: string;
+  to: string;
+  /** The case Play plays in place of its scenario's own run (CL3): by its scenario and its name. */
+  played: { schedule: string; name: string } | null;
 }
-let look: CasesLook = { sheet: 'levers', pick: '', measure: 'finish' };
+let look: CasesLook = { sheet: 'levers', pick: '', measure: 'finish', from: '', to: '', played: null };
 const listeners = new Set<() => void>();
 export const casesLook = () => look;
 export const onCasesLook = (f: () => void) => {

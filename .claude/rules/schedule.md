@@ -65,7 +65,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   `CHANGED_PARTS` and `SetupParts::part`/`put`, and in `same_plan` if the tasks or links read it. A run asks `ReadySetup::to_run`, which refuses
   all `schedule.run` does; `ReadySetup::of` is for showing a setup that isn't ready. A change whose `where` fits no row is refused,
   never made to nothing. A cell may move the column or parameter it names (`moved.rs`: `Dig rate × 1.1`): read rates, cycle
-  times and `ParamRef`s through it. What the runs wrote carries `schedule table` starting `case`: leave it out of a run's own
+  times and `ParamRef`s through it. Compare (`schedule_case_compare.rs`), a case played and a case made a scenario (`schedule_case_made.rs`) all run
+  the setup as it stands and keep nothing: `does` says whether two changes are the same one, read as the setup reads them, and a new
+  kind of change must keep `a_case_made_a_scenario_or_played_digs_the_same` true. Solids are matched to rows one way, `table_solids`. What the runs wrote carries `schedule table` starting `case`: leave it out of a run's own
   output, as the blend's is (`besideRun`).
 - **The blender** (`blend.rs`, `blend_inputs.rs`, `schedule_blend.rs`, 0135) only reads a run. Products, Feed and Plant are the
   scenario's own, as Prices is, Washability is shared; none is made with a new scenario or marks a run as old (`BLEND_PARTS`). Only what

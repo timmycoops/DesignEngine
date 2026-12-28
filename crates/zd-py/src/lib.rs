@@ -519,6 +519,18 @@ impl PySession {
         to_py(py, &json!(runs))
     }
 
+    /// Two of a scenario's cases side by side, by name (decision 0137, CL3); an empty name is the scenario as it is. `runs` has
+    /// every run made, the first and the second case first; `differences` each change one has and the other hasn't, with the
+    /// runs of it `alone` in the first and taken `out` of the second; `bridge` the steps from one to the other; and `dug` when
+    /// each leaf is dug out in each. Nothing is written.
+    #[pyo3(signature = (scenario, first="", second=""))]
+    fn compare_cases(&self, py: Python<'_>, scenario: &str, first: &str, second: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        let compared = py.detach(|| zd_commands::builtin::schedule_compare_cases(self.inner.setups(), project, id, first, second)).map_err(CommandError::new_err)?;
+        to_py(py, &json!(compared))
+    }
+
     /// The output schedule a scenario would have with these `changes` made, as `output` gives a run's; nothing is written.
     fn case_output(&self, py: Python<'_>, scenario: &str, changes: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let changes: Vec<zd_commands::builtin::CaseChange> = serde_json::from_value(from_py(changes)?).map_err(|e| PyValueError::new_err(e.to_string()))?;

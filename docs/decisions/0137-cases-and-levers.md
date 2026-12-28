@@ -101,4 +101,35 @@ Days sooner or later are given only where the same number of tasks are left undo
   drives the page on a made-up pit of 96 blocks: 7 levers and 2 cases, every figure held to the engine's (a part in 10⁹), and a case
   of three changes ends to the hour as the scenario with them typed in. Read at 280,000 tasks with 50 cases in 38 ms.
 
-  Left for CL3: Compare month by month, Play it, and Make a scenario.
+- **Compare, Play it and Make a scenario** (branch `schedule/cases-compare`, CL3). All three run the setup as it stands.
+  - **Compare** (`schedule_compare_cases`; Python `compare_cases`) takes any two cases, or a case and the scenario as it is. A bridge
+    adds each change in turn, in the case's order; beside it is each change by itself and undone among the rest; then any process or
+    reporting field of both by month. The pit beside the page is coloured by how many days sooner or later each block is dug, and a
+    block picked gives both dates. It writes nothing.
+  - **Play it** plays the case on the pit with its reports, trace, mined-out ground and outlines, in place of the scenario's own run, and
+    says so. Nothing is saved, so Make is off until it's a scenario.
+  - **Make a scenario** (`schedule.make_case_scenario`) copies the scenario with the case's changes made in its setup. A shared input or a
+    parameter table a change touches is copied too, so the first scenario stays as it was. It's refused where a formula looks that
+    parameter table up by name, as the formula would go on reading the first.
+
+  The app's check found that blocks were matched to rows by a stricter rule than Play's (letters' case counted), so the made-up demo's
+  weren't coloured, here or by group. Both now go by Play's rule.
+
+  Tests: two cases by hand, the steps adding up to the difference; the case of each kind of change, made a scenario and run, or
+  played, equal to the case to the last digit; blocks coloured the same as those played. The page's sums by hand. `--compare
+  <project.zdp>` drives all three on a made-up project: every step held to that change played as a case of its own (a millionth of an
+  hour), and the scenario made ends to the hour the case did.
+
+  Timings, release, two changes between the two cases:
+
+  | | 526 tasks | 140,220 tasks, a solid each |
+  |---|---|---|
+  | Compared, on the page | 0.16 s | 3.1 s (the engine 1.5 s) |
+  | The pit coloured | 0.19 s | 4.3 s |
+  | A case ready to play | 0.05 s | 5.9 s |
+  | Frame rate playing the case, and the scenario's own run | 57, 57 | 37, 38 |
+
+  The engine alone at 280,000 tasks: three changes compared, 8 runs, in 1.4 s, and a case readied to play in 1.8 s.
+
+  Not covered: Compare reads the setup now, so where the scenario was changed since its run, its finish there isn't the one on Output.
+  A case played is run again after any change to the project.

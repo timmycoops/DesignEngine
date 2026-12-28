@@ -40,6 +40,8 @@ export interface GroupColour {
 /** A schedule playing in the view on the Schedule side (decision 0123): its run, and how many solids it reached. */
 export interface Played {
   schedule: string;
+  /** The case played in place of its own run (0137, CL3); none for its own. */
+  of: string | null;
   results: import('../bridge').ScheduleResultsView;
   solids: number;
   layers: number;
@@ -213,7 +215,7 @@ export interface Workspace {
   /** The grouping the blocks are coloured by, and how many solids took a colour; or null. */
   groupColoured: (GroupColour & { solids: number }) | null;
   /** Readies a schedule's last run to play in the view (decision 0123); null stops it and puts the solids back as they were. */
-  playSchedule: (schedule: string | null) => void;
+  playSchedule: (schedule: string | null, of?: string | null) => Promise<string | null>;
   /** The schedule playing in the view, or null. */
   played: Played | null;
   /** The view itself, for the play bar to set the time each frame. */

@@ -2,27 +2,30 @@
  * The Cases page (decision 0137, CL2; agreed on its picture, 28 December): what would change the schedule, and by how much.
  * Levers, each a number of the setup tried low then high with everything else as it is, the one that moves the plan the most
  * first; and cases, each the scenario with only its own changes, held against it as it is. `useCases` reads both beside the
- * app, with what each came to when it was last run, for the page and the tab's mark. Nothing runs until Run cases; the page
+ * app, with what each came to when it was last run, for the page and the tab's mark. Compare holds two side by side, Play it
+ * plays one on the pit and Make a scenario makes it one of its own (CL3). Nothing runs until Run cases; the page
  * works out no figure of its own.
  */
-import { CopyPlus, Play, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { CopyPlus, FilePlus2, Play, Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CaseChange, type CaseView, type ScheduleCasesView, type ScheduleSetupView, scheduleCases, scheduleSetup } from '@/bridge';
 import { Choice, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
-import { publishCases } from '@/workspace/scheduleSide';
+import { useWorkspace } from '@/workspace/context';
+import { focusPart, publishCases } from '@/workspace/scheduleSide';
 import { alike, BlendCard, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
 import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, MEASURES, moveWords, nextCase, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
+import { comparePicks, CompareSheet } from './CompareCases';
 import { fmt } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
-const SHEETS: readonly CasesSheet[] = ['levers', 'cases'];
-const SHEET_WORDS: Record<CasesSheet, string> = { levers: 'Levers', cases: 'Cases' };
+const SHEETS: readonly CasesSheet[] = ['levers', 'cases', 'compare'];
+const SHEET_WORDS: Record<CasesSheet, string> = { levers: 'Levers', cases: 'Cases', compare: 'Compare' };
 
 // ---- What the page reads, kept ----------------------------------------------------------------------------------------
 
@@ -78,7 +81,8 @@ export interface CasesRun {
 
 // ---- The page ---------------------------------------------------------------------------------------------------------
 
-export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot }: { view: ScheduleSetupView; held: BlendHeld; cases: CasesHeld; edit: PathEdit; run: CasesRun; ask: (what: NumberAsk) => void; ribbonSlot: HTMLElement | null }) {
+export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet, overlayAt }: { view: ScheduleSetupView; held: BlendHeld; cases: CasesHeld; edit: PathEdit; run: CasesRun; ask: (what: NumberAsk) => void; ribbonSlot: HTMLElement | null; quiet: boolean; overlayAt: HTMLElement | null }) {
+  const { summary } = useWorkspace();
   const look = useSyncExternalStore(onCasesLook, casesLook);
   const [dark, setDark] = useState(false);
   const page = cases.page;
@@ -87,6 +91,23 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot }: { v
   const picked = page?.cases.find((c) => alike(c.name, look.pick)) ?? null;
   const toRun = page?.to_run ?? 0;
   const canRun = view.ready && toRun > 0 && !run.running;
+  // The case the buttons are for: the one picked, or on Compare the one gone to.
+  const comparing = look.sheet === 'compare' && !!page && page.cases.length > 0;
+  const subject = page && comparing ? (page.cases.find((c) => c.name === comparePicks(page)[1]) ?? null) : picked;
+  const play = () => {
+    if (!subject) return;
+    setCasesLook({ played: { schedule: view.id, name: subject.name } });
+    focusPart(view.id, 'play');
+  };
+  const makeScenario = () => {
+    if (!subject) return;
+    const name = freeName(subject.name, (summary?.objects ?? []).map((o) => o.name));
+    void held.asOne(async (go) => {
+      const made = await go('schedule.make_case_scenario', { schedule: view.id, case: subject.name, name });
+      const words = made.record?.messages?.[0] ?? `made ${name}`;
+      return `${words.charAt(0).toUpperCase()}${words.slice(1)}. It's under Scenarios on the left: open it and Run`;
+    });
+  };
   const newCase = () => {
     const name = nextCase(page?.cases.map((c) => c.name) ?? []);
     void held
@@ -109,15 +130,25 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot }: { v
                 <RibbonButton icon={<CopyPlus />} onClick={newCase} title={`A case with nothing changed yet: ${view.name}, until it has a change`} slot="cases-new">
                   New case
                 </RibbonButton>
-                <RibbonButton icon={<Play />} primary disabled={!canRun} onClick={() => void run.run()} title={!view.ready ? 'Fix the check first' : toRun ? `Runs ${view.name} as it is, and what isn't of what's set now: ${fmt(toRun)} to run. Its own output schedule is left alone` : page?.runs ? 'Every case and lever is up to date' : 'Add a lever or a case first'} slot="cases-run">
+                <RibbonButton icon={<RefreshCw />} primary disabled={!canRun} onClick={() => void run.run()} title={!view.ready ? 'Fix the check first' : toRun ? `Runs ${view.name} as it is, and what isn't of what's set now: ${fmt(toRun)} to run. Its own output schedule is left alone` : page?.runs ? 'Every case and lever is up to date' : 'Add a lever or a case first'} slot="cases-run">
                   {run.running ? 'Running…' : 'Run cases'}
+                </RibbonButton>
+              </RibbonRow>
+            </RibbonGroup>
+            <RibbonGroup name="This case" slot="cases-this-group">
+              <RibbonRow>
+                <RibbonButton icon={<Play />} disabled={!subject || !view.ready} onClick={play} title={subject ? `Plays ${subject.name} on the pit, with its reports. It's run again for it and nothing is saved` : 'Pick a case to play it on the pit'} slot="cases-play">
+                  Play it
+                </RibbonButton>
+                <RibbonButton icon={<FilePlus2 />} disabled={!subject || subject.changes.length === 0} onClick={makeScenario} title={subject ? `A scenario of its own, with ${subject.name}'s changes made in its setup. The cases stay with ${view.name}` : 'Pick a case to make it a scenario of its own'} slot="cases-make-scenario">
+                  Make a scenario
                 </RibbonButton>
               </RibbonRow>
             </RibbonGroup>
             <RibbonGroup name="Show" slot="cases-show-group">
               <RibbonRow>
                 <span className="self-center" data-slot="cases-sheets" data-on={look.sheet}>
-                  <Choice value={look.sheet} options={SHEETS} labels={SHEET_WORDS} onChange={(sheet) => setCasesLook({ sheet })} label="Each lever on its own, low then high, or the cases that put changes together" />
+                  <Choice value={look.sheet} options={SHEETS} labels={SHEET_WORDS} onChange={(sheet) => setCasesLook({ sheet, ...(sheet === 'compare' && look.pick ? { from: '', to: look.pick } : {}) })} label="Each lever on its own, low then high; the cases that put changes together; or two of them side by side" />
                 </span>
               </RibbonRow>
             </RibbonGroup>
@@ -140,20 +171,20 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot }: { v
       <div ref={(el) => {
           if (el) setDark(!!el.closest('.dark'));
         }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={look.measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
-        {page && m && <CaseList view={view} page={page} m={m} pick={picked?.name ?? ''} />}
+        {page && m && look.sheet !== 'compare' && <CaseList view={view} page={page} m={m} pick={picked?.name ?? ''} />}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          {look.sheet === 'levers' ? <Head title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : <Head title="Cases" line={`Each is ${view.name} with only these changes`} />}
+          {look.sheet === 'levers' ? <Head title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <Head title="Compare" line="What each change is worth, and when each block is dug" /> : <Head title="Cases" line={`Each is ${view.name} with only these changes`} />}
           {cases.error && <p className="text-destructive">{cases.error}</p>}
           {none && <NoCases view={view} held={held} ask={ask} />}
           {page && m && (
             <>
-              <OldBanner page={page} run={run} ready={view.ready} />
-              {page.base?.refused && !page.changed && (
+              {look.sheet !== 'compare' && <OldBanner page={page} run={run} ready={view.ready} />}
+              {look.sheet !== 'compare' && page.base?.refused && !page.changed && (
                 <p className="text-destructive" data-slot="cases-base-refused">
                   {view.name} couldn't be run as it is: {page.base.refused}
                 </p>
               )}
-              {look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} picked={picked} edit={edit} ask={ask} />}
+              {look.sheet === 'compare' ? page.cases.length ? <CompareSheet view={view} page={page} dark={dark} quiet={quiet} overlayAt={overlayAt} /> : <p className="text-muted-foreground">Make a case first: Compare holds two side by side, or one against {view.name} as it is.</p> : look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} picked={picked} edit={edit} ask={ask} />}
             </>
           )}
         </div>

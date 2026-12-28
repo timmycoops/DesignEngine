@@ -91,11 +91,16 @@ changes the map here first, in its own decision.
   worked out once a run and the steady numbers once a setup (`Kept`), beside the app; found again by themselves only while
   quick. Try a fleet (TH3) is `TrucksTry.tsx`; `kept.ts` holds what a page works out beside the app. Compare's truck rows are
   `compareSums.ts`'s, read by `schedule_trucks_total`. Nothing is drawn as current while the run is old. Any demo gives 7 to 8 trucks a waste digger (Tim, 28 December).
-  **Cases** (0137, CL2; `ScheduleCases.tsx`, its words, sums and table rows `caseSums.ts`, pure and tested) has two sheets, Levers and
-  Cases (`workspace/casesSheet.ts`). `useCases` is held by the panel, so the tab's mark is right from any page. Nothing runs until
+  **Cases** (0137, CL2; `ScheduleCases.tsx`, its words, sums and table rows `caseSums.ts`, pure and tested) has the sheets Levers,
+  Cases and Compare (`workspace/casesSheet.ts`). `useCases` is held by the panel, so the tab's mark is right from any page. Nothing runs until
   Run cases. A number is picked in `CaseNumber.tsx`: a cell that shows one of the setup's carries `numberCell(part, row, column, table)`, and
   `NumberMenu` round the page's card gives it the right-click; a new page of numbers marks its cells so. `NUMBER_COLUMNS` is the
   engine's `PICKED`, held to it by `--cases`. What a change does is said by the engine, never worked out here.
+  **Compare** (CL3; `CompareCases.tsx`, its sums in `caseSums.ts`) is its third sheet and sits beside the view: the run is let go
+  (`letGo` in `ScheduleSide`) and the blocks painted with `showReach`'s `paint`, put back as it's left. **Play it** sets `played` in
+  `casesSheet.ts`: only Play plays the case (`playedCase`), every read of the run there takes the case's name as its last argument,
+  and the tabs and tree keep the scenario's own results (`ownResults`). A new read of the run on Play must pass the case too, or it
+  would show the scenario's. `--compare <project.zdp>` drives all three on a made-up project with solids.
   **Blend** (0135; `ScheduleBlend.tsx`, its sums and rules `blendSums.ts`, pure and tested, what its parts share
   `blendKit.tsx`) has eight sheets, Result, Flow, Compare, Products, Prices, Feed, Plant and Stockpiles (`workspace/blendSheet.ts`); the campaign plan
   and the Plant sheet are `BlendPlan.tsx`, shown only where the scenario has a Plant, the ideal always pale beside the plan;
