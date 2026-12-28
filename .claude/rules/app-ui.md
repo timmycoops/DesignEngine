@@ -73,7 +73,8 @@ changes the map here first, in its own decision.
   their own groups on their pages (0132, P2 and P3; each page `PageSplit`, its table and a side card for the row picked,
   under it when the page is narrow, the groups portalled into `schedule-page-buttons`), Units and Path on Equipment, Show
   (Periods, Fields or Report) on Reporting, with Reports, Make, Preview and Periods on its Report sheet (`ReportSheet.tsx`, 0138: the page in a
-  frame with no script, the workbook as the engine's cells; no figure worked out in the app), the Input group on a shared input's page (`InputPage`: the deposit, a
+  frame with no script, the workbook as the engine's cells; no figure worked out in the app; with Pit pictures ticked, where they're
+  taken from, kept with the report in words: `pictureView.ts`), the Input group on a shared input's page (`InputPage`: the deposit, a
   calendars, downtime or parameter table, the surface; the crumb Inputs, no tab lit, the scenarios reading it beside it),
   the output's views on Output; no part holds buttons in its card's head.
   Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where

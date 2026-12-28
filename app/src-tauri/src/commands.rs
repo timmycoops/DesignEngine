@@ -411,11 +411,50 @@ pub async fn schedule_report_list(schedule: ObjectId, state: State<'_, AppState>
     aside(state.app.clone(), schedule, move |_, project| zd_commands::schedule_report_sheet::schedule_reports_listed(project, schedule)).await
 }
 
+/// The pit as the view drew it at the days a report asks for (0138, RP5), each a JPEG in base64, and what its colours are; or
+/// why it couldn't.
+#[derive(serde::Deserialize)]
+pub struct PicturesSent {
+    each: Vec<PictureSent>,
+    key: Vec<PictureKey>,
+    none: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct PictureSent {
+    hour: f64,
+    file: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PictureKey {
+    words: String,
+    colour: String,
+}
+
+impl PicturesSent {
+    fn read(self) -> Result<zd_commands::builtin::PicturesTaken, String> {
+        use base64::Engine;
+        let one = |p: PictureSent| Ok(zd_commands::builtin::PictureTaken { hour: p.hour, file: base64::engine::general_purpose::STANDARD.decode(p.file).map_err(|e| format!("a picture didn't come across whole: {e}"))? });
+        Ok(zd_commands::builtin::PicturesTaken {
+            each: self.each.into_iter().map(one).collect::<Result<_, String>>()?,
+            key: self.key.into_iter().map(|k| zd_commands::builtin::PictureLook { words: k.words, colour: k.colour }).collect(),
+            none: self.none,
+        })
+    }
+}
+
+/// The days a report wants pictures of the pit at (0138, RP5).
+#[tauri::command]
+pub async fn schedule_report_days(schedule: ObjectId, report: String, state: State<'_, AppState>) -> Result<Vec<zd_commands::builtin::PictureAt>, String> {
+    of_report(state.app.clone(), schedule, report, None, |from, ask| from.days(ask)).await
+}
+
 /// Work on a scenario's report, by its name, with the app let go while it's done.
-async fn of_report<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, report: String, work: impl FnOnce(&zd_commands::schedule_report_sheet::ReportFrom, &zd_commands::builtin::ReportAsk) -> Result<T, zd_commands::CommandError> + Send + 'static) -> Result<T, String> {
+async fn of_report<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, report: String, pictures: Option<PicturesSent>, work: impl FnOnce(&zd_commands::schedule_report_sheet::ReportFrom, &zd_commands::builtin::ReportAsk) -> Result<T, zd_commands::CommandError> + Send + 'static) -> Result<T, String> {
     blocking(move || {
         let from = app.lock().session.schedule_report_from(schedule);
-        let ask = zd_commands::builtin::ReportAsk { name: report, ..Default::default() };
+        let ask = zd_commands::builtin::ReportAsk { name: report, pictures: pictures.map(PicturesSent::read).transpose()?.unwrap_or_default(), ..Default::default() };
         work(&from, &ask).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e.to_string()))
     })
     .await?
@@ -423,21 +462,21 @@ async fn of_report<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, repo
 
 /// A report's page as it would be made now, what's left off it and what has changed since the run; nothing is written (0138, RP4).
 #[tauri::command]
-pub async fn schedule_report_page(schedule: ObjectId, report: String, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<String>, String> {
-    of_report(state.app.clone(), schedule, report, move |from, ask| from.page(ask, utc_offset_minutes)).await
+pub async fn schedule_report_page(schedule: ObjectId, report: String, pictures: Option<PicturesSent>, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<String>, String> {
+    of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.page(ask, utc_offset_minutes)).await
 }
 
 /// A report's workbook as it would be made now, the first `rows` of each sheet; nothing is written (0138, RP4).
 #[tauri::command]
-pub async fn schedule_report_sheets(schedule: ObjectId, report: String, rows: u32, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<Vec<zd_commands::schedule_report_xlsx::BookSheet>>, String> {
-    of_report(state.app.clone(), schedule, report, move |from, ask| from.workbook_sheets(ask, utc_offset_minutes, rows)).await
+pub async fn schedule_report_sheets(schedule: ObjectId, report: String, pictures: Option<PicturesSent>, rows: u32, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<Vec<zd_commands::schedule_report_xlsx::BookSheet>>, String> {
+    of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.workbook_sheets(ask, utc_offset_minutes, rows)).await
 }
 
 /// Writes a report as a page, a workbook or both in the project's reports folder, and opens each in what the machine opens it
 /// with (0138, RP4).
 #[tauri::command]
-pub async fn make_schedule_report(schedule: ObjectId, report: String, page: bool, workbook: bool, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
-    let paths = of_report(state.app.clone(), schedule, report, move |from, ask| {
+pub async fn make_schedule_report(schedule: ObjectId, report: String, pictures: Option<PicturesSent>, page: bool, workbook: bool, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<Vec<ReportFile>, String> {
+    let paths = of_report(state.app.clone(), schedule, report, pictures, move |from, ask| {
         let page = page.then(|| from.write_page(ask, utc_offset_minutes, None)).transpose()?;
         let book = workbook.then(|| from.write_workbook(ask, utc_offset_minutes, None)).transpose()?;
         Ok(page.into_iter().chain(book).collect::<Vec<_>>())
@@ -3484,6 +3523,8 @@ pub struct BenchConfig {
     compare: Option<String>,
     /// With `--cases`, the Cases page driven on a made-up pit (0137, CL2).
     cases: bool,
+    /// With `--report-pictures <project.zdp>`, a report's pit pictures taken on a project with a run (0138, RP5). Counts and timings only.
+    report_pictures: Option<String>,
     /// With `--reports`, the Report sheet driven on a made-up pit saved in this folder (0138, RP4).
     reports: Option<String>,
     /// With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven on it; `time:<project.zdp>`, timed (0134, DP3).
@@ -3568,6 +3609,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         trucks: args.iter().any(|a| a == "--trucks"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),
+        report_pictures: args.iter().position(|a| a == "--report-pictures").and_then(|i| args.get(i + 1)).cloned(),
         reports: args.iter().position(|a| a == "--reports").and_then(|i| args.get(i + 1)).cloned(),
         release_logic: args.iter().position(|a| a == "--release-logic").and_then(|i| args.get(i + 1)).cloned(),
         dependency_pad: args.iter().position(|a| a == "--dependency-pad").and_then(|i| args.get(i + 1)).cloned(),

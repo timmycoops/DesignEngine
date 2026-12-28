@@ -8,14 +8,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rust_xlsxwriter::{Chart, ChartFormat, ChartLegendPosition, ChartLine, ChartSolidFill, ChartType, Color, Format, FormatAlign, FormatBorder, Formula, Table, TableColumn, TableStyle, Workbook, Worksheet, XlsxError};
+use rust_xlsxwriter::{Chart, ChartFormat, ChartLegendPosition, ChartLine, ChartSolidFill, ChartType, Color, Format, FormatAlign, FormatBorder, Formula, Image, Table, TableColumn, TableStyle, Workbook, Worksheet, XlsxError};
 use serde::Serialize;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, PRODUCT, ReportAsk, ReportCheck, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
-use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, day, is_amount, list, places_of, thousands, unit_words, when};
+use crate::builtin::{COAL, PRODUCT, PictureAt, PicturesTaken, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
+use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, places_of, thousands, unit_words, when};
 use crate::report_html::fixed;
-use crate::schedule_report_sheet::{ReportFrom, ReportPreview, not_drawn};
+use crate::schedule_report_sheet::{ReportFrom, ReportPreview};
 use crate::{CommandError, Session};
 
 /// The rows a sheet of Excel holds.
@@ -69,7 +69,7 @@ impl ReportFrom {
     fn for_workbook(&self, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade, ReportTasks), CommandError> {
         // Neither waits on the other, and each reads every task.
         std::thread::scope(|both| {
-            let tasks = both.spawn(|| schedule_report_tasks(self.project(), self.schedule()));
+            let tasks = both.spawn(|| schedule_report_tasks(self.setups(), self.project(), self.schedule()));
             let figures = self.made(ask, utc_offset_minutes);
             let tasks = tasks.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
             let (view, made) = figures?;
@@ -99,6 +99,18 @@ pub struct BookSheet {
     pub cells: Vec<BookCell>,
     /// What Excel draws on it, by title.
     pub charts: Vec<String>,
+    /// The report's pictures on it.
+    pub pictures: Vec<BookPicture>,
+}
+
+/// One of the report's pictures, by its place among them: the cell its corner is at, how wide it is in pixels and the rows it covers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BookPicture {
+    pub which: usize,
+    pub row: u32,
+    pub column: u16,
+    pub wide: f64,
+    pub rows: u32,
 }
 
 /// A cell, its row from 1 and its column from 0.
@@ -112,6 +124,8 @@ pub struct BookCell {
     pub holds: Option<String>,
     pub look: &'static str,
     pub right: bool,
+    /// The colour it's filled with where that's a key's: `#rrggbb`.
+    pub fill: Option<String>,
 }
 
 /// How a number is shown.
@@ -193,7 +207,7 @@ impl Page<'_> {
             let (shown, holds) = what();
             let holds = holds.filter(|h| *h != shown);
             if !shown.is_empty() || holds.is_some() || look.tone == "group" {
-                self.kept.cells.push(BookCell { row, column, shown, holds, look: look.tone, right: number || look.right });
+                self.kept.cells.push(BookCell { row, column, shown, holds, look: look.tone, right: number || look.right, fill: None });
             }
         }
     }
@@ -217,6 +231,7 @@ struct Looks {
     date: Look,
     stamp: Look,
     group: Look,
+    bar: Look,
     bold: Look,
     text: Look,
 }
@@ -235,6 +250,7 @@ impl Looks {
             mut_,
             stamp: text.clone().dated(Shows::Stamp, "yyyy-mm-dd hh:mm"),
             group: Look::new("group", Format::new().set_bold().set_background_color(Color::RGB(0xeef0f4))),
+            bar: Look::new("bar", Format::new().set_background_color(Color::RGB(0xbdd8f7))).places(1),
             bold: text.clone().bold(),
             text,
         }
@@ -620,8 +636,7 @@ fn tasks(book: &mut Workbook, t: &ReportTasks, sheets: &[TaskSheet], (of, old): 
     let columns: Vec<TableColumn> = heads.iter().map(|h| TableColumn::new().set_header(h.as_str())).collect();
     let (amount, exact) = (l.text.clone().places(1), l.text.clone().places(2));
     let units: Vec<String> = t.processes.iter().map(|p| unit_words(&p.unit)).collect();
-    // To the second, as a start a moment short of the minute would show the one before.
-    let at = |hour: f64| t.first_day + (hour * 3_600.0).round() / 86_400.0;
+    let at = |hour: f64| stamp(t.first_day, hour);
     let mut kept = Vec::new();
     let mut from = 0;
     for TaskSheet { name, last } in sheets {
@@ -667,6 +682,170 @@ fn tasks(book: &mut Workbook, t: &ReportTasks, sheets: &[TaskSheet], (of, old): 
         kept.push(page.kept);
     }
     Ok(kept)
+}
+
+/// An hour of a run as Excel counts days, to the second, as a start a moment short of the minute would show the one before.
+fn stamp(first_day: f64, hour: f64) -> f64 {
+    first_day + (hour * 3_600.0).round() / 86_400.0
+}
+
+/// A row a bar: a unit's work in one place, how long it's there, and the days of each month it's there for, coloured.
+fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f64, l: &Looks) -> Result<(), XlsxError> {
+    let levels = g.levels.len() as u16;
+    let (from, days) = (1 + levels, 3 + levels);
+    let mut c = 0;
+    let mut head = |w: &mut Page<'_>, words: &str, right: bool| {
+        c += 1;
+        say(w, TASK_HEADS, c - 1, words, if right { &l.head_right } else { &l.head })
+    };
+    head(w, "Unit", false)?;
+    for level in &g.levels {
+        head(w, level, false)?;
+    }
+    for words in ["Start", "Finish", "Days", "Tasks", "Hours worked"] {
+        head(w, words, true)?;
+    }
+    for (name, unit) in &g.processes {
+        head(w, &format!("{name}, {}", unit_words(unit)), true)?;
+    }
+    // A month a column, its first day over it; the day after the last is over the column past it.
+    let end = stamp(first_day, g.units.iter().flat_map(|u| &u.bars).map(|b| b.finish).fold(0.0, f64::max));
+    let first = c + 1;
+    let months: Vec<(f64, &str)> = v.by_month.from.iter().zip(&v.by_month.labels).filter_map(|(d, label)| Some((serial(d.parse().ok()?), label.as_str()))).filter(|(d, _)| *d < end).collect();
+    let mut edges: Vec<f64> = months.iter().map(|m| m.0).collect();
+    edges.extend(v.by_month.to.get(months.len().wrapping_sub(1)).and_then(|d| d.parse().ok()).map(|d| serial(d) + 1.0));
+    say(w, LABELS, first - 1, "Days of", &l.mut_)?;
+    for (k, day) in edges.iter().enumerate() {
+        figure(w, LABELS, first + k as u16, *day, &l.date)?;
+    }
+    for (k, (_, label)) in months.iter().enumerate() {
+        say(w, TASK_HEADS, first + k as u16, label, &l.head_right)?;
+    }
+    let (whole, places) = (l.text.clone().places(0), l.text.clone().places(1));
+    let mut row = TASK_HEADS;
+    for (u, b) in g.units.iter().flat_map(|u| u.bars.iter().map(move |b| (u, b))) {
+        row += 1;
+        say(w, row, 0, &u.name, &l.text)?;
+        for (k, words) in b.place.iter().enumerate() {
+            say(w, row, 1 + k as u16, words, &l.text)?;
+        }
+        let (start, finish) = (stamp(first_day, b.start), stamp(first_day, b.finish));
+        figure(w, row, from, start, &l.stamp)?;
+        figure(w, row, from + 1, finish, &l.stamp)?;
+        let (s, f) = (column(from), column(from + 1));
+        put(w, row, days, &format!("={f}{row}-{s}{row}"), Some(finish - start), &places)?;
+        figure(w, row, days + 1, b.tasks as f64, &whole)?;
+        figure(w, row, days + 2, b.hours, &places)?;
+        for (k, done) in b.done.iter().enumerate().filter(|(_, d)| **d > 0.0) {
+            figure(w, row, days + 3 + k as u16, *done, &whole)?;
+        }
+        for (k, edge) in edges.windows(2).enumerate() {
+            let there = finish.min(edge[1]) - start.max(edge[0]);
+            if there > 0.0 {
+                let at = first + k as u16;
+                let (a, b) = (column(at), column(at + 1));
+                put(w, row, at, &format!("=MAX(0,MIN(${f}{row},{b}${LABELS})-MAX(${s}{row},{a}${LABELS}))"), Some(there), &l.bar)?;
+            }
+        }
+    }
+    w.widths(0, levels, 12.0)?;
+    w.widths(from, from + 1, 17.0)?;
+    w.widths(days, days + 2, 13.0)?;
+    if !g.processes.is_empty() {
+        w.widths(days + 3, days + 2 + g.processes.len() as u16, 18.0)?;
+    }
+    w.widths(first - 1, first - 1, 8.0)?;
+    w.widths(first, first + edges.len().max(1) as u16 - 1, 9.0)?;
+    w.ws.set_freeze_panes(TASK_HEADS, 1 + levels)?;
+    w.ws.set_repeat_rows(LABELS - 1, TASK_HEADS - 1)?;
+    Ok(())
+}
+
+/// A picture's width on its sheet, in pixels, and how many columns on the next one is.
+const PICTURE_WIDE: f64 = 640.0;
+const PICTURE_COLUMNS: u16 = 10;
+/// The colours of the pictures' key in a row, three columns each.
+const KEYS_A_ROW: usize = 6;
+
+/// The pit as the app drew it, two across, each under its day and how much is dug.
+fn pictures(w: &mut Page<'_>, days: &[PictureAt], taken: &PicturesTaken, l: &Looks) -> Result<(), XlsxError> {
+    // The key: a cell of each colour with what it's of beside it, so many a row.
+    for (k, look) in taken.key.iter().enumerate() {
+        let (row, c) = (LABELS + (k / KEYS_A_ROW) as u32, (k % KEYS_A_ROW) as u16 * 3);
+        if let Some(rgb) = look.colour.strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()) {
+            w.ws.write_blank(row - 1, c, &Format::new().set_background_color(Color::RGB(rgb)))?;
+            if w.upto.is_some() {
+                w.kept.cells.push(BookCell { row, column: c, shown: String::new(), holds: None, look: "text", right: false, fill: Some(look.colour.clone()) });
+            }
+        }
+        say(w, row, c + 1, &look.words, &l.text)?;
+    }
+    // Left out where one can't be read, so there's one a day.
+    let each = taken.of(days).unwrap_or_default();
+    let mut row = LABELS + taken.key.len().div_ceil(KEYS_A_ROW).max(1) as u32 + 1;
+    for (pair, (days, files)) in days.chunks(2).zip(each.chunks(2)).enumerate() {
+        let mut down = 0;
+        for (k, (p, file)) in days.iter().zip(files).enumerate() {
+            let c = k as u16 * PICTURE_COLUMNS;
+            say(w, row, c, &day(&p.day), &l.bold)?;
+            say(w, row, c + 2, &dug_by(p), &l.mut_)?;
+            let image = Image::new_from_buffer(file)?;
+            let scale = PICTURE_WIDE / image.width();
+            let rows = (image.height() * scale / 20.0).ceil() as u32;
+            down = down.max(rows);
+            let image = image.set_scale_width(scale).set_scale_height(scale).set_alt_text(format!("The pit at the end of {}", day(&p.day)));
+            w.ws.insert_image(row, c, &image)?;
+            w.kept.pictures.push(BookPicture { which: pair * 2 + k, row: row + 1, column: c, wide: PICTURE_WIDE, rows });
+        }
+        row += down + 3;
+    }
+    Ok(())
+}
+
+/// Each case against the scenario as it is, how much later worked out from their finishes.
+fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> {
+    let mut note = format!("Tonnes, BCM and what they make are of {}.", months_words(c));
+    if let Some(what) = &c.changed {
+        note = format!("The cases were run before {what} changed: run them again for figures that match. {note}");
+    }
+    say(w, LABELS, 0, &note, if c.changed.is_some() { &l.warn } else { &l.mut_ })?;
+    let of = |unit: &Option<String>| unit.as_deref().map(unit_words).unwrap_or_default();
+    let heads = ["Case".into(), "Finish".into(), "Days later".into(), format!("Waste, {}", of(&c.waste)), format!("Coal, {}", of(&c.coal)), "Strip ratio".into(), "Product, t".into(), "Worth, $".into(), "Waited for trucks, h".into(), "What it changes".to_string()];
+    for (k, words) in heads.iter().enumerate() {
+        say(w, TASK_HEADS, k as u16, words, if k == 0 || k == 9 { &l.head } else { &l.head_right })?;
+    }
+    let (whole, days, ratio) = (l.text.clone().places(0), l.text.clone().places(1), l.text.clone().places(2));
+    let base = TASK_HEADS + 1;
+    let ends = |r: &crate::builtin::ReportCase| Some(stamp(serial(r.start.as_ref()?.parse().ok()?), r.finish_hour?));
+    for (k, r) in c.rows.iter().enumerate() {
+        let row = base + k as u32;
+        say(w, row, 0, &r.name, if k == 0 { &l.bold } else { &l.text })?;
+        let end = ends(r);
+        if let Some(end) = end {
+            figure(w, row, 1, end, &l.stamp)?;
+        }
+        if let Some(m) = &r.measures {
+            if m.later.is_some()
+                && let Some(apart) = end.zip(ends(&c.rows[0])).map(|(a, b)| a - b)
+            {
+                put(w, row, 2, &format!("=B{row}-B${base}"), Some(apart), &days)?;
+            }
+            for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, Some(m.waited))] {
+                if let Some(v) = v {
+                    figure(w, row, at, v, &whole)?;
+                }
+            }
+            if m.waste.is_some() && m.coal.is_some() {
+                put(w, row, 5, &over(&format!("D{row}"), &format!("E{row}"), 1.0), m.ratio, &ratio)?;
+            }
+        }
+        say(w, row, 9, &case_said(r, k == 0), &l.text)?;
+    }
+    for (k, width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 19.0, 90.0].into_iter().enumerate() {
+        w.widths(k as u16, k as u16, width)?;
+    }
+    w.ws.set_freeze_panes(TASK_HEADS, 1)?;
+    Ok(())
 }
 
 /// The sheets a run's tasks take, each as full as it can be.
@@ -766,8 +945,7 @@ fn workbook(v: &ScheduleReportView, t: &ReportTasks, made: &PageMade, rows_a_she
     let of = format!("{}: {}, {ran}.", v.scenario, v.report);
     let old = !v.changed.is_empty();
     let mut notes: Vec<String> = v.said.iter().map(|s| format!("{}.", capital(s))).collect();
-    let later = v.sections.iter().filter(|s| not_drawn(**s)).map(|s| format!("{}, as the workbook can't show it yet", s.words()));
-    let left: Vec<String> = v.left_out.iter().map(|l| format!("{}, as {}", l.words, l.why)).chain(later).collect();
+    let left: Vec<String> = v.left_out.iter().map(|l| format!("{}, as {}", l.words, l.why)).collect();
     if !left.is_empty() {
         notes.push(format!("Left out: {}.", left.join("; ")));
     }
@@ -800,6 +978,21 @@ fn workbook(v: &ScheduleReportView, t: &ReportTasks, made: &PageMade, rows_a_she
         let mut page = Page::new(book.add_worksheet(), upto);
         begin(&mut page, p.name, if p.name == "Monthly" { "Physicals by month" } else { p.name }, &of, old, &l)?;
         periods(&mut page, p, &l)?;
+        kept.push(page.kept);
+    }
+    for section in [ReportSection::Gantt, ReportSection::Pictures, ReportSection::Cases].into_iter().filter(|s| has(*s)) {
+        let title = match section {
+            ReportSection::Gantt => "What each unit digs, and when",
+            ReportSection::Pictures => "The pit as it goes",
+            _ => "What would change the plan",
+        };
+        let mut page = Page::new(book.add_worksheet(), upto);
+        begin(&mut page, section.words(), title, &of, old, &l)?;
+        match (section, &v.gantt, &v.cases) {
+            (ReportSection::Gantt, Some(g), _) => gantt(&mut page, v, g, t.first_day, &l)?,
+            (ReportSection::Cases, _, Some(c)) => cases(&mut page, c, &l)?,
+            _ => pictures(&mut page, &v.pictures, &made.pictures, &l)?,
+        }
         kept.push(page.kept);
     }
     kept.extend(tasks(&mut book, t, &full, (&of, old), &l, upto)?);

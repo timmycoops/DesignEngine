@@ -42,7 +42,7 @@ const CASES_READ_ATTRIBUTE: &str = "cases read";
 /// The most runs at once.
 pub const MOST_CASE_RUNS: usize = 200;
 /// How many of the first months early coal, waste and strip ratio are over.
-const EARLY_MONTHS: usize = 12;
+pub(super) const EARLY_MONTHS: usize = 12;
 const WAITING: &str = "Waiting for trucks";
 /// What a run's product is kept by: which answer it is, or why there's none; and in its months, its worth.
 const BLEND_ANSWER: &str = "Blend";
@@ -805,6 +805,15 @@ pub(super) fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], was
 /// A scenario's levers and cases with what they came to (0137). Nothing is run: a figure from before a change is given with
 /// what changed.
 pub fn schedule_cases(held: &SetupCache, project: &Project, id: ObjectId) -> Result<ScheduleCasesView, String> {
+    cases_view(held, project, id, true)
+}
+
+/// The same without what each change would do to the setup now, which takes the setup to work out.
+pub(super) fn cases_as_run(held: &SetupCache, project: &Project, id: ObjectId) -> Result<ScheduleCasesView, String> {
+    cases_view(held, project, id, false)
+}
+
+fn cases_view(held: &SetupCache, project: &Project, id: ObjectId, saying: bool) -> Result<ScheduleCasesView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let (levers, cases) = rows_of(project, s).map_err(|e| format!("{}: {e}", o.name))?;
@@ -820,7 +829,7 @@ pub fn schedule_cases(held: &SetupCache, project: &Project, id: ObjectId) -> Res
     };
     let changed = (!runs.is_empty()).then(|| changed_from(held, project, o, s, &marks)).flatten();
     // What a change does is said only where there's a setup to make it in.
-    let saying = Saying::new(held, project, &o.name, s).ok();
+    let saying = saying.then(|| Saying::new(held, project, &o.name, s).ok()).flatten();
     let say = |changes: &[CaseChange]| saying.as_ref().map(|s| s.of(changes)).unwrap_or_default();
     let levers: Vec<LeverView> = levers.into_iter().map(|l| LeverView { low_said: say(&l.low), high_said: say(&l.high), low: of(CaseKind::Low, &l.name, &l.low).filter(|_| !l.low.is_empty()), high: of(CaseKind::High, &l.name, &l.high).filter(|_| !l.high.is_empty()), name: l.name, low_changes: l.low, high_changes: l.high }).collect();
     let as_is = of(CaseKind::Base, "", &[]);

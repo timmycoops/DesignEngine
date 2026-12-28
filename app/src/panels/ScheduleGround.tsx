@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu';
 import { playDug, type ScheduleGround, scheduleGround, type ScheduleOutlines, scheduleOutlines, type ScheduleResultsView, scheduleStartingSurface } from '@/bridge';
 import { ok, refused, type Said, Select } from '@/design-system/kit';
 import { play, WHEN_RAMP } from '@/viewport/schedulePlay';
+import type { Viewport } from '@/viewport/Viewport';
 import { useWorkspace } from '@/workspace/context';
 import { onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { alongRamp, dateWords, GROUND_PERIOD, namesWithRoom } from './minedOut';
@@ -19,6 +20,21 @@ const kept = { ground: true, outlines: false, as: 'grid' as 'grid' | 'surface' }
 let groundAsked: { key: string; got: Promise<ScheduleGround | null> } | null = null;
 let outlinesHeld: { key: string; got: ScheduleOutlines } | null = null;
 let outlinesAsked = 0;
+
+/** The mined-out topography of a run put in the view, not on show yet: at once where it's there already. False with none. */
+export async function readyGround(viewport: Viewport, schedule: string, of: string | null, key: string): Promise<ScheduleGround | boolean> {
+  if (viewport.groundKey === key) return true;
+  if (groundAsked?.key !== key) groundAsked = { key, got: scheduleGround(schedule, of) };
+  const asked = groundAsked;
+  try {
+    const got = await asked.got;
+    // Another asked for since, or this one put there meanwhile.
+    if (got && viewport.groundKey !== key) viewport.setGround({ key, surface: got.surface, data: got });
+    return got ?? false;
+  } finally {
+    if (groundAsked === asked) groundAsked = null;
+  }
+}
 
 const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
 

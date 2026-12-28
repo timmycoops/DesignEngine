@@ -7,9 +7,11 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, PRODUCT, ReportAsk, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE};
+use crate::builtin::{COAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, picture_kind};
 use crate::report::civil;
 use crate::report_html::{esc, fixed};
 use crate::table_report_html::Axis;
@@ -27,6 +29,8 @@ pub(crate) const WASTES: [&str; 6] = ["#f47230", "#00b894", "#f2a600", "#6a4ce2"
 pub(crate) const COALS: [&str; 6] = ["#3a4048", "#f2a600", "#257de0", "#00b894", "#ec4647", "#6a4ce2"];
 pub(crate) const PRODUCTS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#ec4647", "#008a17"];
 pub(crate) const GREY: &str = "#8b93a0";
+/// The pits' on the Gantt, light enough to read a strip's name on.
+const PITS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#f47230", "#008a17"];
 
 const STYLE: &str = r#"
 :root{color-scheme:light;--ink:#1b1f24;--mut:#5d6570;--line:#e3e6ea;--rule:#aab1bb;--ok:#1e7b45;--bad:#b3261e}
@@ -47,8 +51,10 @@ td span{color:var(--mut);margin-left:6px;font-weight:400}tr.g td{padding-top:11p
 svg{display:block;width:100%;height:auto}svg text{font:11px "Segoe UI",system-ui,sans-serif;fill:#5d6570}details{margin-top:14px}summary{cursor:pointer;color:var(--mut)}
 @page{size:landscape;margin:12mm}
 .end{margin-top:28px}
+svg .in{fill:#1b1f24}.pits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:20px 24px}.pits figure{margin:0}.pits img{display:block;width:100%;height:auto;border:1px solid var(--line)}.pits figcaption{margin-top:4px}
+td.wrap{white-space:normal;text-align:left;min-width:260px}
 @media print{.end{margin-top:8px;max-width:none;font-size:11px}main{max-width:none;padding:0}body{font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:22px}h2{margin-top:20px;break-after:avoid}
-.screen,details{display:none}.paper{display:block}.scroll{overflow:visible}.paper table{table-layout:fixed;margin-bottom:14px}table{font-size:10.5px}th{font-size:10px}th,td{padding:2px 5px}
+.screen,details{display:none}.paper{display:block}.scroll{overflow:visible}.pits{grid-template-columns:1fr 1fr;gap:12px 16px}figure{break-inside:avoid}.paper table{table-layout:fixed;margin-bottom:14px}table{font-size:10.5px}th{font-size:10px}th,td{padding:2px 5px}
 th:first-child,td:first-child{position:static;min-width:0}.paper td:first-child{overflow:hidden;text-overflow:ellipsis}thead{display:table-header-group}tr,tbody,.chart,.bar,.top{break-inside:avoid}.any tbody{break-inside:auto}.top{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr;gap:16px}.top b{font-size:19px}.charts{gap:14px 24px;grid-template-columns:1fr 1fr}.charts.long{grid-template-columns:minmax(0,1fr)}}
 "#;
 
@@ -59,6 +65,7 @@ pub struct PageMade {
     pub ran_unix_ms: Option<u64>,
     pub made_unix_ms: u64,
     pub utc_offset_minutes: i32,
+    pub pictures: PicturesTaken,
 }
 
 impl Session {
@@ -180,7 +187,6 @@ pub fn page(v: &ScheduleReportView, made: &PageMade) -> String {
     let title = format!("{}: {}", v.scenario, v.report);
     let _ = write!(h, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main>", esc(&title));
     head(&mut h, v, made, &title);
-    let mut later = Vec::new();
     for section in &v.sections {
         match section {
             ReportSection::Summary => summary(&mut h, v),
@@ -190,10 +196,12 @@ pub fn page(v: &ScheduleReportView, made: &PageMade) -> String {
             ReportSection::Equipment => sheet(&mut h, "Equipment", "equipment", &v.equipment),
             ReportSection::Trucks => sheet(&mut h, "Trucks", "trucks", &v.trucks),
             ReportSection::Checks => checks(&mut h, v),
-            ReportSection::Gantt | ReportSection::Pictures | ReportSection::Cases => later.push(section.words()),
+            ReportSection::Gantt => v.gantt.iter().for_each(|g| gantt(&mut h, v, g)),
+            ReportSection::Pictures => pictures(&mut h, v, &made.pictures),
+            ReportSection::Cases => v.cases.iter().for_each(|c| cases(&mut h, c)),
         }
     }
-    let left = v.left_out.iter().map(|l| format!("{}, as {}", l.words, l.why)).chain(later.iter().map(|w| format!("{w}, as the page can't show it yet"))).collect::<Vec<_>>();
+    let left = v.left_out.iter().map(|l| format!("{}, as {}", l.words, l.why)).collect::<Vec<_>>();
     if !left.is_empty() {
         let _ = write!(h, "<h2>Left out</h2><p id=\"left-out\">{}.</p>", esc(&left.join("; ")));
     }
@@ -415,6 +423,172 @@ fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], co
         let _ = write!(h, "<div class=\"mut\">Off the top: {}{}.</div>", esc(&past[..past.len() - more].join(", ")), if more > 0 { format!(", and {more} more") } else { String::new() });
     }
     h.push_str("</div>");
+}
+
+/// A bar's amounts in words: `640 kBCM and 12.0 kt`, a unit once whatever its processes.
+fn dug(g: &ReportGantt, b: &GanttBar) -> String {
+    let mut by_unit: Vec<(&str, f64)> = Vec::new();
+    for ((_, unit), v) in g.processes.iter().zip(&b.done).filter(|(_, v)| **v > 0.0) {
+        match by_unit.iter_mut().find(|(u, _)| *u == unit) {
+            Some(at) => at.1 += v,
+            None => by_unit.push((unit, *v)),
+        }
+    }
+    list(&by_unit.iter().map(|(u, v)| big(*v, u)).collect::<Vec<_>>())
+}
+
+const ROW: f64 = 24.0;
+
+/// Each unit's strips along the dates, a pit's in its colour and its strips in two shades of it, one after the other.
+fn gantt(h: &mut String, v: &ScheduleReportView, g: &ReportGantt) {
+    let (level, pitted) = (g.levels.last().map(|l| l.to_lowercase()).unwrap_or_default(), g.levels.len() > 1);
+    let bars = || g.units.iter().flat_map(|u| &u.bars);
+    let mut pits: Vec<&str> = Vec::new();
+    let mut places: Vec<&[String]> = Vec::new();
+    // In the order they're first dug, so the colours follow the plan.
+    let mut first: Vec<&GanttBar> = bars().collect();
+    first.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut known = std::collections::HashMap::new();
+    for b in first {
+        if !pits.contains(&b.place[0].as_str()) {
+            pits.push(&b.place[0]);
+        }
+        known.entry(b.place.as_slice()).or_insert_with(|| {
+            places.push(&b.place);
+            places.iter().filter(|p| p[0] == b.place[0]).count() - 1
+        });
+    }
+    let colour = |pit: &str| pits.iter().position(|p| *p == pit).and_then(|k| PITS.get(k)).copied().unwrap_or(GREY);
+    let _ = write!(h, "<section><h2>What each unit digs, and when</h2><p class=\"mut\">A bar is a unit's work in one {} before it moves to another.", esc(&level));
+    if let Some(finer) = &g.instead_of {
+        let _ = write!(h, " By {} there are too many moves to draw.", esc(&finer.to_lowercase()));
+    }
+    h.push_str("</p><div class=\"key\">");
+    for p in pits.iter().take(PITS.len()) {
+        let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", colour(p), esc(p));
+    }
+    if pits.len() > PITS.len() {
+        let _ = write!(h, "<span><i style=\"background:{GREY}\"></i>{} others</span>", pits.len() - PITS.len());
+    }
+    let longest = g.units.iter().map(|u| u.name.chars().count()).max().unwrap_or(0).min(24);
+    let (width, left) = (1176.0, 14.0 + 7.0 * longest as f64);
+    let end = bars().map(|b| b.finish).fold(1e-6, f64::max);
+    let (x, bottom) = (|hour: f64| left + hour / end * (width - left), g.units.len() as f64 * ROW + 4.0);
+    let _ = write!(h, "</div><svg id=\"gantt\" viewBox=\"0 0 {width} {}\" role=\"img\" aria-label=\"What each unit digs along the dates\">", bottom + 20.0);
+    // A line a month, or every few where they'd run together.
+    if let Ok(start) = v.start.parse::<chrono::NaiveDate>() {
+        let mut from = -1e9;
+        for (label, day) in v.by_month.labels.iter().zip(&v.by_month.from) {
+            let Ok(day) = day.parse::<chrono::NaiveDate>() else { continue };
+            let at = x((day - start).num_days() as f64 * 24.0);
+            if at >= from + 60.0 && at <= width - 44.0 {
+                let _ = write!(h, "<line x1=\"{at:.1}\" x2=\"{at:.1}\" y1=\"0\" y2=\"{bottom}\" stroke=\"#e3e6ea\"/><text x=\"{:.1}\" y=\"{:.1}\">{}</text>", at + 3.0, bottom + 15.0, esc(label));
+                from = at;
+            }
+        }
+    }
+    for (k, u) in g.units.iter().enumerate() {
+        let y = k as f64 * ROW + 4.0;
+        let short: String = if u.name.chars().count() > 24 { u.name.chars().take(23).chain(['…']).collect() } else { u.name.clone() };
+        let _ = write!(h, "<text class=\"in\" x=\"0\" y=\"{:.1}\">{}</text>", y + 12.0, esc(&short));
+        for b in &u.bars {
+            let (from, to) = (x(b.start), x(b.finish));
+            // At the last level alone every bar is of a pit, so there are no shades of one.
+            let shade = if pitted && known[b.place.as_slice()] % 2 == 1 { 0.28 } else { 0.55 };
+            let name = b.place.last().map_or("", |p| p.as_str());
+            let _ = write!(h, "<rect x=\"{from:.1}\" y=\"{y:.1}\" width=\"{:.1}\" height=\"16\" fill=\"{}\" fill-opacity=\"{shade}\"><title>{}, {}: {} to {}, {}</title></rect>", (to - from - 0.8).max(0.6), colour(&b.place[0]), esc(&u.name), esc(&b.place.join(" ")), day(&b.from), day(&b.to), esc(&dug(g, b)));
+            if to - from > 8.0 + 6.4 * name.chars().count() as f64 {
+                let _ = write!(h, "<text class=\"in\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">{}</text>", (from + to) / 2.0, y + 12.0, esc(name));
+            }
+        }
+    }
+    h.push_str("</svg></section>");
+}
+
+/// `80 of 224 blocks dug`.
+pub(crate) fn dug_by(p: &crate::builtin::PictureAt) -> String {
+    format!("{} of {} {}{} dug", fixed(p.dug as f64, 0), fixed(p.of as f64, 0), p.by.to_lowercase(), if p.of == 1 { "" } else { "s" })
+}
+
+/// The pit as the app drew it on each of the report's days.
+fn pictures(h: &mut String, v: &ScheduleReportView, taken: &PicturesTaken) {
+    let Ok(each) = taken.of(&v.pictures) else { return };
+    h.push_str("<section id=\"pictures\"><h2>The pit as it goes</h2><div class=\"key\">");
+    for k in &taken.key {
+        let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", esc(&k.colour), esc(&k.words));
+    }
+    h.push_str("</div><div class=\"pits\">");
+    for (p, file) in v.pictures.iter().zip(each) {
+        let said = dug_by(p);
+        let _ = write!(h, "<figure><img alt=\"The pit at the end of {0}, {1}\" src=\"data:image/{2};base64,{3}\"><figcaption><b>{0}</b> <span class=\"mut\">{1}</span></figcaption></figure>", day(&p.day), esc(&said), picture_kind(file).unwrap_or("jpeg"), STANDARD.encode(file));
+    }
+    h.push_str("</div></section>");
+}
+
+/// What a case's figures are of: `the first 12 months`, or all of a run no longer than that.
+pub(crate) fn months_words(c: &ReportCases) -> String {
+    if c.months == 1 { "the first month".into() } else { format!("the first {} months", c.months) }
+}
+
+/// Each case against the scenario as it is, how far apart beside each figure.
+fn cases(h: &mut String, c: &ReportCases) {
+    type Of = fn(&CaseMeasures) -> Option<f64>;
+    let (waste, coal) = (c.waste.as_deref().unwrap_or(""), c.coal.as_deref().unwrap_or(""));
+    let figures: [(&str, &str, bool, Of); 6] = [
+        ("Waste", waste, c.waste.is_some(), |m| m.waste),
+        ("Coal", coal, c.coal.is_some(), |m| m.coal),
+        ("Product", "t", c.blended, |m| m.product),
+        ("Strip ratio", "", c.waste.is_some() && c.coal.is_some(), |m| m.ratio),
+        ("Worth", "$", c.priced, |m| m.worth),
+        ("Waited for trucks", "h", true, |m| Some(m.waited)),
+    ];
+    let base = c.rows[0].measures.as_ref();
+    let figures: Vec<_> = figures.into_iter().filter(|(name, _, there, of)| *there && (*name != "Waited for trucks" || c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some_and(|v| v > 0.0)))).collect();
+    h.push_str("<section><h2>What would change the plan</h2>");
+    if let Some(what) = &c.changed {
+        let _ = write!(h, "<div class=\"bar note\" id=\"cases-old\">The cases were run before {} changed: run them again for figures that match.</div>", esc(what));
+    }
+    h.push_str("<div class=\"scroll any\"><table data-sheet=\"cases\"><thead><tr><th>Case</th><th>Finish</th>");
+    for (name, unit, ..) in &figures {
+        let unit = if is_amount(unit) { thousands(unit) } else { unit_words(unit) };
+        let _ = write!(h, "<th>{name}{}{unit}</th>", if unit.is_empty() { "" } else { ", " });
+    }
+    h.push_str("<th class=\"l\">What it changes</th></tr></thead><tbody>");
+    for (k, r) in c.rows.iter().enumerate() {
+        let _ = write!(h, "<tr><td>{}</td><td>{}{}</td>", esc(&r.name), r.finish.as_deref().map_or("–".into(), day), later(r, k == 0));
+        for (_, unit, _, of) in &figures {
+            let Some(v) = r.measures.as_ref().and_then(of) else {
+                h.push_str("<td>–</td>");
+                continue;
+            };
+            let per = if is_amount(unit) { 1e3 } else { 1.0 };
+            let places = if unit.is_empty() { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
+            let apart = base.and_then(of).filter(|_| k > 0).map(|b| fixed((v - b) / per, places)).filter(|w| w.chars().any(|c| c.is_ascii_digit() && c != '0'));
+            let apart = apart.map(|w| format!("<span>{}</span>", if let Some(w) = w.strip_prefix('-') { format!("−{w}") } else { format!("+{w}") })).unwrap_or_default();
+            let _ = write!(h, "<td title=\"{}\">{}{apart}</td>", esc(&whole(v, unit)), fixed(v / per, places));
+        }
+        let _ = write!(h, "<td class=\"wrap\">{}</td></tr>", esc(&case_said(r, k == 0)));
+    }
+    let _ = write!(h, "</tbody></table></div><p class=\"mut\">Tonnes, BCM and what they make are of {}. A small figure is how far from the scenario as it is.</p></section>", months_words(c));
+}
+
+/// How many days later than the scenario as it is, or sooner; nothing where it ends the same day to an hour.
+fn later(r: &ReportCase, base: bool) -> String {
+    match r.measures.as_ref().and_then(|m| m.later).filter(|d| !base && d.abs() >= 0.05) {
+        Some(d) => format!("<span>{}{} d</span>", if d < 0.0 { "−" } else { "+" }, fixed(d.abs(), if d.abs() < 10.0 { 1 } else { 0 })),
+        None => String::new(),
+    }
+}
+
+/// What a case changes, and what to know of its figures.
+pub(crate) fn case_said(r: &ReportCase, base: bool) -> String {
+    let mut said = if r.said.is_empty() { if base || r.finish.is_some() { vec!["as it is".to_string()] } else { Vec::new() } } else { r.said.clone() };
+    match r.more_undone {
+        0 => {}
+        n => said.push(format!("{} {} task{} undone", if n > 0 { "it leaves" } else { "it does" }, n.abs(), if n.abs() == 1 { "" } else { "s" }) + if n > 0 { " that the scenario doesn't" } else { " by the scenario" }),
+    }
+    said.extend(r.note.clone().map(|w| if r.finish.is_none() && !r.said.is_empty() { format!("not run: {w}") } else { w }));
+    said.join("; ")
 }
 
 /// Every check with its two figures, those that don't agree first, then what the run was made from.
