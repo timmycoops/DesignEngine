@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, PRODUCT, ReportAsk, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, schedule_ran_at, schedule_report};
-use crate::report::{civil, file_safe, now_ms};
+use crate::builtin::{COAL, PRODUCT, ReportAsk, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE};
+use crate::report::civil;
 use crate::report_html::{esc, fixed};
 use crate::table_report_html::Axis;
 use crate::{CommandError, Session};
@@ -65,32 +65,13 @@ impl Session {
     /// A scenario's report as its page, not written anywhere: what a preview shows, and what the file has. Dated in the machine's
     /// own time by `utc_offset_minutes`.
     pub fn schedule_report_page(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<String, CommandError> {
-        self.report_and_page(schedule, ask, utc_offset_minutes).map(|(.., page)| page)
+        self.schedule_report_from(schedule).page(ask, utc_offset_minutes).map(|p| p.made)
     }
 
     /// Writes a scenario's report as a page into `folder`, or the project's reports folder beside its file, as
     /// `<scenario> <report> <date> <time>.html`, never over another. Returns where it went.
     pub fn write_schedule_report(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32, folder: Option<&Path>) -> Result<PathBuf, CommandError> {
-        let (view, made, page) = self.report_and_page(schedule, ask, utc_offset_minutes)?;
-        self.write_report_file(&file_safe(&format!("{} {}", view.scenario, view.report)), (made.made_unix_ms, utc_offset_minutes), folder, "html", page.as_bytes())
-    }
-
-    fn report_and_page(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade, String), CommandError> {
-        let (view, made) = self.report_made(schedule, ask, utc_offset_minutes)?;
-        let page = page(&view, &made);
-        Ok((view, made, page))
-    }
-
-    /// A report's figures, and what a page or a workbook says of itself beside them.
-    pub(crate) fn report_made(&self, schedule: ObjectId, ask: &ReportAsk, utc_offset_minutes: i32) -> Result<(ScheduleReportView, PageMade), CommandError> {
-        let view = schedule_report(self.setups(), self.project(), schedule, ask).map_err(CommandError::Invalid)?;
-        let made = PageMade {
-            project: self.file().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
-            ran_unix_ms: schedule_ran_at(self.project(), self.log(), schedule),
-            made_unix_ms: now_ms(),
-            utc_offset_minutes,
-        };
-        Ok((view, made))
+        self.schedule_report_from(schedule).write_page(ask, utc_offset_minutes, folder)
     }
 }
 

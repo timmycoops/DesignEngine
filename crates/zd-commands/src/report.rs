@@ -256,26 +256,8 @@ impl Session {
         self.write_report_file(&file_safe(&report.workflow), (report.made_unix_ms, utc_offset_minutes), folder, "html", crate::report_html::page(&report).as_bytes())
     }
 
-    /// Writes a report into `folder`, or the project's reports folder beside its file, as `<name> <date> <time>.<kind>`, never over
-    /// another: one made in the same minute has a number after it. Returns where it went.
-    pub(crate) fn write_report_file(&self, name: &str, (made_unix_ms, utc_offset_minutes): (u64, i32), folder: Option<&Path>, kind: &str, contents: &[u8]) -> Result<PathBuf, CommandError> {
-        let folder = match folder {
-            Some(f) => f.to_path_buf(),
-            None => reports_folder(&self.file().ok_or_else(|| CommandError::Invalid("save the project first: a report goes in a folder beside it".into()))?),
-        };
-        std::fs::create_dir_all(&folder).map_err(|e| CommandError::Invalid(format!("can't make the reports folder {}: {e}", folder.display())))?;
-        let (date, time) = civil(made_unix_ms, utc_offset_minutes);
-        let stem = format!("{name} {date} {}", time.replace(':', ""));
-        let mut n = 1;
-        loop {
-            let path = folder.join(if n == 1 { format!("{stem}.{kind}") } else { format!("{stem} {n}.{kind}") });
-            let written = std::fs::File::create_new(&path).and_then(|mut f| std::io::Write::write_all(&mut f, contents));
-            match written {
-                Ok(()) => return Ok(path),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                Err(e) => return Err(CommandError::Invalid(format!("can't write the report {}: {e}", path.display()))),
-            }
-        }
+    pub(crate) fn write_report_file(&self, name: &str, made: (u64, i32), folder: Option<&Path>, kind: &str, contents: &[u8]) -> Result<PathBuf, CommandError> {
+        write_report_file(folder.map(Path::to_path_buf).or_else(|| self.file().as_deref().map(reports_folder)), name, made, kind, contents)
     }
 
     fn case_figures(&self, w: &Workflow, case: &str, as_case: &Workflow, log: &LogView<'_>) -> CaseFigures {
@@ -844,13 +826,32 @@ pub fn reports_folder(project_file: &Path) -> PathBuf {
     project_file.parent().unwrap_or(Path::new(".")).join(format!("{stem} reports"))
 }
 
-/// The reports beside a project named `<prefix><date> <time>[ n].html`, newest first. Only a date straight after the
+/// Writes a report into a folder as `<name> <date> <time>.<kind>`, never over another: one made in the same minute has a number
+/// after it. Returns where it went.
+pub(crate) fn write_report_file(folder: Option<PathBuf>, name: &str, (made_unix_ms, utc_offset_minutes): (u64, i32), kind: &str, contents: &[u8]) -> Result<PathBuf, CommandError> {
+    let folder = folder.ok_or_else(|| CommandError::Invalid("save the project first: a report goes in a folder beside it".into()))?;
+    std::fs::create_dir_all(&folder).map_err(|e| CommandError::Invalid(format!("can't make the reports folder {}: {e}", folder.display())))?;
+    let (date, time) = civil(made_unix_ms, utc_offset_minutes);
+    let stem = format!("{name} {date} {}", time.replace(':', ""));
+    let mut n = 1;
+    loop {
+        let path = folder.join(if n == 1 { format!("{stem}.{kind}") } else { format!("{stem} {n}.{kind}") });
+        let written = std::fs::File::create_new(&path).and_then(|mut f| std::io::Write::write_all(&mut f, contents));
+        match written {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(CommandError::Invalid(format!("can't write the report {}: {e}", path.display()))),
+        }
+    }
+}
+
+/// The reports beside a project named `<prefix><date> <time>[ n]` and one of these endings, newest first. Only a date straight after the
 /// prefix counts, so a workflow named `Base` doesn't list `Base table report …` or `Base 50m …` as its own.
-pub fn reports_named(project_file: &Path, prefix: &str) -> Vec<PathBuf> {
+pub fn reports_named(project_file: &Path, prefix: &str, endings: &[&str]) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(reports_folder(project_file)) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("html")))
+        .filter(|p| p.extension().is_some_and(|x| endings.iter().any(|e| x.eq_ignore_ascii_case(e))))
         .filter(|p| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(prefix)).is_some_and(starts_with_date))
         .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
         .collect();
@@ -860,7 +861,7 @@ pub fn reports_named(project_file: &Path, prefix: &str) -> Vec<PathBuf> {
 
 /// A workflow's reports beside the project, newest first (decision 0068).
 pub fn workflow_reports(project_file: &Path, workflow: &str) -> Vec<PathBuf> {
-    reports_named(project_file, &format!("{} ", file_safe(workflow)))
+    reports_named(project_file, &format!("{} ", file_safe(workflow)), &["html"])
 }
 
 /// `2026-12-04 …`: a report's date, as [`civil`] writes it, then a space.

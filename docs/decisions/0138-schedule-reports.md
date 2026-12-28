@@ -123,4 +123,24 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
 
   Timing: 280,000 tasks, 79 months: 4.6 s to write, 18.7 MB; Excel opens it in 1.9 s.
 
-  Known limits: the cases, the Gantt and the pit pictures aren't in the workbook yet (RP5), and it's made from Python until RP4.
+  Known limits: the cases, the Gantt and the pit pictures aren't in the workbook yet (RP5).
+
+- **The Report sheet** (branch `schedule/report-sheet`, RP4). Reporting has a third sheet, Report, beside Periods and Fields.
+  - Down its side: the scenario's reports, the picked one's name, its sections ticked and put in order, and the files made of it, each
+    opened with a click. A section that's left out says why. One not ticked stays listed where it would go.
+  - On its ribbon: New, Copy and Remove a report; make the Page, Excel or Both; preview the page or the workbook; its periods and year.
+  - **The preview is the file.** The page's is the page itself. The workbook's is kept by the same calls that write the file, the first
+    60 rows of each sheet, with a cell's formula shown when it's clicked. Excel draws its charts, so the preview only names them.
+  - The Reports table is made by the first change, in the same undo. Until then the sheet shows the report a scenario starts with.
+  - Making one needs a run and a saved project. It opens what it made, and the app isn't held up while it works.
+  - A run older than its setup says so above the preview, with Run it again beside it.
+  - Saving a project for the first time, or to another file, used to put the app back on its Design side. It now stays where it was.
+
+  Tests: every cell of the workbook's preview against the file it writes, a formula as written and a figure to the last digit, and nothing
+  of those rows missing; the page's preview against its file; the files listed newest first. The sheet driven in the built app
+  (`--reports <folder>`): sections, order, periods, new, copied, renamed and removed reports, two quick changes, files made and never
+  written over, an old run and run again, and all of it undone.
+
+  Timing: 280,000 tasks: 0.45 s for the page's preview and 0.7 s for the workbook's.
+
+  Known limits: the order is the page's only, as a workbook's sheets keep theirs so links to them hold.

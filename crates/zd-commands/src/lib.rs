@@ -17,6 +17,7 @@ mod registry;
 pub mod report;
 pub mod reserves_view;
 pub mod schedule_report_html;
+pub mod schedule_report_sheet;
 pub mod schedule_report_xlsx;
 pub mod objects_own;
 pub mod row_units;

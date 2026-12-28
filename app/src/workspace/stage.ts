@@ -50,3 +50,9 @@ export function sideOf(path: string | null, storage: Pick<Storage, 'getItem'> = 
 export function rememberSide(path: string | null, side: Side, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage): void {
   remember(storage, SIDE_KEY, isSide, path, side);
 }
+
+/** A project saved to another file stays on the side and the group it's on, as it's the same work: before the file's name changes. */
+export function keepStage(from: string | null, to: string, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage): void {
+  rememberStage(to, stageOf(from, storage), storage);
+  rememberSide(to, sideOf(from, storage), storage);
+}

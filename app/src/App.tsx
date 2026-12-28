@@ -93,7 +93,7 @@ import { inUse, type Tool, type ToolAction, toolByKey, type ToolNeeds } from './
 import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
 import { Ribbon, type StageId } from './workspace/Ribbon';
-import { rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
+import { keepStage, rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
 import { nameOnOpen, openItem, setTableView } from './workspace/tablesSide';
 import { OpeningChanged } from './panels/OpeningChanged';
 import { askFields } from './panels/fieldsAsk';
@@ -966,6 +966,7 @@ export default function App() {
         ? `Nothing has changed since the last save of ${reply.path}`
         : `Saved ${reply.path}: ${(reply.bytes / 1e6).toFixed(1)} MB in ${reply.ms.toFixed(0)} ms`,
     });
+    if (path) keepStage(summary?.path ?? null, path);
     show(await projectSummary());
     return true;
   };

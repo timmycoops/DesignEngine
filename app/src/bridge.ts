@@ -681,7 +681,7 @@ export const writeTableReport = (table: string): Promise<ReportFile> =>
 /** The reports written for a table, newest first; none while the project isn't saved. */
 export const tableReports = (table: string): Promise<ReportFile[]> => invoke<ReportFile[]>('table_reports', { table });
 
-/** Opens a report, a workflow's or a table's, in the browser. */
+/** Opens a report in the browser, or a workbook in Excel. */
 export const openReport = (path: string): Promise<void> => invoke<void>('open_report', { path });
 
 /** Throws, saying what it's waiting on, while a run goes: a change to the project waits until it ends. */
@@ -1516,6 +1516,56 @@ export interface RunChange {
 }
 /** Whether a scenario has been run, and what has changed since (0138). */
 export const scheduleRunState = (schedule: string) => invoke<{ ran: boolean; changed: RunChange[] }>('schedule_run_state', { schedule });
+/** A report of a scenario (0138, RP4): its sections in order, and the periods it's by. */
+export interface ReportListed {
+  name: string;
+  sections: string[];
+  by: string;
+  year_starts: string;
+}
+/** A scenario's reports, and what one may have. `own` is false while it has none, the one listed what it has the figures of. */
+export interface ReportsListed {
+  own: boolean;
+  reports: ReportListed[];
+  sections: string[];
+  by: string[];
+  years: string[];
+}
+export const scheduleReportList = (schedule: string) => invoke<ReportsListed>('schedule_report_list', { schedule });
+/** A report as it would be made now: its page whole, or its workbook's sheets. */
+export interface ReportPreview<T> {
+  made: T;
+  /** The sections asked for that aren't in it, and why. */
+  left_out: { section: string; why: string }[];
+  changed: string[];
+}
+const utcOffsetMinutes = () => -new Date().getTimezoneOffset();
+/** A report's page as it would be made now; nothing is written. */
+export const scheduleReportPage = (schedule: string, report: string) => invoke<ReportPreview<string>>('schedule_report_page', { schedule, report, utcOffsetMinutes: utcOffsetMinutes() });
+/** A cell of a workbook's preview, its row from 1 and its column from 0. `holds` is its formula, or its number to the last digit. */
+export interface BookCell {
+  row: number;
+  column: number;
+  shown: string;
+  holds: string | null;
+  look: 'title' | 'quiet' | 'warn' | 'head' | 'group' | 'bold' | 'text';
+  right: boolean;
+}
+export interface BookSheet {
+  name: string;
+  /** How many rows the file has, however few are here. */
+  rows: number;
+  /** In Excel's characters. */
+  widths: number[];
+  cells: BookCell[];
+  charts: string[];
+}
+/** A report's workbook as it would be made now, the first `rows` of each sheet; nothing is written. */
+export const scheduleReportSheets = (schedule: string, report: string, rows: number) => invoke<ReportPreview<BookSheet[]>>('schedule_report_sheets', { schedule, report, rows, utcOffsetMinutes: utcOffsetMinutes() });
+/** Writes a report as a page, a workbook or both beside the project, and opens each. */
+export const makeScheduleReport = (schedule: string, report: string, what: { page: boolean; workbook: boolean }) => invoke<ReportFile[]>('make_schedule_report', { schedule, report, ...what, utcOffsetMinutes: utcOffsetMinutes() });
+/** The pages and workbooks made of a report, newest first; none while the project isn't saved. */
+export const scheduleReportFiles = (schedule: string, report: string) => invoke<ReportFile[]>('schedule_report_files', { schedule, report });
 /** A change one case has and the other hasn't. `alone` and `out` are places in `runs`: the first case with it made (or taken
  * out) by itself, and the second with it taken back out (or put back). */
 export interface CaseDifference {
@@ -3743,6 +3793,8 @@ export interface BenchConfig {
   trucks: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */
   cases: boolean;
+  /** With `--reports`, the Report sheet driven on a made-up pit saved in this folder (0138, RP4). */
+  reports: string | null;
   /** With `--dependency-pad <project.zdp>`, the Dependencies page's lines driven; `time:<project.zdp>`, timed (0134, DP3). */
   dependency_pad: string | null;
   /** With `--builder`, the Builder panel driven as Tim would, from a toe up, with an edit between steps (decision 0048). */
