@@ -52,6 +52,7 @@ pub mod dumps;
 mod dumps_cases;
 pub mod fields;
 pub mod groups;
+pub mod hauls;
 pub mod moved;
 pub mod names;
 pub mod sets;
