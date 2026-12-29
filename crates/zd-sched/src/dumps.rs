@@ -138,6 +138,8 @@ pub enum Unused {
     NoLine,
     /// It was open and nothing was sent to it.
     NotNeeded,
+    /// It was open and no road came to it (DH3).
+    NoRoad,
     /// Its releases row (none: the lift below) still waited for this task or this dump block at the end.
     AfterTask { row: usize, task: usize },
     AfterDump { row: Option<usize>, block: usize },
@@ -567,6 +569,7 @@ impl Dumps {
         Some(match f.unused? {
             Unused::NoLine => "No line of where waste goes sends any here.".into(),
             Unused::NotNeeded => "Open, and nothing was sent here.".into(),
+            Unused::NoRoad => "Open, and no road comes to it.".into(),
             Unused::NoRoom => "It holds nothing.".into(),
             Unused::AfterTask { row, task } => format!("Not open: {} isn't done (releases row {row}).", plan.task_words(task)),
             Unused::AfterDump { row: Some(row), block } => format!("Not open: {} isn't full (releases row {row}).", self.block_words(block)),
@@ -665,16 +668,17 @@ pub(crate) struct Filling<'a> {
     opening: BinaryHeap<Reverse<Opening>>,
     /// For each line, its blocks open with room.
     open: Vec<BTreeSet<u32>>,
-    /// The clock hours a line starts or stops, in order.
+    /// The clock hours a line starts or stops or the roads change, in order.
     dates: Vec<f64>,
     /// The day it is.
     day: NaiveDate,
 }
 
 impl<'a> Filling<'a> {
-    pub fn new(dumps: &'a Dumps) -> Filling<'a> {
+    /// `roads` are the clock hours what a load may use changes with the roads.
+    pub fn new(dumps: &'a Dumps, roads: &[f64]) -> Filling<'a> {
         let n = dumps.words.len();
-        let mut dates: Vec<f64> = dumps.rows.iter().flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten().map(|d| dumps.line.hours_at(d)).filter(|h| *h > 0.0).collect();
+        let mut dates: Vec<f64> = dumps.rows.iter().flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten().map(|d| dumps.line.hours_at(d)).filter(|h| *h > 0.0).chain(roads.iter().copied()).collect();
         dates.sort_by(f64::total_cmp);
         let mut f = Filling {
             dumps,
@@ -719,7 +723,7 @@ impl<'a> Filling<'a> {
         }
     }
 
-    /// The next clock hour after `now` a dump opens, or a line starts or stops, on its own.
+    /// The next clock hour after `now` a dump opens, a line starts or stops or the roads change, on its own.
     pub fn next(&self, now: f64) -> Option<f64> {
         let date = self.dates.get(self.dates.partition_point(|d| *d <= now)).copied();
         [self.opening.peek().map(|o| o.0.0), date].into_iter().flatten().min_by(f64::total_cmp)
@@ -758,21 +762,22 @@ impl<'a> Filling<'a> {
         self.advance(now);
     }
 
-    /// The first line that fits a task now with a block open.
-    fn line(&self, task: usize) -> Option<usize> {
-        self.dumps.tips[task].iter().map(|&l| l as usize).find(|&l| !self.open[l].is_empty() && self.dumps.rows[l].on(self.day))
+    /// The first line that fits a task now with a block open that its load can get to.
+    fn line(&self, task: usize, gets: &dyn Fn(usize) -> bool) -> Option<usize> {
+        self.dumps.tips[task].iter().map(|&l| l as usize).find(|&l| self.dumps.rows[l].on(self.day) && self.open[l].iter().any(|&b| gets(b as usize)))
     }
 
     /// Whether a task's waste has somewhere to go now.
-    pub fn takes(&self, task: usize) -> bool {
-        self.line(task).is_some()
+    pub fn takes(&self, task: usize, gets: &dyn Fn(usize) -> bool) -> bool {
+        self.line(task, gets).is_some()
     }
 
     /// Where a task's next load goes now: by the first line that fits it with a block open, that line's pick among them.
-    /// `minutes` is the cycle to each, where it depends on which.
-    pub fn choose(&self, plan: &Plan, task: usize, minutes: Option<&dyn Fn(usize) -> Option<f64>>) -> Option<(usize, usize)> {
-        let line = self.line(task)?;
-        let open = self.open[line].iter().map(|&b| b as usize);
+    /// `minutes` is the cycle to each, where it depends on which, and `roads` whether one with none can't be used.
+    pub fn choose(&self, plan: &Plan, task: usize, minutes: Option<&dyn Fn(usize) -> Option<f64>>, roads: bool) -> Option<(usize, usize)> {
+        let gets = |b: usize| !roads || minutes.is_none_or(|m| m(b).is_some());
+        let line = self.line(task, &gets)?;
+        let open = self.open[line].iter().map(|&b| b as usize).filter(|&b| gets(b));
         // The first of those alike is the first in the dumps table.
         let least = |by: &dyn Fn(usize) -> f64| open.clone().map(|b| (by(b), b)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1);
         let block = match &self.dumps.rows[line].pick {
@@ -820,7 +825,8 @@ impl<'a> Filling<'a> {
     }
 
     /// How each block filled by the end, and why nothing went into those it didn't.
-    pub fn finish(self, end: f64, done: &[bool]) -> Vec<Fill> {
+    /// `way` says whether a load could ever get to one.
+    pub fn finish(self, end: f64, done: &[bool], way: impl Fn(usize) -> bool) -> Vec<Fill> {
         let d = self.dumps;
         let mut out = self.fills;
         for (b, f) in out.iter_mut().enumerate().filter(|(_, f)| f.first.is_none()) {
@@ -835,6 +841,7 @@ impl<'a> Filling<'a> {
             f.unused = Some(match f.opened {
                 _ if d.room[b] <= 0.0 => Unused::NoRoom,
                 _ if d.lines_of[b].is_empty() => Unused::NoLine,
+                Some(_) if !way(b) => Unused::NoRoad,
                 Some(_) => Unused::NotNeeded,
                 None => held().unwrap_or(Unused::Later(self.at[b].max(end))),
             });

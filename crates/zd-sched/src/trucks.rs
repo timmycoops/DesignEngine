@@ -15,6 +15,9 @@
 //! - `truck fleet` on **Equipment**: the fleet a unit loads (the only one when empty), or `none`; and `truck priority`, its
 //!   place when there aren't enough: 1 is coal's and 2 waste's, so 0 goes before coal and 3 after waste.
 //!
+//! With roads and truck speeds (0139, [`crate::roads`]) the cycle to a dump is worked out wherever no row gives one, and the
+//! cycles table isn't needed for what's tipped.
+//!
 //! A unit digging at its rate keeps `rate ÷ load × minutes ÷ 60` trucks busy. While a fleet has fewer hours than its units
 //! want, those first in line are served in full and those at the place it runs out at share what's left evenly, each
 //! short by the same proportion; the units after them wait. A unit short of trucks digs at its rate for that share of its
@@ -36,6 +39,7 @@ use crate::dumps::Dumps;
 use crate::inputs::{Calendars, Fleet, Process, RateOf, column, maybe_date, numbers, only_calendar, optional, words, words_or_empty};
 use crate::paths::Reach;
 use crate::periods::TaskSpans;
+use crate::roads::{FACTOR_COLUMN, FIXED_COLUMN, FleetCycle, Hauls, RoadTables};
 use crate::sequence::Event;
 use crate::setup::Part;
 use crate::tasks::{Plan, Task};
@@ -186,9 +190,9 @@ pub struct Haul {
     /// that goes by what's needed soonest its own.
     pub priority: f64,
     pub place: usize,
-    /// How long the whole cycle takes and the cycles row that said so, from 1.
+    /// How long the whole cycle takes and the cycles row that said so, from 1; none where it's worked out from the roads.
     pub minutes: f64,
-    pub row: usize,
+    pub row: Option<usize>,
     /// The trucks it keeps busy while it digs at its rate.
     pub trucks: f64,
     /// The smallest share of them its unit is worth running with; 0 for any.
@@ -242,12 +246,16 @@ impl Loading {
 #[derive(Debug, Clone, Copy)]
 pub struct TruckTables<'a> {
     pub trucks: &'a Table,
-    pub cycles: &'a Table,
+    /// None only with roads.
+    pub cycles: Option<&'a Table>,
     pub processes: &'a Table,
     pub equipment: Option<&'a Table>,
     /// The dumps its loads go to (0139), for the cycles that say which.
     pub dumps: Option<&'a Table>,
     pub share: TruckShare,
+    /// What the cycles no row gives are worked out from, and those worked out before, if any.
+    pub roads: Option<RoadTables<'a>>,
+    pub kept: Option<&'a Hauls>,
 }
 
 /// A scenario's trucks worked out against its table, its tasks and its units.
@@ -268,6 +276,8 @@ pub struct Haulage {
     rows: Vec<CycleRow>,
     /// For each unit and process, the cycles rows that name them, in the table's order.
     rows_of: Vec<Vec<Vec<usize>>>,
+    /// The cycles worked out from the roads.
+    pub hauls: Option<Hauls>,
     to: Destinations,
     line: Timeline,
 }
@@ -280,6 +290,11 @@ struct Destinations {
     sets: Vec<(Vec<Option<usize>>, usize)>,
     /// Each task's; empty where nothing goes to a dump.
     of: Vec<u32>,
+    /// With roads, for each set its first line's dump blocks, by the lot each is in: the block that stands for it, and those.
+    first: Vec<Vec<(usize, Vec<u32>)>>,
+    /// The tasks tipped that have a time to nowhere they may go on any day, and the dump blocks some line may use that no
+    /// road comes to and no row gives a time to.
+    unreached: (Vec<usize>, Vec<usize>),
 }
 
 impl Destinations {
@@ -295,6 +310,7 @@ struct FleetRows {
     calendar: String,
     waste: Option<f64>,
     coal: Option<f64>,
+    cycle: FleetCycle,
     /// How many from a day on, with the row that says so; no day is from the start.
     counts: Vec<(Option<NaiveDate>, f64, usize)>,
 }
@@ -319,6 +335,17 @@ fn fleet_rows(table: &Table, calendars: &Calendars) -> Result<Vec<FleetRows>, St
             .collect()
     };
     let (waste, coal) = (loads("waste")?, loads("coal")?);
+    let given = |name: &str, says: &str, right: fn(f64) -> bool| -> Result<Vec<Option<f64>>, String> {
+        let Some(c) = optional(table, name) else { return Ok(vec![None; table.rows()]) };
+        let cell = |(r, (x, w)): (usize, (Option<f64>, String))| match x {
+            None if w.is_empty() => Ok(None),
+            Some(x) if x.is_finite() && right(x) => Ok(Some(x)),
+            _ => Err(format!("trucks row {}: {name} is {w:?}, {says}", r + 1)),
+        };
+        numbers(c).into_iter().zip(words(c)).enumerate().map(cell).collect()
+    };
+    let fixed = given(FIXED_COLUMN, "the minutes to load, spot, tip and queue, 0 or more", |x| x >= 0.0)?;
+    let factor = given(FACTOR_COLUMN, "what sets a cycle to the site's, such as 0.85: above 0 and up to 2", |x| x > 0.0 && x <= 2.0)?;
     let mut out: Vec<FleetRows> = Vec::new();
     for r in 0..table.rows() {
         let what = format!("trucks row {}", r + 1);
@@ -332,7 +359,7 @@ fn fleet_rows(table: &Table, calendars: &Calendars) -> Result<Vec<FleetRows>, St
         let count = trucks[r].filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| format!("{what}: trucks is {:?}, how many there are, 0 or more", trucks_words[r]))?;
         let day = maybe_date(&from[r], &what)?;
         let at = out.iter().position(|f| f.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
-            out.push(FleetRows { name: name.clone(), calendar: String::new(), waste: None, coal: None, counts: Vec::new() });
+            out.push(FleetRows { name: name.clone(), calendar: String::new(), waste: None, coal: None, cycle: FleetCycle::default(), counts: Vec::new() });
             out.len() - 1
         });
         let f = &mut out[at];
@@ -351,6 +378,14 @@ fn fleet_rows(table: &Table, calendars: &Calendars) -> Result<Vec<FleetRows>, St
         for (load, given, held) in [("waste", waste[r], &mut f.waste), ("coal", coal[r], &mut f.coal)] {
             match (*held, given) {
                 (Some(a), Some(b)) if a != b => return Err(format!("{what}: a truck of {} carries {a} of {load} above. Trucks that carry {b} are another fleet", f.name)),
+                (None, Some(_)) => *held = given,
+                _ => {}
+            }
+        }
+        f.cycle.waste = f.waste.is_some();
+        for (name, given, held) in [(FIXED_COLUMN, fixed[r], &mut f.cycle.fixed), (FACTOR_COLUMN, factor[r], &mut f.cycle.factor)] {
+            match (*held, given) {
+                (Some(a), Some(b)) if a != b => return Err(format!("{what}: {name} of {} is {a} above and {b} here, and it's the same whole life long", f.name)),
                 (None, Some(_)) => *held = given,
                 _ => {}
             }
@@ -451,9 +486,6 @@ fn cycle_rows(table: &Table, scheduled: &Table, dumps: Option<&Table>, processes
         }
         out.push(((who[r].clone(), process), CycleRow { row: r + 1, from, to, minutes, keeps, field, dump }));
     }
-    if out.is_empty() {
-        return Err("the cycles table has no rows for the processes worked".into());
-    }
     Ok(out)
 }
 
@@ -462,8 +494,9 @@ impl Haulage {
     /// clocks from its first day.
     #[allow(clippy::too_many_arguments)]
     pub fn read(t: TruckTables<'_>, scheduled: &Table, plan: &Plan, off: &[String], fleet: &Fleet, calendars: &Calendars, downtime: &[Downtime], start: NaiveDate) -> Result<Haulage, (Part, String)> {
-        let fleets: Vec<TruckFleet> = fleet_rows(t.trucks, calendars)
-            .map_err(|e| (Part::Trucks, e))?
+        let rows = fleet_rows(t.trucks, calendars).map_err(|e| (Part::Trucks, e))?;
+        let cycles: Vec<(String, FleetCycle)> = rows.iter().map(|f| (f.name.clone(), f.cycle)).collect();
+        let fleets: Vec<TruckFleet> = rows
             .into_iter()
             .map(|f| {
                 let calendar = calendars.named(&f.calendar).expect("read with its calendar");
@@ -508,10 +541,14 @@ impl Haulage {
         places.sort_by(f64::total_cmp);
         places.dedup();
 
-        let read = cycle_rows(t.cycles, scheduled, t.dumps, &plan.processes, off, fleet).map_err(|e| (Part::Cycles, e))?;
+        let hauls = t.roads.map(|r| Hauls::read(r, &cycles, start, t.kept)).transpose()?;
+        let read = t.cycles.map_or(Ok(Vec::new()), |c| cycle_rows(c, scheduled, t.dumps, &plan.processes, off, fleet)).map_err(|e| (Part::Cycles, e))?;
+        if read.is_empty() && hauls.is_none() {
+            return Err((Part::Cycles, "the cycles table has no rows for the processes worked".into()));
+        }
         let fits = |u: usize, p: usize, (who, process): &Named| (who.is_empty() || fleet.units[u].is(who)) && process.is_none_or(|x| x == p);
         let rows_of = (0..fleet.units.len()).map(|u| (0..plan.processes.len()).map(|p| (0..read.len()).filter(|&i| fits(u, p, &read[i].0)).collect()).collect()).collect();
-        Ok(Haulage { fleets, places, share: t.share, loads, uses, own, fewest, rows: read.into_iter().map(|r| r.1).collect(), rows_of, to: Destinations::default(), line: Timeline { start } })
+        Ok(Haulage { fleets, places, share: t.share, loads, uses, own, fewest, rows: read.into_iter().map(|r| r.1).collect(), rows_of, hauls, to: Destinations::default(), line: Timeline { start } })
     }
 
     /// The same with where each task's loads may go, so its cycle times are looked for there.
@@ -538,25 +575,90 @@ impl Haulage {
                         near = all.len();
                     }
                 }
+                if self.hauls.is_some() {
+                    let mut lots: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
+                    for &b in lines.first().map_or(&[][..], |l| &dumps.line_blocks()[*l as usize]) {
+                        lots.entry(like[b as usize]).or_default().push(b);
+                    }
+                    to.first.push(lots.into_iter().collect());
+                }
                 to.sets.push(if all.is_empty() { (vec![None], 1) } else { (all, near) });
                 to.sets.len() as u32 - 1
             });
             to.of.push(set);
         }
         self.to = to;
+        self.to.unreached = self.unreached(dumps, plan);
         self
+    }
+
+    /// What no road and no cycles row takes a load to or from ([`Destinations::unreached`]).
+    fn unreached(&self, dumps: &Dumps, plan: &Plan) -> (Vec<usize>, Vec<usize>) {
+        let Some(hauls) = &self.hauls else { return Default::default() };
+        let typed = |t: usize| self.rows_of.iter().any(|of| of[plan.tasks[t].process].iter().any(|&i| self.to.of(t).0.iter().any(|b| self.rows[i].fits(plan.tasks[t].row, *b))));
+        let mut by: BTreeMap<&[u32], Vec<usize>> = BTreeMap::new();
+        for t in (0..plan.tasks.len()).filter(|&t| dumps.tipped(t) && self.loads[plan.tasks[t].process].is_some() && !typed(t)) {
+            by.entry(dumps.lines(t)).or_default().push(t);
+        }
+        let mut tasks = Vec::new();
+        for (lines, of) in by {
+            let to: BTreeSet<u32> = lines.iter().flat_map(|&l| dumps.line_blocks()[l as usize].iter().copied()).collect();
+            let rows: Vec<usize> = of.iter().map(|&t| plan.tasks[t].row).collect();
+            let reached = hauls.reached(&rows, &to.into_iter().collect::<Vec<_>>());
+            tasks.extend(of.into_iter().zip(reached).filter(|x| !x.1).map(|x| x.0));
+        }
+        tasks.sort_unstable();
+        let used: BTreeSet<u32> = dumps.line_blocks().iter().flatten().copied().collect();
+        (tasks, used.into_iter().map(|b| b as usize).filter(|&b| !self.has_way(b)).collect())
+    }
+
+    /// Whether some road comes to a dump block, or some cycles row gives a time to it, on some day; so with no roads, always.
+    pub(crate) fn has_way(&self, dump: usize) -> bool {
+        self.hauls.as_ref().is_none_or(|h| h.meets_dump(dump)) || self.rows.iter().any(|r| r.dump.as_ref().is_none_or(|d| d[dump]))
+    }
+
+    /// Whether a unit's cycles to a dump are worked out from the roads where no row gives one.
+    fn works(&self, unit: usize) -> bool {
+        matches!(self.uses[unit], Uses::Fleet(f) if self.hauls.as_ref().is_some_and(|h| h.works(f)))
+    }
+
+    /// The clock hours what a load may use changes with the roads or the cycles table; none with no roads, where a dump
+    /// needs no time to be used.
+    pub(crate) fn changes(&self) -> Vec<f64> {
+        let Some(h) = &self.hauls else { return Vec::new() };
+        h.changes().chain(self.rows.iter().flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten()).map(|d| self.line.hours_at(d)).filter(|h| *h > 0.0).collect()
+    }
+
+    /// Whether a unit can't take a task to a dump block now for want of a road: only where its cycles are worked out.
+    pub(crate) fn no_road(&self, unit: usize, task: &Task, at: f64, to: usize) -> bool {
+        self.needs_road(unit, task) && self.minutes_to(unit, task, at, to).is_none()
+    }
+
+    /// Whether a unit on a task can only use dumps there's a time to.
+    pub(crate) fn needs_road(&self, unit: usize, task: &Task) -> bool {
+        self.loads[task.process].is_some() && self.works(unit)
     }
 
     /// Whether a cycle time may depend on the dump.
     pub(crate) fn by_dump(&self) -> bool {
-        self.rows.iter().any(|r| r.dump.is_some())
+        self.hauls.is_some() || self.rows.iter().any(|r| r.dump.is_some())
     }
 
     /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block.
     pub(crate) fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
         self.loads[task.process]?;
         let Uses::Fleet(_) = self.uses[unit] else { return None };
-        self.row_for(unit, task, self.line.at(at).date(), Some(to))?.minutes(task.row)
+        self.time(unit, task, self.line.at(at).date(), Some(to)).map(|t| t.0)
+    }
+
+    /// How long a cycle takes for a unit on a task started on a day, tipped at a dump block if it's tipped at one, and the
+    /// cycles row that says so; none for one worked out from the roads.
+    fn time(&self, unit: usize, task: &Task, day: NaiveDate, to: Option<usize>) -> Option<(f64, Option<usize>)> {
+        let typed = self.row_for(unit, task, day, to).and_then(|r| Some((r.minutes(task.row)?, Some(r.row))));
+        typed.or_else(|| {
+            let Uses::Fleet(fleet) = self.uses[unit] else { return None };
+            Some((self.hauls.as_ref()?.minutes(fleet, day, task.row, to?)?, None))
+        })
     }
 
     /// These trucks with one fleet a steady number from start to finish, whatever its rows say.
@@ -610,14 +712,13 @@ impl Haulage {
         let load = self.loads[task.process]?;
         let Uses::Fleet(fleet) = self.uses[unit] else { return None };
         let carries = self.fleets[fleet].carries(load)?;
-        let row = self.row_for(unit, task, self.line.at(at).date(), to)?;
-        let minutes = row.minutes(task.row)?;
+        let (minutes, row) = self.time(unit, task, self.line.at(at).date(), to)?;
         let rank = self.own[unit].unwrap_or(load.priority());
         let place = self.places.iter().position(|p| *p == rank).expect("every place is listed");
         let trucks = rate / carries * minutes / 60.0;
         // A block that wants fewer than its unit's fewest is worth digging with all it wants.
         let least = self.fewest[unit].filter(|_| self.share == TruckShare::Soonest).map_or(0.0, |f| (f / trucks).min(1.0));
-        Some(Haul { fleet, priority: rank, place, minutes, row: row.row, trucks, least })
+        Some(Haul { fleet, priority: rank, place, minutes, row, trucks, least })
     }
 
     /// When each task is needed by, and the line that puts them in, from a run with no limit (`free`, in the order it
@@ -698,7 +799,9 @@ impl Haulage {
     pub fn no_times(&self, plan: &Plan, reach: &Reach) -> Vec<NoTime> {
         let mut none: BTreeMap<(usize, NaiveDate), NoTime> = BTreeMap::new();
         for (t, task) in plan.tasks.iter().enumerate().filter(|(_, task)| self.loads[task.process].is_some()) {
-            for u in Self::diggers(reach, t).filter(|&u| matches!(self.uses[u], Uses::Fleet(_))) {
+            // What's tipped by roads goes only where they take it: what they take nowhere is said with them.
+            let tipped = self.to.of(t).0[0].is_some();
+            for u in Self::diggers(reach, t).filter(|&u| matches!(self.uses[u], Uses::Fleet(_)) && !(tipped && self.works(u))) {
                 let Some(from) = self.gap(u, t, task) else { continue };
                 let at = none.entry((task.process, from)).or_insert_with(|| NoTime { process: task.process, from, tasks: Vec::new(), units: Vec::new() });
                 if at.tasks.last() != Some(&t) {
@@ -732,6 +835,8 @@ impl Haulage {
     /// What each unit loads, a row a unit and process, in the fleet's order.
     pub fn loading(&self, plan: &Plan, reach: &Reach) -> Vec<Loading> {
         let mut out = Vec::new();
+        // The quickest worked out to each lot of a first line's dumps, by the fleet and the lot, as they're asked for.
+        let mut quickest: BTreeMap<(usize, usize, usize), Vec<Option<f64>>> = BTreeMap::new();
         for (u, steps) in reach.steps.iter().enumerate().filter(|(u, _)| self.uses[*u] != Uses::None) {
             // Of each process: its quantity, its hours, and its quantity × minutes, none once a block has no time.
             let mut of: BTreeMap<usize, (f64, f64, Option<f64>)> = BTreeMap::new();
@@ -743,7 +848,22 @@ impl Haulage {
                 let at = of.entry(task.process).or_insert((0.0, 0.0, Some(0.0)));
                 // The nearest of the dumps the first line that fits it sends it to.
                 let (to, near) = self.to.of(*t);
-                let minutes = to[..near].iter().map(|b| self.row_for(u, task, self.line.start, *b).and_then(|r| r.minutes(task.row))).reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b))).flatten();
+                let worked = if let (Uses::Fleet(f), true, Some(&set), Some(hauls)) = (self.uses[u], self.works(u), self.to.of.get(*t), &self.hauls) { Some((f, set as usize, hauls)).filter(|_| to[0].is_some()) } else { None };
+                let minutes = if let Some((f, set, hauls)) = worked {
+                    let lots = self.to.first[set].iter().enumerate();
+                    let least = lots.filter_map(|(k, (rep, dumps))| {
+                        self.row_for(u, task, self.line.start, Some(*rep)).and_then(|r| r.minutes(task.row)).or_else(|| {
+                            let of = quickest.entry((f, set, k)).or_insert_with(|| {
+                                let from = hauls.quickest(f, self.line.start, dumps).expect("its cycles are worked out");
+                                (0..plan.words.len()).map(from).collect()
+                            });
+                            of[task.row]
+                        })
+                    });
+                    least.min_by(f64::total_cmp)
+                } else {
+                    to[..near].iter().map(|b| self.row_for(u, task, self.line.start, *b).and_then(|r| r.minutes(task.row))).reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b))).flatten()
+                };
                 *at = (at.0 + task.quantity, at.1 + task.quantity / fit.rate, at.2.zip(minutes).map(|(sum, m)| sum + task.quantity * m));
             }
             let fleet = if let Uses::Fleet(f) = self.uses[u] { Some(f) } else { None };
@@ -821,6 +941,38 @@ impl Haulage {
             TruckShare::Soonest => format!("Fewest worth running with: {}.", each.join(", ")),
             TruckShare::Evenly => format!("The fewest trucks given ({}) are only used where trucks go to the waste needed soonest.", each.join(", ")),
         })
+    }
+
+    /// The roads and what they don't take a load to or from, `place` the tasks in filter words; whether that's nothing. None
+    /// with no roads.
+    pub fn roads_said(&self, plan: &Plan, dumps: Option<&Dumps>, place: impl Fn(&[usize]) -> String) -> Option<(bool, String)> {
+        use crate::setup::amount;
+        let hauls = self.hauls.as_ref()?;
+        let mut out = vec![hauls.said()];
+        let typed: Vec<&str> = self.fleets.iter().enumerate().filter(|(f, x)| x.waste.is_some() && !hauls.works(*f)).map(|(_, x)| x.name.as_str()).collect();
+        if !typed.is_empty() {
+            out.push(format!("No truck speeds for {}, so only its typed times count.", typed.join(", ")));
+        }
+        let Some(dumps) = dumps else {
+            out.push("Only what goes to a dump is worked out, and nothing does.".into());
+            return Some((true, out.join(" ")));
+        };
+        let (tasks, blocks) = &self.to.unreached;
+        let several = |n: usize, one: &str| format!("{} {one}{}", amount(n as f64), if n == 1 { "" } else { "s" });
+        if !tasks.is_empty() {
+            let (gone, _) = hauls.unplaced(&tasks.iter().map(|&t| plan.tasks[t].row).collect::<Vec<_>>());
+            let why = if gone > 0 { format!(", {} with no solid to say where {}", several(gone, "of them").trim_end_matches('s'), if gone == 1 { "it is" } else { "they are" }) } else { String::new() };
+            out.push(format!("No road takes {} to any dump {} may go to{why}: {}.", several(tasks.len(), "waste task"), if tasks.len() == 1 { "it" } else { "they" }, place(tasks)));
+        }
+        if !blocks.is_empty() {
+            let first: Vec<String> = blocks.iter().take(3).map(|&b| dumps.block_words(b)).collect();
+            let more = if blocks.len() > 3 { format!(" and {} more", amount((blocks.len() - 3) as f64)) } else { String::new() };
+            out.push(format!("No road comes to {}: {}{more}.", several(blocks.len(), "dump block"), first.join(", ")));
+        }
+        if tasks.is_empty() && blocks.is_empty() {
+            out.push("They take every block of waste to a dump.".into());
+        }
+        Some((tasks.is_empty() && blocks.is_empty(), out.join(" ")))
     }
 
     /// The fleets and what loads them, in a sentence each.
@@ -982,6 +1134,8 @@ pub const WANTED: &str = "Trucks wanted";
 pub const HOURS: &str = "Truck hours";
 pub const WAITED: &str = "Waiting for trucks";
 /// And where the trucks went by what's needed soonest, each task's own place in line (1 first) and when it was needed by.
+/// Whether a cycle was typed or worked out from the roads, where there are any.
+pub const CYCLE_BY: &str = "Cycle from";
 pub const IN_LINE: &str = "Place in line";
 pub const NEEDED: &str = "Needed by";
 pub const NEEDED_HOUR: &str = "Needed by hour";
@@ -992,11 +1146,15 @@ pub fn truck_columns(haulage: &Haulage, events: &[Event]) -> Vec<TableColumn> {
         TableColumn::text(FLEET, events.iter().map(|e| e.haul.as_ref().map(|h| haulage.fleets[h.fleet].name.clone())).collect()),
         TableColumn::number(PLACE, "", of(&|_, h| h.priority)),
         TableColumn::number("Cycle time", "min", of(&|_, h| h.minutes)),
-        TableColumn::number("Cycles row", "", of(&|_, h| h.row as f64)),
+        TableColumn::number("Cycles row", "", events.iter().map(|e| e.haul.and_then(|h| h.row).map(|r| r as f64)).collect()),
         TableColumn::number(WANTED, "", of(&|_, h| h.trucks)),
         TableColumn::adding(HOURS, "h", FieldRule::AddsUp, of(&|e, h| e.worked * h.trucks)),
         TableColumn::adding(WAITED, "h", FieldRule::AddsUp, of(&|e, _| e.waited)),
     ];
+    if haulage.hauls.is_some() {
+        let by = |h: Haul| if h.row.is_some() { "Typed" } else { "Roads" };
+        columns.insert(4, TableColumn::text(CYCLE_BY, events.iter().map(|e| e.haul.map(|h| by(h).into())).collect()));
+    }
     if events.iter().any(|e| e.needed.is_some()) {
         columns.push(TableColumn::number(IN_LINE, "", of(&|_, h| h.place as f64 + 1.0)));
         columns.push(TableColumn::text(NEEDED, events.iter().map(|e| e.needed.map(|t| when(haulage.line.at(t)))).collect()));

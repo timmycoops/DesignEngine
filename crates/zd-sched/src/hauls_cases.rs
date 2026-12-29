@@ -17,7 +17,7 @@ fn road(name: &str, points: &[[f64; 3]]) -> Road {
 fn travel(roads: Vec<Road>, from: [f64; 3], to: [f64; 3]) -> Option<f64> {
     let net = Network::new(roads).unwrap();
     let open = net.open(&vec![true; net.roads.len()]);
-    open.times(&speeds()).there_and_back(&open.access(from), &open.access(to))
+    open.times(&speeds()).there_and_back(&net.access(from), &net.access(to))
 }
 
 fn flat(metres: f64) -> f64 {
@@ -49,11 +49,10 @@ fn the_plans_haul_takes_12_27_minutes() {
 fn a_bench_meets_a_road_at_its_own_level() {
     let ramp = || road("Ramp", &[[0.0, 0.0, 0.0], [500.0, 0.0, 40.0]]);
     let net = Network::new(vec![ramp()]).unwrap();
-    let open = net.open(&[true]);
     // Beside the top of it, 40 m down: the nearest it gets is where the ramp is 5 m up.
-    let a = open.access([500.0, 100.0, 0.0]);
+    let a = net.access([500.0, 100.0, 0.0]);
     assert!(a.len() == 1 && (a[0].t - 0.125).abs() < NEAR && (a[0].metres - 437.5f64.hypot(100.0)).abs() < NEAR, "{a:?}");
-    assert!(open.access([0.0, 0.0, 60.0]).is_empty());
+    assert!(net.access([0.0, 0.0, 60.0]).is_empty());
     assert_eq!(travel(vec![ramp()], [0.0, 0.0, 60.0], [0.0, 0.0, 0.0]), None);
 }
 
@@ -67,11 +66,11 @@ fn the_quickest_way_through_the_roads_open() {
     let (from, to) = ([0.0, 0.0, 0.0], [1000.0, 0.0, 0.0]);
     for (open, metres) in [([true, true], 2000.0), ([true, false], 3000.0)] {
         let o = net.open(&open);
-        is(o.times(&speeds()).there_and_back(&o.access(from), &o.access(to)), flat(metres));
+        is(o.times(&speeds()).there_and_back(&net.access(from), &net.access(to)), flat(metres));
     }
     let o = net.open(&[false, true]);
-    assert_eq!(o.access(from).len(), 1);
-    is(o.times(&speeds()).there_and_back(&o.access([5.0, 500.0, 0.0]), &o.access([1000.0, 500.0, 0.0])), flat(995.0));
+    assert!(net.access(from).len() == 2 && o.lot == [None, Some(1)]);
+    is(o.times(&speeds()).there_and_back(&net.access([5.0, 500.0, 0.0]), &net.access([1000.0, 500.0, 0.0])), flat(995.0));
 }
 
 /// Roads that cross join at the crossing, unless one passes over the other.
@@ -109,6 +108,29 @@ fn a_limit_and_a_soft_road() {
     assert_eq!((speeds().at(12.0, true), speeds().at(-12.0, false)), (14.0, 34.0));
 }
 
+/// The quickest of many dumps from anywhere, worked out once, is the least of them one at a time, on roads that climb, a
+/// lot of them apart from the rest.
+#[test]
+fn the_quickest_of_many_is_the_least_of_each() {
+    let net = Network::new(vec![
+        road("Ramp", &[[0.0, 0.0, 0.0], [300.0, 50.0, 24.0], [900.0, 80.0, 30.0]]),
+        Road { limit: Some(18.0), ..road("Round", &[[0.0, 0.0, 0.0], [200.0, 600.0, 6.0], [900.0, 80.0, 30.0]]) },
+        road("Apart", &[[2000.0, 0.0, 0.0], [2600.0, 0.0, 30.0]]),
+    ])
+    .unwrap();
+    let at = |i: usize, n: usize| net.access([(i * n % 2700) as f64, (i * n * 7 % 700) as f64, (i * 13 % 34) as f64]);
+    let dumps: Vec<_> = (0..60).map(|i| at(i, 1301)).collect();
+    for open in [[true; 3], [true, false, true], [false, true, false]] {
+        let times = net.open(&open).times(&speeds());
+        let quickest = times.quickest(dumps.iter().map(Vec::as_slice));
+        for from in (0..200).map(|i| at(i, 947)) {
+            let each = dumps.iter().filter_map(|d| times.there_and_back(&from, d)).min_by(f64::total_cmp);
+            let one = quickest.from(&from);
+            assert!(each.is_some() == one.is_some() && each.zip(one).is_none_or(|(a, b)| (a - b).abs() < NEAR), "{one:?}, one at a time {each:?}");
+        }
+    }
+}
+
 #[test]
 fn speeds_and_roads_that_cant_be_read_are_refused() {
     assert!(Speeds::new(vec![]).unwrap_err().contains("no truck speeds"));
@@ -131,10 +153,14 @@ fn time_a_large_network() {
     let times = open.times(&speeds());
     println!("every way {} ms", at.elapsed().as_millis());
     let at = Instant::now();
-    let place = |i: usize, n: usize| open.access([(i * 7919 % 7200) as f64, (i * n % 3800) as f64, 0.0]);
+    let place = |i: usize, n: usize| net.access([(i * 7919 % 7200) as f64, (i * n % 3800) as f64, 0.0]);
     let digs: Vec<_> = (0..100_000).map(|i| place(i, 104_729)).collect();
     let dumps: Vec<_> = (0..10_000).map(|i| place(i, 1_299_709)).collect();
     println!("110,000 places on the roads {} ms", at.elapsed().as_millis());
+    let at = Instant::now();
+    let quickest = times.quickest(dumps.iter().map(Vec::as_slice));
+    let least: f64 = digs.iter().map(|d| quickest.from(d).unwrap()).sum();
+    println!("the quickest dump of each block {} ms, {:.2} minutes each", at.elapsed().as_millis(), least / 1e5);
     let at = Instant::now();
     let sum: f64 = (0..1_000_000).map(|i| times.there_and_back(&digs[i % 100_000], &dumps[i * 31 % 10_000]).unwrap()).sum();
     println!("a million hauls {} ms, {:.2} minutes each", at.elapsed().as_millis(), sum / 1e6);

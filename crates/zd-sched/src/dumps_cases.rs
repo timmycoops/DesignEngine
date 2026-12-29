@@ -14,7 +14,7 @@ use crate::trucks_cases::{Case, HOUR, Ran, case};
 const CUBE: f64 = 1e-6;
 
 /// Dump blocks: `strip`, `lift`, their room in m³ and their level.
-fn dumps(of: &[(&str, &str, f64, f64)]) -> Table {
+pub(crate) fn dumps(of: &[(&str, &str, f64, f64)]) -> Table {
     let text = |name: &str, f: &dyn Fn(&(&str, &str, f64, f64)) -> String| TableColumn::text(name, of.iter().map(|x| Some(f(x))).collect());
     let mut t = Table {
         columns: vec![
@@ -30,17 +30,17 @@ fn dumps(of: &[(&str, &str, f64, f64)]) -> Table {
 }
 
 /// EX1 on strips of waste, plenty of trucks and no limit, all of it to these dumps.
-fn dumped(waste: &[f64], of: &[(&str, &str, f64, f64)]) -> Case {
+pub(crate) fn dumped(waste: &[f64], of: &[(&str, &str, f64, f64)]) -> Case {
     let strips: Vec<(f64, f64)> = waste.iter().map(|w| (*w, 0.0)).collect();
     Case { limit: false, dumps: Some(dumps(of)), tips: vec![[""; 7]], ..case(&strips, "50") }
 }
 
-fn near(a: f64, b: f64) -> bool {
+pub(crate) fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < HOUR
 }
 
 /// The pieces dug: the task's strip, the dump block, start, finish, BCM and the hours stood before it.
-fn pieces(r: &Ran) -> Vec<(String, String, f64, f64, f64, f64)> {
+pub(crate) fn pieces(r: &Ran) -> Vec<(String, String, f64, f64, f64, f64)> {
     let of = |e: &Event| {
         let to = e.tip.map_or(String::new(), |t| r.at.dumps.as_ref().unwrap().block_words(t.block));
         (r.at.plan.words[r.at.plan.tasks[e.task].row][0].clone(), to, e.start, e.finish, e.quantity, e.stood)
@@ -48,7 +48,7 @@ fn pieces(r: &Ran) -> Vec<(String, String, f64, f64, f64, f64)> {
     r.s.events.iter().map(of).collect()
 }
 
-fn are(r: &Ran, hand: &[(&str, &str, f64, f64, f64, f64)]) {
+pub(crate) fn are(r: &Ran, hand: &[(&str, &str, f64, f64, f64, f64)]) {
     let got = pieces(r);
     let same = |g: &(String, String, f64, f64, f64, f64), h: &(&str, &str, f64, f64, f64, f64)| g.0 == h.0 && g.1 == h.1 && near(g.2, h.2) && near(g.3, h.3) && (g.4 - h.4).abs() < CUBE && near(g.5, h.5);
     assert!(got.len() == hand.len() && got.iter().zip(hand).all(|(g, h)| same(g, h)), "{got:?}\nby hand {hand:?}");
@@ -56,7 +56,7 @@ fn are(r: &Ran, hand: &[(&str, &str, f64, f64, f64, f64)]) {
 
 /// Everything that must hold however the dumps are filled: what's dug at its swell is what's in them, none holds more than
 /// its room, nothing goes in one before it opens, and none opens before what it waits for is dug or full.
-fn holds(r: &Ran) {
+pub(crate) fn holds(r: &Ran) {
     let d = r.at.dumps.as_ref().expect("dumps");
     let mut sent = vec![0.0; d.room.len()];
     for e in &r.s.events {

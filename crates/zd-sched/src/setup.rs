@@ -19,6 +19,7 @@ use crate::before::Gaps;
 use crate::names::name_rows_from_table;
 use crate::sets::set_rows_from_table;
 use crate::dumps::{DumpTables, Dumps};
+use crate::roads::{Ground, RoadTables};
 use crate::trucks::{Haulage, TruckShare, TruckTables, fleet_names};
 use crate::tasks::{Looped, Naming, Plan, plan_tasks_checked, refused_by_dependencies};
 
@@ -57,6 +58,11 @@ pub struct SetupTables<'a> {
     pub dumps: Option<&'a Table>,
     pub tips: Option<&'a Table>,
     pub releases: Option<&'a Table>,
+    /// The roads and truck speeds (0139), if any, and where the roads, the blocks and the dumps are: with them, a load's cycle to
+    /// a dump is worked out wherever the cycles table doesn't give one.
+    pub roads: Option<&'a Table>,
+    pub speeds: Option<&'a Table>,
+    pub ground: Option<&'a Arc<Ground>>,
 }
 
 /// The part of the setup a check line is about.
@@ -78,6 +84,8 @@ pub enum Part {
     Dumps,
     Tips,
     Releases,
+    Roads,
+    Speeds,
 }
 
 impl Part {
@@ -99,6 +107,8 @@ impl Part {
             Part::Dumps => "dumps",
             Part::Tips => "tips",
             Part::Releases => "releases",
+            Part::Roads => "roads",
+            Part::Speeds => "speeds",
         }
     }
 }
@@ -334,6 +344,7 @@ const IDLE: &str = "Units no row gives a task";
 const CAPACITY: &str = "Capacity, the first year";
 const TRUCKS: &str = "Trucks and cycle times";
 const DUMPS: &str = "Dumps and what goes to them";
+const ROADS: &str = "Roads and worked-out cycle times";
 
 /// Where each row of the scheduled table is in plan, asked for once its tasks are made.
 pub type Centres<'a> = dyn Fn(&Plan) -> Vec<Option<[f64; 2]>> + 'a;
@@ -377,6 +388,8 @@ pub struct CheckBase {
     dumps: Option<Result<Arc<Dumps>, (Part, String)>>,
     /// Why nothing does, where it looks as if it's meant to.
     no_dumps: Option<(Part, &'static str)>,
+    /// Why no cycle time is worked out, where it has roads.
+    no_hauls: Option<(Part, &'static str)>,
 }
 
 /// A schedule's first day: the earliest of the calendars its units use.
@@ -529,10 +542,20 @@ impl CheckBase {
         };
 
         // The trucks: with the limit on, both tables are needed; with it off, they're read once there are both.
-        let haulage = match (s.trucks, s.cycles) {
-            (Some(trucks), Some(cycles)) if s.truck_limit || (trucks.rows() > 0 && cycles.rows() > 0) => match (&processes, &plan, &fleet, &calendars, &downtime) {
+        let roads = match (s.roads.filter(|t| t.rows() > 0), s.speeds.filter(|t| t.rows() > 0), s.ground) {
+            (Some(roads), Some(speeds), Some(ground)) => Some(RoadTables { roads, speeds, ground }),
+            _ => None,
+        };
+        let no_hauls = match (s.roads.filter(|t| t.rows() > 0), roads, s.trucks.filter(|t| t.rows() > 0)) {
+            (Some(_), None, _) => Some((Part::Speeds, "It has roads and no truck speeds, so no cycle time is worked out.")),
+            (Some(_), _, None) => Some((Part::Trucks, "It has roads and no trucks to go on them, so no cycle time is worked out.")),
+            _ => None,
+        };
+        let earlier = kept.and_then(|k| k.haulage.as_ref()?.as_ref().ok()).and_then(|h| h.hauls.as_ref());
+        let haulage = match (s.trucks, s.cycles.filter(|c| roads.is_none() || c.rows() > 0)) {
+            (Some(trucks), cycles) if (cycles.is_some() || roads.is_some()) && (s.truck_limit || trucks.rows() > 0 && (roads.is_some() || cycles.is_some_and(|c| c.rows() > 0))) => match (&processes, &plan, &fleet, &calendars, &downtime) {
                 (Ok((_, off, _)), Ok(plan), Ok(fleet), Ok(cals), Ok(down)) => {
-                    let tables = TruckTables { trucks, cycles, processes: s.processes, equipment: s.equipment, dumps: s.dumps, share: s.truck_share };
+                    let tables = TruckTables { trucks, cycles, processes: s.processes, equipment: s.equipment, dumps: s.dumps, share: s.truck_share, roads, kept: earlier };
                     let read = Haulage::read(tables, table, plan, off, fleet, cals, down, first_day(fleet, cals));
                     Some(read.map(|h| if let Some(Ok(d)) = &dumps { h.tipping(d, plan) } else { h }).map(Arc::new))
                 }
@@ -543,7 +566,7 @@ impl CheckBase {
             _ => None,
         };
 
-        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, groups: grouped.unwrap_or_default(), plan, looped, assign, haulage, truck_limit: s.truck_limit, dumps, no_dumps }
+        CheckBase { lines, processes, calendars, downtime, fleet, with_groups, groups: grouped.unwrap_or_default(), plan, looped, assign, haulage, truck_limit: s.truck_limit, dumps, no_dumps, no_hauls }
     }
 
     /// The check with these paths: the lines a run and the setup page read, and what a run needs when nothing refuses.
@@ -638,9 +661,10 @@ impl CheckBase {
         });
 
         // Its trucks: with the limit on anything missing refuses a run; with it off it's only said.
-        let haulage = self.haulage.as_ref().map(|h| {
-            h.clone().and_then(|h| h.missing(plan, fleet, &reach, |tasks| where_tasks(scheduled, plan, tasks).unwrap_or_else(|| format!("first {}", plan.task_words(tasks[0])))).map(|()| h))
-        });
+        // With roads and no limit they still say which dump is nearest, though something else has no time.
+        let place = |tasks: &[usize]| where_tasks(scheduled, plan, tasks).unwrap_or_else(|| format!("first {}", plan.task_words(tasks[0])));
+        let haulage = self.haulage.as_ref().map(|h| h.clone().and_then(|h| h.missing(plan, fleet, &reach, place).map(|()| h)));
+        let by_roads = self.haulage.as_ref().and_then(|h| h.as_ref().ok()).filter(|h| h.hauls.is_some());
         if let Some(h) = &haulage {
             lines.push(match h {
                 Ok(h) => {
@@ -652,8 +676,14 @@ impl CheckBase {
                     let fewest = h.fewest_said(fleet).map_or_else(String::new, |s| format!(" {s}"));
                     CheckLine { part: Part::Trucks, title: TRUCKS, ok: true, refuses: self.truck_limit, said: format!("{limited} {}{fewest}", h.said(plan)) }
                 }
-                Err((part, e)) => CheckLine { part: *part, title: TRUCKS, ok: false, refuses: self.truck_limit, said: if self.truck_limit { e.clone() } else { format!("{e} The truck limit is off, so a run goes ahead without them.") } },
+                Err((part @ (Part::Roads | Part::Speeds), e)) => line(*part, ROADS, Err(e.clone())),
+                Err((part, e)) => CheckLine { part: *part, title: TRUCKS, ok: false, refuses: self.truck_limit, said: if self.truck_limit { e.clone() } else if by_roads.is_some() { format!("{e} The truck limit is off, so a run goes ahead and doesn't count those.") } else { format!("{e} The truck limit is off, so a run goes ahead without them.") } },
             });
+        }
+        if let Some((ok, said)) = by_roads.and_then(|h| h.roads_said(plan, self.dumps.as_ref().and_then(|d| d.as_deref().ok()), place)) {
+            lines.push(CheckLine { part: Part::Roads, title: ROADS, ok, refuses: false, said });
+        } else if let Some((part, said)) = self.no_hauls {
+            lines.push(CheckLine { part, title: ROADS, ok: false, refuses: false, said: said.into() });
         }
 
         // Its dumps: once something goes to them, whatever doesn't read refuses a run.
@@ -693,7 +723,7 @@ impl CheckBase {
         lines.push(CheckLine { part: Part::Rates, title: CAPACITY, ok: true, refuses: false, said: cap.join(" ") });
 
         let unit_hours = fleet.units.iter().zip(&clocks).map(|(u, c)| (u.name.clone(), c.op_at(year))).collect();
-        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks, trucks_read: self.haulage.as_ref().and_then(|h| h.as_ref().ok().cloned()), haulage: haulage.and_then(Result::ok), truck_limit: self.truck_limit, dumps: self.dumps.as_ref().and_then(|d| d.as_ref().ok().cloned()) };
+        let prepared = Prepared { plan: plan.clone(), fleet: fleet.clone(), assign: assign.clone(), reach, line: Timeline { start }, clocks, trucks_read: self.haulage.as_ref().and_then(|h| h.as_ref().ok().cloned()), haulage: haulage.and_then(Result::ok).or_else(|| by_roads.filter(|_| !self.truck_limit).cloned()), truck_limit: self.truck_limit, dumps: self.dumps.as_ref().and_then(|d| d.as_ref().ok().cloned()) };
         let rules = rule_links(Some(&prepared.plan));
         Check { lines, plan: Some(prepared.plan.clone()), prepared: Some(prepared), looped: None, groups: self.groups.clone(), capacity, unit_hours, rules }
     }
@@ -743,7 +773,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -766,16 +796,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }
