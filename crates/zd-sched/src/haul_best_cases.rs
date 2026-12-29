@@ -187,7 +187,7 @@ fn all_at_once(r: &Ran, loads: &[Hauled]) -> f64 {
     all - x.iter().zip(&gain).map(|(x, g)| x * g).sum::<f64>()
 }
 
-/// How long the best of a large run takes, by month, quarter and year.
+/// How long the best of a large run takes: by month, and its first loads as whole runs.
 pub(crate) fn time_best(at: &crate::setup::Prepared, s: &crate::sequence::Sequenced) {
     let d = at.dumps.as_ref().unwrap();
     let of = |e: &crate::sequence::Event| {
@@ -197,12 +197,26 @@ pub(crate) fn time_best(at: &crate::setup::Prepared, s: &crate::sequence::Sequen
     let loads: Vec<Hauled> = s.events.iter().filter_map(of).collect();
     let opened: Vec<Option<f64>> = s.fills.iter().map(|f| f.opened).collect();
     let offers = Offers::new(d, at.haulage.as_ref().unwrap(), &at.plan, &opened);
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+    const MONTH: f64 = 730.0;
+    let n = (s.end() / MONTH).ceil() as usize;
+    let mut parts = vec![Vec::new(); n];
+    let mut spare = vec![d.room.clone(); n];
+    for (i, l) in loads.iter().enumerate() {
+        let k = (l.start / MONTH) as usize;
+        parts[k].push((i, 1.0));
+        spare[k..].iter_mut().for_each(|r| r[l.to] -= l.loose);
+    }
+    let t = std::time::Instant::now();
+    let all = crate::side_by_side(n, |k| offers.best_of(&loads, &parts[k], &spare[k], &Highs).unwrap());
+    let sum = |f: fn(&Best) -> f64| all.iter().map(f).sum::<f64>();
+    println!("  {} loads in {n} months: {:.0} truck hours, {:.0} at the least and no less than {:.0}, in {:.0} ms", loads.len(), sum(|b| b.hours), sum(|b| b.least), sum(|b| b.floor), ms(t));
     let (mut n, mut spare) = (0, d.room.clone());
-    for size in [1_250, 2_500, 5_000, 10_000] {
+    for size in [1_250, 2_500, 5_000] {
         loads[n..size].iter().for_each(|l| spare[l.to] -= l.loose);
         n = size;
         let t = std::time::Instant::now();
         let b = offers.best(&loads[..n], &spare, &Highs).unwrap();
-        println!("  the first {n} loads at once: {:.0} truck hours, {:.0} at the least and no less than {:.0}, {} moved, in {:.0} ms", b.hours, b.least, b.floor, b.moved.len(), t.elapsed().as_secs_f64() * 1e3);
+        println!("  the first {n} at once: {:.0} truck hours, {:.0} at the least and no less than {:.0}, in {:.0} ms", b.hours, b.least, b.floor, ms(t));
     }
 }

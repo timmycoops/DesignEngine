@@ -1,7 +1,7 @@
 // The sums behind the Hauls page (decision 0139, DH4), each worked by hand. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRoads, addSpeed, FIRST_SPEEDS, firstSpeeds, haulPeriods, haulRows, haulsLead, haulTotal, legWords, pointsOf, roadWords, routeLead, setTo, sideOf, travelOf, typedWords, wayWords } from '../src/panels/haulSums.ts';
+import { addRoads, addSpeed, bestLead, bestMonths, FIRST_SPEEDS, firstSpeeds, haulPeriods, haulRows, haulsLead, haulTotal, legWords, moveWords, overs, pointsOf, roadWords, routeLead, setTo, sideOf, travelOf, typedWords, wayWords } from '../src/panels/haulSums.ts';
 import { wordsOf } from '../src/panels/truckSums.ts';
 
 /** Two diggers over three months: EX1 100 loads of 12 minutes, 200 of 15 and none; EX2 none, 100 of 30 and 50 of 12. */
@@ -100,4 +100,16 @@ test("a fleet's fixed minutes and factor are from whichever of its rows says", (
   assert.deepEqual(setTo(t, '793F'), { fixed: '4.5', factor: '0.85' });
   assert.deepEqual(setTo(t, 'Ultra'), { fixed: '3', factor: '' });
   assert.deepEqual(setTo(table(['fleet'], [['793F']]), '793F'), { fixed: '', factor: '' });
+});
+
+test('how close a run was to the best, in words and by month', () => {
+  const s = (hours, least, floor = least) => ({ hours, least, floor, moves: [], more: 0 });
+  assert.equal(wordsOf(bestLead(s(1000, 990), 'months')), 'Its loads took 1,000 truck hours. Shared the best way within each month they would take 990, 1.0 % fewer. The way it picks its dumps is close to as good as it could be.');
+  assert.equal(wordsOf(bestLead(s(1000, 900, 880), 'whole')), "Its loads took 1,000 truck hours. Shared the best way over the whole run they would take 900, 10.0 % fewer. That's the best found: it could be as few as 880. That is worth going after: what would go elsewhere is below.");
+  assert.equal(wordsOf(bestLead(s(1000, 999.9), 'whole')), 'Its loads took 1,000 truck hours, and sharing them any other way over the whole run saves nothing.');
+  const b = { loads: 2, at_once: 5000, labels: ['2027-01', '2027-02'], hours: [200, 0], least: [150, 0], months: s(200, 150), whole: null };
+  assert.deepEqual(bestMonths(b), [{ label: 'Jan 2027', hours: 200, least: 150, percent: 25 }, { label: 'Feb 2027', hours: 0, least: 0, percent: 0 }]);
+  assert.deepEqual([overs(b), overs({ ...b, whole: s(200, 100) })], [['months'], ['whole', 'months']]);
+  assert.deepEqual(moveWords({ place: 'S1', from: 'Out', to: 'S2', bcm: 9000, saved: -2.25 }), { to: 'S2', hours: '2.3 more, to make room' });
+  assert.deepEqual(moveWords({ place: 'S1', from: 'Out', to: 'Out', bcm: 9000, saved: 1234.4 }), { to: 'another part of Out', hours: '1,234 fewer' });
 });

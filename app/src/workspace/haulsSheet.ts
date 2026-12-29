@@ -1,7 +1,8 @@
-// Which sheet the Hauls page is on (decision 0139, DH4): what the run's hauls came to, the roads, or how fast the trucks go on
+// Which sheet the Hauls page is on (decision 0139, DH4): what the run's hauls came to, how close
+// that is to the best, the roads, or how fast the trucks go on
 // them; and whether the way a load went is drawn on the pit. Kept here so Settings and a check line can open one, and
 // remembered from page to page.
-export type HaulsSheet = 'result' | 'roads' | 'speeds';
+export type HaulsSheet = 'result' | 'best' | 'roads' | 'speeds';
 let sheet: HaulsSheet = 'result';
 let onPit = true;
 const listeners = new Set<() => void>();

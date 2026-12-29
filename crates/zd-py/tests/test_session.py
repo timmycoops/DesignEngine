@@ -669,6 +669,12 @@ def a_scenario_is_limited_by_its_trucks():
     costs = s.costs("Base")
     assert [(c["name"], round(c["total"], 3)) for c in costs["lines"]] == [("Trucks", 92_000), ("Loader", 40_000)], costs
     assert abs(costs["run"]["total"] - 132_000) < 1e-3 and abs(costs["run"]["coal"] - 40_000) < 1e-3 and costs["refused"] is None, costs
+    # Its hauls against the best (0139): with no dumps there's nothing to share another way, and it says so.
+    try:
+        s.hauls_best("Base")
+        raise AssertionError("no dumps, and not refused")
+    except zd.CommandError as e:
+        assert "no trucks hauling to dumps" in str(e), e
     # The fewest held all the way: with no limit it ends at 40 h, and 4 end 10 h or 0.42 days later. Nothing is written.
     objects = len(s.objects())
     found = s.steady_trucks("Base", days=[0, 0.5])

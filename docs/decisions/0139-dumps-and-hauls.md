@@ -180,3 +180,31 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
 
   Known limits: hours standing or waiting for trucks aren't charged, only hours worked; washing stays with the blender's
   prices and isn't in these costs; a rate has no dates; `where` is by levels only.
+- **DH6, how close to the best** (branch `schedule/hauls-best`). The least truck time the last run's own loads could have taken, had they been
+  shared among the dumps another way. Every load keeps its digger, its hour and its BCM, and may go to any dump block one of its lines
+  lets it use that day, that the run had open by then and that a truck has a cycle time to. No block takes more than its room.
+  - It's a linear programme, given to the blender's solver as the truck hours saved by moving BCM off where the run sent it, so moving
+    nothing is always an answer and the best is never worse than the run. It's settled to a hundred-thousandth of the truck hours,
+    and where it can't be, both the best found and what it could be no less than are said.
+  - A mine has too many ways to list. The programme starts with the best load to move from each dump block to each of those near it, and
+    the solver's own worth of room says which more could help.
+  - **By month**, each month's loads among themselves with the rest of the run as it was. Two months may count on the same room, so
+    the months together may say more could be saved than could. **Over the whole run** at once as well up to 5,000 loads, where a load may give up
+    room for one months later. Past that it takes minutes, and the page says why it's by month only.
+  - The Hauls page has it as a sheet, **Against the best**, worked out on a press: the truck hours, the fewest they could be, what would go
+    elsewhere and the months. Within 3 % it says the pick is close to as good as it could be. `hauls_best` in Python. Nothing is written, and there's no
+    new file version.
+  - It's refused before a run, once anything the run hangs on has changed, and once a block or a dump has moved.
+
+  Tests: by hand, a near dump filled by the strip dug first when the next needed it more (66.7 truck hours against 36.7), a dump not open yet,
+  a line that keeps waste off a dump, two swells, and a run over a month end where the months and the whole run have different answers.
+  Twelve made-up pits against every way there is given to the solver at once. `--hauls` drives the sheet.
+
+  Timing, at the large mine's size with hauls by road (280,000 tasks, 10,000 dump blocks, 508 road points; 93,831 loads in 62 months): 18 s by month. The
+  whole run of 2,500 loads 0.6 s, 5,000 loads 3.4 s, 10,000 loads 45 s.
+
+  On that made-up mine the shortest pick took 0.4 % more truck hours than the best by month, and between 0.2 % and 1.5 % more over whole runs
+  of 1,250 to 10,000 loads. A made-up mine isn't a real one: it's for a real schedule to say whether a cleverer pick is worth building.
+
+  Known limits: a lift the run opened by filling the one below stays open whether or not the best fills it; trucks freed don't speed the dig;
+  coal isn't in it.

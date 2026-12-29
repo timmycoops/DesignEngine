@@ -5,7 +5,7 @@
 // digger's load went on three days against its legs added up by hand, drawn on the pit beside; a typed time said; and the
 // tab saying old. With `--pictures <folder>`, stills. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
-import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleHaulRoute, scheduleHaulsPage, scheduleSetup, undo, writePicture } from '../bridge';
+import { newProject, projectSummary, type ProjectSummary, runCommand, scheduleHaulRoute, scheduleHaulsBest, scheduleHaulsPage, scheduleSetup, undo, writePicture } from '../bridge';
 import { haulRows, travelOf } from '../panels/haulSums';
 import { showHaulOnPit, showHaulsSheet } from '../workspace/haulsSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
@@ -226,6 +226,33 @@ export async function checkHauls(viewport: Viewport, log: (line: string) => void
   await picture('hauls-5-table');
   showHaulOnPit(true);
   expect('and it comes back', await until(() => !!q('[data-slot="schedule-stage"]') && viewport.routePoints > 0));
+
+  // Against the best: worked out on a press, never worse than the run, the engine's own figures, and kept from sheet to sheet.
+  showHaulsSheet('best');
+  const best = () => q('[data-slot="hauls-best"]')?.dataset ?? ({} as DOMStringMap);
+  expect('the best is worked out only when asked', await until(() => best().state === 'none'), best());
+  const bestFrom = performance.now();
+  await press('hauls-best-work');
+  expect('and is, over the whole run', await until(() => best().state === 'done' && best().over === 'whole', 20_000), { ...best(), page: q('[data-slot="hauls-page"]')?.textContent });
+  results.best_ms = Math.round(performance.now() - bestFrom);
+  const engine = await scheduleHaulsBest(id);
+  const figures = () => (best().cells ?? '').split('|').map(Number);
+  const agree = (s: { hours: number; least: number; floor: number }) => [s.hours, s.least, s.floor].every((x, k) => near(figures()[k], x, 1e-6));
+  const took = months.hours.flat().reduce((a, x) => a + x, 0);
+  expect("its truck hours are the run's, and the best no more", !!engine.whole && agree(engine.whole) && near(engine.whole.hours, took, 1e-3) && engine.whole.least <= engine.whole.hours + 1e-6 && engine.months.least <= engine.months.hours + 1e-6, { page: figures(), took, months: engine.months.least });
+  const moved = all('[data-slot="hauls-best-move"]').map((r) => Number(r.dataset.cells?.split('|')[4]));
+  expect('what it moves saves what it says', !!engine.whole && (engine.whole.more > 0 || near(moved.reduce((a, x) => a + x, 0), engine.whole.hours - engine.whole.least, 1e-3)), moved);
+  results.best = { loads: engine.loads, hours: Math.round(took), least: Math.round(engine.whole?.least ?? 0), by_month: Math.round(engine.months.least), moves: moved.length };
+  await picture('hauls-6-best');
+  button('hauls-best', 'Each month alone')?.click();
+  expect('each month alone has a row a month', await until(() => best().over === 'months' && agree(engine.months) && all('[data-slot="hauls-best-month"]').length === engine.labels.length), best());
+  await picture('hauls-6-best-months');
+  showHaulsSheet('result');
+  await until(() => best().state === undefined);
+  showHaulsSheet('best');
+  expect('it is kept from sheet to sheet', await until(() => best().state === 'done'));
+  showHaulsSheet('result');
+  await until(() => viewport.routePoints > 0);
 
   // Changed since: a road moved is said on the tab and the page, until it's put back.
   expect('the tab ticks as run', mark() === 'Hauls✓', mark());

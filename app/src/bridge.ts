@@ -1472,6 +1472,34 @@ export interface HaulLegView {
 }
 export const scheduleHaulsPage = (schedule: string) => invoke<HaulsPageView>('schedule_hauls_page', { schedule });
 export const scheduleHaulRoute = (schedule: string, unit: string, hour: number) => invoke<HaulRouteView>('schedule_haul_route', { schedule, unit, hour });
+/** The last run's hauls against the best its own loads could have done (0139, DH6): truck hours and the least they could have been
+ * by month, together, and with the whole run shared at once, none over `at_once` loads. */
+export interface HaulsBestView {
+  loads: number;
+  at_once: number;
+  labels: string[];
+  hours: number[];
+  least: number[];
+  months: HaulsSharedView;
+  whole: HaulsSharedView | null;
+}
+export interface HaulsSharedView {
+  hours: number;
+  least: number;
+  /** What they could be no less than: `least`, but where too many ways were too alike to settle. */
+  floor: number;
+  moves: HaulMoveView[];
+  more: number;
+}
+/** Waste of one place the best sends to another dump; `saved` truck hours, under 0 where it goes further to make room. */
+export interface HaulMoveView {
+  place: string;
+  from: string;
+  to: string;
+  bcm: number;
+  saved: number;
+}
+export const scheduleHaulsBest = (schedule: string) => invoke<HaulsBestView>('schedule_hauls_best', { schedule });
 /** What a scenario costs by its Costs table, read from its last run (0139, DH5): a rate changed needs no run. */
 export interface CostsPageView {
   lines: CostLineView[];

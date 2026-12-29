@@ -23,6 +23,9 @@ use super::schedule_setup::checked_setup;
 pub const AT_ONCE: usize = 5_000;
 /// Moves listed.
 const LISTED: usize = 30;
+/// BCM, and truck hours, that are as good as none in a move.
+const BCM: f64 = 1.0;
+const SAVED: f64 = 1e-3;
 /// Minutes within which a cycle worked out now is the one the run had.
 const SAME: f64 = 1e-6;
 
@@ -71,7 +74,10 @@ fn shared(all: &[Best], place: impl Fn(usize) -> String, from: impl Fn(usize) ->
         let s = sums.entry((place(m.load), &dump[from(m.load)], &dump[m.to])).or_default();
         *s = (s.0 + m.bcm, s.1 + m.saved);
     }
-    let mut moves: Vec<HaulMoveView> = sums.into_iter().map(|((place, from, to), (bcm, saved))| HaulMoveView { place, from: from.into(), to: to.into(), bcm, saved }).collect();
+    // As much of a place sent one way as comes back the other, for nothing, is no move.
+    let swapped = |k: &(String, &str, &str), v: &(f64, f64)| k.1 != k.2 && sums.get(&(k.0.clone(), k.2, k.1)).is_some_and(|b| (b.0 - v.0).abs() < BCM && (b.1 + v.1).abs() < SAVED);
+    let moves = sums.iter().filter(|(k, v)| !swapped(k, v));
+    let mut moves: Vec<HaulMoveView> = moves.map(|((place, from, to), (bcm, saved))| HaulMoveView { place: place.clone(), from: (*from).into(), to: (*to).into(), bcm: *bcm, saved: *saved }).collect();
     moves.sort_by(|a, b| b.saved.abs().total_cmp(&a.saved.abs()));
     let more = moves.len().saturating_sub(LISTED);
     moves.truncate(LISTED);
