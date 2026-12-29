@@ -120,13 +120,8 @@ export function roomWords(p: DumpsPageView): Said {
 const row = (t: Rows, values: Record<string, string>) => t.columns.map((c) => Object.entries(values).find(([k]) => same(k, c.name))?.[1] ?? '');
 /** A line last in the table: for waste nothing sends, where that is; else any waste to any dump. */
 export const addTip = (t: Rows, unsent: { process: string; place: string | null } | null): string[][] => [...t.rows, row(t, unsent ? { process: unsent.process, where: unsent.place ?? '', pick: 'shortest' } : { pick: 'shortest' })];
-/** The level a dump and the pit are paired by, a strip where both have one; none where they share no level. */
-export function pairedLevel(pit: readonly string[], dumps: readonly string[]): string | null {
-  const both = dumps.filter((d) => pit.some((p) => same(p, d)));
-  return both.find((l) => /strip/i.test(l)) ?? both[0] ?? null;
-}
-/** A release last in the table: each dump strip once the pit strip of its name is dug, or a row to fill in. */
-export const addRelease = (t: Rows, level: string | null): string[][] => [...t.rows, row(t, { after: level ? `${level.toLowerCase()}: same` : '' })];
+/** A release last in the table: each dump strip that has one once the pit strip of its name is dug, or a row to fill in. */
+export const addRelease = (t: Rows, pairs: DumpsPageView['pairs']): string[][] => [...t.rows, row(t, pairs ? { dump: pairs.dumps, after: `${pairs.level}: same` } : {})];
 /** A row moved up or down one: the lines are read in order. */
 export function moveRow(t: Rows, at: number, by: -1 | 1): string[][] {
   const to = at + by;

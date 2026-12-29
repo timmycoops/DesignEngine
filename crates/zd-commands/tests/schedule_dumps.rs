@@ -248,10 +248,11 @@ fn the_dumps_rise_by_what_was_tipped_in_them_and_a_case_s_by_its_own() {
     assert!(schedule_dump_rise(s.project(), id).unwrap().ids.is_empty(), "no run, nothing to play");
     run(&mut s, id);
     let v = schedule_dump_rise(s.project(), id).unwrap();
-    let mut found: Vec<(String, u32)> = v.ids.into_iter().zip(v.block).collect();
+    let mut found: Vec<(String, u32)> = v.ids.iter().map(ToString::to_string).zip(v.block).collect();
     found.sort_by_key(|f| f.1);
     assert_eq!(found, [(solids[0].clone(), 0), (solids[1].clone(), 2)], "S7 isn't a dump of the table");
     assert_eq!((v.layers.len(), v.to), (1, vec![0, 1, 1, 2]));
+    assert_eq!((v.units.len(), v.unit), (1, vec![0; 4]), "one digger sent them all");
     near(&v.start, &[0.0, 80.0, 100.0, 160.0], 1e-6);
     near(&v.finish, &[80.0, 100.0, 160.0, 200.0], 1e-6);
     near(&v.share, &[1.0, 0.25, 0.75, 0.5], 1e-9);
@@ -378,4 +379,82 @@ fn a_scenario_s_dumps_are_checked_before_it_runs() {
     refused(&mut s, "wait for each other");
     let e = s.run("schedule.make_part", json!({ "schedule": id, "part": "dumps" })).unwrap_err().to_string();
     assert!(e.contains("no setup part"), "{e}");
+}
+
+/// The dumps a release can pair by name: every one, or those with a pit strip, in words the release reads.
+#[test]
+fn a_release_pairs_the_dumps_that_have_a_pit_strip_of_their_name() {
+    let (mut s, id) = mine();
+    let pairs = |s: &Session| schedule_dumps_page(s.setups(), s.project(), id).unwrap().pairs.map(|p| (p.level, p.dumps));
+    assert_eq!(pairs(&s), Some(("strip".into(), String::new())));
+    for (strips, said) in [("Out,S1,S2,S3,Far", "strip: S1-S3"), ("S1,Out,S2,S3", "strip: S1, S2-S3")] {
+        let csv: String = strips.split(',').map(|w| format!("{w},L1,400000\n")).collect();
+        let d = import(&mut s, "More spoil", &format!("Strip,Lift,room (m3)\n{csv}"));
+        levels(&mut s, d, &["Strip", "Lift"]);
+        s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d } })).unwrap();
+        assert_eq!(pairs(&s), Some(("strip".into(), said.into())));
+        let releases = named(&s, "Base dump releases");
+        rows(&mut s, releases, &RELEASES, &[&[said, "strip: same"]]);
+        let page = schedule_dumps_page(s.setups(), s.project(), id).unwrap();
+        assert!(page.read && page.releases[0].blocks == 3 && page.releases[0].tasks == 3 && page.unheld == strips.split(',').count() - 3, "{said}: {:?}", page.releases);
+        rows(&mut s, releases, &RELEASES, &[]);
+        s.run("object.delete", json!({ "objects": [d] })).ok();
+    }
+    // No level alike, no pair.
+    let d = import(&mut s, "Other spoil", "Heap,Lift,room (m3)\nH1,L1,400000\n");
+    levels(&mut s, d, &["Heap", "Lift"]);
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d } })).unwrap();
+    assert_eq!(pairs(&s), None);
+}
+
+/// Timing, run by hand in release: 100,000 blocks into 10,000 dump blocks, each strip released by the pit strip of its name.
+#[test]
+#[ignore = "timing"]
+fn time_the_page_on_a_large_mine() {
+    use std::time::Instant;
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let mut dig = format!("Strip,Block,{WASTE} (m3)\n");
+    let mut dump = String::from("Strip,Block,Lift,room (m3)\n");
+    for strip in 1..=250 {
+        (1..=400).for_each(|b| dig.push_str(&format!("S{strip},B{b},5000\n")));
+        for b in 1..=20 {
+            (1..=2).for_each(|l| dump.push_str(&format!("S{strip},B{b},L{l},80000\n")));
+        }
+    }
+    // Out of the pit, last: where waste goes while the strips it follows are still being dug.
+    dump.push_str("Out,B1,L1,900000000\n");
+    let t = import(&mut s, "Reserves", &dig);
+    levels(&mut s, t, &["Strip", "Block"]);
+    let d = import(&mut s, "Spoil", &dump);
+    levels(&mut s, d, &["Strip", "Block", "Lift"]);
+    let processes = import(&mut s, "Processes", &format!("process,field,order,digs\nWaste dig,{WASTE},1,yes\n"));
+    let units: Vec<String> = (1..=8).map(|u| format!("EX{u}")).collect();
+    let rates = import(&mut s, "Rates", &format!("unit,process,rate\n{}", units.iter().map(|u| format!("{u},Waste dig,2000\n")).collect::<String>()));
+    let equipment = import(&mut s, "Equipment", &format!("unit,calendar\n{}", units.iter().map(|u| format!("{u},Site\n")).collect::<String>()));
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    for part in ["tips", "releases"] {
+        s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
+    }
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d } })).unwrap();
+    let (tips, releases) = (named(&s, "Base where waste goes"), named(&s, "Base dump releases"));
+    rows(&mut s, tips, &TIPS, &[&["Waste dig"]]);
+    rows(&mut s, releases, &RELEASES, &[&["strip: S2-S250", "strip: -1"]]);
+    let at = Instant::now();
+    let said = run(&mut s, id);
+    println!("run {} ms: {}", at.elapsed().as_millis(), said.lines().next().unwrap_or_default());
+    assert!(said.contains("100,000 tasks") || said.contains("100000 tasks"), "{said}");
+    for turn in ["first", "again"] {
+        let at = Instant::now();
+        let page = schedule_dumps_page(s.setups(), s.project(), id).unwrap();
+        println!("page, {turn}, {} ms: {} dump blocks", at.elapsed().as_millis(), page.blocks);
+        let end = page.run.unwrap().end_hour;
+        let at = Instant::now();
+        let v = schedule_dump_choices(s.setups(), s.project(), id, "EX1", end / 2.0, 6).unwrap();
+        println!("choices, {turn}, {} ms: {} open, {} shut", at.elapsed().as_millis(), v.open, v.shut);
+    }
+    let at = Instant::now();
+    schedule_dump_rise(s.project(), id).unwrap();
+    println!("rise {} ms", at.elapsed().as_millis());
 }

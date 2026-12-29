@@ -14,7 +14,9 @@ import { SolidFlags } from './solidFlags';
 import { type GroundData, rayOnGround } from './groundMath';
 import { MinedOutGround } from './minedOut';
 import { ACROSS, PICTURE, type PictureView, towards, viewOf, wholeView } from './pictureView';
-import { goneBy, play, PLAY_COLOURS, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { RisingTable } from './risingDumps';
+import type { Rise } from './playMotion';
+import { begunBy, goneBy, play, PLAY_COLOURS, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -292,7 +294,7 @@ export class Viewport {
     private host: HTMLElement,
   ) {
     // Snaps, clicks and boxes pass over what the play has taken off show.
-    snapAtPlayHour(() => (this.isPlaying ? goneBy() : null));
+    snapAtPlayHour(() => (this.isPlaying ? { now: goneBy(), tipped: begunBy() } : { now: null, tipped: null }));
     this.orthographic.up.set(0, 1, 0);
     this.sectionCamera.up.set(0, 0, 1);
     this.orthographic3d.up.set(0, 0, 1);
@@ -604,6 +606,7 @@ export class Viewport {
    * pixels, from where the camera is; and the triangles drawn counted, chunk by chunk in view.
    */
   private chooseDetail(): void {
+    this.raiseDumps();
     const camera = this.camera;
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -622,10 +625,11 @@ export class Viewport {
       // Playing, a tile's walls show from its first start on; with one unit's solids only, everywhere.
       // A reach shown draws every solid whole, as a layer not playing.
       const playing = !!group.userData.playing && (play.reach.value as number) === 0;
+      const rising = playing && !!group.userData.rising;
       const laid = !!group.userData.playing && !playing && (play.flat.value as number) === 1;
       const playAll = playing && (play.onlyUnit.value as number) >= 0;
       const byState = playing && (play.colourBy.value as number) === 0;
-      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (laid && !!mesh.userData.reachWalls) || (byState && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
+      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (laid && !!mesh.userData.reachWalls) || ((byState || rising) && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
       const details = group.userData.detail as ChunkDetail[] | undefined;
       if (!details) {
         for (const child of group.children) {
@@ -658,6 +662,23 @@ export class Viewport {
       }
     }
     this.drawnTriangles = drawn;
+  }
+
+  /** The dumps at the play's hour, wherever it was set from: the clock, the slider or a picture (0139, DH2). */
+  private raiseDumps(): void {
+    for (const { group, table } of this.playing) if (table instanceof RisingTable && group.visible) table.stepTo(play.now.value as number);
+  }
+
+  /** How many dump solids playing are there at the play's hour, and the parts of their room filled added up. */
+  dumpsNow(): { there: number; filled: number } {
+    const out = { there: 0, filled: 0 };
+    for (const { table } of this.playing) {
+      if (!(table instanceof RisingTable)) continue;
+      const l = table.levels(play.now.value as number);
+      out.there += l.there;
+      out.filled += l.filled;
+    }
+    return out;
   }
 
   /** tan of half the 3D field of view: half the screen height over the distance. */
@@ -1244,34 +1265,43 @@ export class Viewport {
    * coloured by `colours` a unit; `stepped` for the release logic (0134), where every task of a solid takes its turn as
    * `stepPlay` goes on. Returns how many solids it reached and how long the tables took to make.
    */
-  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[], stepped = false): { solids: number; layers: number; ms: number } {
+  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[], stepped = false, riseOf?: (id: string) => readonly Rise[] | undefined): { solids: number; layers: number; dumps: number; ms: number } {
     this.stopPlay(false);
     const t0 = performance.now();
     this.playPalette = unitPalette(colours);
     let solids = 0;
     let layers = 0;
+    let dumps = 0;
     for (const group of this.surfaces) {
       const flags = group.userData.flags as SolidFlags | null | undefined;
       const first = group.children.find((c) => !c.userData.level) as THREE.Mesh | undefined;
       if (!flags || !first || !(first.material instanceof THREE.MeshStandardNodeMaterial)) continue;
-      const table = new PlayTable(flags, solidExtents(group, flags.ids.length), tasksOf, stepped);
+      const extents = solidExtents(group, flags.ids.length);
+      let table = new PlayTable(flags, extents, tasksOf, stepped);
       if (table.reached === 0) {
         table.dispose();
-        continue;
+        // A layer of dumps rises; one that has solids the run digs plays as the pit does.
+        if (!riseOf || !flags.ids.some((id) => riseOf(id) !== undefined)) continue;
+        table = new RisingTable(flags, extents, riseOf);
       }
+      const rising = table instanceof RisingTable;
       table.apply(first.material, flags, this.playPalette);
       group.userData.playing = true;
+      group.userData.rising = rising;
       // Each tile's shared walls: needed only once one of its solids has started.
       for (const child of group.children) if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
       this.playing.push({ group, table, material: first.material });
       // Hidden layers play too (shown later, they're at the same time), but only those on show are counted.
       if (group.visible) {
-        solids += table.reached;
-        layers++;
+        if (rising) dumps += table.reached;
+        else {
+          solids += table.reached;
+          layers++;
+        }
       }
     }
     if (this.reachShown) this.showReach(this.reachShown);
-    return { solids, layers, ms: performance.now() - t0 };
+    return { solids, layers, dumps, ms: performance.now() - t0 };
   }
 
   /** What plays given other tasks (a dependency left out to try, 0134), the layers and their shaders as they are; the
@@ -1297,6 +1327,7 @@ export class Viewport {
       stopPlaying(material);
       table.dispose();
       group.userData.playing = false;
+      group.userData.rising = false;
     }
     this.playing = [];
     this.playPalette?.dispose();

@@ -3,13 +3,13 @@
 //! used; every dump one digger could have used at an hour, with why each of the rest was shut; and the dumps rising, for
 //! Play. Nothing is written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::Serialize;
 use zd_core::{AttrValue, Body, Object, ObjectId, Project, Table};
 use zd_sched::calendar::when;
-use zd_sched::dumps::{DUMP_ROW, LOOSE, RanDumps, STOOD, Shut};
+use zd_sched::dumps::{DUMP_ROW, LOOSE, RanDumps, STOOD, Sent, Shut};
 use zd_sched::periods::PeriodKind;
 use zd_sched::{Timeline, where_tasks};
 
@@ -42,9 +42,53 @@ pub struct DumpsPageView {
     pub releases: Vec<DumpReleaseView>,
     /// Dump blocks no release holds.
     pub unheld: usize,
+    /// The dumps with a place of their own name in the pit, for a release to pair; none where there are none.
+    pub pairs: Option<DumpPairs>,
     pub run: Option<DumpsRunView>,
     /// What has changed since the run, none where it's as it ran or hasn't been run.
     pub stale: Option<String>,
+}
+
+/// The dumps a release may pair with the pit by name: the level, and which in filter words, empty where it's every one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DumpPairs {
+    pub level: String,
+    pub dumps: String,
+}
+
+/// The dumps named as a place in the pit is, by their strip where both tables have one, else by the first level they share.
+fn pairs(pit: &Table, dumps: &Table) -> Option<DumpPairs> {
+    let (own, theirs) = (dumps.level_names(), pit.level_names());
+    let shared = |k: &usize| theirs.iter().position(|l| l.eq_ignore_ascii_case(&own[*k]));
+    let mut levels: Vec<usize> = (0..own.len()).filter(|k| shared(k).is_some()).collect();
+    levels.sort_by_key(|&k| !own[k].to_lowercase().contains("strip"));
+    let k = *levels.first()?;
+    let there: HashSet<String> = pit.level_words()[shared(&k)?].iter().map(|w| w.trim().to_lowercase()).collect();
+    let mut seen = HashSet::new();
+    let words: Vec<String> = dumps.level_words()[k].iter().map(|w| w.trim().to_string()).filter(|w| !w.is_empty() && seen.insert(w.clone())).collect();
+    let has: Vec<bool> = words.iter().map(|w| there.contains(&w.to_lowercase())).collect();
+    if !has.contains(&true) {
+        return None;
+    }
+    let level = own[k].to_lowercase();
+    if !has.contains(&false) {
+        return Some(DumpPairs { level, dumps: String::new() });
+    }
+    // Those side by side in the dumps table as a span, unless a name has a dash of its own.
+    let spans = !words.iter().any(|w| w.contains('-'));
+    let mut said: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let mut to = at;
+        while spans && has[at] && to + 1 < words.len() && has[to + 1] {
+            to += 1;
+        }
+        if has[at] {
+            said.push(if to > at { format!("{}-{}", words[at], words[to]) } else { words[at].clone() });
+        }
+        at = to + 1;
+    }
+    Some(DumpPairs { dumps: format!("{level}: {}", said.join(", ")), level })
 }
 
 /// What a line of where waste goes sends, and to how much room.
@@ -130,6 +174,15 @@ pub struct DumpBlocksView {
     pub full: Vec<String>,
     /// Why nothing went in it.
     pub why: Vec<String>,
+}
+
+/// The table of dumps a scenario's waste goes to.
+fn dumps_table<'a>(project: &'a Project, schedule: &Object) -> Option<&'a Table> {
+    let Body::Schedule(s) = &schedule.body else { return None };
+    match &project.object(s.dumps?)?.body {
+        Body::Table(t) => Some(t),
+        _ => None,
+    }
 }
 
 /// The table a scenario's run left of how its dumps filled; none where it had none.
@@ -267,6 +320,7 @@ pub fn schedule_dumps_page(held: &SetupCache, project: &Project, id: ObjectId) -
         unsent: unsent.collect(),
         releases: d.release_opens(plan, PLACES).into_iter().map(|r| DumpReleaseView { row: r.row, blocks: r.blocks, tasks: r.tasks, dumps: r.dumps, places: r.places, said: r.said }).collect(),
         unheld: d.unheld(),
+        pairs: dumps_table(project, o).and_then(|dumps| pairs(&t, dumps)),
         run,
         stale,
     })
@@ -353,7 +407,7 @@ pub fn schedule_dump_choices(held: &SetupCache, project: &Project, id: ObjectId,
     }
 
     let used = (!standing).then(|| to[r] as usize - 1);
-    let all = d.choices(plan, ready.haulage.as_deref(), &ran, &taken, Some(u), task, at);
+    let all = d.choices(plan, ready.haulage.as_deref(), &ran, &taken, Sent { unit: u, task, at });
     let state = |c: &zd_sched::dumps::Choice| match c.shut {
         _ if Some(c.block) == used => "used",
         None if c.on => "open",
@@ -398,11 +452,14 @@ fn done_of(log: &Table) -> Vec<f64> {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DumpRiseView {
     /// Each solid's id and its dump block, by its place in the dumps table; and the layers they're on.
-    pub ids: Vec<String>,
+    pub ids: Vec<ObjectId>,
     pub block: Vec<u32>,
     pub layers: Vec<String>,
-    /// A row a load: its dump block, its first and last clock hour, and the part of the block's room it filled.
+    /// The run's units, and a row a load: its dump block, the unit that sent it, its first and last clock hour, and the part
+    /// of the block's room it filled.
+    pub units: Vec<String>,
     pub to: Vec<u32>,
+    pub unit: Vec<u32>,
     pub start: Vec<f64>,
     pub finish: Vec<f64>,
     pub share: Vec<f64>,
@@ -421,7 +478,7 @@ pub fn schedule_dump_rise(project: &Project, id: ObjectId) -> Result<DumpRiseVie
 fn rise(project: &Project, object: &Object, t: &Table, filled: &Table, log: &Table) -> DumpRiseView {
     let mut out = DumpRiseView::default();
     for (solid, block) in table_solids(project, object, t, &filled.level_names(), &block_rows(filled)) {
-        out.ids.push(solid.to_string());
+        out.ids.push(solid);
         out.block.push(block as u32);
         let layer = project.object(solid).map(|o| o.layer.to_string()).unwrap_or_default();
         if !out.layers.contains(&layer) {
@@ -431,9 +488,16 @@ fn rise(project: &Project, object: &Object, t: &Table, filled: &Table, log: &Tab
     let room = numbers(filled, "Room");
     let (to, loose) = (numbers(log, DUMP_ROW), numbers(log, LOOSE));
     let (start, finish) = (numbers(log, "Start hour"), numbers(log, "Finish hour"));
+    let by = words(log, "Unit");
+    let mut unit_of: HashMap<&str, u32> = HashMap::new();
     for r in 0..log.rows() {
         let Some(b) = (to[r] as usize).checked_sub(1).filter(|b| room.get(*b).is_some_and(|x| *x > 0.0)) else { continue };
+        let unit = *unit_of.entry(by[r].as_str()).or_insert_with(|| {
+            out.units.push(by[r].clone());
+            out.units.len() as u32 - 1
+        });
         out.to.push(b as u32);
+        out.unit.push(unit);
         out.start.push(start[r]);
         out.finish.push(finish[r]);
         out.share.push(loose[r] / room[b]);

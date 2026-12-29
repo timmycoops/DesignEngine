@@ -41,6 +41,7 @@ import { checkPathPad } from './pathPadCheck';
 import { checkReady } from './readyCheck';
 import { checkDependencyPad } from './dependencyPadCheck';
 import { checkBlend } from './blendCheck';
+import { checkDumps } from './dumpsCheck';
 import { checkTrucks } from './trucksCheck';
 import { checkCases } from './casesCheck';
 import { checkReports } from './reportCheck';
@@ -120,7 +121,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.trucks && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.trucks && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -153,6 +154,8 @@ export async function runChecks(
       results.dependency_pad = await checkDependencyPad(viewport, config.dependency_pad, log, show, dock, pick, !!config.pictures);
     } else if (config.blend) {
       results.blend = await checkBlend(viewport, log, show, dock, !!config.pictures);
+    } else if (config.dumps) {
+      results.dumps = await checkDumps(viewport, log, show, dock, !!config.pictures);
     } else if (config.trucks) {
       results.trucks = await checkTrucks(viewport, log, show, dock, !!config.pictures);
     } else if (config.compare) {

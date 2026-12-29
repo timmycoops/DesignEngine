@@ -246,7 +246,7 @@ export const checkCutBySeams = (solids: string[], model: string) => invoke<Note[
  * Everything on show lying wholly inside a box on the viewport: the camera's view-projection matrix in the scene's
  * local frame (column-major) and the box's corners in normalised device coordinates.
  */
-export const objectsInBox = (matrix: number[], min: [number, number], max: [number, number]) => invoke<string[]>('objects_in_box', { matrix, min, max, now: playHour() });
+export const objectsInBox = (matrix: number[], min: [number, number], max: [number, number]) => invoke<string[]>('objects_in_box', { matrix, min, max, ...playHours() });
 
 export type SectionKind = 'surface' | 'solid' | 'seam' | 'string' | 'selected';
 
@@ -1362,6 +1362,8 @@ export interface DumpsPageView {
   releases: { row: number; blocks: number; tasks: number; dumps: number; places: number; said: [string, string][] }[];
   /** Dump blocks no release holds. */
   unheld: number;
+  /** The dumps with a place of their own name in the pit, for a release to pair: which, empty for every one. */
+  pairs: { level: string; dumps: string } | null;
   run: DumpsRunView | null;
   /** What has changed since the run. */
   stale: string | null;
@@ -1879,6 +1881,19 @@ export async function scheduleOutlines(schedule: string, every: GroundPeriod | n
   return { ...header, positions: new Float32Array(buffer, 0, end / 4) };
 }
 export const scheduleSolidLeaves = (schedule: string, of?: string | null) => invoke<SolidLeavesView>('schedule_solid_leaves', { schedule, case: of });
+/** A run's dumps rising, for Play (0139, DH2): each dump solid's block, and a row a load with the part of its room it filled. */
+export interface DumpRiseView {
+  ids: string[];
+  block: number[];
+  layers: string[];
+  units: string[];
+  to: number[];
+  unit: number[];
+  start: number[];
+  finish: number[];
+  share: number[];
+}
+export const scheduleDumpRise = (schedule: string, of?: string | null) => invoke<DumpRiseView>('schedule_dump_rise', { schedule, case: of });
 /**
  * Where a rates row reaches or a unit may dig, on the scheduled table's solids (decision 0123, SS3): each solid shown
  * with its level, 2 strong (the row keeps it; the unit is first choice there), 1 pale (the unit may dig it after another).
@@ -3788,9 +3803,14 @@ export interface SnapHit {
 
 /** The clock hour a schedule plays at while its dug blocks are off show, or null: a snap, a click or a box passes over what's
  * gone by then, as the view does (0123, SS6). */
-let playHour: () => number | null = () => null;
-export function snapAtPlayHour(of: () => number | null): void {
-  playHour = of;
+/** The play's hours a snap, a click or a box asks with: `now` what's dug is gone by, `tipped` a dump has begun by. */
+export interface PlayHours {
+  now: number | null;
+  tipped: number | null;
+}
+let playHours: () => PlayHours = () => ({ now: null, tipped: null });
+export function snapAtPlayHour(of: () => PlayHours): void {
+  playHours = of;
 }
 let turn = 0;
 /** Which ask is the later: calls sent one after another can reach the shell in either order. Goes on rising when the page
@@ -3801,12 +3821,12 @@ export const playDug = (schedule: string | null, of?: string | null) => invoke<n
 /** The starting surface the mined-out topography stands in for on show, or null. */
 export const playOver = (surface: string | null) => invoke<void>('play_over', { surface, turn: nextTurn() });
 
-export const snapRay = (origin: Vec3, direction: Vec3) => invoke<SnapHit | null>('snap_ray', { origin, direction, now: playHour() });
+export const snapRay = (origin: Vec3, direction: Vec3) => invoke<SnapHit | null>('snap_ray', { origin, direction, ...playHours() });
 /**
  * Over empty space, the nearest thing to the cursor (decision 0044): rings of rays from one origin, nearest the cursor
  * first. The first ring with a hit gives its number and its hit nearest the camera.
  */
-export const snapRays = (origin: Vec3, rings: Vec3[][]) => invoke<[number, SnapHit] | null>('snap_rays', { origin, rings, now: playHour() });
+export const snapRays = (origin: Vec3, rings: Vec3[][]) => invoke<[number, SnapHit] | null>('snap_rays', { origin, rings, ...playHours() });
 
 /** Where a cursor at a distance along the section and an RL snaps to the last cut, if anywhere near. */
 export const sectionPick = (along: number, rl: number, reach: number) => invoke<string | null>('section_pick', { along, rl, reach });
@@ -3876,6 +3896,8 @@ export interface BenchConfig {
   release_logic: string | null;
   /** The Blend page driven on a made-up pit (0135, CB2). */
   blend: boolean;
+  /** The Dumps page driven and its dumps played on a made-up strip mine (0139, DH2). */
+  dumps: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */

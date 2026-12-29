@@ -786,17 +786,42 @@ pub async fn play_dug(schedule: Option<ObjectId>, case: Option<String>, turn: u6
             }
             app.play.dug_turn = turn;
             app.play.dug = Default::default();
+            app.play.filled = Default::default();
         }
         let Some(schedule) = schedule else { return Ok(0) };
         let (project, Some(results)) = run_off_the_lock(&app, schedule, case.as_deref())? else { return Ok(0) };
         let dug: HashMap<ObjectId, f64> = zd_commands::builtin::schedule_dug_hours(&project, schedule, &results).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?.into_iter().collect();
+        let filled = first_loads(&zd_commands::builtin::schedule_dump_rise(&project, schedule).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))?);
         let count = dug.len();
         let mut app = app.lock();
         // Another schedule played since, or none: this one's hours aren't the view's.
         if app.play.dug_turn == turn {
             app.play.dug = Arc::new(dug);
+            app.play.filled = Arc::new(filled);
         }
         Ok(count)
+    })
+    .await?
+}
+
+/// The hour each dump solid takes its first load; infinite for one nothing went into.
+fn first_loads(rise: &zd_commands::builtin::DumpRiseView) -> HashMap<ObjectId, f64> {
+    let mut first: HashMap<u32, f64> = HashMap::new();
+    for (block, start) in rise.to.iter().zip(&rise.start) {
+        let at = first.entry(*block).or_insert(f64::INFINITY);
+        *at = at.min(*start);
+    }
+    rise.ids.iter().zip(&rise.block).map(|(id, block)| (*id, first.get(block).copied().unwrap_or(f64::INFINITY))).collect()
+}
+
+/// A run's dumps rising, for the Schedule side to play them in the view (0139, DH2): each dump solid's block, and a row a
+/// load with the part of its block's room it filled; with a case, that case's.
+#[tauri::command]
+pub async fn schedule_dump_rise(schedule: ObjectId, case: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::DumpRiseView, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let (project, _) = run_off_the_lock(&app, schedule, case.as_deref())?;
+        zd_commands::builtin::schedule_dump_rise(&project, schedule).map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
     })
     .await?
 }
@@ -3024,12 +3049,12 @@ pub async fn check_cut_by_seams(solids: Vec<ObjectId>, model: ObjectId, state: S
 /// scene's local frame (column-major, as three.js keeps it) and the box's corners in normalised device coordinates. `now`
 /// as [`snap_ray`] has it.
 #[tauri::command]
-pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], now: Option<f64>, state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
+pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], now: Option<f64>, tipped: Option<f64>, state: State<'_, AppState>) -> Result<Vec<ObjectId>, String> {
     let app = state.app.clone();
     blocking(move || {
         let mut app = app.lock();
         let origin = app.origin().unwrap_or([0.0; 3]);
-        let gone = app.play.at(now);
+        let gone = app.play.at(now, tipped);
         let mut inside = selection::objects_in_box(app.session.project(), &selection::ScreenBox { matrix, origin, min, max });
         inside.retain(|id| !gone.has(id));
         inside
@@ -3354,12 +3379,12 @@ pub struct SnapHit {
 /// objects are passed over, and, while a schedule plays with its dug blocks gone from the view, what's gone by its
 /// clock hour `now`.
 #[tauri::command]
-pub async fn snap_ray(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, state: State<'_, AppState>) -> Result<Option<SnapHit>, String> {
-    Ok(snap_along(origin, direction, now, &state))
+pub async fn snap_ray(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, tipped: Option<f64>, state: State<'_, AppState>) -> Result<Option<SnapHit>, String> {
+    Ok(snap_along(origin, direction, now, tipped, &state))
 }
 
-fn snap_along(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, state: &AppState) -> Option<SnapHit> {
-    Snappable::of(state, now)?.cast(origin, direction)
+fn snap_along(origin: [f64; 3], direction: [f64; 3], now: Option<f64>, tipped: Option<f64>, state: &AppState) -> Option<SnapHit> {
+    Snappable::of(state, now, tipped)?.cast(origin, direction)
 }
 
 /// What a ray snaps to: the drawn surfaces and layers of solids with an index that matches what they are now, taken
@@ -3373,11 +3398,11 @@ struct Snappable {
 }
 
 impl Snappable {
-    fn of(state: &AppState, now: Option<f64>) -> Option<Snappable> {
+    fn of(state: &AppState, now: Option<f64>, tipped: Option<f64>) -> Option<Snappable> {
         let mut app = state.app.lock();
         let scene_origin = app.origin()?;
         let project = app.session.project();
-        let gone = app.play.at(now);
+        let gone = app.play.at(now, tipped);
         let visible = |o: &zd_core::Object| !project.is_concealed(o.id) && !gone.has(&o.id) && project.layer(o.layer).is_some_and(|l| l.visible);
         let objects: Vec<(ObjectId, Arc<SurfaceRayCaster>)> = app
             .casters
@@ -3411,8 +3436,8 @@ impl Snappable {
 /// order out from the cursor. The first ring with a hit gives its hit nearest the camera, with the ring's number; rings
 /// further out aren't cast. None in any ring gives none.
 #[tauri::command]
-pub async fn snap_rays(origin: [f64; 3], rings: Vec<Vec<[f64; 3]>>, now: Option<f64>, state: State<'_, AppState>) -> Result<Option<(usize, SnapHit)>, String> {
-    let Some(snappable) = Snappable::of(&state, now) else { return Ok(None) };
+pub async fn snap_rays(origin: [f64; 3], rings: Vec<Vec<[f64; 3]>>, now: Option<f64>, tipped: Option<f64>, state: State<'_, AppState>) -> Result<Option<(usize, SnapHit)>, String> {
+    let Some(snappable) = Snappable::of(&state, now, tipped) else { return Ok(None) };
     Ok(nearest_in_rings(&rings, |direction| snappable.cast(origin, direction).map(|hit| (distance_sq(origin, hit.local), hit))))
 }
 
@@ -3530,6 +3555,8 @@ pub struct BenchConfig {
     release_logic: Option<String>,
     /// With `--blend`, the Blend page driven on a made-up pit it makes itself (0135, CB2).
     blend: bool,
+    /// With `--dumps`, the Dumps page driven and its dumps played on a made-up strip mine (0139, DH2).
+    dumps: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
     /// With `--compare <project.zdp>`, Compare, Play it and Make a scenario driven on it (0137, CL3). Counts and timings only.
@@ -3619,6 +3646,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         csv_mapping: args.iter().position(|a| a == "--csv-mapping").and_then(|i| args.get(i + 1)).cloned(),
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
+        dumps: args.iter().any(|a| a == "--dumps"),
         trucks: args.iter().any(|a| a == "--trucks"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),
@@ -3774,7 +3802,7 @@ mod tests {
         };
         let snap = |state: &AppState| {
             let t = Instant::now();
-            let hit = snap_along(down_at, [0.0, 0.0, -1.0], None, state);
+            let hit = snap_along(down_at, [0.0, 0.0, -1.0], None, None, state);
             (t.elapsed().as_secs_f64() * 1e3, hit.is_some())
         };
         let (idle_ms, hit) = snap(&state);

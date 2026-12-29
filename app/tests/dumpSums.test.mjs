@@ -1,7 +1,7 @@
 // The sums behind the Dumps page (decision 0139, DH2), each worked by hand. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRelease, addTip, blocksShown, blockWords, choicesWords, dayOf, dumpPeriods, dumpRows, dumpsLead, lineWords, moveRow, pairedLevel, releaseWords, roomWords, stoodRows, tightest } from '../src/panels/dumpSums.ts';
+import { addRelease, addTip, blocksShown, blockWords, choicesWords, dayOf, dumpPeriods, dumpRows, dumpsLead, lineWords, moveRow, releaseWords, roomWords, stoodRows, tightest } from '../src/panels/dumpSums.ts';
 import { wordsOf } from '../src/panels/truckSums.ts';
 
 /** Two dumps over three months: 100, 200 and 100 BCM at 1.25, with 500, 100 and 300 m³ open at each month's end. */
@@ -96,11 +96,7 @@ test('the rows an edit writes', () => {
   assert.deepEqual(addTip(tips, { process: 'Waste', place: 'strip: S9' })[2], ['Waste', 'strip: S9', '', 'shortest']);
   assert.deepEqual(moveRow(tips, 1, -1).map((r) => r[0]), ['B', 'A']);
   assert.equal(moveRow(tips, 0, -1), tips.rows);
-  // Paired by a strip where both tables have one, else by the first level they share.
-  assert.equal(pairedLevel(['Pit', 'Strip', 'Block'], ['Pit', 'strip', 'Lift']), 'strip');
-  assert.equal(pairedLevel(['Pit', 'Block'], ['Pit', 'Lift']), 'Pit');
-  assert.equal(pairedLevel(['Block'], ['Lift']), null);
   const releases = { columns: ['dump', 'after', 'lag'].map((name) => ({ name })), rows: [] };
-  assert.deepEqual(addRelease(releases, 'Strip'), [['', 'strip: same', '']]);
+  assert.deepEqual(addRelease(releases, { level: 'strip', dumps: 'strip: S1-S3' }), [['strip: S1-S3', 'strip: same', '']]);
   assert.deepEqual(addRelease(releases, null), [['', '', '']]);
 });

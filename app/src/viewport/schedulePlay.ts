@@ -11,7 +11,7 @@ import { GLOW_SECONDS, MIN_SECONDS, pairAt, type PlayTask, shownFinish, shownTas
 import type { SolidFlags } from './solidFlags';
 
 /** Texels a row, as the solid flags have it. */
-const WIDTH = 2048;
+export const WIDTH = 2048;
 /** Units the palette holds; more wrap round. */
 export const PLAY_UNITS = 16;
 /** A colour a unit, far apart and none grey, so a unit at work stands out from the solids at rest. */
@@ -98,6 +98,9 @@ export function whenColour(start: THREE.Node<'float'>): THREE.Node<'vec3'> {
   });
   return mix(mix(mix(mix(r0, r1, clamp(w, 0, 1)), r2, clamp(w.sub(1), 0, 1)), r3, clamp(w.sub(2), 0, 1)), r4, clamp(w.sub(3), 0, 1)) as unknown as THREE.Node<'vec3'>;
 }
+
+/** The hour a dump has to have begun by to be there for a snap, a click or a box: drawn so in every look. */
+export const begunBy = (): number | null => (play.reach.value === 0 ? (play.now.value as number) : null);
 
 /** The hour a snap, a click or a box takes the play to be at: none while dug blocks are still drawn, or nothing's dug. */
 export const goneBy = (): number | null => (play.reach.value === 0 && (play.ground.value === 1 || (play.hideDone.value === 1 && play.colourBy.value === 0)) ? (play.now.value as number) : null);
@@ -188,7 +191,7 @@ export class PlayTable {
   private readonly reachData: Float32Array;
   /** Where a flat reach lays the rest: just under the layer's lowest point. */
   readonly floor = uniform(0);
-  private readonly ids: readonly string[];
+  protected readonly ids: readonly string[];
   /** Solids of this layer the run reached. */
   reached = 0;
   /** Each solid's first start (hours), or -1 for one the run didn't reach. */
@@ -197,9 +200,9 @@ export class PlayTable {
    * and the first of the two shown. None where they fold. */
   private many: { solid: Int32Array; from: Int32Array; starts: Float32Array; finishes: Float32Array; units: Float32Array; at: Int32Array } | null = null;
   /** Each solid's two tasks' start and finish, four to a solid, as the GPU has them: for Follow the work. */
-  private readonly spans: Float32Array;
+  protected readonly spans: Float32Array;
   /** Their two units, and its floor and top. */
-  private readonly unitData: Float32Array;
+  protected readonly unitData: Float32Array;
   /** Each solid's middle in the layer's coordinates, three to a solid. */
   private readonly middles: Float32Array;
   /** Each solid's top. */

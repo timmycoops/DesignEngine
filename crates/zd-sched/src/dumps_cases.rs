@@ -6,7 +6,7 @@
 
 use zd_core::{Table, TableColumn, TableLevel};
 
-use crate::dumps::{Choice, Fill, RanDumps, Shut, Unused};
+use crate::dumps::{Choice, Fill, RanDumps, Sent, Shut, Unused};
 use crate::sequence::{Event, Why};
 use crate::trucks::TruckShare;
 use crate::trucks_cases::{Case, HOUR, Ran, case};
@@ -360,7 +360,7 @@ fn read_back(r: &Ran, at: f64) -> (RanDumps, Vec<f64>) {
 
 fn choices(r: &Ran, task: usize, at: f64) -> Vec<Choice> {
     let (ran, taken) = read_back(r, at);
-    r.at.dumps.as_ref().unwrap().choices(&r.at.plan, r.at.haulage.as_deref(), &ran, &taken, Some(0), task, at)
+    r.at.dumps.as_ref().unwrap().choices(&r.at.plan, r.at.haulage.as_deref(), &ran, &taken, Sent { unit: 0, task, at })
 }
 
 /// The digger that stands 20 h: at the start strip 2's dump waits for strip 1's to be full, at 90 h it's settling, and at

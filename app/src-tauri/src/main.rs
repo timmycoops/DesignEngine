@@ -139,6 +139,7 @@ fn main() {
             commands::schedule_ground,
             commands::schedule_outlines,
             commands::play_dug,
+            commands::schedule_dump_rise,
             commands::play_over,
             commands::schedule_reach,
             commands::schedule_paths,

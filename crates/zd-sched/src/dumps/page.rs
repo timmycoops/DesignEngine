@@ -99,6 +99,14 @@ fn some(n: usize, one: &str) -> String {
     format!("{} {one}{}", crate::setup::amount(n as f64), if n == 1 { "" } else { "s" })
 }
 
+/// A load of a task as its unit sent it, at a clock hour.
+#[derive(Clone, Copy)]
+pub struct Sent {
+    pub unit: usize,
+    pub task: usize,
+    pub at: f64,
+}
+
 impl Dumps {
     pub fn line_fits(&self, plan: &Plan) -> Vec<LineFits> {
         let mut out: Vec<LineFits> = self
@@ -201,10 +209,11 @@ impl Dumps {
         last.map(|l| l.1)
     }
 
-    /// Every dump block a task's lines let it use at clock hour `at`, as its next load was sent, with `taken` the cubes of
+    /// Every dump block a task's lines let it use as a load of it was sent, with `taken` the cubes of
     /// each block spoken for by then: open or why not, in the order they'd be tried, a line's blocks as the dumps table has
     /// them.
-    pub fn choices(&self, plan: &Plan, haulage: Option<&Haulage>, ran: &RanDumps, taken: &[f64], unit: Option<usize>, task: usize, at: f64) -> Vec<Choice> {
+    pub fn choices(&self, plan: &Plan, haulage: Option<&Haulage>, ran: &RanDumps, taken: &[f64], load: Sent) -> Vec<Choice> {
+        let Sent { unit, task, at } = load;
         let day = self.line.at(at).date();
         let mut seen: BTreeSet<u32> = BTreeSet::new();
         let mut out = Vec::new();
@@ -215,7 +224,7 @@ impl Dumps {
                     let b = b as usize;
                     let left = (self.room[b] - taken[b]).max(0.0);
                     let full = (self.room[b] > 0.0 && left <= FULL * self.room[b]).then_some(Shut::Full);
-                    let minutes = haulage.zip(unit).and_then(|(h, u)| h.minutes_to(u, &plan.tasks[task], at, b));
+                    let minutes = haulage.and_then(|h| h.minutes_to(unit, &plan.tasks[task], at, b));
                     out.push(Choice { block: b, row: self.rows[l as usize].row, on, left, minutes, shut: self.shut(ran, b, at).or(full) });
                 }
             }

@@ -39,7 +39,7 @@ use crate::sequence::Event;
 use crate::setup::{Part, amount};
 use crate::tasks::Plan;
 
-pub use page::{Choice, LineFits, RanDumps, ReleaseOpens, Shut, Unsent};
+pub use page::{Choice, LineFits, RanDumps, ReleaseOpens, Sent, Shut, Unsent};
 
 /// The columns of a table of where waste goes and of a releases table, in order.
 pub const TIP_COLUMNS: [&str; 8] = ["process", "where", "dumps", "from", "to", "pick", "swell#", "note"];

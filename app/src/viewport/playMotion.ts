@@ -36,6 +36,79 @@ export function pairAt(starts: ArrayLike<number>, from: number, to: number, now:
   return k;
 }
 
+/** A load tipped into a dump block: when, by which unit, and the part of the block's room it filled. */
+export interface Load {
+  start: number;
+  finish: number;
+  unit: number;
+  share: number;
+}
+
+/** A dump block's level going from `from` to `to` of its room between two hours, by the unit that began tipping last. */
+export interface Rise {
+  start: number;
+  finish: number;
+  from: number;
+  to: number;
+  unit: number;
+}
+
+/**
+ * How a dump block rises over its loads (0139, DH2): a stretch between each start and finish at the rate of the loads
+ * tipping then, two diggers' at once added together; none where nobody tips, its level held till the next.
+ */
+export function riseOf(loads: readonly Load[]): Rise[] {
+  // A load over in no time still takes an instant, so nothing is divided by none.
+  const all = loads.filter((l) => l.share > 0).map((l) => ({ ...l, finish: Math.max(l.finish, l.start + 1e-6) })).sort((a, b) => a.start - b.start);
+  const times = [...new Set(all.flatMap((l) => [l.start, l.finish]))].sort((a, b) => a - b);
+  const out: Rise[] = [];
+  let on: typeof all = [];
+  let next = 0;
+  let level = 0;
+  for (let k = 0; k + 1 < times.length; k++) {
+    const [start, finish] = [times[k], times[k + 1]];
+    on = on.filter((l) => l.finish > start);
+    while (next < all.length && all[next].start <= start) on.push(all[next++]);
+    if (on.length === 0) continue;
+    const from = level;
+    level = Math.min(1, level + on.reduce((a, l) => a + (l.share * (finish - start)) / (l.finish - l.start), 0));
+    out.push({ start, finish, from, to: level, unit: on[on.length - 1].unit });
+  }
+  return out;
+}
+
+/**
+ * How each dump solid of a run rises, by its id: none of it for one nothing went into, undefined for one that isn't a dump.
+ * `units` are the played run's, so a dump takes the colour of the digger tipping there.
+ */
+export function dumpsRising(d: { ids: string[]; block: number[]; units: string[]; to: number[]; unit: number[]; start: number[]; finish: number[]; share: number[] }, units: readonly string[]): (id: string) => readonly Rise[] | undefined {
+  const unitOf = d.units.map((u) => Math.max(0, units.indexOf(u)));
+  const loads = new Map<number, Load[]>();
+  d.to.forEach((b, k) => {
+    const load = { start: d.start[k], finish: d.finish[k], unit: unitOf[d.unit[k]], share: d.share[k] };
+    const its = loads.get(b);
+    if (its) its.push(load);
+    else loads.set(b, [load]);
+  });
+  const rises = new Map([...loads].map(([b, l]) => [b, riseOf(l)]));
+  const blockOf = new Map(d.ids.map((id, k) => [id, d.block[k]]));
+  return (id) => {
+    const b = blockOf.get(id);
+    return b === undefined ? undefined : (rises.get(b) ?? []);
+  };
+}
+
+/** The level of a stretch at `now`, as the shader has it: what it starts at before it, what it ends at after. */
+export const levelAt = (r: Rise, now: number): number => r.from + (r.to - r.from) * Math.min(1, Math.max(0, (now - r.start) / Math.max(r.finish - r.start, 1e-6)));
+
+/** The stretch shown at `now`: the last one begun, or the first. As `pairAt`, it looks on from where it was. */
+export function stretchAt(starts: ArrayLike<number>, from: number, to: number, now: number, at: number): number {
+  let k = Math.min(Math.max(at, from), to - 1);
+  while (k < to - 1 && starts[k + 1] <= now) k++;
+  while (k > from && starts[k] > now) k--;
+  return k;
+}
+
 /** One of a solid's tasks: when, by which unit, and whether it digs (it does unless said not to). */
 export interface PlayTask {
   start: number;

@@ -95,7 +95,7 @@ export async function checkReports(viewport: Viewport, folder: string, log: (lin
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 12);
+  await until(() => all('[data-slot="scenario-tab"]').length === 13);
   expect('the setup is ready to run', (await scheduleSetup(id)).ready, (await scheduleSetup(id)).check.filter((l) => !l.ok));
 
   // ---- Before a run, and run from the sheet

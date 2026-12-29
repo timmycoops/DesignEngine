@@ -73,4 +73,30 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
 
   Timing, 280,000 tasks short of trucks: 0.73 s with no dumps; with 10,000 dump blocks, 288,792 pieces, 1.33 s.
 
-  Known limits: the tables are typed in until DH2's page; the pit animation doesn't show dumps filling yet.
+  Known limits then: the tables typed in, and no dumps filling in the pit animation; both since done in DH2.
+
+- **DH2, the Dumps page** (branch `schedule/dumps-page`). A tab between Rates and Trucks, with three sheets.
+  - *Result*: the waste to each dump by month in BCM (the five first dumps told apart, the rest together), the room open at each month's end
+    against what the month after tips in m³, where a digger could tip on any day of the run and why each of the rest was shut, the
+    hours each digger stood with nowhere to tip beside those it waited for trucks, and every dump block with when it opened, filled, or
+    why it wasn't used.
+  - *Where waste goes*: the lines, read top down, each with what it sends and the room it has; waste no line sends has a row of its own
+    with a button that sends it.
+  - *Releases*: each with what it opens and what for. + Release pairs each dump strip that has one with the pit strip of its name; the rest stay open.
+  - A reason is one of: full, a dig not done, the one below not full, still settling, not before its date, no room, or no line sends it there.
+  - *Play*: a dump block isn't there until its first load, then rises from its floor in the colour of the digger tipping there. A click passes
+    over one not begun. A case played shows its own dumps.
+
+  Views, in `schedule_dumps.rs`: `schedule_dumps_page`, `schedule_dump_choices` (at an hour of the last run) and `schedule_dump_rise`. The run
+  keeps what was left with nowhere to tip on its filled table, and a played case has its own filled table.
+
+  Tests, by hand: each reason a load's other dumps were shut; what each line sends and each release opens; the page by month; the
+  dumps rising, and a case's own; the page's sums and rows; a dump rising by two diggers at once. `--dumps` drives the page
+  on a made-up strip mine of eight strips and eighteen dump blocks at 37°, and holds the dumps drawn against their loads by hand.
+
+  Timing, 100,000 tasks into 10,001 dump blocks, a run of 2.8 s: the page 145 ms, where a digger could tip 48 ms, the dumps' rise
+  12 ms. The made-up mine of `--dumps` plays at 57 frames a second; dumps haven't been played on a large mine.
+
+  Known limits: the part of its room filled is shown as the same part of its height, so a dump that narrows as it rises looks lower than
+  it is; a click on a part-filled dump finds its whole solid, as one on a part-dug block does; a layer holding both pit blocks and
+  dumps plays as pit, its dumps standing whole, so keep dumps on a layer of their own.

@@ -33,7 +33,6 @@ import {
   dumpsLead,
   lineWords,
   moveRow,
-  pairedLevel,
   RELEASE_COLUMNS,
   releaseWords,
   roomWords,
@@ -638,7 +637,7 @@ function Lines({ view, page, edit }: { view: ScheduleSetupView; page: DumpsPageV
                 </td>
                 <td className="px-2 py-1 font-semibold text-warning">{fmt(u.bcm)} BCM goes nowhere: it's dug, and no dump takes it</td>
                 <td className="px-1">
-                  <TextButton onClick={() => write((now) => addTip(now, u))} title="A line for it, to any dump" data-slot="dumps-send">
+                  <TextButton onClick={() => write((now) => addTip(now, u))} title="A line for it, to any dump" className="whitespace-nowrap" data-slot="dumps-send">
                     Send it
                   </TextButton>
                 </td>
@@ -661,7 +660,7 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
   const t = partOf(view, 'releases');
   const write = (next: (t: Rows) => string[][]) => t && void edit.write(t, (now) => next(wide({ ...t, rows: now }, RELEASE_COLUMNS)), RELEASE_COLUMNS);
   const { pick, box } = useCells('release', write);
-  const level = pairedLevel(view.table?.levels ?? [], page?.levels ?? []);
+  const pairs = page?.pairs ?? null;
   if (!t)
     return (
       <BlendCard slot="dumps-no-releases" title="Nothing holds the dumps">
@@ -712,7 +711,7 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
         </tbody>
       </table>
       <div className="flex flex-wrap items-center gap-3 border-t border-border px-3 py-2">
-        <PanelButton row onClick={() => write((now) => addRelease(now, level))} title={level ? `Each dump ${level.toLowerCase()} once the pit ${level.toLowerCase()} of its name is dug, to change` : 'A row to fill in'} data-slot="dumps-add-release">
+        <PanelButton row onClick={() => write((now) => addRelease(now, pairs))} title={pairs ? `Each dump ${pairs.level} once the pit ${pairs.level} of its name is dug, to change` : 'A row to fill in'} data-slot="dumps-add-release">
           <Plus className="size-3" /> Release
         </PanelButton>
         <span className="min-w-60 flex-1 text-muted-foreground">
