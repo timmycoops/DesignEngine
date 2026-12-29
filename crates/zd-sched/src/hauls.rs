@@ -201,6 +201,11 @@ impl Network {
         self.nodes.len()
     }
 
+    /// Their length in plan, in metres.
+    pub fn metres(&self) -> f64 {
+        self.pieces.iter().filter(|p| p.joins.is_none()).map(|p| p.metres).sum()
+    }
+
     /// Where a place meets the roads at its own level, whichever are open: the nearest place on each road that comes to it,
     /// the nearest first. None where no road does.
     pub fn access(&self, at: [f64; 3]) -> Vec<Access> {
@@ -291,8 +296,10 @@ impl Open<'_> {
             next[a].push((b, p, 0));
             next[b].push((a, p, 1));
         }
-        let [loaded, empty] = [0, 1].map(|k| (0..n).flat_map(|from| quickest(from, &next, |p, way| over[p][k][way])).collect());
-        Times { n, lot: self.lot.clone(), ends: self.network.pieces.iter().map(|p| p.ends).collect(), over, loaded, empty, flat: [true, false].map(|l| speeds.minutes(1.0, 0.0, None, l)) }
+        let [loaded, empty]: [Vec<f64>; 2] = [0, 1].map(|k| (0..n).flat_map(|from| quickest(from, &next, |p, way| over[p][k][way])).collect());
+        // Turned over, so that all a block's haul needs, there and back, is beside its own end of the road.
+        let back = (0..n * n).map(|k| empty[k % n * n + k / n]).collect();
+        Times { n, lot: self.lot.clone(), ends: self.network.pieces.iter().map(|p| p.ends).collect(), over, loaded, back, flat: [true, false].map(|l| speeds.minutes(1.0, 0.0, None, l)) }
     }
 }
 
@@ -337,8 +344,9 @@ pub struct Times {
     ends: Vec<[usize; 2]>,
     /// Each piece's minutes, loaded then empty, from its first end then back.
     over: Vec<[[f64; 2]; 2]>,
+    /// Loaded, from the first place to the second; and empty, back from the second to the first.
     loaded: Vec<f64>,
-    empty: Vec<f64>,
+    back: Vec<f64>,
     /// Minutes a metre along a bench or a lift, loaded and empty.
     flat: [f64; 2],
 }
@@ -346,7 +354,7 @@ pub struct Times {
 impl Times {
     /// The minutes from one place on the roads to another, one way.
     fn way(&self, from: &Access, to: &Access, k: usize) -> f64 {
-        let far = if k == 0 { &self.loaded } else { &self.empty };
+        let far = |u: usize, v: usize| if k == 0 { self.loaded[u * self.n + v] } else { self.back[v * self.n + u] };
         let (p, q) = (from.piece as usize, to.piece as usize);
         let ([a, b], [c, d]) = (self.ends[p], self.ends[q]);
         let (f, t) = (self.over[p][k], self.over[q][k]);
@@ -359,7 +367,7 @@ impl Times {
         }
         for (u, x) in off {
             for (v, y) in on {
-                best = best.min(x + far[u * self.n + v] + y);
+                best = best.min(x + far(u, v) + y);
             }
         }
         best
@@ -405,7 +413,7 @@ impl Times {
             let ([c, d], [f, e]) = (self.ends[q], self.over[q]);
             for u in 0..self.n {
                 there[u] = (self.loaded[u * self.n + c] + b.t * f[0]).min(self.loaded[u * self.n + d] + (1.0 - b.t) * f[1]);
-                back[u] = (b.t * e[1] + self.empty[c * self.n + u]).min((1.0 - b.t) * e[0] + self.empty[d * self.n + u]);
+                back[u] = (b.t * e[1] + self.back[u * self.n + c]).min((1.0 - b.t) * e[0] + self.back[u * self.n + d]);
             }
             let bench = b.metres * self.bench();
             for (p, best) in ends.iter_mut().enumerate() {

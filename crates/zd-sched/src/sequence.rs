@@ -403,13 +403,14 @@ impl<'a> Tipping<'a> {
     fn nowhere(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> bool {
         let task = &plan.tasks[t];
         let roads = haulage.filter(|h| h.needs_road(u, task));
-        self.dumps.tipped(t) && !self.fill.takes(t, &|b| roads.is_none_or(|h| h.minutes_to(u, task, now, b).is_some()))
+        let ways = roads.map(|h| h.minutes_from(u, task, now));
+        self.dumps.tipped(t) && !self.fill.takes(t, &|b| ways.as_ref().is_none_or(|w| w(b).is_some()))
     }
 
     /// Where a task's next load would go now.
     fn to(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> Option<(usize, usize)> {
-        let minutes = |b: usize| haulage.and_then(|h| h.minutes_to(u, &plan.tasks[t], now, b));
-        self.fill.choose(plan, t, haulage.filter(|h| h.by_dump()).map(|_| &minutes as &dyn Fn(usize) -> Option<f64>), haulage.is_some_and(|h| h.needs_road(u, &plan.tasks[t])))
+        let minutes = haulage.filter(|h| h.by_dump()).map(|h| h.minutes_from(u, &plan.tasks[t], now));
+        self.fill.choose(plan, t, minutes.as_ref().map(|m| m as &dyn Fn(usize) -> Option<f64>), haulage.is_some_and(|h| h.needs_road(u, &plan.tasks[t])))
     }
 
     /// A unit's looked and taken nothing: whether for want of a dump.

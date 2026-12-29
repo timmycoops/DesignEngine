@@ -2723,10 +2723,12 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     feed: 'process, tonnes, stone, source, feed group, bypass: which coal goes to the plant (optional)',
     plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture, wash cost: what the plant can run, for the campaign plan (optional)',
     stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
-    trucks: 'fleet, from, trucks, calendar, waste, coal: how many trucks there are from each date and what one carries (optional)',
+    trucks: 'fleet, from, trucks, calendar, waste, coal, fixed minutes, site factor: how many trucks there are from each date, what one carries, and what its worked-out cycle times add for loading and tipping and are divided by to match the site (optional)',
     cycles: 'unit, process, where, dump, from, to, minutes: a truck\'s cycle time, to a dump where one is named, the first row that fits (optional)',
     tips: 'process, where, dumps, from, to, pick, swell: which waste goes to which dumps, by the first row that fits and has room; pick is shortest, order or low to low (optional: without it, nothing is tipped; one row left empty sends any waste to any dump)',
     releases: 'dump, after, process, after dump, lag, from: what must be dug or filled before a dump opens; strip: same pairs each dump strip with its pit strip (optional)',
+    roads: 'road, from, to, limit, resistance: the strings its waste is hauled on, each with the days it is open, its speed limit in km/h and its rolling resistance in % (optional: without it, every cycle time is typed)',
+    speeds: 'fleet, grade, loaded, empty: how fast its trucks go in km/h, a row a grade in %, down below zero; a row with no fleet is for them all (optional)',
     levers: 'lever, part, where, column, how, low, high: what is tried low and high to see what moves the plan (optional)',
     cases: 'case, change, part, where, column, how, to: each case the scenario with its changes made (optional)',
     reports: 'report, section, periods, year starts: the reports made of its run, a row a section in order (optional: without it, one with what it has the figures of)',
@@ -2817,7 +2819,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Open
                     </TextButton>
                   )}
-                  {!p.id && (p.part === 'tips' || p.part === 'releases') && (
+                  {!p.id && ['tips', 'releases', 'roads', 'speeds'].includes(p.part) && (
                     <TextButton onClick={() => void make(p.part)} title="An empty table of its own, to fill in" data-slot="schedule-make-part">
                       Make
                     </TextButton>

@@ -646,9 +646,19 @@ impl Haulage {
 
     /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block.
     pub(crate) fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
-        self.loads[task.process]?;
-        let Uses::Fleet(_) = self.uses[unit] else { return None };
-        self.time(unit, task, self.line.at(at).date(), Some(to)).map(|t| t.0)
+        self.minutes_from(unit, task, at)(to)
+    }
+
+    /// As [`Haulage::minutes_to`], to be asked of many dump blocks: what doesn't hang on the dump is found once.
+    pub(crate) fn minutes_from<'a>(&'a self, unit: usize, task: &'a Task, at: f64) -> impl Fn(usize) -> Option<f64> + 'a {
+        let day = self.line.at(at).date();
+        let fleet = if let (Uses::Fleet(f), Some(_)) = (self.uses[unit], self.loads[task.process]) { Some(f) } else { None };
+        let roads = fleet.and_then(|f| self.hauls.as_ref()?.from(f, day, task.row));
+        move |to| {
+            fleet?;
+            let typed = self.row_for(unit, task, day, Some(to)).and_then(|r| r.minutes(task.row));
+            typed.or_else(|| roads.as_ref()?(to))
+        }
     }
 
     /// How long a cycle takes for a unit on a task started on a day, tipped at a dump block if it's tipped at one, and the

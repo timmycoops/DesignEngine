@@ -777,18 +777,20 @@ impl<'a> Filling<'a> {
     pub fn choose(&self, plan: &Plan, task: usize, minutes: Option<&dyn Fn(usize) -> Option<f64>>, roads: bool) -> Option<(usize, usize)> {
         let gets = |b: usize| !roads || minutes.is_none_or(|m| m(b).is_some());
         let line = self.line(task, &gets)?;
-        let open = self.open[line].iter().map(|&b| b as usize).filter(|&b| gets(b));
-        // The first of those alike is the first in the dumps table.
-        let least = |by: &dyn Fn(usize) -> f64| open.clone().map(|b| (by(b), b)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1);
+        let all = self.open[line].iter().map(|&b| b as usize);
+        let open = all.clone().filter(|&b| gets(b));
+        // The first of those alike is the first in the dumps table. What gives none can't be used.
+        let least = |by: &dyn Fn(usize) -> Option<f64>| all.clone().filter_map(|b| Some((by(b)?, b))).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1);
         let block = match &self.dumps.rows[line].pick {
             Pick::Order => open.clone().next(),
             Pick::Shortest => match minutes {
-                Some(minutes) => least(&|b| minutes(b).unwrap_or(f64::INFINITY)),
+                // Asked once a block: on a large mine there are hundreds open, and it's most of a run.
+                Some(minutes) => least(&|b| minutes(b).or((!roads).then_some(f64::INFINITY))),
                 None => open.clone().next(),
             },
             Pick::LowToLow { dig, dump } => {
                 let own = dig[plan.tasks[task].row];
-                least(&|b| own.zip(dump[b]).map_or(f64::INFINITY, |(a, z)| (a - z).abs()))
+                least(&|b| gets(b).then(|| own.zip(dump[b]).map_or(f64::INFINITY, |(a, z)| (a - z).abs())))
             }
         };
         block.map(|b| (line, b))

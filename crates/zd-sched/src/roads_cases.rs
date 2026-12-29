@@ -65,7 +65,7 @@ fn the_nearest_by_road_is_first_and_a_typed_time_wins() {
     assert_eq!(by.values, zd_core::ColumnValues::Text(vec![Some("Roads".into()); 2]));
     let h = r.at.haulage.as_ref().unwrap();
     assert!((h.loading(&r.at.plan, &r.at.reach)[0].minutes.unwrap() - 6.0).abs() < NEAR);
-    assert_eq!(roads_line(&c), (true, "1 road, joined at 2 places. They take every block of waste to a dump.".into()));
+    assert_eq!(roads_line(&c), (true, "1 road, 10.0 km. They take every block of waste to a dump.".into()));
 
     c.cycles = vec![["", "", "", "", "", "2"]];
     c.cycle_dumps = vec!["strip: 1"];
@@ -239,4 +239,63 @@ fn tables_that_cant_be_read_are_refused() {
     t.cycles = vec![["", "", "", "", "", "30"]];
     assert_eq!(roads_line(&t), (false, "It has roads and no truck speeds, so no cycle time is worked out.".into()));
     assert!(t.check().ready());
+}
+
+/// How long a check and a run take at the large mine's size, its waste hauled by road (0139, DH3): the mine of
+/// `timing_dumps_at_the_large_mine_s_size`, its 100 strips of 50 m tipping into 10,000 dump blocks ten lifts high, over 510
+/// road points: a road across the strips on each of ten levels 10 m apart, and a ramp at 10 % from each to the next.
+#[test]
+#[ignore = "a timing"]
+fn timing_hauls_at_the_large_mine_s_size() {
+    const EX: [&str; 10] = ["EX1", "EX2", "EX3", "EX4", "EX5", "EX6", "EX7", "EX8", "EX9", "EX10"];
+    const LD: [&str; 5] = ["LD1", "LD2", "LD3", "LD4", "LD5"];
+    use zd_core::{Table, TableColumn, TableLevel};
+    let words = |f: &dyn Fn(usize) -> usize| (0..10_000).map(|i| Some((f(i) + 1).to_string())).collect::<Vec<_>>();
+    let mut table = Table {
+        columns: vec![TableColumn::text("Strip", words(&|i| i / 100)), TableColumn::text("Block", words(&|i| i / 10 % 10)), TableColumn::text("Lift", words(&|i| i % 10)), TableColumn::number("room", "m³", vec![Some(185_000.0); 10_000])],
+        ..Table::default()
+    };
+    table.start_levels(vec![TableLevel::new("Strip"), TableLevel::new("Block"), TableLevel::new("Lift")]);
+    let mut c = crate::trucks_cases::case(&[], "60");
+    c.scheduled = crate::tasks::tests::strip_table(100, 700);
+    let rows = c.scheduled.rows();
+    c.units = EX.iter().chain(&LD).map(|u| [*u, "", "", ""]).collect();
+    c.rates = EX.iter().map(|u| [*u, "Waste dig", "", "3000"]).chain(LD.iter().map(|u| [*u, "Coal dig", "", "2000"])).collect();
+    c.share = crate::trucks::TruckShare::Soonest;
+    c.dumps = Some(table);
+    c.tips = vec![["", "", "", "", "", "", ""]];
+    c.releases = vec![["", "strip: -20", "", "", "", ""]];
+    c.cycles = vec![["", "Coal dig", "", "", "", "30"]];
+    c.cycle_dumps = vec![""];
+    c.fixed = vec![["4.5", "0.85"]];
+    c.speeds = vec![["", "-10", "30", "35"], ["", "0", "40", "50"], ["", "10", "12", "20"]];
+    let names: Vec<&'static str> = (0..19).map(|k| &*Box::leak(format!("Road {k}").into_boxed_str())).collect();
+    c.roads = names.iter().map(|n| [*n, "", "", "", ""]).collect();
+    let mut strings: Vec<RoadString> = (0..10).map(|k| string(names[k], &(0..49).map(|p| [(k % 2) as f64 * 100.0, p as f64 * 105.0, k as f64 * 10.0]).collect::<Vec<_>>())).collect();
+    strings.extend((0..9).map(|k| string(names[10 + k], &[[(k % 2) as f64 * 100.0, 2500.0, k as f64 * 10.0], [((k + 1) % 2) as f64 * 100.0, 2500.0, (k + 1) as f64 * 10.0]])));
+    let points: usize = strings.iter().map(|s| s.points.len()).sum();
+    let blocks = (0..rows).map(|r| Some([-100.0 - (r * 100 % rows * 1400 / rows) as f64, (r * 100 / rows) as f64 * 50.0, (r % 3) as f64 * 10.0])).collect();
+    let dumps = (0..10_000).map(|i| Some([200.0 + (i / 10 % 10) as f64 * 100.0, (i / 100) as f64 * 50.0, (i % 10) as f64 * 10.0])).collect();
+    c.ground = Some(Arc::new(Ground { strings, blocks, dumps }));
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+    for typed in [true, false] {
+        let mut c = c.clone();
+        if typed {
+            (c.roads, c.speeds, c.ground) = (Vec::new(), Vec::new(), None);
+            c.cycles = vec![["", "Waste dig", "", "", "", "18"], ["", "Waste dig", "", "", "", "27"], ["", "", "", "", "", "30"]];
+            c.cycle_dumps = vec!["strip: 1-30", "strip: 31-60", ""];
+        }
+        for trucks in ["400", "60"] {
+            c.trucks = vec![["Trucks", "", trucks, "", "100", "100"]];
+            let t = std::time::Instant::now();
+            let read = c.check();
+            assert!(read.ready(), "{}", read.refusal());
+            let checked = ms(t);
+            let at = read.prepared.unwrap();
+            let t = std::time::Instant::now();
+            let s = crate::sequence::sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, at.haulage.as_deref(), true, at.dumps.as_deref());
+            let waited: f64 = s.events.iter().map(|e| e.waited).sum();
+            println!("typed {typed}, {trucks} trucks: {} tasks, {points} road points, {} pieces, {} left, {waited:.0} h waited, checked in {checked:.0} ms, run in {:.0} ms", at.plan.tasks.len(), s.events.len(), s.undone.len(), ms(t));
+        }
+    }
 }

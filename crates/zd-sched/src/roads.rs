@@ -276,9 +276,14 @@ impl Hauls {
     /// The whole cycle for a truck of a fleet from a block to a dump block on a day; none where no road open takes it there,
     /// or the fleet's aren't worked out.
     pub fn minutes(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize) -> Option<f64> {
+        self.from(fleet, day, block)?(dump)
+    }
+
+    /// As [`Hauls::minutes`] for one block, to be asked of many dump blocks. None where the fleet's aren't worked out.
+    pub(crate) fn from(&self, fleet: usize, day: NaiveDate, block: usize) -> Option<impl Fn(usize) -> Option<f64> + '_> {
         let (speeds, fixed, factor) = self.fleets[fleet]?;
-        let travel = self.times_on(day)[speeds].there_and_back(self.laid.blocks.of(block), self.laid.dumps.of(dump))?;
-        Some(cycle(travel, fixed, factor))
+        let (times, at) = (&self.times_on(day)[speeds], self.laid.blocks.of(block));
+        Some(move |dump: usize| times.there_and_back(at, self.laid.dumps.of(dump)).map(|t| cycle(t, fixed, factor)))
     }
 
     /// The cycle to the quickest of some dump blocks from anywhere, on a day.
@@ -316,10 +321,12 @@ impl Hauls {
         (blocks.iter().filter(|&&b| g.blocks[b].is_none()).count(), g.dumps.iter().filter(|d| d.is_none()).count())
     }
 
-    /// The roads in a sentence or two: how many, when they change, and any that don't join the rest on the first day.
+    /// The roads in a sentence or two: how many and how long, when they change, and any that don't join the rest on the first day.
     pub(crate) fn said(&self) -> String {
         let roads = road_count(&self.rows);
-        let mut out = format!("{} road{}, joined at {} places.", roads, if roads == 1 { "" } else { "s" }, crate::setup::amount(self.laid.network.places() as f64));
+        let metres = self.laid.network.metres();
+        let long = if metres < 1000.0 { format!("{metres:.0} m") } else { format!("{:.1} km", metres / 1000.0) };
+        let mut out = format!("{roads} road{}, {long}.", if roads == 1 { "" } else { "s" });
         if self.days.len() > 1 {
             let n = self.days.len() - 1;
             out += &format!(" What's open changes on {n} day{}, first {}.", if n == 1 { "" } else { "s" }, self.days[1].0);
@@ -331,8 +338,10 @@ impl Hauls {
                 lots.entry(l).or_default().push(&row.name);
             }
         }
+        let first_open: usize = lots.values().map(Vec::len).sum();
         match lots.len() {
             0 => out += " None is open on the first day.",
+            1 if roads > 1 && first_open == self.rows.len() => out += " They all join.",
             1 => {}
             n => out += &format!(" On the first day they're {n} lots that don't join: {}.", lots.values().take(6).map(|v| if v.len() > 4 { format!("{} and {} more", v[..3].join(", "), v.len() - 3) } else { v.join(", ") }).collect::<Vec<_>>().join("; ")),
         }

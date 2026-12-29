@@ -98,7 +98,7 @@ export const toneOf = (m: Measure, d: number | null): 'better' | 'worse' | '' =>
 
 // ---- A change in words ------------------------------------------------------------------------------------------------
 
-const PARTS: Record<string, string> = { table: 'Deposit', cycles: 'Cycle times', tips: 'Where waste goes', releases: 'Dump releases', settings: 'Settings' };
+const PARTS: Record<string, string> = { table: 'Deposit', cycles: 'Cycle times', tips: 'Where waste goes', releases: 'Dump releases', roads: 'Roads', speeds: 'Truck speeds', settings: 'Settings' };
 export const partWords = (part: string) => PARTS[part.trim().toLowerCase()] ?? `${part.trim().charAt(0).toUpperCase()}${part.trim().slice(1)}`;
 const minus = (w: string) => w.trim().replace(/^-/, '−');
 /** How far a change moves its number: `+10 %`, `−1`, `to 900`. */
@@ -381,10 +381,12 @@ export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   equipment: ['count', 'arrives', 'leaves', 'calendar', 'fewest trucks'],
   calendars: ['hours', 'availability', 'utilisation', 'count'],
   downtime: ['hours', 'from', 'to'],
-  trucks: ['trucks', 'waste', 'coal'],
+  trucks: ['trucks', 'waste', 'coal', 'fixed minutes', 'site factor'],
   cycles: ['minutes'],
   tips: ['from', 'to', 'pick', 'swell'],
   releases: ['lag', 'from'],
+  roads: ['limit', 'resistance', 'from', 'to'],
+  speeds: ['loaded', 'empty'],
   dependencies: ['lag', 'on'],
   processes: ['on'],
   products: ['at least', 'at most', 'highest cut', 'least tonnes', 'most tonnes', 'efficiency', 'rank'],
