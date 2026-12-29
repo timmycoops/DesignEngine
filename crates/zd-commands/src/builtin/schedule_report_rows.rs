@@ -22,6 +22,7 @@ pub enum ReportSection {
     ByPit,
     Equipment,
     Trucks,
+    Costs,
     Gantt,
     Pictures,
     Cases,
@@ -29,13 +30,14 @@ pub enum ReportSection {
 }
 
 impl ReportSection {
-    pub const ALL: [ReportSection; 10] = [
+    pub const ALL: [ReportSection; 11] = [
         ReportSection::Summary,
         ReportSection::Physicals,
         ReportSection::Charts,
         ReportSection::ByPit,
         ReportSection::Equipment,
         ReportSection::Trucks,
+        ReportSection::Costs,
         ReportSection::Gantt,
         ReportSection::Pictures,
         ReportSection::Cases,
@@ -51,6 +53,7 @@ impl ReportSection {
             ReportSection::ByPit => "By pit",
             ReportSection::Equipment => "Equipment",
             ReportSection::Trucks => "Trucks",
+            ReportSection::Costs => "Costs",
             ReportSection::Gantt => "Gantt",
             ReportSection::Pictures => "Pit pictures",
             ReportSection::Cases => "Cases",

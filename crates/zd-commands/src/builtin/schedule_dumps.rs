@@ -186,14 +186,14 @@ fn dumps_table<'a>(project: &'a Project, schedule: &Object) -> Option<&'a Table>
 }
 
 /// The table a scenario's run left of how its dumps filled; none where it had none.
-fn filled_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a Object, &'a Table)> {
+pub(super) fn filled_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a Object, &'a Table)> {
     let id = result_tables(project.objects(), schedule).into_iter().find(|r| r.what == DUMPS_TABLE)?.id;
     let o = project.object(id)?;
     if let Body::Table(t) = &o.body { Some((&**o, &**t)) } else { None }
 }
 
 /// Each dump block's words, a row of the filled table each.
-fn block_rows(filled: &Table) -> Vec<Vec<String>> {
+pub(super) fn block_rows(filled: &Table) -> Vec<Vec<String>> {
     let by_level = filled.level_words();
     (0..filled.rows()).map(|r| by_level.iter().map(|l| l[r].trim().to_string()).collect()).collect()
 }
@@ -204,7 +204,7 @@ fn joined(words: &[String]) -> String {
 
 /// The dumps told apart by the first level with more than one word, else the last: those that took the most by name, in the
 /// table's order, and the rest as one; with each block's.
-fn grouped(rows: &[Vec<String>], loose: &[f64]) -> (Vec<String>, Vec<u32>) {
+pub(super) fn grouped(rows: &[Vec<String>], loose: &[f64]) -> (Vec<String>, Vec<u32>) {
     let levels = rows.first().map_or(0, Vec::len);
     let level = (0..levels).find(|&k| rows.iter().any(|w| w[k] != rows[0][k])).unwrap_or(0);
     let mut names: Vec<(&str, f64)> = Vec::new();

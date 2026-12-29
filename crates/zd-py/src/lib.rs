@@ -503,10 +503,22 @@ impl PySession {
     /// why it was `refused`, and its `measures` against the scenario as it is: `later` (days), and over the first twelve
     /// months `coal`, `waste` and `ratio`. Where the scenario is blended its figures have `product` (`made`, each product by
     /// month, and `worth`) or why it's `not_blended`, and its measures `product` (tonnes) and `worth` ($), over those months too.
+    /// Where it has costs its figures have `costs`, each by month in $, or why it's `not_costed`, and its measures `cost` ($) and
+    /// `a_bcm` ($ a BCM of waste).
     fn cases(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
         to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
+    /// What a scenario costs by its Costs table (decision 0139), read from its last run; nothing is run or written. `lines`, a
+    /// cost each: `name`, `part`, `total` ($) and `rows`, each with its `quantity`, `rate` and `cost`. `run`, none before it's run:
+    /// `total`, `waste` (BCM), `coal` (t), `trucked` (BCM), `periods` (by `what`, month, quarter and year: `labels`, and `cost` a line
+    /// a period) and `dumps` (`bcm`, `minutes` a cycle, `haul` in $). `refused` says why the table can't be read, `said` what to know.
+    fn costs(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_costs_page(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
     }
 
     /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which

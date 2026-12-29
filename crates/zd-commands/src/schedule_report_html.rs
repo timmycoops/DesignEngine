@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, picture_kind};
+use crate::builtin::{COAL, COST_TOTAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, picture_kind};
 use crate::report::civil;
 use crate::report_html::{esc, fixed};
 use crate::table_report_html::Axis;
@@ -119,6 +119,10 @@ fn shown(r: &ReportRow) -> Shown {
         let places = if most >= 1e5 { 0 } else if most >= 1e4 { 1 } else { 2 };
         return Shown { per: 1e3, places, unit: thousands(&unit) };
     }
+    // A mine's costs are read in thousands of $, as its ground is.
+    if unit == "$" && most >= 1e4 {
+        return Shown { per: 1e3, places: if most >= 1e5 { 0 } else { 1 }, unit: "$'000".into() };
+    }
     Shown { per: 1.0, places: places_of(r), unit }
 }
 
@@ -158,6 +162,8 @@ fn cell(h: &mut String, s: &Shown, unit: &str, v: Option<f64>, class: &str) {
 fn big(v: f64, unit: &str) -> String {
     let unit = unit_words(unit);
     match v.abs() {
+        a if unit == "$" && a >= 1e6 => format!("${} M", fixed(v / 1e6, if a >= 1e7 { 1 } else { 2 })),
+        _ if unit.starts_with('$') => format!("${}{}", fixed(v, if unit == "$" { 0 } else { 2 }), unit.strip_prefix("$/").map(|per| format!(" a {per}")).unwrap_or_default()),
         a if !is_amount(&unit) => format!("{} {unit}", fixed(v, if unit == "%" { 1 } else if a >= 100.0 { 0 } else { 2 })),
         a if a >= 1e6 => format!("{} M{unit}", fixed(v / 1e6, if a >= 1e7 { 1 } else { 2 })),
         a => format!("{} {}", fixed(v / 1e3, if a >= 1e5 { 0 } else { 1 }), thousands(&unit)),
@@ -197,6 +203,7 @@ pub fn page(v: &ScheduleReportView, made: &PageMade) -> String {
             ReportSection::ByPit => sheet(&mut h, &section.heading(&v.pits_by), "pits", &v.pits),
             ReportSection::Equipment => sheet(&mut h, "Equipment", "equipment", &v.equipment),
             ReportSection::Trucks => sheet(&mut h, "Trucks", "trucks", &v.trucks),
+            ReportSection::Costs => sheet(&mut h, "Costs", "costs", &v.costs),
             ReportSection::Checks => checks(&mut h, v),
             ReportSection::Gantt => v.gantt.iter().for_each(|g| gantt(&mut h, v, g)),
             ReportSection::Pictures => pictures(&mut h, v, &made.pictures),
@@ -267,6 +274,10 @@ fn summary(h: &mut String, v: &ScheduleReportView) {
     // One unit's own wait, or all of them.
     if let Some(waited) = v.trucks.rows.iter().rfind(|r| r.group == WAITED).and_then(|r| r.total) {
         words.push_str(&format!(" Its units wait {} hours for trucks.", fixed(waited, 0)));
+    }
+    let cost = |id: &str| v.costs.rows.iter().find(|r| r.id == id).filter(|_| v.sections.contains(&ReportSection::Costs)).and_then(|r| Some(big(r.total?, &r.unit)));
+    if let Some(cost_all) = cost(COST_TOTAL) {
+        words.push_str(&format!(" It costs {cost_all}{}.", cost("cost a bcm").map(|c| format!(", {c} of waste")).unwrap_or_default()));
     }
     let _ = write!(h, "<section><h2>Summary</h2><p id=\"said\">{}</p>", esc(&words));
     let products = v.by_year.rows.iter().filter(|r| r.id.starts_with("product ")).count();
@@ -539,12 +550,15 @@ pub(crate) fn months_words(c: &ReportCases) -> String {
 fn cases(h: &mut String, c: &ReportCases) {
     type Of = fn(&CaseMeasures) -> Option<f64>;
     let (waste, coal) = (c.waste.as_deref().unwrap_or(""), c.coal.as_deref().unwrap_or(""));
-    let figures: [(&str, &str, bool, Of); 6] = [
+    let costed = |of: Of| c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some());
+    let figures: [(&str, &str, bool, Of); 8] = [
         ("Waste", waste, c.waste.is_some(), |m| m.waste),
         ("Coal", coal, c.coal.is_some(), |m| m.coal),
         ("Product", "t", c.blended, |m| m.product),
         ("Strip ratio", "", c.waste.is_some() && c.coal.is_some(), |m| m.ratio),
         ("Worth", "$", c.priced, |m| m.worth),
+        ("Cost", "$", costed(|m| m.cost), |m| m.cost),
+        ("Cost a BCM", "$/BCM", costed(|m| m.a_bcm), |m| m.a_bcm),
         ("Waited for trucks", "h", true, |m| Some(m.waited)),
     ];
     let base = c.rows[0].measures.as_ref();
@@ -567,7 +581,7 @@ fn cases(h: &mut String, c: &ReportCases) {
                 continue;
             };
             let per = if is_amount(unit) { 1e3 } else { 1.0 };
-            let places = if unit.is_empty() { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
+            let places = if unit.is_empty() || *unit == "$/BCM" { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
             let apart = base.and_then(of).filter(|_| k > 0).map(|b| fixed((v - b) / per, places)).filter(|w| w.chars().any(|c| c.is_ascii_digit() && c != '0'));
             let apart = apart.map(|w| format!("<span>{}</span>", if let Some(w) = w.strip_prefix('-') { format!("−{w}") } else { format!("+{w}") })).unwrap_or_default();
             let _ = write!(h, "<td title=\"{}\">{}{apart}</td>", esc(&whole(v, unit)), fixed(v / per, places));

@@ -20,7 +20,7 @@ use super::schedule_held::{Checked, ReadySetup, SetupCache, SetupParts};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The setup tables, in the setup's order, with the columns a new one is made with: words, or numbers (`#`).
-pub const SETUP_PARTS: [(&str, &[&str]); 28] = [
+pub const SETUP_PARTS: [(&str, &[&str]); 29] = [
     ("processes", &["process", "order#", "digs", "field", "by", "on"]),
     ("equipment", &["unit", "class", "calendar", "arrives", "leaves", "count#"]),
     ("rates", &["unit", "process", "where", "rate"]),
@@ -46,6 +46,7 @@ pub const SETUP_PARTS: [(&str, &[&str]); 28] = [
     ("releases", &zd_sched::dumps::RELEASE_COLUMNS),
     ("roads", &zd_sched::roads::ROAD_COLUMNS),
     ("speeds", &zd_sched::roads::SPEED_COLUMNS),
+    ("costs", &zd_sched::costs::COST_COLUMNS),
     ("levers", &super::schedule_case_rows::LEVER_COLUMNS),
     ("cases", &super::schedule_case_rows::CASE_COLUMNS),
     ("reports", &super::schedule_report_rows::REPORT_COLUMNS),
@@ -84,6 +85,7 @@ pub(crate) fn part_of(s: &Schedule, part: &str) -> Option<ObjectId> {
         "releases" => s.releases,
         "roads" => s.roads,
         "speeds" => s.speeds,
+        "costs" => s.costs,
         "levers" => s.levers,
         "cases" => s.cases,
         "reports" => s.reports,
@@ -121,10 +123,11 @@ pub(crate) fn set_part(s: &mut Schedule, part: &str, id: Option<ObjectId>) -> Re
         "releases" => s.releases = id,
         "roads" => s.roads = id,
         "speeds" => s.speeds = id,
+        "costs" => s.costs = id,
         "levers" => s.levers = id,
         "cases" => s.cases = id,
         "reports" => s.reports = id,
-        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles, washability, trucks, cycles, dumps, tips, releases, roads, speeds, levers, cases or reports")),
+        other => return Err(format!("a schedule has no part {other:?}: table, processes, rates, paths, equipment, calendars, downtime, dependencies, sets, names, groups, sorts, periods, fields, surface, products, prices, feed, plant, stockpiles, washability, trucks, cycles, dumps, tips, releases, roads, speeds, costs, levers, cases or reports")),
     }
     Ok(())
 }
@@ -398,9 +401,9 @@ impl Command for NewSchedule {
         let mut made = Vec::new();
         let mut said_parts = Vec::new();
         let mut reads = Vec::new();
-        // The blender's tables are made when a scenario is blended (0135), its trucks' when it has some (0136) and its levers and
+        // The blender's tables are made when a scenario is blended (0135), its trucks' when it has some (0136), its costs' when they're typed (0139), its levers and
         // cases when some are tried (0137), its reports when one is asked for (0138), not with every one.
-        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| ![&zd_core::BLEND_PARTS[..], &zd_core::TRUCK_PARTS, &zd_core::DUMP_PARTS, &zd_core::HAUL_PARTS, &zd_core::CASE_PARTS, &zd_core::REPORT_PARTS].iter().any(|made| made.contains(part))) {
+        for (part, columns) in SETUP_PARTS.into_iter().filter(|(part, _)| ![&zd_core::BLEND_PARTS[..], &zd_core::TRUCK_PARTS, &zd_core::DUMP_PARTS, &zd_core::HAUL_PARTS, &zd_core::COST_PARTS, &zd_core::CASE_PARTS, &zd_core::REPORT_PARTS].iter().any(|made| made.contains(part))) {
             let given = match part {
                 "processes" => p.processes,
                 "rates" => p.rates,
@@ -687,7 +690,7 @@ pub struct MakePart;
 pub struct MakePartParams {
     pub schedule: ObjectId,
     /// `processes`, `equipment`, `rates`, `calendars`, `downtime`, `dependencies`, `groups`, `sorts`, `products`, `prices`, `feed`, `plant`, `stockpiles`, `washability`, `trucks`, `cycles`, `tips`, `releases`, `roads`, `speeds`,
-    /// `levers` (filled in from the setup), `cases` or `reports` (one to start with).
+    /// `costs` (the lines the setup has, their rates to type), `levers` (filled in from the setup), `cases` or `reports` (one to start with).
     pub part: String,
 }
 
@@ -700,7 +703,7 @@ impl Command for MakePart {
             name: Self::NAME,
             summary: "Make a setup table for a part a schedule hasn't, as a new schedule's is made, and pick it",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
-            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles, washability, trucks, cycles, tips (where waste goes), releases (what opens a dump), roads (the strings hauled on), speeds (the trucks' by grade), levers (filled in from the setup), cases or reports (one to start with)")],
+            params: vec![Field::new("part", FieldType::Text, "processes, equipment, rates, calendars, downtime, dependencies, groups, sorts, products, prices, feed, plant, stockpiles, washability, trucks, cycles, tips (where waste goes), releases (what opens a dump), roads (the strings hauled on), speeds (the trucks' by grade), costs (the lines the setup has, their rates to type), levers (filled in from the setup), cases or reports (one to start with)")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The new setup table")],
         }
     }
@@ -748,8 +751,12 @@ impl Command for MakePart {
         if let (Some(at), Some([first, _, ..])) = (columns.iter().position(|c| part == "plant" && *c == "calendar"), calendars.as_ref().map(|c| c.list.as_slice())) {
             rows[0][at] = &first.name;
         }
-        let levers: Vec<Vec<String>> = if part == "levers" { super::schedule_case_rows::first_levers(inputs.project(), s) } else { Vec::new() };
-        rows.extend(levers.iter().map(|r| r.iter().map(String::as_str).collect::<Vec<_>>()));
+        let filled: Vec<Vec<String>> = match part {
+            "levers" => super::schedule_case_rows::first_levers(inputs.project(), s),
+            "costs" => super::schedule_costs::first_costs(inputs.project(), s),
+            _ => Vec::new(),
+        };
+        rows.extend(filled.iter().map(|r| r.iter().map(String::as_str).collect::<Vec<_>>()));
         let changes = vec![
             Change::CreateAs { id, name: name.clone(), layer, attributes, body: Body::Table(Arc::new(setup_table(columns, &rows))) },
             Change::revise_body(o, Body::Schedule(Arc::new(next))),
@@ -1190,7 +1197,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let mut parts = Vec::new();
     let mut tables = Vec::new();
     let mut check = Vec::new();
-    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability", "trucks", "cycles", "dumps", "tips", "releases", "roads", "speeds", "levers", "cases", "reports"] {
+    for part in ["table", "processes", "equipment", "rates", "paths", "calendars", "downtime", "dependencies", "sets", "names", "groups", "sorts", "periods", "fields", "products", "prices", "feed", "plant", "stockpiles", "washability", "trucks", "cycles", "dumps", "tips", "releases", "roads", "speeds", "costs", "levers", "cases", "reports"] {
         let pid = part_of(s, part);
         let found = pid.and_then(table_named);
         parts.push(SetupPartView { part: part.into(), id: pid, name: found.as_ref().map(|(n, _)| n.clone()).or_else(|| last_name(pid)), gone: pid.is_some() && found.is_none() });
@@ -1428,7 +1435,7 @@ pub(super) fn setup_parts(project: &Project, name: &str, s: &Schedule) -> Result
         speeds: table_named(s.speeds),
         truck_limit: s.truck_limit,
         truck_share: share_of(s),
-        blend: zd_core::BLEND_PARTS.into_iter().filter_map(|p| Some((p, table_named(part_of(s, p))?))).collect(),
+        blend: zd_core::BLEND_PARTS.into_iter().chain(zd_core::COST_PARTS).filter_map(|p| Some((p, table_named(part_of(s, p))?))).collect(),
     })
 }
 

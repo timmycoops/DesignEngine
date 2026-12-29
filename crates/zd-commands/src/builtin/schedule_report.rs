@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use serde::Serialize;
 use zd_core::{Body, Object, ObjectId, Project, Schedule};
+use zd_sched::costs::CostPart;
 use zd_sched::fields::Carry;
 use zd_sched::periods::PeriodEdges;
 use zd_sched::{ReportBy, Timeline, YearStart, report_edges};
@@ -16,6 +17,7 @@ use zd_sched::{ReportBy, Timeline, YearStart, report_edges};
 use super::schedule_blend::{same, schedule_blend_state};
 use super::schedule_blend_view::schedule_blend_view;
 use super::schedule_cases::coal_and_waste;
+use super::schedule_costs::{CostCut, Costing};
 use super::schedule_held::SetupCache;
 use super::schedule_named::part_words;
 use super::schedule_path_tasks::{RunChange, changes_since};
@@ -124,6 +126,7 @@ pub enum SheetOf {
     Physicals,
     Pits,
     Equipment,
+    Costs,
 }
 
 /// Something the run was made from.
@@ -165,6 +168,8 @@ pub struct ScheduleReportView {
     pub pits_by: String,
     pub equipment: ReportSheet,
     pub trucks: ReportSheet,
+    /// What it cost by its Costs table (0139), and that over its waste and its coal; no rows where no cost has a rate.
+    pub costs: ReportSheet,
     /// Each unit's strips, the days its pictures are of, and its cases: those the report has.
     pub gantt: Option<ReportGantt>,
     pub pictures: Vec<PictureAt>,
@@ -334,6 +339,12 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let pits = places.as_ref().map(|p| sheets.pits(&edges, p, &split.pits)).unwrap_or_default();
     let equipment = sheets.equipment(&edges, &cut, &split.units);
     let trucks = sheets.trucks(&edges, &cut);
+    let costing = Costing::of(project, s, &run);
+    let priced = costing.as_ref().ok().and_then(Option::as_ref).filter(|c| c.priced());
+    let costs = priced.map(|c| sheets.costs(&edges, c, c.cut(&run, &edges.edges))).unwrap_or_default();
+    if let Some(c) = priced.filter(|_| report.sections.contains(&ReportSection::Costs)) {
+        said.extend(c.said());
+    }
 
     let asks = |section: ReportSection| report.sections.contains(&section);
     let gantt = asks(ReportSection::Gantt).then(|| gantt_of(&run, &line));
@@ -343,6 +354,11 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         match section {
             ReportSection::ByPit => places.as_ref().err().cloned(),
             ReportSection::Trucks => trucks.rows.is_empty().then(|| "the run had no trucks".to_string()),
+            ReportSection::Costs => match &costing {
+                Err(e) => Some(e.clone()),
+                Ok(None) => Some("the scenario has none".into()),
+                Ok(Some(_)) => costs.rows.is_empty().then(|| "none of them has a rate yet".to_string()),
+            },
             ReportSection::Gantt => gantt.as_ref().and_then(|g| g.as_ref().err().cloned()),
             ReportSection::Pictures => ask.pictures.of(&pictures).err(),
             ReportSection::Cases => cases.as_ref().and_then(|c| c.as_ref().err().cloned()),
@@ -350,7 +366,8 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         }
     };
     let left_out: Vec<LeftOut> = report.sections.iter().filter_map(|&section| why_not(section).map(|why| LeftOut { section, words: section.heading(&pits_by), why })).collect();
-    let checks = sheets.checks(&physicals, &pits, &pits_by, &equipment);
+    let mut checks = sheets.checks(&physicals, &pits, &pits_by, &equipment);
+    checks.extend(priced.and_then(|c| costs_check(&costs, c.total())));
     let named = |id: &str| Some(id.to_string());
     let headline = [(WASTE, sheets.total_of(WASTE)), (COAL, sheets.total_of(COAL)), ("Strip ratio", named("strip ratio")), (PRODUCT, named("products")), ("Yield", named("yield"))];
     let headline = headline.into_iter().filter_map(|(what, row)| Some(Headline { what, row: row.filter(|id| physicals.rows.iter().any(|r| r.id == *id))? })).collect();
@@ -377,6 +394,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         pits_by,
         equipment,
         trucks,
+        costs,
         gantt: gantt.and_then(Result::ok),
         pictures,
         cases: cases.and_then(Result::ok),
@@ -470,6 +488,10 @@ pub(crate) const COAL: &str = "Coal";
 const OTHER: &str = "Other work";
 pub(crate) const PRODUCT: &str = "Product";
 pub(crate) const WAITED: &str = "Waited for trucks";
+const COSTS: &str = "Cost";
+const COST_OVER: &str = "What that is";
+/// The row every cost adds up to.
+pub(crate) const COST_TOTAL: &str = "cost total";
 
 impl Kinds {
     fn of(project: &Project, s: &Schedule, run: &RunRead<'_>, said: &mut Vec<String>) -> Kinds {
@@ -781,6 +803,32 @@ impl Sheets<'_> {
         self.sheet(p, rows)
     }
 
+    /// Each cost, their total, and what it is a BCM of waste, a tonne of coal and, for the haul alone, a BCM trucked.
+    fn costs(&self, p: &PeriodEdges, c: &Costing, cut: CostCut) -> ReportSheet {
+        let id = |name: &str| format!("cost of {name}");
+        let mut rows: Vec<ReportRow> = c.lines.iter().zip(&cut.cost).map(|(l, v)| row(id(&l.name), COSTS, &l.name, "$", RowMade::Adds, some(v))).collect();
+        let each = |keep: &dyn Fn(CostPart) -> bool| c.lines.iter().filter(|l| keep(l.part)).map(|l| id(&l.name)).collect::<Vec<_>>();
+        rows.push(row(COST_TOTAL.into(), COSTS, "Total cost", "$", RowMade::Sum { of: each(&|_| true) }, Vec::new()));
+        let moving = each(&|p| matches!(p, CostPart::Haul | CostPart::Dump));
+        if !moving.is_empty() {
+            rows.push(ReportRow { behind: true, ..row("cost moving".into(), COST_OVER, "Hauling and dumping", "$", RowMade::Sum { of: moving }, Vec::new()) });
+            rows.push(row("cost share".into(), COST_OVER, "Hauling and dumping, of it all", "%", RowMade::Over { of: "cost moving".into(), per: COST_TOTAL.into(), times: 100.0 }, Vec::new()));
+        }
+        for (of, by, unit, amount) in [("Cost a BCM of waste", "Waste", "BCM", &cut.waste), ("Cost a tonne of coal", "Coal", "t", &cut.coal)] {
+            if amount.iter().any(|x| *x > 0.0) {
+                let per = format!("cost {} dug", by.to_lowercase());
+                rows.push(ReportRow { behind: true, ..row(per.clone(), COST_OVER, &format!("{by} dug"), unit, RowMade::Adds, some(amount)) });
+                rows.push(row(format!("cost a {}", unit.to_lowercase()), COST_OVER, of, &format!("$/{unit}"), RowMade::Over { of: COST_TOTAL.into(), per, times: 1.0 }, Vec::new()));
+            }
+        }
+        if cut.hauled.iter().any(|x| *x > 0.0) {
+            rows.push(ReportRow { behind: true, ..row("cost hauled".into(), COST_OVER, "Hauling that waste", "$", RowMade::Adds, some(&cut.hauled)) });
+            rows.push(ReportRow { behind: true, ..row("cost trucked".into(), COST_OVER, "Waste trucked", "BCM", RowMade::Adds, some(&cut.trucked)) });
+            rows.push(row("cost haul a bcm".into(), COST_OVER, "Haul a BCM trucked", "$/BCM", RowMade::Over { of: "cost hauled".into(), per: "cost trucked".into(), times: 1.0 }, Vec::new()));
+        }
+        self.sheet(p, rows)
+    }
+
     /// What should agree: the periods, the pits and the units with the run, the run with its table, hours worked with those
     /// there were, and what the plant took with what came out of it.
     fn checks(&self, physicals: &ReportSheet, pits: &ReportSheet, pits_by: &str, equipment: &ReportSheet) -> Vec<ReportCheck> {
@@ -821,6 +869,12 @@ impl Sheets<'_> {
         }
         out
     }
+}
+
+/// The costs by period against what every task came to.
+fn costs_check(costs: &ReportSheet, all: f64) -> Option<ReportCheck> {
+    let total = costs.rows.iter().find(|r| r.id == COST_TOTAL)?.total?;
+    Some(ReportCheck { got_of: RowsOf::adding(SheetOf::Costs, vec![COST_TOTAL.into()]), ..ReportCheck::agree("Costs: the periods against the run".into(), "$", total, all) })
 }
 
 impl ReportCheck {

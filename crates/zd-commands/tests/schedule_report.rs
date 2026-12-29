@@ -159,7 +159,7 @@ fn a_small_mine_comes_to_what_it_does_by_hand() {
     is(&v.equipment, "LD1", "Hours worked", &some(&[0.0, 624.0, 96.0]), Some(720.0), 1e-3);
 
     assert_eq!((v.end.as_str(), v.tasks, v.changed.len(), v.said.len()), ("2027-08-05 00:00", 4, 0, 0));
-    assert_eq!(v.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks")]);
+    assert_eq!(v.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks"), ("Costs", "the scenario has none")]);
     assert!(!v.sections.contains(&ReportSection::Trucks) && v.sections.len() == 7);
     assert!(v.checks.iter().all(|c| c.ok) && v.checks.len() == 11, "{:?}", v.checks);
     assert_eq!(v.read.iter().map(|r| (r.part, r.name.as_str())).take(3).collect::<Vec<_>>(), [("Deposit", "Reserves"), ("Processes", "Processes"), ("Rates", "Rates")]);
@@ -285,7 +285,7 @@ fn trucks_come_to_what_they_do_by_hand() {
     is(&v.trucks, "793F", "Trucks it has", &some(&[4.0, 104.0 / 25.6]), None, 1e-6);
     is(&v.trucks, "Waited for trucks", "LD1", &some(&[4.8, 4.8]), Some(9.6), 1e-3);
     let left: Vec<_> = v.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect();
-    assert_eq!(left, [("By strip", "all of it is in one strip")]);
+    assert_eq!(left, [("By strip", "all of it is in one strip"), ("Costs", "the scenario has none")]);
     assert!(!v.physicals.rows.iter().any(|r| r.name == "Strip ratio"), "it digs no waste");
     totals_are_their_formulas(&v.trucks);
 }
@@ -504,7 +504,7 @@ fn reports_are_a_part_of_the_scenario() {
     let table = part(&mut s, id, "reports");
     let made = schedule_reports(s.project(), id).unwrap();
     assert_eq!((made.len(), made[0].name.as_str(), made[0].by.words(), made[0].year.words()), (1, "Mine plan", "months then quarters", "July"));
-    assert_eq!(made[0].sections.iter().map(|x| x.words()).collect::<Vec<_>>(), ["Summary", "Physicals", "Charts", "By pit", "Equipment", "Trucks", "Gantt", "Checks"]);
+    assert_eq!(made[0].sections.iter().map(|x| x.words()).collect::<Vec<_>>(), ["Summary", "Physicals", "Charts", "By pit", "Equipment", "Trucks", "Costs", "Gantt", "Checks"]);
     assert_eq!(schedule_report(s.setups(), s.project(), id, &ReportAsk::default()).unwrap(), none, "a scenario with none has what a new one says");
 
     rows(&mut s, table, &REPORTS, &[&["Board", "Cases", "years", "Jan"], &["Mine plan", "Physicals", "", ""], &["Board", "summary", "", ""], &["Board", "By pit", "", ""], &["Bare", "", "Quarter", ""]]);
@@ -525,7 +525,7 @@ fn reports_are_a_part_of_the_scenario() {
     assert!(s.project().object(own).is_none(), "deleted with it");
 
     for (wrong, why) in [
-        (vec![["Board", "Costs", "", ""]], "reports row 1: a report has no section \"Costs\": Summary, Physicals, Charts, By pit, Equipment, Trucks, Gantt, Pit pictures, Cases, Checks"),
+        (vec![["Board", "Weather", "", ""]], "reports row 1: a report has no section \"Weather\": Summary, Physicals, Charts, By pit, Equipment, Trucks, Costs, Gantt, Pit pictures, Cases, Checks"),
         (vec![["Board", "Cases", "", ""], ["Board", "cases", "", ""]], "reports row 2: Board has Cases already"),
         (vec![["Board", "Cases", "years", ""], ["Board", "Trucks", "months", ""]], "reports row 2: Board is by years above, and a report is by one"),
         (vec![["Board", "Cases", "", "Jan"], ["Board", "Trucks", "", "July"]], "reports row 2: Board's year starts in January above"),
@@ -646,7 +646,7 @@ fn every_figure_on_the_page_is_the_report_s_own() {
     read += ["months", "years"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
     let html = s.schedule_report_page(id, &ReportAsk::default(), 0).unwrap();
     assert_eq!(between(&html, "<p id=\"said\">", "</p>"), "Base finishes on 5 Aug 2027, digging 720 kBCM of waste for 288 kt of coal, a strip ratio of 2.50 BCM/t.");
-    assert_eq!(between(&html, "<p id=\"left-out\">", "</p>"), "Trucks, as the run had no trucks.");
+    assert_eq!(between(&html, "<p id=\"left-out\">", "</p>"), "Trucks, as the run had no trucks; Costs, as the scenario has none.");
     let top: Vec<&str> = between(&html, "id=\"top\">", "</header>").split("</b>").map(|x| &x[x.rfind('>').unwrap() + 1..]).take(4).collect();
     assert_eq!(top, ["5 Aug 2027", "720 kBCM", "288 kt", "2.50 BCM/t"]);
     // The charts are by month whatever the report is by: 540, 180 and no waste, so two columns, and coal in July and August.
