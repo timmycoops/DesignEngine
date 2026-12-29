@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Project, RunId, Schedule, Table, is_owned_part};
 
-use super::schedule::{OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, output_attributes, output_table, share_kept};
+use super::schedule::{DUMPS_TABLE, OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, filled_change, output_attributes, output_table, share_kept};
 use super::schedule_case_rows::{CaseChange, CaseRows, Trial};
 use super::schedule_case_swaps::kept_parts;
 use super::schedule_cases::{Ran, Tried, rows_of};
@@ -90,9 +90,11 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
     let layer = if was.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { was.layer.clone() };
     let output = match earlier {
         Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(body) },
-        None => Change::Create { name: format!("{name} {OUTPUT_TABLE}"), layer, attributes, body },
+        None => Change::Create { name: format!("{name} {OUTPUT_TABLE}"), layer: layer.clone(), attributes, body },
     };
-    out.apply(RunId::new(), vec![output]).map_err(failed)?;
+    let filled = result_tables(out.objects(), name).into_iter().find(|r| r.what == DUMPS_TABLE).and_then(|r| out.object(r.id));
+    let filled = filled_change(&ran.ready, &ran.done, name, Some(id), &layer, filled).map_err(|e| format!("{name}: {e}"))?;
+    out.apply(RunId::new(), std::iter::once(output).chain(filled).collect()).map_err(failed)?;
     Ok(out)
 }
 

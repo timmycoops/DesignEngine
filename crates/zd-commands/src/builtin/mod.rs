@@ -74,6 +74,7 @@ mod schedule_case_product;
 pub(crate) mod schedule_case_rows;
 mod schedule_case_swaps;
 mod schedule_cases;
+mod schedule_dumps;
 mod schedule_trucks;
 mod schedule_blend_view;
 mod schedule_ground;
@@ -173,6 +174,7 @@ pub use schedule_case_compare::{CaseDifference, CaseStep, CasesCompared, schedul
 pub use schedule_case_made::{MakeCaseScenario, MakeCaseScenarioParams, schedule_case_played};
 pub use schedule_cases::{CASE_MONTHS_TABLE, CASE_RUNS_TABLE, CaseFigures, CaseKind, CaseMeasures, CaseRun, CaseRunView, CaseSeries, CaseView, LeverView, RunCases, RunCasesParams, ScheduleCasesView, schedule_case_output, schedule_cases, schedule_try_changes};
 pub use schedule_steady::{FleetTriesView, FleetTryView, SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks, schedule_try_fleet};
+pub use schedule_dumps::{DumpBlocksView, DumpChoiceView, DumpChoicesView, DumpPeriodsView, DumpRiseView, DumpsPageView, DumpsRunView, DumpReleaseView, TipLineView, UnsentView, schedule_dump_choices, schedule_dump_rise, schedule_dumps_page};
 pub use schedule_trucks::{FleetTotal, LoadingView, NoLimitView, NoTimeView, RowFitsView, TrucksPageView, TrucksRunTotal, TrucksTotal, schedule_no_limit, schedule_trucks_page, schedule_trucks_total};
 pub use schedule_blend_try::{BlendTries, BlendTry, MOST_TRIED, schedule_try_prices};
 pub use schedule_blend_view::{BlendAtPlant, BlendBalance, BlendBeside, BlendCampaign, BlendCoal, BlendCoalAtPlant, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPile, BlendPlanned, BlendPrice, BlendProduct, BlendQuality, BlendRun, BlendSpec, BlendView, BlendWashing, BlendWay, schedule_blend_fractions, schedule_blend_view};

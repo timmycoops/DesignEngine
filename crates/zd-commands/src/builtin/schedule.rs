@@ -33,9 +33,11 @@ pub const SCHEDULE_TABLE_ATTRIBUTE: &str = "schedule table";
 /// Which of a schedule's tables its output is (0130, decision 7): a row a process on a block, the one table a run
 /// writes. Its periods are cut from it when shown.
 pub const OUTPUT_TABLE: &str = "output";
-/// What runs before S3 wrote beside the output, the event log as it was then: brought up on open, a run writes none.
 /// What its table of the dumps it filled is (0139): beside its output, not part of it.
 pub const DUMPS_TABLE: &str = "dumps";
+/// On that table, the tasks left with nowhere to tip and their BCM (DH2): `3\t120000`.
+pub(crate) const NOWHERE_ATTRIBUTE: &str = "nowhere to tip";
+/// What runs before S3 wrote beside the output, the event log as it was then: brought up on open, a run writes none.
 pub const OLDER_RESULT_TABLES: [&str; 5] = ["events", "by month", "by quarter", "by year", "by leaf"];
 /// The attribute on the output keeping each unit's clock as the run counted it (0130, S3), so its periods are cut
 /// later by the operating hours the run used, whatever the calendars say by then.
@@ -141,6 +143,30 @@ pub(crate) fn output_table(ready: &zd_sched::Prepared, events: &[zd_sched::Event
         output.columns.extend(zd_sched::dumps::dump_columns(d, events));
     }
     output
+}
+
+/// How a run's dumps filled, written beside its output (0139): `earlier`, the last run's, revised, or gone where this one
+/// has none.
+pub(crate) fn filled_change(ready: &zd_sched::Prepared, done: &zd_sched::Sequenced, name: &str, schedule: Option<ObjectId>, layer: &str, earlier: Option<&Arc<zd_core::Object>>) -> Result<Option<Change>, CommandError> {
+    let Some(d) = ready.dumps.as_deref().filter(|_| !done.fills.is_empty()) else {
+        return Ok(earlier.map(|o| Change::Delete { id: o.id, base: o.revision }));
+    };
+    let filled = d.table(&ready.plan, &done.fills);
+    filled.check().map_err(|e| CommandError::Invalid(format!("the dumps' output is out of shape: {e}")))?;
+    let text = |w: String| zd_core::AttrValue::Text(w);
+    let nowhere: std::collections::HashSet<usize> = done.nowhere.iter().copied().collect();
+    let dug: f64 = done.events.iter().filter(|e| nowhere.contains(&e.task)).map(|e| e.quantity).sum();
+    let left = done.nowhere.iter().map(|&t| ready.plan.tasks[t].quantity).sum::<f64>() - dug;
+    let mut attributes = zd_core::Attributes::default();
+    attributes.insert(SCHEDULE_ATTRIBUTE.into(), text(name.to_string()));
+    attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), text(DUMPS_TABLE.into()));
+    attributes.insert(NOWHERE_ATTRIBUTE.into(), text(format!("{}\t{}", done.nowhere.len(), left.max(0.0))));
+    attributes.extend(schedule.map(|id| (zd_core::recipe::OWNER.to_string(), text(id.to_string()))));
+    let body = Body::Table(Arc::new(filled));
+    Ok(Some(match earlier {
+        Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(body) },
+        None => Change::Create { name: format!("{name} dumps filled"), layer: layer.to_string(), attributes, body },
+    }))
 }
 
 /// What an output is of: the schedule by name and, where it's one of the project's, by id; the table scheduled; and the
@@ -767,23 +793,7 @@ impl Command for RunSchedule {
         }
         // What went in each dump, beside it (0139); the last run's goes with a run that has none.
         let earlier = inputs.objects().find(|o| mine(o, DUMPS_TABLE)).filter(|_| picked.again);
-        match (ready.dumps.as_deref().filter(|_| !done.fills.is_empty()), earlier) {
-            (Some(d), earlier) => {
-                let filled = d.table(plan, &done.fills);
-                filled.check().map_err(|e| CommandError::Invalid(format!("the dumps' output is out of shape: {e}")))?;
-                let mut attributes = zd_core::Attributes::default();
-                attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
-                attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(DUMPS_TABLE.into()));
-                attributes.extend(picked.schedule.map(|id| (zd_core::recipe::OWNER.to_string(), zd_core::AttrValue::Text(id.to_string()))));
-                let body = Body::Table(Arc::new(filled));
-                changes.push(match earlier {
-                    Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(body) },
-                    None => Change::Create { name: format!("{name} dumps filled"), layer: picked.layer.clone(), attributes, body },
-                });
-            }
-            (None, Some(o)) => changes.push(Change::Delete { id: o.id, base: o.revision }),
-            (None, None) => {}
-        }
+        changes.extend(filled_change(ready, &done, name, picked.schedule, &picked.layer, earlier)?);
         let mut outcome = Outcome::new(changes);
         let dug = events.iter().map(|e| e.task).collect::<std::collections::HashSet<_>>().len();
         let mut lines = vec![format!(
