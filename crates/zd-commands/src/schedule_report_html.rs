@@ -53,7 +53,7 @@ svg{display:block;width:100%;height:auto}svg text{font:11px "Segoe UI",system-ui
 .end{margin-top:28px}
 svg .in{fill:#1b1f24}.pits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:20px 24px}.pits figure{margin:0}.pits img{display:block;width:100%;height:auto;border:1px solid var(--line)}.pits figcaption{margin-top:4px}
 td.wrap{white-space:normal;text-align:left;min-width:220px}
-@media screen{.scroll .t{position:sticky;right:0;background:#fff;box-shadow:-2px 0 var(--rule)}}
+@media screen{.scroll .t{position:sticky;right:0;padding-left:9px;background:linear-gradient(90deg,var(--rule) 1px,#fff 1px)}}
 @media screen and (max-width:700px){main{padding:18px 16px 32px}th:first-child,td:first-child{min-width:112px;max-width:112px;white-space:normal}td.wrap{min-width:180px}}
 @media print{.end{margin-top:8px;max-width:none;font-size:11px}main{max-width:none;padding:0}body{font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:22px}h2{margin-top:20px;break-after:avoid}
 .screen,details{display:none}.paper{display:block}.scroll{overflow:visible}.pits{grid-template-columns:1fr 1fr;gap:12px 16px}figure{break-inside:avoid}.paper table{table-layout:fixed;margin-bottom:14px}table{font-size:10.5px}th{font-size:10px}th,td{padding:2px 5px}
