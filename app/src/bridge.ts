@@ -1344,6 +1344,69 @@ export interface BlendTries {
   ms: number;
 }
 export const scheduleTryPrices = (schedule: string, by: string, product: string, prices: number[]) => invoke<BlendTries>('schedule_try_prices', { schedule, by, product, prices });
+/** What the Dumps page shows beside its tables (0139, DH2): BCM in the ground, m³ in a dump. */
+export interface DumpsPageView {
+  /** Whether its dumps, lines and releases read; the check says why not. */
+  read: boolean;
+  levels: string[];
+  blocks: number;
+  /** What the dump blocks hold, the field that says so, and what the waste sent to them makes. */
+  room: number;
+  room_field: string;
+  needs: number;
+  /** What each line of where waste goes (from 1) fits, and what of it no line above does. */
+  lines: { row: number; tasks: number; first: number; bcm: number; loose: number; blocks: number; room: number }[];
+  /** Waste no line sends anywhere, and where in filter words. */
+  unsent: { process: string; tasks: number; bcm: number; place: string | null }[];
+  /** What each releases row opens and waits for, the first few places in words. */
+  releases: { row: number; blocks: number; tasks: number; dumps: number; places: number; said: [string, string][] }[];
+  /** Dump blocks no release holds. */
+  unheld: number;
+  run: DumpsRunView | null;
+  /** What has changed since the run. */
+  stale: string | null;
+}
+/** What the last run did with its dumps. */
+export interface DumpsRunView {
+  end: string;
+  /** The dumps told apart, five and the rest. */
+  groups: string[];
+  units: string[];
+  /** Which units sent any to a dump, and the hours each unit waited for trucks. */
+  tippers: number[];
+  waited: number[];
+  start: string;
+  end_hour: number;
+  periods: DumpPeriodsView[];
+  /** A column each, in the dumps table's order; a time not reached is empty. */
+  blocks: { name: string[]; group: number[]; room: number[]; loose: number[]; opened: string[]; first: string[]; last: string[]; full: string[]; why: string[] };
+  /** Tasks left with nowhere to tip, and their BCM; none for a run from before it was kept. */
+  nowhere: [number, number] | null;
+}
+export interface DumpPeriodsView {
+  what: 'month' | 'quarter' | 'year';
+  labels: string[];
+  /** `[group][period]`. */
+  bcm: number[][];
+  loose: number[][];
+  /** The room in the dump blocks open at each period's end. */
+  open: number[];
+  /** The hours each unit stood with nowhere to tip: `[unit][period]`. */
+  stood: number[][];
+}
+/** Where a unit could tip at an hour of the last run: the dump used, then the nearest open, then the nearest of the rest. */
+export interface DumpChoicesView {
+  unit: string;
+  at: string;
+  /** What it was digging; empty where it digs nothing more. */
+  task: string;
+  standing: boolean;
+  open: number;
+  shut: number;
+  choices: { dump: string; line: number; minutes: number | null; left: number; state: 'used' | 'open' | 'shut' | 'off'; why: string | null }[];
+}
+export const scheduleDumpsPage = (schedule: string) => invoke<DumpsPageView>('schedule_dumps_page', { schedule });
+export const scheduleDumpChoices = (schedule: string, unit: string, hour: number, most: number) => invoke<DumpChoicesView>('schedule_dump_choices', { schedule, unit, hour, most });
 /** What the Trucks page shows beside its tables and its run (0136, TH2). */
 export interface TrucksPageView {
   /** Whether its trucks and cycle times read as tables; the check says why not. */

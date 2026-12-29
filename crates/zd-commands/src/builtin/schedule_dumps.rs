@@ -20,7 +20,7 @@ use super::schedule_results::{RunRead, numbers, output_of, result_tables, run_re
 use super::schedule_setup::{checked_as_is, checked_setup, table_solids};
 
 /// Dumps drawn apart, the rest together: as many as can be told apart by colour.
-const GROUPS: usize = 7;
+const GROUPS: usize = 5;
 /// How many of a release's places are said in words.
 const PLACES: usize = 3;
 /// Hours within which one thing is at the same time as another.
@@ -90,6 +90,12 @@ pub struct DumpsRunView {
     /// The dumps told apart, by the first level that tells them apart.
     pub groups: Vec<String>,
     pub units: Vec<String>,
+    /// Which of them sent any to a dump, and the operating hours each waited for trucks.
+    pub tippers: Vec<u32>,
+    pub waited: Vec<f64>,
+    /// Its first day and its last clock hour from it.
+    pub start: String,
+    pub end_hour: f64,
     /// By month, quarter and year.
     pub periods: Vec<DumpPeriodsView>,
     pub blocks: DumpBlocksView,
@@ -159,12 +165,12 @@ fn grouped(rows: &[Vec<String>], loose: &[f64]) -> (Vec<String>, Vec<u32>) {
     }
     let mut by_most: Vec<usize> = (0..names.len()).collect();
     by_most.sort_by(|a, b| names[*b].1.total_cmp(&names[*a].1).then(a.cmp(b)));
-    let few = names.len() <= GROUPS + 1;
+    let few = names.len() <= GROUPS;
     let mut kept: Vec<usize> = by_most.into_iter().take(if few { names.len() } else { GROUPS }).collect();
     kept.sort_unstable();
     let mut said: Vec<String> = kept.iter().map(|&k| names[k].0.to_string()).collect();
     if !few {
-        said.push(format!("{} others", names.len() - GROUPS));
+        said.push(match names.len() - GROUPS { 1 => "1 other".into(), n => format!("{n} others") });
     }
     let group = rows.iter().map(|w| kept.iter().position(|&k| k == at[w[level].as_str()]).unwrap_or(kept.len()) as u32).collect();
     (said, group)
@@ -202,6 +208,12 @@ fn ran(project: &Project, run: &RunRead<'_>, name: &str) -> Option<DumpsRunView>
         amounts[n + group[b] as usize][r] = loose[r];
     }
     let start = run.first?;
+    let mut waited = vec![0.0; run.units.len()];
+    let mut tips = vec![false; run.units.len()];
+    for (r, h) in numbers(log, zd_sched::trucks::WAITED).into_iter().enumerate() {
+        waited[run.tasks.unit[r] as usize] += h;
+        tips[run.tasks.unit[r] as usize] |= to[r].is_some();
+    }
     let opened: Vec<Option<f64>> = blocks.opened.iter().map(|w| hour_of(w, start)).collect();
     let stood = numbers(log, STOOD);
     let line = Timeline { start };
@@ -227,7 +239,7 @@ fn ran(project: &Project, run: &RunRead<'_>, name: &str) -> Option<DumpsRunView>
         Some(AttrValue::Text(w)) => w.split_once('\t').and_then(|(n, x)| Some((n.parse().ok()?, x.parse().ok()?))),
         _ => None,
     };
-    Some(DumpsRunView { end: run.end.clone(), groups, units: run.units.clone(), periods: periods.into(), blocks: DumpBlocksView { group, ..blocks }, nowhere })
+    Some(DumpsRunView { end: run.end.clone(), groups, units: run.units.clone(), tippers: (0..tips.len()).filter(|&u| tips[u]).map(|u| u as u32).collect(), waited, start: start.to_string(), end_hour: run.end_hour, periods: periods.into(), blocks: DumpBlocksView { group, ..blocks }, nowhere })
 }
 
 /// What a scenario's Dumps page shows, whether or not its check passes. Refused where a part it needs isn't picked.

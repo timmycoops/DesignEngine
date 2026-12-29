@@ -148,15 +148,17 @@ impl Dumps {
                 let said = mine.iter().take(show).map(|&g| {
                     let place = |of: &[u32]| shared(of.iter().map(|&b| self.words[b as usize].as_slice())).unwrap_or_else(|| some(of.len(), "dump block"));
                     let gate = &self.gates[g];
-                    let waits = if gate.tasks.is_empty() {
-                        format!("{} full", place(&gate.blocks))
-                    } else {
+                    let mut waits: Vec<String> = Vec::new();
+                    if !gate.tasks.is_empty() {
                         let at = |t: u32| &plan.tasks[t as usize];
                         let words = shared(gate.tasks.iter().map(|&t| plan.words[at(t).row].as_slice())).unwrap_or_else(|| some(gate.tasks.len(), "task"));
                         let one = gate.tasks.iter().all(|&t| at(t).process == at(gate.tasks[0]).process);
-                        if one { format!("{} on {words}", plan.processes[at(gate.tasks[0]).process].name) } else { format!("everything on {words}") }
-                    };
-                    (place(&self.opens[g]), waits)
+                        waits.push(if one { format!("{} on {words}", plan.processes[at(gate.tasks[0]).process].name) } else { format!("everything on {words}") });
+                    }
+                    if !gate.blocks.is_empty() {
+                        waits.push(format!("{} full", place(&gate.blocks)));
+                    }
+                    (place(&self.opens[g]), waits.join(" and "))
                 });
                 ReleaseOpens { row, blocks: blocks.len(), tasks: tasks.len(), dumps: dumps.len(), said: said.collect(), places: mine.len() }
             })

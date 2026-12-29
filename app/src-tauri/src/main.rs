@@ -112,6 +112,8 @@ fn main() {
             commands::schedule_blend,
             commands::schedule_blend_fractions,
             commands::schedule_try_prices,
+            commands::schedule_dumps_page,
+            commands::schedule_dump_choices,
             commands::schedule_trucks_page,
             commands::schedule_no_limit,
             commands::schedule_steady_trucks,

@@ -9,7 +9,7 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
   );
 });
 
@@ -52,6 +52,18 @@ test('Trucks carries the cycle times too, and says when its run is old', () => {
   assert.deepEqual(tabMark('trucks', ok, null, true, null, { id: 'a', old: 'Rates has changed since' }), { mark: 'note', words: 'old', tip: 'Rates has changed since: Run it again' });
   // Not run, there is no run to be old.
   assert.equal(tabMark('trucks', ok, null, false, null, { id: 'a', old: 'x' }).mark, 'ok');
+});
+
+test('Dumps carries where waste goes and what opens each dump, and says when its run is old', () => {
+  assert.equal(tabOfPart('dumps'), 'dumps');
+  assert.equal(tabMark('dumps', [line('tips', true), line('releases', false)], null, true).mark, 'fix');
+  const ok = [line('dumps', true), line('tips', true), line('releases', true)];
+  const mark = (changed, ran = true) => tabMark('dumps', ok, null, ran, null, null, null, { id: 'a', changed });
+  assert.equal(mark([]).mark, 'ok');
+  assert.deepEqual(mark(['Dumps has changed since']), { mark: 'note', words: 'old', tip: 'Dumps has changed since\nRun it again' });
+  assert.equal(mark(['Dumps has changed since'], false).mark, 'ok');
+  // The dumps are the page's; the calendars stay with the scenario.
+  assert.equal(tabMark('scenario', ok, null, true).mark, '');
 });
 
 test('Cases says how many are to run, else how many there are', () => {

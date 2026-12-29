@@ -374,6 +374,19 @@ pub async fn schedule_trucks_page(schedule: ObjectId, state: State<'_, AppState>
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_trucks_page(setups, project, schedule)).await
 }
 
+/// What the Dumps page shows beside its tables (0139, DH2): what each line sends, what each release opens, and what the
+/// last run put where; worked out on the project as it is, the app not held.
+#[tauri::command]
+pub async fn schedule_dumps_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::DumpsPageView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_dumps_page(setups, project, schedule)).await
+}
+
+/// Every dump a digger could have used at a clock hour of the last run, and why each of the rest was shut (0139, DH2).
+#[tauri::command]
+pub async fn schedule_dump_choices(schedule: ObjectId, unit: String, hour: f64, most: usize, state: State<'_, AppState>) -> Result<zd_commands::builtin::DumpChoicesView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_dump_choices(setups, project, schedule, &unit, hour, most)).await
+}
+
 /// A scenario's schedule with no truck limit by month, to hold its run against; nothing is written (0136, TH2).
 #[tauri::command]
 pub async fn schedule_no_limit(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::NoLimitView, String> {
