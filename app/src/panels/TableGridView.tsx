@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronRight, ChevronUp, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Palette, X } from 'lucide-react';
 import type { Grid, GridColumn, GridRow } from '@/bridge';
-import { EditableCell } from '@/design-system/kit';
+import { EditableCell, type MenuLine, RightClickMenu } from '@/design-system/kit';
 import { ROW_HEIGHT, useRowWindow } from '@/design-system/DataTable';
 import { cn } from 'cn';
+import { type ColumnColours, ColourDot } from './ColourThis';
 import { fmt } from './format';
 import { BASIS_TAGS, BASIS_WORDS, cellText, columnTip, heldText, needsBasis, pastedLines, type Sort } from './tableGrid';
 import { unitLabel } from './reservesTable';
@@ -30,7 +31,9 @@ export function TableGrid({
   onEdit,
   onRemove,
   onEditCalc,
-  onField,
+  headLines,
+  colours,
+  groupedBy,
 }: {
   grid: Grid;
   sort: Sort;
@@ -50,8 +53,12 @@ export function TableGrid({
   onRemove?: (column: GridColumn) => void;
   /** A calculated column's formula opened (decision 6). */
   onEditCalc?: (column: GridColumn) => void;
-  /** A header's right-click: its field's settings opened (Fields and levels in the app plan, decision 1). */
-  onField?: (column: GridColumn) => void;
+  /** A header's right-click menu: colour the solids by it, sort by it, its field's settings. */
+  headLines?: (column: GridColumn) => MenuLine[];
+  /** The columns the solids are coloured by, and each value's colour on their legends (decision 0140). */
+  colours?: ColumnColours;
+  /** What the rows are grouped by, the outermost first: a group's name has its colour. */
+  groupedBy?: readonly string[];
 }) {
   // A column pasted from this leaf down: it and the leaves after it, as shown, one value each.
   const pasteDown = (from: GridRow, column: GridColumn, text: string) => {
@@ -66,6 +73,11 @@ export function TableGrid({
   const order = levelsFirst(grid.columns, grid.levels ?? []);
   const isLevel = (c: GridColumn) => (grid.levels ?? []).includes(c.name);
   const levelsShown = grid.columns.filter(isLevel).length;
+  const headMenu = (target: HTMLElement) => {
+    const c = grid.columns.find((x) => x.name === target.closest<HTMLElement>('th[data-col]')?.dataset.col);
+    const lines = c ? (headLines?.(c) ?? []) : [];
+    return c && lines.length > 0 ? { kind: 'field', title: c.name.split('\\').join(' › '), lines } : null;
+  };
   return (
     <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto" data-slot="table-grid">
       <table className="border-separate border-spacing-0 text-xs tabular-nums">
@@ -84,6 +96,7 @@ export function TableGrid({
               )}
             </tr>
           )}
+          <RightClickMenu menuFor={headMenu}>
           <tr>
             <th className="sticky left-0 z-20 min-w-56 border-b border-border bg-card px-2 py-1 text-left font-medium text-muted-foreground">{grid.rows.length > 1 ? '' : empty}</th>
             <th className="min-w-16 border-b border-border px-2 py-1 text-right font-medium text-muted-foreground">{rowWords[1]}</th>
@@ -96,19 +109,13 @@ export function TableGrid({
                 className={cn('min-w-24 cursor-pointer border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap select-none hover:text-foreground', c.kind === 'entered' && 'text-edited', c.kind === 'calculated' && 'italic', isLevel(c) && 'bg-muted/60 text-left')}
                 data-kind={c.kind}
                 onClick={() => onSort(c.name)}
-                onContextMenu={
-                  onField
-                    ? (e) => {
-                        e.preventDefault();
-                        onField(c);
-                      }
-                    : undefined
-                }
+                data-coloured={colours?.on(c.name) ? '' : undefined}
               >
                 <span className="inline-flex items-center gap-0.5">
                   {c.folders.length > 0 && <span className="font-normal text-muted-foreground">{c.folders.join(' ')}</span>}
                   {c.label}
                   {c.unit && <span className="font-normal text-muted-foreground">{unitLabel(c.unit)}</span>}
+                  {colours?.on(c.name) && <Palette className="size-3 text-primary" aria-label="The solids are coloured by it" />}
                   <FieldTags column={c} />
                   {sort?.column === c.name && (sort.descending ? <ChevronDown className="size-3" /> : <ChevronUp className="size-3" />)}
                   {c.kind === 'calculated' && onEditCalc && (
@@ -143,6 +150,7 @@ export function TableGrid({
               </th>
             ))}
           </tr>
+          </RightClickMenu>
         </thead>
         <tbody>
           {first > 0 && <tr style={{ height: first * ROW_HEIGHT }} />}
@@ -169,6 +177,7 @@ export function TableGrid({
                       }}
                     >
                       {r.open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                      {colours && <ColourDot colour={colours.dot(groupedBy?.[r.path.length - 1] ?? '', r.label, false)} />}
                       {r.label}
                     </button>
                   ) : (
@@ -187,6 +196,7 @@ export function TableGrid({
                       key={c.name}
                       className={cn('border-b border-border/40 px-2 py-px text-right whitespace-nowrap', r.kind === 'total' && 'bg-muted/50', isLevel(c) && 'bg-muted/30 text-left', r.kind === 'leaf' && 'text-muted-foreground', c.kind === 'entered' && 'text-edited', picked && 'text-primary')}
                     >
+                      {colours && <ColourDot colour={colours.dot(c.name, v, r.kind === 'leaf')} />}
                       {typed ? (
                         <EditableCell
                           shown={cellText(v, c.unit)}

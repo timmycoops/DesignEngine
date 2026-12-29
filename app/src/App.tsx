@@ -84,7 +84,7 @@ import { RoadLayer } from './viewport/roads';
 import { type Mode, StringLayer } from './viewport/strings';
 import { typing } from './viewport/camera';
 import { dumpsRising } from './viewport/playMotion';
-import { play, PLAY_COLOURS } from './viewport/schedulePlay';
+import { play } from './viewport/schedulePlay';
 import { DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT, type FrameStats, triangleWords, Viewport } from './viewport/Viewport';
 import { type AddingTo, type Draft, type NotebookEdit, type Played, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
 import { ALL_PANELS_KEY, isBeside, type PanelId, placeBeside, resetLayout, showPanel, toggleAllPanels, Workspace } from './workspace/Workspace';
@@ -285,7 +285,7 @@ export default function App() {
         const got = viewport.startPlay((id) => {
           const l = leafOf.get(id);
           return l === undefined ? undefined : { tasks: byLeaf[l] };
-        }, PLAY_COLOURS, false, dumpsRising(d, r.units));
+        }, false, dumpsRising(d, r.units));
         if (got.solids === 0) {
           viewport.stopPlay();
           setPlayed({ schedule, of, results: r, solids: 0, layers: 0, ms: 0, tasksOf: () => [], solidLayers: s.layers });

@@ -6,15 +6,29 @@
 // Schedule side, the run let go for the colours and back. `--colours-on <project.zdp>` times it on a big project: counts
 // and timings only. With `--pictures <folder>`, stills.
 import type { DockviewApi } from 'dockview-react';
-import { type ColourChoice, colourChoices, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, solidColours, writePicture } from '../bridge';
+import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, solidColours, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { pitInOwnColours } from '../workspace/colourSide';
+import { hexOf } from '../panels/colourSums';
+import { setLook } from '../panels/tableLook';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
+import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { setValue } from './sidePlayCheck';
 import { windowPicture } from './windowPicture';
 
+/** A test that asks the engine first, its last answer kept for `until`. */
+const asked = <T>(ask: () => Promise<T>, test: (got: T) => boolean) => {
+  let [good, asking] = [false, false];
+  return () => {
+    if (!good && !asking) {
+      asking = true;
+      void ask().then((x) => ([good, asking] = [test(x), false]));
+    }
+    return good;
+  };
+};
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const all = <T extends Element = HTMLElement>(selector: string) => [...document.querySelectorAll<T>(selector)];
@@ -50,6 +64,22 @@ const find = async (words: string) => {
   setValue(box, '', 'input');
   return true;
 };
+const menuLine = (label: string) => all('[data-slot="right-click-line"]').find((l) => l.dataset.line === label);
+/** Right-clicks something and picks Colour solids by this. */
+const colourThis = async (el: Element | null | undefined) => {
+  if (!el) return false;
+  const at = el.getBoundingClientRect();
+  el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: at.left + Math.min(8, at.width / 2), clientY: at.top + at.height / 2 }));
+  if (!(await until(() => !!menuLine('Colour solids by this'), 3000))) return false;
+  menuLine('Colour solids by this')?.click();
+  return until(() => !q('[data-slot="right-click-menu"]'), 3000);
+};
+/** A swatch's colour as the page has it. */
+const paintOf = (el: HTMLElement | null | undefined) => {
+  const m = el ? getComputedStyle(el).backgroundColor.match(/\d+/g) : null;
+  return m ? hexOf([Number(m[0]), Number(m[1]), Number(m[2])]) : '';
+};
+const fillsOf = async (field: string, words: string[]) => (await nameColours([{ field, words }])).each[0].map(hexOf);
 const line = (who: string) => all('[data-slot="colour-line"]').find((l) => l.dataset.who === who)?.querySelector<HTMLButtonElement>('button');
 
 export async function checkColours(viewport: Viewport, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, selection: () => string[], pick: (ids: string[]) => void, pictures: boolean) {
@@ -224,6 +254,52 @@ export async function checkColours(viewport: Viewport, log: (line: string) => vo
   await picture('colours-7-on-the-pit');
   q<HTMLButtonElement>('[data-slot="stage-play-again"]')?.click();
   expect('and the run back', await until(() => side()?.dataset.solids === String(2 * COAL) && !q('[data-slot="stage-legends"]'), 20_000));
+
+  await show(await setColouring([]));
+  // The same colours everywhere (CO3): the units under the run, the Gantt's key and a table's cells, each its legend's, and
+  // Colour solids by this from each.
+  const units = ['EX1', 'LD1'];
+  const swatch = (u: string) => paintOf(q(`[data-slot="timeline-unit"][data-unit="${u}"] span`));
+  const diggers = await fillsOf('Digger', units);
+  expect("the units under the run are their legend's colours", await until(() => units.every((u, k) => swatch(u) === diggers[k])), { swatches: units.map(swatch), diggers });
+  expect('a unit right-clicked colours the solids by digger', (await colourThis(q('[data-slot="timeline-unit"]'))) && (await until(() => !!legend('Digger') && pitInOwnColours())));
+  expect('each digger the same colour on the legend', await until(() => units.every((u, k) => !row('Digger', u) || row('Digger', u)?.dataset.colour === diggers[k]) && !!row('Digger', 'EX1')), rowsOf('Digger').map((r) => `${r.dataset.row} ${r.dataset.colour}`));
+  await picture('colours-8-digger');
+  q<HTMLButtonElement>('[data-slot="stage-play-again"]')?.click();
+  await until(() => side()?.dataset.solids === String(2 * COAL) && !pitInOwnColours(), 20_000);
+  expect('with the run back on the pit, the same right-click brings the colours back and takes none off', (await colourThis(q('[data-slot="timeline-unit"]'))) && (await until(() => !!legend('Digger') && pitInOwnColours())));
+  focusPart(id, 'results');
+  const strips = Array.from({ length: STRIPS }, (_, k) => `S${k + 1}`);
+  const stripFills = await fillsOf('Strip', strips);
+  const key = () => all('[data-slot="schedule-gantt-key"] [data-word]').map((w) => `${w.dataset.word} ${w.dataset.colour}`).sort().join();
+  const keyed = strips.map((s, k) => `${s} ${stripFills[k]}`).sort().join();
+  expect("the Gantt's key is the strips' legend, ten strips in ten colours", await until(() => key() === keyed && new Set(stripFills).size === STRIPS, 20_000), { key: key(), keyed });
+  await picture('colours-9-gantt');
+  expect('its key right-clicked colours the solids by strip', await colourThis(q('[data-slot="schedule-gantt-key"]')));
+  const onSolids = (c: Awaited<ReturnType<typeof solidColours>>) => (c.legends.find((l) => l.field === 'Strip')?.rows ?? []).flatMap((r) => (typeof r.key === 'object' && 'word' in r.key && r.colour ? [`${r.key.word} ${hexOf(r.colour)}`] : [])).sort().join();
+  expect('and the solids take the colours the key had', await until(asked(() => solidColours(), (c) => onSolids(c) === keyed)), { solids: onSolids(await solidColours()), keyed });
+
+  // A table: no dots till the solids are coloured by it, then its own column's, and a number's by its heading.
+  await show(await setColouring([]));
+  showPanel(api, 'case');
+  openItem('case', dug);
+  setLook(dug, { show: 'grid' });
+  const head = (name: string) => q(`th[data-col="${CSS.escape(name)}"]`);
+  const dots = () => all('[data-slot="colour-dot"]').map((d) => d.dataset.colour ?? '');
+  expect('the table as a grid, with no dots', (await until(() => !!head('Waste\\volume'), 20_000)) && dots().length === 0, { heads: all('th[data-col]').map((h) => h.dataset.col), dots: dots().length });
+  expect('a heading right-clicked colours the solids by it', (await colourThis(head('Waste\\volume'))) && (await until(() => head('Waste\\volume')?.dataset.coloured === '')), all('[data-slot="right-click-line"]').map((l) => l.dataset.line));
+  expect('totals over several blocks have no dot', dots().length === 0, dots());
+  q<HTMLButtonElement>('tr[data-row="group"] button')?.click();
+  await until(() => !!q('tr[data-row="leaf"]'));
+  const paint = async () => (await solidColours()).legends.find((l) => l.field === 'volume')?.rows.flatMap((r) => (r.colour ? [hexOf(r.colour)] : [])) ?? [];
+  const its = await paint();
+  expect('its cells have dots in its legend\'s colours, and no other column has any', (await until(() => dots().length > 0)) && dots().every((d) => its.includes(d)) && !head('Coal\\tonnes')?.hasAttribute('data-coloured'), { dots: dots().slice(0, 4), its });
+  expect('a dot for each of its four blocks', dots().length === BLOCKS, dots().length);
+  await picture('colours-10-table');
+  await show(await setColouring([{ by: { from: 'field', table: dug, column: 'Strip' } }]));
+  const named = () => all('tr[data-row="group"]').map((r) => r.querySelector<HTMLElement>('[data-slot="colour-dot"]')?.dataset.colour);
+  expect("coloured by strip, each strip's name has its colour in the Gantt", await until(() => JSON.stringify(named()) === JSON.stringify(stripFills)), { named: named(), stripFills });
+  await picture('colours-11-strips');
 
   // Everything put away.
   showPanel(api, 'layers');

@@ -5,9 +5,9 @@
 //! on B2's own row, with none. The table has them as strip 1, 1,400 t and 4,200 t.
 
 use serde_json::json;
-use zd_commands::builtin::{LegendKind, LegendRow, LegendView, NO_WORD, SolidColours, Values, colour_choices, solid_values};
+use zd_commands::builtin::{LegendKind, LegendRow, LegendView, NO_WORD, NamesAsked, SolidColours, Values, colour_choices, solid_values};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Module, Outcome, Registry, Session};
-use zd_core::{AttrValue, Attributes, Body, Change, ColourBy, ColourLook, ColourRule, DateStep, FieldLegend, HiddenRow, LayerId, Material, ObjectId, ReadAs, RowKey, RunField, Solid, TriMesh, word_colour};
+use zd_core::{AttrValue, Attributes, Body, Change, ColourBy, ColourLook, ColourRule, DateStep, FieldLegend, HiddenRow, LayerId, Material, NO_VALUE, ObjectId, ReadAs, RowKey, RunField, Solid, TriMesh, word_colour};
 
 /// A box `length` m long, 10 m by 10 m, at an easting.
 fn boxed(east: f64, length: f64) -> TriMesh {
@@ -289,6 +289,52 @@ fn a_word_keeps_its_colour_and_a_recoloured_seam_is_saved() {
 }
 
 #[test]
+fn names_are_the_colour_their_solids_are_whichever_is_asked_for_first() {
+    let ask = |field: &str, words: &[&str]| NamesAsked { field: field.into(), words: words.iter().map(|w| w.to_string()).collect() };
+    let made = [("1", "Blocks", 10.0, "strip=S1, ash=9"), ("2", "Blocks", 10.0, "strip=S2, ash=11"), ("3", "Blocks", 10.0, "strip=S10, ash=12")];
+    let mut s = session();
+    solids(&mut s, &made);
+    s.set_colouring(all(attribute("strip"))).unwrap();
+
+    // The Gantt first, in its own order, a strip twice, one in other letters and a blank; then the solids.
+    let gantt = s.name_colours(&[ask("Strip", &["S10", "S1", "", "s10"]), ask("Digger", &["EX2", "EX1"]), ask("strip", &["S2", "S1"])]);
+    assert_eq!(gantt[0], [word_colour(0), word_colour(1), NO_VALUE, word_colour(0)]);
+    assert_eq!(gantt[1], [word_colour(0), word_colour(1)], "each field starts from the first colour, in the order it's listed");
+    assert_eq!(gantt[2], [word_colour(2), word_colour(1)], "asked for again beside it, S1 is what it was");
+    let c = s.solid_colours();
+    assert_eq!(["1", "2", "3"].map(|n| on(&s, &c, n).colour), [Some(word_colour(1)), Some(word_colour(2)), Some(word_colour(0))]);
+
+    // The solids first, then the names: the same colours.
+    let mut other = session();
+    solids(&mut other, &made);
+    other.set_colouring(all(attribute("strip"))).unwrap();
+    let c = other.solid_colours();
+    let solids_first = ["1", "2", "3"].map(|n| on(&other, &c, n).colour.unwrap());
+    assert_eq!(other.name_colours(&[ask("strip", &["S1", "S2", "S10", "S11"])])[0], [solids_first[0], solids_first[1], solids_first[2], word_colour(3)]);
+
+    // One recoloured on the legend is that colour everywhere, and still is in the file opened again.
+    let mut strips = s.project().display().colours.legend("strip").unwrap().clone();
+    strips.words.insert("S1".into(), [1, 2, 3]);
+    s.set_legend(strips).unwrap();
+    let steps = s.undo_steps();
+    assert_eq!(s.name_colours(&[ask("Strip", &["S1", "S10"])])[0], [[1, 2, 3], word_colour(0)]);
+    assert_eq!(s.undo_steps(), steps, "a name given its colour is no change to undo");
+    let file = std::env::temp_dir().join(format!("zd-names-{}.zdp", std::process::id()));
+    s.save(&file).unwrap();
+    let mut again = Session::open(&file).unwrap();
+    assert_eq!(again.name_colours(&[ask("strip", &["S1", "S10"]), ask("Digger", &["EX1"])]), [vec![[1, 2, 3], word_colour(0)], vec![word_colour(1)]]);
+    std::fs::remove_file(&file).unwrap();
+
+    // Where the field is cut into bands a name has its band's colour, as the solid with that ash does.
+    s.set_colouring(all(attribute("ash"))).unwrap();
+    s.set_legend(FieldLegend { cuts: vec![10.0], ..FieldLegend::new("ash") }).unwrap();
+    let c = s.solid_colours();
+    let solid = ["1", "2", "3"].map(|n| on(&s, &c, n).colour.unwrap());
+    assert_eq!(s.name_colours(&[ask("ash", &["9", "11", "12"])])[0], solid);
+    assert!(solid[0] != solid[1] && solid[1] == solid[2]);
+}
+
+#[test]
 fn a_hidden_row_leaves_its_solids_out_and_still_counts_them() {
     let mut s = blocks();
     let (coal, waste) = (named(&s, "B1 coal"), named(&s, "B2 waste"));
@@ -380,6 +426,11 @@ fn a_run_says_of_the_pit_and_the_dump_what_it_did_with_them() {
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
 
     assert_eq!(read(&s, &by(RunField::Digger, ""), &EVERY), ["EX1", "EX1", "EX1", "EX1", "EX1", "EX1", ""]);
+    // The run's units and processes by name, as the Gantt and the play ask for them.
+    let units = s.name_colours(&[NamesAsked { field: "Digger".into(), words: vec!["LD1".into(), "EX1".into()] }]);
+    s.set_colouring(all(by(RunField::Digger, ""))).unwrap();
+    let c = s.solid_colours();
+    assert_eq!((on(&s, &c, "P1").colour, units[0][1]), (Some(word_colour(1)), word_colour(1)), "EX1 is what the play had it, second of two");
     assert_eq!(read(&s, &by(RunField::DateDug, ""), &EVERY), ["2027-01-05", "2027-01-07", "2027-01-09", "2027-01-04", "2027-01-07", "2027-01-09", ""], "at 100, 160, 200, 80, 160 and 200 h");
     assert_eq!(read(&s, &by(RunField::DateStarted, ""), &EVERY), ["2027-01-01", "2027-01-05", "2027-01-07", "2027-01-01", "2027-01-04", "2027-01-07", ""]);
     assert_eq!(read(&s, &by(RunField::Process, ""), &EVERY[..1]), ["Waste dig"]);

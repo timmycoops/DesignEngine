@@ -1429,8 +1429,9 @@ export interface DumpsPageView {
 /** What the last run did with its dumps. */
 export interface DumpsRunView {
   end: string;
-  /** The dumps told apart, five and the rest. */
+  /** The dumps told apart, five and the rest, and the level that does. */
   groups: string[];
+  level: string;
   units: string[];
   /** Which units sent any to a dump, and the hours each unit waited for trucks. */
   tippers: number[];
@@ -2370,6 +2371,8 @@ export interface ChartView {
   series: ChartSeries[];
   points?: { x: number; y: number; by?: number; row: number }[];
   colours?: string[];
+  /** The field its series, or a scatter's points, are the words of, as its legend is named (decision 0140). */
+  by?: string;
   of?: number;
   said: string[];
 }
@@ -3371,6 +3374,14 @@ export const setLegend = async (legend: FieldLegend) => (idle(), summaryAfter(aw
 export const setHiddenRows = async (rows: HiddenRow[]) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_hidden_rows', { rows })));
 export const setColourLooks = async (looks: ColourLook[]) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_colour_looks', { looks })));
 export const showColourLook = async (name: string) => (idle(), summaryAfter(await invoke<ProjectChanges>('show_colour_look', { name })));
+
+/** Names of a field, to be given the colours its legend has for them: the solids', whether any is coloured by it or not. */
+export interface NamesAsked {
+  field: string;
+  words: readonly string[];
+}
+/** A colour a name of each field asked about, and the colouring as it stands, a name met first here kept on its legend. */
+export const nameColours = (asked: readonly NamesAsked[]) => invoke<{ each: Rgb[][]; colours: Colours }>('name_colours', { asked });
 
 /** Colours objects by RL or their layer, sets their opacity, or both (null leaves it). Display state, not a run. */
 export const setLooks = async (objects: string[], colouring: Colouring | null, opacity: number | null) =>

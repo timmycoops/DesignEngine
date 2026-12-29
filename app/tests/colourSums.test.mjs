@@ -55,6 +55,18 @@ test('lines let go are their layers again, and none are kept when nothing is col
   assert.deepEqual(c.placesBy(two, digger), [1]);
 });
 
+test("a value's colour is its row's on the legends on show, a number on a cut-off in the band above", () => {
+  const seams = { ...view('words', [row({ word: 'U' }, [9, 9, 9]), row('no_value', [0, 0, 0])]), field: 'Seam' };
+  const bands = view('numbers', [row('under', [1, 0, 0]), row({ from: 10 }, [2, 0, 0]), row({ from: 12 }, [3, 0, 0]), row('no_value', [0, 0, 0])], [10, 12]);
+  const now = { legends: [seams, bands] };
+  assert.deepEqual(c.onLegend(now, 'seam', 'u '), [9, 9, 9]);
+  assert.deepEqual([9.9, 10, 10 - 1e-10, 11, 12].map((x) => c.onLegend(now, 'ash', x)[0]), [1, 2, 2, 2, 3]);
+  assert.deepEqual(c.onLegend(now, 'ash', '11'), [2, 0, 0], 'a level of numbers in words');
+  assert.deepEqual([c.onLegend(now, 'Seam', 'L'), c.onLegend(now, 'Seam', null), c.onLegend(now, 'ash', 'none'), c.onLegend(now, 'Digger', 'EX1'), c.onLegend(null, 'ash', 1)], [null, null, null, null, null]);
+  assert.equal(c.legendField('ROM\\Coal\\ash'), 'ash');
+  assert.equal(c.inView('#010203'), 0x010203);
+});
+
 test('a legend says which solids it is for', () => {
   const layer = () => 'Pit\\Blocks';
   assert.equal(c.whoOf([c.EVERYTHING], layer), 'Solids');

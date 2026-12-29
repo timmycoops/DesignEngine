@@ -126,3 +126,26 @@ the app used before didn't.
   half second aimed for**: what's left is the engine's 0.2 s, the trip there and back, and drawing the frames. The larger mine drew 20 to 22
   frames a second when first opened and 10 to 11 once coloured, and still 11 with the colours off again, so that isn't the colours; why it falls
   isn't known.
+
+- **CO3, the same colours everywhere** (branch `colour/tables-gantt-charts`). `Session::name_colours` gives any list of names their legend's
+  colours, read as a solid's value is, a new name taking the next colour and keeping it; in Python `name_colours(field, words)`. In the app
+  `ColourThis.tsx` is the one place that asks: a list's fills, a table's dots, and Colour solids by this.
+  - **Whose colours**: a digger's from "Digger" on Play, its pin and key, the Equipment pit, the rates' cover bars, a path's reach and the
+    report's pit pictures; a process's from "Process" on the Gantt, the period bars and the release logic; a level's from its own legend on the
+    Gantt, the dump charts and a table's charts, in the app and in its HTML report; a grouping's from its own legend on the plan and the pit.
+  - **Colour solids by this** is a right-click on a table's heading (grid, and a field of the breakdown), the units under a run, the Gantt's
+    key and its rows' headings, a chart told apart by a field, and a grouping's or the units' key; and a palette button on a breakdown's
+    field, the pivot table's field and a solid's property. From the Schedule side it puts the planner's colours on the pit;
+    where the solids have them already under the run, it shows them rather than stopping them.
+  - **Dots in a table**: a column the solids are coloured by has its heading marked and a dot by each value of one leaf. A total or a
+    subtotal is no solid's value, so it has none. Words, and the names a grid is grouped by, have
+    their dot wherever their legend is on show.
+  - The pit's animation takes up to 256 units, each its own colour, where a thirteenth shared the first's.
+  - Groups made along a strip, in their hundreds, keep a few colours in turn that tell neighbours apart, till the solids are coloured by them.
+
+  Not in it: the blender's products, a path's lines, the Names page, and charts of one colour. The schedule report's pages, its workbook and a saved
+  look for its pictures are CO4.
+
+  Tests: names coloured as the solids are, blank and listed twice too; a report's chart by seam in the seam legend's colours; a number on a
+  cut-off in the band above; twenty named groups in twenty colours. On screen (`--bench --colours`): the units under the run, the digger
+  legend, the Gantt's key and a table's dots each held against the engine's colours, and Colour solids by this from a unit, the key and a heading.

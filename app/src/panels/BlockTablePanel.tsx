@@ -8,6 +8,7 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { attributeColumns, csvOf, densityColumns, filterable, shownRows, type SolidRow, totalsOf } from './blockTable';
+import { useColourThis, useColumnColours } from './ColourThis';
 import { fmt, kindLabel } from './format';
 import { IN_TREE } from './layerTree';
 import { UpdateRecords } from './UpdateRecords';
@@ -55,6 +56,8 @@ const STARTER_OBJECT_SCRIPT = `def formula(row, p):
 
 export function BlockTable({ picker }: { picker?: ReactNode }) {
   const { summary, selection, setSelection, runRecord, zoomTo, setObjectsVisible } = useWorkspace();
+  const colourThis = useColourThis();
+  const colours = useColumnColours((name) => ({ from: 'solid', name }));
   const [kind, setKind] = useState<Kind>('solid');
   const [take, setTake] = useState<Take>('layer');
   const [layerId, setLayerId] = useState<string | null>(null);
@@ -474,6 +477,9 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
                 return id !== null && picked.has(id);
               }}
               rowWords={[one, many]}
+              colours={kind === 'solid' ? colours : undefined}
+              groupedBy={groupBy}
+              headLines={(c) => (kind === 'solid' && c.kind !== 'calculated' && (c.name === 'volume' || !OWN.has(c.name)) ? [colourThis({ from: 'solid', name: c.name }).line] : [])}
               editable={(r, c) => r.kind === 'leaf' && !OWN.has(c.name) && c.kind !== 'calculated'}
               onEditCalc={(c) => c.calculated && setCalcOpen({ editing: c.calculated })}
               onEdit={(c, cells) =>

@@ -43,6 +43,10 @@ pub struct ChartView {
     /// A scatter's words of `by`, in order, the colours' legend.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub colours: Vec<String>,
+    /// The field its series, or a scatter's points, are the words of, as its legend is named (decision 0140); none where they're
+    /// not told apart by one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// A scatter's rows with both values, of which `points` shows an even sample past [`MOST_POINTS`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub of: Option<usize>,
@@ -230,6 +234,21 @@ pub fn table_chart(table: &Table, chart: &TableChart, lookup: ParameterLookup<'_
     Ok(out)
 }
 
+/// What a chart's words of `by` with none are called on it.
+pub const NO_WORDS: &str = "(none)";
+
+impl ChartView {
+    /// Its words of `by`, in the order they're drawn, a blank for none: what its colours are asked for by.
+    pub fn told_apart(&self) -> Vec<String> {
+        if self.kind == "scatter" { self.colours.clone() } else { self.series.iter().map(|s| if s.name == NO_WORDS { String::new() } else { s.name.clone() }).collect() }
+    }
+}
+
+/// The field a column's legend is named by: the last part of its name.
+fn legend_field(column: &str) -> Option<String> {
+    column.rsplit('\\').next().map(|f| f.trim().to_string())
+}
+
 /// Bars: the field along a level or words, a bar a word in the level's own order, stacked by a second one's words.
 fn bars(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterLookup<'_>, out: &mut ChartView) -> Result<(), String> {
     let along = chart.along.as_deref().ok_or("bars go along a level or a column of words")?;
@@ -245,6 +264,7 @@ fn bars(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterLook
             out.series.push(ChartSeries { name: field.name.clone(), unit: field.unit.clone(), adds_up: field.adds_up(), marks });
         }
         Some(by) => {
+            out.by = legend_field(by);
             let by_words = words_of(table, by)?;
             for (b, _) in children_of(Some(table), by, &by_words, rows) {
                 let marks = groups
@@ -254,7 +274,7 @@ fn bars(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterLook
                         mark(&under, &[(along, w.clone()), (by, b.clone())])
                     })
                     .collect();
-                let name = if b.is_empty() { "(none)".to_string() } else { b };
+                let name = if b.is_empty() { NO_WORDS.to_string() } else { b };
                 out.series.push(ChartSeries { name, unit: field.unit.clone(), adds_up: field.adds_up(), marks });
             }
         }
@@ -316,6 +336,7 @@ fn scatter(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterL
     ];
     let by = chart.by.as_deref().map(|b| words_of(table, b)).transpose()?;
     if let (Some(b), Some(words)) = (chart.by.as_deref(), &by) {
+        out.by = legend_field(b);
         out.colours = children_of(Some(table), b, words, rows).into_iter().map(|(w, _)| w).collect();
     }
     let held: Vec<usize> = rows.iter().copied().filter(|&i| x.leaf[i].is_some_and(f64::is_finite) && y.leaf[i].is_some_and(f64::is_finite)).collect();

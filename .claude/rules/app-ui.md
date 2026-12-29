@@ -296,7 +296,9 @@ included; the Tables panel's head is its bar, the table picked first.
   solid, or a colour for it, in the app or a report. A field has one legend for the whole project. Solids on a legend's hidden row are concealed as
   hidden ones are (`Project::set_off_legend`). In the app `useSolidColours.ts` (the context's `colouring`) alone asks for the colours
   and paints them; a panel that colours the view calls its `toggle`, `setRules` or `setLegend` and reads `held`, with the sums in
-  `colourSums.ts`. Colour by is `ColourBy.tsx`, the legends `ColourLegends.tsx`: never a colouring or a legend of a panel's own. A
+  `colourSums.ts`. Colour by is `ColourBy.tsx`, the legends `ColourLegends.tsx`: never a colouring or a legend of a panel's own. Anything else that shows
+  a digger, process, level, group or seam (a chart, a key, a plan, a report) takes its colour from that field's legend with `useNameFills`
+  (`ColourThis.tsx`; `Session::name_colours` in the engine), and offers Colour solids by this with `useColourThis`. A
   run on the pit paints over plain solids.
 - Each side that shows the view keeps its own list of what's on show (`Display.sides`, `Display.front`, 0123 SS5):
   `show_side` stores the live layer ticks and hidden objects under the side leaving and puts back the arriving side's,

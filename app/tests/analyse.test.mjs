@@ -2,7 +2,7 @@
 // saves, what a click on a mark picks, and the drawing ECharts is given. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartOf, draftOf, drawing, fieldBoxes, fieldLabel, gridViewParams, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_LIGHT, stacks } from '../src/panels/analyse.ts';
+import { chartOf, draftOf, drawing, fieldBoxes, fieldLabel, gridViewParams, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_LIGHT, stacks, toldApart } from '../src/panels/analyse.ts';
 
 const lists = {
   words: ['strip', 'seam'],
@@ -113,6 +113,13 @@ test('bars that add up stack; a quality’s sit side by side; colours in fixed o
   const one = drawing({ ...bars, series: [bars.series[0]] }, look).option;
   assert.equal(one.legend, undefined);
   assert.equal(one.yAxis.name, 'U (t)');
+});
+
+test('a chart told apart by a field asks its legend for the words it draws, a blank for none', () => {
+  assert.deepEqual(toldApart({ ...bars, by: 'seam' }), ['U', 'L']);
+  assert.deepEqual(toldApart({ ...bars, by: 'seam', series: [{ ...bars.series[0], name: '(none)' }, bars.series[1]] }), ['', 'L']);
+  assert.deepEqual(toldApart({ ...bars, kind: 'scatter', colours: ['L', ''], by: 'seam' }), ['L', '']);
+  assert.deepEqual(toldApart(bars), [], 'a line a field has the colours in turn');
 });
 
 test('the line over a mark’s rows says how many, how many shown, and their solids', () => {

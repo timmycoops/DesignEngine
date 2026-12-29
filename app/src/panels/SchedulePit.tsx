@@ -7,16 +7,20 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three/webgpu';
 import { type PathMapView, type PathOrderView, scheduleGroups, type ScheduleGroupsView, schedulePathMap, schedulePathOrder, schedulePick, type SchedulePickView, scheduleReach, type ScheduleSetupView } from '@/bridge';
-import { Check, Choice, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
+import { Check, Choice, PanelButton, RightClickMenu, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import type { PathPadHandle } from './PathPad';
 import { type PathEdit, type PathUnit, unitLines, usePathsView } from './SchedulePath';
+import { useColourThis, useNameFills } from './ColourThis';
+import { inView } from './colourSums';
+import { useGroupFills } from './ScheduleGroupsPlan';
 import { colouring } from './scheduleGroups';
 import { acrossUnits, blocksPicked, hexOf, leavesPicked, lineColour, lineLabels, ON_NO_PATH, paintByGroups, paintByLines, paintByOrder, paintByUnits, type PitBy, type PitLabel, pitLabels, PIT_WORDS, routeOf, strokeOn } from './pitPaint';
 import { RibbonButton } from './TableRibbon';
 
+const NO_NAMES: readonly string[] = [];
 type PitShown = PitBy | 'off';
 const SHOWN: readonly PitShown[] = ['off', 'units', 'lines', 'order', 'groups'];
 const SHOWN_WORDS: Record<PitShown, string> = { off: 'Off', ...PIT_WORDS };
@@ -103,7 +107,11 @@ export function PitBar({
   const inGrouping = [...new Set((groupsTable?.rows ?? []).filter((r) => same(groupCell(groupsTable, r, 'grouping'), groupingNow)).map((r) => groupCell(groupsTable, r, 'group')).filter(Boolean))];
   const row1 = pathRow === null ? null : pathRow + 1;
   const k = map.value ? map.value.units.findIndex((u) => same(u, unit.name)) : -1;
-  const colour = k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb;
+  // Each unit and group in its legend's colour (decision 0140).
+  const fills = useNameFills('Digger', map.value?.units ?? NO_NAMES);
+  const diggers = useMemo(() => fills.map(inView), [fills]);
+  const colourThis = useColourThis();
+  const colour = k >= 0 ? diggers[k] : 0x2563eb;
   // The unit's line numbers as its paths table has them, so a line is one colour on the pit and in the table.
   const pathsTable = view.tables.find((x) => x.part === 'paths') ?? null;
   const itsLines = useMemo(() => unitLines(pathsTable, unit.name), [pathsTable, unit.name]);
@@ -115,12 +123,15 @@ export function PitBar({
   // Each solid the picked line takes, by the row of it that does.
   const pickKey = pickLit?.join() ?? '';
   const kept = useAsked<Map<string, number>>(editing && pickLit ? () => Promise.all(pickLit.map((row) => scheduleReach(view.id, { pathRow: row }).then((r) => r.ids.map((id) => [id, row] as const)))).then((all) => new Map(all.flat().reverse())) : null, [view, editing, pickKey]);
+  const named = groups.value?.groupings.find((x) => same(x.name, groupingNow)) ?? null;
+  const groupFills = useGroupFills(view.id, named);
   const byGroup = useMemo(() => {
-    const m = map.value, g = groups.value, named = g?.groupings.find((x) => same(x.name, groupingNow));
+    const m = map.value, g = groups.value;
     if (!m || !g || !named) return null;
     const colours = colouring(g, named);
-    return { colours, paint: paintByGroups(m, g, colours.leaf, PLAY_COLOURS) };
-  }, [map.value, groups.value, groupingNow]);
+    const own = groupFills && named.leaf_group.map((x, i) => (named.leaf_row[i] === 0 ? -1 : x));
+    return { colours, paint: paintByGroups(m, g, own ?? colours.leaf, groupFills?.map(inView) ?? PLAY_COLOURS) };
+  }, [map.value, groups.value, named, groupFills]);
   const inMap = useMemo(() => new Set(map.value?.ids ?? []), [map.value]);
   const pickedSolids = selection.filter((id) => inMap.has(id));
 
@@ -138,7 +149,7 @@ export function PitBar({
     let paint = null;
     if (editing && kept.value) {
       paint = { paint: new Map<string, number>(), levelOf: new Map([...kept.value.keys()].map((id) => [id, 2])), dotted: new Set(m ? m.ids.filter((_, i) => !m.task[i]) : []) };
-    } else if (shown === 'units' && m) paint = paintByUnits(m, PLAY_COLOURS);
+    } else if (shown === 'units' && m) paint = paintByUnits(m, diggers);
     else if (shown === 'lines' && o) paint = paintByLines(o, m, tableLines, lit);
     else if (shown === 'order' && o) paint = paintByOrder(o, m, lit, upTo);
     else if (shown === 'groups') paint = byGroup?.paint ?? null;
@@ -322,21 +333,24 @@ export function PitBar({
         </div>
       )}
       {shown === 'groups' && byGroup && !editing && (
+        <RightClickMenu menuFor={() => ({ kind: 'grouping', title: groupingNow, lines: [colourThis({ from: 'grouping', schedule: view.id, name: groupingNow }).line] })}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-groups-legend" data-groups={byGroup.colours.legend.length} data-left={byGroup.paint.left}>
           {byGroup.colours.legend.slice(0, 16).map((g) => (
             <span key={g.name} className="inline-flex items-center gap-1">
-              <span className="inline-block size-2.5 rounded-sm" style={{ background: hexOf(PLAY_COLOURS[g.colour % PLAY_COLOURS.length]) }} />
+              <span className="inline-block size-2.5 rounded-sm" style={{ background: groupFills?.[g.colour] }} />
               {g.name}
             </span>
           ))}
           {byGroup.paint.left > 0 && <span>pale: in no group, so its own block</span>}
         </div>
+        </RightClickMenu>
       )}
       {shown === 'units' && map.value && !editing && (
+        <RightClickMenu menuFor={() => ({ kind: 'digger', title: 'Digger', lines: [colourThis({ from: 'run', schedule: view.id, what: 'digger' }).line] })}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-legend">
           {map.value.units.map((u, i) => (
             <span key={u} className="inline-flex items-center gap-1">
-              <span className="inline-block size-2.5 rounded-sm" style={{ background: `#${PLAY_COLOURS[i % PLAY_COLOURS.length].toString(16).padStart(6, '0')}` }} />
+              <span className="inline-block size-2.5 rounded-sm" style={{ background: fills[i] }} />
               {u}
             </span>
           ))}
@@ -346,6 +360,7 @@ export function PitBar({
           </span>
           <span>dotted: nothing to dig · a shared block shows its first choice</span>
         </div>
+        </RightClickMenu>
       )}
       {shown === 'lines' && !editing && !wholeLine && tableLines.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={tableLines.length}>

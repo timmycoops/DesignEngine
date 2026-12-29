@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { type BreakdownField, type Pivot, tablePivot } from '@/bridge';
 import { Field, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
 import { cn } from 'cn';
+import { ColourThisButton } from './ColourThis';
+import { materialIn } from './colourSums';
 import { fmt } from './format';
 import { pivotFields, type PivotPick, pivotPickFor, pivotTsv } from './pivotTable';
 import { decimals, unitLabel } from './reservesTable';
@@ -84,6 +86,7 @@ export function PivotView({ table, node, when, levels, fields, crumbs }: { table
             ))}
           </Select>
         </Field>
+        {pick.field && <ColourThisButton by={{ from: 'field', table, column: pick.field }} material={materialIn(pick.field)} name={pick.field} />}
         <PanelButton row className="h-7" disabled={!pivot} onClick={() => void copy()} title="The pivot as shown, exact values, tab separated, to paste into Excel" data-slot="pivot-copy">
           <ClipboardCopy className="size-3" /> Copy for Excel
         </PanelButton>

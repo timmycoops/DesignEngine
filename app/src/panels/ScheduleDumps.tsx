@@ -17,7 +17,7 @@ import { type DumpsSheet, dumpsSheet, onDumpsSheet, showDumpsSheet } from '@/wor
 import { scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { cssColour } from './AnalyseView';
 import { BlendCard, Box, escaped, partOf, Pill, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
-import { type BlendColours, productColour } from './blendSums';
+import { useNameFills } from './ColourThis';
 import { numberCell } from './caseSums';
 import {
   addRelease,
@@ -104,7 +104,7 @@ export interface DumpsRunning {
 
 export function DumpsPage({ view, held, dumps, edit, run, ribbonSlot }: { view: ScheduleSetupView; held: BlendHeld; dumps: DumpsHeld; edit: PathEdit; run: DumpsRunning; ribbonSlot: HTMLElement | null }) {
   const sheet = useSyncExternalStore(onDumpsSheet, dumpsSheet);
-  const [root, colours] = useColours();
+  const [root] = useColours();
   const page = dumps.page;
   const set = !!dumpsIn(view) && !!partOf(view, 'tips');
   const said = view.check.filter((l) => ['dumps', 'tips', 'releases'].includes(l.part) && !l.ok);
@@ -149,7 +149,7 @@ export function DumpsPage({ view, held, dumps, edit, run, ribbonSlot }: { view: 
                 </Banner>
               )
             )}
-            {sheet === 'result' && <Result view={view} page={page} ran={run.ran} old={!!stale || said.length > 0} colours={colours} />}
+            {sheet === 'result' && <Result view={view} page={page} ran={run.ran} old={!!stale || said.length > 0} />}
             {sheet === 'lines' && <Lines view={view} page={page} edit={edit} />}
             {sheet === 'releases' && <Releases view={view} page={page} edit={edit} held={held} />}
           </>
@@ -208,8 +208,9 @@ function NoDumps({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
 
 // ---- Result -----------------------------------------------------------------------------------------------------------
 
-function Result({ view, page, ran, old, colours }: { view: ScheduleSetupView; page: DumpsPageView | null; ran: boolean; old: boolean; colours: BlendColours }) {
+function Result({ view, page, ran, old }: { view: ScheduleSetupView; page: DumpsPageView | null; ran: boolean; old: boolean }) {
   const run = page?.run ?? null;
+  const colours = useDumpFills(run);
   const periods = useMemo(() => (run ? dumpPeriods(run) : null), [run]);
   const rows = useMemo(() => (periods ? dumpRows(periods) : []), [periods]);
   if (!ran) return <p data-slot="dumps-not-run">{view.name} has not been run. Run it, on the ribbon, and what went in its dumps is here.</p>;
@@ -253,10 +254,17 @@ function Result({ view, page, ran, old, colours }: { view: ScheduleSetupView; pa
   );
 }
 
-const groupColour = (colours: BlendColours, k: number) => (k < 5 ? productColour(colours, k) : NOTHING);
+/** Each dump in its level's own colour (decision 0140); those told as one with the rest, grey. */
+function useDumpFills(run: DumpsRunView | null): readonly string[] {
+  return useNameFills(run?.level || null, run?.groups.slice(0, APART) ?? NO_DUMPS);
+}
+const NO_DUMPS: readonly string[] = [];
+/** How many dumps are told apart by name. */
+const APART = 5;
+const groupColour = (colours: readonly string[], k: number) => colours[k] ?? NOTHING;
 const axisWords = (x: number) => (x >= 1e6 ? `${fmt(x / 1e6, x % 1e6 ? 1 : 0)} M` : x >= 1e4 ? `${fmt(x / 1e3)} k` : fmt(x));
 
-function WasteCard({ run, rows, kind, colours }: { run: DumpsRunView; rows: DumpRow[]; kind: string; colours: BlendColours }) {
+function WasteCard({ run, rows, kind, colours }: { run: DumpsRunView; rows: DumpRow[]; kind: string; colours: readonly string[] }) {
   const [as, setAs] = useState<'chart' | 'table'>('chart');
   const several = run.groups.length > 1;
   return (
@@ -328,7 +336,7 @@ const frame = (el: HTMLElement, rows: DumpRow[], words: (x: DumpRow, k: number) 
   };
 };
 
-function WasteBars({ run, rows, colours }: { run: DumpsRunView; rows: DumpRow[]; colours: BlendColours }) {
+function WasteBars({ run, rows, colours }: { run: DumpsRunView; rows: DumpRow[]; colours: readonly string[] }) {
   const { box, chart } = useChart();
   useEffect(() => {
     if (!chart.current || !box.current) return;
@@ -489,7 +497,7 @@ function TipCard({ view, run, old }: { view: ScheduleSetupView; run: DumpsRunVie
 }
 
 const SHOWN: Record<BlocksShown, string> = { all: 'All', used: 'Used', unused: 'Not used' };
-function BlocksCard({ run, colours }: { run: DumpsRunView; colours: BlendColours }) {
+function BlocksCard({ run, colours }: { run: DumpsRunView; colours: readonly string[] }) {
   const [which, setWhich] = useState<BlocksShown>('all');
   const at = blocksShown(run, which);
   const b = run.blocks;

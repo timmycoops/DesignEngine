@@ -60,6 +60,12 @@ test('named groups take a colour each; a leaf no row fits takes none', () => {
   assert.equal(c.said, '2 groups, 1 leaves left to their block');
 });
 
+test('twenty groups named by hand are twenty colours, none come round again', () => {
+  const v = view();
+  const many = { ...v.groupings[0], groups: Array.from({ length: 20 }, (_, k) => `G${k}`), leaf_group: v.leaf_block.map((_, i) => (i === 0 ? 19 : 0)), leaf_row: v.leaf_block.map(() => 1) };
+  assert.deepEqual([colouring(v, many).leaf[0], colouring(v, many).count], [19, 20]);
+});
+
 test('made groups take colours in turn along a strip, each strip one on, so neighbours differ both ways', () => {
   const c = colouring(view(), view().groupings[1]);
   assert.equal(c.count, MADE_COLOURS);

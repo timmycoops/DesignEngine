@@ -188,7 +188,7 @@ pub use schedule_trucks::{FleetTotal, LoadingView, NoLimitView, NoTimeView, RowF
 pub use schedule_blend_try::{BlendTries, BlendTry, MOST_TRIED, schedule_try_prices};
 pub use schedule_blend_view::{BlendAtPlant, BlendBalance, BlendBeside, BlendCampaign, BlendCoal, BlendCoalAtPlant, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPile, BlendPlanned, BlendPrice, BlendProduct, BlendQuality, BlendRun, BlendSpec, BlendView, BlendWashing, BlendWay, schedule_blend_fractions, schedule_blend_view};
 pub use colour_choices::{ColourChoice, ColourChoiceGroup, ColourChoices, colour_choices};
-pub use solid_colours::{LegendChart, LegendKind, LegendRow, LegendView, Settled, SolidColours, solid_colours, solids_on_hidden_rows};
+pub use solid_colours::{LegendChart, LegendKind, LegendRow, LegendView, NamesAsked, Settled, SolidColours, name_colours, solid_colours, solids_on_hidden_rows};
 pub use solid_values::{NONE as NO_WORD, SolidValues, Values, solid_values};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_dependency_pad::{LoopView, SetDependencies, SetDependenciesParams, schedule_loop, schedule_places};

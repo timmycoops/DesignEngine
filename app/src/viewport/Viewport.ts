@@ -16,7 +16,7 @@ import { MinedOutGround } from './minedOut';
 import { ACROSS, PICTURE, type PictureView, towards, viewOf, wholeView } from './pictureView';
 import { RisingTable } from './risingDumps';
 import type { Rise } from './playMotion';
-import { begunBy, goneBy, play, PLAY_COLOURS, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { begunBy, goneBy, paintPalette, play, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { view } from './look';
 import type { DecodedLevels } from './levels';
 
@@ -241,6 +241,7 @@ export class Viewport {
   /** A unit's route through its path's blocks (0131, S6c), drawn over the solids. */
   private route: THREE.Group | null = null;
   private playPalette: THREE.DataTexture | null = null;
+  private playColours: readonly number[] = [];
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
   /** Frames the GPU has yet to finish. */
@@ -1271,13 +1272,13 @@ export class Viewport {
 
   /**
    * Plays a schedule on the solid layers it reached (decision 0123): each layer's solids take their tasks from `tasksOf` by id,
-   * coloured by `colours` a unit; `stepped` for the release logic (0134), where every task of a solid takes its turn as
+   * coloured a unit as `colourPlay` was last told; `stepped` for the release logic (0134), where every task of a solid takes its turn as
    * `stepPlay` goes on. Returns how many solids it reached and how long the tables took to make.
    */
-  startPlay(tasksOf: (id: string) => SolidTasks | undefined, colours: readonly number[], stepped = false, riseOf?: (id: string) => readonly Rise[] | undefined): { solids: number; layers: number; dumps: number; ms: number } {
+  startPlay(tasksOf: (id: string) => SolidTasks | undefined, stepped = false, riseOf?: (id: string) => readonly Rise[] | undefined): { solids: number; layers: number; dumps: number; ms: number } {
     this.stopPlay(false);
     const t0 = performance.now();
-    this.playPalette = unitPalette(colours);
+    this.playPalette = unitPalette(this.playColours);
     let solids = 0;
     let layers = 0;
     let dumps = 0;
@@ -1311,6 +1312,12 @@ export class Viewport {
     }
     if (this.reachShown) this.showReach(this.reachShown);
     return { solids, layers, dumps, ms: performance.now() - t0 };
+  }
+
+  /** A colour a unit of what plays, as their legend has them (decision 0140), now and for the next play. */
+  colourPlay(colours: readonly number[]): void {
+    this.playColours = colours;
+    if (this.playPalette) paintPalette(this.playPalette, colours);
   }
 
   /** What plays given other tasks (a dependency left out to try, 0134), the layers and their shaders as they are; the
@@ -1385,7 +1392,7 @@ export class Viewport {
     }
     (play.reachColour.value as THREE.Color).setHex(reach.colour);
     play.reach.value = 1;
-    this.playPalette ??= unitPalette(PLAY_COLOURS);
+    this.playPalette ??= unitPalette(this.playColours);
     for (const group of this.surfaces) {
       if (this.playing.some((p) => p.group === group)) continue;
       const flags = group.userData.flags as SolidFlags | null | undefined;

@@ -3,7 +3,6 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
-import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -40,6 +39,8 @@ import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
 import { fmt } from './format';
+import { NOT_YET, useNameFills } from './ColourThis';
+import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
 import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
@@ -244,6 +245,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
   const onTrucksPage = tab === 'setup' && show === 'trucks' && !quiet;
   const results = useResultsView(tab === 'results' || onTrucksPage ? schedule.id : null);
+  // Each unit in its legend's colour (decision 0140), before a run and after.
+  const diggers = useNameFills('Digger', view ? unitsOf(view).map((u) => u.name) : []);
   const [blendLook, setBlendLook] = useState<BlendLook>(NEW_BLEND_LOOK);
 
   // Every edit waits for the one before it, so rows written whole never cross.
@@ -369,7 +372,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           return t ? (t.rows[row - 1]?.[colIndex(t, 'unit')] ?? '') : '';
         })();
         const k = units.findIndex((u) => same(u.name, unitName));
-        const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x2563eb }) ?? 0;
+        const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? inView(diggers[k]) : 0x2563eb }) ?? 0;
         sayReach(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString()} on layers not on show` : ''}`));
       })
       .catch((e) => {
@@ -380,7 +383,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     return () => {
       live = false;
     };
-  }, [reach, view, viewportNow]);
+  }, [reach, view, viewportNow, diggers]);
   useEffect(() => () => void viewportNow()?.showReach(null), [viewportNow]);
   // The check, for the tree's marks on this scenario's parts.
   useEffect(() => {
@@ -713,7 +716,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           <BlendPage view={view} held={blend} ran={ran} edit={edit} look={blendLook} onLook={setBlendLook} />
         </NumberMenu>
       ) : (
-        <Results results={results} look={look} />
+        <Results results={results} look={look} table={view.table?.id ?? null} />
       )}
       {asking && (tab === 'setup' || tab === 'blend') && <CaseNumberDialog view={view} page={cases.page} ask={asking} held={blend} onClose={() => setAsking(null)} />}
     </div>
@@ -736,11 +739,11 @@ function useRunState(view: ScheduleSetupView | null): void {
 }
 
 /** The Results tab's body: its run read back, or why not. */
-function Results({ results, look }: { results: ReturnType<typeof useResultsView>; look: ResultsLook }) {
+function Results({ results, look, table }: { results: ReturnType<typeof useResultsView>; look: ResultsLook; table: string | null }) {
   if (results.error) return <div className="p-3 text-destructive">{results.error}</div>;
   if (results.view === undefined) return <div className="p-3 text-muted-foreground">Reading its run…</div>;
   if (results.view === null) return <div className="p-3 text-muted-foreground">Not run yet: Run on Setup writes its output schedule.</div>;
-  return <ResultsBody view={results.view} look={look} />;
+  return <ResultsBody view={results.view} look={look} table={table} />;
 }
 
 // ---- Units -------------------------------------------------------------------------------------------------------------
@@ -776,13 +779,11 @@ function unitsOf(view: ScheduleSetupView): UnitOf[] {
 function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }) {
   const { paths } = usePathsView(view);
   const r = useContext(ReachContext);
+  const fills = useNameFills('Digger', units.map((u) => u.name));
   if (!paths) return null;
   const bars = coverBars(paths).filter((b) => !b.open);
   if (bars.length === 0) return null;
-  const colourOf = (unit: string) => {
-    const k = units.findIndex((u) => same(u.name, unit));
-    return `#${(k >= 0 ? PLAY_COLOURS[k % PLAY_COLOURS.length] : 0x64748b).toString(16).padStart(6, '0')}`;
-  };
+  const colourOf = (unit: string) => fills[units.findIndex((u) => same(u.name, unit))] ?? NOT_YET;
   const bar = (share: number, background: string) => (
     <span className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
       <span className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${Math.round(Math.min(1, share) * 1000) / 10}%`, background }} />

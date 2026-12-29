@@ -5,8 +5,6 @@ import type { GroupingView, ParamTableView, ScheduleGroupsView } from '../bridge
 
 /** Made groups (every, length, split lines) take these many colours in turn along a strip, a strip starting one on. */
 export const MADE_COLOURS = 8;
-/** Named groups take a colour each, up to this many, then again from the first. */
-export const MOST_NAMED = 12;
 /** The order made groups take the colours in, so two groups side by side are far apart on the ramp. */
 const SPREAD = [0, 4, 1, 5, 2, 6, 3, 7];
 
@@ -68,14 +66,14 @@ export function colouring(view: ScheduleGroupsView, g: GroupingView): Colouring 
   const leaf = new Array<number>(g.leaf_group.length).fill(-1);
   const left = g.leaf_row.filter((r) => r === 0).length;
   if (!g.made) {
-    const count = Math.max(1, Math.min(MOST_NAMED, g.groups.length));
+    const count = Math.max(1, g.groups.length);
     const leaves = new Array<number>(g.groups.length).fill(0);
     g.leaf_group.forEach((k, i) => {
       if (g.leaf_row[i] === 0) return;
-      leaf[i] = k % count;
+      leaf[i] = k;
       leaves[k]++;
     });
-    const legend = g.groups.map((name, k) => ({ name, colour: k % count, leaves: leaves[k] })).filter((x) => x.leaves > 0);
+    const legend = g.groups.map((name, k) => ({ name, colour: k, leaves: leaves[k] })).filter((x) => x.leaves > 0);
     return { leaf, count, legend, left, said: `${legend.length} group${legend.length === 1 ? '' : 's'}${left ? `, ${left} leaves left to their block` : ''}` };
   }
   // Made groups: their place along their strip, from each group's first block.

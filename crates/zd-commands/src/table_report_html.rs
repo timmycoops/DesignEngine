@@ -12,7 +12,7 @@ use crate::table_checks::CheckOutcome;
 use crate::table_report::{ReportChart, TableReport};
 
 /// The Analyse tab's series colours (`app/src/panels/analyse.ts`), light and dark, taken in order as the screen takes
-/// them.
+/// them where a chart is of several fields. One told apart by a field's words has its legend's colours in their place.
 pub const SERIES_LIGHT: [&str; 8] = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 pub const SERIES_DARK: [&str; 8] = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
 
@@ -28,7 +28,26 @@ const BAR_MOST: f64 = 48.0;
 /// Past this many points a scatter's points are drawn small and without a tooltip each.
 const MANY_POINTS: usize = 5_000;
 
-fn style() -> String {
+/// Which of its colours a chart's `k`th series or group has: its own of the legend's, or the next of the eight.
+fn slot(v: &ChartView, k: usize) -> usize {
+    if v.by.is_some() { k } else { k % SERIES_LIGHT.len() }
+}
+
+/// A chart's own colours put in place of the page's.
+fn own_colours(c: &ReportChart) -> String {
+    if c.colours.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from(" style=\"");
+    for (k, [r, g, b]) in c.colours.iter().enumerate() {
+        let _ = write!(s, "--s{k}:#{r:02x}{g:02x}{b:02x};");
+    }
+    s.push('"');
+    s
+}
+
+/// The page's style, for charts of up to this many colours.
+fn style(most: usize) -> String {
     let mut s = String::from(":root{");
     for (i, c) in SERIES_LIGHT.iter().enumerate() {
         let _ = write!(s, "--s{i}:{c};");
@@ -38,7 +57,7 @@ fn style() -> String {
         let _ = write!(s, "--s{i}:{c};");
     }
     s.push_str("}}");
-    for i in 0..SERIES_LIGHT.len() {
+    for i in 0..most.max(SERIES_LIGHT.len()) {
         let _ = write!(s, ".f{i}{{fill:var(--s{i})}}.k{i}{{stroke:var(--s{i})}}.b{i}{{background:var(--s{i})}}");
     }
     s.push_str(
@@ -62,7 +81,7 @@ h3{font-size:14px;margin:18px 0 2px}
 pub fn page(r: &TableReport) -> String {
     let mut h = String::with_capacity(64 * 1024);
     let (date, time) = civil(r.made_unix_ms, r.utc_offset_minutes);
-    let _ = write!(h, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{} · table report</title><style>{STYLE}{}</style></head><body><div class=\"wrap\">", esc(&r.table), style());
+    let _ = write!(h, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{} · table report</title><style>{STYLE}{}</style></head><body><div class=\"wrap\">", esc(&r.table), style(r.charts.iter().map(|c| c.colours.len()).max().unwrap_or(0)));
     let licensed = zd_io::licence_stamp().map(|s| format!(" · {}", esc(&s))).unwrap_or_default();
     let _ = write!(h, "<div class=\"mut\">Zovlyn Pit Design · table report{licensed}</div><h1>{}</h1>", esc(&r.table));
     let ran = match r.last_run_unix_ms {
@@ -166,7 +185,7 @@ fn heading(v: &ChartView) -> String {
 }
 
 fn chart(h: &mut String, c: &ReportChart, k: usize) {
-    let _ = write!(h, "<div class=\"chart\" id=\"chart-{k}\"><h3>{}</h3>", esc(&c.name));
+    let _ = write!(h, "<div class=\"chart\" id=\"chart-{k}\"{}><h3>{}</h3>", own_colours(c), esc(&c.name));
     let Some(v) = &c.view else {
         let _ = write!(h, "<p class=\"bad\">It can't be drawn: {}</p></div>", esc(c.refused.as_deref().unwrap_or("")));
         return;
@@ -188,7 +207,7 @@ fn legend(h: &mut String, v: &ChartView) {
     }
     h.push_str("<div class=\"legend\">");
     for (i, n) in names.iter().enumerate() {
-        let _ = write!(h, "<span><i class=\"b{}\"></i>{}</span>", i % SERIES_LIGHT.len(), esc(n));
+        let _ = write!(h, "<span><i class=\"b{}\"></i>{}</span>", slot(v, i), esc(n));
     }
     h.push_str("</div>");
 }
@@ -433,7 +452,7 @@ fn bars(svg: &mut String, v: &ChartView) {
                     (down, down - x)
                 };
                 let (top, bottom) = (f.y(&axis, to), f.y(&axis, from));
-                let _ = write!(svg, "<rect class=\"f{} sp\" data-v=\"{x}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\">{}</rect>", k % SERIES_LIGHT.len(), r1(centre - w / 2.0), r1(top), r1(w), r1(bottom - top), tip(v, k, i, x, m.rows));
+                let _ = write!(svg, "<rect class=\"f{} sp\" data-v=\"{x}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\">{}</rect>", slot(v, k), r1(centre - w / 2.0), r1(top), r1(w), r1(bottom - top), tip(v, k, i, x, m.rows));
             }
         } else {
             let w = (band * (1.0 - gap) / ns as f64).min(BAR_MOST);
@@ -444,7 +463,7 @@ fn bars(svg: &mut String, v: &ChartView) {
                 let y = f.y(&axis, x);
                 let (top, bottom) = if x >= 0.0 { (y, zero) } else { (zero, y) };
                 let inner = if ns > 1 { (w - 1.0).max(0.5) } else { w };
-                let _ = write!(svg, "<rect class=\"f{}\" data-v=\"{x}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\">{}</rect>", k % SERIES_LIGHT.len(), r1(start + k as f64 * w), r1(top), r1(inner), r1(bottom - top), tip(v, k, i, x, m.rows));
+                let _ = write!(svg, "<rect class=\"f{}\" data-v=\"{x}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\">{}</rect>", slot(v, k), r1(start + k as f64 * w), r1(top), r1(inner), r1(bottom - top), tip(v, k, i, x, m.rows));
             }
         }
     }
@@ -465,7 +484,7 @@ fn line(svg: &mut String, v: &ChartView) {
     let zero = f.y(&axis, 0.0);
     let _ = write!(svg, "<line class=\"ax\" x1=\"{}\" x2=\"{}\" y1=\"{}\" y2=\"{}\"/>", r1(f.left), r1(f.left + f.plot_width), r1(zero), r1(zero));
     for (k, sr) in v.series.iter().enumerate() {
-        let class = k % SERIES_LIGHT.len();
+        let class = slot(v, k);
         let mut d = String::new();
         let mut pen_down = false;
         for (i, m) in sr.marks.iter().enumerate() {
@@ -507,7 +526,7 @@ fn scatter(svg: &mut String, v: &ChartView) {
     let many = v.points.len() > MANY_POINTS;
     let r = if many { "1.6" } else { "3" };
     for p in &v.points {
-        let class = p.by.unwrap_or(0) % SERIES_LIGHT.len();
+        let class = slot(v, p.by.unwrap_or(0));
         let _ = write!(svg, "<circle class=\"f{class} pt\" cx=\"{}\" cy=\"{}\" r=\"{r}\"", r1(x_at(p.x)), r1(f.y(&ya, p.y)));
         if many {
             svg.push_str("/>");

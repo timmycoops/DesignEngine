@@ -529,6 +529,13 @@ impl PySession {
         to_py(py, &json!(self.inner.solid_colours()))
     }
 
+    /// The colours names have on a field's legend (decision 0140), `[r, g, b]` each, blank the legend's no value: `field` as the
+    /// legend is named, such as `Digger` or `seam`. A name met for the first time keeps the colour it's given, saved with the project.
+    fn name_colours(&mut self, py: Python<'_>, field: String, words: Vec<String>) -> PyResult<Py<PyAny>> {
+        let each = self.inner.name_colours(&[zd_commands::builtin::NamesAsked { field, words }]);
+        to_py(py, &json!(each.into_iter().flatten().collect::<Vec<_>>()))
+    }
+
     /// What a scenario costs by its Costs table (decision 0139), read from its last run; nothing is run or written. `lines`, a
     /// cost each: `name`, `part`, `total` ($) and `rows`, each with its `quantity`, `rate` and `cost`. `run`, none before it's run:
     /// `total`, `waste` (BCM), `coal` (t), `trucked` (BCM), `periods` (by `what`, month, quarter and year: `labels`, and `cost` a line

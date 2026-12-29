@@ -13,7 +13,7 @@ use serde_json::json;
 use zd_commands::table_chart::saved_chart;
 use zd_commands::table_report_html::{PLOT_HEIGHT, chart_svg, page};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
-use zd_core::{Attributes, Body, Change, ChangeKind, FieldRule, ObjectId, Table, TableColumn, TableLevel, WeightBy};
+use zd_core::{Attributes, Body, Change, ChangeKind, FieldLegend, FieldRule, ObjectId, Table, TableColumn, TableLevel, WeightBy, word_colour};
 
 /// The drawing is written to 0.1 of a unit: a height is within half that of its true place, a stack within a unit.
 const DRAWN: f64 = 0.15;
@@ -183,6 +183,24 @@ fn every_chart_is_drawn_with_the_numbers_it_was_worked_out_from() {
     assert_eq!(scatter[..scatter.find("</svg>").unwrap()].matches("<circle ").count(), 4);
     assert!(scatter.contains("4 points drawn of 4 rows with both values"));
     assert!(scatter.contains("<i class=\"b1\"></i>L"), "the legend names L in its colour");
+}
+
+#[test]
+fn a_chart_told_apart_by_seam_has_the_seams_own_colours() {
+    let mut s = session();
+    let id = charted(&mut s);
+    let colours = |s: &Session| s.table_report(id, 0).unwrap().charts.into_iter().map(|c| c.colours).collect::<Vec<_>>();
+    // U then L, by the table's order, on both charts by seam; the ones of a field alone have none of their own.
+    let apart = colours(&s);
+    assert_eq!((apart[0].as_slice(), apart[4].as_slice()), (&[word_colour(0), word_colour(1)][..], &[word_colour(0), word_colour(1)][..]));
+    assert!(apart[1..4].iter().all(Vec::is_empty));
+    assert!(s.project().display().colours.is_empty(), "a report read keeps nothing");
+
+    // U made another colour on its legend is that colour on the page, in the bars, the points and their keys.
+    s.set_legend(FieldLegend { words: [("U".to_string(), [1, 2, 3])].into(), ..FieldLegend::new("Seam") }).unwrap();
+    assert_eq!(colours(&s)[0], [[1, 2, 3], word_colour(0)]);
+    let html = page(&s.table_report(id, 0).unwrap());
+    assert_eq!(html.matches("style=\"--s0:#010203;--s1:#257de0;\"").count(), 2);
 }
 
 #[test]

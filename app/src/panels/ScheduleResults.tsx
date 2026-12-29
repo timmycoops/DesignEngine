@@ -4,12 +4,13 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type ColourBy as Solids, type DateStep, type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleTask, type TaskWordsView } from '@/bridge';
-import { Check, Choice, PanelButton, Select } from '@/design-system/kit';
+import { Check, Choice, type Menu, PanelButton, RightClickMenu, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
 import { cssColour } from './AnalyseView';
+import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
 import { fmt } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
@@ -125,7 +126,8 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
  * leaf, each following the timeline's date: the period it's in shaded, the rows under way marked and kept in sight. A
  * row's click takes the date there. All of it read from the tables the run wrote.
  */
-export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: ResultsLook }) {
+export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; look: ResultsLook; table: string | null }) {
+  const colourThis = useColourThis();
   const { hour, kind } = useScheduleDate();
   const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
   const pick = periods ? periodAt(periods.edges, hour) : 0;
@@ -133,7 +135,15 @@ export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: R
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
   const leaves = periods.dug.reduce((a, b) => a + b, 0);
   const label = periods.labels[pick] ?? '';
+  // Right-clicked, a chart's key or a heading colours the solids by what it's of: a unit, a process or a level.
+  const menuFor = (target: HTMLElement): Menu | null => {
+    const of = target.closest<HTMLElement>('[data-colours]')?.dataset.colours;
+    if (of === undefined) return null;
+    if (of === 'digger' || of === 'process') return { kind: of, title: of === 'digger' ? 'Digger' : 'Process', lines: [colourThis({ from: 'run', schedule: view.id, what: of }).line] };
+    return table === null || !view.levels.includes(of) ? null : { kind: 'level', title: of, lines: [colourThis({ from: 'field', table, column: of }).line] };
+  };
   return (
+    <RightClickMenu menuFor={menuFor}>
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
       <div className="shrink-0 text-muted-foreground">
         <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
@@ -153,20 +163,24 @@ export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: R
       {look.show === 'periods' && <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />}
       {look.show === 'leaves' && <LeafRows view={view} hour={hour} follow={look.follow} />}
     </div>
+    </RightClickMenu>
   );
 }
 
 function GanttCard({ view, look, span, hour }: { view: ScheduleResultsView; look: ResultsLook; span: [number, number]; hour: number }) {
   const by = look.colourBy ?? defaultColourBy(view);
   const colours = useMemo(() => taskColours(view, by), [view, by]);
+  // The solids' colours for them (decision 0140).
+  const field = by === 'process' ? 'Process' : view.levels[by];
+  const fills = useNameFills(field, colours.keys);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto rounded-md border border-border p-2">
       <div className="flex items-baseline gap-2">
         <span className="font-semibold">Units</span>
         <span className="truncate text-muted-foreground">every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</span>
       </div>
-      <Gantt view={view} colours={colours.of} span={span} hour={hour} />
-      <Legend keys={colours.keys} />
+      <Gantt view={view} colours={colours.of} fills={fills} span={span} hour={hour} />
+      <Legend keys={colours.keys} fills={fills} of={by === 'process' ? 'process' : field} />
     </div>
   );
 }
@@ -175,15 +189,13 @@ function palette(el: Element | null): string[] {
   return el?.closest('.dark') ? SERIES_DARK : SERIES_LIGHT;
 }
 
-function Legend({ keys }: { keys: string[] }) {
-  const box = useRef<HTMLDivElement>(null);
-  const colours = palette(box.current);
+function Legend({ keys, fills, of }: { keys: string[]; fills: readonly string[]; of: string }) {
   const shown = keys.slice(0, 24);
   return (
-    <div ref={box} className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-gantt-key" data-colours={of} title={`Right-click to colour the solids by ${of}`}>
       {shown.map((k, i) => (
-        <span key={k} className="flex items-center gap-1">
-          <i className="inline-block size-2.5 rounded-sm" style={{ background: colours[i % colours.length] }} />
+        <span key={k} className="flex items-center gap-1" data-word={k} data-colour={fills[i]}>
+          <i className="inline-block size-2.5 rounded-sm" style={{ background: fills[i] }} />
           {k || '(blank)'}
         </span>
       ))}
@@ -251,6 +263,7 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
     ...view.fields.map((f, j) => ({ name: f.unit ? `${f.name}, ${f.unit}` : f.name, data: periods.fields[j] ?? [] })),
   ];
   const n = charts.length;
+  const processFills = useNameFills('Process', view.processes.map((p) => p.name));
   useEffect(() => {
     const c = chart.current;
     if (!c || !box.current) return;
@@ -274,11 +287,11 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
           splitLine: { lineStyle: { color: line } },
           scale: p >= view.processes.length,
         })),
-        series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: colours[p % colours.length], opacity: 0.8 } })),
+        series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: processFills[p] ?? colours[p % colours.length], opacity: 0.8 } })),
       },
       { notMerge: true },
     );
-  }, [view, periods, each]);
+  }, [view, periods, each, processFills]);
   useEffect(() => {
     if (chart.current) place(chart.current);
   }, [pick]);
@@ -307,7 +320,7 @@ function taskHtml(t: TaskWordsView): string {
  * Every task a bar on its unit's row along the clock hours, dated; the period at the date shaded; a wheel or drag zooms.
  * The date is a line laid over the chart, moved without drawing the bars again (the large mine has 140,000 of them).
  */
-function Gantt({ view, colours, span, hour }: { view: ScheduleResultsView; colours: number[]; span: [number, number]; hour: number }) {
+function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView; colours: number[]; fills: readonly string[]; span: [number, number]; hour: number }) {
   const line = useRef<HTMLDivElement>(null);
   const shade = useRef<HTMLDivElement>(null);
   const hourNow = useRef(hour);
@@ -345,7 +358,6 @@ function Gantt({ view, colours, span, hour }: { view: ScheduleResultsView; colou
     const muted = cssColour(box.current, '--muted-foreground', '#777');
     const ink = cssColour(box.current, '--foreground', '#333');
     const rule = cssColour(box.current, '--border', '#ddd');
-    const fills = palette(box.current);
     const id = view.id;
     c.setOption(
       {
@@ -380,14 +392,14 @@ function Gantt({ view, colours, span, hour }: { view: ScheduleResultsView; colou
               const h = api.size([0, 1])[1] * 0.62;
               const cs = (params as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
               const shape = echarts.graphic.clipRectByRect({ x: a[0], y: a[1] - h / 2, width: Math.max(1, b[0] - a[0]), height: h }, cs);
-              return shape && { type: 'rect', shape, style: { fill: fills[api.value(3) % fills.length] } };
+              return shape && { type: 'rect', shape, style: { fill: fills[api.value(3)] } };
             },
           },
         ],
       },
       { notMerge: true },
     );
-  }, [view, data]);
+  }, [view, data, fills]);
   useEffect(() => {
     if (chart.current) place(chart.current);
   }, [hour, span[0], span[1]]);
@@ -484,9 +496,16 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
       data={{ now: under }}
       head={
         <>
-          <span>Unit</span>
-          <span>Process</span>
-          <span>{view.levels.join(' › ')}</span>
+          <span data-colours="digger">Unit</span>
+          <span data-colours="process">Process</span>
+          <span>
+            {view.levels.map((l, k) => (
+              <span key={l} data-colours={l}>
+                {k > 0 && ' › '}
+                {l}
+              </span>
+            ))}
+          </span>
           <span className="text-right">Done</span>
           {view.fields.map((f) => (
             <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>

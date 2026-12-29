@@ -5,11 +5,12 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { BarChart3, ClipboardCopy, FileText, ImageDown, Plus, Table2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type AnalyseLists, type ChartView, type MarkRows, openReport, type ReportFile, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart, tableReports, writeTableReport } from '@/bridge';
-import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
+import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
+import { useColourThis, useNameFills } from './ColourThis';
 import { setLook } from './tableLook';
-import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
+import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, toldApart, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
 import { fmt } from './format';
 import { askGrid, withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
@@ -412,7 +413,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
                 {s}
               </div>
             ))}
-            <ChartCanvas view={view} drawn={drawn} onMark={(s, m) => void clicked(s, m)} />
+            <ChartCanvas view={view} table={table.id} by={draft.by} drawn={drawn} onMark={(s, m) => void clicked(s, m)} />
           </>
         )}
         {rows && <RowsBox rows={rows} words={rowsWords(rows, rows.place)} unitOf={unitOf} onSelect={onSelect} slot="mark-rows" />}
@@ -422,11 +423,15 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
 }
 
 /** The drawing, in the app's own look; a click on a mark tells which. */
-function ChartCanvas({ view, drawn, onMark }: { view: ChartView; drawn: { current: echarts.ECharts | null }; onMark: (series: number, mark: number) => void }) {
+function ChartCanvas({ view, table, by, drawn, onMark }: { view: ChartView; table: string; by: string; drawn: { current: echarts.ECharts | null }; onMark: (series: number, mark: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const rowsOf = useRef<number[][] | null>(null);
   const viewNow = useRef(view);
+  // Told apart by a field's words, each its own colour on the solids (decision 0140); several fields, the look's in turn.
+  const words = toldApart(view);
+  const fills = useNameFills(view.by ?? null, words);
+  const colourThis = useColourThis();
   const onMarkNow = useRef(onMark);
   onMarkNow.current = onMark;
   useEffect(() => {
@@ -450,11 +455,15 @@ function ChartCanvas({ view, drawn, onMark }: { view: ChartView; drawn: { curren
   useEffect(() => {
     viewNow.current = view;
     if (!chart.current || !box.current) return;
-    const d = drawing(view, lookAt(box.current));
+    const d = drawing(view, { ...lookAt(box.current), ...(words.length > 0 ? { series: fills } : {}) });
     rowsOf.current = d.rowsOf;
     chart.current.setOption(d.option, { notMerge: true });
-  }, [view]);
-  return <div ref={box} className="h-80 min-h-60 w-full shrink-0" data-slot="chart-canvas" data-kind={view.kind} data-marks={view.series.reduce((n, s) => n + s.marks.length, 0)} data-points={view.points?.length ?? 0} />;
+  }, [view, fills]);
+  return (
+    <RightClickMenu menuFor={() => (view.by && by ? { kind: 'field', title: by.split('\\').join(' › '), lines: [colourThis({ from: 'field', table, column: by }).line] } : null)}>
+      <div ref={box} className="h-80 min-h-60 w-full shrink-0" data-slot="chart-canvas" data-fills={words.length > 0 ? fills.join() : undefined} data-kind={view.kind} data-marks={view.series.reduce((n, s) => n + s.marks.length, 0)} data-points={view.points?.length ?? 0} />
+    </RightClickMenu>
+  );
 }
 
 /** A copy to the clipboard, or why not: one the clipboard doesn't answer in 5 s (the window not in front) says so. */
