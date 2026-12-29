@@ -255,6 +255,30 @@ test("what a case's coal makes, in tonnes and money", () => {
   assert.equal(measuresFor(null).length, 5);
 });
 
+test('what a case costs, over its first twelve months and a BCM', () => {
+  const costed = (name, cost, a_bcm, more = {}) => {
+    const r = run('case', name, 0, 2.4e6);
+    Object.assign(r.measures, { cost, a_bcm });
+    r.figures.months = ['2027-01', '2027-02'];
+    r.figures.from = ['2027-01-01', '2027-02-01'];
+    r.figures.costs = [{ name: 'Truck haul', unit: '$', months: [100, 200] }, { name: 'Digger', unit: '$', months: [50, null] }];
+    return Object.assign(r, more);
+  };
+  const v = view({ base: costed('Base', 13.76e6, 3.8222) });
+  const [cost, aBcm] = ['cost', 'a_bcm'].map((k) => measureOf(v, k));
+  assert.deepEqual([valueWords(cost, v.base), valueWords(aBcm, v.base)], ['$13.8 M', '$3.82']);
+  const more = costed('Nearer', 12.3e6, 3.4167);
+  assert.deepEqual([apartWords(cost, apart(cost, v.base, more)), apartWords(aBcm, apart(aBcm, v.base, more))], ['$1.5 M less', '$0.41 less']);
+  assert.deepEqual([toneOf(cost, -1.5e6), toneOf(aBcm, 0.4)], ['better', 'worse']);
+  const none = costed('None', null, null);
+  Object.assign(none.figures, { costs: [], not_costed: 'costs row 1: per is "hole"' });
+  assert.equal(apartWords(cost, apart(cost, v.base, none), v.base, none), "can't be costed");
+  const c = { runs: [v.base, more], differences: [], bridge: [] };
+  assert.deepEqual(seriesNames(c).slice(-3), ['Cost', 'Cost: Truck haul', 'Cost: Digger']);
+  assert.deepEqual([monthsOf(c, 'Cost').unit, monthsOf(c, 'Cost').of[0]], ['$', [150, 200]]);
+  assert.deepEqual(measuresFor({ blended: false, priced: false, costed: true }).slice(-2), ['cost', 'a_bcm']);
+});
+
 test("a blend's number is picked on the row that says it", () => {
   const t = { columns: ['product', 'rank', 'quality', 'at most', 'least tonnes'].map((name) => ({ name })), rows: [['Coking', '1', 'ash', '10', ''], ['Coking', '', 'vm', '', '5000'], ['Thermal', '2', 'ash', '28', '']] };
   assert.equal(rowThatSays(t, [0, 1], 'least tonnes'), 1);

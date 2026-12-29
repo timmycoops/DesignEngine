@@ -63,6 +63,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   there. Every way through the roads is worked out once for each lot of roads open together. A typed cycle time wins. In a run, ask
   `Haulage::minutes_from` once a choice, then of each dump: a large mine asks it hundreds of times a load. `Hauls::route` is the way one
   haul goes, as legs whose minutes add up to that same cycle; it works the way out afresh, so ask it of a load picked, never of a run's.
+- **Costs** (`costs.rs`, 0139). The Costs table (`COST_PARTS`) is typed rates against what the run's output already says, so it changes
+  nothing in a schedule and never makes a run old; only cases are made old by it. The first row of a cost that fits a task is its rate, and a
+  row with no rate still takes its tasks, at nothing, and is said. `Costing::of` is the one place a run is costed: the page, a case and the
+  report all read it. Never make up a rate: the split would be made up too.
 - **Dumps** (`dumps.rs`, 0139). A dumps table is an input any scenario may read; Where waste goes (`tips`) and Dump releases (`releases`)
   are the scenario's own (`DUMP_PARTS`), made when asked for. With no dumps picked the schedule is to the bit what it was. A dig, a rate
   and a truck are in BCM: swell counts only in the dump, as cubes. A waste task is dug in pieces, one a dump block, so an output row is a

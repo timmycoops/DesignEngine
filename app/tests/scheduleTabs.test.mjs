@@ -9,7 +9,7 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
   );
 });
 
@@ -75,6 +75,12 @@ test('Hauls carries the roads and the truck speeds, and says when its run is old
   assert.equal(tabMark('scenario', ok, null, true).mark, '');
   // With no roads the check says nothing of them, and nor does the tab.
   assert.equal(tabMark('hauls', [line('trucks', true)], null, true).mark, '');
+});
+
+test('Costs is a tab of its own, and a cost keeps no run back', () => {
+  assert.equal(tabOfPart('costs'), 'costs');
+  assert.equal(partOfTab('costs'), 'costs');
+  assert.equal(tabMark('costs', [line('rates', false)], null, true).mark, '');
 });
 
 test('Cases says how many are to run, else how many there are', () => {

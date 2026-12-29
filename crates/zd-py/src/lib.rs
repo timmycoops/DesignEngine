@@ -503,16 +503,28 @@ impl PySession {
     /// why it was `refused`, and its `measures` against the scenario as it is: `later` (days), and over the first twelve
     /// months `coal`, `waste` and `ratio`. Where the scenario is blended its figures have `product` (`made`, each product by
     /// month, and `worth`) or why it's `not_blended`, and its measures `product` (tonnes) and `worth` ($), over those months too.
+    /// Where it has costs its figures have `costs`, each by month in $, or why it's `not_costed`, and its measures `cost` ($) and
+    /// `a_bcm` ($ a BCM of waste).
     fn cases(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
         to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
     }
 
+    /// What a scenario costs by its Costs table (decision 0139), read from its last run; nothing is run or written. `lines`, a
+    /// cost each: `name`, `part`, `total` ($) and `rows`, each with its `quantity`, `rate` and `cost`. `run`, none before it's run:
+    /// `total`, `waste` (BCM), `coal` (t), `trucked` (BCM), `periods` (by `what`, month, quarter and year: `labels`, and `cost` a line
+    /// a period) and `dumps` (`bcm`, `minutes` a cycle, `haul` in $). `refused` says why the table can't be read, `said` what to know.
+    fn costs(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_costs_page(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
     /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which
     /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
     /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
-    /// `pits`, `equipment` and `trucks` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
+    /// `pits`, `equipment`, `trucks` and `costs` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
     /// `total` and `how` they're made. `pits` is by the table's level called Pit, else its top one, which `pits_by` names. `headline` names the rows the top of a page says, `left_out` says which sections have nothing behind them, `changed` what is other than it
     /// was when it was run, `checks` the figures that should agree, and `ran_at` when it was run, in ms since 1970.
     #[pyo3(signature = (scenario, name="", by=None, year=None))]

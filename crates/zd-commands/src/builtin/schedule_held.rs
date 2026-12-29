@@ -55,7 +55,7 @@ pub(crate) struct SetupParts {
     pub speeds: Option<Arc<Table>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
-    /// What the blender reads (`BLEND_PARTS`), for a case to change (0137, CL4). A schedule reads none of them.
+    /// What the blender reads (`BLEND_PARTS`) and what it costs (`COST_PARTS`), for a case to change (0137, CL4). A schedule reads none of them.
     pub blend: HashMap<&'static str, Arc<Table>>,
 }
 
@@ -108,7 +108,7 @@ impl SetupParts {
             "roads" => self.roads = Some(table),
             "speeds" => self.speeds = Some(table),
             other => {
-                let part = zd_core::BLEND_PARTS.into_iter().find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
+                let part = zd_core::BLEND_PARTS.into_iter().chain(zd_core::COST_PARTS).find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
                 self.blend.insert(part, table);
             }
         }

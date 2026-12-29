@@ -21,6 +21,7 @@
 //!   earliest line with a released task, and every placement says why it started when it did.
 //! - [`trucks`]: truck fleets, their cycle times, and how a fleet is shared when there aren't enough (0136).
 //! - [`hauls`]: the quickest way through the roads and how long it takes (0139); [`roads`], the tables it's worked from.
+//! - [`costs`]: what a run costs by the rates typed for it (0139), which change nothing it digs.
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
 //! - [`report_periods`]: the periods a report is by (0138): months, quarters, years from January or July, or months then quarters.
@@ -47,6 +48,7 @@ mod campaign_cases;
 mod plant_yield_cases;
 #[cfg(test)]
 mod price_cases;
+pub mod costs;
 pub mod deps;
 pub mod dumps;
 #[cfg(test)]

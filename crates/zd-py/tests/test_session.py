@@ -663,6 +663,12 @@ def a_scenario_is_limited_by_its_trucks():
     assert limited["limited"] and abs(limited["waited"]["LD1"][0] - 4.8) < 1e-6 and abs(limited["wanted"]["793F"][0] - 5) < 1e-6, limited
     columns = s.output("Base")["columns"]
     assert abs(columns["Finish hour"][0] - 50) < 1e-6 and abs(columns["Waiting for trucks"][0] - 10) < 1e-6, columns
+
+    # What it costs (0139): 400 loads of half an hour are 200 truck hours at $460, and LD1 digs 40 hours at $1,000. To $0.001.
+    s.run("schedule.set", schedule=scenario, parts={"costs": made("Costs", "cost,per,who,rate\nTrucks,truck hour,,460\nLoader,unit hour,LD1,1000\n")})
+    costs = s.costs("Base")
+    assert [(c["name"], round(c["total"], 3)) for c in costs["lines"]] == [("Trucks", 92_000), ("Loader", 40_000)], costs
+    assert abs(costs["run"]["total"] - 132_000) < 1e-3 and abs(costs["run"]["coal"] - 40_000) < 1e-3 and costs["refused"] is None, costs
     # The fewest held all the way: with no limit it ends at 40 h, and 4 end 10 h or 0.42 days later. Nothing is written.
     objects = len(s.objects())
     found = s.steady_trucks("Base", days=[0, 0.5])

@@ -810,9 +810,9 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
     }
     say(w, LABELS, 0, &note, if c.changed.is_some() { &l.warn } else { &l.mut_ })?;
     let of = |unit: &Option<String>| unit.as_deref().map(unit_words).unwrap_or_default();
-    let heads = ["Case".into(), "Finish".into(), "Days later".into(), format!("Waste, {}", of(&c.waste)), format!("Coal, {}", of(&c.coal)), "Strip ratio".into(), "Product, t".into(), "Worth, $".into(), "Waited for trucks, h".into(), "What it changes".to_string()];
+    let heads = ["Case".into(), "Finish".into(), "Days later".into(), format!("Waste, {}", of(&c.waste)), format!("Coal, {}", of(&c.coal)), "Strip ratio".into(), "Product, t".into(), "Worth, $".into(), "Cost, $".into(), "Cost a BCM of waste, $".into(), "Waited for trucks, h".into(), "What it changes".to_string()];
     for (k, words) in heads.iter().enumerate() {
-        say(w, TASK_HEADS, k as u16, words, if k == 0 || k == 9 { &l.head } else { &l.head_right })?;
+        say(w, TASK_HEADS, k as u16, words, if k == 0 || k + 1 == heads.len() { &l.head } else { &l.head_right })?;
     }
     let (whole, days, ratio) = (l.text.clone().places(0), l.text.clone().places(1), l.text.clone().places(2));
     let base = TASK_HEADS + 1;
@@ -830,18 +830,21 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
             {
                 put(w, row, 2, &format!("=B{row}-B${base}"), Some(apart), &days)?;
             }
-            for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, Some(m.waited))] {
+            for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, m.cost), (10, Some(m.waited))] {
                 if let Some(v) = v {
                     figure(w, row, at, v, &whole)?;
                 }
+            }
+            if let Some(v) = m.a_bcm {
+                figure(w, row, 9, v, &ratio)?;
             }
             if m.waste.is_some() && m.coal.is_some() {
                 put(w, row, 5, &over(&format!("D{row}"), &format!("E{row}"), 1.0), m.ratio, &ratio)?;
             }
         }
-        say(w, row, 9, &case_said(r, k == 0), &l.text)?;
+        say(w, row, 11, &case_said(r, k == 0), &l.text)?;
     }
-    for (k, width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 19.0, 90.0].into_iter().enumerate() {
+    for (k, width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 15.0, 21.0, 19.0, 90.0].into_iter().enumerate() {
         w.widths(k as u16, k as u16, width)?;
     }
     w.ws.set_freeze_panes(TASK_HEADS, 1)?;
@@ -870,6 +873,7 @@ fn checked(v: &ScheduleReportView, t: &ReportTasks, sheets: &[Placed<'_>], tasks
             SheetOf::Physicals => &["Physicals", "Monthly"],
             SheetOf::Pits => &["By pit"],
             SheetOf::Equipment => &["Equipment"],
+            SheetOf::Costs => &["Costs"],
         };
         let p = names.iter().find_map(|n| sheets.iter().find(|p| p.name == *n))?;
         let cells = |ids: &[String]| ids.iter().map(|id| p.total_cell(id)).collect::<Option<Vec<_>>>();
@@ -932,6 +936,7 @@ fn workbook(v: &ScheduleReportView, t: &ReportTasks, made: &PageMade, rows_a_she
         ("By pit", &v.pits, has(ReportSection::ByPit)),
         ("Equipment", &v.equipment, has(ReportSection::Equipment)),
         ("Trucks", &v.trucks, has(ReportSection::Trucks)),
+        ("Costs", &v.costs, has(ReportSection::Costs)),
     ] {
         if there {
             sheets.push(Placed::new(name, sheet));

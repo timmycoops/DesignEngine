@@ -63,7 +63,7 @@ pub(super) fn add_product(project: &Project, id: ObjectId, by: &str, figures: &m
     for (label, from) in months.labels.iter().zip(&months.from).skip(figures.months.len()) {
         figures.months.push(label.clone());
         figures.from.push(from.clone());
-        figures.done.iter_mut().chain(&mut figures.fields).for_each(|s| s.months.push(None));
+        figures.done.iter_mut().chain(&mut figures.fields).chain(&mut figures.costs).for_each(|s| s.months.push(None));
         figures.waiting.push(0.0);
     }
 

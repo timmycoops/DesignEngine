@@ -11,6 +11,7 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, publishRun, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showDumpsSheet } from '@/workspace/dumpsSheet';
+import { showCostsSheet } from '@/workspace/costsSheet';
 import { showHaulsSheet } from '@/workspace/haulsSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { setCasesLook } from '@/workspace/casesSheet';
@@ -18,6 +19,7 @@ import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK,
 import { startingSurfaces } from './minedOut';
 import { besideRun, ranOf } from './scheduleRan';
 import { DumpsPage, useDumps } from './ScheduleDumps';
+import { CostsPage, useCosts } from './ScheduleCosts';
 import { HaulsPage, useHauls } from './ScheduleHauls';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { CasesPage, useCases } from './ScheduleCases';
@@ -101,7 +103,7 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'hauls', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
 
 /** Reporting's sheets (0132, decision 6), and the reports made of a run (0138, RP4). */
 type ReportingSheet = 'periods' | 'fields' | 'reports';
@@ -289,6 +291,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
   const dumps = useDumps(view, tab === 'setup' && show === 'dumps' && !quiet);
   const hauls = useHauls(view, tab === 'setup' && show === 'hauls' && !quiet);
+  const costs = useCosts(view, tab === 'setup' && show === 'costs' && !quiet);
   /** The way a load went is on the pit (0139, DH4). */
   const [haulOn, setHaulOn] = useState(false);
   const trucks = useTrucks(view);
@@ -438,9 +441,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited, from Dumps what they took, from Hauls how long it took and from a report the report made
+    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited, from Dumps what they took, from Hauls how long it took, from Costs what it cost and from a report the report made
     // of it; from a setup page, its output schedule.
-    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && !(tab === 'setup' && (show === 'dumps' || show === 'hauls')) && show !== 'reports') setTab('results');
+    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && !(tab === 'setup' && (show === 'dumps' || show === 'hauls' || show === 'costs')) && show !== 'reports') setTab('results');
   };
 
   const runCases = async () => {
@@ -691,6 +694,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'dumps' && <DumpsPage view={view} held={blend} dumps={dumps} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
             {show === 'hauls' && <HaulsPage view={view} held={blend} hauls={hauls} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} onPit={setHaulOn} />}
+            {show === 'costs' && <CostsPage view={view} held={blend} costs={costs} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
             {show === 'trucks' && <TrucksPage view={view} units={units} held={blend} trucks={trucks} edit={edit} run={{ results, ran, running, run }} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -2734,6 +2738,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     tips: 'process, where, dumps, from, to, pick, swell: which waste goes to which dumps, by the first row that fits and has room; pick is shortest, order or low to low (optional: without it, nothing is tipped; one row left empty sends any waste to any dump)',
     releases: 'dump, after, process, after dump, lag, from: what must be dug or filled before a dump opens; strip: same pairs each dump strip with its pit strip (optional)',
     roads: 'road, from, to, limit, resistance: the strings its waste is hauled on, each with the days it is open, its speed limit in km/h and its rolling resistance in % (optional: without it, every cycle time is typed)',
+    costs: 'cost, per, who, process, where, rate, part: what a truck hour, a unit hour, a BCM, a tonne or a m³ tipped costs, the first row of a cost that fits; it changes nothing in the schedule (optional)',
     speeds: 'fleet, grade, loaded, empty: how fast its trucks go in km/h, a row a grade in %, down below zero; a row with no fleet is for them all (optional)',
     levers: 'lever, part, where, column, how, low, high: what is tried low and high to see what moves the plan (optional)',
     cases: 'case, change, part, where, column, how, to: each case the scenario with its changes made (optional)',
@@ -2804,6 +2809,17 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
+                  {p.id && !p.gone && p.part === 'costs' && (
+                    <TextButton
+                      onClick={() => {
+                        showCostsSheet('rates');
+                        focusPart(view.id, 'costs');
+                      }}
+                      title="Its rows, on the Costs page"
+                    >
+                      Show
+                    </TextButton>
+                  )}
                   {p.id && !p.gone && (p.part === 'levers' || p.part === 'cases') && (
                     <TextButton
                       onClick={() => {
@@ -2815,7 +2831,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Show
                     </TextButton>
                   )}
-                  {p.id && !p.gone && p.part !== 'trucks' && p.part !== 'cases' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
+                  {p.id && !p.gone && p.part !== 'trucks' && p.part !== 'cases' && p.part !== 'costs' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
                     <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
                       Show
                     </TextButton>
@@ -2836,8 +2852,8 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       Open
                     </TextButton>
                   )}
-                  {!p.id && ['tips', 'releases', 'roads', 'speeds'].includes(p.part) && (
-                    <TextButton onClick={() => void make(p.part)} title="An empty table of its own, to fill in" data-slot="schedule-make-part">
+                  {!p.id && ['tips', 'releases', 'roads', 'speeds', 'costs'].includes(p.part) && (
+                    <TextButton onClick={() => void make(p.part)} title={p.part === 'costs' ? 'A table of its own, a line for each thing this scenario has, its rates to type' : 'An empty table of its own, to fill in'} data-slot="schedule-make-part">
                       Make
                     </TextButton>
                   )}

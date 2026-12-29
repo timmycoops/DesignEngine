@@ -934,7 +934,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'dumps' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'tips' | 'releases' | 'roads' | 'speeds' | 'levers' | 'cases' | 'reports' | 'washability' | 'surface';
+  part: 'table' | 'dumps' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'tips' | 'releases' | 'roads' | 'speeds' | 'costs' | 'levers' | 'cases' | 'reports' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1472,6 +1472,46 @@ export interface HaulLegView {
 }
 export const scheduleHaulsPage = (schedule: string) => invoke<HaulsPageView>('schedule_hauls_page', { schedule });
 export const scheduleHaulRoute = (schedule: string, unit: string, hour: number) => invoke<HaulRouteView>('schedule_haul_route', { schedule, unit, hour });
+/** What a scenario costs by its Costs table, read from its last run (0139, DH5): a rate changed needs no run. */
+export interface CostsPageView {
+  lines: CostLineView[];
+  /** Why its table can't be read. */
+  refused: string | null;
+  /** A cost with no rate yet, a row that fits nothing. */
+  said: string[];
+  run: CostsRunView | null;
+  /** What has changed since the run. */
+  stale: string | null;
+}
+export interface CostLineView {
+  name: string;
+  part: 'haul' | 'dump' | 'load' | 'other';
+  total: number;
+  /** Its rows of the table, `row` from 1: how many of what it's per, and what they came to. */
+  rows: { row: number; per: string; rate: number | null; quantity: number; cost: number }[];
+}
+export interface CostsRunView {
+  start: string;
+  end: string;
+  total: number;
+  /** The waste in BCM, the coal in tonnes, and the waste that went in trucks. */
+  waste: number;
+  coal: number;
+  trucked: number;
+  periods: CostPeriodsView[];
+  dumps: { dump: string; bcm: number; minutes: number | null; haul: number }[];
+}
+/** `cost` is `[line][period]`; `hauled` what the waste trucked cost to haul. */
+export interface CostPeriodsView {
+  what: 'month' | 'quarter' | 'year';
+  labels: string[];
+  cost: number[][];
+  waste: number[];
+  coal: number[];
+  trucked: number[];
+  hauled: number[];
+}
+export const scheduleCostsPage = (schedule: string) => invoke<CostsPageView>('schedule_costs_page', { schedule });
 /** What the Trucks page shows beside its tables and its run (0136, TH2). */
 export interface TrucksPageView {
   /** Whether its trucks and cycle times read as tables; the check says why not. */
@@ -1568,6 +1608,9 @@ export interface CaseFigures {
   /** What its coal makes, where the scenario has a blend; or why it couldn't be blended. */
   product: CaseProduct | null;
   not_blended: string | null;
+  /** What each cost with a rate came to, $; or why they can't be worked out (0139). */
+  costs: CaseSeries[];
+  not_costed: string | null;
 }
 /** What a run's coal makes, by its months (0137, CL4): `answer` is the one that counts, what the plant can run (`plan`), the
  * best of the table's own plant, or perfect cuts. */
@@ -1590,6 +1633,9 @@ export interface CaseMeasures {
   waited: number;
   product: number | null;
   worth: number | null;
+  /** $ over those months, and $ a BCM of their waste, where it has costs. */
+  cost: number | null;
+  a_bcm: number | null;
 }
 export interface CaseRunView {
   kind: 'base' | 'case' | 'low' | 'high';
@@ -1631,10 +1677,12 @@ export interface ScheduleCasesView {
   coal: string[];
   waste: string[];
   /** The levers with the most say first, for each measure. */
-  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth', string[]>>;
+  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm', string[]>>;
   /** Whether its cases are blended, so are judged by their product too; and whether that has prices. */
   blended: boolean;
   priced: boolean;
+  /** Whether any run has costs, so they're judged by those too. */
+  costed: boolean;
 }
 export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
 /** Something a run's dates hang on that has changed since: `id` is the table, or none where it's gone. */
@@ -3963,6 +4011,8 @@ export interface BenchConfig {
   dumps: boolean;
   /** The Hauls page driven on a made-up strip mine with a haul road (0139, DH4). */
   hauls: boolean;
+  /** The Costs page driven on a made-up pit with dumps (0139, DH5). */
+  costs: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */

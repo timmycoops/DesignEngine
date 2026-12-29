@@ -14,6 +14,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, Object, ObjectId, ObjectKind, Project, Schedule, Table, TableColumn, TableIn};
 use zd_sched::calendar::when;
+use zd_sched::costs::{Per, measure};
 use zd_sched::paths::Mark;
 use zd_sched::periods::{PeriodKind, RunColumns};
 use zd_sched::{Params, Sequenced, TruckRun, side_by_side};
@@ -25,6 +26,7 @@ use super::schedule_case_picks::{ChangeSaid, Saying, ready_to_use};
 use super::schedule_case_product::{CaseProduct, add_product, is_blended, product_marks};
 use super::schedule_case_rows::{CaseChange, CaseRows, LeverRows, Trial, TrialLookup, cases_from_table, change, levers_from_table};
 use super::schedule_case_swaps::{USE, made_in_order, used_object, whole_part};
+use super::schedule_costs::add_costs;
 use super::schedule_fields::{TasksCarrying, carried, report_fields};
 use super::schedule_held::{Base, ReadySetup, SetupCache, SetupParts};
 use super::schedule_path_edits::words_table;
@@ -108,6 +110,9 @@ pub struct CaseFigures {
     /// What its coal makes, where the scenario has a blend; or why it couldn't be blended.
     pub product: Option<CaseProduct>,
     pub not_blended: Option<String>,
+    /// What each cost with a rate came to in each month, $ (0139); or why its costs can't be worked out.
+    pub costs: Vec<CaseSeries>,
+    pub not_costed: Option<String>,
 }
 
 /// A run: what it's of, its changes in words, and what it came to or why it couldn't be run.
@@ -275,6 +280,8 @@ impl<'a> Tried<'a> {
             waiting: (0..edges.edges.len()).map(|k| waited.iter().map(|u| u[k]).sum()).collect(),
             product: None,
             not_blended: None,
+            costs: Vec::new(),
+            not_costed: None,
             months: edges.labels,
             from: edges.from,
             done,
@@ -292,9 +299,17 @@ impl<'a> Tried<'a> {
         let done = self.trial(changes).and_then(|(trial, said)| {
             let ran = self.ran(&trial)?;
             let mut figures = ran.1.clone();
-            // A schedule whose coal can't be blended is still a schedule: it says why it has no product.
-            if let Some(by) = &self.blend_by {
-                figures.not_blended = as_if_run(self, &trial, &ran.0).and_then(|project| add_product(&project, self.schedule.id, by, &mut figures)).err();
+            // A schedule whose coal can't be blended, or whose costs can't be read, is still a schedule: it says why it has none.
+            let costed = trial.parts.part("costs").is_some_and(|t| t.rows() > 0);
+            if self.blend_by.is_some() || costed {
+                let project = as_if_run(self, &trial, &ran.0);
+                let project = project.as_ref().map_err(Clone::clone);
+                if costed {
+                    figures.not_costed = project.clone().and_then(|p| add_costs(p, self.schedule.id, &mut figures)).err();
+                }
+                if let Some(by) = &self.blend_by {
+                    figures.not_blended = project.and_then(|p| add_product(p, self.schedule.id, by, &mut figures)).err();
+                }
             }
             Ok((also(&ran.0), figures, said))
         });
@@ -358,6 +373,7 @@ fn read_marks(project: &Project, rest: &[Arc<Object>], id: ObjectId, s: &Schedul
     if is_blended(project, s) {
         lines.extend(product_marks(project, s, &blended_by(project, id)));
     }
+    lines.extend(table_mark(project, s.costs));
     lines.join("\n")
 }
 
@@ -552,7 +568,7 @@ fn said(name: &str, runs: &[CaseRun], ran: usize, ms: f64) -> Vec<String> {
             _ => r.name.clone(),
         };
         match (&r.figures, &r.refused) {
-            (Some(f), _) => format!("{what}: {}{}", against(f, base), product_against(f, base)),
+            (Some(f), _) => format!("{what}: {}{}{}", against(f, base), product_against(f, base), cost_against(f, base)),
             (None, e) => format!("{what} not run: {}", e.as_deref().unwrap_or_default()),
         }
     }));
@@ -578,6 +594,19 @@ fn product_against(f: &CaseFigures, base: &CaseFigures) -> String {
     }
 }
 
+/// How much more a run costs than the scenario as it is, in its first twelve months, to the $.
+fn cost_against(f: &CaseFigures, base: &CaseFigures) -> String {
+    match (early_cost(f), early_cost(base), &f.not_costed) {
+        (Some(a), Some(b), _) if (a - b).abs() >= 0.5 => format!("; ${} {} in its first {EARLY_MONTHS} months", zd_sched::amount((a - b).abs()), if a > b { "more" } else { "less" }),
+        (_, _, Some(e)) => format!("; not costed: {e}"),
+        _ => String::new(),
+    }
+}
+
+fn early_cost(f: &CaseFigures) -> Option<f64> {
+    (!f.costs.is_empty()).then(|| f.costs.iter().flat_map(|s| s.months.iter().take(EARLY_MONTHS)).flatten().sum())
+}
+
 fn early_product(f: &CaseFigures) -> Option<f64> {
     f.product.as_ref().map(|p| p.made.iter().flat_map(|s| s.months.iter().take(EARLY_MONTHS)).flatten().sum())
 }
@@ -593,14 +622,16 @@ fn days_later(f: &CaseFigures, base: &CaseFigures) -> Option<f64> {
 }
 
 /// Its columns of words. `Changes` is what they did, `Made of` the changes themselves ([`CaseChange::mark`]), to know a run by.
-const RUN_WORDS: [&str; 9] = ["Kind", "Name", "Changes", "Refused", "Start", "Finish", "Made of", BLEND_ANSWER, NOT_BLENDED];
+const RUN_WORDS: [&str; 10] = ["Kind", "Name", "Changes", "Refused", "Start", "Finish", "Made of", BLEND_ANSWER, NOT_BLENDED, "Not costed"];
+/// What the months table calls a cost's column, before its name.
+const COST: &str = "Cost\\";
 
 /// The runs as a table, a row each.
 fn runs_table(runs: &[CaseRun]) -> Table {
     let text = |name: &str, of: &dyn Fn(&CaseRun) -> String| TableColumn::text(name, runs.iter().map(|r| Some(of(r)).filter(|w| !w.is_empty())).collect());
     let number = |name: &str, unit: &str, of: &dyn Fn(&CaseFigures) -> f64| TableColumn::number(name, unit, runs.iter().map(|r| r.figures.as_ref().map(of)).collect());
     let figures = |of: fn(&CaseFigures) -> &str| move |r: &CaseRun| r.figures.as_ref().map(|f| of(f).to_string()).unwrap_or_default();
-    let [kind, name, said, refused, start, finish, mark, answer, not_blended] = RUN_WORDS;
+    let [kind, name, said, refused, start, finish, mark, answer, not_blended, not_costed] = RUN_WORDS;
     let mut columns = vec![
         text(kind, &|r| r.kind.word().into()),
         text(name, &|r| r.name.clone()),
@@ -620,10 +651,13 @@ fn runs_table(runs: &[CaseRun]) -> Table {
         columns.push(text(not_blended, &|r| of(r, |f| f.not_blended.as_ref())));
         columns.push(TableColumn::number(SHORT, "t", runs.iter().map(|r| r.figures.as_ref()?.product.as_ref().map(|p| p.short)).collect()));
     }
+    if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.not_costed.is_some()) {
+        columns.push(text(not_costed, &|r| r.figures.as_ref().and_then(|f| f.not_costed.clone()).unwrap_or_default()));
+    }
     Table { columns, inputs: vec![TableIn::ByHand], ..Table::default() }
 }
 
-/// Every run's months as a table. A column a process and a reporting field any of them has.
+/// Every run's months as a table. A column a process, a reporting field and a cost any of them has.
 fn months_table(runs: &[CaseRun]) -> Table {
     let with: Vec<(&CaseRun, &CaseFigures)> = runs.iter().filter_map(|r| r.figures.as_ref().map(|f| (r, f))).collect();
     let rows: Vec<(&CaseRun, &CaseFigures, usize)> = with.iter().flat_map(|(r, f)| (0..f.months.len()).map(move |k| (*r, *f, k))).collect();
@@ -631,7 +665,7 @@ fn months_table(runs: &[CaseRun]) -> Table {
     let mut columns = vec![text("Kind", &|r| r.0.kind.word().into()), text("Name", &|r| r.0.name.clone()), text("Month", &|r| r.1.months[r.2].clone()), text("From", &|r| r.1.from[r.2].clone())];
     type Of = fn(&CaseFigures) -> &[CaseSeries];
     let product: Of = |f| f.product.as_ref().map_or(&[], |p| &p.made);
-    for (prefix, of) in [("Done\\", (|f| &f.done) as Of), ("Field\\", |f| &f.fields), (PRODUCT, product)] {
+    for (prefix, of) in [("Done\\", (|f| &f.done) as Of), ("Field\\", |f| &f.fields), (PRODUCT, product), (COST, |f| &f.costs)] {
         let mut names: Vec<(&str, &str)> = Vec::new();
         for s in with.iter().flat_map(|(_, f)| of(f)) {
             if !names.iter().any(|(n, _)| *n == s.name) {
@@ -657,7 +691,7 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
     let table = |what: &str| found.iter().find(|r| r.what == what).and_then(|r| project.object(r.id)).and_then(|o| if let Body::Table(t) = &o.body { Some((o, &**t)) } else { None });
     let ((o, runs), (_, months)) = (table(CASE_RUNS_TABLE)?, table(CASE_MONTHS_TABLE)?);
     let Some(AttrValue::Text(marks)) = o.attributes.get(CASES_READ_ATTRIBUTE) else { return None };
-    let [kinds, names, said, refused, start, finish, mark, answer, not_blended] = RUN_WORDS.map(|c| words(runs, c));
+    let [kinds, names, said, refused, start, finish, mark, answer, not_blended, not_costed] = RUN_WORDS.map(|c| words(runs, c));
     let [hour, tasks, undone, waited, short] = ["Finish hour", "Tasks", "Undone", WAITING, SHORT].map(|c| numbers(runs, c));
     let (month_kinds, month_names, labels, from, waiting) = (words(months, "Kind"), words(months, "Name"), words(months, "Month"), words(months, "From"), numbers(months, WAITING));
     let series = |prefix: &str, rows: &[usize]| -> Vec<CaseSeries> {
@@ -687,6 +721,8 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
             waiting: rows.iter().map(|&m| waiting[m]).collect(),
             product: (!answer[r].is_empty()).then(|| CaseProduct { answer: answer[r].clone(), made: series(PRODUCT, &rows), worth: worth.map(|v| rows.iter().map(|&m| v[m]).collect::<Vec<_>>()).filter(|w| w.iter().any(Option::is_some)).unwrap_or_default(), short: short[r] }),
             not_blended: Some(not_blended[r].clone()).filter(|w| !w.is_empty()),
+            costs: series(COST, &rows),
+            not_costed: Some(not_costed[r].clone()).filter(|w| !w.is_empty()),
         });
         Some(CaseRun { kind: CaseKind::from_word(&kinds[r])?, name: names[r].clone(), said: said[r].lines().map(String::from).collect(), refused: Some(refused[r].clone()).filter(|w| !w.is_empty()), figures, mark: mark[r].clone() })
     });
@@ -695,7 +731,7 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
 
 /// What a run is judged by: the days it ends after the scenario as it is (none where it leaves other tasks undone), the
 /// coal, waste and strip ratio of its first twelve months, the hours its units waited for trucks, and, where its coal is
-/// blended, the product of those months and what it's worth.
+/// blended, the product of those months and what it's worth; and where it has costs, those of the months and what they are a BCM of waste.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CaseMeasures {
     pub later: Option<f64>,
@@ -705,6 +741,8 @@ pub struct CaseMeasures {
     pub waited: f64,
     pub product: Option<f64>,
     pub worth: Option<f64>,
+    pub cost: Option<f64>,
+    pub a_bcm: Option<f64>,
 }
 
 /// A run as the Cases page shows it.
@@ -759,6 +797,8 @@ pub struct ScheduleCasesView {
     /// Whether its cases are blended, so are judged by their product too; and whether that has prices.
     pub blended: bool,
     pub priced: bool,
+    /// Whether any run has costs.
+    pub costed: bool,
 }
 
 impl CaseFigures {
@@ -797,9 +837,19 @@ pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl Int
 
 pub(super) fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], waste: &[String]) -> CaseMeasures {
     let early = |of: &[String]| (!of.is_empty()).then(|| f.done.iter().filter(|s| of.contains(&s.name)).flat_map(|s| s.months.iter().take(EARLY_MONTHS)).flatten().sum::<f64>());
+    let (waste_of, cost) = (waste, early_cost(f));
     let (coal, waste) = (early(coal), early(waste));
     let worth = f.product.as_ref().filter(|p| !p.worth.is_empty()).map(|p| p.worth.iter().take(EARLY_MONTHS).flatten().sum());
-    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth }
+    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth, cost, a_bcm: cost.zip(waste_bcm(f, waste_of)).filter(|(_, w)| *w > 0.0).map(|(c, w)| c / w) }
+}
+
+/// The waste of a run's first twelve months in BCM, whatever its processes count it in; none where one isn't a volume.
+fn waste_bcm(f: &CaseFigures, waste: &[String]) -> Option<f64> {
+    f.done.iter().filter(|s| waste.contains(&s.name)).map(|s| {
+        let (_, one) = measure(&s.unit).filter(|(per, _)| *per == Per::Bcm)?;
+        Some(one * s.months.iter().take(EARLY_MONTHS).flatten().sum::<f64>())
+    })
+    .sum()
 }
 
 /// A scenario's levers and cases with what they came to (0137). Nothing is run: a figure from before a change is given with
@@ -836,6 +886,7 @@ fn cases_view(held: &SetupCache, project: &Project, id: ObjectId, saying: bool) 
     let cases: Vec<CaseView> = cases.into_iter().map(|c| CaseView { said: say(&c.changes), run: of(CaseKind::Case, &c.name, &c.changes), name: c.name, changes: c.changes }).collect();
     let ends = levers.iter().flat_map(|l| [(&l.low, l.low_changes.is_empty()), (&l.high, l.high_changes.is_empty())]).filter(|(_, none)| !none).map(|(r, _)| r);
     let each: Vec<bool> = cases.iter().map(|c| &c.run).chain(ends).map(|r| r.as_ref().is_none_or(|r| r.changed)).collect();
+    let kept = runs;
     let runs = if each.is_empty() { 0 } else { each.len() + 1 };
     let to_run = if as_is.is_none() || changed.is_some() { runs } else { each.iter().filter(|x| **x).count() };
     let ranked = as_is.as_ref().and_then(|b| b.measures.as_ref()).map(|b| ranked(&levers, b)).unwrap_or_default();
@@ -844,6 +895,7 @@ fn cases_view(held: &SetupCache, project: &Project, id: ObjectId, saying: bool) 
         base: as_is,
         blended: is_blended(project, s),
         priced: s.prices.and_then(|id| project.object(id)).is_some_and(|o| matches!(&o.body, Body::Table(t) if t.rows() > 0)),
+        costed: costed(&kept),
         cases,
         levers,
         changed,
@@ -855,13 +907,17 @@ fn cases_view(held: &SetupCache, project: &Project, id: ObjectId, saying: bool) 
     })
 }
 
+fn costed(runs: &[CaseRun]) -> bool {
+    runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| !f.costs.is_empty())
+}
+
 /// The levers for each measure, the one that moves it most first; one that moves it not at all, or wasn't run, left out.
-/// A blend is solved to its own rounding, so under a millionth of what's made, or of what it's worth, is not at all.
+/// A blend is solved to its own rounding, so under a millionth of what's made, of what it's worth or of what it costs, is not at all.
 fn ranked(levers: &[LeverView], base: &CaseMeasures) -> BTreeMap<&'static str, Vec<String>> {
     type Of = fn(&CaseMeasures) -> Option<f64>;
-    let measures: [(&str, Of); 7] = [("later", |m| m.later), ("coal", |m| m.coal), ("waste", |m| m.waste), ("ratio", |m| m.ratio), ("waited", |m| Some(m.waited)), ("product", |m| m.product), ("worth", |m| m.worth)];
+    let measures: [(&str, Of); 9] = [("later", |m| m.later), ("coal", |m| m.coal), ("waste", |m| m.waste), ("ratio", |m| m.ratio), ("waited", |m| Some(m.waited)), ("product", |m| m.product), ("worth", |m| m.worth), ("cost", |m| m.cost), ("a_bcm", |m| m.a_bcm)];
     let by = |name: &str, of: Of| {
-        let least = if ["product", "worth"].contains(&name) { of(base).map_or(0.0, |b| b.abs() * 1e-6) } else { 0.0 };
+        let least = if ["product", "worth", "cost", "a_bcm"].contains(&name) { of(base).map_or(0.0, |b| b.abs() * 1e-6) } else { 0.0 };
         let moves = |l: &LeverView| [&l.low, &l.high].into_iter().flatten().filter_map(|r| of(r.measures.as_ref()?).zip(of(base))).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         let mut most: Vec<(f64, &str)> = levers.iter().map(|l| (moves(l), l.name.as_str())).filter(|(m, _)| *m > 1e-9_f64.max(least)).collect();
         most.sort_by(|a, b| b.0.total_cmp(&a.0));
