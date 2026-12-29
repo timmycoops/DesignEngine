@@ -221,7 +221,7 @@ impl Costing {
                 (s[2], s[3]) = (s[2] + hours[r], s[3] + 60.0 * hours[r] / cycle[r]);
             }
         }
-        groups.into_iter().zip(sums).filter(|(_, s)| s[0] > 0.0).map(|(dump, [bcm, haul, hours, loads])| CostDumpView { dump, bcm, minutes: (loads > 0.0).then(|| 60.0 * hours / loads), haul }).collect()
+        groups.into_iter().zip(sums).filter(|(_, s)| s[0] > 0.0).map(|(dump, [bcm, haul, hours, loads])| CostDumpView { dump, bcm, minutes: (loads > 0.0).then_some(60.0 * hours / loads), haul }).collect()
     }
 }
 
