@@ -15,34 +15,42 @@ use crate::tasks::tests::strip_table;
 use crate::steady::{steady_fleet, try_fleet};
 use crate::trucks::{TaskTrucks, TruckCut, TruckRun, TruckShare, Want, cut_trucks, how_far, share_at};
 
-const HOUR: f64 = 1e-9;
+pub(crate) const HOUR: f64 = 1e-9;
 
 /// A scenario's tables; each case changes what it's about. Words, as they're typed: an empty number cell is empty.
 #[derive(Clone)]
-struct Case {
-    scheduled: Table,
+pub(crate) struct Case {
+    pub scheduled: Table,
     /// `unit, truck fleet, truck priority, leaves`.
-    units: Vec<[&'static str; 4]>,
+    pub units: Vec<[&'static str; 4]>,
     /// `unit, process, where, rate`.
-    rates: Vec<[&'static str; 4]>,
+    pub rates: Vec<[&'static str; 4]>,
     /// `fleet, from, trucks, calendar, waste, coal`.
-    trucks: Vec<[&'static str; 6]>,
+    pub trucks: Vec<[&'static str; 6]>,
     /// `unit, process, where, from, to, minutes`.
-    cycles: Vec<[&'static str; 6]>,
+    pub cycles: Vec<[&'static str; 6]>,
     /// `calendar, from, hours, availability`.
-    calendars: Vec<[&'static str; 4]>,
+    pub calendars: Vec<[&'static str; 4]>,
     /// `process, truck load`.
-    loads: [&'static str; 2],
-    downtime: Vec<[&'static str; 3]>,
+    pub loads: [&'static str; 2],
+    pub downtime: Vec<[&'static str; 3]>,
     /// `rule, lag, where`, in place of the three every schedule has; none for those.
-    rules: Vec<[&'static str; 3]>,
-    limit: bool,
-    share: TruckShare,
+    pub rules: Vec<[&'static str; 3]>,
+    pub limit: bool,
+    pub share: TruckShare,
     /// `fewest trucks`, a unit each; none, and the column isn't there.
-    fewest: Vec<&'static str>,
+    pub fewest: Vec<&'static str>,
+    /// The dumps (0139), if any; `process, where, dumps, from, to, pick, swell`; `dump, after, process, after dump, lag,
+    /// from`; and the dump each cycles row is for, none and the column isn't there.
+    pub dumps: Option<Table>,
+    pub tips: Vec<[&'static str; 7]>,
+    pub releases: Vec<[&'static str; 6]>,
+    pub cycle_dumps: Vec<&'static str>,
+    /// `unit, line, process, where, advance`; none, and each digs wherever its rates allow.
+    pub paths: Vec<[&'static str; 5]>,
 }
 
-fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
+pub(crate) fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
     let column = |(k, name): (usize, &&str)| {
         let cells: Vec<&str> = rows.iter().map(|r| r[k]).collect();
         if numbers.contains(name) { TableColumn::number(name, "", cells.iter().map(|w| w.parse().ok()).collect()) } else { text(name, &cells) }
@@ -51,7 +59,7 @@ fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static s
 }
 
 /// Strips of one block and one seam, each its waste (BCM) and coal (t).
-fn strips(of: &[(f64, f64)]) -> Table {
+pub(crate) fn strips(of: &[(f64, f64)]) -> Table {
     let n = of.len();
     let names: Vec<Option<String>> = (1..=n).map(|i| Some(i.to_string())).collect();
     let mut t = Table {
@@ -69,7 +77,7 @@ fn strips(of: &[(f64, f64)]) -> Table {
 }
 
 /// EX1 on strip 1's waste and LD1 on any coal, with a number of trucks.
-fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
+pub(crate) fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
     Case {
         scheduled: strips(of),
         units: vec![["EX1", "", "", ""], ["LD1", "", "", ""]],
@@ -83,17 +91,22 @@ fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         limit: true,
         share: TruckShare::Evenly,
         fewest: Vec::new(),
+        dumps: None,
+        tips: Vec::new(),
+        releases: Vec::new(),
+        cycle_dumps: Vec::new(),
+        paths: Vec::new(),
     }
 }
 
-struct Ran {
-    at: Prepared,
-    s: Sequenced,
-    trucks: TruckRun,
+pub(crate) struct Ran {
+    pub at: Prepared,
+    pub s: Sequenced,
+    pub trucks: TruckRun,
 }
 
 impl Case {
-    fn check(&self) -> crate::setup::Check {
+    pub fn check(&self) -> crate::setup::Check {
         let processes = table(vec![
             text("process", &["Waste dig", "Coal dig"]),
             TableColumn::number("order", "", vec![Some(1.0), Some(2.0)]),
@@ -107,6 +120,16 @@ impl Case {
         let rates = words(["unit", "process", "where", "rate"], &["rate"], &self.rates);
         let trucks = words(["fleet", "from", "trucks", "calendar", "waste", "coal"], &["trucks", "waste", "coal"], &self.trucks);
         let cycles = words(["unit", "process", "where", "from", "to", "minutes"], &[], &self.cycles);
+        let cycles = if self.cycle_dumps.is_empty() {
+            cycles
+        } else {
+            let mut c = cycles;
+            c.columns.push(text("dump", &self.cycle_dumps));
+            c
+        };
+        let paths = words(["unit", "line", "process", "where", "advance"], &["line"], &self.paths);
+        let tips = words(["process", "where", "dumps", "from", "to", "pick", "swell"], &["swell"], &self.tips);
+        let releases = words(["dump", "after", "process", "after dump", "lag", "from"], &[], &self.releases);
         let calendars = words(["calendar", "from", "hours", "availability"], &["hours"], &self.calendars);
         // Only every unit's own calendar where there are several: the site's.
         let equipment = if self.calendars.iter().any(|c| c[0] != "Site") {
@@ -118,15 +141,15 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: None, sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit, truck_share: self.share })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases) })
     }
 
-    fn run(&self) -> Ran {
+    pub fn run(&self) -> Ran {
         let c = self.check();
         assert!(c.ready(), "{}", c.refusal());
         let at = c.prepared.expect("ready");
         let haulage = at.haulage.clone().expect("trucks read");
-        let mut s = sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, Some(&haulage), self.limit);
+        let mut s = sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, Some(&haulage), self.limit, at.dumps.as_deref());
         let trucks = TruckRun::new(&haulage, self.limit, std::mem::take(&mut s.far));
         // Kept with the output and read back, it's the same to the last bit.
         let back = TruckRun::from_words(&trucks.words()).expect("reads back");
@@ -134,7 +157,7 @@ impl Case {
         Ran { at, s, trucks: back }
     }
 
-    fn refused(&self) -> String {
+    pub fn refused(&self) -> String {
         let c = self.check();
         assert!(!c.ready(), "not refused");
         c.refusal()
@@ -147,14 +170,14 @@ impl Ran {
         self.s.events.iter().filter(|e| e.unit == unit).nth(n).map(|e| (e.start, e.finish, e.waited)).expect("dug")
     }
 
-    fn is(&self, unit: usize, n: usize, hand: (f64, f64, f64)) {
+    pub fn is(&self, unit: usize, n: usize, hand: (f64, f64, f64)) {
         let got = self.job(unit, n);
         assert!((got.0 - hand.0).abs() < HOUR && (got.1 - hand.1).abs() < HOUR && (got.2 - hand.2).abs() < HOUR, "unit {unit} task {n}: {got:?}, by hand {hand:?}");
     }
 
     /// Every task is dug, between its start and its finish, for the hours its work takes, waits the rest of its unit's
     /// operating hours, and starts after its unit's last.
-    fn adds_up(&self) {
+    pub fn adds_up(&self) {
         let e = &self.s.events;
         let wanted: Vec<f64> = e.iter().map(|e| e.haul.map_or(0.0, |h| h.trucks)).collect();
         let fleet: Vec<Option<usize>> = e.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
@@ -173,11 +196,11 @@ impl Ran {
     }
 
     /// Its quantities a period and its trucks, cut at the hours given.
-    fn cut(&self, edges: &[f64]) -> (Vec<f64>, TruckCut) {
+    pub fn cut(&self, edges: &[f64]) -> (Vec<f64>, TruckCut) {
         let e = &self.s.events;
         let of = |f: &dyn Fn(&crate::sequence::Event) -> f64| e.iter().map(f).collect::<Vec<f64>>();
         let (start, finish, hours, wanted) = (of(&|e| e.start), of(&|e| e.finish), of(&|e| e.worked), of(&|e| e.haul.map_or(0.0, |h| h.trucks)));
-        let done = of(&|e| self.at.plan.tasks[e.task].quantity);
+        let done = of(&|e| e.quantity);
         let (unit, process): (Vec<u32>, Vec<u32>) = e.iter().map(|e| (e.unit as u32, self.at.plan.tasks[e.task].process as u32)).unzip();
         let fleet: Vec<Option<usize>> = e.iter().map(|e| e.haul.map(|h| h.fleet)).collect();
         let place: Vec<usize> = e.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect();

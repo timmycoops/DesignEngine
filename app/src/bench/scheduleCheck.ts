@@ -333,10 +333,19 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const fixMarks = await until(() => (Object.values(marks()).includes('fix') ? marks() : null));
   expect('the check marks the parts with something to fix', !!fixMarks, marks());
 
-  // The Tables card first (SS3): it digs from the table; a starting surface picked; dumps wait for stage B.
+  // The Tables card first (SS3): it digs from the table; a starting surface picked; no dumps picked.
   const tablesRow = (part: string) => q<HTMLElement>(`[data-slot="schedule-tables-row"][data-part="${part}"]`);
   await until(() => tablesRow('table'));
-  expect('Settings first: digs from Sample reserves, Dump to waits for stage B', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'settings' && tablesRow('table')?.dataset.picked === 'Sample reserves' && !!tablesRow('dump')?.querySelector('select:disabled'), { picked: tablesRow('table')?.dataset.picked });
+  expect('Settings first: digs from Sample reserves, Dump to is there to pick, with none', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'settings' && tablesRow('table')?.dataset.picked === 'Sample reserves' && tablesRow('dumps')?.dataset.picked === '' && !!tablesRow('dumps')?.querySelector('select:enabled'), { picked: tablesRow('table')?.dataset.picked });
+  // Where its waste goes, made there and taken back with one undo (0139).
+  const tipsRow = () => q<HTMLElement>('[data-slot="schedule-part"][data-part="tips"]');
+  const tipsNamed = tipsRow()?.querySelector('td')?.textContent;
+  tipsRow()?.querySelector<HTMLButtonElement>('[data-slot="schedule-make-part"]')?.click();
+  const tipsMade = await until(() => (tipsRow()?.querySelector<HTMLSelectElement>('select')?.selectedOptions[0]?.textContent === 'Base where waste goes' ? saidNow() : null));
+  expect('Where waste goes: Make makes Base its own, to open and fill', tipsNamed === 'Where waste goes' && !!tipsMade && !tipsRow()?.querySelector('[data-slot="schedule-make-part"]'), { tipsNamed, tipsMade });
+  await show(await undo());
+  const tipsBack = await until(() => tipsRow()?.querySelector('[data-slot="schedule-make-part"]'));
+  expect('one undo takes it away', !!tipsBack, { options: tipsRow()?.querySelector('select')?.value });
   const survey = made ? (await scheduleSetup(pickedSchedule() ?? '')).parts.find((x) => x.part === 'surface') : null;
   const surveyId = (document.querySelectorAll<HTMLOptionElement>('[data-slot="schedule-tables-row"][data-part="surface"] option'))[1]?.value ?? '';
   choose(tablesRow('surface')?.querySelector('select') ?? null, surveyId);
@@ -612,7 +621,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // (40,000 t × 12 % + 52,000 t × 18 %) / 92,000 t = 15.39 %, not the 15 % its seams averaged give.
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
-  reportingSheet('Reporting fields');
+  reportingSheet('Fields');
   const all = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)];
   const ashPick = await until(() => all('[data-slot="schedule-field-pick"]').find((e) => e.getAttribute('aria-label')?.startsWith('Report Scheduled\\Coal\\ash, carried by Coal dig')) ?? null);
   expect('Reporting fields: ash offered, carried by Coal dig, the fields each process digs left out', !!ashPick && !q('[data-slot="schedule-field-pick"][aria-label*="tonnes"]'), document.querySelectorAll('[data-slot="schedule-field-pick"]').length);
@@ -645,7 +654,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-ribbon"] button')].find((b) => b.textContent === 'Gantt')?.click();
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
-  reportingSheet('Reporting periods');
+  reportingSheet('Periods');
   const periodsCounted = await until(() => q<HTMLElement>('[data-slot="schedule-periods-count"]'));
   expect('Reporting periods: its rows, and how many its last run was cut into', !!periodsCounted && Number(periodsCounted.dataset.periods) > 300, periodsCounted?.dataset.periods);
   // The Periods sheet's own group: The usual horizon writes the engine's four rows; the first picked reads in words.

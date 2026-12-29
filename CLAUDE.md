@@ -6,8 +6,8 @@ Read this first in every session. Decisions here are locked; do not re-argue the
 
 A fast, modern 3D design and coal reserves tool for open-pit coal mines: highwall, endwall and lowwall face
 projection, ramps, surfaces, strip and block layout, block solids, reserves interrogation and medium to long-term
-scheduling with a coal blender, its first year or two read by day and shift. It works alongside Deswik and Spry and
-replaces neither; detailed haul networks and dumps stay in Spry. Owner: Tim (Zovlyn Pty Ltd), an experienced
+scheduling with a coal blender, dumps and hauls, its first year or two read by day and shift. It works alongside Deswik
+and Spry and replaces neither. Owner: Tim (Zovlyn Pty Ltd), an experienced
 mine planner — use correct mining terms (toe, crest, batter, berm, highwall, lowwall, endwall,
 strip, block, seam, parting, roof, floor, base of weathering, subcrop, interburden, strip ratio).
 
@@ -90,9 +90,10 @@ rule file named before planning work on a type, even when no code has been read 
 - Seam dip below 30° and normal faults only, with fault blocks as separate domains. Reverse faults,
   thrusts and overturned seams wait for v2 (the incumbents switch methods there too).
 - Scheduling is months to years (`docs/decisions/0100-scheduler.md`), with the first year or two of the same schedule
-  read by day and shift (`docs/decisions/0125-near-term-horizon.md`); detailed haul networks, dumps and dispatch stay
-  in Spry.
-- No spoil design, drill and blast design, or underground.
+  read by day and shift (`docs/decisions/0125-near-term-horizon.md`); dumps and worked-out hauls are in
+  (`docs/decisions/0139-dumps-and-hauls.md`), dispatch is not.
+- No drill and blast design, or underground. A dump is a solid cut into strips by 37° faces with the design tools there
+  are, with ramps as on the dig side (0139).
 
 ## Reserves conventions
 

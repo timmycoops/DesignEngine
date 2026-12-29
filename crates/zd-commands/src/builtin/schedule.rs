@@ -34,6 +34,8 @@ pub const SCHEDULE_TABLE_ATTRIBUTE: &str = "schedule table";
 /// writes. Its periods are cut from it when shown.
 pub const OUTPUT_TABLE: &str = "output";
 /// What runs before S3 wrote beside the output, the event log as it was then: brought up on open, a run writes none.
+/// What its table of the dumps it filled is (0139): beside its output, not part of it.
+pub const DUMPS_TABLE: &str = "dumps";
 pub const OLDER_RESULT_TABLES: [&str; 5] = ["events", "by month", "by quarter", "by year", "by leaf"];
 /// The attribute on the output keeping each unit's clock as the run counted it (0130, S3), so its periods are cut
 /// later by the operating hours the run used, whatever the calendars say by then.
@@ -134,6 +136,10 @@ pub(crate) fn output_table(ready: &zd_sched::Prepared, events: &[zd_sched::Event
     if let Some(h) = ready.haulage.as_deref() {
         output.columns.extend(zd_sched::trucks::truck_columns(h, events));
     }
+    // The dump block each piece went to (0139), where it has any.
+    if let Some(d) = ready.dumps.as_deref().filter(|_| events.iter().any(|e| e.tip.is_some() || e.stood > 0.0)) {
+        output.columns.extend(zd_sched::dumps::dump_columns(d, events));
+    }
     output
 }
 
@@ -218,6 +224,13 @@ pub struct RunScheduleParams {
     pub trucks: Option<ObjectId>,
     #[serde(default)]
     pub cycles: Option<ObjectId>,
+    /// The dumps, what goes to them and what opens them (0139), if any.
+    #[serde(default)]
+    pub dumps: Option<ObjectId>,
+    #[serde(default)]
+    pub tips: Option<ObjectId>,
+    #[serde(default)]
+    pub releases: Option<ObjectId>,
     #[serde(default)]
     pub truck_limit: Option<bool>,
     /// How they're shared when there aren't enough: `soonest`, the waste needed soonest first, or `evenly`; the schedule's
@@ -250,6 +263,9 @@ struct Picked {
     groups: Option<ObjectId>,
     trucks: Option<ObjectId>,
     cycles: Option<ObjectId>,
+    dumps: Option<ObjectId>,
+    tips: Option<ObjectId>,
+    releases: Option<ObjectId>,
     truck_limit: bool,
     truck_share: TruckShare,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
@@ -288,6 +304,9 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         groups: of(p.groups, |s| s.groups),
         trucks: of(p.trucks, |s| s.trucks),
         cycles: of(p.cycles, |s| s.cycles),
+        dumps: of(p.dumps, |s| s.dumps),
+        tips: of(p.tips, |s| s.tips),
+        releases: of(p.releases, |s| s.releases),
         truck_limit: p.truck_limit.unwrap_or_else(|| schedule.as_ref().is_some_and(|(_, s)| s.truck_limit)),
         truck_share: match &p.truck_share {
             Some(w) => share_from(w)?,
@@ -347,6 +366,10 @@ pub(crate) struct Given<'a> {
     /// The truck fleets and cycle times (0136), and whether they limit it.
     pub trucks: Option<&'a Table>,
     pub cycles: Option<&'a Table>,
+    /// The dumps, what goes to them and what opens them (0139).
+    pub dumps: Option<&'a Table>,
+    pub tips: Option<&'a Table>,
+    pub releases: Option<&'a Table>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
 }
@@ -423,6 +446,9 @@ pub(crate) struct Worked {
     groups: Option<Table>,
     trucks: Option<Table>,
     cycles: Option<Table>,
+    dumps: Option<Table>,
+    tips: Option<Table>,
+    releases: Option<Table>,
     pub said: Vec<String>,
 }
 
@@ -445,6 +471,9 @@ impl Worked {
             params: g.params,
             trucks: self.trucks.as_ref().or(g.trucks),
             cycles: self.cycles.as_ref().or(g.cycles),
+            dumps: self.dumps.as_ref().or(g.dumps),
+            tips: self.tips.as_ref().or(g.tips),
+            releases: self.releases.as_ref().or(g.releases),
             truck_limit: g.truck_limit,
             truck_share: g.truck_share,
         }
@@ -463,14 +492,22 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
 
 /// The setup tables' part of [`work_out`], the scheduled table left as it is.
 pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
-    let own = |t: &Table, what: &str| -> Result<Option<Table>, String> {
+    let some_of = |t: &Table, what: &str, wanted: &dyn Fn(&str) -> bool| -> Result<Option<Table>, String> {
         let cant = |e: String| format!("a calculated column of the {what} table can't be worked out. {e}");
-        let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, lookup).map_err(cant)?;
+        let (worked, said) = crate::table_calc::with_worked_out(t, wanted, lookup).map_err(cant)?;
         if !said.is_empty() {
             return Err(cant(said.join("; ")));
         }
         Ok(worked)
     };
+    let own = |t: &Table, what: &str| some_of(t, what, &|_| true);
+    let cycles = g.cycles.map(|t| own(t, "cycles")).transpose()?.flatten();
+    let tips = g.tips.map(|t| own(t, "tips")).transpose()?.flatten();
+    let releases = g.releases.map(|t| own(t, "releases")).transpose()?.flatten();
+    // Of the dumps' own columns, their room and those the lines, the releases and the cycle times name.
+    let naming: Vec<&Table> = [tips.as_ref().or(g.tips), releases.as_ref().or(g.releases), cycles.as_ref().or(g.cycles)].into_iter().flatten().collect();
+    let of_dumps = names_in_setup(&naming, g.params);
+    let dumps = g.dumps.map(|t| some_of(t, "dumps", &|n| n.eq_ignore_ascii_case("room") || of_dumps.contains(&n.to_lowercase()))).transpose()?.flatten();
     Ok(Worked {
         table: None,
         processes: own(g.processes, "processes")?,
@@ -485,7 +522,10 @@ pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterL
         names: g.names.map(|t| own(t, "names")).transpose()?.flatten(),
         groups: g.groups.map(|t| own(t, "groups")).transpose()?.flatten(),
         trucks: g.trucks.map(|t| own(t, "trucks")).transpose()?.flatten(),
-        cycles: g.cycles.map(|t| own(t, "cycles")).transpose()?.flatten(),
+        cycles,
+        dumps,
+        tips,
+        releases,
         said: Vec::new(),
     })
 }
@@ -507,6 +547,9 @@ pub(crate) fn columns_named(g: Given<'_>, w: &Worked) -> std::collections::BTree
     setup.extend(w.names.as_ref().or(g.names));
     // A cycle time may be a field, and its place names some.
     setup.extend(w.cycles.as_ref().or(g.cycles));
+    // So may the waste a dump line takes, the RL it goes by, and what opens a dump.
+    setup.extend(w.tips.as_ref().or(g.tips));
+    setup.extend(w.releases.as_ref().or(g.releases));
     let mut named = names_in_setup(&setup, g.params);
     // Those a paths row or a sort orders, groups or picks by, set in words of their own (`cv down`, `waste / coal up`).
     named.extend(zd_sched::paths::fields_named(w.paths.as_ref().or(g.paths), w.sorts.as_ref().or(g.sorts)).iter().map(|n| n.to_lowercase()));
@@ -545,6 +588,8 @@ fn names_in_setup(tables: &[&Table], params: Option<&zd_sched::Params>) -> std::
                 names.insert(cell.to_lowercase());
                 // The column a cell moves (`Dig rate × 1.1`, 0137).
                 names.extend(zd_sched::moved::moved(cell).map(|(name, _)| name.to_lowercase()));
+                // The RL a dump line goes by (`low to low: RL`, 0139).
+                names.extend(cell.split_once(':').filter(|(w, _)| w.trim().eq_ignore_ascii_case("low to low")).map(|(_, f)| f.trim().to_lowercase()));
                 if cell.contains(':')
                     && let Ok(filter) = zd_core::filter_from_words(cell)
                 {
@@ -590,7 +635,10 @@ impl Command for RunSchedule {
                 Field::object("names", ObjectKind::Table, "Shared names, if any (0134): name, where: one name for what pits call by different words, a row a place, in the deposit's order from the top down"),
                 Field::object("groups", ObjectKind::Table, "Groups, if any (0122): a row a way to group the leaves (range, inside, every, length, split lines, field), with grouping, group, how, value, where, order; each grouping read by the rules as a level"),
                 Field::object("trucks", ObjectKind::Table, "Trucks, if any (0136): fleet, from (a date), trucks, calendar, waste (BCM a load), coal (t a load): how many there are from a day on"),
-                Field::object("cycles", ObjectKind::Table, "Cycle times, if any (0136): unit (or class), process, where, from, to, minutes (or a field of the table): a truck's whole cycle, the first row that fits; processes say what they load in `truck load` (waste, coal or no), equipment the fleet a unit loads in `truck fleet` and its place in line in `truck priority`"),
+                Field::object("cycles", ObjectKind::Table, "Cycle times, if any (0136): unit (or class), process, where, from, to, minutes (or a field of the table): a truck's whole cycle, the first row that fits; processes say what they load in `truck load` (waste, coal or no), equipment the fleet a unit loads in `truck fleet` and its place in line in `truck priority`; `dump` where a time is for waste to one dump (0139)"),
+                Field::object("dumps", ObjectKind::Table, "Dumps, if any (0139): a table of dump blocks, its levels their names, each block's room in `room` or its volume, filled in the table's order from the bottom lift up"),
+                Field::object("tips", ObjectKind::Table, "What goes to the dumps (0139): process, where, dumps, from, to, pick (shortest, order or low to low), swell, note; a line a row, the first that takes the waste and has room going first; waste no line names isn't followed"),
+                Field::object("releases", ObjectKind::Table, "What opens a dump (0139): dump, after (a place in the scheduled table, `strip: same` or `strip: +1` counted from the dump's own), process, after dump, lag, from, note; every row that fits a dump must be met"),
             ],
             params: vec![
                 Field::new("schedule", FieldType::Text, "A schedule: its tables, name and layer, its earlier tables revised"),
@@ -600,7 +648,8 @@ impl Command for RunSchedule {
                 Field::new("truck_share", FieldType::Text, "Who has them when there aren't enough, after coal: soonest (the waste needed soonest first) or evenly; the schedule's own where it isn't said"),
             ],
             outputs: vec![
-                Field::object("output", ObjectKind::Table, "The output schedule: a row a unit on a task, what it did, its hours, rate, when it started and finished and why; its periods cut from it when shown"),
+                Field::object("output", ObjectKind::Table, "The output schedule: a row a unit on a task, or on each dump block its waste went to, what it did, its hours, rate, when it started and finished and why; its periods cut from it when shown"),
+                Field::object("dumps", ObjectKind::Table, "With dumps, a row a dump block: its room, what was tipped in it, when it opened, was started and was full, and why where it wasn't used"),
             ],
         }
     }
@@ -626,6 +675,9 @@ impl Command for RunSchedule {
 
         let trucks = picked.trucks.map(|id| table_of(inputs, id, "trucks table").map(|(_, t)| t)).transpose()?;
         let cycles = picked.cycles.map(|id| table_of(inputs, id, "cycles table").map(|(_, t)| t)).transpose()?;
+        let dumps = picked.dumps.map(|id| table_of(inputs, id, "dumps table").map(|(_, t)| t)).transpose()?;
+        let tips = picked.tips.map(|id| table_of(inputs, id, "tips table").map(|(_, t)| t)).transpose()?;
+        let releases = picked.releases.map(|id| table_of(inputs, id, "releases table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = inputs.setups().not_ready(table);
         if !not_ready.is_empty() {
@@ -648,6 +700,9 @@ impl Command for RunSchedule {
             groups: groups.cloned(),
             trucks: trucks.cloned(),
             cycles: cycles.cloned(),
+            dumps: dumps.cloned(),
+            tips: tips.cloned(),
+            releases: releases.cloned(),
             truck_limit: picked.truck_limit,
             truck_share: picked.truck_share,
             blend: Default::default(),
@@ -662,7 +717,7 @@ impl Command for RunSchedule {
         let ready = check.prepared.as_ref().expect("a check that passes prepares the run");
         let (plan, fleet, line, clocks) = (&ready.plan, &ready.fleet, &ready.line, &ready.clocks);
         let haulage = ready.haulage.as_deref();
-        let mut done = zd_sched::sequence_with(plan, &ready.reach, clocks, line, haulage, ready.truck_limit);
+        let mut done = zd_sched::sequence_with(plan, &ready.reach, clocks, line, haulage, ready.truck_limit, ready.dumps.as_deref());
         let trucks_ran = haulage.map(|h| zd_sched::TruckRun::new(h, ready.truck_limit, std::mem::take(&mut done.far)));
         let events = &done.events;
         if events.is_empty() {
@@ -687,6 +742,9 @@ impl Command for RunSchedule {
             groups: picked.groups,
             trucks: picked.trucks,
             cycles: picked.cycles,
+            dumps: picked.dumps,
+            tips: picked.tips,
+            releases: picked.releases,
             truck_limit: picked.truck_limit,
             truck_share: share_kept(picked.truck_share).into(),
             ..Default::default()
@@ -707,10 +765,30 @@ impl Command for RunSchedule {
         if picked.again {
             changes.extend(inputs.objects().filter(|o| OLDER_RESULT_TABLES.iter().any(|w| mine(o, w))).map(|o| Change::Delete { id: o.id, base: o.revision }));
         }
+        // What went in each dump, beside it (0139); the last run's goes with a run that has none.
+        let earlier = inputs.objects().find(|o| mine(o, DUMPS_TABLE)).filter(|_| picked.again);
+        match (ready.dumps.as_deref().filter(|_| !done.fills.is_empty()), earlier) {
+            (Some(d), earlier) => {
+                let filled = d.table(plan, &done.fills);
+                filled.check().map_err(|e| CommandError::Invalid(format!("the dumps' output is out of shape: {e}")))?;
+                let mut attributes = zd_core::Attributes::default();
+                attributes.insert(SCHEDULE_ATTRIBUTE.into(), zd_core::AttrValue::Text(name.to_string()));
+                attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), zd_core::AttrValue::Text(DUMPS_TABLE.into()));
+                attributes.extend(picked.schedule.map(|id| (zd_core::recipe::OWNER.to_string(), zd_core::AttrValue::Text(id.to_string()))));
+                let body = Body::Table(Arc::new(filled));
+                changes.push(match earlier {
+                    Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(body) },
+                    None => Change::Create { name: format!("{name} dumps filled"), layer: picked.layer.clone(), attributes, body },
+                });
+            }
+            (None, Some(o)) => changes.push(Change::Delete { id: o.id, base: o.revision }),
+            (None, None) => {}
+        }
         let mut outcome = Outcome::new(changes);
+        let dug = events.iter().map(|e| e.task).collect::<std::collections::HashSet<_>>().len();
         let mut lines = vec![format!(
             "{name}: {} tasks on {} units, {} to {} ({}; {ms:.0} ms)",
-            amount(events.len() as f64),
+            amount(dug as f64),
             fleet.units.len(),
             when(line.at(0.0)),
             when(line.at(end)),
@@ -719,7 +797,7 @@ impl Command for RunSchedule {
         lines.extend(Some(plan.needed_said().trim().to_string()).filter(|s| !s.is_empty()));
         lines.extend(calc_said);
         for (k, process) in plan.processes.iter().enumerate() {
-            let did: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| plan.tasks[e.task].quantity).sum();
+            let did: f64 = events.iter().filter(|e| plan.tasks[e.task].process == k).map(|e| e.quantity).sum();
             let unit = &plan.units[k];
             let agrees = if (did - plan.totals[k]).abs() <= 1e-9 * plan.totals[k].abs().max(1.0) { "equal to the table's total".to_string() } else { format!("the table holds {}", amount(plan.totals[k])) };
             lines.push(format!("{}: {} {unit} from {}, {agrees}", process.name, amount(did), process.field));
@@ -755,12 +833,42 @@ impl Command for RunSchedule {
             let by = if late.abs() < 0.05 { "the same day as".to_string() } else { format!("{} {} than", days_said(late.abs()), if late > 0.0 { "later" } else { "sooner" }) };
             lines.push(format!("It ends {by} it would with no truck limit, on {}", when(line.at(free))));
         }
+        if let Some(d) = ready.dumps.as_deref() {
+            lines.extend(dumps_said(d, &done, ready, end));
+        }
         for &u in &done.short {
-            lines.push(format!("{}: passed over tasks it would have left unfinished, short of trucks, when it or they left", fleet.units[u].name));
+            let short_of = match (ready.truck_limit, ready.dumps.is_some()) {
+                (true, true) => "short of trucks or somewhere to tip",
+                (false, true) => "with nowhere to tip",
+                _ => "short of trucks",
+            };
+            lines.push(format!("{}: passed over tasks it would have left unfinished, {short_of}, when it or they left", fleet.units[u].name));
         }
         outcome.said(lines);
         Ok(outcome)
     }
+}
+
+/// What went to the dumps: how much of their room is taken, what waited for one, and what never found one.
+fn dumps_said(d: &zd_sched::Dumps, done: &zd_sched::Sequenced, ready: &zd_sched::Prepared, end: f64) -> Vec<String> {
+    if done.fills.is_empty() {
+        return Vec::new();
+    }
+    let (room, loose): (f64, f64) = (d.room.iter().sum(), done.fills.iter().map(|f| f.loose).sum());
+    let used = done.fills.iter().filter(|f| f.first.is_some()).count();
+    let mut lines = vec![format!("Dumps: {} m³ tipped in {} of {} dump blocks, {:.0} % of their {} m³", amount(loose), amount(used as f64), amount(d.room.len() as f64), if room > 0.0 { loose / room * 100.0 } else { 0.0 }, amount(room))];
+    for (u, unit) in ready.fleet.units.iter().enumerate() {
+        let stood: f64 = done.events.iter().filter(|e| e.unit == u).map(|e| e.stood).sum();
+        if stood > 0.0 {
+            lines.push(format!("{}: stood {} operating hours with nowhere to tip", unit.name, amount(stood)));
+        }
+    }
+    if let Some(&first) = done.nowhere.first() {
+        let what = ready.plan.task_words(first);
+        let n = done.nowhere.len();
+        lines.push(format!("{} task{} had nowhere to tip when it ended on {}, first {what}", amount(n as f64), if n == 1 { "" } else { "s" }, when(ready.line.at(end))));
+    }
+    lines
 }
 
 /// Each fleet's truck hours to the schedule's end, and what each unit waited for them, in a line each.

@@ -57,14 +57,14 @@ pub(crate) const MOST_LINKS: usize = 5_000_000;
 
 /// A level or a grouping in a place's words.
 #[derive(Debug, Clone, PartialEq)]
-enum Word {
+pub(crate) enum Word {
     All,
     Same,
     Count(i64),
     List(String),
 }
 
-fn word_of(w: &str) -> Word {
+pub(crate) fn word_of(w: &str) -> Word {
     let w = w.trim();
     let count = w.strip_prefix('+').map(|n| (1, n)).or_else(|| w.strip_prefix('-').map(|n| (-1, n)));
     match count.and_then(|(sign, n)| n.trim().parse::<u32>().ok().map(|n| sign * i64::from(n))) {

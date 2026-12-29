@@ -14,8 +14,8 @@ import { NewScheduleForm } from './SchedulePanel';
 import { startingSurfaces } from './minedOut';
 import { ranOf } from './scheduleRan';
 
-const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces', washability: 'Washability' };
-const ROLES: readonly TreeInput['role'][] = ['deposit', 'calendars', 'downtime', 'parameters', 'surface', 'washability'];
+const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', dumps: 'Dumps', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces', washability: 'Washability' };
+const ROLES: readonly TreeInput['role'][] = ['deposit', 'dumps', 'calendars', 'downtime', 'parameters', 'surface', 'washability'];
 
 /** Whether a run's table has changed since it ran (SS3): its events table names the table and the revision it read. */
 const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
@@ -170,7 +170,7 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
                     <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
                     <span className="truncate text-muted-foreground">
                       {lit && results && end
-                        ? `${results.units.length} units · ${results.tasks.start.length.toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
+                        ? `${results.units.length} units · ${results.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
                         : events
                           ? 'run'
                           : 'not run yet'}
@@ -223,10 +223,6 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
           );
         })}
         {inputs.length === 0 && <div className="px-2 text-muted-foreground">None yet: a scenario's Settings picks them.</div>}
-        <span className="px-2 py-0.5 text-[11px] text-muted-foreground opacity-60" title="The dump table comes with destination scheduling (the scheduler's stage B), an input like the others" data-slot="inputs-dumps">
-          Dumps · later
-        </span>
-
       </nav>
     </RightClickMenu>
   );

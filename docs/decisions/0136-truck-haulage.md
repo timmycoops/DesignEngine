@@ -38,7 +38,7 @@ its blocks finish later, what they release starts later, and the coal, the blend
     line digs with what there is, so nothing hangs.
 
 **Left out:** haul routes, queueing worked out, two sizes of truck under one digger, and choosing blocks to suit the trucks.
-Dumps need their own plan; when a haul is worked out it fills in the same cycle times.
+Dumps need their own plan, since agreed as 0139; when a haul is worked out it fills in the same cycle times.
 
 ## How it's worked out
 

@@ -26,7 +26,7 @@ in the others.
    Library, shown only under its scenario, copied with Copy scenario and deleted with it, in one undo. Another scenario
    can't pick it; Copy from another scenario copies one part in.
 2. **Inputs are shared.** The reserves table (the deposit), calendars, downtime, parameter tables, the starting surface
-   and, later, the dump table are objects of the project. A scenario picks each by name in its Settings, and none is
+   and, since 0139, the dump table are objects of the project. A scenario picks each by name in its Settings, and none is
    ever copied. Changing an input marks every scenario that reads it out of date.
 3. **The tree, as Spry's.** The Schedule side's left panel is a tree of Inputs (deposit, calendars, downtime,
    parameters, surfaces, later dumps) and Scenarios, each opening into its parts, a part opening as a tab. Right-click
@@ -105,14 +105,14 @@ build, the file read included.
 
 **S2, the tree (2026-12-20).** The Schedule side's left is Scenarios | Layers, Scenarios a tree as Spry's (`ScenarioTree`,
 read from the engine's `schedule_tree`, worked out from the schedules' ids with no check run): **Inputs**, shared, by role
-(Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps greyed until stage B), each saying how many scenarios read it
+(Deposit, Calendars, Downtime, Parameters, Surfaces; Dumps since 0139), each saying how many scenarios read it
 and which in its tip; then **Scenarios**, each opening out into Settings, Processes, Equipment, Rates, Dependencies,
 Groups and Results. A part picked shows in the dock under the view, its head saying `Base › Equipment`; the ribbon's
 Show choice is gone (the tree is the one way in), Setup and Results kept in step with the Results part. The open
 scenario's parts carry the check's mark: a tick, the count of lines to fix (the table's and the calendars' lines under
 Settings), or a note that doesn't stop a run. The Settings part takes the Tables and Its tables cards' place: the inputs it
 reads, each picked and saying which other scenarios share it ("shared with Base", or "read by it alone"), a calendar or
-downtime edited through it (Edit: the dock shows it as `Base › Calendars, shared`), Dump to for stage B; then its own five
+downtime edited through it (Edit: the dock shows it as `Base › Calendars, shared`), Dump to since 0139; then its own five
 parts, each picked, shown in the dock or opened on Tables. A deposit or parameter table picked under Inputs opens on
 Tables. Copy (under the Scenarios head, or Copy… on a scenario's right-click) is a form naming what it copies and
 offering each input, the same unless another is picked (`schedule.copy`'s overrides). A scenario's right-click: Open its

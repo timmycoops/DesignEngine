@@ -19,7 +19,7 @@ import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
-import { numberCell } from './caseSums';
+import { numberCell, partWords } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { usedSaid, useNameUses } from './PathOptions';
@@ -146,6 +146,7 @@ const RESULT_TIPS: Record<string, string> = {
   'by month': 'Quantities and hours a month',
   'by quarter': 'Quantities and hours a quarter',
   'by year': 'Quantities and hours a year',
+  dumps: 'Each dump block: its room, what was tipped, when it opened and when it was full',
   'by leaf': "Each leaf's start and finish, to colour its solids by when it's dug",
 };
 
@@ -2337,6 +2338,7 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
     downtime: 'Days lost: a row to a calendar, a class or a unit, from and to a day.',
     parameters: 'Numbers a setup cell may read by name (Area settings › lag_days), the first row whose filters fit a leaf giving it.',
     surface: 'The ground the pit starts from: the topography or the last survey.',
+    dumps: 'Where waste can go: a row a dump block, its levels the places, with the room in each.',
     washability: "How each seam's coal floats and sinks: a curve a seam, its mass and qualities by density. Every scenario that reads it changes with it.",
   };
   const deposit = role === 'deposit' && view.table && view.table.id === id ? view.table : null;
@@ -2410,9 +2412,9 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
         <Empty words={`${name}: its columns show once it holds a row.`} />
       )
     ) : (
-      <div className="flex flex-col gap-1" data-slot="input-surface">
+      <div className="flex flex-col gap-1" data-slot={`input-${role}`}>
         <p>
-          {object ? `${object.name}, on ${summary?.layers.find((l) => l.id === object.layer)?.name ?? 'its layer'}.` : `${name}, deleted since.`}
+          {role === 'dumps' ? `${name}: Open on Tables shows its dump blocks and the room in each. A run writes how each filled.` : object ? `${object.name}, on ${summary?.layers.find((l) => l.id === object.layer)?.name ?? 'its layer'}.` : `${name}, deleted since.`}
         </p>
       </div>
     );
@@ -2647,7 +2649,7 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
 /**
  * A scenario's Settings (decision 0130, S2), the first of its parts in the tree: the inputs it reads, each one any
  * scenario may share and saying which others do (the table it digs from, its starting surface, its calendars and
- * downtime; where it dumps to with stage B), then the parts it owns, copied with it and deleted with it, each picked,
+ * downtime; the dumps its waste goes to), then the parts it owns, copied with it and deleted with it, each picked,
  * made or opened. The parameter tables its setup names are listed under Inputs in the tree.
  */
 function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
@@ -2661,9 +2663,13 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [p]: id || null } });
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
   };
+  const make = async (p: string) => {
+    const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: p });
+    say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}: Open it to fill its rows; one undo takes it away`));
+  };
   // The other scenarios reading an input, from the tree.
   const alsoRead = (id: string | null) => (id ? (tree?.inputs.find((i) => i.id === id)?.readers ?? []).filter((r) => r !== view.name) : []);
-  const ROLE: Record<string, InputRole> = { table: 'deposit', surface: 'surface', calendars: 'calendars', downtime: 'downtime', washability: 'washability' };
+  const ROLE: Record<string, InputRole> = { table: 'deposit', dumps: 'dumps', surface: 'surface', calendars: 'calendars', downtime: 'downtime', washability: 'washability' };
   const input = (p: string, label: string, list: readonly { id: string; name: string }[], line: string, none: string) => {
     const at = part(p);
     const others = alsoRead(at?.id ?? null);
@@ -2714,7 +2720,9 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     plant: 'density, shortest campaign, most changes, products a wash, feed rate, calendar, rom moisture, product moisture, reject moisture, wash cost: what the plant can run, for the campaign plan (optional)',
     stockpiles: 'pile, kind (ROM or product), start, room, trains: what waits for the plant and for a train, with a feed rate on the plant (optional: without it, nothing on them and no limit)',
     trucks: 'fleet, from, trucks, calendar, waste, coal: how many trucks there are from each date and what one carries (optional)',
-    cycles: 'unit, process, where, from, to, minutes: a truck\'s cycle time, the first row that fits (optional)',
+    cycles: 'unit, process, where, dump, from, to, minutes: a truck\'s cycle time, to a dump where one is named, the first row that fits (optional)',
+    tips: 'process, where, dumps, from, to, pick, swell: which waste goes to which dumps, by the first row that fits and has room; pick is shortest, order or low to low (optional: without it, nothing is tipped; one row left empty sends any waste to any dump)',
+    releases: 'dump, after, process, after dump, lag, from: what must be dug or filled before a dump opens; strip: same pairs each dump strip with its pit strip (optional)',
     levers: 'lever, part, where, column, how, low, high: what is tried low and high to see what moves the plan (optional)',
     cases: 'case, change, part, where, column, how, to: each case the scenario with its changes made (optional)',
     reports: 'report, section, periods, year starts: the reports made of its run, a row a section in order (optional: without it, one with what it has the figures of)',
@@ -2725,20 +2733,11 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
       <table className="mb-3 w-full text-xs">
         <tbody>
           {input('table', 'Dig from', inputTables, 'The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.', 'none picked')}
+          {input('dumps', 'Dump to', inputTables, 'The table of dumps its waste goes to: a leaf a dump block, its room column how much each takes (optional).', 'none')}
           {input('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
           {input('calendars', 'Calendars', inputTables, 'calendar, from, hours, availability, utilisation, count, note', 'none')}
           {input('downtime', 'Downtime', inputTables, 'who, from, to, hours, reason (optional)', 'none')}
           {input('washability', 'Washability', inputTables, 'its levels, density, mass, then the qualities: what the blend washes its coal by (optional)', 'none')}
-          <tr className="border-b border-border text-muted-foreground" data-slot="schedule-tables-row" data-part="dump">
-            <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">Dump to</td>
-            <td className="py-1.5 pr-3">
-              <Select className="h-6 w-56" aria-label="Dump to" value="" disabled onChange={() => undefined}>
-                <option value="">with stage B</option>
-              </Select>
-            </td>
-            <td />
-            <td className="py-1.5">Where the waste goes, with the dumps of the scheduler's stage B.</td>
-          </tr>
         </tbody>
       </table>
       <div className="mb-1 font-semibold text-muted-foreground">Its own</div>
@@ -2748,7 +2747,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
             .filter((p) => OWNED_PARTS.includes(p.part))
             .map((p) => (
               <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
-                <td className="py-1 pr-2 font-semibold capitalize">{p.part}</td>
+                <td className="py-1 pr-2 font-semibold whitespace-nowrap">{partWords(p.part)}</td>
                 <td className="py-1 pr-2">
                   <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
                     <option value="">none</option>
@@ -2801,6 +2800,11 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                   {p.id && !p.gone && (
                     <TextButton className="ml-2" onClick={() => openItem('case', p.id)} title="Open it in a tab of its own on the Tables side">
                       Open
+                    </TextButton>
+                  )}
+                  {!p.id && (p.part === 'tips' || p.part === 'releases') && (
+                    <TextButton onClick={() => void make(p.part)} title="An empty table of its own, to fill in" data-slot="schedule-make-part">
+                      Make
                     </TextButton>
                   )}
                   {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}

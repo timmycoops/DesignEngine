@@ -147,7 +147,7 @@ export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: R
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show} data-blocks={ours ? fieldColoured.count : ''}>
       <div className="shrink-0 text-muted-foreground">
-        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.tasks.start.length.toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
+        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
         <span className="font-medium text-foreground">{label}</span>:{' '}
         <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
           {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug by its end

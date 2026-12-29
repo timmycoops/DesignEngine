@@ -9,7 +9,7 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers), 0138 (reports).
+(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers), 0138 (reports), 0139 (dumps and hauls).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -58,6 +58,14 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   (`Schedule.truck_share`, `Haulage::in_line`): the free run is placed first and gives the line, so each task then has a place of its
   own, while evenly has a place a priority: test anything new both ways (`TruckShare::ALL`). `steady.rs` finds the fewest steady trucks and
   writes nothing; its answers are whole runs, so they must stay equal to a run with that number typed in.
+- **Dumps** (`dumps.rs`, 0139). A dumps table is an input any scenario may read; Where waste goes (`tips`) and Dump releases (`releases`)
+  are the scenario's own (`DUMP_PARTS`), made when asked for. With no dumps picked the schedule is to the bit what it was. A dig, a rate
+  and a truck are in BCM: swell counts only in the dump, as cubes. A waste task is dug in pieces, one a dump block, so an output row is a
+  piece, not a task: count tasks by process and leaf, and read what an event dug from `Event.quantity`, never from its task. A dig with
+  nowhere to tip stands (`stood`) until there is, and what's left with no room says so and stops nothing else. A line falls
+  through to the next that fits, so the order of the lines is the fill order; places are paired by name (`strip: same`), never by distance.
+  A cycle time may name a `dump`, an optional column, and `shortest` goes by it. Only the dumps' columns the tables name, and `room`, are
+  worked out before a run. Its second table, `dumps filled` (`DUMPS_TABLE`), is made, revised and taken away with the run.
 - **Cases and levers** (`schedule_cases.rs`, `schedule_case_rows.rs`, 0137; the scenario's own, `CASE_PARTS`, made when asked for, and
   neither marks a run as old). A change is made in a copy of the setup's tables, then checked and run as any setup is
   (`SetupCache::check_changed`), so a case equals the scenario with it typed in, to the last digit: a new part, column or setting must

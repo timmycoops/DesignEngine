@@ -471,7 +471,7 @@ fn a_change_that_can_t_be_made_says_why() {
         (of("equipment", "class: PC", "", "add like", "EX9"), "add like needs one unit to go by, and where keeps 2"),
         (of("equipment", "unit: EX1", "", "add like", "LD1"), "the equipment has LD1 already"),
         (of("rates", "unit: EX1", "", "add like", "EX9"), "add like is for equipment"),
-        (of("table", "", WASTE, "by %", "5"), "Deposit can't be changed in a case: what comes from reserves comes in as another reserves table"),
+        (of("table", "", WASTE, "by %", "5"), "Deposit can't be changed in a case: what comes from a design comes in as another table, with use"),
         (of("prices", "", "price", "by %", "5"), "the scenario has no Prices to change"),
         (of("sets", "name: Usual", "on", "to", "no"), "Sets"),
         (of("Haulage", "", "n", "by", "1"), "there's no part or parameter table Haulage"),

@@ -7,9 +7,9 @@
 //!   hours a truck works, its availability and use; the only one when empty) and what one carries, `waste` (BCM) and
 //!   `coal` (tonnes). A row a change in how many there are; the rest is a fleet's whole life long, said on any of its rows.
 //!   Downtime may name a fleet.
-//! - **Cycles**: `unit` (or a class), `process`, `where`, `from` and `to` (days, both in) and `minutes`: the whole cycle, load,
-//!   haul, dump, return and queue; a number, or a number field of the scheduled table for a time a block. An empty cell
-//!   fits anything. The first row that fits a unit, a task and the day it's started gives the time, as the first rates row
+//! - **Cycles**: `unit` (or a class), `process`, `where`, `dump`, `from` and `to` (days, both in) and `minutes`: the whole
+//!   cycle, load, haul, dump, return and queue; a number, or a number field of the scheduled table for a time a block. An
+//!   empty cell fits anything; `dump` is a place in the dumps table (0139), and a row with one fits only what's tipped there. The first row that fits a unit, a task and the day it's started gives the time, as the first rates row
 //!   gives a rate.
 //! - `truck load` on **Processes**: `waste`, `coal`, or `no` (as empty): what a process loads into trucks.
 //! - `truck fleet` on **Equipment**: the fleet a unit loads (the only one when empty), or `none`; and `truck priority`, its
@@ -24,7 +24,7 @@
 //! soonest ([`Haulage::in_line`]), so one steady fleet goes where it holds nothing up; or everyone alike. Needed soonest, a
 //! unit may have a fewest number of trucks under `fewest trucks` on **Equipment**: given fewer it stands, and so do they.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Duration, NaiveDate};
 use zd_core::leaves::rows_fitting;
@@ -32,6 +32,7 @@ use zd_core::{ColumnValues, FieldRule, Table, TableColumn};
 
 use crate::calendar::{Downtime, Timeline, UnitClock, when};
 use crate::deps::Lag;
+use crate::dumps::Dumps;
 use crate::inputs::{Calendars, Fleet, Process, RateOf, column, maybe_date, numbers, only_calendar, optional, words, words_or_empty};
 use crate::paths::Reach;
 use crate::periods::TaskSpans;
@@ -41,6 +42,7 @@ use crate::tasks::{Plan, Task};
 
 /// The columns of a trucks table and a cycles table, in order.
 pub const TRUCK_COLUMNS: [&str; 6] = ["fleet", "from", "trucks#", "calendar", "waste#", "coal#"];
+/// `dump` too, put in where a time is for waste to one dump (0139).
 pub const CYCLE_COLUMNS: [&str; 6] = ["unit", "process", "where", "from", "to", "minutes"];
 /// The columns a processes and an equipment table may have for trucks.
 pub const LOAD_COLUMN: &str = "truck load";
@@ -143,11 +145,18 @@ struct CycleRow {
     /// The scheduled table's rows its `where` keeps, and its field's minutes on each.
     keeps: Vec<bool>,
     field: Option<Vec<Option<f64>>>,
+    /// The dump blocks it's for; none and it's for anywhere.
+    dump: Option<Vec<bool>>,
 }
 
 impl CycleRow {
     fn on(&self, day: NaiveDate) -> bool {
         self.from.is_none_or(|d| day >= d) && self.to.is_none_or(|d| day <= d)
+    }
+
+    /// Whether it fits a task's leaf tipped at a dump block, if it's tipped at one.
+    fn fits(&self, leaf: usize, to: Option<usize>) -> bool {
+        self.keeps[leaf] && self.dump.as_ref().is_none_or(|d| to.is_some_and(|b| d[b]))
     }
 
     fn minutes(&self, leaf: usize) -> Option<f64> {
@@ -236,6 +245,8 @@ pub struct TruckTables<'a> {
     pub cycles: &'a Table,
     pub processes: &'a Table,
     pub equipment: Option<&'a Table>,
+    /// The dumps its loads go to (0139), for the cycles that say which.
+    pub dumps: Option<&'a Table>,
     pub share: TruckShare,
 }
 
@@ -257,7 +268,25 @@ pub struct Haulage {
     rows: Vec<CycleRow>,
     /// For each unit and process, the cycles rows that name them, in the table's order.
     rows_of: Vec<Vec<Vec<usize>>>,
+    to: Destinations,
     line: Timeline,
+}
+
+/// Where the tasks' loads may go, as far as their cycle times can tell: a dump block for each lot of them the same cycles
+/// rows are for.
+#[derive(Debug, Clone, Default)]
+struct Destinations {
+    /// Those of each run of lines of where waste goes, the first line's before the rest, and how many are its.
+    sets: Vec<(Vec<Option<usize>>, usize)>,
+    /// Each task's; empty where nothing goes to a dump.
+    of: Vec<u32>,
+}
+
+impl Destinations {
+    /// Every one of a task's, and how many are its first line's.
+    fn of(&self, task: usize) -> (&[Option<usize>], usize) {
+        self.of.get(task).map_or((&[None], 1), |&s| (&self.sets[s as usize].0, self.sets[s as usize].1))
+    }
 }
 
 /// The fleets' rows before their clocks are made.
@@ -368,10 +397,10 @@ fn loads_from_table(table: &Table, plan: &Plan) -> Result<Vec<Option<Load>>, Str
 /// The cycles table read against the scheduled table, with who and what each row is for (a unit or class, a process).
 type Named = (String, Option<usize>);
 
-fn cycle_rows(table: &Table, scheduled: &Table, processes: &[Process], off: &[String], fleet: &Fleet) -> Result<Vec<(Named, CycleRow)>, String> {
+fn cycle_rows(table: &Table, scheduled: &Table, dumps: Option<&Table>, processes: &[Process], off: &[String], fleet: &Fleet) -> Result<Vec<(Named, CycleRow)>, String> {
     let minutes = column(table, "cycles", "minutes")?;
     let (minutes_words, minutes) = (words(minutes), numbers(minutes));
-    let [who, procs, wheres, from, to] = ["unit", "process", "where", "from", "to"].map(|n| words_or_empty(table, n));
+    let [who, procs, wheres, to_dump, from, to] = ["unit", "process", "where", "dump", "from", "to"].map(|n| words_or_empty(table, n));
     let find = |name: &str| scheduled.column(name).or_else(|| scheduled.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
     let mut out = Vec::new();
     for r in 0..table.rows() {
@@ -390,6 +419,16 @@ fn cycle_rows(table: &Table, scheduled: &Table, processes: &[Process], off: &[St
         if let Some(key) = when.keys().find(|k| !k.eq_ignore_ascii_case("range") && find(k).is_none()) {
             return Err(format!("{what}: where names {key}, which the table hasn't"));
         }
+        let dump = match (to_dump[r].as_str(), dumps) {
+            ("", _) => None,
+            (w, None) => return Err(format!("{what}: it's for the dump {w}, and the scenario has no dumps")),
+            (w, Some(dumps)) => {
+                let filter = zd_core::filter_from_words(w).map_err(|e| format!("{what}: dump {e}"))?;
+                let mut kept = vec![false; dumps.rows()];
+                crate::dumps::fitting(dumps, &filter, &format!("{what}: dump"))?.into_iter().for_each(|b| kept[b] = true);
+                Some(kept)
+            }
+        };
         let (from, to) = (maybe_date(&from[r], &what)?, maybe_date(&to[r], &what)?);
         if let (Some(a), Some(b)) = (from, to)
             && b < a
@@ -410,7 +449,7 @@ fn cycle_rows(table: &Table, scheduled: &Table, processes: &[Process], off: &[St
         for i in rows_fitting(scheduled, &when) {
             keeps[i] = true;
         }
-        out.push(((who[r].clone(), process), CycleRow { row: r + 1, from, to, minutes, keeps, field }));
+        out.push(((who[r].clone(), process), CycleRow { row: r + 1, from, to, minutes, keeps, field, dump }));
     }
     if out.is_empty() {
         return Err("the cycles table has no rows for the processes worked".into());
@@ -469,10 +508,55 @@ impl Haulage {
         places.sort_by(f64::total_cmp);
         places.dedup();
 
-        let read = cycle_rows(t.cycles, scheduled, &plan.processes, off, fleet).map_err(|e| (Part::Cycles, e))?;
+        let read = cycle_rows(t.cycles, scheduled, t.dumps, &plan.processes, off, fleet).map_err(|e| (Part::Cycles, e))?;
         let fits = |u: usize, p: usize, (who, process): &Named| (who.is_empty() || fleet.units[u].is(who)) && process.is_none_or(|x| x == p);
         let rows_of = (0..fleet.units.len()).map(|u| (0..plan.processes.len()).map(|p| (0..read.len()).filter(|&i| fits(u, p, &read[i].0)).collect()).collect()).collect();
-        Ok(Haulage { fleets, places, share: t.share, loads, uses, own, fewest, rows: read.into_iter().map(|r| r.1).collect(), rows_of, line: Timeline { start } })
+        Ok(Haulage { fleets, places, share: t.share, loads, uses, own, fewest, rows: read.into_iter().map(|r| r.1).collect(), rows_of, to: Destinations::default(), line: Timeline { start } })
+    }
+
+    /// The same with where each task's loads may go, so its cycle times are looked for there.
+    pub fn tipping(mut self, dumps: &Dumps, plan: &Plan) -> Haulage {
+        // The dump blocks the same rows are for are one as far as a cycle time goes: the first of them stands for them.
+        let mut first: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+        let like: Vec<usize> = (0..dumps.words.len())
+            .map(|b| {
+                let rows = self.rows.iter().enumerate().filter(|(_, r)| r.dump.as_ref().is_some_and(|d| d[b])).map(|(i, _)| i).collect();
+                *first.entry(rows).or_insert(b)
+            })
+            .collect();
+        let of_line: Vec<BTreeSet<usize>> = dumps.line_blocks().iter().map(|blocks| blocks.iter().map(|&b| like[b as usize]).collect()).collect();
+        let mut sets: BTreeMap<&[u32], u32> = BTreeMap::new();
+        let mut to = Destinations::default();
+        for t in 0..plan.tasks.len() {
+            let lines = dumps.lines(t);
+            let set = *sets.entry(lines).or_insert_with(|| {
+                let mut all: Vec<Option<usize>> = Vec::new();
+                let mut near = 0;
+                for (n, l) in lines.iter().enumerate() {
+                    all.extend(of_line[*l as usize].iter().map(|b| Some(*b)).filter(|b| !all.contains(b)).collect::<Vec<_>>());
+                    if n == 0 {
+                        near = all.len();
+                    }
+                }
+                to.sets.push(if all.is_empty() { (vec![None], 1) } else { (all, near) });
+                to.sets.len() as u32 - 1
+            });
+            to.of.push(set);
+        }
+        self.to = to;
+        self
+    }
+
+    /// Whether a cycle time may depend on the dump.
+    pub(crate) fn by_dump(&self) -> bool {
+        self.rows.iter().any(|r| r.dump.is_some())
+    }
+
+    /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block.
+    pub(crate) fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
+        self.loads[task.process]?;
+        let Uses::Fleet(_) = self.uses[unit] else { return None };
+        self.row_for(unit, task, self.line.at(at).date(), Some(to))?.minutes(task.row)
     }
 
     /// These trucks with one fleet a steady number from start to finish, whatever its rows say.
@@ -506,26 +590,27 @@ impl Haulage {
         if f.clock.an_hour_at(at) > 0.0 || f.one.an_hour_at(at) == 0.0 { None } else { f.clock.next_working(at) }
     }
 
-    /// The first cycles row that fits a unit on a task started on a day.
-    fn row_for(&self, unit: usize, task: &Task, day: NaiveDate) -> Option<&CycleRow> {
-        self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).find(|r| r.keeps[task.row] && r.on(day))
+    /// The first cycles row that fits a unit on a task started on a day and tipped at a dump block, if it's tipped at one.
+    fn row_for(&self, unit: usize, task: &Task, day: NaiveDate, to: Option<usize>) -> Option<&CycleRow> {
+        self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).find(|r| r.fits(task.row, to) && r.on(day))
     }
 
     /// The row that fits a unit on a task from the schedule's first day, then from each day that may change it: one a row
     /// that keeps the task starts on, or the day after it ends.
-    fn rows_by_day<'a>(&'a self, unit: usize, task: &'a Task) -> impl Iterator<Item = (NaiveDate, Option<&'a CycleRow>)> {
-        let mine = move || self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).filter(|r| r.keeps[task.row]);
+    fn rows_by_day<'a>(&'a self, unit: usize, task: &'a Task, to: Option<usize>) -> impl Iterator<Item = (NaiveDate, Option<&'a CycleRow>)> {
+        let mine = move || self.rows_of[unit][task.process].iter().map(|&i| &self.rows[i]).filter(move |r| r.fits(task.row, to));
         let next = move |day: &NaiveDate| mine().flat_map(|r| [r.from, r.to.map(|d| d + Duration::days(1))]).flatten().filter(|d| d > day).min();
-        std::iter::successors(Some(self.line.start), next).map(move |day| (day, self.row_for(unit, task, day)))
+        std::iter::successors(Some(self.line.start), next).map(move |day| (day, self.row_for(unit, task, day, to)))
     }
 
-    /// The trucks a unit wants on a task it starts at clock hour `at`, digging at `rate` an operating hour. None where it
+    /// The trucks a unit wants on a task it starts at clock hour `at`, digging at `rate` an operating hour, tipped at a dump
+    /// block if it's tipped at one. None where it
     /// loads none, or nothing says how long the cycle takes ([`Haulage::missing`] refuses a limited run for that).
-    pub fn haul(&self, unit: usize, task: &Task, at: f64, rate: f64) -> Option<Haul> {
+    pub fn haul(&self, unit: usize, task: &Task, at: f64, rate: f64, to: Option<usize>) -> Option<Haul> {
         let load = self.loads[task.process]?;
         let Uses::Fleet(fleet) = self.uses[unit] else { return None };
         let carries = self.fleets[fleet].carries(load)?;
-        let row = self.row_for(unit, task, self.line.at(at).date())?;
+        let row = self.row_for(unit, task, self.line.at(at).date(), to)?;
         let minutes = row.minutes(task.row)?;
         let rank = self.own[unit].unwrap_or(load.priority());
         let place = self.places.iter().position(|p| *p == rank).expect("every place is listed");
@@ -543,11 +628,27 @@ impl Haulage {
     /// nothing waits for, by the end of the run. Everything else is needed when that run did it. So nothing is needed before
     /// that run had it done.
     pub fn in_line(&self, plan: &Plan, free: &[Event], clocks: &[UnitClock]) -> InLine {
-        let waste = |e: &Event| self.loads(e.unit, plan.tasks[e.task].process) && self.loads[plan.tasks[e.task].process] == Some(Load::Waste);
-        let mut event = vec![usize::MAX; plan.tasks.len()];
-        for (i, e) in free.iter().enumerate() {
-            event[e.task] = i;
+        struct Dug {
+            task: usize,
+            unit: usize,
+            start: f64,
+            finish: f64,
+            worked: f64,
         }
+        // A task dug in pieces, one a dump block, is one here: from its first piece to its last.
+        let mut event = vec![usize::MAX; plan.tasks.len()];
+        let mut whole: Vec<Dug> = Vec::with_capacity(free.len());
+        for e in free {
+            match whole.get_mut(event[e.task]) {
+                Some(d) => (d.finish, d.worked) = (e.finish, d.worked + e.worked),
+                None => {
+                    event[e.task] = whole.len();
+                    whole.push(Dug { task: e.task, unit: e.unit, start: e.start, finish: e.finish, worked: e.worked });
+                }
+            }
+        }
+        let free = whole;
+        let waste = |e: &Dug| self.loads(e.unit, plan.tasks[e.task].process) && self.loads[plan.tasks[e.task].process] == Some(Load::Waste);
         let end = free.iter().map(|e| e.finish).fold(0.0, f64::max);
         let mut needed = vec![f64::INFINITY; plan.tasks.len()];
         // By when the waste each event's task is waited for by must be done, taken from what waits as it's passed: what
@@ -581,9 +682,10 @@ impl Haulage {
         InLine { needed, rank }
     }
 
-    /// The first day from the schedule's start a unit would have no cycle time on a task.
-    fn gap(&self, unit: usize, task: &Task) -> Option<NaiveDate> {
-        self.rows_by_day(unit, task).find(|(_, r)| r.and_then(|r| r.minutes(task.row)).is_none()).map(|(day, _)| day)
+    /// The first day from the schedule's start a unit would have no cycle time on a task, to any dump it may go to.
+    fn gap(&self, unit: usize, t: usize, task: &Task) -> Option<NaiveDate> {
+        let to = |to: Option<usize>| self.rows_by_day(unit, task, to).find(|(_, r)| r.and_then(|r| r.minutes(task.row)).is_none()).map(|(day, _)| day);
+        self.to.of(t).0.iter().filter_map(|b| to(*b)).min()
     }
 
     /// Each unit that may dig a task, once.
@@ -597,7 +699,7 @@ impl Haulage {
         let mut none: BTreeMap<(usize, NaiveDate), NoTime> = BTreeMap::new();
         for (t, task) in plan.tasks.iter().enumerate().filter(|(_, task)| self.loads[task.process].is_some()) {
             for u in Self::diggers(reach, t).filter(|&u| matches!(self.uses[u], Uses::Fleet(_))) {
-                let Some(from) = self.gap(u, task) else { continue };
+                let Some(from) = self.gap(u, t, task) else { continue };
                 let at = none.entry((task.process, from)).or_insert_with(|| NoTime { process: task.process, from, tasks: Vec::new(), units: Vec::new() });
                 if at.tasks.last() != Some(&t) {
                     at.tasks.push(t);
@@ -616,7 +718,7 @@ impl Haulage {
         let mut seen: Vec<Vec<bool>> = self.rows.iter().map(|r| vec![false; r.keeps.len()]).collect();
         for (t, task) in plan.tasks.iter().enumerate().filter(|(_, task)| self.loads[task.process].is_some()) {
             for u in Self::diggers(reach, t).filter(|&u| self.uses[u] != Uses::None) {
-                for r in self.rows_by_day(u, task).filter_map(|(_, r)| r) {
+                for r in self.to.of(t).0.iter().flat_map(|b| self.rows_by_day(u, task, *b)).filter_map(|(_, r)| r) {
                     let i = self.rows.iter().position(|x| x.row == r.row).expect("one of its rows");
                     let Some(m) = r.minutes(task.row).filter(|_| !std::mem::replace(&mut seen[i][task.row], true)) else { continue };
                     out[i].blocks += 1;
@@ -639,7 +741,9 @@ impl Haulage {
                     continue;
                 }
                 let at = of.entry(task.process).or_insert((0.0, 0.0, Some(0.0)));
-                let minutes = self.row_for(u, task, self.line.start).and_then(|r| r.minutes(task.row));
+                // The nearest of the dumps the first line that fits it sends it to.
+                let (to, near) = self.to.of(*t);
+                let minutes = to[..near].iter().map(|b| self.row_for(u, task, self.line.start, *b).and_then(|r| r.minutes(task.row))).reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b))).flatten();
                 *at = (at.0 + task.quantity, at.1 + task.quantity / fit.rate, at.2.zip(minutes).map(|(sum, m)| sum + task.quantity * m));
             }
             let fleet = if let Uses::Fleet(f) = self.uses[u] { Some(f) } else { None };

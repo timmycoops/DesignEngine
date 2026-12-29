@@ -103,7 +103,8 @@ struct Dug<'a> {
     starts: &'a [Option<String>],
     finishes: &'a [Option<String>],
     hours: [&'a [Option<f64>]; 2],
-    row_of: HashMap<u64, usize>,
+    /// Each task's rows: a waste task has one for every dump block it went to (0139).
+    row_of: HashMap<u64, [usize; 2]>,
 }
 
 fn key_of<'w>(process: &str, words: impl Iterator<Item = &'w str>) -> u64 {
@@ -126,11 +127,22 @@ impl<'a> Dug<'a> {
         let processes = words("Process")?;
         let levels = plan.levels.iter().map(|l| words(l)).collect::<Option<Vec<_>>>()?;
         let said = |w: &'a Option<String>| w.as_deref().unwrap_or_default();
-        let row_of = (0..output.rows()).map(|r| (key_of(said(&processes[r]), levels.iter().map(|l| said(&l[r]))), r)).collect();
-        Some(Dug { units: words("Unit")?, starts: words("Start")?, finishes: words("Finish")?, hours: [numbers("Start hour")?, numbers("Finish hour")?], row_of })
+        let hours = [numbers("Start hour")?, numbers("Finish hour")?];
+        let mut row_of: HashMap<u64, [usize; 2]> = HashMap::with_capacity(output.rows());
+        for r in 0..output.rows() {
+            let ends = row_of.entry(key_of(said(&processes[r]), levels.iter().map(|l| said(&l[r])))).or_insert([r, r]);
+            if hours[0][r] < hours[0][ends[0]] {
+                ends[0] = r;
+            }
+            if hours[1][r] >= hours[1][ends[1]] {
+                ends[1] = r;
+            }
+        }
+        Some(Dug { units: words("Unit")?, starts: words("Start")?, finishes: words("Finish")?, hours, row_of })
     }
 
-    fn row(&self, plan: &Plan, task: usize) -> Option<usize> {
+    /// The rows a task was started and finished on.
+    fn rows(&self, plan: &Plan, task: usize) -> Option<[usize; 2]> {
         let tk = &plan.tasks[task];
         let process = &plan.processes[tk.process].name;
         let key = match tk.parts.as_slice() {
@@ -143,9 +155,9 @@ impl<'a> Dug<'a> {
         self.row_of.get(&key).copied()
     }
 
-    fn said(&self, row: usize) -> TaskDugView {
-        let of = |v: &[Option<String>]| v[row].clone().unwrap_or_default();
-        TaskDugView { unit: of(self.units), start: of(self.starts), finish: of(self.finishes) }
+    fn said(&self, [first, last]: [usize; 2]) -> TaskDugView {
+        let of = |v: &[Option<String>], row: usize| v[row].clone().unwrap_or_default();
+        TaskDugView { unit: of(self.units, first), start: of(self.starts, first), finish: of(self.finishes, last) }
     }
 }
 
@@ -160,7 +172,7 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         .filter_map(|(part, id)| project.object(id).and_then(|o| if let Body::Table(t) = &o.body { Some((part, &**o, &**t)) } else { None }))
         .collect();
     let said: Vec<(Vec<String>, Vec<Vec<String>>)> = parts.iter().map(|(.., t)| words_table(t)).collect();
-    let rules: String = parts.iter().zip(&said).filter(|((part, ..), _)| ["rates", "dependencies", "cycles"].contains(part)).flat_map(|(_, (_, rows))| rows.iter().flatten()).flat_map(|w| [w.to_lowercase(), "\n".into()]).collect();
+    let rules: String = parts.iter().zip(&said).filter(|((part, ..), _)| ["rates", "dependencies", "cycles", "tips", "releases"].contains(part)).flat_map(|(_, (_, rows))| rows.iter().flatten()).flat_map(|w| [w.to_lowercase(), "\n".into()]).collect();
     let mut out: Vec<(&Object, String)> = Vec::new();
     for ((part, o, t), (columns, rows)) in parts.iter().zip(&said) {
         let grouping = (*part == "groups").then(|| columns.iter().position(|c| c.eq_ignore_ascii_case("grouping"))).flatten();
@@ -356,15 +368,15 @@ pub fn schedule_path_tasks(held: &SetupCache, project: &Project, id: ObjectId, u
             (run.tasks, run.quantity, run.hours) = (run.tasks + 1, run.quantity + tk.quantity, run.hours + hours);
             (out.tasks, out.quantity, out.hours) = (out.tasks + 1, out.quantity + tk.quantity, out.hours + hours);
             units.insert(tk.process);
-            let at = dug.as_ref().and_then(|d| d.row(plan, task).map(|r| (d, r)));
+            let at = dug.as_ref().and_then(|d| d.rows(plan, task).map(|r| (d, r)));
             if let Some((d, r)) = at {
                 (run.dug, out.dug) = (run.dug + 1, out.dug + 1);
-                let end = ends.last_mut().expect("a run's").get_or_insert([r, r]);
-                if d.hours[0][r] < d.hours[0][end[0]] {
-                    end[0] = r;
+                let end = ends.last_mut().expect("a run's").get_or_insert(r);
+                if d.hours[0][r[0]] < d.hours[0][end[0]] {
+                    end[0] = r[0];
                 }
-                if d.hours[1][r] > d.hours[1][end[1]] {
-                    end[1] = r;
+                if d.hours[1][r[1]] > d.hours[1][end[1]] {
+                    end[1] = r[1];
                 }
             }
             if out.rows.len() < most {

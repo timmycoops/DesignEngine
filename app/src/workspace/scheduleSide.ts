@@ -212,7 +212,7 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
 }
 
 /** A shared input's role, as the tree lists it (0130, S2): each opens a page of its own (0132, decision 7; P3). */
-export type InputRole = 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
+export type InputRole = 'deposit' | 'dumps' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
 /** What the page shows: a part of the scenario, or a shared input on a page of its own, read through a scenario. */
 export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role: InputRole; id: string };
 let focus: Focus = { kind: 'part', part: 'settings' };
@@ -263,9 +263,9 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
   for (const listener of checkListeners) listener();
 }
 
-/** The part a check line marks: the setup's inputs and the table under Settings, the rest under their own part. */
+/** The part a check line marks: the setup's inputs, the table and where its waste goes (0139) under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
-  if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
+  if (['schedule', 'table', 'dumps', 'tips', 'releases', 'calendars', 'downtime'].includes(line.part)) return 'settings';
   // The sorts are a sheet of the Groups page (0133).
   if (line.part === 'sorts') return 'groups';
   // The sets and the shared names are what the dependencies are written with (0134).
@@ -289,7 +289,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'levers', 'cases', 'reports'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'tips', 'releases', 'levers', 'cases', 'reports'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

@@ -34,7 +34,7 @@ Until now CLAUDE.md said scheduling stays in Spry, and v1 had no scheduling. The
 1. **Scheduling comes into the product** as its own licence module, `schedule` (0098), for the medium to long term
    (months to years). Short-term operational scheduling, detailed haul networks and dumps stay in Spry. CLAUDE.md's
    scope lines change with this record. (Widened by 0125: the first year or two read by shift and day in the same
-   schedule.)
+   schedule. Widened again by 0139: dumps and worked-out hauls come in.)
 2. **Stage A first: see Spry's schedule.** Import a `.spry` project's schedule with the tables it uses (tasks, periods,
    fleet, dependencies, its data tables, which 0039 left out), and build every picture and period table against Spry's
    own answer before writing a sequencer.
@@ -81,7 +81,7 @@ Until now CLAUDE.md said scheduling stays in Spry, and v1 had no scheduling. The
     the calendar; truck-loaded digging waits when a period's hours run out, and the report says where and by how much.
     No haul or dump calculation in the first build. Worked-out haul profiles and haulage as an output come later and
     fill the same cycle time column. *Settled in 0136: trucks are shared again whenever something changes, not taken from
-    a period's pool.*
+    a period's pool. The dumps and the hauls worked out are 0139.*
 
 ### Dependencies (Dependencies plan tab)
 
@@ -125,7 +125,7 @@ Workstreams, in the tabs' order: A1 import Spry's schedule and tables; A2 event 
 by period, slider, period chart, Gantt; A4 Spry dataflows converted; B1 dependencies (D1 engine, D2 grouping, D3 leads
 and lags, D4 in the view and the schedule, D5 Spry import, D6 geometry option); B2 calendar, fleet and rates; B3
 `schedule.run`; B4 the ideal blend; B5 the campaign plan; B6 the plant and stockpiles; B7 truck haulage; B8 cases; B9
-compare; B10 reporting. Stage C (worked-out haulage, an optimiser to targets and blends, piles across the horizon,
+compare; B10 reporting. Stage C (worked-out haulage, since planned in 0139, an optimiser to targets and blends, piles across the horizon,
 size-fraction circuits, dragline detail) gets its own plan when B is in use.
 
 ## Amended 6 December: our own schedule first

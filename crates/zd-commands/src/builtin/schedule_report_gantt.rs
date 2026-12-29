@@ -104,7 +104,7 @@ fn gantt_within(run: &RunRead<'_>, line: &Timeline, most: usize) -> Result<Repor
             let mut done = vec![0.0; run.processes.len()];
             tasks.iter().for_each(|&k| done[t.process[k] as usize] += t.done[k]);
             let when = |hour: f64| line.at(hour).format("%Y-%m-%d %H:%M").to_string();
-            GanttBar { place: names[place(tasks[0])].to_vec(), start, finish, from: when(start), to: when(finish), tasks: tasks.len(), hours: tasks.iter().map(|&k| run.hours[k]).sum(), done }
+            GanttBar { place: names[place(tasks[0])].to_vec(), start, finish, from: when(start), to: when(finish), tasks: t.count(tasks.iter().copied()), hours: tasks.iter().map(|&k| run.hours[k]).sum(), done }
         };
         return Ok(ReportGantt {
             levels: run.levels[..=level].to_vec(),

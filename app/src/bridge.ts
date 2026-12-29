@@ -934,7 +934,7 @@ export const tableCsvPreview = (table: string | null, source: { path: string } |
 
 /** A schedule's part as its setup page names it: which table, or none, or one since deleted, by its last name (0120, workstream 2). */
 export interface SetupPartView {
-  part: 'table' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'levers' | 'cases' | 'reports' | 'washability' | 'surface';
+  part: 'table' | 'dumps' | 'processes' | 'equipment' | 'rates' | 'paths' | 'calendars' | 'downtime' | 'dependencies' | 'sets' | 'names' | 'groups' | 'sorts' | 'periods' | 'fields' | 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles' | 'trucks' | 'cycles' | 'tips' | 'releases' | 'levers' | 'cases' | 'reports' | 'washability' | 'surface';
   id: string | null;
   name: string | null;
   gone: boolean;
@@ -1085,7 +1085,7 @@ export interface TreeScenario {
 }
 /** An input any scenario may share, with the scenarios that read it. */
 export interface TreeInput {
-  role: 'deposit' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
+  role: 'deposit' | 'dumps' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability';
   id: string;
   name: string;
   readers: string[];

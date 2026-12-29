@@ -557,6 +557,38 @@ def a_scenario_is_read_by_name():
         assert "Base has no part haulage" in str(e), e
 
 
+def a_scenario_s_waste_goes_to_its_dumps():
+    """Dumps (0139) from Python: 100,000 BCM at 1,000 BCM/h swells to 125,000 m³. The first lift holds 100,000, so it's full
+    at 80 h and the rest is in the second by 100 h, within 1e-6 h and 0.001 m³."""
+    s = zd.Session()
+    waste = r"Scheduled\Waste\volume"
+    made = lambda name, csv: s.run("table.import", name=name, csv=csv)["outputs"][0]["id"]
+    table = made("Reserves", f"Strip,Block,{waste} (m3)\nS1,B1,100000\n")
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}])
+    dumps = made("Spoil", "Strip,Lift,room (m3)\nS1,L1,100000\nS1,L2,100000\n")
+    s.run("table.levels", table=dumps, levels=[{"name": "Strip"}, {"name": "Lift"}])
+    parts = {
+        "processes": made("Processes", f"process,field,order\nWaste dig,{waste},1\n"),
+        "rates": made("Rates", "unit,process,rate\nEX1,Waste dig,1000\n"),
+        "equipment": made("Equipment", "unit,calendar\nEX1,Site\n"),
+        "calendars": made("Calendars", "calendar,from,hours\nSite,2027-01-01,24\n"),
+    }
+    outputs = s.run("schedule.new", name="Base", table=table, **parts)["outputs"]
+    scenario = next(o["id"] for o in outputs if o["name"] == "Base")
+    s.run("schedule.set", schedule=scenario, parts={"dumps": dumps, "tips": made("Tips", "process,swell\nWaste dig,1.25\n")})
+    said = s.run("schedule.run", schedule=scenario)["messages"]
+    assert any("Dumps: 125,000 m³" in m for m in said), said
+    columns = s.output("Base")["columns"]
+    assert columns["Dump to"] == ["S1 › L1", "S1 › L2"], columns
+    assert abs(columns["Finish hour"][0] - 80) < 1e-6 and abs(columns["Finish hour"][1] - 100) < 1e-6, columns
+    assert abs(columns["Tipped"][0] - 100_000) < 1e-3 and abs(columns["Tipped"][1] - 25_000) < 1e-3, columns
+    # No dumps in Settings and it's as it was: one row, no word of a dump.
+    s.run("schedule.set", schedule=scenario, parts={"dumps": None, "tips": None})
+    s.run("schedule.run", schedule=scenario)
+    columns = s.output("Base")["columns"]
+    assert len(columns["Finish hour"]) == 1 and "Dump to" not in columns, columns
+
+
 def a_scenario_is_limited_by_its_trucks():
     """Trucks (0136) from Python: 40,000 t at 1,000 t/h from 31 January, 100 t trucks on a 30 minute cycle, so 5 wanted.
     With 4 the loader digs 0.8 of the time: 19.2 h and 19,200 t in January, done at 50 h, within 1e-6 h and 0.001 t."""
@@ -782,6 +814,7 @@ def main():
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
+    a_scenario_s_waste_goes_to_its_dumps()
     a_scenario_is_limited_by_its_trucks()
     a_scenario_is_blended()
     a_plant_needs_washability()

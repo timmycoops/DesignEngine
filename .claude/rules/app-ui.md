@@ -119,7 +119,7 @@ changes the map here first, in its own decision.
   the open scenario's page, not the tab, so a run or an edit from any page is blended with it in one undo; `blendNext`
   alone says when, and an undo must never set it off.
   Down the left the tree (0130, S2, slimmed by 0132; `ScenarioTree`, read from the engine's `schedule_tree`):
-  **Scenarios**, then the **Inputs**, shared (Deposit, Calendars, Downtime, Parameters, Surfaces, Washability; Dumps later), each with
+  **Scenarios**, then the **Inputs**, shared (Deposit, Dumps, Calendars, Downtime, Parameters, Surfaces, Washability), each with
   how many scenarios read it; a scenario picked keeps the tab open, an input picked opens its own page (no tab lit).
   Equipment (Paths opens its Across units, 0132 decision 8): its units by class down the page's left, the unit's Path,
   Processes and Specifications tabs beside them (0131, decision 11; `UnitCard`), the Path
