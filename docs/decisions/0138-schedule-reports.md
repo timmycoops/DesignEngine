@@ -169,5 +169,19 @@ table, the parameters it reads, the paths (a unit, and how many more), and a par
   workbook's. The large mine's page, over 123 years, went from 2.3 s to 0.8 s. Ticking Pit pictures there takes 3.9 s, about 1.5 s of
   it the dates, the pictures and the page, and the rest the edit and drawing it.
 
-  Known limits: the ground is in the colours the view has it in, by RL as a rule, with no key for them. A case's own pit isn't pictured,
-  only the scenario's.
+  Known limits: a case's own pit isn't pictured, only the scenario's.
+
+- **Tidied from the first sample** (branch `schedule/report-tidy`), a life of mine made with the app and looked at whole.
+  - **By pit goes by the name of its level.** A table with no level called Pit is by its top one, so its section is headed `By strip`, on the
+    page, on the Report sheet and as the workbook sheet's title, and its check says `every strip added up`. The Reports table's word and the
+    workbook sheet's name stay `By pit`, so rows already written and links from other workbooks hold.
+  - **The ground in a picture is plain**: pale, and sand where it's mined out, which the key says. Its RL colours drowned the units' out. The
+    view keeps them.
+  - **No strings in a picture.** Whatever strings were on show were drawn with the pit, and a see-through solid put them back when hidden.
+    The marks beside the sample's pit were its block polygons, and the edge of an RL band on nearly flat ground.
+  - **Wide tables fit the page.** The page is up to 1,480 pixels wide and a table no wider than it unless its figures are; where they are, the
+    total stays in sight as the periods scroll. The sample's twelve months and two quarters, and its cases, fit from a window of 1,280
+    pixels. Print is as it was.
+
+  Tests: a table of strips and one of pits, each named for its level throughout; every table on every page no wider than it. In the built
+  app: the same picture, pixel for pixel, with strings on show and off, with solids seen through or not; no RL colour in the ground.

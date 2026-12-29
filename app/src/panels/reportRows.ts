@@ -6,12 +6,15 @@ import type { BookCell, BookSheet, ReportListed } from '../bridge.ts';
 
 export const REPORT_COLUMNS = ['report', 'section', 'periods', 'year starts', 'view'];
 
+/** The section a report heads by its table's own level (`ReportsListed.by_pit`). */
+export const BY_PIT = 'By pit';
+
 /** What each section is, in a line. */
 export const SECTION_WORDS: Record<string, string> = {
   Summary: 'Finish, tonnes and strip ratio, by year',
   Physicals: 'Waste, coal, qualities and product, by period',
   Charts: 'Waste, coal and strip ratio by month',
-  'By pit': 'Waste, coal and strip ratio',
+  [BY_PIT]: 'Waste, coal and strip ratio',
   Equipment: 'What each unit dug, and its hours',
   Trucks: 'Wanted, used and waited for',
   Gantt: 'Each unit, strip by strip',

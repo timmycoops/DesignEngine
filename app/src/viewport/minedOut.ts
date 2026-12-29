@@ -2,7 +2,7 @@
 // every drop each node takes and when. A frame only sets the time; the shader lowers each vertex to its last drop by then,
 // so it plays at the solids' own rate and nothing is worked out as the date moves.
 import * as THREE from 'three/webgpu';
-import { float, Fn, If, int, ivec2, Loop, mix, positionGeometry, step, textureLoad, varying, vec2, vec3, vertexIndex } from 'three/tsl';
+import { float, Fn, If, int, ivec2, Loop, mix, positionGeometry, step, textureLoad, uniform, varying, vec3, vertexIndex } from 'three/tsl';
 import { type GroundData, groundTriangles } from './groundMath';
 import { bandsFor, colourByRl, type RlUniforms, setBands } from './rlColour';
 import { play, whenColour } from './schedulePlay';
@@ -20,6 +20,12 @@ function pairTable(count: number, pair: (k: number) => [number, number]): THREE.
   t.needsUpdate = true;
   return t;
 }
+
+/** The ground in a picture, pale so every unit's colour reads on it, and where it's dug, a sand that shows the pit's edge. */
+const PLAIN_GROUND = 0xffffff;
+const PLAIN_DUG = 0xe2c48f;
+/** The dug ground as it comes out lit, for a picture's key. */
+export const MINED_OUT_KEY = '#b19d76';
 
 /** Every how many nodes the ground can be drawn at, the finest first (decision 0097): the coarser ones for far off, where a
  * cell is less than a couple of pixels. */
@@ -61,6 +67,7 @@ export class MinedOutGround {
   private readonly meshes: THREE.Mesh[];
   private readonly firsts: THREE.DataTexture;
   private readonly drops: THREE.DataTexture;
+  private readonly plain = uniform(0);
 
   /** `key` names what it was worked out from; `surface` is the starting surface it stands in for. */
   constructor(readonly key: string, readonly surface: string, readonly data: GroundData, originZ: number, offset: { factor: number; units: number }) {
@@ -70,11 +77,13 @@ export class MinedOutGround {
     this.drops = pairTable(data.dropStart.length, (k) => [data.dropStart[k], data.dropZ[k]]);
     const material = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, side: THREE.DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: offset.factor, polygonOffsetUnits: offset.units });
     material.forceSinglePass = true;
-    const { height, dug } = this.lower(material);
+    const { height, dug, gone } = this.lower(material);
     const rl: RlUniforms = colourByRl(material, 0xffffff, height);
     // In the Progress look, ground dug by now in the colour of when, as its blocks were.
     const byWhen = step(float(0.5), play.colourBy).mul(float(1).sub(step(float(1.5), play.colourBy)));
     material.colorNode = mix(material.colorNode as unknown as THREE.Node<'vec3'>, whenColour(dug), byWhen.mul(step(float(0), dug)));
+    const plain = mix(uniform(new THREE.Color(PLAIN_GROUND)), uniform(new THREE.Color(PLAIN_DUG)), step(float(0.02), gone));
+    material.colorNode = mix(material.colorNode as unknown as THREE.Node<'vec3'>, plain as unknown as THREE.Node<'vec3'>, this.plain);
     this.meshes = geometries.map((geometry, k) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;
@@ -88,6 +97,11 @@ export class MinedOutGround {
     this.group.visible = false;
     Object.assign(this.group.userData, { triangles: this.triangles, rl, zRange: range, meanZ: range ? (range[0] + range[1]) / 2 : 0 });
     this.group.add(...this.meshes);
+  }
+
+  /** Plain in place of its RLs, for a picture the solids are to stand out in, or as it was. */
+  setPlain(on: boolean): void {
+    this.plain.value = on ? 1 : 0;
   }
 
   /** The ground's box, down to its lowest drop. */
@@ -106,9 +120,9 @@ export class MinedOutGround {
   }
 
   /** Lowers each vertex to the play's time, once a vertex; the height it's at and when it was last dug (-1 for not yet), for
-   * the pixels. Its last drop by now is found by halving its list, in the steps the longest list takes: a column of the
+   * the pixels, and whether it has been: above 0 anywhere on a cell with a corner dug, even one dug at hour 0. Its last drop by now is found by halving its list, in the steps the longest list takes: a column of the
    * large mine has one a seam and parting. */
-  private lower(material: THREE.NodeMaterial): { height: THREE.Node<'float'>; dug: THREE.Node<'float'> } {
+  private lower(material: THREE.NodeMaterial): { height: THREE.Node<'float'>; dug: THREE.Node<'float'>; gone: THREE.Node<'float'> } {
     const { first } = this.data;
     let longest = 1;
     for (let n = 0; n + 1 < first.length; n++) longest = Math.max(longest, first[n + 1] - first[n]);
@@ -134,11 +148,11 @@ export class MinedOutGround {
           });
         });
       });
-      return vec2(z, dug);
+      return vec3(z, dug, step(float(0), dug));
     })();
     material.positionNode = vec3(positionGeometry.x, positionGeometry.y, at.x);
     const passed = varying(at);
-    return { height: passed.x as unknown as THREE.Node<'float'>, dug: passed.y as unknown as THREE.Node<'float'> };
+    return { height: passed.x as unknown as THREE.Node<'float'>, dug: passed.y as unknown as THREE.Node<'float'>, gone: passed.z as unknown as THREE.Node<'float'> };
   }
 
   dispose(): void {

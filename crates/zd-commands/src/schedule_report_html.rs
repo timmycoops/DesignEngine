@@ -35,15 +35,15 @@ const PITS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#f47230", 
 const STYLE: &str = r#"
 :root{color-scheme:light;--ink:#1b1f24;--mut:#5d6570;--line:#e3e6ea;--rule:#aab1bb;--ok:#1e7b45;--bad:#b3261e}
 *{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
-main{max-width:1240px;margin:0 auto;padding:28px 32px 48px}
+main{max-width:1480px;margin:0 auto;padding:28px 32px 48px}
 h1{font-size:27px;line-height:1.15;margin:2px 0 6px}h2{font-size:17px;margin:34px 0 8px}h3{font-size:13.5px;margin:0 0 4px}p{margin:0 0 8px;max-width:85ch}
 .mut{color:var(--mut);font-size:12.5px}.bar{border-radius:7px;padding:9px 14px;margin:12px 0 0;background:#fbeccb;color:#5d3d00;font-size:13.5px}.bar.bad{background:#fbe4e2;color:#7d1710}.bar.note{background:#f1f3f5;color:#3c434b}
 .top{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px 28px;border-top:2px solid var(--ink);margin-top:18px;padding-top:12px}
 .top b{display:block;font-size:25px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums}.top small{color:var(--mut);font-size:12.5px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-th,td{padding:3px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th,td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{font-size:12px;font-weight:600;color:var(--mut);border-bottom-color:var(--rule)}
-th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#fff;padding-left:0;min-width:210px}.on th:first-child,.on td:first-child{min-width:0}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#fff;padding-left:0;min-width:180px}.on th:first-child,.on td:first-child{min-width:0}
 td span{color:var(--mut);margin-left:6px;font-weight:400}tr.g td{padding-top:11px;font-weight:600;border-bottom-color:var(--rule)}tr.s td,td.t{font-weight:600}
 .l{text-align:left!important}.duo{display:flex;flex-wrap:wrap;gap:18px 48px;align-items:flex-start}.ok{color:var(--ok);font-weight:600}.no{color:var(--bad);font-weight:600}.paper{display:none}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:24px 32px}.charts.long{grid-template-columns:minmax(0,1fr)}
@@ -52,7 +52,9 @@ svg{display:block;width:100%;height:auto}svg text{font:11px "Segoe UI",system-ui
 @page{size:landscape;margin:12mm}
 .end{margin-top:28px}
 svg .in{fill:#1b1f24}.pits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:20px 24px}.pits figure{margin:0}.pits img{display:block;width:100%;height:auto;border:1px solid var(--line)}.pits figcaption{margin-top:4px}
-td.wrap{white-space:normal;text-align:left;min-width:260px}
+td.wrap{white-space:normal;text-align:left;min-width:220px}
+@media screen{.scroll .t{position:sticky;right:0;background:#fff;box-shadow:-2px 0 var(--rule)}}
+@media screen and (max-width:700px){main{padding:18px 16px 32px}th:first-child,td:first-child{min-width:112px;max-width:112px;white-space:normal}td.wrap{min-width:180px}}
 @media print{.end{margin-top:8px;max-width:none;font-size:11px}main{max-width:none;padding:0}body{font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:22px}h2{margin-top:20px;break-after:avoid}
 .screen,details{display:none}.paper{display:block}.scroll{overflow:visible}.pits{grid-template-columns:1fr 1fr;gap:12px 16px}figure{break-inside:avoid}.paper table{table-layout:fixed;margin-bottom:14px}table{font-size:10.5px}th{font-size:10px}th,td{padding:2px 5px}
 th:first-child,td:first-child{position:static;min-width:0}.paper td:first-child{overflow:hidden;text-overflow:ellipsis}thead{display:table-header-group}tr,tbody,.chart,.bar,.top{break-inside:avoid}.any tbody{break-inside:auto}.top{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr;gap:16px}.top b{font-size:19px}.charts{gap:14px 24px;grid-template-columns:1fr 1fr}.charts.long{grid-template-columns:minmax(0,1fr)}}
@@ -192,7 +194,7 @@ pub fn page(v: &ScheduleReportView, made: &PageMade) -> String {
             ReportSection::Summary => summary(&mut h, v),
             ReportSection::Physicals => sheet(&mut h, "Physicals", "physicals", &v.physicals),
             ReportSection::Charts => charts(&mut h, v),
-            ReportSection::ByPit => sheet(&mut h, "By pit", "pits", &v.pits),
+            ReportSection::ByPit => sheet(&mut h, &section.heading(&v.pits_by), "pits", &v.pits),
             ReportSection::Equipment => sheet(&mut h, "Equipment", "equipment", &v.equipment),
             ReportSection::Trucks => sheet(&mut h, "Trucks", "trucks", &v.trucks),
             ReportSection::Checks => checks(&mut h, v),
@@ -275,24 +277,27 @@ fn summary(h: &mut String, v: &ScheduleReportView) {
 
 fn sheet(h: &mut String, title: &str, id: &str, s: &ReportSheet) {
     let rows: Vec<&ReportRow> = s.rows.iter().filter(|r| !r.behind).collect();
-    let _ = write!(h, "<section><h2>{title}</h2>");
+    let _ = write!(h, "<section><h2>{}</h2>", esc(title));
     table(h, id, s, &rows, true);
     h.push_str("</section>");
 }
 
-/// A sheet's rows as a table that scrolls on a screen, and in blocks of periods on paper where it's too wide for one.
+/// A sheet's rows as a table that scrolls on a screen where its figures don't fit, its total staying in sight,
+/// and in blocks of periods on paper where it's too wide for one.
 fn table(h: &mut String, id: &str, s: &ReportSheet, rows: &[&ReportRow], grouped: bool) {
     let n = s.labels.len();
     let how: Vec<Shown> = rows.iter().map(|r| shown(r)).collect();
     let one = |h: &mut String, periods: std::ops::Range<usize>, total: bool| {
-        // Every column the same width, so a short block lines up with those above it and a short table isn't spread out.
+        // Every column the same width, so a short block lines up with those above it and a short table isn't spread out; a long
+        // one is no wider than the page unless its figures are.
         let across = periods.len() + usize::from(total);
-        let _ = write!(h, "<table data-sheet=\"{id}\" style=\"width:{}%\"><colgroup><col style=\"width:{}%\"></colgroup><thead><tr><th></th>", 22 + 6 * across, 2200 / (22 + 6 * across));
+        let wide = 22 + 6 * across;
+        let _ = write!(h, "<table data-sheet=\"{id}\" style=\"width:{}%\"><colgroup><col style=\"width:{}%\"></colgroup><thead><tr><th></th>", wide.min(100), 2200 / wide);
         for p in periods.clone() {
             let _ = write!(h, "<th title=\"{} to {}\">{}</th>", day(&s.from[p]), day(&s.to[p]), esc(&s.labels[p]));
         }
         // A body a group, which paper keeps on one page.
-        h.push_str(if total { "<th>Total</th></tr></thead><tbody>" } else { "</tr></thead><tbody>" });
+        h.push_str(if total { "<th class=\"t\">Total</th></tr></thead><tbody>" } else { "</tr></thead><tbody>" });
         let mut group = "";
         for (r, how) in rows.iter().zip(&how) {
             if grouped && r.group != group {
@@ -300,7 +305,7 @@ fn table(h: &mut String, id: &str, s: &ReportSheet, rows: &[&ReportRow], grouped
                     h.push_str("</tbody><tbody>");
                 }
                 group = &r.group;
-                let _ = write!(h, "<tr class=\"g\"><td>{}</td>{}</tr>", esc(group), "<td></td>".repeat(across));
+                let _ = write!(h, "<tr class=\"g\"><td>{}</td>{}{}</tr>", esc(group), "<td></td>".repeat(periods.len()), if total { "<td class=\"t\"></td>" } else { "" });
             }
             let sum = if matches!(r.made, RowMade::Sum { .. }) { " class=\"s\"" } else { "" };
             let _ = write!(h, "<tr{sum} data-row=\"{}\"><td>{}<span>{}</span></td>", esc(&r.id), esc(&r.name), esc(&how.unit));

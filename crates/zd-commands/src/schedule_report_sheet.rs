@@ -8,7 +8,7 @@ use serde::Serialize;
 use zd_core::{ObjectId, Project};
 use zd_sched::{ReportBy, YearStart};
 
-use crate::builtin::{PictureAt, ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports};
+use crate::builtin::{PictureAt, ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, pits_by, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, scheduled_levels};
 use crate::report::{file_safe, now_ms, reports_folder, reports_named, write_report_file};
 use crate::schedule_report_html::{PageMade, page};
 use crate::{CommandError, Session};
@@ -47,6 +47,8 @@ pub struct ReportsListed {
     pub own: bool,
     pub reports: Vec<ReportListed>,
     pub sections: Vec<&'static str>,
+    /// What the section by pit is headed: `By strip` where the table's top level is a strip.
+    pub by_pit: String,
     pub by: Vec<&'static str>,
     pub years: Vec<&'static str>,
 }
@@ -74,11 +76,13 @@ pub fn schedule_reports_listed(project: &Project, schedule: ObjectId) -> Result<
     if !own {
         reports.push(ReportRows::first());
     }
+    let levels = scheduled_levels(project, schedule);
     let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), view: r.view, name: r.name };
     Ok(ReportsListed {
         own,
         reports: reports.into_iter().map(listed).collect(),
         sections: ReportSection::ALL.map(ReportSection::words).to_vec(),
+        by_pit: ReportSection::ByPit.heading(&pits_by(&levels)),
         by: ReportBy::ALL.map(ReportBy::words).to_vec(),
         years: [YearStart::January, YearStart::July].map(YearStart::words).to_vec(),
     })
@@ -93,7 +97,7 @@ impl<T> ReportPreview<T> {
     pub(crate) fn of(view: &ScheduleReportView, made: T) -> Self {
         ReportPreview {
             made,
-            left_out: view.left_out.iter().map(|l| NotThere { section: l.words, why: l.why.clone() }).collect(),
+            left_out: view.left_out.iter().map(|l| NotThere { section: l.section.words(), why: l.why.clone() }).collect(),
             changed: view.changed.iter().map(|c| c.said.clone()).collect(),
         }
     }

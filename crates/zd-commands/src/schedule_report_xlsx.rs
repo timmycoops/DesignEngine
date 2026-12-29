@@ -976,7 +976,13 @@ fn workbook(v: &ScheduleReportView, t: &ReportTasks, made: &PageMade, rows_a_she
     }
     for p in &sheets {
         let mut page = Page::new(book.add_worksheet(), upto);
-        begin(&mut page, p.name, if p.name == "Monthly" { "Physicals by month" } else { p.name }, &of, old, &l)?;
+        // A sheet keeps its name whatever its table's levels are called, so another workbook can link to it.
+        let title = match p.name {
+            "Monthly" => "Physicals by month".into(),
+            "By pit" => ReportSection::ByPit.heading(&v.pits_by),
+            name => name.to_string(),
+        };
+        begin(&mut page, p.name, &title, &of, old, &l)?;
         periods(&mut page, p, &l)?;
         kept.push(page.kept);
     }

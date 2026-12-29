@@ -131,7 +131,7 @@ fn a_picture_says_how_much_is_dug() {
     let mut s = session();
     let id = mine(&mut s);
     let none = report(&s, id, &ReportAsk::default());
-    assert_eq!(none.left_out.iter().map(|l| (l.words, l.why.as_str())).collect::<Vec<_>>(), [("Pit pictures", "only the app can take them, from its Report sheet"), ("Cases", "the scenario has none")]);
+    assert_eq!(none.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect::<Vec<_>>(), [("Pit pictures", "only the app can take them, from its Report sheet"), ("Cases", "the scenario has none")]);
     let v = report(&s, id, &taken(&none));
     assert!(v.sections.contains(&ReportSection::Pictures));
     assert_eq!(v.pictures.iter().map(|p| (p.day.as_str(), p.dug, p.of, p.by.as_str())).collect::<Vec<_>>(), [("2027-06-30", 1, 4, "Block"), ("2027-07-25", 4, 4, "Block")]);

@@ -1546,6 +1546,8 @@ export interface ReportsListed {
   own: boolean;
   reports: ReportListed[];
   sections: string[];
+  /** What its By pit section is headed: `By strip` where its table's top level is a strip. */
+  by_pit: string;
   by: string[];
   years: string[];
 }
