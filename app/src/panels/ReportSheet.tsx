@@ -14,7 +14,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { onReportLook, reportLook, setReportLook } from '@/workspace/reportSheet';
 import { alike, Box, partOf, rowsFor } from './blendKit';
-import { added, byWords, cellName, changed, copied, freeName, gridOf, holds, letters, listed, moved, REPORT_COLUMNS, rowsSaid, runsOn, SECTION_WORDS, ticked, written, yearWords } from './reportRows';
+import { added, BY_PIT, byWords, cellName, changed, copied, freeName, gridOf, holds, letters, listed, moved, REPORT_COLUMNS, rowsSaid, runsOn, SECTION_WORDS, ticked, written, yearWords } from './reportRows';
 import { PICTURES, type PitNow, reportPictures } from './reportPictures';
 import type { BlendHeld } from './ScheduleBlend';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
@@ -249,7 +249,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
             <Box value={report.name} label="The report's name, as its files have it" numeric={false} onCommit={rename} />
           </div>
         </section>
-        <Sections report={report} all={list.sections} workbook={look.shown === 'workbook'} left={said?.left_out ?? []} onTick={(s, on) => edit((r, now) => ({ sections: ticked(r.sections, now.sections, s, on) }), `${s} ${on ? 'goes in' : 'left out of'} ${report.name}`)} onMove={(s, by) => edit((r) => ({ sections: moved(r.sections, s, by) }), `${s} moved ${by < 0 ? 'up' : 'down'}`)} />
+        <Sections report={report} all={list.sections} byPit={list.by_pit} workbook={look.shown === 'workbook'} left={said?.left_out ?? []} onTick={(s, on) => edit((r, now) => ({ sections: ticked(r.sections, now.sections, s, on) }), `${s} ${on ? 'goes in' : 'left out of'} ${report.name}`)} onMove={(s, by) => edit((r) => ({ sections: moved(r.sections, s, by) }), `${s} moved ${by < 0 ? 'up' : 'down'}`)} />
         <Made files={files} saved={saved} say={say} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -279,7 +279,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
 }
 
 /** What goes in, in order: each ticked or not, and moved past the next one that is. */
-function Sections({ report, all, workbook, left, onTick, onMove }: { report: ReportListed; all: string[]; workbook: boolean; left: ReportPreview<unknown>['left_out']; onTick: (section: string, on: boolean) => void; onMove: (section: string, by: -1 | 1) => void }) {
+function Sections({ report, all, byPit, workbook, left, onTick, onMove }: { report: ReportListed; all: string[]; byPit: string; workbook: boolean; left: ReportPreview<unknown>['left_out']; onTick: (section: string, on: boolean) => void; onMove: (section: string, by: -1 | 1) => void }) {
   return (
     <section className="flex flex-col gap-0.5" data-slot="report-sections" data-in={report.sections.join()}>
       <h3 className="px-2 pb-1 font-semibold text-muted-foreground">What goes in, in this order</h3>
@@ -287,11 +287,12 @@ function Sections({ report, all, workbook, left, onTick, onMove }: { report: Rep
       {listed(report.sections, all).map(({ section, on }) => {
         const why = on ? left.find((l) => l.section === section)?.why : undefined;
         const at = report.sections.indexOf(section);
+        const headed = section === BY_PIT ? byPit : section;
         return (
           <div key={section} className="group flex items-start gap-1 rounded px-2 py-1 hover:bg-accent/60" data-slot="report-section" data-section={section} data-on={on ? 'yes' : 'no'} data-left={why ?? ''}>
-            <Check className="min-w-0 flex-1 items-start" checked={on} onChange={(next) => onTick(section, next)} label={section} slot="report-tick">
+            <Check className="min-w-0 flex-1 items-start" checked={on} onChange={(next) => onTick(section, next)} label={headed} slot="report-tick">
               <span className="min-w-0">
-                <span className={cn('block font-medium', !on && 'text-muted-foreground')}>{section}</span>
+                <span className={cn('block font-medium', !on && 'text-muted-foreground')}>{headed}</span>
                 <span className={cn('block', why ? 'text-warning' : 'text-muted-foreground')}>{why ? `Left out: ${why}` : SECTION_WORDS[section]}</span>
               </span>
             </Check>

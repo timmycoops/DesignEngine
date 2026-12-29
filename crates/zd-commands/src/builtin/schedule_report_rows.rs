@@ -58,6 +58,14 @@ impl ReportSection {
         }
     }
 
+    /// As a report heads it: by pit goes by the name of the level it's at, in lower case.
+    pub fn heading(self, pits_by: &str) -> String {
+        match self {
+            ReportSection::ByPit => format!("By {pits_by}"),
+            _ => self.words().into(),
+        }
+    }
+
     fn read(words: &str) -> Option<ReportSection> {
         ReportSection::ALL.into_iter().find(|s| s.words().eq_ignore_ascii_case(words))
     }

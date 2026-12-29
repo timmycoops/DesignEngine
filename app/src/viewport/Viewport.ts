@@ -750,7 +750,7 @@ export class Viewport {
 
   /**
    * The pit as the run played has it at `hour`, from `from`, as a JPEG's data URL (0138, RP5): the layers on show in the Mining
-   * look on white, whatever the view itself has, with no outline, route or mark over them; `ghost` leaves the dug blocks in, pale.
+   * look on white, whatever the view itself has, the ground plain, with no string, outline, route or mark over them; `ghost` leaves the dug blocks in, pale.
    * Drawn on the view's own canvas at the
    * picture's size and read in one go, then all of it put back, so nothing is seen of it.
    */
@@ -778,14 +778,15 @@ export class Viewport {
     const background = this.scene.background;
     const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach] as { value: number }[];
     const held = uniforms.map((u) => u.value);
-    const over = [this.outlines?.lines, this.route].filter((o): o is NonNullable<typeof o> => !!o?.visible);
+    const over = this.overlay.visible;
     try {
       this.pictured = camera;
       setPlayLook(ghost ? { ...PLAY_LOOKS.mining, done: 'ghost' } : PLAY_LOOKS.mining);
       setPlaySpeed(0);
       play.reach.value = 0;
       play.now.value = hour;
-      for (const o of over) o.visible = false;
+      this.overlay.visible = false;
+      this.ground?.setPlain(true);
       this.scene.background = new THREE.Color(0xffffff);
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(PICTURE.width, PICTURE.height, false);
@@ -795,7 +796,8 @@ export class Viewport {
     } finally {
       this.pictured = null;
       uniforms.forEach((u, k) => (u.value = held[k]));
-      for (const o of over) o.visible = true;
+      this.overlay.visible = over;
+      this.ground?.setPlain(false);
       this.scene.background = background;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(size.x, size.y);
@@ -1612,10 +1614,10 @@ export class Viewport {
   /**
    * Draws the scene as it stands with the camera in use. Strings, handles and markers draw over everything,
    * in the solid pass; a see-through surface comes after that and would dim them, so with one on show they're
-   * drawn again on top, in a pass of their own.
+   * drawn again on top, in a pass of their own; hidden, as in a picture, they stay so.
    */
   draw(): void {
-    if (this.orderSeeThrough() === 0 || !this.content.visible || this.overlay.children.length === 0) {
+    if (this.orderSeeThrough() === 0 || !this.content.visible || !this.overlay.visible || this.overlay.children.length === 0) {
       this.renderer.render(this.scene, this.camera);
       return;
     }

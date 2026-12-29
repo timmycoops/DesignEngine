@@ -37,6 +37,21 @@ async function seen(url: string): Promise<{ width: number; height: number; inked
   return { width: canvas.width, height: canvas.height, inked: Number((inked / (data.length / 4)).toFixed(3)), box, canvas };
 }
 
+/** How many of two pictures' pixels differ by more than a JPEG's own rounding, and the box they're in. */
+async function apart(a: string, b: string): Promise<{ pixels: number; box: number[] }> {
+  const [x, y] = [await seen(a), await seen(b)];
+  const [p, q] = [x, y].map((s) => s.canvas.getContext('2d')!.getImageData(0, 0, s.width, s.height).data);
+  let pixels = 0;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < p.length; k += 4) {
+    if (Math.max(Math.abs(p[k] - q[k]), Math.abs(p[k + 1] - q[k + 1]), Math.abs(p[k + 2] - q[k + 2])) <= 8) continue;
+    pixels++;
+    const [i, j] = [(k / 4) % x.width, Math.floor(k / 4 / x.width)];
+    [box[0], box[1], box[2], box[3]] = [Math.min(box[0], i), Math.min(box[1], j), Math.max(box[2], i), Math.max(box[3], j)];
+  }
+  return { pixels, box };
+}
+
 export async function checkReportPictures(viewport: Viewport, path: string, log: (line: string) => void, show: (summary: ProjectSummary) => Promise<void> | undefined, dock: () => DockviewApi | null, pictures: boolean) {
   const results: Record<string, unknown> = {};
   const failed: string[] = [];
@@ -198,6 +213,34 @@ export async function checkReportPictures(viewport: Viewport, path: string, log:
     await writePicture('book-gantt', await windowPicture(viewport));
   }
 
+  // ---- Strings on show stay out of them, a solid seen through or not
+  const lines = project.layers.find((l) => l.name === '7 block polygons');
+  if (lines) {
+    await press('[data-slot="report-shown"] button:first-of-type');
+    await until(() => images().length === days.length);
+    const [none, from] = [images().map((i) => i.src), viewport.wholePit()!];
+    const plain = viewport.takePicture(from, days[0].hour);
+    await show(await setLayerVisible(lines.id, true));
+    for (let k = 0; k < 4; k++) await viewport.nextFrame();
+    expect('the block polygons are on show in the view', viewport.overlay.visible && viewport.overlay.children.some((c) => c.visible));
+    const over = viewport.takePicture(from, days[0].hour);
+    // By their pixels: the same drawing twice can round a few of them another way.
+    const same = async (what: string, a: string, b: string) => {
+      const by = await apart(a, b);
+      expect(what, by.pixels === 0, by);
+    };
+    await same('and in none of the pictures', over, plain);
+    const seenThrough = viewport.content.children.filter((c) => c.visible && !c.userData.seeThrough);
+    for (const c of seenThrough) c.userData.seeThrough = true;
+    const through = viewport.takePicture(from, days[0].hour);
+    for (const c of seenThrough) c.userData.seeThrough = false;
+    await same('nor with the solids seen through', through, plain);
+    await show(await setLayerVisible(lines.id, false));
+    await still();
+    await until(() => images().length === days.length);
+    for (const [k, i] of images().entries()) await same(`with them off again picture ${k + 1} is as it was`, i.src, none[k]);
+  }
+
   // ---- With a starting surface: given the topography the solids were cut from where it has none, its ground is in every picture
   const topo = project.objects.find((o) => o.kind === 'grid' && /^topo/i.test(o.name));
   if (results.ground === 'none' && topo) {
@@ -210,6 +253,18 @@ export async function checkReportPictures(viewport: Viewport, path: string, log:
     await still();
     expect('and none is pale blocks', !q<HTMLIFrameElement>('[data-slot="report-page"]')?.contentDocument?.querySelector('#pictures .key')?.textContent?.includes('Dug'));
     expect('the ground is off the view again as it was', JSON.stringify([viewport.groundShown !== null, play.ground.value === 1]) === JSON.stringify([q('[data-slot="schedule-timeline"]')?.dataset.ground === 'shown', q('[data-slot="schedule-timeline"]')?.dataset.ground === 'shown']), [viewport.groundShown !== null, play.ground.value, q('[data-slot="schedule-timeline"]')?.dataset.ground]);
+    // All dug at the finish, so there's only ground: pale, and sand where it's dug, with none of the RLs' reds and blues.
+    const finish = await seen(images()[days.length - 1].src);
+    const { data } = finish.canvas.getContext('2d')!.getImageData(0, 0, finish.width, finish.height);
+    let strongest = 0;
+    let darkest = 255;
+    for (let k = 0; k < data.length; k += 4) {
+      strongest = Math.max(strongest, Math.max(data[k], data[k + 1], data[k + 2]) - Math.min(data[k], data[k + 1], data[k + 2]));
+      darkest = Math.min(darkest, data[k], data[k + 1], data[k + 2]);
+    }
+    results.ground_colour = { strongest, darkest };
+    expect('the ground is plain', strongest <= 80, results.ground_colour);
+    expect('and its key says what the sand is', !!q<HTMLIFrameElement>('[data-slot="report-page"]')?.contentDocument?.querySelector('#pictures .key')?.textContent?.includes('Mined out'));
     if (pictures) for (const [k, i] of images().entries()) await writePicture(`ground-${k + 1}`, (await seen(i.src)).canvas.toDataURL('image/png'));
     results.ground_kb = images().map((i) => Math.round((i.src.length * 0.75) / 1024));
   }

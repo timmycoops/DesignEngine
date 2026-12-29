@@ -4,6 +4,7 @@
  */
 import { type PictureAt, type ProjectSummary, type ReportListed, type ReportPictures, scheduleReportDays, scheduleStartingSurface } from '@/bridge';
 import { type PictureView, readView } from '@/viewport/pictureView';
+import { MINED_OUT_KEY } from '@/viewport/minedOut';
 import { PLAY_COLOURS } from '@/viewport/schedulePlay';
 import type { Viewport } from '@/viewport/Viewport';
 import type { Played } from '@/workspace/context';
@@ -77,6 +78,7 @@ export async function reportPictures(schedule: string, report: ReportListed, pit
   }
   const key = digging(played, days);
   if (days.some(pale)) key.push({ words: 'Dug (with no starting surface, the ground left can’t be shown)', colour: GHOST });
+  if (onGround) key.push({ words: 'Mined out', colour: MINED_OUT_KEY });
   const pictures = { each, key, none: null };
   kept = { of, run: played.results, pictures };
   return pictures;

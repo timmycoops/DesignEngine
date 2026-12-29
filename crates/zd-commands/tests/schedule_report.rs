@@ -7,8 +7,9 @@ mod workbook;
 use serde_json::json;
 use zd_commands::Session;
 use zd_commands::builtin::{ReportAsk, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, schedule_blend_view, schedule_ran_at, schedule_report, schedule_reports, schedule_results, schedule_run_state, schedule_setup};
+use zd_commands::schedule_report_sheet::schedule_reports_listed;
 use zd_core::{Body, ObjectId};
-use workbook::{Book, sheet_is};
+use workbook::{Book, Val, sheet_is};
 
 const COAL: &str = "Scheduled\\Coal\\tonnes";
 const ASH: &str = "Scheduled\\Coal\\ash";
@@ -158,7 +159,7 @@ fn a_small_mine_comes_to_what_it_does_by_hand() {
     is(&v.equipment, "LD1", "Hours worked", &some(&[0.0, 624.0, 96.0]), Some(720.0), 1e-3);
 
     assert_eq!((v.end.as_str(), v.tasks, v.changed.len(), v.said.len()), ("2027-08-05 00:00", 4, 0, 0));
-    assert_eq!(v.left_out.iter().map(|l| (l.words, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks")]);
+    assert_eq!(v.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks")]);
     assert!(!v.sections.contains(&ReportSection::Trucks) && v.sections.len() == 7);
     assert!(v.checks.iter().all(|c| c.ok) && v.checks.len() == 11, "{:?}", v.checks);
     assert_eq!(v.read.iter().map(|r| (r.part, r.name.as_str())).take(3).collect::<Vec<_>>(), [("Deposit", "Reserves"), ("Processes", "Processes"), ("Rates", "Rates")]);
@@ -222,6 +223,41 @@ fn months_quarters_and_years_come_to_the_same_totals() {
     }
 }
 
+/// A table with no pit level is by its top one, and says so: 30,000 BCM from strip S1 and 10,000 from S2, 40,000 between them.
+/// By pit where it has that level, wherever it's at; and the section is `By pit` in the rows and as a sheet's name either way.
+#[test]
+fn by_pit_goes_by_the_name_of_the_level_it_s_at() {
+    let mut s = session();
+    let pits = mine(&mut s);
+    run(&mut s, pits);
+    let t = import(&mut s, "Strips", &format!("Strip,Block,{WASTE} (bcm)\nS1,B1,30000\nS2,B1,10000\n"));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }] })).unwrap();
+    let processes = import(&mut s, "Strip processes", &format!("process,field,order,digs\nPrestrip,{WASTE},1,yes\n"));
+    let rates = import(&mut s, "Strip rates", "unit,process,rate\nEX1,Prestrip,1000\n");
+    let equipment = import(&mut s, "Strip equipment", "unit,calendar\nEX1,Site\n");
+    let calendars = import(&mut s, "Strip calendars", "calendar,from,hours\nSite,2027-06-16,24\n");
+    s.run("schedule.new", json!({ "name": "By its strips", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let strips = named(&s, "By its strips");
+    run(&mut s, strips);
+
+    for (id, level, other) in [(pits, "pit", "strip"), (strips, "strip", "pit")] {
+        let v = by(&s, id, "months", "July");
+        assert_eq!((v.pits_by.as_str(), v.sections.contains(&ReportSection::ByPit)), (level, true));
+        assert_eq!(schedule_reports_listed(s.project(), id).unwrap().by_pit, format!("By {level}"));
+        assert_eq!(schedule_reports_listed(s.project(), id).unwrap().sections[3], "By pit");
+        let check = v.checks.iter().find(|c| c.said == format!("Waste: every {level} added up, against what was dug")).unwrap();
+        assert!(check.ok && !v.checks.iter().any(|c| c.said.contains(&format!("every {other}"))));
+        let ask = ReportAsk { by: Some("months".into()), ..ReportAsk::default() };
+        let html = s.schedule_report_page(id, &ask, 600).unwrap();
+        assert!(html.contains(&format!("<h2>By {level}</h2>")) && !html.contains(&format!("<h2>By {other}</h2>")));
+        let book = Book::read(&s.schedule_report_workbook(id, &ask, 600).unwrap());
+        assert!(book.names.iter().any(|n| n == "By pit") && book.stored("By pit", (1, 1)) == Val::S(format!("By {level}")), "{:?}", book.stored("By pit", (1, 1)));
+    }
+    let v = by(&s, strips, "months", "July");
+    is(&v.pits, "S1", "Waste", &some(&[30_000.0]), Some(30_000.0), 1e-3);
+    is(&v.pits, "S2", "Waste", &some(&[10_000.0]), Some(10_000.0), 1e-3);
+}
+
 /// The mine of `schedule_trucks.rs`: a loader that keeps 5 trucks busy has 4 for the first 48 h from 31 January and 5 for the
 /// last 1.6. A day of it is January's: 96 truck hours there, all used, and 4.8 h of the loader's waited, 24 truck hours short.
 /// February has as much again and 8 more; over the run it's 200 there, all used, 48 short and 9.6 h waited.
@@ -248,8 +284,8 @@ fn trucks_come_to_what_they_do_by_hand() {
     is(&v.trucks, "793F", "Share of them used", &some(&[100.0, 100.0]), Some(100.0), 1e-6);
     is(&v.trucks, "793F", "Trucks it has", &some(&[4.0, 104.0 / 25.6]), None, 1e-6);
     is(&v.trucks, "Waited for trucks", "LD1", &some(&[4.8, 4.8]), Some(9.6), 1e-3);
-    let left: Vec<_> = v.left_out.iter().map(|l| (l.words, l.why.as_str())).collect();
-    assert_eq!(left, [("By pit", "all of it is in one strip")]);
+    let left: Vec<_> = v.left_out.iter().map(|l| (l.words.as_str(), l.why.as_str())).collect();
+    assert_eq!(left, [("By strip", "all of it is in one strip")]);
     assert!(!v.physicals.rows.iter().any(|r| r.name == "Strip ratio"), "it digs no waste");
     totals_are_their_formulas(&v.trucks);
 }
@@ -537,6 +573,12 @@ fn reads_as(cell: &str, unit: &str, want: Option<f64>) {
 fn page_has(html: &str, id: &str, sheet: &ReportSheet, shown: impl Fn(&ReportRow) -> bool) -> usize {
     let rows: Vec<&ReportRow> = sheet.rows.iter().filter(|r| !r.behind && shown(r)).collect();
     let all = tables(html, id);
+    // No wider than the page of itself, and with a total that can stay in sight.
+    for t in html.split(&format!("<table data-sheet=\"{id}\"")).skip(1) {
+        let wide: usize = between(t, "style=\"width:", "%").parse().unwrap();
+        assert!(wide <= 100, "{id} is {wide} % of the page");
+    }
+    assert!(html.split(&format!("<table data-sheet=\"{id}\"")).nth(1).unwrap().contains("<th class=\"t\">Total</th>"), "{id}");
     let screen = &all[0];
     assert_eq!(screen.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), "{id}");
     for ((_, unit, cells), r) in screen.iter().zip(&rows) {

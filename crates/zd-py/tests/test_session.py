@@ -623,7 +623,7 @@ def a_scenario_is_limited_by_its_trucks():
     assert report["physicals"]["labels"] == ["Jan 27", "Feb 27"] and dug["how"] == "adds" and "strip ratio" not in rows, report["physicals"]
     assert abs(dug["values"][0] - 19_200) < 1e-3 and abs(dug["total"] - 40_000) < 1e-3, dug
     assert report["changed"] == [] and report["ran_at"] and all(c["ok"] for c in report["checks"]), report
-    assert s.report("Base")["by"] == "months then quarters" and s.report("Base")["left_out"][0]["words"] == "By pit"
+    assert s.report("Base")["by"] == "months then quarters" and s.report("Base")["left_out"][0]["words"] == "By strip" and s.report("Base")["pits_by"] == "strip"
     # As a page (RP2): its figures the report's, and nothing in it to fetch.
     with tempfile.TemporaryDirectory() as folder:
         path = s.write_report("Base", by="months", year="January", folder=folder)

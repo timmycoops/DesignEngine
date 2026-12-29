@@ -81,7 +81,8 @@ pub struct ReportSheet {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LeftOut {
     pub section: ReportSection,
-    pub words: &'static str,
+    /// As the page heads it: `By strip` where the table's top level is a strip.
+    pub words: String,
     pub why: String,
 }
 
@@ -159,7 +160,9 @@ pub struct ScheduleReportView {
     /// The same by month, for charts, which need periods of one length, and by year.
     pub by_month: ReportSheet,
     pub by_year: ReportSheet,
+    /// By the table's level called Pit, else by its top level, which `pits_by` names in lower case.
     pub pits: ReportSheet,
+    pub pits_by: String,
     pub equipment: ReportSheet,
     pub trucks: ReportSheet,
     /// Each unit's strips, the days its pictures are of, and its cases: those the report has.
@@ -325,6 +328,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let physicals = sheets.physicals(&edges, &cut);
     let of = |by: ReportBy, p: PeriodEdges| if by == report.by { physicals.clone() } else { sheets.physicals(&p, &run.cut_into(&p.edges)) };
     let (by_month, by_year) = (of(ReportBy::Months, by(ReportBy::Months)), of(ReportBy::Years, by(ReportBy::Years)));
+    let pits_by = pits_by(&run.levels);
     let places = Places::of(&run, &kinds);
     let split = sheets.split(&edges, places.as_ref().ok());
     let pits = places.as_ref().map(|p| sheets.pits(&edges, p, &split.pits)).unwrap_or_default();
@@ -345,8 +349,8 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
             _ => None,
         }
     };
-    let left_out: Vec<LeftOut> = report.sections.iter().filter_map(|&section| why_not(section).map(|why| LeftOut { section, words: section.words(), why })).collect();
-    let checks = sheets.checks(&physicals, &pits, &equipment);
+    let left_out: Vec<LeftOut> = report.sections.iter().filter_map(|&section| why_not(section).map(|why| LeftOut { section, words: section.heading(&pits_by), why })).collect();
+    let checks = sheets.checks(&physicals, &pits, &pits_by, &equipment);
     let named = |id: &str| Some(id.to_string());
     let headline = [(WASTE, sheets.total_of(WASTE)), (COAL, sheets.total_of(COAL)), ("Strip ratio", named("strip ratio")), (PRODUCT, named("products")), ("Yield", named("yield"))];
     let headline = headline.into_iter().filter_map(|(what, row)| Some(Headline { what, row: row.filter(|id| physicals.rows.iter().any(|r| r.id == *id))? })).collect();
@@ -369,6 +373,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         by_month,
         by_year,
         pits,
+        pits_by,
         equipment,
         trucks,
         gantt: gantt.and_then(Result::ok),
@@ -493,6 +498,22 @@ impl Kinds {
     }
 }
 
+/// Which of a table's levels a report is by pit at: the one called Pit, else the top one.
+fn pit_level(levels: &[String]) -> usize {
+    levels.iter().position(|l| l.trim().eq_ignore_ascii_case("pit")).unwrap_or(0)
+}
+
+/// That level's name in lower case, and `pit` for a table with none.
+pub(crate) fn pits_by(levels: &[String]) -> String {
+    levels.get(pit_level(levels)).map_or_else(|| "pit".into(), |l| l.trim().to_lowercase())
+}
+
+/// The levels of the table a scenario schedules, top down; none where it can't be read.
+pub(crate) fn scheduled_levels(project: &Project, id: ObjectId) -> Vec<String> {
+    let table = schedule_of(project, id).ok().and_then(|(_, s)| s.table).and_then(|t| project.object(t));
+    table.and_then(|o| if let Body::Table(t) = &o.body { Some(zd_core::leaves::levels(t)) } else { None }).unwrap_or_default()
+}
+
 /// The pits of a run: the level they're named at, and each leaf's.
 struct Places {
     names: Vec<String>,
@@ -502,7 +523,7 @@ struct Places {
 impl Places {
     /// By the level called a pit, else the table's top level. Why not, where that doesn't lay a report out.
     fn of(run: &RunRead<'_>, kinds: &Kinds) -> Result<Places, String> {
-        let level = run.levels.iter().position(|l| l.trim().eq_ignore_ascii_case("pit")).unwrap_or(0);
+        let level = pit_level(&run.levels);
         let called = run.levels.get(level).ok_or("its table has no levels")?;
         let mut names: Vec<String> = Vec::new();
         let mut at: HashMap<&str, usize> = HashMap::new();
@@ -761,7 +782,7 @@ impl Sheets<'_> {
 
     /// What should agree: the periods, the pits and the units with the run, the run with its table, hours worked with those
     /// there were, and what the plant took with what came out of it.
-    fn checks(&self, physicals: &ReportSheet, pits: &ReportSheet, equipment: &ReportSheet) -> Vec<ReportCheck> {
+    fn checks(&self, physicals: &ReportSheet, pits: &ReportSheet, pits_by: &str, equipment: &ReportSheet) -> Vec<ReportCheck> {
         let total = |sheet: &ReportSheet, id: &str| sheet.rows.iter().find(|r| r.id == id).and_then(|r| r.total);
         let mut out = Vec::new();
         for (q, p) in self.run.processes.iter().enumerate() {
@@ -779,7 +800,7 @@ impl Sheets<'_> {
             if !pits.rows.is_empty() && !of.is_empty() && adds {
                 let rows = || pits.rows.iter().filter(|r| r.name == kind && r.made == RowMade::Adds);
                 let by_pit = rows().filter_map(|r| r.total).sum();
-                let check = ReportCheck::agree(format!("{kind}: the pits against what was dug"), &self.run.processes[of[0]].unit, by_pit, of.iter().map(|&q| self.run.processes[q].done).sum());
+                let check = ReportCheck::agree(format!("{kind}: every {pits_by} added up, against what was dug"), &self.run.processes[of[0]].unit, by_pit, of.iter().map(|&q| self.run.processes[q].done).sum());
                 out.push(ReportCheck { got_of: RowsOf::adding(SheetOf::Pits, rows().map(|r| r.id.clone()).collect()), ..check });
             }
         }

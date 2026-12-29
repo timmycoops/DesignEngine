@@ -187,7 +187,7 @@ pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessVi
 pub use schedule_ground_view::{GroundView, OutlinePeriodView, OutlinesView, schedule_dug_hours, schedule_ground_view, schedule_outlines_view};
 pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolygonsParams, SurfaceAt, SurfaceAtParams};
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
-pub(crate) use schedule_report::{COAL, picture_kind, PRODUCT, ReportTasks, WAITED, WASTE, schedule_report_tasks};
+pub(crate) use schedule_report::{COAL, picture_kind, PRODUCT, ReportTasks, WAITED, WASTE, pits_by, schedule_report_tasks, scheduled_levels};
 pub use schedule_report::{Headline, LeftOut, PictureLook, PictureTaken, PicturesTaken, ReportAsk, ReportCheck, ReportRead, ReportRow, ReportSheet, RowMade, RowsOf, RunState, ScheduleReportView, SheetOf, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, schedule_run_state};
 pub use schedule_report_cases::{ReportCase, ReportCases};
 pub use schedule_report_gantt::{GanttBar, GanttUnit, PictureAt, ReportGantt};
