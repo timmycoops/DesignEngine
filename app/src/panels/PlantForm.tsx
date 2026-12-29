@@ -3,11 +3,12 @@ import { type PlantOn, tablePlants, type TableModelView } from '../bridge';
 import { ok, PanelButton, refused, type Said, Select, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { CLEAN, densitiesFrom, FEED, plantMissing, setAt, USUAL_DENSITIES, usualOf } from './plantSums';
+import { revisionsOf } from './objectsOnce';
 
 /** The plants on a table, in its steps' order, read again whenever the project changes. */
 export function usePlants(table: string): PlantOn[] {
   const { summary } = useWorkspace();
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   const [plants, setPlants] = useState<PlantOn[]>([]);
   useEffect(() => {
     let live = true;

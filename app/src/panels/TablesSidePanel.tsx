@@ -19,6 +19,7 @@ import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
 import { looksFrom, looksToKeep, onLook } from './tableLook';
+import { revisionsOf } from './objectsOnce';
 
 /** A new script being written, as Parameters names it. */
 const NEW_SCRIPT = 'new-script';
@@ -324,7 +325,7 @@ function useTablesList(): { tables: TableListed[] | null; error: string | null }
   const { summary } = useWorkspace();
   const [tables, setTables] = useState<TableListed[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let current = true;
     void tablesList()

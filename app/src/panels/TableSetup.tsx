@@ -20,6 +20,7 @@ import { WashabilityForm } from './WashabilityForm';
 import { askGrid } from './ranges';
 import { openSheet, setLook } from './tableLook';
 import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleReady';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * A table's set-up parts, shown in the sheets docked beside the table (decision 0121, decision 7; before it, the Build
@@ -31,7 +32,7 @@ import { READY_MARK, readyFix, type ReadyFix, readyHeadline } from './scheduleRe
 /** The table's inputs and steps, and its model, read again whenever the project changes. */
 export function useBuild(table: string) {
   const { summary } = useWorkspace();
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   const [build, setBuild] = useState<Build | null>(null);
   const [model, setModel] = useState<TableModelView | null>(null);
   const [error, setError] = useState<string | null>(null);

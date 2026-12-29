@@ -7,6 +7,7 @@ import { Separator } from '@/design-system/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/design-system/ui/tooltip';
 import type { Mode } from '@/viewport/strings';
 import { DETAIL_CHOICES, DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT } from '@/viewport/Viewport';
+import { ColourByButton } from './ColourBy';
 import { VIEW_CONTROLS_CHANGED, viewKeyLabel } from '@/viewport/viewControls';
 
 /** Fields of view offered on the view bar, in degrees. */
@@ -67,7 +68,7 @@ export const ViewToolsContext = createContext<ViewTools | null>(null);
 /**
  * The view's own tools, on the view (decision 0076): Select, Draw, Measure and Snap, 3D or Plan, perspective or
  * orthographic, the zooms, the field of
- * view and Section, with the section's step and fill beside it while one is open. Every one has a key, said in its tip.
+ * view, Colour by and Section, with the section's step and fill beside it while one is open. Every one has a key, said in its tip.
  */
 /** The bar over the view; `drawing` false leaves out Draw string, as on the Schedule side (decision 0123, SS5). */
 export function ViewBar({ drawing = true }: { drawing?: boolean } = {}) {
@@ -181,6 +182,7 @@ export function ViewBar({ drawing = true }: { drawing?: boolean } = {}) {
         </DropdownMenuContent>
       </DropdownMenu>
       <Separator orientation="vertical" className="mx-0.5 h-5" />
+      <ColourByButton stage={!drawing} />
       <ToolButton tip={sectionOpen ? 'Close the section (2)' : 'Section (2): pick two points for a true vertical slice'} active={sectionOpen || mode === 'section'} className="px-2" onClick={view.toggleSection}>
         <Scissors /> Section
       </ToolButton>

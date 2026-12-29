@@ -5,12 +5,13 @@ import { CellInput, Check, Choice, FilterInput, IconButton, ok, PanelButton, ref
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { askGrid, onlyRange, type PickNode, pickTree, placeOf, withRanges } from './ranges';
+import { revisionsOf } from './objectsOnce';
 
 /** A table's ranges, read again whenever the project changes (decision 0113). */
 export function useTableRanges(table: string | null): RangeView[] {
   const { summary } = useWorkspace();
   const [ranges, setRanges] = useState<RangeView[]>([]);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let current = true;
     if (!table) return setRanges([]);

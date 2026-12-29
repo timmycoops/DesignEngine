@@ -5,6 +5,7 @@
 export { IconButton, RoadBadge, StatusBadge } from './badges';
 export { CellInput, Choice, Field, InlineField, NumberInput, NumberOrBlank, Select, TargetInput, TargetOptions } from './fields';
 export { MENU_LIT, MENU_SURFACE } from './Select';
+export { DropCard } from './DropCard';
 export { FilterInput } from './FilterInput';
 export { EditableCell } from './EditableCell';
 export { GroupBy } from './GroupBy';

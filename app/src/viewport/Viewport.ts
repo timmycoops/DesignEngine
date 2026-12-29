@@ -956,8 +956,8 @@ export class Viewport {
       rl.byRl.value = options.byRl === false ? 0 : 1;
       if (group.userData.zRange) setBands(rl, bandsFor(z[0] + this.originZ, z[1] + this.originZ, this.originZ, null), true);
       group.userData.rl = rl;
-      // A block with a band in its table takes that band's colour: a seam's blocks against its grid's contours.
-      if (flags) flags.colourByBand(material);
+      // A solid coloured by a field takes the colour its table gives it (decision 0140).
+      if (flags) flags.colourBySolid(material);
     }
     if (byValue && value && material instanceof THREE.MeshStandardNodeMaterial) {
       const bands = valueBands(value.min, value.max);

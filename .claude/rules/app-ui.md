@@ -294,7 +294,10 @@ included; the Tables panel's head is its bar, the table picked first.
 - What solids are coloured by, the legends and the saved looks are `Display.colours` (0140). **Every solid's value comes from the one
   reader**, `solid_values` in `zd-commands`, and its colour and legend row from `Session::solid_colours`: never work out a field's value for a
   solid, or a colour for it, in the app or a report. A field has one legend for the whole project. Solids on a legend's hidden row are concealed as
-  hidden ones are (`Project::set_off_legend`).
+  hidden ones are (`Project::set_off_legend`). In the app `useSolidColours.ts` (the context's `colouring`) alone asks for the colours
+  and paints them; a panel that colours the view calls its `toggle`, `setRules` or `setLegend` and reads `held`, with the sums in
+  `colourSums.ts`. Colour by is `ColourBy.tsx`, the legends `ColourLegends.tsx`: never a colouring or a legend of a panel's own. A
+  run on the pit paints over plain solids.
 - Each side that shows the view keeps its own list of what's on show (`Display.sides`, `Display.front`, 0123 SS5):
   `show_side` stores the live layer ticks and hidden objects under the side leaving and puts back the arriving side's,
   a first visit starting from what's on show. The live set is always the side in front's, so every hide and show

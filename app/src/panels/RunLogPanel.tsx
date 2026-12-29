@@ -7,6 +7,7 @@ import { useWorkspace } from '@/workspace/context';
 import { lookAt, NoteLine, PanelHead, TextInput } from '@/design-system/kit';
 import { clock, fmt } from './format';
 import { tickRuns } from './workflow';
+import { idsOf } from './objectsOnce';
 
 type Outcome = 'ok' | 'failed' | 'undone' | 'session';
 
@@ -97,7 +98,7 @@ const capturable = (r: LogRow) => r.record !== null && r.outcome === 'ok';
 
 function RunDetails({ record }: { record: RunRecord }) {
   const { summary, select } = useWorkspace();
-  const live = new Set(summary?.objects.map((o) => o.id));
+  const live = idsOf(summary?.objects);
   return (
     <div className="space-y-2 px-3 py-2 text-xs">
       <div className="text-muted-foreground">

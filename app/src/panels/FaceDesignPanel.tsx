@@ -808,7 +808,7 @@ function StepTable({ profile, surfaces, rules, carryRamps, hand, onChange }: { p
  */
 export function FaceDesignPanel() {
   const { summary, selected, selection, select, setSelection, runRecord, clearRefusal, pickString, pickLine, frameLine, preferLines } = useWorkspace();
-  const objects = useMemo(() => summary?.objects ?? [], [summary]);
+  const objects = useMemo(() => summary?.objects ?? [], [summary?.objects]);
   const designs = useMemo(() => objects.filter((o) => o.kind === 'face_design'), [objects]);
   const [id, setId] = useState<string | null>(null);
   const [name, setName] = useState('Face design');

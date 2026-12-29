@@ -5,7 +5,7 @@
 //! on B2's own row, with none. The table has them as strip 1, 1,400 t and 4,200 t.
 
 use serde_json::json;
-use zd_commands::builtin::{LegendKind, LegendRow, LegendView, NO_WORD, SolidColours, Values, solid_values};
+use zd_commands::builtin::{LegendKind, LegendRow, LegendView, NO_WORD, SolidColours, Values, colour_choices, solid_values};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Module, Outcome, Registry, Session};
 use zd_core::{AttrValue, Attributes, Body, Change, ColourBy, ColourLook, ColourRule, DateStep, FieldLegend, HiddenRow, LayerId, Material, ObjectId, ReadAs, RowKey, RunField, Solid, TriMesh, word_colour};
 
@@ -187,6 +187,46 @@ fn a_block_adds_its_seams_up_by_their_rule() {
     let by = |column: &str, block| ColourBy::Field { table: t, column: column.into(), block };
     assert_eq!(read(&s, &by("coal", false), &["U", "L", "Other"]), ["1000", "3000", "500"]);
     assert_eq!(read(&s, &by("coal", true), &["U", "L", "Other"]), ["4000", "4000", "500"]);
+
+    // The legend says whether it's added up, and nothing where there's no adding up to do: a word, or what's on the solid.
+    for (colour, said) in [(by("coal", false), Some(false)), (by("coal", true), Some(true)), (by("Seam", false), None), (attribute("seam"), None)] {
+        s.set_colouring(all(colour.clone())).unwrap();
+        assert_eq!(s.solid_colours().legends[0].by_block, said, "{colour:?}");
+    }
+    s.set_colouring(Vec::new()).unwrap();
+    assert_eq!(s.solid_colours().legends[0].by_block, None, "their layers' colours");
+}
+
+/// Whose row a solid is on (decisions 0075, 0129): B10's coal is U on two benches, 1,000 and 3,000 m³, and L, 2,000 m³.
+#[test]
+fn a_solid_is_on_its_own_cases_row_by_the_levels_words() {
+    let mut s = session();
+    solids(
+        &mut s,
+        &[
+            ("U low", "Blocks", 10.0, "strip=S1, block=B10, Horizon=U, bench=RL100"),
+            ("U high", "Blocks", 10.0, "strip=S1, block=B10, Horizon=U, bench=RL110"),
+            ("L", "Blocks", 10.0, "strip=S1, block=B10, Horizon=L, bench=RL90"),
+            ("Another case", "Blocks", 10.0, "strip=S1, block=B10, Horizon=U, bench=RL100, case=Pit shell"),
+            ("No such block", "Blocks", 10.0, "strip=S1, block=B99, Horizon=U, bench=RL100"),
+        ],
+    );
+    let names = ["U low", "U high", "L", "Another case", "No such block"];
+    let csv = "Pit,Strip,Block,Horizon,Bench,ROM\\Coal\\volume (m3)\nWest,S1,B10,U,RL100,1000\nWest,S1,B10,U,RL110,3000\nWest,S1,B10,L,RL90,2000\n";
+    let t = import(&mut s, "Reserves", csv);
+    let set = |s: &mut Session, pit: serde_json::Value| {
+        let mut levels = vec![pit];
+        levels.extend(["Strip", "Block", "Horizon", "Bench"].map(|l| json!({ "name": l })));
+        s.run("table.levels", json!({ "table": t, "levels": levels })).unwrap();
+    };
+    // No solid names a pit: each is in the level's default word, and with none, on no row.
+    set(&mut s, json!({ "name": "Pit", "default": "West" }));
+    let volume = |block: bool| ColourBy::Field { table: t, column: "ROM\\Coal\\volume".into(), block };
+    assert_eq!(read(&s, &volume(false), &names), ["1000", "3000", "2000", "", ""]);
+    // The level named Horizon is the seam, so a block is the levels above it: 6,000 m³ on each of its solids.
+    assert_eq!(read(&s, &volume(true), &names), ["6000", "6000", "6000", "", ""]);
+    set(&mut s, json!({ "name": "Pit", "default": "" }));
+    assert_eq!(read(&s, &volume(false), &names), ["", "", "", "", ""]);
 }
 
 #[test]
@@ -444,6 +484,23 @@ fn trucks_and_costs_are_on_the_coal_or_the_waste_they_moved() {
     assert_eq!(got(RunField::Period)[0], "2027-02-01 06:00");
 }
 
+/// Volumes are kept between asks, and never past a solid that changes, comes or goes, or an undo of it.
+#[test]
+fn a_kept_volume_goes_when_a_solid_changes() {
+    let mut s = blocks();
+    let total = |s: &mut Session| s.solid_colours().legends.iter().flat_map(|l| &l.rows).map(|r| r.bcm).sum::<f64>();
+    let is = |got: f64, want: f64| assert!((got - want).abs() < 1e-3, "{got} BCM, not {want}");
+    is(total(&mut s), 9_000.0);
+    is(total(&mut s), 9_000.0);
+    solids(&mut s, &[("New", "Blocks", 20.0, "strip=S1, block=B3, material=coal")]);
+    is(total(&mut s), 11_000.0);
+    let gone = named(&s, "B2 waste");
+    s.run("object.delete", json!({ "object": gone })).unwrap();
+    is(total(&mut s), 6_000.0);
+    s.undo().unwrap();
+    is(total(&mut s), 11_000.0);
+}
+
 /// Timing, run by hand in release: the large made-up mine's 140,220 solids coloured by each kind of thing.
 #[test]
 #[ignore = "timing"]
@@ -486,4 +543,61 @@ fn time_a_recolour_of_a_large_mine() {
     let at = Instant::now();
     s.set_colouring(all(run(RunField::Period))).unwrap();
     println!("set with a row hidden: {} ms, {} hidden", at.elapsed().as_millis(), s.project().off_legend().len());
+}
+
+/// The chart of B1's 1,000 BCM at 9 %, B2's 3,000 at 13 %: the first bar and the last, in BCM; and in tonnes where a table has them.
+#[test]
+fn a_legend_says_its_spread_and_which_line_its_for() {
+    let mut s = blocks();
+    let on = Some(layer(&s, "Blocks"));
+    s.set_colouring(vec![ColourRule { on: None, material: None, by: Some(attribute("strip")) }, ColourRule { on, material: Some(Material::Coal), by: Some(attribute("ash")) }]).unwrap();
+    // Two whole numbers are names till they're cut.
+    s.set_legend(FieldLegend { cuts: vec![10.0], ..FieldLegend::new("ash") }).unwrap();
+    let c = s.solid_colours();
+    assert_eq!((legend(&c, "strip").rules.as_slice(), legend(&c, "ash").rules.as_slice()), (&[0][..], &[1][..]));
+    assert!(legend(&c, "strip").chart.is_none(), "names have no spread");
+    let chart = legend(&c, "ash").chart.clone().unwrap();
+    assert_eq!((chart.low, chart.high, chart.tonnes), (9.0, 13.0, false));
+    let filled: Vec<(usize, f64)> = chart.bars.iter().enumerate().filter(|(_, x)| **x > 0.0).map(|(k, x)| (k, (x * 1e3).round() / 1e3)).collect();
+    assert_eq!(filled, [(0, 1_000.0), (chart.bars.len() - 1, 3_000.0)]);
+
+    let t = import(&mut s, "Reserves", "Strip,Block,coal\\ash (%),coal\\tonnes (t)\nS1,B1,9,1400\nS1,B2,13,4200\n");
+    levels(&mut s, t, &["Strip", "Block"]);
+    s.set_colouring(all(field(t, "coal\\ash"))).unwrap();
+    let chart = legend(&s.solid_colours(), "ash").chart.clone().unwrap();
+    assert!(chart.tonnes && (chart.bars[0] - 1_400.0).abs() < 1e-3 && (chart.bars.iter().sum::<f64>() - 5_600.0).abs() < 1e-3);
+}
+
+/// Everything there is to colour by is read back for the solids it says it's for, and says what it holds.
+#[test]
+fn what_can_be_coloured_by_is_listed_by_where_its_from() {
+    let mut s = blocks();
+    assert!(colour_choices(s.setups(), session().project()).groups.is_empty(), "no solids, nothing to colour");
+    let t = import(&mut s, "Reserves", "Strip,Block,ash (%),empty (t)\nS1,B1,9,\nS1,B2,13.25,\n");
+    levels(&mut s, t, &["Strip", "Block"]);
+    import(&mut s, "Rosters", "crew,people\nA,12\n");
+    let c = colour_choices(s.setups(), s.project());
+    assert!(c.coal_and_waste);
+    let said = |title: &str| -> Vec<(String, String)> { c.groups.iter().find(|g| g.title == title).unwrap_or_else(|| panic!("no {title}")).choices.iter().map(|c| (c.label.clone(), c.note.clone())).collect() };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(said("On the solids"), [pair("material", "2 names"), pair("strip", "1 name"), pair("block", "2 names"), pair("ash", "9 to 13"), pair("Volume", "BCM"), pair("Lowest RL", "m"), pair("Highest RL", "m")]);
+    assert_eq!(said("Reserves"), [pair("Strip", "1 name"), pair("Block", "2 names"), pair("ash", "9 to 13.25 %")], "an empty field isn't listed");
+    assert_eq!(c.groups.len(), 2, "a table with none of the solids' levels isn't either");
+}
+
+/// A scenario lists what its last run kept: a dump's levels where it tipped, no trucks where it had none.
+#[test]
+fn a_scenario_lists_what_its_last_run_kept() {
+    let (mut s, id) = dug();
+    let has = |s: &Session| -> Vec<String> { colour_choices(s.setups(), s.project()).groups.into_iter().filter(|g| g.title == "Base, scenario").flat_map(|g| g.choices).map(|c| c.label).collect() };
+    assert!(has(&s).is_empty(), "not run, nothing to say");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let after = has(&s);
+    for label in ["Digger", "Date dug", "State", "Dump it went to", "Dump lift it went to", "Strip the waste came from"] {
+        assert!(after.iter().any(|l| l == label), "no {label} in {after:?}");
+    }
+    assert!(!after.iter().any(|l| l.contains("Truck") || l.contains("Cost")), "{after:?}");
+    for c in colour_choices(s.setups(), s.project()).groups.into_iter().flat_map(|g| g.choices) {
+        assert!(solid_values(s.setups(), s.project(), &c.by).is_ok(), "{} can't be read", c.label);
+    }
 }

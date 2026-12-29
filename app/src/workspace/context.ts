@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
 import type { Colouring, Contours, Dataflow, LogEntry, ParameterTable, PlantStep, ProjectSummary, ReservesFilter, RunRecord, Vec3, WashGrids, WorkflowRecord } from '@/bridge';
-import type { Bands } from '@/viewport/rlColour';
 import type { RlShown, SeamShown } from '@/viewport/sceneSync';
 import type { WorksOn } from '@/panels/worksOn';
 import type { PanelId } from './panels';
@@ -25,18 +24,6 @@ export interface NotebookEdit {
  */
 export type Draft = { name: string; why: string | null } & ({ kind: 'table'; table: ParameterTable | null } | { kind: 'dataflow'; dataflow: Dataflow | null });
 
-/** A reserves field to colour the blocks by: the table, the field's column, and whether by each solid's leaf or its block. */
-/** A schedule's grouping the blocks are coloured by (0122, D2c): each leaf of its table a colour (-1, none). */
-export interface GroupColour {
-  schedule: string;
-  grouping: string;
-  leaf: number[];
-  /** How many colours the ramp is cut in. */
-  count: number;
-  legend: { name: string; colour: number; leaves: number }[];
-  said: string;
-}
-
 /** A schedule playing in the view on the Schedule side (decision 0123): its run, and how many solids it reached. */
 export interface Played {
   schedule: string;
@@ -51,20 +38,6 @@ export interface Played {
   tasksOf: (solid: string) => number[];
   /** The layers the run's solids are on, shown or not: none on show plays nothing, and the side says which to show. */
   solidLayers: string[];
-}
-
-export interface FieldColour {
-  table: string;
-  column: string;
-  byBlock: boolean;
-  /**
-   * Only blocks whose value is at most this take a colour, on the bands of every block's; the rest keep their layer's.
-   * A schedule's slider colours the blocks dug up to a period so (S2).
-   */
-  upTo?: number;
-  /** Each solid's value given, by id, in place of reading the table's column: a schedule's blocks by when dug, worked
-   * out from its output's tasks (0130, S3). `table` is then the output, for a run again to be seen. */
-  pairs?: [string, number][];
 }
 
 /** Where a right click in the view opened its menu, in client pixels, and what the menu acts on; `n` tells two apart. */
@@ -195,25 +168,8 @@ export interface Workspace {
   setLineWeight: (layer: string, px: number | null) => void;
   /** Shows another horizon of a seam model, by its thickness or one of its grids. Display only: not a command, not undone. */
   showSeamHorizon: (id: string, horizon: string, variable?: string | null) => void;
-  /**
-   * Colours the blocks of a seam model's horizon on show by their value of the grid it's coloured by, on the grid's own
-   * bands, to check them by eye against its contours (decision 0061); with null, by their layers again. Display only.
-   */
-  colourSeamBlocks: (seamView: SeamShown | null) => void;
-  /** Which horizon's grid the blocks are coloured by, as `model#horizon#variable`, or null. */
-  blocksColouredBy: string | null;
-  /**
-   * Colours the blocks by a reserves table's field (decision 0075, point 7): each solid its leaf's value, or its block's;
-   * null puts them back. Replaces colouring by a seam grid, and the other way round.
-   */
-  colourBlocksByField: (field: FieldColour | null) => void;
-  /** The reserves field the blocks are coloured by, with its bands and how many took a colour; or null. */
-  fieldColoured: (FieldColour & { bands: Bands; count: number }) | null;
-  /** Colours the blocks by a schedule's grouping, a colour a group (0122, D2c); null puts them back. Replaces the other
-   * colourings of the blocks. */
-  colourBlocksByGroup: (g: GroupColour | null) => void;
-  /** The grouping the blocks are coloured by, and how many solids took a colour; or null. */
-  groupColoured: (GroupColour & { solids: number }) | null;
+  /** What the solids are coloured by, its legends, and every way to change it (decision 0140). */
+  colouring: import('./useSolidColours').SolidColouring;
   /** Readies a schedule's last run to play in the view (decision 0123); null stops it and puts the solids back as they were. */
   playSchedule: (schedule: string | null, of?: string | null) => Promise<string | null>;
   /** The schedule playing in the view, or null. */

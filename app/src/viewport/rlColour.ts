@@ -105,11 +105,6 @@ export function colourByValue(material: THREE.MeshStandardNodeMaterial, noValue:
   return u;
 }
 
-/** A band's colour from the shared ramp: band `band` (from 0, as a float) of `count`. */
-export function bandColour(band: THREE.Node<'float'>, count: THREE.Node<'float'>) {
-  return texture(ramp(), vec2(band.add(0.5).div(count), 0.5)).rgb;
-}
-
 function uniforms(colour: number): RlUniforms {
   return {
     layerColour: uniform(new THREE.Color(colour)),

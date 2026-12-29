@@ -5,8 +5,8 @@
 import type { Layer, ObjectKind, ObjectSummary } from '@/bridge';
 import { fmt } from './format.ts';
 
-/** Not showing: hidden on its own, or left out by a filter (the bridge's `concealed`, kept here so the tests run). */
-const concealed = (o: ObjectSummary) => o.hidden || !!o.filtered;
+/** Not showing: hidden on its own, left out by a filter, or on a legend's hidden row (the bridge's `concealed`, kept here so the tests run). */
+const concealed = (o: ObjectSummary) => o.hidden || !!o.filtered || !!o.off_legend;
 
 /**
  * What isn't drawn has no place in the tree (Filtering plan, L4): a face design, workflow, parameter table, dataflow or

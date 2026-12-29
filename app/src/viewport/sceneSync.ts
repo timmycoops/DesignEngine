@@ -12,7 +12,6 @@ import { colourOf, loadLevels, loadStaged } from './load';
 import { view } from './look';
 import type { SolidFlags } from './solidFlags';
 import { type Bands, bandsFor } from './rlColour';
-import { bandOf } from './bands';
 import type { Viewport } from './Viewport';
 
 interface Shown {
@@ -40,7 +39,8 @@ async function inTurns<T, R>(items: T[], at: number, work: (item: T) => Promise<
 }
 
 /** The `shown` key of a tile of a layer's solids. */
-const solidsOf = (s: { layer: string; tile: [number, number] }) => `solids:${s.layer}:${s.tile[0]},${s.tile[1]}`;
+const SOLIDS = 'solids:';
+const solidsOf = (s: { layer: string; tile: [number, number] }) => `${SOLIDS}${s.layer}:${s.tile[0]},${s.tile[1]}`;
 
 /** A seam model's horizon as the viewport shows it. */
 export interface SeamShown {
@@ -56,6 +56,13 @@ export interface RlShown {
   objects: { id: string; name: string; bands: Bands }[];
 }
 
+/** What each solid is painted: its row through every legend in turn, and each row's colour, null its layer's. */
+export interface SolidPaint {
+  ids: readonly string[];
+  row: Uint32Array;
+  colours: readonly (readonly [number, number, number] | null)[];
+}
+
 export const DEFAULT_CONTOURS: Contours = { interval: null, edge_lines: false, shared: false };
 
 export class SceneSync {
@@ -67,8 +74,11 @@ export class SceneSync {
   private horizons = new Map<string, string>();
   /** The grid each seam model's horizon is coloured by, or none for its thickness. */
   private variables = new Map<string, string>();
-  /** Blocks coloured by their value on a seam grid's bands, by id; or none. */
-  private blockBands: { values: Map<string, number>; bands: Bands } | null = null;
+  /** What each solid is painted (decision 0140), and the legend's row under the pointer; or none. */
+  private painting: SolidPaint | null = null;
+  private litRow: number | null = null;
+  /** Counts the paintings, so a tile loaded since is the only one filled again. */
+  private paintings = 0;
   private seams: SeamShown[] = [];
   private selected: string[] = [];
   /** Surfaces, grids and seam horizons lit up in place, by id. */
@@ -130,13 +140,42 @@ export class SceneSync {
     return this.latest ? this.apply(this.latest) : Promise.resolve(0);
   }
 
-  /**
-   * Colours blocks by their value on a seam grid's bands, the same the grid's contours are drawn in, so a block reads
-   * against the contours round it (decision 0061, workstream 6); or with null, by their layers again.
-   */
-  colourBlocks(coloured: { values: Map<string, number>; bands: Bands } | null): Promise<number> {
-    this.blockBands = coloured;
-    return this.latest ? this.apply(this.latest) : Promise.resolve(0);
+  /** Paints the solids by their legends' rows (decision 0140), or with null each its layer's colour. At once: no mesh changes. */
+  paintSolids(painting: SolidPaint | null): void {
+    this.painting = painting;
+    this.litRow = null;
+    this.paintings++;
+    this.paint();
+  }
+
+  /** Fades every solid but a legend row's, by its place through every legend in turn; null, none. */
+  lightRow(row: number | null): void {
+    if (row === this.litRow) return;
+    this.litRow = row;
+    this.paintings++;
+    this.paint();
+  }
+
+  /** Fills the tables of the tiles not yet painted so. */
+  private paint(): void {
+    const waiting = new Set<SolidFlags>();
+    for (const [key, { group }] of this.shown) {
+      const flags = key.startsWith(SOLIDS) ? (group.userData.flags as SolidFlags | null | undefined) : null;
+      if (flags && flags.painted !== this.paintings) waiting.add(flags);
+    }
+    if (waiting.size === 0) return;
+    for (const flags of waiting) flags.clearPaint();
+    const p = this.painting;
+    if (p) {
+      for (let k = 0; k < p.ids.length; k++) {
+        const flags = this.tableOf.get(p.ids[k]);
+        if (flags && waiting.has(flags)) flags.paint(p.ids[k], p.colours[p.row[k]], this.litRow !== null && p.row[k] !== this.litRow);
+      }
+    }
+    for (const flags of waiting) {
+      flags.painted = this.paintings;
+      flags.showPaint();
+    }
   }
 
   /** Lights up the selected objects, or with [] nothing. */
@@ -272,6 +311,7 @@ export class SceneSync {
       loaded++;
     });
     this.flagSolids(summary);
+    this.paint();
     this.reportSeams(summary);
     this.restyle(summary);
     this.light(summary);
@@ -362,13 +402,10 @@ export class SceneSync {
     }
     // One pass over the rows: each solid's flags put in its tile's table.
     for (const { flags } of tables.values()) flags.begin();
-    const coloured = this.blockBands;
     for (const o of summary.objects) {
       if (o.kind !== 'solid') continue;
-      const band = coloured ? bandOf(coloured.values.get(o.id), coloured.bands) : null;
-      this.tableOf.get(o.id)?.put(o.id, concealed(o), picked.has(o.id), band);
+      this.tableOf.get(o.id)?.put(o.id, concealed(o), picked.has(o.id));
     }
-    for (const { flags } of tables.values()) flags.bandCount.value = coloured?.bands.count ?? 1;
     for (const [key, { layer: id, group, flags }] of tables) {
       flags.end();
       let over = this.highlights.get(key);

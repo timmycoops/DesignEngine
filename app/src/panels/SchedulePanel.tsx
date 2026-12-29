@@ -43,6 +43,7 @@ import { fmt } from './format';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
 import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
+import { revisionsOf } from './objectsOnce';
 
 /** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
 export const ALL_SCHEDULES = 'all-schedules';
@@ -164,7 +165,7 @@ function useSetupView(id: string): { view: ScheduleSetupView | null; error: stri
   // nothing that hangs on it is asked twice.
   const show = (v: ScheduleSetupView) => setView((was) => (was && was.id === v.id && was.generation === v.generation && was.logged === v.logged ? was : v));
   const [error, setError] = useState<string | null>(null);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let live = true;
     scheduleSetup(id)
@@ -1856,7 +1857,7 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
   const t = view.tables.find((x) => x.part === 'groups');
   const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   const [planOn, setPlanOn] = useState(true);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   const { plan, error } = useGroupsPlan(view.id, changed);
   const line =
     'A grouping is a column every task carries in this scenario only (Area, Mining group, Blast group), read by the dependencies, the rates and the parameters as a level is. Within a grouping the first row that fits a leaf wins; a leaf no row fits is its own block’s group. The reserves table is never changed.';

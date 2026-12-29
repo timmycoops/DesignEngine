@@ -85,10 +85,3 @@ export function valueBands(low: number, high: number): Bands {
   const last = Math.max(Math.floor((high + onEdge) / step) + 1, first + 1);
   return { base: first * step, interval: step, count: last - first, low: first * step, high: last * step };
 }
-
-/** The band a value falls in, from 0, or null if it's outside them or isn't a number. */
-export function bandOf(value: number | undefined, bands: Bands): number | null {
-  if (value === undefined || !Number.isFinite(value)) return null;
-  const band = Math.floor((value - bands.base + bands.interval * 1e-6) / bands.interval);
-  return band >= 0 && band < bands.count ? band : null;
-}

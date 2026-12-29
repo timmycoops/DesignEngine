@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
-use zd_core::{ColourBy, ColourRule, Colours, DateStep, FieldLegend, LayerId, MOST_WORD_COLOURS, Material, NO_VALUE, ObjectId, Project, ReadAs, Rgb, RowKey, band_of, round_cuts, word_colour};
+use zd_core::{Body, ColourBy, ColourRule, Colours, DateStep, FieldLegend, LayerId, MOST_WORD_COLOURS, Material, NO_VALUE, ObjectId, Project, ReadAs, Rgb, RowKey, band_of, round_cuts, word_colour};
 
 use super::schedule_held::SetupCache;
 use super::solid_values::{NONE, SolidValues, Solids, Values};
@@ -52,7 +52,30 @@ pub struct LegendView {
     pub typed: bool,
     pub dates: Option<DateStep>,
     pub rows: Vec<LegendRow>,
+    /// Whether its values are whole numbers that read as names or as numbers, whichever a planner says.
+    pub either: bool,
+    /// Whether its rows run along its ramp: numbers, dates and words in an order, such as periods.
+    pub along: bool,
+    /// Whether it's added up over each block, where every line it's for is a table's number that can be.
+    pub by_block: Option<bool>,
+    /// The lines of the colouring it's for, by their place.
+    pub rules: Vec<u32>,
+    /// A number's spread, for its cut-offs to be dragged on.
+    pub chart: Option<LegendChart>,
 }
+
+/// How much is at each value of a field: the tonnes on show where the field has them beside it, else the BCM, in even steps
+/// from the lowest value to the highest.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegendChart {
+    pub low: f64,
+    pub high: f64,
+    pub bars: Vec<f64>,
+    pub tonnes: bool,
+}
+
+/// How many steps a chart has.
+const CHART_BARS: usize = 48;
 
 /// The colours words were given this time, for the project to keep: by field.
 pub type Settled = Vec<(String, Vec<(String, Rgb)>)>;
@@ -99,6 +122,7 @@ struct Shown {
     field: String,
     unit: String,
     parts: Vec<(SolidValues, Vec<u32>)>,
+    rules: Vec<u32>,
 }
 
 fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidColours {
@@ -108,20 +132,23 @@ fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidC
 
     // Which rule each solid is on, then the solids of each thing read: two layers by one field are one reading.
     let mut rule_at: HashMap<(LayerId, Option<Material>), Option<usize>> = HashMap::new();
-    let mut on: Vec<(Option<&ColourBy>, Vec<u32>)> = vec![(None, Vec::new())];
+    let mut on: Vec<(Option<&ColourBy>, Vec<u32>, Vec<u32>)> = vec![(None, Vec::new(), Vec::new())];
     for (k, o) in solids.of.iter().enumerate() {
-        let rule = *rule_at.entry((o.layer, solids.material[k])).or_insert_with(|| nearest(project, &colours.rules, o.layer, solids.material[k]));
+        let rule = *rule_at.entry((o.layer, solids.is.material[k])).or_insert_with(|| nearest(project, &colours.rules, o.layer, solids.is.material[k]));
         let by = rule.and_then(|r| colours.rules[r].by.as_ref());
-        let at = on.iter().position(|(b, _)| *b == by).unwrap_or_else(|| {
-            on.push((by, Vec::new()));
+        let at = on.iter().position(|(b, _, _)| *b == by).unwrap_or_else(|| {
+            on.push((by, Vec::new(), Vec::new()));
             on.len() - 1
         });
         on[at].1.push(k as u32);
+        if let Some(r) = rule.map(|r| r as u32).filter(|r| !on[at].2.contains(r)) {
+            on[at].2.push(r);
+        }
     }
-    let own = std::mem::take(&mut on[0].1);
+    let (_, own, own_rules) = on.remove(0);
 
     let mut shown: Vec<Shown> = Vec::new();
-    for (by, mine) in on.into_iter().skip(1) {
+    for (by, mine, rules) in on {
         let by = by.expect("the solids with none are first");
         // What can't be read is no value, and said: its solids are still counted.
         let read = solids.values(by).unwrap_or_else(|e| {
@@ -138,20 +165,26 @@ fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidC
             }
         }
         match shown.iter_mut().find(|s| s.field.eq_ignore_ascii_case(&read.field)) {
-            Some(s) => s.parts.push((read, mine)),
-            None => shown.push(Shown { field: read.field.clone(), unit: read.unit.clone(), parts: vec![(read, mine)] }),
+            Some(s) => {
+                s.parts.push((read, mine));
+                s.rules.extend(rules);
+            }
+            None => shown.push(Shown { field: read.field.clone(), unit: read.unit.clone(), parts: vec![(read, mine)], rules }),
         }
     }
+    let on_show: Vec<bool> = solids.of.iter().map(|o| project.is_shown_but_for_legends(o)).collect();
 
     for s in shown {
         let l = out.legends.len();
         let (legend, rows, settled) = legend_of(s, colours, l, &mut out.legend, &mut out.row);
-        out.legends.push(LegendView { rows, ..legend.view });
+        let chart = chart_of(&legend, &solids.is.volume, &on_show);
+        let by_block = if legend.view.kind == LegendKind::Numbers { by_block(project, colours, &legend.view.rules) } else { None };
+        out.legends.push(LegendView { rows, chart, by_block, ..legend.view });
         if !settled.is_empty() {
             out.settled.push((out.legends[l].field.clone(), settled));
         }
         for (k, t) in legend.tonnes {
-            if project.is_shown_but_for_legends(solids.of[k as usize]) {
+            if on_show[k as usize] {
                 *out.legends[l].rows[out.row[k as usize] as usize].tonnes.get_or_insert(0.0) += t;
             }
         }
@@ -159,22 +192,22 @@ fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidC
     if !own.is_empty() {
         let l = out.legends.len() as u32;
         let place = |m: Option<Material>| match m { Some(Material::Coal) => 0, Some(Material::Waste) => 1, None => 2 };
-        let met: Vec<usize> = (0..3).filter(|p| own.iter().any(|k| place(solids.material[*k as usize]) == *p)).collect();
+        let met: Vec<usize> = (0..3).filter(|p| own.iter().any(|k| place(solids.is.material[*k as usize]) == *p)).collect();
         let row = |p: &usize| {
             let word = ["Coal", "Waste", "Other"][*p];
             blank_row(RowKey::Word(word.into()), if met.len() == 1 && *p == 2 { "Its layer's colour".into() } else { word.into() }, None)
         };
-        out.legends.push(LegendView { field: String::new(), unit: String::new(), kind: LegendKind::Own, cuts: Vec::new(), typed: false, dates: None, rows: met.iter().map(row).collect() });
+        out.legends.push(LegendView { field: String::new(), unit: String::new(), kind: LegendKind::Own, cuts: Vec::new(), typed: false, dates: None, either: false, along: false, by_block: None, rows: met.iter().map(row).collect(), rules: own_rules, chart: None });
         for k in own {
-            let p = place(solids.material[k as usize]);
+            let p = place(solids.is.material[k as usize]);
             (out.legend[k as usize], out.row[k as usize]) = (l, met.iter().position(|m| *m == p).expect("met") as u32);
         }
     }
 
-    for k in (0..n).filter(|&k| project.is_shown_but_for_legends(solids.of[k])) {
+    for k in (0..n).filter(|&k| on_show[k]) {
         let row = &mut out.legends[out.legend[k] as usize].rows[out.row[k] as usize];
         row.solids += 1;
-        row.bcm += solids.volume[k];
+        row.bcm += solids.is.volume[k];
     }
     for l in &mut out.legends {
         for r in &mut l.rows {
@@ -184,14 +217,45 @@ fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidC
     out
 }
 
+/// Whether these lines are added up over each block; none where one of them can't be.
+fn by_block(project: &Project, colours: &Colours, rules: &[u32]) -> Option<bool> {
+    let each: Option<Vec<bool>> = rules
+        .iter()
+        .map(|r| match colours.rules[*r as usize].by.as_ref()? {
+            ColourBy::Field { table, column, block } => match &project.object(*table)?.body {
+                Body::Table(t) => t.column(column)?.rule.is_some().then_some(*block),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    each.map(|e| e.iter().all(|b| *b))
+}
+
 fn blank_row(key: RowKey, label: String, colour: Option<Rgb>) -> LegendRow {
     LegendRow { key, label, colour, solids: 0, bcm: 0.0, tonnes: None, hidden: false }
 }
 
-/// A legend begun: its view with no rows yet, and each solid's tonnes.
+/// A legend begun: its view with no rows yet, each solid's tonnes, and each one's number where they're numbers.
 struct Begun {
     view: LegendView,
     tonnes: Vec<(u32, f64)>,
+    numbers: Vec<(u32, f64)>,
+}
+
+/// A number's spread; none where every solid has the same.
+fn chart_of(l: &Begun, volume: &[f64], on_show: &[bool]) -> Option<LegendChart> {
+    let (low, high) = l.numbers.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (_, x)| (a.min(*x), b.max(*x)));
+    if low >= high {
+        return None;
+    }
+    let mut chart = LegendChart { low, high, bars: vec![0.0; CHART_BARS], tonnes: !l.tonnes.is_empty() };
+    let tonnes: HashMap<u32, f64> = l.tonnes.iter().copied().collect();
+    for (k, x) in l.numbers.iter().filter(|(k, _)| on_show[*k as usize]) {
+        let bar = (((x - low) / (high - low) * CHART_BARS as f64) as usize).min(CHART_BARS - 1);
+        chart.bars[bar] += if chart.tonnes { tonnes.get(k).copied().unwrap_or(0.0) } else { volume[*k as usize] };
+    }
+    Some(chart)
 }
 
 /// One field's rows, each of its solids put on one.
@@ -208,13 +272,15 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
     // Whole numbers that read as names are numbers after all beside others that aren't whole, or where cut-offs are typed.
     let names_only = |v: &Values| matches!(v, Values::Words { words, along: false, .. } if words.iter().all(|w| w.parse::<f64>().is_ok()));
     let numbers = |v: &Values| matches!(v, Values::Numbers(n) if n.iter().any(|x| x.is_finite()));
+    let either = parts.iter().all(|(v, _)| names_only(v) || numbers(v));
     let as_numbers = || parts.iter().all(|(v, _)| names_only(v) || matches!(v, Values::Numbers(_))) && (!chosen.cuts.is_empty() || parts.iter().any(|(v, _)| numbers(v)));
     let how = chosen.read_as.or_else(|| as_numbers().then_some(ReadAs::Numbers)).or_else(|| (has_words(&parts) || kinds(&parts)).then_some(ReadAs::Words));
     if let Some(how) = how {
         parts = parts.into_iter().map(|(v, mine)| (v.read_as(how), mine)).collect();
     }
 
-    let mut view = LegendView { field: chosen.field.clone(), unit: s.unit, kind: LegendKind::Words, cuts: Vec::new(), typed: false, dates: None, rows: Vec::new() };
+    let mut view = LegendView { field: chosen.field.clone(), unit: s.unit, kind: LegendKind::Words, cuts: Vec::new(), typed: false, dates: None, either, along: true, by_block: None, rows: Vec::new(), rules: s.rules, chart: None };
+    let mut each: Vec<(u32, f64)> = Vec::new();
     let mut rows: Vec<LegendRow> = Vec::new();
     let mut settled = Vec::new();
     let mut put = |k: u32, row: Option<usize>, last: usize| {
@@ -246,6 +312,7 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
             }).collect());
         }
         let count = words.len();
+        view.along = along;
         let colours = word_colours(&words, chosen, along, &mut settled);
         rows.extend(words.into_iter().zip(colours).map(|((w, _), c)| blank_row(RowKey::Word(w.clone()), w, Some(c))));
         for ((v, mine), taken) in parts.iter().zip(&taken) {
@@ -291,12 +358,15 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
         for (v, mine) in &parts {
             mine.iter().for_each(|k| {
                 let x = number(v, *k);
+                if x.is_finite() {
+                    each.push((*k, x));
+                }
                 put(*k, x.is_finite().then(|| band_of(x, &view.cuts)), count);
             });
         }
     }
     rows.push(no_value);
-    (Begun { view, tonnes }, rows, settled)
+    (Begun { view, tonnes, numbers: each }, rows, settled)
 }
 
 /// Each word's colour: a planner's or the one it was first given, its own (Dug), its place along the ramp, else the next

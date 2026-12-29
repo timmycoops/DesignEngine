@@ -169,33 +169,40 @@ export async function checkSelect(viewport: Viewport, log: (line: string) => voi
   const shownAgain = await snapshot();
   expect('shown again, they come back', Math.hypot(...shownAgain(screen(topOf(2))).map((c, i) => c - lit[1][i])) < 6);
 
-  // Blocks coloured by their value's band, as against a seam grid's contours (decision 0061): two blocks on bands 0 and 1
-  // of 2 through their tile's table, nothing else changed; then back.
-  // The blocks may lie in more than one plan tile: each tile's table takes the bands of its own.
-  const tables = viewport.content.children.map((g) => g.userData.flags as import('../viewport/solidFlags').SolidFlags | null | undefined).filter((f): f is import('../viewport/solidFlags').SolidFlags => !!f);
-  const setBands = (band: (k: number) => number | null, count: number) => {
-    for (const flags of tables) {
-      flags.begin();
-      for (const [k, id] of cubes.entries()) flags.put(id, false, false, band(k));
-      flags.end();
-      flags.bandCount.value = count;
-    }
-  };
-  if (tables.length > 0) {
-    const before = await snapshot();
-    const [b0, b4, b5] = [before(screen(topOf(0))), before(screen(topOf(4))), before(screen(topOf(5)))];
-    setBands((k) => (k === 0 ? 0 : k === 4 ? 1 : null), 2);
-    const banded = await snapshot();
-    const [c0, c4, c5] = [banded(screen(topOf(0))), banded(screen(topOf(4))), banded(screen(topOf(5)))];
+  {
+    // Solids each their own colour (decision 0140): two blocks painted through their tile's table, nothing else changed; one
+    // of them lit, the rest faded towards pale grey; then back.
+    // The blocks may lie in more than one plan tile: each tile's table takes the colours of its own.
+    const tables = viewport.content.children.map((g) => g.userData.flags as import('../viewport/solidFlags').SolidFlags | null | undefined).filter((f): f is import('../viewport/solidFlags').SolidFlags => !!f);
+    const paint = (colour: (k: number) => [number, number, number] | null, faded: (k: number) => boolean) => {
+      for (const flags of tables) {
+        flags.clearPaint();
+        for (const [k, id] of cubes.entries()) flags.paint(id, colour(k), faded(k));
+        flags.showPaint();
+      }
+    };
+    await show(await projectSummary());
     const apart = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const at = async () => {
+      const seen = await snapshot();
+      return [0, 4, 5].map((k) => seen(screen(topOf(k))));
+    };
+    const before = await at();
+    const own = (k: number): [number, number, number] | null => (k === 0 ? [200, 30, 30] : k === 4 ? [30, 60, 200] : null);
+    paint(own, () => false);
+    const painted = await at();
     expect(
-      "blocks on two bands take the bands' colours, the rest their own",
-      apart(c0, b0) > 20 && apart(c4, b4) > 20 && apart(c0, c4) > 20 && apart(c5, b5) < 6,
-      { band0: c0, band1: c4, unbanded: c5 },
+      'two solids take their own colours, red and blue, the rest their layer\'s',
+      tables.length > 0 && painted[0][0] > painted[0][2] + 60 && painted[1][2] > painted[1][0] + 60 && apart(painted[2], before[2]) < 6,
+      { painted, before },
     );
-    setBands(() => null, 1);
-  } else {
-    expect("blocks on two bands take the bands' colours, the rest their own", false, 'no table on the blocks');
+    paint(own, (k) => k !== 0);
+    const faded = await at();
+    const colourful = (c: number[]) => Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3));
+    expect('one lit stays as it was and the others go pale', apart(faded[0], painted[0]) < 6 && colourful(faded[1]) < colourful(painted[1]) / 2, { faded });
+    paint(() => null, () => false);
+    const after = await at();
+    expect('put back, every solid is its layer\'s colour again', after.every((c, k) => apart(c, before[k]) < 6), { after });
   }
 
   // F frames what's selected; Shift+F everything.

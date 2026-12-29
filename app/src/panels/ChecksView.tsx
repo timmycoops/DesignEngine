@@ -8,6 +8,7 @@ import { type CheckDraft, checkDraftOf, checkRowsWords, CHECK_KIND_HELP, CHECK_K
 import { fmt } from './format';
 import { withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * A table's checks worked out (decision 0117, workstream 4), read again whenever anything in the project changes: a
@@ -15,7 +16,7 @@ import { RowsBox } from './RowsBox';
  */
 export function useTableChecks(table: string | null): { checks: CheckResult[] | null; error: string | null } {
   const { summary } = useWorkspace();
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   const [checks, setChecks] = useState<CheckResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

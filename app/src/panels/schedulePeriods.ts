@@ -7,24 +7,6 @@ export const PERIOD_KEYS: readonly PeriodKey[] = ['by month', 'by quarter', 'by 
 export const PERIOD_WORDS: Record<PeriodKey, string> = { 'by month': 'Month', 'by quarter': 'Quarter', 'by year': 'Year', reporting: 'Reporting period' };
 
 /**
- * Each leaf's period from the first (1 the first), the one its last task finished in, a finish on an edge the earlier
- * period's, as the engine counts what was dug; 0 for a leaf with no task. What colours the blocks by when dug (0130,
- * S3: read from the output's tasks, no table by leaf).
- */
-export function leafPeriods(view: ScheduleResultsView, p: PeriodsView): number[] {
-  const last = new Array<number>(view.leaves.length).fill(-Infinity);
-  view.tasks.leaf.forEach((leaf, i) => {
-    if (view.tasks.finish[i] > last[leaf]) last[leaf] = view.tasks.finish[i];
-  });
-  return last.map((f) => {
-    if (!Number.isFinite(f) || p.edges.length === 0) return 0;
-    let k = 0;
-    while (k + 1 < p.edges.length && p.edges[k + 1] < f) k++;
-    return k + 1;
-  });
-}
-
-/**
  * Clock hours from the start's midnight as the engine writes a time, to the minute (`2027-02-05 20:34`), or the day
  * alone. Kept to the millisecond first, then cut to the minute, as the event log's times are.
  */

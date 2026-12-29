@@ -30,6 +30,7 @@ import { useWorkspace } from '@/workspace/context';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
 import { useGoneNames } from './goneNames';
 import { ruleWords } from './tableGrid';
+import { namesOf } from './objectsOnce';
 
 /**
  * The object's own 128-bit id, as 32 hex digits, with a button that copies it: what tells two objects of one name apart,
@@ -341,7 +342,7 @@ const cell = (v: number | string | null | undefined) => (v === null || v === und
 /** A dataflow's fields, steps and the parameter tables it reads, by name (decision 0072). */
 function DataflowView({ flow }: { flow: Dataflow }) {
   const { summary } = useWorkspace();
-  const names = new Map((summary?.objects ?? []).map((o) => [o.id, o.name]));
+  const names = namesOf(summary?.objects);
   const goneNames = useGoneNames(flow.parameters.filter((id) => !names.has(id)));
   const steps = flow.steps.map((s) => (s.on === false ? `${s.step} (off)` : s.step));
   return (
