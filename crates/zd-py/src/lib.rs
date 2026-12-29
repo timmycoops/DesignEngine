@@ -511,6 +511,24 @@ impl PySession {
         to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
     }
 
+    /// Every solid's colour and the legends that say why (decision 0140). First, where given, `rules` sets what they're coloured by:
+    /// a dict each with `on` (a layer's id) and `material` (`coal` or `waste`), either left out for any, and `by`, such as
+    /// `{"from": "solid", "name": "seam"}` or `{"from": "field", "table": id, "column": "ash"}`; and `legend` sets a field's, such as
+    /// `{"field": "ash", "cuts": [10]}`. Both are saved with the project and neither is undone. Gives `ids`, each solid's `legend` and
+    /// `row` there, `legends` (`rows` with `label`, `colour`, `solids`, `bcm` and `tonnes`) and `said`, what to know of them.
+    #[pyo3(signature = (rules=None, legend=None))]
+    fn solid_colours(&mut self, py: Python<'_>, rules: Option<&Bound<'_, PyAny>>, legend: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
+        if let Some(legend) = legend {
+            let legend = serde_json::from_value(from_py(legend)?).map_err(|e| PyValueError::new_err(format!("legend: {e}")))?;
+            self.inner.set_legend(legend).map_err(CommandError::new_err)?;
+        }
+        if let Some(rules) = rules {
+            let rules = serde_json::from_value(from_py(rules)?).map_err(|e| PyValueError::new_err(format!("rules: {e}")))?;
+            self.inner.set_colouring(rules).map_err(CommandError::new_err)?;
+        }
+        to_py(py, &json!(self.inner.solid_colours()))
+    }
+
     /// What a scenario costs by its Costs table (decision 0139), read from its last run; nothing is run or written. `lines`, a
     /// cost each: `name`, `part`, `total` ($) and `rows`, each with its `quantity`, `rate` and `cost`. `run`, none before it's run:
     /// `total`, `waste` (BCM), `coal` (t), `trucked` (BCM), `periods` (by `what`, month, quarter and year: `labels`, and `cost` a line

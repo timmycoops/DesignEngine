@@ -172,6 +172,23 @@ impl Costing {
         self.lines.iter().any(|l| l.rows.iter().any(|r| r.rate.is_some()))
     }
 
+    /// What each task came to.
+    pub fn by_task(&self) -> Vec<f64> {
+        let mut out = vec![0.0; self.waste.len()];
+        self.costed.each.iter().for_each(|c| out.iter_mut().zip(c).for_each(|(o, x)| *o += x));
+        out
+    }
+
+    /// Each task's waste in BCM.
+    pub fn waste(&self) -> &[f64] {
+        &self.waste
+    }
+
+    /// Each task's coal in tonnes.
+    pub fn coal(&self) -> &[f64] {
+        &self.coal
+    }
+
     /// What every task came to.
     pub fn total(&self) -> f64 {
         self.costed.rows.iter().map(|r| r.cost).sum()

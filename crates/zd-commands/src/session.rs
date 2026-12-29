@@ -311,6 +311,7 @@ impl Session {
         session.bring_up_schedule_results();
         session.bring_up_schedule_paths();
         session.make_older_ranges();
+        session.hide_off_legend();
         // Tables made before 0110 still follow a design layer (0114, decision 6): said, for Take its blocks in.
         let following = crate::builtin::tables_following_a_layer(&session.project);
         if !following.is_empty() {
@@ -657,6 +658,71 @@ impl Session {
         Arc::make_mut(&mut self.project).set_field_sets(sets)
     }
 
+    /// See [`Project::set_colouring`]. Display state only: not a command, not undone.
+    pub fn set_colouring(&mut self, rules: Vec<zd_core::ColourRule>) -> Result<bool, String> {
+        let changed = Arc::make_mut(&mut self.project).set_colouring(rules)?;
+        self.hide_off_legend();
+        Ok(changed)
+    }
+
+    /// See [`Project::set_legend`]. Display state only: not a command, not undone.
+    pub fn set_legend(&mut self, legend: zd_core::FieldLegend) -> Result<bool, String> {
+        let changed = Arc::make_mut(&mut self.project).set_legend(legend)?;
+        self.hide_off_legend();
+        Ok(changed)
+    }
+
+    /// See [`Project::set_hidden_rows`]. Display state only: not a command, not undone.
+    pub fn set_hidden_rows(&mut self, rows: Vec<zd_core::HiddenRow>) -> bool {
+        let changed = Arc::make_mut(&mut self.project).set_hidden_rows(rows);
+        self.hide_off_legend();
+        changed
+    }
+
+    /// See [`Project::set_colour_looks`]. Display state only: not a command, not undone.
+    pub fn set_colour_looks(&mut self, looks: Vec<zd_core::ColourLook>) -> Result<bool, String> {
+        Arc::make_mut(&mut self.project).set_colour_looks(looks)
+    }
+
+    /// See [`Project::show_colour_look`]. Display state only: not a command, not undone.
+    pub fn show_colour_look(&mut self, name: &str) -> Result<bool, String> {
+        let changed = Arc::make_mut(&mut self.project).show_colour_look(name)?;
+        self.hide_off_legend();
+        Ok(changed)
+    }
+
+    /// Every solid's colour and the legends, as the project stands (decision 0140). A word met for the first time keeps the
+    /// colour it's given here, saved with the project.
+    pub fn solid_colours(&mut self) -> crate::builtin::SolidColours {
+        let worked = crate::builtin::solid_colours(&self.setups, &self.project);
+        self.settle_colours(&worked);
+        worked
+    }
+
+    /// What [`Session::solid_colours`] keeps, where they were worked out off the session.
+    pub fn settle_colours(&mut self, worked: &crate::builtin::SolidColours) {
+        for (field, words) in &worked.settled {
+            let mut legend = self.project.display().colours.legend(field).cloned().unwrap_or_else(|| zd_core::FieldLegend::new(field));
+            let new: Vec<_> = words.iter().filter(|(w, _)| legend.word(w).is_none()).cloned().collect();
+            legend.words.extend(new);
+            // It was a legend already, or only words: nothing to refuse.
+            let _ = Arc::make_mut(&mut self.project).set_legend(legend);
+        }
+    }
+
+    /// Works out again which solids are on the legends' hidden rows: after a change to the colours, or to the project they're
+    /// read from. Nothing is read where no row is hidden.
+    fn hide_off_legend(&mut self) {
+        let off = if self.project.display().colours.hidden.is_empty() {
+            Default::default()
+        } else {
+            crate::builtin::solids_on_hidden_rows(&crate::builtin::solid_colours(&self.setups, &self.project))
+        };
+        if off != *self.project.off_legend().as_ref() {
+            Arc::make_mut(&mut self.project).set_off_legend(off);
+        }
+    }
+
     /// See [`Project::set_table_tabs`]. Display state only.
     pub fn set_table_tabs(&mut self, tabs: Option<serde_json::Value>) -> bool {
         Arc::make_mut(&mut self.project).set_table_tabs(tabs)
@@ -743,6 +809,7 @@ impl Session {
         }
         record.outputs = applied.changes;
         record.layers_created = applied.layers_created.into_iter().map(|l| l.name).collect();
+        self.hide_off_legend();
         Ok(())
     }
 
@@ -764,6 +831,7 @@ impl Session {
     /// Takes the last run off the project; returns its id.
     pub fn undo(&mut self) -> Option<RunId> {
         let run = Arc::make_mut(&mut self.project).undo()?;
+        self.hide_off_legend();
         self.log.push(LogEntry::Undo { run, at_unix_ms: now_ms() });
         Some(run)
     }
@@ -771,6 +839,7 @@ impl Session {
     /// Puts the last undone run back; returns its id.
     pub fn redo(&mut self) -> Option<RunId> {
         let run = Arc::make_mut(&mut self.project).redo()?;
+        self.hide_off_legend();
         self.log.push(LogEntry::Redo { run, at_unix_ms: now_ms() });
         Some(run)
     }

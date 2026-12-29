@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{LayerId, ObjectId};
+use crate::{Colours, LayerId, ObjectId};
 
 /// How a surface, grid or seam horizon is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -98,6 +98,9 @@ pub struct Display {
     /// What each other side has on show, kept while it isn't in front, by the side's name (decision 0123, SS5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sides: BTreeMap<String, OnShow>,
+    /// What solids are coloured by, their legends and the looks saved by name (decision 0140).
+    #[serde(default, skip_serializing_if = "Colours::is_empty")]
+    pub colours: Colours,
 }
 
 impl Default for Display {
@@ -112,6 +115,7 @@ impl Default for Display {
             table_tabs: None,
             front: design_side(),
             sides: BTreeMap::new(),
+            colours: Colours::default(),
         }
     }
 }
