@@ -37,6 +37,37 @@ pub const OUTPUT_TABLE: &str = "output";
 pub const DUMPS_TABLE: &str = "dumps";
 /// On that table, the tasks left with nowhere to tip and their BCM (DH2): `3\t120000`.
 pub(crate) const NOWHERE_ATTRIBUTE: &str = "nowhere to tip";
+/// The same tasks by process and the scheduled table's rows, from 1 (0140): a line a process, `Waste dig\t1-4,9`.
+pub(crate) const NOWHERE_ROWS_ATTRIBUTE: &str = "nowhere to tip rows";
+
+/// Rows by process as an attribute keeps them, runs of them as ranges.
+fn rows_in_words(tasks: impl Iterator<Item = (usize, u32)>, processes: &[zd_sched::Process]) -> String {
+    let mut by: Vec<std::collections::BTreeSet<u32>> = vec![Default::default(); processes.len()];
+    tasks.for_each(|(p, row)| {
+        by[p].insert(row);
+    });
+    let ranges = |rows: &std::collections::BTreeSet<u32>| {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &r in rows {
+            match runs.last_mut() {
+                Some((_, to)) if *to + 1 == r => *to = r,
+                _ => runs.push((r, r)),
+            }
+        }
+        runs.into_iter().map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect::<Vec<_>>().join(",")
+    };
+    processes.iter().zip(&by).filter(|(_, rows)| !rows.is_empty()).map(|(p, rows)| format!("{}\t{}", p.name, ranges(rows))).collect::<Vec<_>>().join("\n")
+}
+
+/// A process's rows read back.
+pub(crate) fn rows_from_words(kept: &str, process: &str) -> std::collections::HashSet<u32> {
+    let Some((_, rows)) = kept.lines().filter_map(|l| l.split_once('\t')).find(|(p, _)| *p == process) else { return Default::default() };
+    let range = |w: &str| {
+        let (a, b) = w.split_once('-').unwrap_or((w, w));
+        Some(a.parse::<u32>().ok()?..=b.parse::<u32>().ok()?)
+    };
+    rows.split(',').filter_map(range).flatten().collect()
+}
 /// What runs before S3 wrote beside the output, the event log as it was then: brought up on open, a run writes none.
 pub const OLDER_RESULT_TABLES: [&str; 5] = ["events", "by month", "by quarter", "by year", "by leaf"];
 /// The attribute on the output keeping each unit's clock as the run counted it (0130, S3), so its periods are cut
@@ -161,6 +192,10 @@ pub(crate) fn filled_change(ready: &zd_sched::Prepared, done: &zd_sched::Sequenc
     attributes.insert(SCHEDULE_ATTRIBUTE.into(), text(name.to_string()));
     attributes.insert(SCHEDULE_TABLE_ATTRIBUTE.into(), text(DUMPS_TABLE.into()));
     attributes.insert(NOWHERE_ATTRIBUTE.into(), text(format!("{}\t{}", done.nowhere.len(), left.max(0.0))));
+    if !done.nowhere.is_empty() {
+        let tasks = done.nowhere.iter().map(|&t| (ready.plan.tasks[t].process, ready.plan.tasks[t].row as u32 + 1));
+        attributes.insert(NOWHERE_ROWS_ATTRIBUTE.into(), text(rows_in_words(tasks, &ready.plan.processes)));
+    }
     attributes.extend(schedule.map(|id| (zd_core::recipe::OWNER.to_string(), text(id.to_string()))));
     let body = Body::Table(Arc::new(filled));
     Ok(Some(match earlier {

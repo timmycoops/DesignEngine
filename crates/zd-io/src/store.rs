@@ -590,6 +590,7 @@ pub(crate) fn saved_display(project: &Project) -> Display {
                 (side.clone(), on)
             })
             .collect(),
+        colours: display.colours.of_the_live(&|l| project.layer(l).is_some(), &|o| live.contains(&o)),
     }
 }
 

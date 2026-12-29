@@ -64,6 +64,19 @@ def the_gate_open_list_run_read(tmp, original):
     mesh = s.mesh(block["id"])
     assert len(mesh["vertices"]) == 8 and len(mesh["triangles"]) == 12
 
+    # What it's coloured by (0140): its volume, cut where it is, so it's in the band above. Not a run, so nothing to undo.
+    runs = len(s.log())
+    assert s.solid_colours()["legends"][0]["kind"] == "own", "nothing set: its layer's colour"
+    c = s.solid_colours(rules=[{"by": {"from": "solid", "name": "volume"}}], legend={"field": "volume", "cuts": [1000]})
+    rows = [(r["label"], r["solids"], round(r["bcm"], 3)) for r in c["legends"][0]["rows"]]
+    assert rows == [("Under 1000", 0, 0), ("1000 and over", 1, 1000), ("No value", 0, 0)], rows
+    assert c["ids"] == [block["id"]] and c["row"] == [1] and len(s.log()) == runs
+    try:
+        s.solid_colours(legend={"field": "volume", "cut": [1000]})
+        raise AssertionError("a legend with a name it hasn't, and not refused")
+    except ValueError as e:
+        assert "cut" in str(e), e
+
     # Run a command.
     record = s.run("string.set_elevation", string=toe["id"], rl=42.5)
     assert record["status"] == "ok" and record["outputs"][0]["change"] == "revised"

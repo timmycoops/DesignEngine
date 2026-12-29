@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::display::{self, Colouring, Contours, Display, Look, ReservesFilter};
-use crate::{Attributes, Body, Layer, LayerId, Object, ObjectId, RunId, object_fits};
+use crate::{Attributes, Body, ColourLook, ColourRule, FieldLegend, HiddenRow, Layer, LayerId, Object, ObjectId, RunId, object_fits};
 
 /// One change a command asks for. A run's changes apply together or not at all.
 #[derive(Debug, Clone)]
@@ -164,7 +164,9 @@ pub struct Project {
     /// Objects a layer's filter leaves out (decision 0088, workstream 3), worked out again when an object, a layer or a
     /// filter changes. Not saved: the filters are.
     filtered: Arc<HashSet<ObjectId>>,
-    /// What isn't drawn, snapped to or cut by a section: the hidden and the filtered out together. Shared as `hidden` is.
+    /// The solids on a legend's hidden rows (decision 0140), as last worked out from their values. Not saved: the rows are.
+    off_legend: Arc<HashSet<ObjectId>>,
+    /// What isn't drawn, snapped to or cut by a section: the hidden, the filtered out and those on a legend's hidden rows. Shared as `hidden` is.
     concealed: Arc<HashSet<ObjectId>>,
     /// The names of objects deleted before the project was opened, by id, read from its run log: a saved table may still
     /// name one (decision 0059). Not saved: the run log is.
@@ -366,9 +368,76 @@ impl Project {
             .collect()
     }
 
-    /// The hidden and the filtered out together.
+    /// The hidden, the filtered out and those on a legend's hidden rows together.
     fn conceal(&mut self) {
-        self.concealed = if self.filtered.is_empty() { self.hidden.clone() } else { Arc::new(self.hidden.union(&self.filtered).copied().collect()) };
+        let more = [&self.filtered, &self.off_legend];
+        self.concealed = if more.iter().all(|m| m.is_empty()) { self.hidden.clone() } else { Arc::new(self.hidden.iter().chain(more.into_iter().flat_map(|m| m.iter())).copied().collect()) };
+    }
+
+    /// Sets what solids are coloured by (decision 0140), in place of what was. Display state only: not a change, not
+    /// undone. Refused where two lines say of the same layer and material. Returns whether it changed.
+    pub fn set_colouring(&mut self, rules: Vec<ColourRule>) -> Result<bool, String> {
+        crate::colours::check_rules(&rules, &|l| self.layer(l).is_some())?;
+        let changed = self.display.colours.rules != rules;
+        self.display.colours.rules = rules;
+        Ok(changed)
+    }
+
+    /// Sets a field's legend, one a field for the whole project (decision 0140). Display state only.
+    pub fn set_legend(&mut self, legend: FieldLegend) -> Result<bool, String> {
+        self.display.colours.set_legend(legend)
+    }
+
+    /// Sets which rows of the legends are hidden. Their solids are worked out from their values:
+    /// [`Project::set_off_legend`]. Display state only. Returns whether they changed.
+    pub fn set_hidden_rows(&mut self, rows: Vec<HiddenRow>) -> bool {
+        let mut kept: Vec<HiddenRow> = Vec::with_capacity(rows.len());
+        for r in rows {
+            if !kept.iter().any(|k| k.field.eq_ignore_ascii_case(&r.field) && k.row.is(&r.row)) {
+                kept.push(r);
+            }
+        }
+        let changed = self.display.colours.hidden != kept;
+        self.display.colours.hidden = kept;
+        changed
+    }
+
+    /// Sets the looks saved by name, each name once, case aside. Display state only. Returns whether they changed.
+    pub fn set_colour_looks(&mut self, looks: Vec<ColourLook>) -> Result<bool, String> {
+        let layers: HashSet<LayerId> = self.layers.iter().map(|l| l.id).collect();
+        self.display.colours.set_looks(looks, &|l| layers.contains(&l))
+    }
+
+    /// Puts a saved look on: what each layer is coloured by and the rows hidden, a layer since deleted passed over.
+    /// Refused where no look has the name.
+    pub fn show_colour_look(&mut self, name: &str) -> Result<bool, String> {
+        let looks = &self.display.colours.looks;
+        let look = looks.iter().find(|l| l.name.eq_ignore_ascii_case(name.trim())).cloned().ok_or_else(|| format!("no look is named {}", name.trim()))?;
+        let rules: Vec<ColourRule> = look.rules.into_iter().filter(|r| r.on.is_none_or(|l| self.layer(l).is_some())).collect();
+        let changed = self.set_colouring(rules)?;
+        Ok(self.set_hidden_rows(look.hidden) || changed)
+    }
+
+    /// The solids on the legends' hidden rows, as worked out: not drawn, snapped to or cut by a section, as hidden ones
+    /// aren't. Returns whether they changed.
+    pub fn set_off_legend(&mut self, solids: HashSet<ObjectId>) -> bool {
+        if *self.off_legend == solids {
+            return false;
+        }
+        self.off_legend = Arc::new(solids);
+        self.conceal();
+        self.generation = next_generation();
+        true
+    }
+
+    /// The solids on the legends' hidden rows, as last worked out.
+    pub fn off_legend(&self) -> &Arc<HashSet<ObjectId>> {
+        &self.off_legend
+    }
+
+    /// Whether an object would be drawn but for the legends' hidden rows: its layer on, it not hidden or filtered out.
+    pub fn is_shown_but_for_legends(&self, object: &Object) -> bool {
+        self.layer(object.layer).is_some_and(|l| l.visible) && !self.hidden.contains(&object.id) && !self.filtered.contains(&object.id)
     }
 
     /// How objects and layers look. An object deleted keeps its look here, so undoing the delete brings

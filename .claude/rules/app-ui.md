@@ -291,6 +291,10 @@ included; the Tables panel's head is its bar, the table picked first.
   bands on round RLs, in the shader, over each one's own range by default, or in the layer's colour; and an opacity per
   object and per layer, which multiply (`docs/decisions/0043-colour-by-rl-and-opacity.md`). So are the Reserves case
   tab's own field sets (`Display.field_sets`, `set_field_sets`, 0105): saved with the next Save, never a revision.
+- What solids are coloured by, the legends and the saved looks are `Display.colours` (0140). **Every solid's value comes from the one
+  reader**, `solid_values` in `zd-commands`, and its colour and legend row from `Session::solid_colours`: never work out a field's value for a
+  solid, or a colour for it, in the app or a report. A field has one legend for the whole project. Solids on a legend's hidden row are concealed as
+  hidden ones are (`Project::set_off_legend`).
 - Each side that shows the view keeps its own list of what's on show (`Display.sides`, `Display.front`, 0123 SS5):
   `show_side` stores the live layer ticks and hidden objects under the side leaving and puts back the arriving side's,
   a first visit starting from what's on show. The live set is always the side in front's, so every hide and show

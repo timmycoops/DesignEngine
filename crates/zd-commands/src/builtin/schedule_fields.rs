@@ -56,20 +56,38 @@ pub(crate) fn report_fields(project: &Project, id: ObjectId) -> Result<Vec<Repor
 
 /// Each leaf's row of the table, by its words on the run's levels, case-blind; none where the table hasn't it.
 pub(crate) fn leaf_rows(worked: &Table, levels: &[String], leaves: &[Vec<String>]) -> Vec<Option<usize>> {
-    let low = |w: &str| w.trim().to_lowercase();
-    let level_words: Vec<Vec<String>> = levels
-        .iter()
-        .map(|l| match worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(l)).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => v.iter().map(|w| low(w.as_deref().unwrap_or(""))).collect(),
-            Some(ColumnValues::Number(v)) => v.iter().map(|x| x.map(|x| x.to_string()).unwrap_or_default()).collect(),
-            None => vec![String::new(); worked.rows()],
-        })
-        .collect();
-    let mut row_of: HashMap<Vec<String>, usize> = HashMap::new();
-    for r in (0..worked.rows()).rev() {
-        row_of.insert(level_words.iter().map(|w| w[r].clone()).collect(), r);
+    // One key a place, its words end to end: a large mine has 140,000 of them, and a string a word took most of the time.
+    fn put(key: &mut String, word: &str) {
+        let word = word.trim();
+        if word.is_ascii() {
+            key.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+        } else {
+            key.push_str(&word.to_lowercase());
+        }
+        key.push('\u{1f}');
     }
-    leaves.iter().map(|words| row_of.get(&words.iter().map(|w| low(w)).collect::<Vec<_>>()).copied()).collect()
+    let columns: Vec<Option<&ColumnValues>> = levels.iter().map(|l| worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(l)).map(|c| &c.values)).collect();
+    let mut row_of: HashMap<String, usize> = HashMap::with_capacity(worked.rows());
+    for r in (0..worked.rows()).rev() {
+        let mut key = String::new();
+        for c in &columns {
+            match c {
+                Some(ColumnValues::Text(v)) => put(&mut key, v[r].as_deref().unwrap_or("")),
+                Some(ColumnValues::Number(v)) => put(&mut key, &v[r].map(|x| x.to_string()).unwrap_or_default()),
+                None => put(&mut key, ""),
+            }
+        }
+        row_of.insert(key, r);
+    }
+    let mut key = String::new();
+    leaves
+        .iter()
+        .map(|words| {
+            key.clear();
+            words.iter().for_each(|w| put(&mut key, w));
+            row_of.get(key.as_str()).copied()
+        })
+        .collect()
 }
 
 /// The reporting fields of a schedule over the tasks of its output: `levels` and `leaves` as the results view has them,
