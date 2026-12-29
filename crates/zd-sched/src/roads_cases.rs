@@ -315,6 +315,9 @@ fn timing_hauls_at_the_large_mine_s_size() {
             let s = crate::sequence::sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, at.haulage.as_deref(), true, at.dumps.as_deref());
             let waited: f64 = s.events.iter().map(|e| e.waited).sum();
             println!("typed {typed}, {trucks} trucks: {} tasks, {points} road points, {} pieces, {} left, {waited:.0} h waited, checked in {checked:.0} ms, run in {:.0} ms", at.plan.tasks.len(), s.events.len(), s.undone.len(), ms(t));
+            if !typed && trucks == "400" {
+                crate::haul_best_cases::time_best(&at, &s);
+            }
         }
     }
 }

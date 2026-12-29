@@ -3,7 +3,7 @@
  * one load went as legs and as a side view, what each road is, and the rows an edit writes. Pure, so the app's tests read it
  * without the page.
  */
-import type { HaulLegView, HaulPeriodsView, HaulRouteView, HaulsPageView, HaulsRunView } from '@/bridge';
+import type { HaulLegView, HaulMoveView, HaulPeriodsView, HaulRouteView, HaulsBestView, HaulsPageView, HaulsRunView, HaulsSharedView } from '@/bridge';
 import { periodWords } from './blendSums.ts';
 import { fmt } from './format.ts';
 import { dayWords, type Rows, type Said, setRow } from './truckSums.ts';
@@ -68,6 +68,35 @@ export function haulsLead(run: HaulsRunView): Said {
   if (fmt(least.minutes, 1) !== fmt(most.minutes, 1)) out.push(plain(' It was shortest in '), strong(least.label), plain(` at ${fmt(least.minutes, 1)} and longest in `), strong(most.label), plain(` at ${fmt(most.minutes, 1)}.`));
   if (run.typed > 0.5) out.push(plain(run.worked > 0.5 ? ` ${plural(Math.round(run.typed), 'load')} went by a typed cycle time, the rest by the roads.` : ' Every one went by a typed cycle time, none by the roads.'));
   return out;
+}
+
+// ---- Against the best --------------------------------------------------------------------------------------------------
+
+export type BestOver = 'whole' | 'months';
+export const overs = (b: HaulsBestView): BestOver[] => (b.whole ? ['whole', 'months'] : ['months']);
+/** Within this of the best, in per cent, a cleverer pick isn't worth building: Tim's few per cent. */
+const CLOSE = 3;
+const under = (hours: number, least: number) => (hours > 0 ? (100 * (hours - least)) / hours : 0);
+
+/** How close the run was, in a few sentences. */
+export function bestLead(s: HaulsSharedView, over: BestOver): Said {
+  const percent = under(s.hours, s.least);
+  const how = over === 'whole' ? 'over the whole run' : 'within each month';
+  if (percent < 0.05) return [plain(`Its loads took ${fmt(s.hours)} truck hours, and sharing them any other way ${how} `), strong('saves nothing'), plain('.')];
+  const out: Said = [plain(`Its loads took ${fmt(s.hours)} truck hours. Shared the best way ${how} they would take `), strong(fmt(s.least)), plain(', '), strong(`${fmt(percent, 1)} % fewer`), plain('.')];
+  if (under(s.hours, s.floor) - percent >= 0.05) out.push(plain(` That's the best found: it could be as few as ${fmt(s.floor)}.`));
+  out.push(plain(percent <= CLOSE ? ' The way it picks its dumps is close to as good as it could be.' : ' That is worth going after: what would go elsewhere is below.'));
+  return out;
+}
+/** Why a long run is only shared a month at a time. */
+export const tooMany = (b: HaulsBestView) => `Each month is shared on its own: this run has ${fmt(b.loads)} loads, and up to ${fmt(b.at_once)} are also shared over the whole run at once, where one month's waste may leave room for another's.`;
+
+export const bestMonths = (b: HaulsBestView) => b.labels.map((said, k) => ({ label: periodWords(said), hours: b.hours[k], least: b.least[k], percent: under(b.hours[k], b.least[k]) }));
+
+/** Where a move goes, and what it saves or, further to make room for another, costs. */
+export function moveWords(m: HaulMoveView): { to: string; hours: string } {
+  const hours = fmt(Math.abs(m.saved), Math.abs(m.saved) < 10 ? 1 : 0);
+  return { to: m.to === m.from ? `another part of ${m.to}` : m.to, hours: m.saved < 0 ? `${hours} more, to make room` : `${hours} fewer` };
 }
 
 // ---- The way a load went ----------------------------------------------------------------------------------------------

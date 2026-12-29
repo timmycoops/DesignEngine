@@ -202,11 +202,15 @@ fn joined(words: &[String]) -> String {
     words.iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ")
 }
 
-/// The dumps told apart by the first level with more than one word, else the last: those that took the most by name, in the
+/// The first level that tells some places apart, else the top one.
+pub(super) fn tells_apart(rows: &[Vec<String>]) -> usize {
+    (0..rows.first().map_or(0, Vec::len)).find(|&k| rows.iter().any(|w| w[k] != rows[0][k])).unwrap_or(0)
+}
+
+/// The dumps told apart by the first level that does: those that took the most by name, in the
 /// table's order, and the rest as one; with each block's.
 pub(super) fn grouped(rows: &[Vec<String>], loose: &[f64]) -> (Vec<String>, Vec<u32>) {
-    let levels = rows.first().map_or(0, Vec::len);
-    let level = (0..levels).find(|&k| rows.iter().any(|w| w[k] != rows[0][k])).unwrap_or(0);
+    let level = tells_apart(rows);
     let mut names: Vec<(&str, f64)> = Vec::new();
     let mut at: HashMap<&str, usize> = HashMap::new();
     for (w, x) in rows.iter().zip(loose) {
@@ -230,7 +234,7 @@ pub(super) fn grouped(rows: &[Vec<String>], loose: &[f64]) -> (Vec<String>, Vec<
 }
 
 /// A time the filled table has to the minute, in clock hours.
-fn hour_of(said: &str, start: NaiveDate) -> Option<f64> {
+pub(super) fn hour_of(said: &str, start: NaiveDate) -> Option<f64> {
     let at = NaiveDateTime::parse_from_str(said, "%Y-%m-%d %H:%M").ok()?;
     Some((at - start.and_hms_opt(0, 0, 0)?).num_minutes() as f64 / 60.0)
 }

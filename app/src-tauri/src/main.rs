@@ -115,6 +115,7 @@ fn main() {
             commands::schedule_dumps_page,
             commands::schedule_dump_choices,
             commands::schedule_hauls_page,
+            commands::schedule_hauls_best,
             commands::schedule_costs_page,
             commands::schedule_haul_route,
             commands::schedule_trucks_page,

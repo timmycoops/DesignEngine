@@ -63,6 +63,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   there. Every way through the roads is worked out once for each lot of roads open together. A typed cycle time wins. In a run, ask
   `Haulage::minutes_from` once a choice, then of each dump: a large mine asks it hundreds of times a load. `Hauls::route` is the way one
   haul goes, as legs whose minutes add up to that same cycle; it works the way out afresh, so ask it of a load picked, never of a run's.
+- **Against the best** (`haul_best.rs`, 0139). The least truck time a kept run's loads could have taken, by the blender's solver, as
+  hours saved by moving BCM off where the run sent it: the best is never worse than the run, and a change that makes it so is wrong. By
+  month always, over the whole run up to `AT_ONCE` loads. It reads a run and changes nothing.
 - **Costs** (`costs.rs`, 0139). The Costs table (`COST_PARTS`) is typed rates against what the run's output already says, so it changes
   nothing in a schedule and never makes a run old; only cases are made old by it. The first row of a cost that fits a task is its rate, and a
   row with no rate still takes its tasks, at nothing, and is said. `Costing::of` is the one place a run is costed: the page, a case and the

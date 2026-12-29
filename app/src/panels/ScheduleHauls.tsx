@@ -49,6 +49,7 @@ import {
   wayWords,
 } from './haulSums';
 import type { BlendHeld } from './ScheduleBlend';
+import { AgainstTheBest } from './ScheduleHaulsBest';
 import type { PathEdit } from './SchedulePath';
 import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
@@ -58,10 +59,11 @@ import { dayWords, fleetsOf, type Rows, setFleet, TRUCK_COLUMNS } from './truckS
 
 echarts.use([BarChart]);
 
-const SHEETS: readonly HaulsSheet[] = ['result', 'roads', 'speeds'];
-const SHEET_WORDS: Record<HaulsSheet, string> = { result: 'Result', roads: 'Roads', speeds: 'Truck speeds' };
+const SHEETS: readonly HaulsSheet[] = ['result', 'best', 'roads', 'speeds'];
+const SHEET_WORDS: Record<HaulsSheet, string> = { result: 'Result', best: 'Against the best', roads: 'Roads', speeds: 'Truck speeds' };
 const HEADS: Record<HaulsSheet, [string, string]> = {
   result: ['Hauls', 'the way each load went, and how long it took'],
+  best: ['Against the best', 'the fewest truck hours the same loads could have taken'],
   roads: ['Roads', 'the strings its waste is hauled on, and the days each is open'],
   speeds: ['Truck speeds', 'how fast each fleet goes by grade, set to your own dispatch times'],
 };
@@ -112,7 +114,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
   const stale = run.ran ? (page?.stale ?? null) : null;
   const [title, line] = HEADS[sheet];
   // A run with its cycles typed has its own to show, roads or none.
-  const shown = set || (sheet === 'result' && !!page?.run);
+  const shown = set || ((sheet === 'result' || sheet === 'best') && !!page?.run);
   return (
     <>
       {ribbonSlot &&
@@ -120,7 +122,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
           <RibbonGroup name="Show" slot="hauls-show-group">
             <RibbonRow>
               <span className="self-center" data-slot="hauls-sheets" data-on={sheet}>
-                <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showHaulsSheet} label="What the run's hauls came to, the roads, or how fast the trucks go on them" />
+                <Choice value={sheet} options={SHEETS} labels={SHEET_WORDS} onChange={showHaulsSheet} label="What the run's hauls came to, how close that is to the best, the roads, or how fast the trucks go on them" />
               </span>
             </RibbonRow>
           </RibbonGroup>,
@@ -152,6 +154,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
               )
             )}
             {sheet === 'result' && <Result view={view} page={page} ran={run.ran} old={!!stale || !view.ready} colours={colours} onPit={onPit} />}
+            {sheet === 'best' && (page?.run?.units.length ? <AgainstTheBest view={view} old={!!stale || !view.ready} /> : <p data-slot="hauls-not-run">{run.ran ? 'Its run hauled nothing to a dump by truck.' : `${view.name} has not been run. Run it, on the ribbon, and its hauls can be set against the best.`}</p>)}
             {sheet === 'roads' && <Roads view={view} page={page} edit={edit} />}
             {sheet === 'speeds' && <Speeds view={view} edit={edit} />}
           </>

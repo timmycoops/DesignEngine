@@ -521,6 +521,16 @@ impl PySession {
         to_py(py, &json!(zd_commands::builtin::schedule_costs_page(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
     }
 
+    /// The last run's hauls against the best its own loads could have done (decision 0139): the least truck time with them shared
+    /// another way among the dumps open to each. `labels`, `hours` and `least` are by month; `months` is every month on its own,
+    /// together, and `whole` the run shared at once, none over `at_once` loads: each `hours`, `least`, `floor` (what they could be no
+    /// less than) and `moves` (`place`, `from`, `to`, `bcm`, `saved` truck hours), with how many `more`. Nothing is written.
+    fn hauls_best(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_hauls_best(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
     /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which
     /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
     /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,

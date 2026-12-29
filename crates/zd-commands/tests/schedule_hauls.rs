@@ -9,7 +9,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, HaulLegView, schedule_case_output, schedule_dumps_page, schedule_haul_route, schedule_hauls_page, schedule_setup, schedule_tree};
+use zd_commands::builtin::{CaseChange, HaulLegView, schedule_case_output, schedule_dumps_page, schedule_haul_route, schedule_hauls_best, schedule_hauls_page, schedule_setup, schedule_tree};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const WASTE: &str = "Scheduled\\Waste\\volume";
@@ -283,4 +283,50 @@ fn a_case_of_the_hauls_is_the_scenario_set_up_that_way() {
         run(&mut t, tid);
         assert_eq!(case.columns, table(&t, "Base output").columns, "{what}");
     }
+}
+
+/// The mine from 28 January, with typed times: dump S1 is 10 minutes from anywhere and holds one strip; S2 is 12 from pit strip
+/// S1 and 30 from S2. S1 is dug first, 1,000 loads in 90 hours, and fills the near dump; S2's 1,000 go the 30 minutes: 40,000 minutes. Over
+/// the whole run S1 would go to the far dump and leave the near one for S2, 22,000. In January alone only S2's first 6 hours
+/// have loads to swap with, 6,000 BCM or 1,000 / 15 of them, that save 20 minutes for 2; in February the near dump is full and nothing can leave it.
+#[test]
+fn the_run_s_hauls_are_set_against_the_best() {
+    let (mut s, id) = mine();
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "cycles" })).unwrap();
+    let (cycles, spoil, calendars) = (named(&s, "Base cycle times"), named(&s, "Spoil"), named(&s, "Calendars"));
+    const CYCLES: [&str; 7] = ["unit", "process", "where", "from", "to", "minutes", "dump"];
+    rows(&mut s, cycles, &CYCLES, &[&["", "", "", "", "", "10", "strip: S1"], &["", "", "strip: S1", "", "", "12"], &["", "", "", "", "", "30"]]);
+    rows(&mut s, spoil, &["Strip", "room"], &[&["S1", "112500"], &["S2", "300000"]]);
+    rows(&mut s, calendars, &["calendar", "from", "hours"], &[&["Site", "2027-01-28", "24"]]);
+    let best = |s: &Session| schedule_hauls_best(s.setups(), s.project(), id);
+    assert!(best(&s).unwrap_err().contains("hasn't been run"));
+    run(&mut s, id);
+    let b = best(&s).unwrap();
+    assert_eq!((b.loads, b.labels.len()), (2, 2));
+    near(&b.hours, &[12_000.0 / 60.0, 28_000.0 / 60.0], 1e-6);
+    near(&b.least, &[12_000.0 / 60.0 - 20.0, 28_000.0 / 60.0], 1e-6);
+    near(&[b.months.hours, b.months.least, b.months.floor], &[40_000.0 / 60.0, 40_000.0 / 60.0 - 20.0, 40_000.0 / 60.0 - 20.0], 1e-6);
+    let whole = b.whole.unwrap();
+    near(&[whole.hours, whole.least, whole.floor], &[40_000.0 / 60.0, 22_000.0 / 60.0, 22_000.0 / 60.0], 1e-6);
+    let moves: Vec<_> = whole.moves.iter().map(|m| (m.place.as_str(), m.from.as_str(), m.to.as_str())).collect();
+    assert_eq!((moves, whole.more), (vec![("S2", "S2", "S1"), ("S1", "S1", "S2")], 0));
+    near(&[whole.moves[0].bcm, whole.moves[0].saved, whole.moves[1].bcm, whole.moves[1].saved], &[90_000.0, 20_000.0 / 60.0, 90_000.0, -2_000.0 / 60.0], 1e-6);
+    near(&[b.months.moves[0].bcm, b.months.moves[0].saved, b.months.moves[1].saved], &[6_000.0, 200.0 / 9.0, -20.0 / 9.0], 1e-6);
+
+    // Read from the run, it's refused once anything it hangs on is other than it was.
+    rows(&mut s, cycles, &CYCLES, &[&["", "", "", "", "", "11"]]);
+    assert!(best(&s).unwrap_err().ends_with("run it again to set its hauls against the best"));
+}
+
+/// Two strips the same way along the road from two dumps the same way on: there's nothing to share better, and a dump moved since says so.
+#[test]
+fn hauls_with_nothing_to_better_are_the_best() {
+    let (mut s, id) = mine();
+    run(&mut s, id);
+    let b = schedule_hauls_best(s.setups(), s.project(), id).unwrap();
+    near(&[b.months.hours, b.months.least, b.whole.unwrap().least], &[2000.0 * HAND / 60.0; 3], 1e-6);
+    assert!(b.months.moves.is_empty());
+    let dumps: Vec<ObjectId> = ["Dumps S1", "Dumps S2"].iter().map(|n| named(&s, n)).collect();
+    s.run("object.transform", json!({ "objects": dumps, "transform": { "kind": "move", "by": [100.0, 0.0, 0.0] } })).unwrap();
+    assert!(schedule_hauls_best(s.setups(), s.project(), id).unwrap_err().contains("has moved since the run"));
 }
