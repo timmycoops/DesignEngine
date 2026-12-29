@@ -27,6 +27,8 @@ import { ScrollArea } from '@/design-system/ui/scroll-area';
 import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelHead, PercentSlider, quiet, type Said, SaidLine, ShownRow, ShownSection, TextButton, TextInput } from '@/design-system/kit';
 import { openItem, setTableView } from '@/workspace/tablesSide';
 import { useWorkspace } from '@/workspace/context';
+import { cn } from 'cn';
+import { ColourDot, ColourThisButton, useColumnColours } from './ColourThis';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
 import { useGoneNames } from './goneNames';
 import { ruleWords } from './tableGrid';
@@ -777,6 +779,7 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
     return summary?.objects.filter((o) => ids.has(o.id)) ?? null;
   }, [summary, selection]);
   const object = summary?.objects.find((o) => o.id === selected);
+  const colours = useColumnColours((name) => ({ from: 'solid', name }));
   const [details, setDetails] = useState<ObjectDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -879,8 +882,10 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
       {attributes.length > 0 && (
         <ShownSection title="Attributes">
           {attributes.map(([key, value]) => (
-            <ShownRow key={key} label={key}>
+            <ShownRow key={key} label={key} className="group">
+              {object.kind === 'solid' && <ColourDot colour={colours.dot(key, value, true)} />}
               {String(value)}
+              {object.kind === 'solid' && <ColourThisButton by={{ from: 'solid', name: key }} name={key} className={cn('ml-1 align-middle opacity-0 group-hover:opacity-100 focus:opacity-100', colours.on(key) && 'opacity-100')} />}
             </ShownRow>
           ))}
         </ShownSection>

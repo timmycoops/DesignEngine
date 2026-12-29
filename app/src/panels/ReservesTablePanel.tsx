@@ -1,15 +1,16 @@
-import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Palette, Play, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
+import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Play, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList } from '@/bridge';
 import { type When, whenText } from '@/filters';
-import { CellInput, Check, Choice, FilterInput, GroupBy, IconButton, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
+import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
-import { materialIn, placesBy } from './colourSums';
+import { ColourDot, ColourThisButton, useColourThis, useColumnColours } from './ColourThis';
+import { materialIn } from './colourSums';
 import { fmt } from './format';
 import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
@@ -78,14 +79,15 @@ export function ReservesTable({
   forms?: ReactNode;
   other?: ReactNode;
 }) {
-  const { summary, selection, setSelection, openNotebook, followInNotebook, colouring, zoomTo, setObjectsVisible, setLayersVisible, setReservesFilter, runRecord, undoTo } = useWorkspace();
+  const { summary, selection, setSelection, openNotebook, followInNotebook, zoomTo, setObjectsVisible, setLayersVisible, setReservesFilter, runRecord, undoTo } = useWorkspace();
   const last = selection[selection.length - 1] ?? null;
   const table = useMemo(() => (summary?.objects ?? []).find((o) => o.kind === 'table' && o.id === tableId) ?? null, [summary, tableId]);
 
   // The solids coloured by one of its fields (decision 0140), coal's or waste's its own half where the two are apart.
   const byField = (column: string): ColourBy => ({ from: 'field', table: tableId, column });
-  const colouredBy = (column: string) => placesBy(colouring.held.rules ?? [], byField(column)).length > 0;
-  const colourBy = (column: string) => void colouring.toggle(byField(column), materialIn(column));
+  const colourThis = useColourThis();
+  const colourLine = (column: string) => colourThis(byField(column), materialIn(column)).line;
+  const colours = useColumnColours(byField);
 
   const [tree, setTree] = useState<ReservesNode | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set([keyOf([])]));
@@ -803,7 +805,7 @@ export function ReservesTable({
       { label: 'Sort the nodes across by it, smallest first', act: () => setLook(tableId, { sort: { field: r.key, down: false } }), off: (words && 'A field of words') || (sorted?.down === false && 'Sorted so already') },
       { label: "The nodes in the table's order", act: () => setLook(tableId, { sort: null }), off: look.sort === null && 'Not sorted' },
       'line',
-      { label: colouredBy(r.key) ? 'Stop colouring the solids by it' : 'Colour the solids by it', act: () => colourBy(r.key) },
+      colourLine(r.key),
       {
         label: 'Copy its row',
         act: () => breakdown && void copied(fieldRowTsv(`${r.label} ${unitLabel(r.unit)}`.trim(), order.map((i) => (breakdown.columns[i].depth === 0 ? 'Total' : breakdown.columns[i].label)), order.map((i) => cellText(r.field, i))), `${r.label}'s row`),
@@ -1384,7 +1386,15 @@ export function ReservesTable({
                 onEdit={(c, cells) => void enter(c, cells)}
                 onRemove={(c) => void removeColumn(c)}
                 onEditCalc={(c) => c.calculated && setCalcOpen({ editing: c.calculated })}
-                onField={(c) => toSheet('fields', { focus: c.name })}
+                colours={colours}
+                groupedBy={groupBy}
+                headLines={(c) => [
+                  colourLine(c.name),
+                  'line',
+                  { label: "Sort each group's rows by it", act: () => setGridSort((s) => nextSort(s, c.name)) },
+                  ...(c.calculated ? [{ label: 'Its formula…', act: () => setCalcOpen({ editing: c.calculated ?? null }) }] : []),
+                  { label: 'Its rule and basis…', act: () => toSheet('fields', { focus: c.name }), tip: 'How it splits and adds, its basis and unit, in Fields' },
+                ]}
               />
             </div>
           )}
@@ -1491,14 +1501,7 @@ export function ReservesTable({
                       <tr key={r.key} data-field={r.key} className="group hover:bg-accent/40">
                         <td className={cn('sticky left-0 truncate bg-card py-px pr-2', r.depth === 1 ? 'pl-5' : 'pl-8')} title={`${r.key} ${unitLabel(r.unit)}`}>
                           {r.label} <span className="text-muted-foreground">{unitLabel(r.unit)}</span>
-                          <IconButton
-                            label={colouredBy(r.key) ? `Stop colouring the solids by ${r.key}` : `Colour the solids in the view by ${r.key}, each its own leaf's`}
-                            data-slot="colour-by"
-                            className={cn('ml-1 size-5 align-middle opacity-0 group-hover:opacity-100 focus:opacity-100', colouredBy(r.key) && 'text-primary opacity-100')}
-                            onClick={() => colourBy(r.key)}
-                          >
-                            <Palette />
-                          </IconButton>
+                          <ColourThisButton by={byField(r.key)} material={materialIn(r.key)} name={r.key} className={cn('ml-1 align-middle opacity-0 group-hover:opacity-100 focus:opacity-100', colours.on(r.key) && 'opacity-100')} />
                         </td>
                         {spaceBefore > 0 && <td />}
                         {onScreen.map((i) => {
@@ -1519,6 +1522,7 @@ export function ReservesTable({
                                 leaf !== null && c.depth > 0 && samePath(leaf.slice(0, c.path.length), c.path) && 'text-primary',
                               )}
                             >
+                              <ColourDot colour={colours.dot(r.key, r.field.words ? r.field.words[i] : (r.field.values[i] ?? null), c.leaves === 1)} />
                               {/* A zero shows as a quiet dash (decision 0121, decision 4). */}
                               {zero ? <span className="text-muted-foreground/60">–</span> : cellText(r.field, i)}
                               {/* What the last Run changed, under the number (ws5). */}

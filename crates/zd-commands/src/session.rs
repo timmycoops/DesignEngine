@@ -699,9 +699,21 @@ impl Session {
         worked
     }
 
+    /// The colours names have on their fields' legends, a list an ask: a run's diggers, a Gantt's strips. One met for the first
+    /// time keeps the colour it's given here, as [`Session::solid_colours`] does.
+    pub fn name_colours(&mut self, asked: &[crate::builtin::NamesAsked]) -> Vec<Vec<zd_core::Rgb>> {
+        let (each, settled) = crate::builtin::name_colours(&self.project.display().colours, asked);
+        self.settle_words(&settled);
+        each
+    }
+
     /// What [`Session::solid_colours`] keeps, where they were worked out off the session.
     pub fn settle_colours(&mut self, worked: &crate::builtin::SolidColours) {
-        for (field, words) in &worked.settled {
+        self.settle_words(&worked.settled);
+    }
+
+    fn settle_words(&mut self, settled: &crate::builtin::Settled) {
+        for (field, words) in settled {
             let mut legend = self.project.display().colours.legend(field).cloned().unwrap_or_else(|| zd_core::FieldLegend::new(field));
             let new: Vec<_> = words.iter().filter(|(w, _)| legend.word(w).is_none()).cloned().collect();
             legend.words.extend(new);

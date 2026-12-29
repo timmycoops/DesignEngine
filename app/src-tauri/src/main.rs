@@ -200,6 +200,7 @@ fn main() {
             commands::stage_seam_horizon,
             commands::solid_colours,
             commands::colour_choices,
+            commands::name_colours,
             commands::set_colouring,
             commands::set_legend,
             commands::set_hidden_rows,

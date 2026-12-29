@@ -9,12 +9,13 @@ import * as THREE from 'three/webgpu';
 import { type ReleaseView, type ReleaseWhyView, scheduleRelease, scheduleReleaseWhy } from '@/bridge';
 import { Check, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
-import { play, PLAY_COLOURS, PLAY_LOOKS, setPlayLook, setPlaySpeed, WHEN_RAMP } from '@/viewport/schedulePlay';
+import { play, PLAY_LOOKS, setPlayLook, setPlaySpeed, WHEN_RAMP } from '@/viewport/schedulePlay';
 import { useWorkspace } from '@/workspace/context';
+import { useNameFills } from './ColourThis';
+import { inView } from './colourSums';
 import { doneBefore, lineAdds, lineGaps, placesOf, standing, stepBars } from './releaseSteps';
 
 const n = (x: number) => x.toLocaleString('en-AU');
-const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
 
 /** How fast it plays, in steps a second. */
 const SPEEDS = [
@@ -59,6 +60,8 @@ export interface Release {
   solids: { ids: readonly string[]; leaf: Uint32Array } | null;
   layers: readonly string[];
 }
+
+const NO_NAMES: readonly string[] = [];
 
 export const ReleaseContext = createContext<Release | null>(null);
 
@@ -121,7 +124,7 @@ export function useRelease(schedule: string | null, on: boolean, drawnKey: strin
         };
         if (shown.current === drawnKey && viewport.isPlaying) viewport.retimePlay(tasksOf);
         else {
-          viewport.startPlay(tasksOf, PLAY_COLOURS, true);
+          viewport.startPlay(tasksOf, true);
           shown.current = drawnKey;
         }
         clock.at = Math.min(clock.at, v.steps);
@@ -159,6 +162,12 @@ export function useRelease(schedule: string | null, on: boolean, drawnKey: strin
     };
   }, [on, viewportNow, clock]);
 
+  // Each process in its legend's colour (decision 0140).
+  const fills = useNameFills(on ? 'Process' : null, view?.processes ?? NO_NAMES);
+  useEffect(() => {
+    if (on && view) viewportNow()?.colourPlay(fills.map(inView));
+  }, [on, view, fills, viewportNow]);
+
   // Every line's steps, while they're of the project as it is.
   const stepsAll = all && all.generation === view?.generation ? all.steps : null;
   return useMemo(() => ({ view, stepsAll, off, setOff, busy, error, took, clock, solids: solids.current, layers: solids.current?.layers ?? [] }), [view, stepsAll, off, busy, error, took, clock]);
@@ -172,6 +181,7 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
   const [why, setWhy] = useState<ReleaseWhyView[]>([]);
   const view = release?.view ?? null;
   const off = release?.off ?? NONE;
+  const fills = useNameFills('Process', view?.processes ?? NO_NAMES);
   const schedule = useContext(ReleaseOf);
   useEffect(() => {
     if (!selected || !view || !schedule) return setWhy([]);
@@ -213,7 +223,7 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
             {view.processes.map((p, k) => (
               <span key={p} className="flex items-center gap-1">
-                <span className="inline-block size-2.5 rounded-sm" style={{ background: hex(PLAY_COLOURS[k % PLAY_COLOURS.length]) }} />
+                <span className="inline-block size-2.5 rounded-sm" style={{ background: fills[k] }} />
                 {p} <b className="tabular-nums">{n(at.each[k] ?? 0)}</b>
               </span>
             ))}

@@ -174,6 +174,7 @@ fn the_dumps_page_says_what_goes_where_and_the_room_open_each_month() {
     assert!(p.stale.is_none(), "{:?}", p.stale);
     let r = p.run.unwrap();
     assert_eq!((r.groups.clone(), r.units.clone(), r.nowhere), (vec!["S1".to_string(), "S2".into()], vec!["EX1".to_string()], Some((0, 0.0))));
+    assert_eq!(r.level, "Strip", "the level whose legend has the dumps' colours");
     let month = &r.periods[0];
     assert_eq!((month.what, month.labels.len()), ("month", 2));
     near(&month.bcm.concat(), &[72_000.0, 88_000.0, 0.0, 40_000.0], 1e-3);

@@ -171,6 +171,27 @@ export function dragged(cuts: readonly number[], k: number, x: number, low: numb
 /** Which row of a numbers legend a value is on, its cut-offs as they stand while one is dragged. */
 export const bandAt = (x: number, cuts: readonly number[]) => cuts.filter((c) => x >= c).length;
 
+/** What a column's or a level's legend is named by: the last part of its name. */
+export const legendField = (column: string) => (column.split('\\').pop() ?? column).trim();
+
+/** The colour the solids with this value have on the legends on show, or null where none is of the field, or it isn't on it.
+ * A number on a cut-off is in the band above, to a billionth, as the engine puts it. */
+export function onLegend(now: { legends: readonly LegendView[] } | null, field: string, value: string | number | null): Rgb | null {
+  if (value === null || value === '') return null;
+  for (const l of now?.legends ?? []) {
+    if (!sameField(l.field, field)) continue;
+    if (l.kind === 'words') {
+      const row = l.rows.find((r) => typeof r.key !== 'string' && 'word' in r.key && sameField(r.key.word, String(value).trim()));
+      if (row?.colour) return row.colour;
+    } else if (l.kind === 'numbers') {
+      const x = typeof value === 'number' ? value : Number(value);
+      const row = Number.isFinite(x) ? l.rows[bandAt(x, l.cuts.map((c) => c - 1e-9 * Math.max(1, Math.abs(c))))] : undefined;
+      if (row && row.key !== 'no_value' && row.colour) return row.colour;
+    }
+  }
+  return null;
+}
+
 /** What a legend's amounts are in: tonnes where its field has them beside it, else BCM, at the size its biggest row reads at. */
 export function amountsOf(view: LegendView): { unit: string; of: (row: LegendRow) => string } {
   const tonnes = view.rows.some((r) => r.tonnes !== null);
@@ -189,6 +210,8 @@ export function isLook(look: { rules?: ColourRule[]; hidden?: HiddenRow[] }, col
 }
 
 export const hexOf = (c: readonly number[]) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+/** A page's colour as the view takes it. */
+export const inView = (hex: string): number => parseInt(hex.slice(1), 16);
 export const rgbOf = (hex: string): Rgb => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as Rgb;
 
 /** The solids on a row, a row counted through every legend in turn. */

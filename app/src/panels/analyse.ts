@@ -166,6 +166,9 @@ export function valueWords(v: unknown): string {
   return v.toLocaleString('en-AU', { maximumFractionDigits: digits, minimumFractionDigits: 0 });
 }
 
+/** The words a chart is told apart by, in the order they're drawn, a blank for none: what its colours are asked for by. */
+export const toldApart = (view: ChartView): string[] => (view.by === undefined ? [] : view.kind === 'scatter' ? (view.colours ?? []) : view.series.map((s) => (s.name === '(none)' ? '' : s.name)));
+
 /** ECharts' option for a chart worked out, and for a scatter each drawn series' rows (a click finds its row there). */
 export function drawing(view: ChartView, look: ChartLook): { option: Record<string, unknown>; rowsOf: number[][] | null } {
   const axisLine = { lineStyle: { color: look.border } };

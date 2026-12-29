@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zd_core::{Body, ColourBy, ColourRule, Colours, DateStep, FieldLegend, LayerId, MOST_WORD_COLOURS, Material, NO_VALUE, ObjectId, Project, ReadAs, Rgb, RowKey, band_of, round_cuts, word_colour};
 
 use super::schedule_held::SetupCache;
@@ -97,6 +97,40 @@ pub struct SolidColours {
 /// Every solid's colour as the project is coloured now.
 pub fn solid_colours(held: &SetupCache, project: &Project) -> SolidColours {
     worked_out(held, project, &project.display().colours)
+}
+
+/// Names to colour as the solids that have them are: the diggers of a run, the strips along a Gantt.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NamesAsked {
+    /// The field whose legend they're on, the last part of a column's name.
+    pub field: String,
+    /// In the order they're listed; a new one takes the next colour.
+    pub words: Vec<String>,
+}
+
+/// Each name's colour from its field's legend, read as a solid's value is, and the new ones for the project to keep. A blank is
+/// the legend's no value.
+pub fn name_colours(colours: &Colours, asked: &[NamesAsked]) -> (Vec<Vec<Rgb>>, Settled) {
+    let mut settled: Settled = Vec::new();
+    let mut legends: HashMap<String, Colours> = HashMap::new();
+    let each = asked
+        .iter()
+        .map(|a| {
+            let field = a.field.trim();
+            // A field asked for twice has its first names' colours by the second.
+            let mine = legends.entry(field.to_lowercase()).or_insert_with(|| Colours { legends: vec![colours.legend(field).cloned().unwrap_or_else(|| FieldLegend::new(field))], ..Colours::default() });
+            let n = a.words.len();
+            let shown = Shown { field: field.to_string(), unit: String::new(), parts: vec![(SolidValues::of_names(field, &a.words), (0..n as u32).collect())], rules: Vec::new() };
+            let (mut legend, mut row) = (vec![0; n], vec![0; n]);
+            let (_, rows, new) = legend_of(shown, mine, 0, &mut legend, &mut row);
+            if !new.is_empty() {
+                mine.legends[0].words.extend(new.iter().cloned());
+                settled.push((mine.legends[0].field.clone(), new));
+            }
+            row.iter().map(|r| rows[*r as usize].colour.unwrap_or(NO_VALUE)).collect()
+        })
+        .collect();
+    (each, settled)
 }
 
 /// The solids on the legends' hidden rows.

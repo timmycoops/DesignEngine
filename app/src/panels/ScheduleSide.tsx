@@ -10,9 +10,9 @@ import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, us
 import { createPortal } from 'react-dom';
 import type * as THREE from 'three/webgpu';
 import { type ObjectSummary, type ScheduleResultsView, scheduleResults } from '@/bridge';
-import { Choice, ok, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { Choice, ok, refused, type Said, RightClickMenu, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
-import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
+import { PLAY_LOOKS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { onColourSide, pitInOwnColours, showOwnColours } from '@/workspace/colourSide';
@@ -23,6 +23,8 @@ import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { WhileShown } from '@/workspace/WhileShown';
 import { ColourLegends } from './ColourLegends';
+import { useColourThis, useNameFills } from './ColourThis';
+import { inView } from './colourSums';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
 import { MakeGroups, PeriodNames, ShowGroup, useLiveGround } from './ScheduleGround';
@@ -70,7 +72,6 @@ function after(sorted: readonly number[], t: number): number {
   return lo;
 }
 
-const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
 
 const typing = (t: EventTarget | null) => {
   const e = t as HTMLElement | null;
@@ -517,7 +518,11 @@ function DockEdge({ height, onHeight }: { height: number; onHeight: (h: number) 
  * the time; the words change a few times a second.
  */
 function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, ribbonAt, basis, say }: { results: ScheduleResultsView; of: string | null; shown: boolean; visible: boolean; playing: boolean; onPlaying: (on: boolean) => void; pinsInto: HTMLDivElement | null; ribbonAt: HTMLElement | null; basis: string; say: (said: Said) => void }) {
-  const { viewportNow } = useWorkspace();
+  const { viewportNow, played } = useWorkspace();
+  // Each unit in its legend's colour (decision 0140), on the pit as it plays, its pin and its name here.
+  const fills = useNameFills('Digger', results.units);
+  useEffect(() => viewportNow()?.colourPlay(fills.map(inView)), [played, fills, viewportNow]);
+  const byDigger = useColourThis()({ from: 'run', schedule: results.id, what: 'digger' });
   const live = useLiveGround(results, of, basis, shown && visible, say);
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
@@ -707,6 +712,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
           {Math.round(now.fps)} fps
         </span>
       </div>
+      <RightClickMenu menuFor={() => (of === null ? { kind: 'digger', title: 'Digger', lines: [byDigger.line] } : null)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" data-slot="timeline-units">
         {results.units.map((unit, u) => {
           const list = fixed.byUnit[u];
@@ -719,18 +725,19 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
               type="button"
               key={unit}
               className={cn('flex min-w-0 max-w-64 items-center gap-1 rounded px-0.5 text-left hover:bg-accent', only === u && 'ring-1 ring-ring')}
-              title={`Click: ${unit}'s solids only; again, every unit's${u >= PLAY_UNITS ? '. More units than colours: this one shares a colour' : ''}`}
+              title={`Click: ${unit}'s solids only; again, every unit's`}
               onClick={() => setOnly(only === u ? null : u)}
               data-slot="timeline-unit"
               data-unit={unit}
             >
-              <span className="inline-block size-2.5 shrink-0 rounded-sm" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
+              <span className="inline-block size-2.5 shrink-0 rounded-sm" style={{ background: fills[u] }} />
               <span className="font-medium">{unit}</span>
               <span className={cn('truncate', !working && 'text-muted-foreground')}>{words}</span>
             </button>
           );
         })}
       </div>
+      </RightClickMenu>
       {ribbonAt &&
         visible &&
         createPortal(
@@ -789,7 +796,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
           ribbonAt,
         )}
       {pinsInto && live.periods.length > 0 && shown && visible && createPortal(<PeriodNames periods={live.periods} into={pinsInto} />, pinsInto)}
-      {pinsInto && pins && shown && visible && createPortal(<Pins units={results.units} only={only} into={pinsInto} />, pinsInto)}
+      {pinsInto && pins && shown && visible && createPortal(<Pins units={results.units} fills={fills} only={only} into={pinsInto} />, pinsInto)}
     </div>
   );
 }
@@ -801,7 +808,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
 /** A pin's stem, in pixels, before any is raised clear of another's name. */
 const STEM = 20;
 
-function Pins({ units, only, into }: { units: readonly string[]; only: number | null; into: HTMLDivElement }) {
+function Pins({ units, fills, only, into }: { units: readonly string[]; fills: readonly string[]; only: number | null; into: HTMLDivElement }) {
   const { viewportNow } = useWorkspace();
   const refs = useRef<(HTMLDivElement | null)[]>([]);
   useEffect(() => {
@@ -852,9 +859,9 @@ function Pins({ units, only, into }: { units: readonly string[]; only: number | 
           data-unit={unit}
         >
           {/* The point at the pin's foot; the stem and the name above it. */}
-          <div className="absolute -left-px bottom-0 h-[var(--stem,20px)] w-0.5" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
-          <div className="absolute -left-1 -bottom-1 size-2 rounded-full border border-white" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }} />
-          <div className="absolute bottom-[var(--stem,20px)] -translate-x-1/2 whitespace-nowrap rounded px-1 py-px text-[10px] font-semibold text-white shadow-sm" style={{ background: hex(PLAY_COLOURS[u % PLAY_UNITS]) }}>
+          <div className="absolute -left-px bottom-0 h-[var(--stem,20px)] w-0.5" style={{ background: fills[u] }} />
+          <div className="absolute -left-1 -bottom-1 size-2 rounded-full border border-white" style={{ background: fills[u] }} />
+          <div className="absolute bottom-[var(--stem,20px)] -translate-x-1/2 whitespace-nowrap rounded px-1 py-px text-[10px] font-semibold text-white shadow-sm" style={{ background: fills[u] }}>
             {unit}
           </div>
         </div>

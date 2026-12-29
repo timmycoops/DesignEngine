@@ -13,8 +13,8 @@ import type { SolidFlags } from './solidFlags';
 /** Texels a row, as the solid flags have it. */
 export const WIDTH = 2048;
 /** Units the palette holds; more wrap round. */
-export const PLAY_UNITS = 16;
-/** A colour a unit, far apart and none grey, so a unit at work stands out from the solids at rest. */
+export const PLAY_UNITS = 256;
+/** Colours far apart and none grey, for groups made along a strip: only so that those side by side differ. */
 export const PLAY_COLOURS: readonly number[] = [
   0xe6194b, 0x3cb44b, 0x4363d8, 0xf58231, 0x911eb4, 0x42d4f4, 0xf032e6, 0xbfef45,
   0xfabed4, 0x469990, 0xdcbeff, 0x9a6324, 0xffe119, 0x800000, 0xaaffc3, 0x000075,
@@ -119,15 +119,21 @@ const GROUND_COLOUR = vec3(0.8, 0.76, 0.68);
 /** The unit colours, one texel a unit. */
 export function unitPalette(colours: readonly number[]): THREE.DataTexture {
   const data = new Uint8Array(PLAY_UNITS * 4);
+  const t = new THREE.DataTexture(data, PLAY_UNITS, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  paintPalette(t, colours);
+  return t;
+}
+
+/** Other colours on a palette that's in use: what plays takes them on the next frame. */
+export function paintPalette(palette: THREE.DataTexture, colours: readonly number[]): void {
+  const data = palette.image.data as Uint8Array;
   for (let k = 0; k < PLAY_UNITS; k++) {
     const c = new THREE.Color(colours[k % Math.max(1, colours.length)] ?? 0x888888);
     data.set([Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255), 255], 4 * k);
   }
-  const t = new THREE.DataTexture(data, PLAY_UNITS, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
-  t.magFilter = t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.needsUpdate = true;
-  return t;
+  palette.needsUpdate = true;
 }
 
 function floatTable(rows: number): { data: Float32Array; texture: THREE.DataTexture } {

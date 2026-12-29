@@ -133,6 +133,8 @@ pub struct DumpsRunView {
     pub end: String,
     /// The dumps told apart, by the first level that tells them apart.
     pub groups: Vec<String>,
+    /// That level, whose legend has their colours (decision 0140).
+    pub level: String,
     pub units: Vec<String>,
     /// Which of them sent any to a dump, and the operating hours each waited for trucks.
     pub tippers: Vec<u32>,
@@ -296,7 +298,8 @@ fn ran(project: &Project, run: &RunRead<'_>, name: &str) -> Option<DumpsRunView>
         Some(AttrValue::Text(w)) => w.split_once('\t').and_then(|(n, x)| Some((n.parse().ok()?, x.parse().ok()?))),
         _ => None,
     };
-    Some(DumpsRunView { end: run.end.clone(), groups, units: run.units.clone(), tippers: (0..tips.len()).filter(|&u| tips[u]).map(|u| u as u32).collect(), waited, start: start.to_string(), end_hour: run.end_hour, periods: periods.into(), blocks: DumpBlocksView { group, ..blocks }, nowhere })
+    let level = filled.level_names().into_iter().nth(tells_apart(&rows)).unwrap_or_default();
+    Some(DumpsRunView { end: run.end.clone(), groups, level, units: run.units.clone(), tippers: (0..tips.len()).filter(|&u| tips[u]).map(|u| u as u32).collect(), waited, start: start.to_string(), end_hour: run.end_hour, periods: periods.into(), blocks: DumpBlocksView { group, ..blocks }, nowhere })
 }
 
 /// What a scenario's Dumps page shows, whether or not its check passes. Refused where a part it needs isn't picked.

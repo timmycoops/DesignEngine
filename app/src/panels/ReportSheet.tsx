@@ -98,8 +98,8 @@ function useFiles(view: ScheduleSetupView, name: string | null, saved: boolean):
 // ---- The sheet --------------------------------------------------------------------------------------------------------
 
 export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: ScheduleSetupView; held: BlendHeld; run: ReportRun; say: (said: Said) => void; ribbonSlot: HTMLElement | null }) {
-  const { summary, played, viewportNow, viewSettled, sectionOpen } = useWorkspace();
-  const pit: PitNow = { viewport: viewportNow(), played, summary, sectionOpen, settled: viewSettled };
+  const { summary, played, viewportNow, viewSettled, sectionOpen, colouring } = useWorkspace();
+  const pit: PitNow = { viewport: viewportNow(), played, summary, sectionOpen, settled: viewSettled, names: colouring.names };
   const look = useSyncExternalStore(onReportLook, reportLook);
   const { list, error } = useReports(view);
   const reports = list?.reports ?? [];

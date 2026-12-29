@@ -65,6 +65,15 @@ impl SolidValues {
     fn new(field: &str, unit: &str, values: Values) -> SolidValues {
         SolidValues { field: field.to_string(), unit: unit.to_string(), values, tonnes: None, said: Vec::new() }
     }
+
+    /// Names as if a solid had each, in the order given.
+    pub(super) fn of_names(field: &str, words: &[String]) -> SolidValues {
+        let values = match Values::read(words, None) {
+            Values::Words { .. } => Values::of_words(words, Some(words)),
+            other => other,
+        };
+        SolidValues::new(field, "", values)
+    }
 }
 
 impl Values {
@@ -92,7 +101,9 @@ impl Values {
                 last.1
             })
             .collect();
-        let listed: HashMap<String, usize> = order.unwrap_or_default().iter().enumerate().map(|(k, w)| (w.trim().to_lowercase(), k)).collect();
+        let mut listed: HashMap<String, usize> = HashMap::new();
+        // One listed twice is where it's first listed.
+        order.unwrap_or_default().iter().enumerate().for_each(|(k, w)| _ = listed.entry(w.trim().to_lowercase()).or_insert(k));
         let on_list: Vec<usize> = met.iter().map(|w| listed.get(&w.to_lowercase()).copied().unwrap_or(usize::MAX)).collect();
         let mut by: Vec<usize> = (0..met.len()).collect();
         by.sort_by(|a, b| on_list[*a].cmp(&on_list[*b]).then_with(|| natural(&met[*a], &met[*b])));

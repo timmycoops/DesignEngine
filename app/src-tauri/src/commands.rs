@@ -74,6 +74,27 @@ fn encode_colours(c: &zd_commands::builtin::SolidColours, colours: &zd_core::Col
     end_with_header(out, &serde_json::json!({ "solids": c.ids.len(), "legends": c.legends, "said": c.said, "colours": colours, "ms": ms as u64 }))
 }
 
+/// The colours names have on their fields' legends (decision 0140): a run's diggers, a Gantt's strips.
+#[derive(Serialize)]
+pub struct NameColours {
+    /// A colour a name, a list an ask.
+    each: Vec<Vec<zd_core::Rgb>>,
+    /// The colouring as it stands once the new names are given theirs, for a legend edited to go back whole.
+    colours: zd_core::Colours,
+}
+
+#[tauri::command]
+pub async fn name_colours(asked: Vec<zd_commands::builtin::NamesAsked>, state: State<'_, AppState>) -> Result<NameColours, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        // While a command runs they're only read: the run's project takes this one's place.
+        let each = if app.idle().is_ok() { app.session.name_colours(&asked) } else { zd_commands::builtin::name_colours(&app.session.project().display().colours, &asked).0 };
+        Ok(NameColours { each, colours: app.session.project().display().colours.clone() })
+    })
+    .await?
+}
+
 /// Everything the solids can be coloured by, for the Colour by list (decision 0140).
 #[tauri::command]
 pub async fn colour_choices(state: State<'_, AppState>) -> Result<zd_commands::builtin::ColourChoices, String> {

@@ -7,7 +7,9 @@ import {
   type FieldLegend,
   type HiddenRow,
   type Material,
+  nameColours,
   type ProjectSummary,
+  type Rgb,
   setColouring,
   setColourLooks,
   setHiddenRows,
@@ -32,6 +34,8 @@ export interface SolidColouring {
   showLook: (name: string) => Promise<void>;
   /** Colours by something from where it's met, a legend set for it first; back to the layers' colours where it already was. */
   toggle: (by: ColourBy, material?: Material | null, legend?: FieldLegend) => Promise<void>;
+  /** The colours a field's legend has for names, asked of the engine; a name met first here keeps what it's given. */
+  names: (field: string, words: readonly string[]) => Promise<Rgb[]>;
   /** Fades all but one legend row's solids, by its place through every legend in turn; null, none. */
   light: (row: number | null) => void;
 }
@@ -144,6 +148,17 @@ export function useSolidColours(
         toSay.current = by;
         if (legend) await set(() => setLegend(legend));
         return set(() => setColouring(startBy(rules, by, material)));
+      },
+      names: async (field, words) => {
+        const at = changes.current;
+        const got = await nameColours([{ field, words }]);
+        const key = JSON.stringify(got.colours);
+        // Names newly kept change no solid's colour: held, so a legend sent back whole has them, and nothing painted again.
+        if (at === changes.current && key !== JSON.stringify(heldNow.current)) {
+          seen.current = { ...seen.current, key };
+          hold(got.colours);
+        }
+        return got.each[0] ?? [];
       },
       light: (row) => sync.current?.lightRow(row),
     };

@@ -77,6 +77,11 @@ def the_gate_open_list_run_read(tmp, original):
     except ValueError as e:
         assert "cut" in str(e), e
 
+    # Names have their legend's colours, whether any solid is coloured by the field or not, and keep them (0140).
+    ex1, ld1 = s.name_colours("Digger", ["EX1", "LD1"])
+    assert ex1 != ld1 and s.name_colours("digger", ["LD1", "new", "ex1"])[::2] == [ld1, ex1]
+    assert s.name_colours("volume", ["999", "1000"]) == [r["colour"] for r in c["legends"][0]["rows"][:2]]
+
     # Run a command.
     record = s.run("string.set_elevation", string=toe["id"], rl=42.5)
     assert record["status"] == "ok" and record["outputs"][0]["change"] == "revised"

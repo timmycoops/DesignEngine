@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use zd_core::{Body, ObjectId};
 
+use crate::builtin::{NamesAsked, name_colours};
 use crate::report::now_ms;
 use crate::table_chart::{ChartView, table_chart};
 use crate::table_checks::{CheckOutcome, CheckResult, table_checks};
@@ -45,6 +46,9 @@ pub struct ReportChart {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<ChartView>,
+    /// The colours of what it's told apart by, as the field's legend has them (decision 0140).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub colours: Vec<zd_core::Rgb>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
 }
@@ -57,14 +61,19 @@ impl Session {
         let Body::Table(t) = &o.body else { return Err(CommandError::Invalid(format!("{} isn't a table", o.name))) };
         let checks = if t.checks.is_empty() { Vec::new() } else { table_checks(project, table).map_err(CommandError::Invalid)? };
         let failing = checks.iter().filter(|c| c.outcome == CheckOutcome::Fails).count();
-        let charts = t
+        let mut charts: Vec<ReportChart> = t
             .charts
             .iter()
             .map(|c| match table_chart(t, c, project) {
-                Ok(view) => ReportChart { name: c.name.clone(), view: Some(view), refused: None },
-                Err(e) => ReportChart { name: c.name.clone(), view: None, refused: Some(e) },
+                Ok(view) => ReportChart { name: c.name.clone(), view: Some(view), colours: Vec::new(), refused: None },
+                Err(e) => ReportChart { name: c.name.clone(), view: None, colours: Vec::new(), refused: Some(e) },
             })
             .collect();
+        // All of them asked for at once, so a seam met for the first time is one colour on every chart.
+        let apart = |c: &ReportChart| c.view.as_ref().and_then(|v| Some(NamesAsked { field: v.by.clone()?, words: v.told_apart() }));
+        let asked: Vec<NamesAsked> = charts.iter().filter_map(apart).collect();
+        let (colours, _) = name_colours(&project.display().colours, &asked);
+        charts.iter_mut().filter(|c| c.view.as_ref().is_some_and(|v| v.by.is_some())).zip(colours).for_each(|(c, colours)| c.colours = colours);
         Ok(TableReport {
             table: o.name.clone(),
             project: self.file().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
