@@ -524,7 +524,7 @@ impl PySession {
     /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which
     /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
     /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
-    /// `pits`, `equipment` and `trucks` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
+    /// `pits`, `equipment`, `trucks` and `costs` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
     /// `total` and `how` they're made. `pits` is by the table's level called Pit, else its top one, which `pits_by` names. `headline` names the rows the top of a page says, `left_out` says which sections have nothing behind them, `changed` what is other than it
     /// was when it was run, `checks` the figures that should agree, and `ran_at` when it was run, in ms since 1970.
     #[pyo3(signature = (scenario, name="", by=None, year=None))]

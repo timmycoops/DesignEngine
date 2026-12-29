@@ -35,8 +35,8 @@ const tell = () => {
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
  * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
  */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'reports' | 'results' | 'cases' | 'blend' | 'play';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'results', 'cases', 'blend', 'play'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'reports' | 'results' | 'cases' | 'blend' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'results', 'cases', 'blend', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Scenario',
   processes: 'Processes',
@@ -45,6 +45,7 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
   dumps: 'Dumps',
   hauls: 'Hauls',
   trucks: 'Trucks',
+  costs: 'Costs',
   paths: 'Paths',
   dependencies: 'Dependencies',
   groups: 'Groups',
@@ -61,7 +62,7 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
  * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
  * Reporting holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths.
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
@@ -70,6 +71,7 @@ export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: re
   { id: 'dumps', words: 'Dumps', parts: ['dumps'], tip: 'Where the waste goes, what opens each dump, the room there was month by month, and why a dump wasn\'t used' },
   { id: 'hauls', words: 'Hauls', parts: ['hauls'], tip: 'The way each load goes on the roads, how long its cycle takes and how far it is lifted, month by month, and the truck speeds behind it' },
   { id: 'trucks', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
+  { id: 'costs', words: 'Costs', parts: ['costs'], tip: 'What the run cost by the rates typed: where the money goes, by dump and by month' },
   { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
   { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
   { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields', 'reports'], tip: 'The reporting periods the output is cut into, the fields each task carries, and the reports made of it' },
@@ -298,7 +300,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'tips', 'releases', 'roads', 'speeds', 'levers', 'cases', 'reports'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'tips', 'releases', 'roads', 'speeds', 'costs', 'levers', 'cases', 'reports'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

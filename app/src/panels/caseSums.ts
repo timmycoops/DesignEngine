@@ -22,13 +22,17 @@ const blank = (t: Rows) => t.columns.map(() => '');
 
 // ---- What a run is judged by ------------------------------------------------------------------------------------------
 
-export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth'];
+export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth', 'cost', 'a_bcm'];
 /** Those of what the coal makes: only a scenario with a blend has them, and its worth only with prices. */
 export const ofBlend = (key: MeasureKey) => key === 'product' || key === 'worth';
-export const measuresFor = (page: Pick<ScheduleCasesView, 'blended' | 'priced'> | null) => MEASURES.filter((k) => !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced)));
-export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months' };
+/** Those of what it costs, by its Costs table (0139). */
+export const ofCost = (key: MeasureKey) => key === 'cost' || key === 'a_bcm';
+export const measuresFor = (page: (Pick<ScheduleCasesView, 'blended' | 'priced'> & Partial<Pick<ScheduleCasesView, 'costed'>>) | null) => MEASURES.filter((k) => (ofCost(k) ? !!page?.costed : !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced))));
+export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months', cost: 'Cost, first 12 months', a_bcm: 'Cost a BCM of waste, first 12 months' };
 /** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead. */
-const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better' };
+const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better', cost: 'worse', a_bcm: 'worse' };
+/** Those in dollars, which are written before the number. */
+const inMoney = (key: MeasureKey) => key === 'worth' || ofCost(key);
 
 /** A measure as this scenario writes it: its unit and how many decimals. */
 export interface Measure {
@@ -45,7 +49,8 @@ export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: 
   const of = (unit: string, base: number | null | undefined) => ((base ?? 0) >= 1e6 ? { key, words, unit: `k${unit}`, over: 1e3 } : { key, words, unit, over: 1 });
   if (key === 'coal') return of('t', view.base?.measures?.coal);
   if (key === 'product') return of('t', view.base?.measures?.product);
-  if (key === 'worth') return Math.abs(view.base?.measures?.worth ?? 0) >= 1e6 ? { key, words, unit: 'M', over: 1e6 } : { key, words, unit: '', over: 1 };
+  if (key === 'a_bcm') return { key, words, unit: '', over: 1 };
+  if (key === 'worth' || key === 'cost') return Math.abs(view.base?.measures?.[key] ?? 0) >= 1e6 ? { key, words, unit: 'M', over: 1e6 } : { key, words, unit: '', over: 1 };
   if (key === 'waste') return of(waste, view.base?.measures?.waste);
   if (key === 'ratio') return { key, words, unit: `${waste}/t`, over: 1 };
   return { key, words, unit: key === 'finish' ? 'd' : 'h', over: 1 };
@@ -59,11 +64,12 @@ const dayWords = (stamp: string) => {
 /** A number in a measure's unit; a small difference with a decimal. */
 const size = (m: Measure, v: number, apart = false) => {
   const x = Math.abs(v / m.over);
-  if (m.key === 'worth') return fmt(x, m.over > 1 && x < (apart ? 10 : 100) ? 1 : 0);
+  if (m.key === 'a_bcm') return fmt(x, 2);
+  if (m.key === 'worth' || m.key === 'cost') return fmt(x, m.over > 1 && x < (apart ? 10 : 100) ? 1 : 0);
   return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || !['coal', 'waste', 'product'].includes(m.key)) ? 1 : 0);
 };
 /** A size with its unit: `154 kt`, `$3.4 M`. */
-const inUnit = (m: Measure, n: string) => (m.key === 'worth' ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`);
+const inUnit = (m: Measure, n: string) => (inMoney(m.key) ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`);
 /** Whether a difference would read as none: a blend's rounding is one. */
 export const nothing = (m: Measure, d: number) => Number(size(m, d, true).replace(/,/g, '')) === 0;
 
@@ -83,6 +89,7 @@ export function apart(m: Measure, base: CaseRunView | null, r: CaseRunView | nul
 export function apartWords(m: Measure, d: number | null, base: CaseRunView | null = null, r: CaseRunView | null = null): string {
   if (d === null) {
     if (ofBlend(m.key) && r?.figures?.not_blended) return "can't be blended";
+    if (ofCost(m.key) && r?.figures?.not_costed) return "can't be costed";
     const left = (r?.figures?.undone ?? 0) - (base?.figures?.undone ?? 0);
     return m.key === 'finish' && r?.figures && left !== 0 ? `${fmt(Math.abs(left))} ${left > 0 ? 'more' : 'fewer'} task${Math.abs(left) === 1 ? '' : 's'} left undone` : '–';
   }
@@ -266,11 +273,13 @@ export function compareLead(c: CasesCompared, m: Measure, names: [string, string
   return [...first, ...most, ...hangs];
 }
 
-/** A run by month: each process's work, the reporting fields, then what its coal makes, altogether, by product and in money. */
+/** A run by month: each process's work, the reporting fields, what its coal makes, altogether, by product and in money, then what it costs. */
 function seriesOf(r: CaseRunView): CaseSeries[] {
   const [f, p] = [r.figures, r.figures?.product];
   const made = p ? [{ name: 'Product made', unit: 't', months: (f?.months ?? []).map((_, k) => p.made.reduce((sum, m) => sum + (m.months[k] ?? 0), 0)) }, ...p.made.map((m) => ({ ...m, name: `Product made: ${m.name}` })), ...(p.worth.length ? [{ name: 'Product worth', unit: '$', months: p.worth }] : [])] : [];
-  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made];
+  const costs = f?.costs ?? [];
+  const cost = costs.length ? [{ name: 'Cost', unit: '$', months: (f?.months ?? []).map((_, k) => costs.reduce((sum, c) => sum + (c.months[k] ?? 0), 0)) }, ...costs.map((c) => ({ ...c, name: `Cost: ${c.name}` }))] : [];
+  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made, ...cost];
 }
 /** What can be read by month. */
 export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => seriesOf(r).map((s) => s.name)))];
@@ -387,6 +396,7 @@ export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   releases: ['lag', 'from'],
   roads: ['limit', 'resistance', 'from', 'to'],
   speeds: ['loaded', 'empty'],
+  costs: ['rate'],
   dependencies: ['lag', 'on'],
   processes: ['on'],
   products: ['at least', 'at most', 'highest cut', 'least tonnes', 'most tonnes', 'efficiency', 'rank'],

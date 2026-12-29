@@ -394,6 +394,12 @@ pub async fn schedule_hauls_page(schedule: ObjectId, state: State<'_, AppState>)
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_hauls_page(setups, project, schedule)).await
 }
 
+/// What a scenario costs by its Costs table, read from its last run (0139, DH5).
+#[tauri::command]
+pub async fn schedule_costs_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::CostsPageView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_costs_page(setups, project, schedule)).await
+}
+
 /// The way the load a digger was on at a clock hour of the last run went, leg by leg (0139, DH4).
 #[tauri::command]
 pub async fn schedule_haul_route(schedule: ObjectId, unit: String, hour: f64, state: State<'_, AppState>) -> Result<zd_commands::builtin::HaulRouteView, String> {
@@ -3570,6 +3576,8 @@ pub struct BenchConfig {
     blend: bool,
     /// With `--dumps`, the Dumps page driven and its dumps played on a made-up strip mine (0139, DH2).
     dumps: bool,
+    /// With `--costs`, the Costs page driven on a made-up pit with dumps (0139, DH5).
+    costs: bool,
     /// With `--hauls`, the Hauls page driven on a made-up strip mine with a haul road (0139, DH4).
     hauls: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
@@ -3662,6 +3670,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
         dumps: args.iter().any(|a| a == "--dumps"),
+        costs: args.iter().any(|a| a == "--costs"),
         hauls: args.iter().any(|a| a == "--hauls"),
         trucks: args.iter().any(|a| a == "--trucks"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),

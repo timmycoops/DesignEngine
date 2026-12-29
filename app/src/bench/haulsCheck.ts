@@ -123,7 +123,7 @@ export async function checkHauls(viewport: Viewport, log: (line: string) => void
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 14);
+  await until(() => all('[data-slot="scenario-tab"]').length === 15);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
   expect('Hauls is a tab between Dumps and Trucks', tabs.includes('dumps,hauls,trucks'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="hauls"]')?.click();

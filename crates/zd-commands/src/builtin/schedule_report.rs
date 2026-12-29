@@ -489,7 +489,7 @@ const OTHER: &str = "Other work";
 pub(crate) const PRODUCT: &str = "Product";
 pub(crate) const WAITED: &str = "Waited for trucks";
 const COSTS: &str = "Cost";
-const COST_OVER: &str = "What that is";
+const COST_OVER: &str = "Unit costs";
 /// The row every cost adds up to.
 pub(crate) const COST_TOTAL: &str = "cost total";
 
@@ -812,7 +812,7 @@ impl Sheets<'_> {
         let moving = each(&|p| matches!(p, CostPart::Haul | CostPart::Dump));
         if !moving.is_empty() {
             rows.push(ReportRow { behind: true, ..row("cost moving".into(), COST_OVER, "Hauling and dumping", "$", RowMade::Sum { of: moving }, Vec::new()) });
-            rows.push(row("cost share".into(), COST_OVER, "Hauling and dumping, of it all", "%", RowMade::Over { of: "cost moving".into(), per: COST_TOTAL.into(), times: 100.0 }, Vec::new()));
+            rows.push(row("cost share".into(), COST_OVER, "Hauling and dumping, share of the total", "%", RowMade::Over { of: "cost moving".into(), per: COST_TOTAL.into(), times: 100.0 }, Vec::new()));
         }
         for (of, by, unit, amount) in [("Cost a BCM of waste", "Waste", "BCM", &cut.waste), ("Cost a tonne of coal", "Coal", "t", &cut.coal)] {
             if amount.iter().any(|x| *x > 0.0) {

@@ -151,7 +151,7 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
   Known limits: metres hauled by month aren't shown, only those of the load picked; the climb is worked out from the
   scenario as it is now, so it's left out once the run is old; haul cost by dump is DH5.
 
-- **DH5, costs** (branch `schedule/costs`, the engine, cases and the report; the Costs page follows). A scenario's Costs table is a part of its
+- **DH5, costs** (branch `schedule/costs`). A scenario's Costs table is a part of its
   own, made when asked for: `cost`, `per`, `who`, `process`, `where`, `rate` and `part`. `per` is a truck hour, a unit hour, a BCM, a tonne or
   a m³ tipped; `who` is a unit, a class or a truck fleet; `process` may be `all waste` or `all coal`; `where` is levels, as in the cycle times. A cost
   may have several rows, and the first that fits a task is its rate. `part` is haul, dump, load or other, for the share hauling and
@@ -166,12 +166,17 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
     measures. A case may change a rate.
   - The report has a Costs section on its page and in its workbook, where the totals and the $ a BCM are formulas, and a check that the
     periods add up to the run.
+  - The **Costs** tab, between Trucks and Dependencies, has two sheets. **Result** is where the money goes, a bar a cost, dearest first, with
+    hauling and dumping set apart; then by dump; then by month, or by quarter or year past 60 months, as bars or a table. **Rates** is the
+    table, each row with what it came to beside it, and a press for another rate of the same cost somewhere it differs. It's set up on
+    a press, as one undo.
   - File version 20: a schedule may name a Costs table. Nothing in an older file changes.
 
   Tests, by hand: two strips of 90,000 BCM and 10,000 t, a digger, a loader, trucks and dumps, $665,000 over six costs, to a thousandth of a $,
-  through the page, two cases, a saved file, the report and its workbook, and Python; the engine's own rows that fit, first one first.
+  through the page's figures, two cases, a saved file, the report and its workbook, and Python; the engine's own rows that fit, first one
+  first; and the page's sums and words. `--costs` drives the page on a made-up mine of 40 strips that costs $13.76 M by hand.
 
-  Timing: 200,000 tasks and five costs, 0.24 s for the page's figures.
+  Timing: 200,000 tasks and five costs, 0.24 s for the page's figures, and 0.2 s more a case.
 
   Known limits: hours standing or waiting for trucks aren't charged, only hours worked; washing stays with the blender's
   prices and isn't in these costs; a rate has no dates; `where` is by levels only.
