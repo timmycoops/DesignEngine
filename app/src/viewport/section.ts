@@ -39,6 +39,7 @@ export class SectionView {
   private lines = new Map<string, LineSegments2>();
   private fills = new Map<string, THREE.Mesh>();
   private filling = true;
+  private coloured = false;
   private selected: string | null = null;
   private weights = new Map<string, number>();
   private fetching: Promise<void> | null = null;
@@ -143,6 +144,13 @@ export class SectionView {
     void this.refresh();
   }
 
+  /** Cuts the solids in the colours the view has them in now (decision 0140), or their layers'; again each time they change. */
+  colourSolids(on: boolean): void {
+    if (!on && !this.coloured) return;
+    this.coloured = on;
+    void this.refresh();
+  }
+
   /** Draws an object's cut lines over the rest, or with null none. */
   setSelected(id: string | null): void {
     this.selected = id;
@@ -171,7 +179,7 @@ export class SectionView {
     this.grid.hide();
     this.ends = { a, b };
     this.summary = summary;
-    const lines = await sectionLines(a, b, STRING_WIDTH, this.filling, this.selected);
+    const lines = await sectionLines(a, b, STRING_WIDTH, this.filling, this.coloured, this.selected);
     if (!this.ends) return;
     this.draw(lines);
     const o = summary.origin ?? [0, 0, 0];
@@ -298,7 +306,7 @@ export class SectionView {
       const ends = this.ends;
       if (!ends) return;
       const start = performance.now();
-      const lines = await sectionLines(ends.a, ends.b, STRING_WIDTH, this.filling, this.selected);
+      const lines = await sectionLines(ends.a, ends.b, STRING_WIDTH, this.filling, this.coloured, this.selected);
       if (this.ends) this.draw(lines);
       const frame = await this.viewport.nextFrame();
       this.lastMs = frame.submitted - start;
@@ -327,8 +335,8 @@ export class SectionView {
     const layers = new Map(this.summary?.layers.map((l) => [l.id, l]));
     const seen = new Set<string>();
     let [from, fillFrom, unfilled] = [0, 0, 0];
-    for (const { layer, kind, object, material, segments, triangles, unfilled: left } of groups) {
-      const key = kind === 'selected' ? kind : `${layer} ${kind} ${object ?? ''} ${material}`;
+    for (const { layer, kind, object, colour: own, material, segments, triangles, unfilled: left } of groups) {
+      const key = kind === 'selected' ? kind : `${layer} ${kind} ${object ?? ''} ${material} ${own ?? ''}`;
       seen.add(key);
       const geometry = new LineSegmentsGeometry();
       geometry.setPositions(positions.slice(from, from + segments * 6));
@@ -339,14 +347,14 @@ export class SectionView {
         line.geometry = geometry;
       } else {
         line = new LineSegments2(geometry, new THREE.Line2NodeMaterial({ depthTest: false, worldUnits: false }));
-        line.userData = { layer, kind };
+        line.userData = { layer, kind, own: !!own };
         line.renderOrder = ORDER[kind];
         line.frustumCulled = false;
         this.group.add(line);
         this.lines.set(key, line);
       }
       const layerColour = layers.get(layer)?.colour;
-      const colour = kind === 'selected' ? view.selected : (MATERIAL_COLOURS[material] ?? (layerColour ? colourOf(layerColour) : view.ink));
+      const colour = kind === 'selected' ? view.selected : own ? colourOf(own) : (MATERIAL_COLOURS[material] ?? (layerColour ? colourOf(layerColour) : view.ink));
       (line.material as THREE.Line2NodeMaterial).color.setHex(colour);
       line.visible = true;
       if (triangles > 0) this.drawFill(key, fills.slice(fillFrom, fillFrom + triangles * 9), colour);
@@ -354,8 +362,21 @@ export class SectionView {
       fillFrom += triangles * 9;
       unfilled += left;
     }
-    for (const [key, line] of this.lines) if (!seen.has(key)) line.visible = false;
-    for (const [key, fill] of this.fills) if (!seen.has(key)) fill.visible = false;
+    for (const [key, line] of this.lines) {
+      if (seen.has(key)) continue;
+      line.visible = false;
+      const fill = this.fills.get(key);
+      if (fill) fill.visible = false;
+      // A legend's colour changed is a line of its own: the one it was goes, or dragging a cut-off would leave one a colour.
+      if (!(line.userData as { own: boolean }).own) continue;
+      for (const [of, mesh] of [[this.lines, line], [this.fills, fill]] as const) {
+        if (!mesh) continue;
+        this.group.remove(mesh);
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+        of.delete(key);
+      }
+    }
     if (unfilled !== this.unfilled && unfilled > 0) this.onUnfilled?.(unfilled);
     this.unfilled = unfilled;
     this.reweigh();

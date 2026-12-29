@@ -89,6 +89,8 @@ pub struct AppInner {
     pub section_meshes: SectionMeshes,
     /// What the section view cuts, kept until the project changes.
     pub section_inputs: Option<Arc<SectionInputs>>,
+    /// The colour the view was last given for each solid a legend colours (decision 0140), for a section to have the same.
+    pub painted: Arc<HashMap<ObjectId, zd_core::Rgb>>,
     /// The last section cut, for snapping to.
     pub section_cut: Option<SectionCut>,
     /// What the app was last sent of the project, to send it only what changes.
@@ -223,7 +225,7 @@ fn next_log_session() -> u64 {
 impl AppInner {
     pub fn new(session: Session, path: Option<PathBuf>) -> Self {
         let locked_by = session.locked_by();
-        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default(), playing_case: Default::default(), play: Played::default(), outlining: None }
+        AppInner { session, path, locked_by, origin: None, staged: HashMap::new(), next_handle: 0, casters: HashMap::new(), solid_casters: HashMap::new(), solid_keys: BTreeMap::new(), tiles: Tiles::default(), section_meshes: SectionMeshes::new(), section_inputs: None, painted: Default::default(), section_cut: None, sent: Sent::default(), log_session: next_log_session(), running: None, step_units: None, case_kept: None, traces: Default::default(), playing_case: Default::default(), play: Played::default(), outlining: None }
     }
 
     pub fn handle(&mut self) -> u32 {

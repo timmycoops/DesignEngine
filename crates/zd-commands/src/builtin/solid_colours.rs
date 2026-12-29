@@ -99,6 +99,12 @@ pub fn solid_colours(held: &SetupCache, project: &Project) -> SolidColours {
     worked_out(held, project, &project.display().colours)
 }
 
+/// Every solid's colour as a saved look has it, whatever is on show now: the project's legends, the look's lines and hidden rows.
+pub fn colours_of_look(held: &SetupCache, project: &Project, name: &str) -> Result<SolidColours, String> {
+    let look = project.colour_look(name)?;
+    Ok(worked_out(held, project, &Colours { rules: look.rules, hidden: look.hidden, ..project.display().colours.clone() }))
+}
+
 /// Names to colour as the solids that have them are: the diggers of a run, the strips along a Gantt.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NamesAsked {

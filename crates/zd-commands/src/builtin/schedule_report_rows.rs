@@ -1,5 +1,5 @@
 //! A scenario's reports as their table holds them (decision 0138): a row a section, in the order the report has them, with what
-//! it's by, the month its years start in and where its pictures are taken from said on any of its rows.
+//! it's by, the month its years start in, and where its pictures are taken from and in which look said on any of its rows.
 
 use serde::Serialize;
 use zd_core::Table;
@@ -7,7 +7,7 @@ use zd_sched::{ReportBy, YearStart};
 
 use super::schedule_case_rows::cells;
 
-pub(crate) const REPORT_COLUMNS: [&str; 5] = ["report", "section", "periods", "year starts", "view"];
+pub(crate) const REPORT_COLUMNS: [&str; 6] = ["report", "section", "periods", "year starts", "view", "look"];
 
 /// What a scenario's first report is called.
 const FIRST: &str = "Mine plan";
@@ -88,32 +88,34 @@ pub struct ReportRows {
     pub year: YearStart,
     /// Where its pictures of the pit are taken from, as the app writes it; empty is the whole pit.
     pub view: String,
+    /// The saved look its pictures have the solids in (decision 0140); empty is plain, with what's being dug in its digger's colour.
+    pub look: String,
 }
 
 impl ReportRows {
     /// The report a scenario starts with, and has the figures of while it has none of its own.
     pub fn first() -> ReportRows {
-        ReportRows { name: FIRST.into(), sections: ReportSection::ALL.into_iter().filter(|s| s.at_first()).collect(), by: ReportBy::default(), year: YearStart::default(), view: String::new() }
+        ReportRows { name: FIRST.into(), sections: ReportSection::ALL.into_iter().filter(|s| s.at_first()).collect(), by: ReportBy::default(), year: YearStart::default(), view: String::new(), look: String::new() }
     }
 }
 
 /// The rows a new reports table is made with.
 pub(crate) fn first_rows() -> Vec<Vec<&'static str>> {
     let first = ReportRows::first();
-    first.sections.iter().enumerate().map(|(k, s)| vec![FIRST, s.words(), if k == 0 { first.by.words() } else { "" }, if k == 0 { first.year.words() } else { "" }, ""]).collect()
+    first.sections.iter().enumerate().map(|(k, s)| vec![FIRST, s.words(), if k == 0 { first.by.words() } else { "" }, if k == 0 { first.year.words() } else { "" }, "", ""]).collect()
 }
 
 /// The reports of a table, in the order they first come. A row with no section only says what its report is by.
 pub(crate) fn reports_from_table(t: &Table) -> Result<Vec<ReportRows>, String> {
-    let mut out: Vec<(ReportRows, [bool; 3])> = Vec::new();
+    let mut out: Vec<(ReportRows, [bool; 4])> = Vec::new();
     for (r, row) in cells(t, &REPORT_COLUMNS).into_iter().enumerate().filter(|(_, row)| row.iter().any(|w| !w.is_empty())) {
-        let [name, section, by, year, view] = row.try_into().expect("a cell a column");
+        let [name, section, by, year, view, look] = row.try_into().expect("a cell a column");
         let n = r + 1;
         if name.is_empty() {
             return Err(format!("reports row {n} doesn't say its report"));
         }
         let at = out.iter().position(|(x, _)| x.name.eq_ignore_ascii_case(&name)).unwrap_or_else(|| {
-            out.push((ReportRows { name, sections: Vec::new(), by: ReportBy::default(), year: YearStart::default(), view: String::new() }, [false; 3]));
+            out.push((ReportRows { name, sections: Vec::new(), by: ReportBy::default(), year: YearStart::default(), view: String::new(), look: String::new() }, [false; 4]));
             out.len() - 1
         });
         let (report, said) = &mut out[at];
@@ -144,6 +146,14 @@ pub(crate) fn reports_from_table(t: &Table) -> Result<Vec<ReportRows>, String> {
                 return Err(format!("reports row {n}: {}'s pictures are taken from another view above", report.name));
             }
             (report.view, said[2]) = (view, true);
+        }
+        if !look.is_empty() {
+            if said[3] && !look.eq_ignore_ascii_case(&report.look) {
+                return Err(format!("reports row {n}: {}'s pictures are in the look {} above, and a report's are in one", report.name, report.look));
+            }
+            if !said[3] {
+                (report.look, said[3]) = (look, true);
+            }
         }
     }
     Ok(out.into_iter().map(|(report, _)| report).collect())

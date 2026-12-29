@@ -36,9 +36,13 @@ export interface SolidColouring {
   toggle: (by: ColourBy, material?: Material | null, legend?: FieldLegend) => Promise<void>;
   /** The colours a field's legend has for names, asked of the engine; a name met first here keeps what it's given. */
   names: (field: string, words: readonly string[]) => Promise<Rgb[]>;
+  /** Has a look's colours ready for pictures in it, `without` the solids they leave out, nothing on show changed; null when they're taken. */
+  pictureLook: (look: SolidColours | null, without?: readonly string[]) => void;
   /** Fades all but one legend row's solids, by its place through every legend in turn; null, none. */
   light: (row: number | null) => void;
 }
+
+const paintOf = (c: SolidColours): SolidPaint => ({ ids: c.ids, row: c.row, colours: c.legends.flatMap((l) => l.rows.map((r) => r.colour)) });
 
 /**
  * Keeps the solids' colours on show in line with the project: asked for again as an object, a layer or the colouring
@@ -89,7 +93,7 @@ export function useSolidColours(
         if (!wanted.current || at !== changes.current) continue;
         hold(got.colours);
         setNow(got);
-        putOn({ ids: got.ids, row: got.row, colours: got.legends.flatMap((l) => l.rows.map((r) => r.colour)) });
+        putOn(paintOf(got));
         const by = toSay.current;
         toSay.current = null;
         const legend = by && got.legends.find((l) => placesBy(got.colours.rules ?? [], by).some((k) => l.rules.includes(k)));
@@ -160,6 +164,7 @@ export function useSolidColours(
         }
         return got.each[0] ?? [];
       },
+      pictureLook: (look, without = []) => sync.current?.pictureLook(look && { paint: paintOf(look), without }),
       light: (row) => sync.current?.lightRow(row),
     };
   }, [held, now, attempt, show, follow]);

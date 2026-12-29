@@ -99,11 +99,12 @@ function useFiles(view: ScheduleSetupView, name: string | null, saved: boolean):
 
 export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: ScheduleSetupView; held: BlendHeld; run: ReportRun; say: (said: Said) => void; ribbonSlot: HTMLElement | null }) {
   const { summary, played, viewportNow, viewSettled, sectionOpen, colouring } = useWorkspace();
-  const pit: PitNow = { viewport: viewportNow(), played, summary, sectionOpen, settled: viewSettled, names: colouring.names };
+  const pit: PitNow = { viewport: viewportNow(), played, summary, sectionOpen, settled: viewSettled, names: colouring.names, pictureLook: colouring.pictureLook };
   const look = useSyncExternalStore(onReportLook, reportLook);
   const { list, error } = useReports(view);
   const reports = list?.reports ?? [];
   const report = reports.find((r) => alike(r.name, look.pick)) ?? reports[0] ?? null;
+  const looks = summary?.display.colours?.looks?.map((l) => l.name) ?? [];
   const saved = !!summary?.path;
   const preview = usePreview(view, list, report, look.shown === 'workbook', run.ran, pit);
   const said = preview.page ?? preview.book;
@@ -216,6 +217,24 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
               Whole pit
             </RibbonButton>
           </RibbonRow>
+          <Select
+            className="h-6 w-44"
+            aria-label="What its pictures are coloured by"
+            title={looks.length > 0 ? 'The diggers at work, or the solids as a saved look has them, with its legends beside the pictures' : 'The diggers at work. Save a look with Colour by, over the view, to have the pictures in it'}
+            value={report.look}
+            onChange={(e) => {
+              const to = e.target.value;
+              edit(() => ({ look: to }), to ? `${report.name}'s pictures are in the look ${to}` : `${report.name}'s pictures show the diggers at work`);
+            }}
+            data-slot="report-look"
+          >
+            <option value="">Diggers at work</option>
+            {(report.look && !looks.some((l) => alike(l, report.look)) ? [...looks, report.look] : looks).map((l) => (
+              <option key={l} value={alike(l, report.look) ? report.look : l}>
+                {l}
+              </option>
+            ))}
+          </Select>
         </RibbonGroup>
       )}
     </>

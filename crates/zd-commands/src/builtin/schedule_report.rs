@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use serde::Serialize;
-use zd_core::{Body, Object, ObjectId, Project, Schedule};
+use zd_core::{Body, Object, ObjectId, Project, Rgb, Schedule};
 use zd_sched::costs::CostPart;
 use zd_sched::fields::Carry;
 use zd_sched::periods::PeriodEdges;
@@ -26,6 +26,7 @@ use super::schedule_report_gantt::{PictureAt, ReportGantt, gantt_of, pictures_of
 use super::schedule_report_rows::{ReportRows, ReportSection, reports_from_table};
 use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, run_read};
 use super::schedule_setup::{checked_as_is, part_of};
+use super::solid_colours::{NamesAsked, Settled, name_colours};
 
 /// The most pits a report has rows for: a table whose top level has more names than this isn't laid out by pit.
 const MOST_PITS: usize = 30;
@@ -138,6 +139,39 @@ pub struct ReportRead {
     pub name: String,
 }
 
+/// The colours a report's processes and its Gantt's places have on their fields' legends (decision 0140).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ReportColours {
+    pub processes: Vec<(String, Rgb)>,
+    /// By the first of the Gantt's levels, in the order they're first dug.
+    pub places: Vec<(String, Rgb)>,
+    #[serde(skip)]
+    pub settled: Settled,
+}
+
+impl ReportColours {
+    fn of(project: &Project, run: &RunRead<'_>, gantt: Option<&ReportGantt>) -> ReportColours {
+        let processes: Vec<String> = run.processes.iter().map(|p| p.name.clone()).collect();
+        let places = gantt.map(ReportGantt::places).unwrap_or_default();
+        let mut asked = vec![NamesAsked { field: "Process".into(), words: processes.clone() }];
+        asked.extend(gantt.and_then(|g| g.levels.first()).map(|level| NamesAsked { field: level.clone(), words: places.clone() }));
+        let (each, settled) = name_colours(&project.display().colours, &asked);
+        let mut each = each.into_iter();
+        let mut with = |names: Vec<String>| names.into_iter().zip(each.next().unwrap_or_default()).collect();
+        ReportColours { processes: with(processes), places: with(places), settled }
+    }
+
+    /// A process's, as `#rrggbb`.
+    pub(crate) fn process(&self, name: &str) -> Option<String> {
+        self.processes.iter().find(|(n, _)| n == name).map(|(_, c)| hex(*c))
+    }
+}
+
+/// `#rrggbb`.
+pub(crate) fn hex([r, g, b]: Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 /// A scenario's report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ScheduleReportView {
@@ -168,6 +202,8 @@ pub struct ScheduleReportView {
     pub pits_by: String,
     pub equipment: ReportSheet,
     pub trucks: ReportSheet,
+    /// The colours its charts and its Gantt have: the solids', from their legends.
+    pub colours: ReportColours,
     /// What it cost by its Costs table (0139), and that over its waste and its coal; no rows where no cost has a rate.
     pub costs: ReportSheet,
     /// Each unit's strips, the days its pictures are of, and its cases: those the report has.
@@ -212,6 +248,8 @@ pub struct PictureLook {
     pub words: String,
     /// `#rrggbb`.
     pub colour: String,
+    /// The legend it's a row of; empty for one on its own.
+    pub of: String,
 }
 
 impl PicturesTaken {
@@ -373,7 +411,9 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let headline = headline.into_iter().filter_map(|(what, row)| Some(Headline { what, row: row.filter(|id| physicals.rows.iter().any(|r| r.id == *id))? })).collect();
     let read = s.parts().into_iter().filter(|(part, _)| !zd_core::CASE_PARTS.contains(part) && !zd_core::REPORT_PARTS.contains(part));
     let read = read.filter_map(|(part, _)| part_of(s, part).and_then(|id| project.object(id)).map(|t| ReportRead { part: part_words(part), id: t.id, name: t.name.clone() })).collect();
+    let gantt = gantt.and_then(Result::ok);
     Ok(ScheduleReportView {
+        colours: ReportColours::of(project, &run, gantt.as_ref()),
         scenario: o.name.clone(),
         report: report.name,
         sections: report.sections.into_iter().filter(|s| !left_out.iter().any(|l| l.section == *s)).collect(),
@@ -395,7 +435,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         equipment,
         trucks,
         costs,
-        gantt: gantt.and_then(Result::ok),
+        gantt,
         pictures,
         cases: cases.and_then(Result::ok),
         checks,

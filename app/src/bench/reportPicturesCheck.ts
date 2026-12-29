@@ -4,9 +4,11 @@
 // the sheet. The project isn't saved. Counts and timings only.
 import type { DockviewApi } from 'dockview-react';
 import * as THREE from 'three/webgpu';
-import { openProject, runCommand, type ProjectSummary, scheduleReportDays, scheduleReportList, scheduleReportPage, setLayerVisible, writePicture } from '../bridge';
+import { colourChoices, lookColours, openProject, projectSummary, runCommand, type ProjectSummary, scheduleReportDays, scheduleReportList, scheduleReportPage, setColourLooks, setLayerVisible, writePicture } from '../bridge';
+import { hexOf } from '../panels/colourSums';
 import { PICTURE, readView, viewWords } from '../viewport/pictureView';
 import { play } from '../viewport/schedulePlay';
+import { lookPicture } from '../viewport/solidFlags';
 import type { Viewport } from '../viewport/Viewport';
 import { setReportLook } from '../workspace/reportSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
@@ -192,6 +194,58 @@ export async function checkReportPictures(viewport: Viewport, path: string, log:
   await press('[data-slot="report-whole-pit"]');
   expect('the whole pit again', await until(() => images().length === days.length && images().every((i, k) => i.src === was[k]), 60_000));
   viewport.setPlanView(false);
+
+  // ---- In a saved look (0140): by the field with the most names up to twelve, whole and with its first row hidden
+  let by: { field: string; label: string; rows: number } | null = null;
+  const addLook = async (name: string, more: object) => show(await setColourLooks([...((await projectSummary()).display.colours?.looks ?? []), { name, ...more }]));
+  let rules: object[] = [];
+  for (const c of (await colourChoices()).groups.flatMap((g) => g.choices).filter((c) => c.by.from === 'field' && !c.adds_up)) {
+    await addLook('Try', { rules: [{ by: c.by }] });
+    const got = (await lookColours('Try')).legends.filter((l) => l.kind === 'words').map((l) => ({ field: l.field, rows: l.rows.filter((r) => r.solids > 0 && r.key !== 'no_value') }))[0];
+    await show(await setColourLooks([]));
+    if (!got || got.rows.length < 2 || got.rows.length > 12 || (by && got.rows.length <= by.rows)) continue;
+    by = { field: got.field, label: got.rows[0].label, rows: got.rows.length };
+    rules = [{ by: c.by }];
+  }
+  expect('something names its solids', by !== null);
+  if (by) {
+    results.look_rows = by.rows;
+    await addLook('Named', { rules });
+    await addLook('Named less one', { rules, hidden: [{ field: by.field, row: { word: by.label } }] });
+    const pickLook = async (to: string) => {
+      const [box, had] = [q<HTMLSelectElement>('[data-slot="report-look"]')!, images().map((i) => i.src)];
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(box, to);
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+      // Any of them: what's hidden can be out of sight in some.
+      const got = await until(() => images().length === days.length && images().some((i, k) => i.src !== had[k]), 60_000);
+      await still();
+      return got;
+    };
+    const keyed = () => [...(q<HTMLIFrameElement>('[data-slot="report-page"]')?.contentDocument?.querySelectorAll<HTMLElement>('#pictures .key span i') ?? [])].map((i) => i.getAttribute('style')!.slice(-7));
+    const [plainKey, asWas] = [keyed(), state()];
+    const t1 = performance.now();
+    expect('picked, every picture is in the look', await pickLook('Named'));
+    results.look_ms = Math.round(performance.now() - t1);
+    const look = await lookColours('Named');
+    const colours = look.legends.flatMap((l) => l.rows).flatMap((r) => (r.colour ? [hexOf(r.colour)] : []));
+    const inKey = keyed().filter((c) => colours.includes(c));
+    expect("their key is the look's legend, under its field", inKey.length === Math.min(by.rows, 24) && (q<HTMLIFrameElement>('[data-slot="report-page"]')?.contentDocument?.querySelector('#pictures .key b')?.textContent ?? '').startsWith(by.field), { inKey: inKey.length, rows: by.rows });
+    const whole = await Promise.all(images().map((i) => seen(i.src)));
+    if (pictures) for (const [k, l] of whole.entries()) await writePicture(`look-${k + 1}`, l.canvas.toDataURL('image/png'));
+    expect('the view and the play are as they were', state() === asWas && lookPicture.shown.value === 1 && lookPicture.look.value === 0, { before: asWas, after: state() });
+    if (pictures) {
+      q<HTMLIFrameElement>('[data-slot="report-page"]')?.contentDocument?.querySelector('#pictures')?.scrollIntoView();
+      await wait(400);
+      await writePicture('sheet-look', await windowPicture(viewport));
+    }
+    expect('a look with a row hidden leaves its solids out', (await pickLook('Named less one')) && keyed().filter((c) => colours.includes(c)).length === inKey.length - 1);
+    const less = await Promise.all(images().map((i) => seen(i.src)));
+    results.look_inked = [whole.map((w) => w.inked), less.map((w) => w.inked)];
+    if (results.ground === 'none') expect('and there is less in them', less[0].inked < whole[0].inked, results.look_inked);
+    if (pictures) await writePicture('look-less-one', less[0].canvas.toDataURL('image/png'));
+    expect('with no look, the diggers at work again', (await pickLook('')) && JSON.stringify(keyed()) === JSON.stringify(plainKey) && (await Promise.all(images().map((i, k) => apart(i.src, was[k])))).every((x) => x.pixels === 0));
+    await pickLook('Named');
+  }
 
   // ---- In the workbook
   await press('[data-slot="report-shown"] button:last-of-type');

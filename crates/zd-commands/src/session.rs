@@ -712,7 +712,8 @@ impl Session {
         self.settle_words(&worked.settled);
     }
 
-    fn settle_words(&mut self, settled: &crate::builtin::Settled) {
+    /// Keeps the colours words were given where they were worked out off the session: a report's, a look's.
+    pub fn settle_words(&mut self, settled: &crate::builtin::Settled) {
         for (field, words) in settled {
             let mut legend = self.project.display().colours.legend(field).cloned().unwrap_or_else(|| zd_core::FieldLegend::new(field));
             let new: Vec<_> = words.iter().filter(|(w, _)| legend.word(w).is_none()).cloned().collect();

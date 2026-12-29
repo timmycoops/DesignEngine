@@ -143,9 +143,31 @@ the app used before didn't.
   - The pit's animation takes up to 256 units, each its own colour, where a thirteenth shared the first's.
   - Groups made along a strip, in their hundreds, keep a few colours in turn that tell neighbours apart, till the solids are coloured by them.
 
-  Not in it: the blender's products, a path's lines, the Names page, and charts of one colour. The schedule report's pages, its workbook and a saved
-  look for its pictures are CO4.
+  Not in it: the blender's products, a path's lines, the Names page, and charts of one colour. The schedule report and the section view are CO4.
 
   Tests: names coloured as the solids are, blank and listed twice too; a report's chart by seam in the seam legend's colours; a number on a
   cut-off in the band above; twenty named groups in twenty colours. On screen (`--bench --colours`): the units under the run, the digger
   legend, the Gantt's key and a table's dots each held against the engine's colours, and Colour solids by this from a unit, the key and a heading.
+
+- **CO4, the report and the section** (branch `colour/report-and-section`).
+  - **The section view** cuts each solid in the colour it has in the view, filled or as lines, the legends beside it as before. Solids on a
+    hidden row aren't cut. With nothing coloured they're in their material's or layer's colour as before.
+  - **The report's own colours**: a process's bars and a level's Gantt bars are in their legend's colours on the page and in the workbook
+    (there over white, so the figures still read). Products keep their own. The workbook's charts are Excel's, with those colours given to them.
+  - **A saved look for its pictures**, picked on the Report sheet's ribbon and kept in a new `look` column of the Reports table. The solids are as
+    the look has them, those on its hidden rows left out, and what's being dug keeps its own colour rather than its digger's. The
+    key beside them is the look's legends, each under its field's name, with only the rows whose solids are on layers turned on; 24 rows
+    a legend at most, then how many more. With no look they're as before: plain, with the diggers at work.
+  - A look that's been renamed or deleted is said in place of the pictures. The file version stays at 21: a report with no `look` has none.
+  - The view never shows the look while its pictures are taken: its colours wait in the tables the solids are drawn from, and count only while a
+    picture is drawn.
+
+  Not in it: a look for one picture and another for the next, a legend on the view on Play's own stills, and a section in the report.
+
+  Tests: each cut line through solids held together says which solid it's of; solids cut by a section against the view's colours; a
+  look's colours the same as with it put on, and nothing on show changed; the report's look kept, and two in one report refused; a process
+  and a strip in their legend's colours on the page and in the workbook, the fills by hand; the key's rows. On screen: `--bench --colours`
+  holds a section across ten strips to the legend's colours; `--bench --report-pictures` takes a report's pictures in a look, in one with
+  a row hidden, and with none again, and holds the view and the play to what they were.
+
+  Timing: six pictures of a 526-solid pit in a look, from picking it to the page with them in, 0.4 s; about 20 ms a picture, as without one.

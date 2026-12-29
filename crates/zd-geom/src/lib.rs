@@ -78,7 +78,7 @@ pub use seam::{SeamLog, SeamSolid, build_seam_solid};
 pub use section_fill::{SectionFill, fill_between_lines, fill_section_loops};
 pub use section_snap::{CutSegment, SectionSnap, SectionSnapKind, snap_to_section};
 pub use from_surfaces::{Contour, MAX_CONTOUR_LEVELS, Meeting, contour_levels, contours, plan_area, plan_length, solid_outline, surface_outline, where_surfaces_meet};
-pub use slice::{SectionPlane, SliceIndex, SliceLine, slice_indexed, slice_mesh, string_near_plane};
+pub use slice::{SectionPlane, SliceIndex, SliceLine, slice_bodies, slice_indexed, slice_mesh, string_near_plane};
 pub use stack::{StackHorizon, SuggestedHorizon, check_seam_stack, stack_issue_nodes, suggest_no_seam_rl, suggest_seam_tree};
 pub use face::{EditReport, Face, FaceBench, FaceEdit, FaceStep, FaceTarget, JoinBoxes, JoinNote, MetBoxes, RegisterLog, TooClose, StepReport, WallToCome, at_line_heights, conditioned_toe, level_floor, project_edited_face, project_face, register_toe, run_on};
 pub use reserves::{Composite, EVERY_RL, NodeColumn, Sample, Variable, cells_in_solid, column_volume, column_volume_within, columns_in_solid, composite, horizon_samples, in_situ_rd, mid_seam_cells, mid_seam_cells_within, thickness_between};

@@ -160,7 +160,7 @@ export async function runChecks(
     } else if (config.dumps) {
       results.dumps = await checkDumps(viewport, log, show, dock, !!config.pictures);
     } else if (config.colours) {
-      results.colours = await checkColours(viewport, log, show, dock, selection, pick, !!config.pictures);
+      results.colours = await checkColours(viewport, log, show, dock, selection, pick, section, !!config.pictures);
     } else if (config.colours_on) {
       results.colours = await timeColours(config.colours_on, viewport, log, show);
     } else if (config.costs) {

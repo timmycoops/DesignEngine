@@ -5,7 +5,7 @@
 // few bytes a solid here, never the mesh. A second table holds the colour of each solid coloured by a field (decision
 // 0140), so there's no end to how many colours are on show at once, and recolouring is four bytes a solid.
 import * as THREE from 'three/webgpu';
-import { attribute, float, int, ivec2, mix, positionLocal, textureLoad, vec3 } from 'three/tsl';
+import { attribute, float, int, ivec2, max, mix, positionLocal, textureLoad, uniform, vec3 } from 'three/tsl';
 
 /** Texels a row: 2,048 solids a row, so 200,000 solids are 98 rows. A power of two, so the sums below are exact. */
 const WIDTH = 2048;
@@ -13,6 +13,12 @@ const WIDTH = 2048;
 /** How far a solid off the legend's row under the pointer goes to pale grey, and how pale. */
 const FADE = 0.8;
 const PALE = 0.82;
+
+/**
+ * A picture taken in a saved look (decision 0140): the look's colours are put in the tables beforehand, `shown` 0 so the view
+ * itself stays plain, and `look` is 1 while each picture is drawn, with the look's own solids left out in place of those hidden.
+ */
+export const lookPicture = { shown: uniform(1), look: uniform(0) };
 
 /** A table's texel for the solid a vertex is of. */
 function texelIn(table: THREE.DataTexture) {
@@ -24,7 +30,7 @@ function texelIn(table: THREE.DataTexture) {
 /** The flags of the solid a vertex is of, read from the table in the vertex stage: 1 or 0 each. */
 function flagsOf(table: THREE.DataTexture) {
   const texel = texelIn(table);
-  return { hidden: texel.r, selected: texel.g, faded: texel.b };
+  return { hidden: mix(texel.r, texel.a, lookPicture.look), selected: texel.g, faded: texel.b };
 }
 
 /** A table of four bytes a solid. */
@@ -56,6 +62,8 @@ export class SolidFlags {
   selectedCount = 0;
   /** How many are hidden, as last set: the walls two solids share are drawn only when one is (decision 0097). */
   hiddenCount = 0;
+  /** How many a look's pictures leave out. */
+  leftOut = 0;
 
   constructor(readonly ids: readonly string[]) {
     this.index = new Map(ids.map((id, k) => [id, k]));
@@ -102,10 +110,19 @@ export class SolidFlags {
     this.data[at + 2] = faded ? 255 : 0;
   }
 
+  /** A solid a look's pictures leave out. `showPaint` sends it. */
+  leaveOut(id: string): void {
+    const k = this.index.get(id);
+    if (k === undefined || this.data[4 * k + 3] === 255) return;
+    this.data[4 * k + 3] = 255;
+    this.leftOut++;
+  }
+
   /** Every solid back to its layer's colour, for a painting to start from. */
   clearPaint(): void {
     this.colours.fill(0);
-    for (let k = 0; k < this.ids.length; k++) this.data[4 * k + 2] = 0;
+    for (let k = 0; k < this.ids.length; k++) this.data[4 * k + 2] = this.data[4 * k + 3] = 0;
+    this.leftOut = 0;
   }
 
   showPaint(): void {
@@ -117,7 +134,7 @@ export class SolidFlags {
   colourBySolid(material: THREE.NodeMaterial): void {
     const own = texelIn(this.colourTexture);
     // colourByRl has set the material's colour as a colour; it stays that where a solid has none of its own.
-    const colour = mix(material.colorNode as unknown as THREE.Node<'vec3'>, own.rgb, own.a);
+    const colour = mix(material.colorNode as unknown as THREE.Node<'vec3'>, own.rgb, own.a.mul(max(lookPicture.shown, lookPicture.look)));
     material.colorNode = mix(colour, vec3(PALE), this.faded.mul(FADE));
   }
 

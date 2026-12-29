@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu';
 import { concealed, type Contours, layerOpacityOf, lookOf, type ObjectSummary, type ProjectSummary, type StagedHorizon, stageLayerLevels, stageLayerSolids, stageLevels, stageObject, stageSeamHorizon } from '../bridge';
 import { colourOf, loadLevels, loadStaged } from './load';
 import { view } from './look';
-import type { SolidFlags } from './solidFlags';
+import { lookPicture, type SolidFlags } from './solidFlags';
 import { type Bands, bandsFor } from './rlColour';
 import type { Viewport } from './Viewport';
 
@@ -77,6 +77,8 @@ export class SceneSync {
   /** What each solid is painted (decision 0140), and the legend's row under the pointer; or none. */
   private painting: SolidPaint | null = null;
   private litRow: number | null = null;
+  /** A look in the tables for its pictures, in place of the painting. */
+  private pictured: { paint: SolidPaint; without: readonly string[] } | null = null;
   /** Counts the paintings, so a tile loaded since is the only one filled again. */
   private paintings = 0;
   private seams: SeamShown[] = [];
@@ -148,6 +150,15 @@ export class SceneSync {
     this.paint();
   }
 
+  /** Puts a look's colours in the tables for its pictures (`Viewport.takePicture`), the view itself plain meanwhile, `without` the
+   * solids they leave out; null puts the painting back. */
+  pictureLook(look: { paint: SolidPaint; without: readonly string[] } | null): void {
+    this.pictured = look;
+    lookPicture.shown.value = look ? 0 : 1;
+    this.paintings++;
+    this.paint();
+  }
+
   /** Fades every solid but a legend row's, by its place through every legend in turn; null, none. */
   lightRow(row: number | null): void {
     if (row === this.litRow) return;
@@ -165,12 +176,17 @@ export class SceneSync {
     }
     if (waiting.size === 0) return;
     for (const flags of waiting) flags.clearPaint();
-    const p = this.painting;
+    const p = this.pictured?.paint ?? this.painting;
+    const lit = this.pictured ? null : this.litRow;
     if (p) {
       for (let k = 0; k < p.ids.length; k++) {
         const flags = this.tableOf.get(p.ids[k]);
-        if (flags && waiting.has(flags)) flags.paint(p.ids[k], p.colours[p.row[k]], this.litRow !== null && p.row[k] !== this.litRow);
+        if (flags && waiting.has(flags)) flags.paint(p.ids[k], p.colours[p.row[k]], lit !== null && p.row[k] !== lit);
       }
+    }
+    for (const id of this.pictured?.without ?? []) {
+      const flags = this.tableOf.get(id);
+      if (flags && waiting.has(flags)) flags.leaveOut(id);
     }
     for (const flags of waiting) {
       flags.painted = this.paintings;

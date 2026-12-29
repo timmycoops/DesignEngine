@@ -256,6 +256,8 @@ export interface SectionGroup {
   kind: SectionKind;
   /** The surface or seam model the lines belong to, or the selected object. */
   object: string | null;
+  /** The colour the view has these solids in by a legend; null is their layer's, and for anything else. */
+  colour: Rgb | null;
   /** A seam horizon's material in lower case; empty for anything else. */
   material: string;
   segments: number;
@@ -276,8 +278,8 @@ export interface SectionLines {
 }
 
 /** The section through two plan points (mine grid): lines and fills as `f32`, then a JSON header and its length. */
-export async function sectionLines(a: [number, number], b: [number, number], width: number, fill: boolean, selected: string | null): Promise<SectionLines> {
-  const buffer = await invoke<ArrayBuffer>('section_lines', { a, b, width, fill, selected });
+export async function sectionLines(a: [number, number], b: [number, number], width: number, fill: boolean, coloured: boolean, selected: string | null): Promise<SectionLines> {
+  const buffer = await invoke<ArrayBuffer>('section_lines', { a, b, width, fill, coloured, selected });
   const length = new DataView(buffer).getUint32(buffer.byteLength - 4, true);
   const start = buffer.byteLength - 4 - length;
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, start, length)));
@@ -1787,6 +1789,8 @@ export interface ReportListed {
   year_starts: string;
   /** Where its pictures of the pit are taken from (`pictureView.ts`); empty is the whole pit. */
   view: string;
+  /** The saved look they're in; empty is plain, with what's being dug in its digger's colour. */
+  look: string;
 }
 /** A day a report wants a picture of the pit at. */
 export interface PictureAt {
@@ -1800,7 +1804,8 @@ export interface PictureAt {
 /** The pit drawn at each of them, a JPEG in base64, and what its colours are; or why it couldn't be. */
 export interface ReportPictures {
   each: { hour: number; file: string }[];
-  key: { words: string; colour: string }[];
+  /** `of` is the legend it's a row of; none for one on its own. */
+  key: { words: string; colour: string; of?: string }[];
   none: string | null;
 }
 export const scheduleReportDays = (schedule: string, report: string) => invoke<PictureAt[]>('schedule_report_days', { schedule, report });
@@ -3349,8 +3354,10 @@ function solidIdsIn(buffer: ArrayBuffer, solids: number): string[] {
   solidIds = { words: words.slice(), ids };
   return ids;
 }
-export async function solidColours(): Promise<SolidColours> {
-  const buffer = await invoke<ArrayBuffer>('solid_colours');
+export const solidColours = async () => coloursIn(await invoke<ArrayBuffer>('solid_colours'));
+/** Every solid's colour as a saved look has it, whatever's on show; nothing changes. */
+export const lookColours = async (look: string) => coloursIn(await invoke<ArrayBuffer>('look_colours', { look }));
+function coloursIn(buffer: ArrayBuffer): SolidColours {
   const { header } = headerOf<Omit<SolidColours, 'ids' | 'row'> & { solids: number }>(buffer);
   return { ...header, ids: solidIdsIn(buffer, header.solids), row: new Uint32Array(buffer, 16 * header.solids, header.solids) };
 }
