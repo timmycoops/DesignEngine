@@ -100,3 +100,32 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
   Known limits: the part of its room filled is shown as the same part of its height, so a dump that narrows as it rises looks lower than
   it is; a click on a part-filled dump finds its whole solid, as one on a part-dug block does; a layer holding both pit blocks and
   dumps plays as pit, its dumps standing whole, so keep dumps on a layer of their own.
+
+- **DH3, hauls in the engine** (branch `schedule/hauls`). `zd-sched` `hauls.rs` (the roads joined, and the quickest way through them) and
+  `roads.rs` (a scenario's roads and truck speeds); two new parts, `roads` and `speeds`, made when asked for; two optional Trucks columns,
+  `fixed minutes` and `site factor`. File version 19, nothing rewritten.
+  - A road is a string in the project, by name, with the dates it's open, its speed limit and its rolling resistance. Roads join where they
+    cross or where one ends beside another: within 20 m in plan and 3 m in level. A bench or a lift meets a road within 5 m of its level.
+    These three are our starting values, for Tim to judge.
+  - A block is where its solid's middle is in plan, at its floor; a dump block at its top. A load goes along the bench to the nearest road,
+    the quickest way through those open the day it starts, and along the lift. Speeds go by the grade with rolling resistance added,
+    between the rows of the speeds table. The cycle is (travel + fixed minutes) / site factor.
+  - A typed cycle time that fits is used in place of it; one with no minutes in it falls through to the roads. The output's `Cycle from` says
+    which, `Typed` or `Roads`.
+  - Shortest goes by the worked-out time. A dump no open road comes to isn't used, and says so: "no road comes to it". A block or a dump no
+    road ever comes to is a warning, not a refusal.
+  - A road moved is a change since the run. A case may change a road's dates, limit or resistance, the speeds, the fixed minutes
+    or the site factor, or use other roads.
+
+  Tests, by hand: 660 m of bench, 24 m up at 8 %, 200 m of road and 360 m of dump is 12.273678 minutes and 2.27 trucks, to a billionth of a
+  minute, in the engine, through the commands with real solids and a drawn road, and from Python. Also a road shut and another opened, a spur
+  not yet open, a limit, a typed time beside worked-out ones, a road moved after the run, a copy, a saved file, and four cases against the
+  scenario set up that way, to the last digit.
+
+  Timing, 280,000 tasks, 10,000 dump blocks and 508 road points: 4.3 s short of trucks, against 1.5 s with typed times; 2.3 s with
+  trucks enough. The target was 6 s. Working out every road time and where every block meets a road is 0.1 to 0.2 s of a 2 s check, once.
+
+  Known limits: coal's cycle times are still typed, as nothing says yet where coal goes; a block or dump solid moved is worked out again
+  on the next run but isn't said as a change; a join is taken as level; a truck's gathering and
+  losing speed, bunching and queueing are left to the fixed minutes and the site factor; one task keeps the way that's open the day a piece
+  of it starts; the page to set it up and see the route is DH4, so until then the two tables are made in Settings.

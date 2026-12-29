@@ -434,6 +434,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Where the solid of each row of a table is; none for a row with no solid.
+type SolidPlaces = Vec<Option<[f64; 3]>>;
+
 impl SetupCache {
     /// How many times a schedule's tasks have been made: an edit to a path adds none.
     pub fn made(&self) -> usize {
@@ -631,7 +634,7 @@ impl SetupCache {
     }
 
     /// Each block's place at its floor, and each dump block's at its top.
-    fn places_of(&self, project: &Project, table_object: &Arc<Object>, table: &Arc<Table>, dumps: Option<(&Arc<Object>, &Arc<Table>)>) -> (Vec<Option<[f64; 3]>>, Vec<Option<[f64; 3]>>) {
+    fn places_of(&self, project: &Project, table_object: &Arc<Object>, table: &Arc<Table>, dumps: Option<(&Arc<Object>, &Arc<Table>)>) -> (SolidPlaces, SolidPlaces) {
         let leaves = |o: &Arc<Object>, t: &Arc<Table>| {
             let words = || {
                 let by = t.level_words();

@@ -589,6 +589,48 @@ def a_scenario_s_waste_goes_to_its_dumps():
     assert len(columns["Finish hour"]) == 1 and "Dump to" not in columns, columns
 
 
+def a_scenario_s_waste_is_hauled_by_road():
+    """Hauls (0139) from Python: 660 m along the bench, a road up 24 m at 8 % then 200 m flat, and 360 m along the lift. At
+    32 km/h loaded and 40 empty on the flat, 14 up and 34 down, with 4.5 minutes fixed and a site factor of 0.85, a cycle is
+    12.273678 minutes, within 1e-9; a typed one wins."""
+    s = zd.Session()
+    waste = r"Scheduled\Waste\volume"
+    made = lambda name, csv: s.run("table.import", name=name, csv=csv)["outputs"][0]["id"]
+    table = made("Reserves", f"Strip,Block,{waste} (m3)\nS1,B1,90000\n")
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}])
+    dumps = made("Spoil", "Dump,room (m3)\nD1,300000\n")
+    s.run("table.levels", table=dumps, levels=[{"name": "Dump"}])
+    faces = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]]
+    for name, x, z, words in (("Block", -660, 0, {"Strip": "S1", "Block": "B1"}), ("Dump", 860, 14, {"Dump": "D1"})):
+        box = [[x + 100 * (i & 1) - 50, 100 * (i >> 1 & 1) - 50, z + 10 * (i >> 2 & 1)] for i in range(8)]
+        solid = s.run("solid.from_mesh", name=name, layer=name, vertices=box, triangles=faces)["outputs"][0]["id"]
+        s.run("object.set_attributes", cells=[{"object": solid, "attribute": k, "value": v} for k, v in words.items()])
+    s.run("string.create", name="Haul road", layer="Roads", points=[[0, 0, 0], [300, 0, 24], [500, 0, 24]])
+    parts = {
+        "processes": made("Processes", f"process,field,order,truck load\nWaste dig,{waste},1,waste\n"),
+        "rates": made("Rates", "unit,process,rate\nEX1,Waste dig,1000\n"),
+        "equipment": made("Equipment", "unit,calendar\nEX1,Site\n"),
+        "calendars": made("Calendars", "calendar,from,hours\nSite,2027-01-01,24\n"),
+    }
+    outputs = s.run("schedule.new", name="Base", table=table, **parts)["outputs"]
+    scenario = next(o["id"] for o in outputs if o["name"] == "Base")
+    s.run("schedule.set", schedule=scenario, parts={
+        "dumps": dumps,
+        "tips": made("Tips", "process\nWaste dig\n"),
+        "trucks": made("Fleets", "fleet,trucks,waste,fixed minutes,site factor\n793F,10,90,4.5,0.85\n"),
+        "roads": made("Haul roads", "road\nHaul road\n"),
+        "speeds": made("Speeds", "grade,loaded,empty\n-8,34,34\n0,32,40\n8,14,14\n"),
+    })
+    s.run("schedule.run", schedule=scenario)
+    columns = s.output("Base")["columns"]
+    by_hand = (60 * (1.22 / 32 + 0.3 / 14 + 1.22 / 40 + 0.3 / 34) + 4.5) / 0.85
+    assert abs(columns["Cycle time"][0] - by_hand) < 1e-9 and columns["Cycle from"] == ["Roads"], columns
+    s.run("schedule.set", schedule=scenario, parts={"cycles": made("Cycles", "process,minutes\nWaste dig,18\n")})
+    s.run("schedule.run", schedule=scenario)
+    columns = s.output("Base")["columns"]
+    assert columns["Cycle time"] == [18] and columns["Cycle from"] == ["Typed"], columns
+
+
 def a_scenario_is_limited_by_its_trucks():
     """Trucks (0136) from Python: 40,000 t at 1,000 t/h from 31 January, 100 t trucks on a 30 minute cycle, so 5 wanted.
     With 4 the loader digs 0.8 of the time: 19.2 h and 19,200 t in January, done at 50 h, within 1e-6 h and 0.001 t."""
@@ -815,6 +857,7 @@ def main():
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
     a_scenario_s_waste_goes_to_its_dumps()
+    a_scenario_s_waste_is_hauled_by_road()
     a_scenario_is_limited_by_its_trucks()
     a_scenario_is_blended()
     a_plant_needs_washability()

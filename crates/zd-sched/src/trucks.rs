@@ -858,7 +858,7 @@ impl Haulage {
                 let at = of.entry(task.process).or_insert((0.0, 0.0, Some(0.0)));
                 // The nearest of the dumps the first line that fits it sends it to.
                 let (to, near) = self.to.of(*t);
-                let worked = if let (Uses::Fleet(f), true, Some(&set), Some(hauls)) = (self.uses[u], self.works(u), self.to.of.get(*t), &self.hauls) { Some((f, set as usize, hauls)).filter(|_| to[0].is_some()) } else { None };
+                let worked = if let (Uses::Fleet(f), true, Some(&set), Some(hauls)) = (self.uses[u], self.works(u), self.to.of.get(*t), &self.hauls) { to[0].is_some().then_some((f, set as usize, hauls)) } else { None };
                 let minutes = if let Some((f, set, hauls)) = worked {
                     let lots = self.to.first[set].iter().enumerate();
                     let least = lots.filter_map(|(k, (rep, dumps))| {
