@@ -11,6 +11,7 @@ import { freeName } from './newCase';
 import { useTableRanges } from './RangesView';
 import { UseTemplate } from './ReservesTemplate';
 import { TakeInAgain } from './TakeInAgain';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * What's done to a table whole (decision 0112): Use a template… (decision 0117, decision 1), Take in again (decision
@@ -342,7 +343,7 @@ export const LIBRARY_CHANGED = 'zd-library-changed';
 export function useOwnObjects(table: string | null): OwnObject[] {
   const { summary } = useWorkspace();
   const [own, setOwn] = useState<OwnObject[]>([]);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let current = true;
     if (!table) return setOwn([]);

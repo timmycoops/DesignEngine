@@ -3,18 +3,20 @@ import { DataZoomComponent, GridComponent, MarkAreaComponent, TooltipComponent }
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleSolidLeaves, scheduleTask, type SolidLeavesView, type TaskWordsView } from '@/bridge';
+import { type ColourBy as Solids, type DateStep, type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleTask, type TaskWordsView } from '@/bridge';
 import { Check, Choice, PanelButton, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
 import { cssColour } from './AnalyseView';
+import { legendFor, placesBy } from './colourSums';
 import { fmt } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
-import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, leafPeriods, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
+import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
+import { revisionsOf } from './objectsOnce';
 
 echarts.use([BarChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, DataZoomComponent, CanvasRenderer]);
 
@@ -23,16 +25,14 @@ export type ResultsShow = 'gantt' | 'log' | 'periods' | 'leaves';
 const SHOWS: readonly ResultsShow[] = ['gantt', 'log', 'periods', 'leaves'];
 const SHOW_WORDS: Record<ResultsShow, string> = { gantt: 'Gantt', log: 'Lines', periods: 'By period', leaves: 'By leaf' };
 
-/** What the Results tab is looking at: which view, what colours the bars, keeping the rows under way in sight, and the
- * blocks in 3D. The periods and the one at the date are the Schedule side's (`scheduleDate`). */
+/** What the Results tab is looking at: which view, what colours the bars, and keeping the rows under way in sight. The periods and the one at the date are the Schedule side's (`scheduleDate`). */
 export interface ResultsLook {
   show: ResultsShow;
   colourBy: ColourBy | null;
   follow: boolean;
-  blocks: boolean;
 }
 
-export const NEW_LOOK: ResultsLook = { show: 'gantt', colourBy: null, follow: true, blocks: false };
+export const NEW_LOOK: ResultsLook = { show: 'gantt', colourBy: null, follow: true };
 
 /** A schedule's results, read again whenever an object changes (a run again revises its tables): undefined while read, or
  * with no id (the tab not in front). */
@@ -40,7 +40,7 @@ export function useResultsView(id: string | null): { view: ScheduleResultsView |
   const { summary } = useWorkspace();
   const [view, setView] = useState<ScheduleResultsView | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let live = true;
     if (!id) return;
@@ -61,11 +61,21 @@ export function useScheduleDate(): { hour: number; kind: (typeof PERIOD_KEYS)[nu
   return { hour, kind };
 }
 
+/** The period's own step of a date legend; a reporting period is a word of its own. */
+const DATE_STEPS: Partial<Record<(typeof PERIOD_KEYS)[number], DateStep>> = { 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
+
 /** The Results tab's ribbon groups beside its tables: what it shows, the periods, what colours the bars, following the
- * date, and the blocks in 3D. */
+ * date, and the solids in the view. */
 export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsView; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
   const by = look.colourBy ?? defaultColourBy(view);
   const { kind } = useScheduleDate();
+  // The solids in the view by when they were dug (decision 0140), in the periods picked here.
+  const { colouring } = useWorkspace();
+  const step = DATE_STEPS[kind];
+  const when: Solids = { from: 'run', schedule: view.id, what: step ? 'date_dug' : 'period' };
+  const legend = legendFor(colouring.held, 'Date dug');
+  const coloured = placesBy(colouring.held.rules ?? [], when).length > 0 && (!step || legend.dates === step);
+  const colour = () => void colouring.toggle(when, null, step && !coloured ? { ...legend, dates: step } : undefined);
   return (
     <>
       <RibbonGroup name="Show">
@@ -101,8 +111,8 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
           <Check checked={look.follow} onChange={(follow) => onLook({ ...look, follow })} label="Keep the rows under way at the date in sight as the date moves" slot="schedule-follow-rows">
             <span>Keep in sight</span>
           </Check>
-          <Check checked={look.blocks} onChange={(blocks) => onLook({ ...look, blocks })} label="Colour the design's blocks by the period they were dug, up to the one at the date; the rest keep their layer's colour" slot="schedule-blocks">
-            <span>Blocks by when dug</span>
+          <Check checked={coloured} onChange={colour} label="Colour the solids in the view by when they were dug, a colour each period picked here: on Design, and on the pit here where Colour by shows your colours" slot="schedule-blocks">
+            <span>Solids by when dug</span>
           </Check>
         </RibbonRow>
       </RibbonGroup>
@@ -116,36 +126,15 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
  * row's click takes the date there. All of it read from the tables the run wrote.
  */
 export function ResultsBody({ view, look }: { view: ScheduleResultsView; look: ResultsLook }) {
-  const { colourBlocksByField, fieldColoured } = useWorkspace();
   const { hour, kind } = useScheduleDate();
   const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
   const pick = periods ? periodAt(periods.edges, hour) : 0;
-
-  // The blocks in 3D take the period each was dug in, up to the one at the date; off, they go back to their layers'. The
-  // period each leaf was dug in is worked out from the output's tasks (0130, S3), its solids found as the play finds them.
-  const [solids, setSolids] = useState<SolidLeavesView | null>(null);
-  useEffect(() => {
-    if (!look.blocks) return;
-    let live = true;
-    void scheduleSolidLeaves(view.id).then((s) => live && setSolids(s)).catch(() => live && setSolids(null));
-    return () => {
-      live = false;
-    };
-  }, [look.blocks, view]);
-  const dugIn = useMemo(() => (periods ? leafPeriods(view, periods) : []), [view, periods]);
-  const ours = !!fieldColoured && fieldColoured.table === view.output;
-  useEffect(() => {
-    if (look.blocks && solids && periods) {
-      const pairs = solids.ids.map((id, i): [string, number] => [id, dugIn[solids.leaf[i]] ?? 0]).filter(([, n]) => n > 0);
-      colourBlocksByField({ table: view.output, column: `${PERIOD_WORDS[periods.what]} dug`, byBlock: false, upTo: pick + 1, pairs });
-    } else if (!look.blocks && ours) colourBlocksByField(null);
-  }, [look.blocks, solids, dugIn, pick]);
 
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
   const leaves = periods.dug.reduce((a, b) => a + b, 0);
   const label = periods.labels[pick] ?? '';
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show} data-blocks={ours ? fieldColoured.count : ''}>
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
       <div className="shrink-0 text-muted-foreground">
         <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
         <span className="font-medium text-foreground">{label}</span>:{' '}

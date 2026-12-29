@@ -606,13 +606,14 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const allDug = await until(() => q('[data-slot="schedule-upto"]')?.dataset.dug === '48');
   expect('the date at the end: all 48 leaves dug', !!allDug, q('[data-slot="schedule-upto"]')?.textContent);
   await picture?.('schedule-6b-results-last-month');
-  // The blocks by when dug, from the output's tasks (0130, S3: no table by leaf): at the end, all 48 solids coloured.
+  // The solids by when dug (decision 0140): all 48 on a period's row, a colour a period; unticked, their layers' again.
+  const byDate = () => q('[data-slot="colour-legend"][data-kind="dates"], [data-slot="colour-legend"][data-kind="words"]');
   q<HTMLElement>('[data-slot="schedule-blocks"]')?.click();
-  const coloured = await until(() => (q('[data-slot="schedule-results"]')?.dataset.blocks === '48' ? true : null), 10_000);
-  expect('Blocks by when dug: all 48 solids coloured at the end', !!coloured, q('[data-slot="schedule-results"]')?.dataset.blocks);
+  const coloured = await until(() => (byDate()?.dataset.solids === '48' ? true : null), 10_000);
+  expect('Solids by when dug: all 48 on a period', !!coloured, { solids: byDate()?.dataset.solids, field: byDate()?.dataset.field });
   q<HTMLElement>('[data-slot="schedule-blocks"]')?.click();
-  const uncoloured = await until(() => (q('[data-slot="schedule-results"]')?.dataset.blocks === '' ? true : null), 10_000);
-  expect('unticked, the blocks back to their layers', !!uncoloured, q('[data-slot="schedule-results"]')?.dataset.blocks);
+  const uncoloured = await until(() => (byDate() ? null : true), 10_000);
+  expect('unticked, the solids back to their layers', !!uncoloured);
   choose(q<HTMLSelectElement>('[data-slot="schedule-colour-by"]'), 'process');
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
   expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);

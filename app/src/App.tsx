@@ -5,7 +5,6 @@ import type { DockviewApi } from 'dockview-react';
 import { cn } from 'cn';
 import { concealed,
   benchConfig,
-  blockValues,
   buildSnapIndex,
   type Colouring,
   type Contours,
@@ -24,8 +23,6 @@ import { concealed,
   type ProjectSummary,
   projectSummary,
   redo,
-  reservesFieldValues,
-  scheduleLeafValues,
   scheduleResults,
   scheduleDumpRise,
   scheduleSolidLeaves,
@@ -69,7 +66,7 @@ import { concealed,
 import { isViewKey } from './viewport/viewControls';
 import { LICENCE_CHANGED, licenceWarning } from './licence';
 import { runChecks } from './bench/runChecks';
-import { type Bands, valueBands } from './viewport/bands';
+import { useSolidColours } from './workspace/useSolidColours';
 import { lookAt, RunGoing, ShowNote } from './design-system/kit';
 import { TooltipProvider } from './design-system/ui/tooltip';
 import { CsvMappingDialog } from './panels/CsvMappingDialog';
@@ -89,7 +86,7 @@ import { typing } from './viewport/camera';
 import { dumpsRising } from './viewport/playMotion';
 import { play, PLAY_COLOURS } from './viewport/schedulePlay';
 import { DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT, type FrameStats, triangleWords, Viewport } from './viewport/Viewport';
-import { type AddingTo, type Draft, type FieldColour, type GroupColour, type NotebookEdit, type Played, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
+import { type AddingTo, type Draft, type NotebookEdit, type Played, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
 import { ALL_PANELS_KEY, isBeside, type PanelId, placeBeside, resetLayout, showPanel, toggleAllPanels, Workspace } from './workspace/Workspace';
 import { inUse, type Tool, type ToolAction, toolByKey, type ToolNeeds } from './tools';
 import { listenForChords } from './workspace/chords';
@@ -252,34 +249,6 @@ export default function App() {
     }
   }, []);
 
-  /** The blocks coloured by a seam grid's value, as `model#horizon#variable`. */
-  const [blocksColouredBy, setBlocksColouredBy] = useState<string | null>(null);
-
-  /** The grouping of a schedule the blocks are coloured by (0122, D2c), a colour a group. */
-  const [groupColoured, setGroupColoured] = useState<(GroupColour & { solids: number }) | null>(null);
-  const colourBlocksByGroup = useCallback((g: GroupColour | null) => {
-    if (!g) {
-      setGroupColoured(null);
-      void syncRef.current?.colourBlocks(null);
-      return;
-    }
-    void scheduleLeafValues(g.schedule, g.leaf)
-      .then(async (pairs) => {
-        // A leaf left to its block (-1) keeps its layer's colour.
-        const shown = pairs.filter(([, v]) => v >= 0);
-        if (shown.length === 0) {
-          setStatus({ text: `No block solid of the schedule's table is in a ${g.grouping} group`, error: true });
-          return;
-        }
-        await syncRef.current?.colourBlocks({ values: new Map(shown), bands: { base: 0, interval: 1, count: g.count, low: 0, high: g.count } });
-        setBlocksColouredBy(null);
-        setFieldColoured(null);
-        setGroupColoured({ ...g, solids: shown.length });
-        setStatus({ text: `${shown.length} blocks coloured by ${g.grouping}: ${g.said}` });
-      })
-      .catch((e) => setStatus({ text: String(e), error: true }));
-  }, []);
-
   /** The schedule playing in the view on the Schedule side (decision 0123): its run, and the solids it reached. */
   const [played, setPlayed] = useState<Played | null>(null);
   const viewportNow = useCallback(() => viewportRef.current, []);
@@ -339,83 +308,9 @@ export default function App() {
       });
   }, []);
 
-  /** The reserves field the blocks are coloured by (decision 0075, point 7). */
-  const [fieldColoured, setFieldColoured] = useState<(FieldColour & { bands: Bands; count: number }) | null>(null);
-  const colourBlocksByField = useCallback((field: FieldColour | null) => {
-    if (!field) {
-      setFieldColoured(null);
-      void syncRef.current?.colourBlocks(null);
-      return;
-    }
-    void (field.pairs ? Promise.resolve(field.pairs) : reservesFieldValues(field.table, field.column, field.byBlock))
-      .then(async (pairs) => {
-        if (pairs.length === 0) {
-          setStatus({ text: `No block has a ${field.column}: run the reserves (or Run again) so the table holds it`, error: true });
-          return;
-        }
-        const values = pairs.map(([, v]) => v);
-        const bands = valueBands(Math.min(...values), Math.max(...values));
-        // Up to a value, the bands stay every block's, so a block keeps its colour as the slider moves on.
-        const shown = field.upTo === undefined ? pairs : pairs.filter(([, v]) => v <= (field.upTo as number) + 1e-9);
-        await syncRef.current?.colourBlocks({ values: new Map(shown), bands });
-        // One colouring of the blocks at a time: a seam grid's goes.
-        setBlocksColouredBy(null);
-        setGroupColoured(null);
-        setFieldColoured({ ...field, bands, count: shown.length });
-        const upTo = field.upTo === undefined ? '' : ` up to ${field.upTo}`;
-        setStatus({ text: `${shown.length} blocks coloured by ${field.column}${upTo}, ${field.byBlock ? "each its block's" : 'each its own leaf'}` });
-      })
-      .catch((e) => setStatus({ text: String(e), error: true }));
-  }, []);
-
-  // The table run again (a revision): the blocks take its new values.
-  const colouredTable = fieldColoured ? summary?.objects.find((o) => o.id === fieldColoured.table) : undefined;
-  const colouredRevision = colouredTable?.revision ?? null;
-  const colouredAt = useRef<number | null>(null);
-  useEffect(() => {
-    if (!fieldColoured) {
-      colouredAt.current = null;
-      return;
-    }
-    if (colouredRevision === null) return colourBlocksByField(null);
-    // Values given (a schedule's blocks by when dug): whoever gave them gives them again.
-    if (fieldColoured.pairs) return;
-    if (colouredAt.current !== null && colouredAt.current !== colouredRevision) colourBlocksByField({ table: fieldColoured.table, column: fieldColoured.column, byBlock: fieldColoured.byBlock, upTo: fieldColoured.upTo });
-    colouredAt.current = colouredRevision;
-  }, [colouredRevision, fieldColoured?.table]);
-
   const showSeamHorizon = useCallback((id: string, code: string, variable: string | null = null) => {
     setStatus({ text: `Reading the grids for ${code}…` });
-    // Blocks coloured by another grid's bands would no longer read against what's shown.
-    setBlocksColouredBy(null);
-    setFieldColoured(null);
-    setGroupColoured(null);
-    void syncRef.current?.colourBlocks(null);
     void syncRef.current?.showHorizon(id, code, variable).then(() => setStatus({ text: `Side ${code}, coloured by ${variable ?? 'thickness'}` }));
-  }, []);
-
-  const colourSeamBlocks = useCallback((view: SeamShown | null) => {
-    const r = view?.result;
-    if (!view || !r?.variable) {
-      setBlocksColouredBy(null);
-      void syncRef.current?.colourBlocks(null);
-      return;
-    }
-    const variable = r.variable;
-    void blockValues(view.id, r.horizon, 'seam', variable)
-      .then(async (pairs) => {
-        await syncRef.current?.colourBlocks({ values: new Map(pairs), bands: valueBands(r.value_range[0], r.value_range[1]) });
-        setBlocksColouredBy(`${view.id}#${r.horizon}#${variable}`);
-        setFieldColoured(null);
-        setGroupColoured(null);
-        setStatus({
-          text:
-            pairs.length === 0
-              ? `No blocks of ${r.horizon} have a ${variable}: interrogate them first (Reserves)`
-              : `${pairs.length} blocks of ${r.horizon} coloured by their ${variable}, on the grid's bands`,
-        });
-      })
-      .catch((e) => setStatus({ text: String(e), error: true }));
   }, []);
 
   /** Shows the horizon an issue is on and flies to its worst node. */
@@ -501,6 +396,16 @@ export default function App() {
       }
     });
   }, []);
+
+  /** A change to the solids' colours: where it hides or shows nothing, no mesh, string or section is looked over again. */
+  const showColours = useCallback(
+    (next: ProjectSummary) => {
+      if (next.objects !== summaryRef.current?.objects) return show(next);
+      summaryRef.current = next;
+      setSummary(next);
+    },
+    [show],
+  );
 
   /** Opens the section through two picked points, in place of the view it was picked in. */
   const openSection = useCallback((a: Vec3, b: Vec3) => {
@@ -944,6 +849,8 @@ export default function App() {
       setStatus({ text: String(e), error: true });
     }
   }, []);
+
+  const colouring = useSolidColours(summary, played !== null, syncRef, showColours, attempt, setStatus);
 
   const setActiveLayer = useCallback((name: string) => {
     layerRef.current = name.trim() || 'design';
@@ -1514,12 +1421,7 @@ export default function App() {
       runRecord,
       undoTo,
       seamViews,
-      colourSeamBlocks,
-      blocksColouredBy,
-      colourBlocksByField,
-      fieldColoured,
-      colourBlocksByGroup,
-      groupColoured,
+      colouring,
       playSchedule,
       played,
       viewportNow,
@@ -1559,7 +1461,7 @@ export default function App() {
       viewMenu,
       closeViewMenu: () => setViewMenu(null),
     }),
-    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colourSeamBlocks, blocksColouredBy, colourBlocksByField, fieldColoured, colourBlocksByGroup, groupColoured, playSchedule, played, viewportNow, viewSettled, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
+    [viewMenu, summary, log, selected, selection, activeLayer, viewportHost, viewportMounted, select, setSelection, toggleSelected, zoomTo, setActiveLayer, setVisible, setLayersShown, setObjectsShown, changeLayerFilter, changeReservesFilter, changeLooks, changeLayerOpacity, changeContours, rlShown, run, runRecord, undoTo, clearRefusal, runWorkflow, runAllCases, addWasteAllocation, captureWorkflow, addingTo, workflowPick, addStep, seamViews, colouring, playSchedule, played, viewportNow, viewSettled, sectionOpen, showSeamHorizon, focusIssue, markCrossings, flyTo, frameLine, preferLines, pickPoint, pickLine, pickString, pickObjects, finishObjects, cancelPicks, vertexPicks, mode, typeVertex, openTool, toolAsk, toolMode, worksOn, panelsShown, notebookOf, openNotebook, runInNotebook, drafts],
   );
 
   /** The view's own tools, for the bar on the view (decision 0076). The keys below do the same. */

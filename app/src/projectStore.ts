@@ -11,6 +11,8 @@ export class ProjectStore {
   private epoch: number | null = null;
   private rows = new Map<string, ObjectSummary>();
   private order: string[] = [];
+  /** The list last given: the same one while no object changes, so nothing read from it is worked out again. */
+  private list: ObjectSummary[] | null = null;
 
   /** The project after `changes`, or null if they don't follow on from what's held: ask for the whole project. */
   take(changes: ProjectChanges): ProjectSummary | null {
@@ -31,8 +33,10 @@ export class ProjectStore {
     }
     if (changes.order) this.order = changes.order;
     this.epoch = changes.epoch;
+    if (changes.base === null || changes.removed.length > 0 || changes.objects.length > 0 || changes.order) this.list = null;
+    this.list ??= this.order.map((id) => this.rows.get(id)!);
     const { base: _base, epoch: _epoch, removed: _removed, order: _order, objects: _objects, ...rest } = changes;
-    return { ...rest, objects: this.order.map((id) => this.rows.get(id)!) };
+    return { ...rest, objects: this.list };
   }
 }
 

@@ -12,6 +12,7 @@ import { countWords, foldsNames } from './reservesCase';
 import { namesIn, onlyRange, rangeAlone, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
 import { TakeBlocksInSaid } from './TakeInAgain';
+import { idsOf, revisionsOf } from './objectsOnce';
 
 /**
  * A case's setup (Table setup plan, decision 5; in the Reserves case tab since the Reserves case plan's workstream 7,
@@ -30,7 +31,7 @@ export function CaseSetup({ table, onDone }: { table: string; onDone: () => void
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   // Anything it names may change its view: the table, its dataflows, its parameter tables, a layer's blocks.
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let live = true;
     void tableSetupView(table)
@@ -101,7 +102,7 @@ export function CaseSetup({ table, onDone }: { table: string; onDone: () => void
 function RowDataflows({ view, save }: { view: SetupView; save: Save }) {
   const { summary } = useWorkspace();
   const rows = view.setup.row_dataflows ?? [];
-  const held = new Set((summary?.objects ?? []).map((o) => o.id));
+  const held = idsOf(summary?.objects);
   const goneNames = useGoneNames(rows.map((r) => r.dataflow).filter((id) => !held.has(id)));
   const nameOf = (id: string) => (summary?.objects ?? []).find((o) => o.id === id)?.name ?? goneNames.get(id) ?? 'a dataflow since deleted';
   // The table's ranges (0113): a row dataflow's rows by a range, shown and typed by name.

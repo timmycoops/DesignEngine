@@ -168,7 +168,7 @@ const JOINS: readonly JoinChoice[] = ['auto', 'on', 'off'];
 
 export function BuilderPanel() {
   const { summary, selected, select, runRecord, clearRefusal, pickLine, frameLine } = useWorkspace();
-  const objects = useMemo(() => summary?.objects ?? [], [summary]);
+  const objects = useMemo(() => summary?.objects ?? [], [summary?.objects]);
   const surfaces = useMemo(() => objects.filter((o) => o.drawn && (o.kind === 'surface' || o.kind === 'grid') && o.attributes.face_design === undefined && o.attributes.build === undefined), [objects]);
   const steps = useMemo(() => objects.map(stepOf).filter((s): s is BuiltStep => s !== null), [objects]);
 

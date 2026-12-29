@@ -46,18 +46,21 @@ pub struct Sent {
     hidden: Arc<HashSet<ObjectId>>,
     /// The objects a layer's filter left out, as sent, the same way.
     filtered: Arc<HashSet<ObjectId>>,
+    /// The solids on the legends' hidden rows, as sent, the same way.
+    off_legend: Arc<HashSet<ObjectId>>,
 }
 
-/// What a row says of how an object is shown: hidden on its own, and left out by a filter.
+/// What a row says of how an object is shown: hidden on its own, left out by a filter, and on a legend's hidden row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Flags {
     hidden: bool,
     filtered: bool,
+    off_legend: bool,
 }
 
 impl Flags {
     fn of(project: &Project, id: ObjectId) -> Flags {
-        Flags { hidden: project.is_hidden(id), filtered: project.is_filtered_out(id) }
+        Flags { hidden: project.is_hidden(id), filtered: project.is_filtered_out(id), off_legend: project.off_legend().contains(&id) }
     }
 }
 
@@ -123,6 +126,9 @@ pub struct ObjectSummary {
     hidden: bool,
     /// Left out by a layer's filter (decision 0088): drawn, snapped to and cut as hidden, but not hidden on its own.
     filtered: bool,
+    /// On a row the colours' legend hides (decision 0140): drawn, snapped to and cut as hidden, but not hidden on its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    off_legend: bool,
     /// Changes only when the geometry does; fetch a new render buffer when it changes.
     geometry_key: String,
     /// String vertices, offset from the scene origin. Strings only: left out of other rows.
@@ -154,6 +160,7 @@ fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
         drawn: is_drawn_surface(object),
         hidden: project.is_hidden(object.id),
         filtered: project.is_filtered_out(object.id),
+        off_legend: project.off_legend().contains(&object.id),
         geometry_key: geometry_key(&object.body).to_string(),
         vertices_local,
         closed,
@@ -235,7 +242,7 @@ pub fn changes_after_hiding(app: &mut AppInner) -> ProjectChanges {
     let project = app.session.project();
     let sent = &mut app.sent;
     let mut objects = Vec::new();
-    let changed: HashSet<ObjectId> = sent.hidden.symmetric_difference(project.hidden()).chain(sent.filtered.symmetric_difference(project.filtered_out())).copied().collect();
+    let changed: HashSet<ObjectId> = sent.hidden.symmetric_difference(project.hidden()).chain(sent.filtered.symmetric_difference(project.filtered_out())).chain(sent.off_legend.symmetric_difference(project.off_legend())).copied().collect();
     for id in changed {
         let (Some(object), Some(entry)) = (project.object(id), sent.rows.get_mut(&id)) else { continue };
         let flags = Flags::of(project, id);
@@ -255,6 +262,7 @@ fn reply(app: &mut AppInner, base: Option<u64>, objects: Vec<ObjectSummary>, rem
     app.sent.epoch = Some(epoch);
     app.sent.hidden = project.hidden().clone();
     app.sent.filtered = project.filtered_out().clone();
+    app.sent.off_legend = project.off_legend().clone();
     ProjectChanges {
         base,
         epoch,
@@ -290,6 +298,15 @@ mod tests {
 
     fn string(name: &str, x: f64) -> serde_json::Value {
         json!({ "name": name, "layer": "toes", "points": [[650_000.0 + x, 7_450_000.0, 100.0], [650_100.0 + x, 7_450_000.0, 100.0]], "closed": false })
+    }
+
+    /// A 10 m box at an easting, of a seam.
+    fn tagged_box(s: &mut Session, name: &str, x: f64, seam: &str) -> ObjectId {
+        let v: Vec<[f64; 3]> = (0..8).map(|k| [x + if k & 1 > 0 { 10.0 } else { 0.0 }, if k & 2 > 0 { 10.0 } else { 0.0 }, if k & 4 > 0 { 10.0 } else { 0.0 }]).collect();
+        let t = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
+        let id = s.run("solid.from_mesh", json!({ "name": name, "layer": "blocks", "vertices": v, "triangles": t })).unwrap().outputs[0].id;
+        s.run("object.set_attributes", json!({ "cells": [{ "object": id, "attribute": "seam", "value": seam }] })).unwrap();
+        id
     }
 
     fn ids(rows: &[ObjectSummary]) -> Vec<ObjectId> {
@@ -476,6 +493,26 @@ mod tests {
         held.matches(&mut app);
         let nothing = changes(&mut app, false);
         assert!(nothing.objects.is_empty(), "the full diff finds nothing more");
+    }
+
+    /// A legend's row hidden (decision 0140): its solids' rows are sent, said to be off the legend and not hidden on their
+    /// own, and shown again they're sent once more.
+    #[test]
+    fn a_legends_hidden_row_sends_its_solids_and_no_others() {
+        let mut app = AppInner::new(Session::with_builtins(), None);
+        let mut held = Held::default();
+        let made: Vec<ObjectId> = (0..3).map(|k| tagged_box(&mut app.session, &format!("b{k}"), 100.0 * k as f64, if k == 1 { "L" } else { "U" })).collect();
+        held.take(&changes(&mut app, false));
+        app.session.set_colouring(vec![zd_core::ColourRule { on: None, material: None, by: Some(zd_core::ColourBy::Solid { name: "seam".into() }) }]).unwrap();
+        assert!(changes_after_hiding(&mut app).objects.is_empty(), "a colouring alone hides nothing");
+        app.session.set_hidden_rows(vec![zd_core::HiddenRow { field: "seam".into(), row: zd_core::RowKey::Word("L".into()) }]);
+        let sent = changes_after_hiding(&mut app);
+        assert_eq!(ids(&sent.objects), [made[1]]);
+        assert!(sent.objects[0].off_legend && !sent.objects[0].hidden && !sent.objects[0].filtered);
+        assert!(changes(&mut app, false).objects.is_empty(), "the full diff finds nothing more");
+        app.session.set_hidden_rows(Vec::new());
+        let back = changes_after_hiding(&mut app);
+        assert_eq!((ids(&back.objects), back.objects[0].off_legend), (vec![made[1]], false));
     }
 
     #[test]

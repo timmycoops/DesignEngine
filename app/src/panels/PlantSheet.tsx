@@ -15,6 +15,7 @@ import { DensitiesForm, usePlants } from './PlantForm';
 import { perfectYieldAt, plantChecks, setAt } from './plantSums';
 import { useChart } from './ScheduleResults';
 import { lookOf, onLook, openSheet } from './tableLook';
+import { revisionsOf } from './objectsOnce';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -27,7 +28,7 @@ const pc = (v: number | null, d = 1) => (v === null ? '–' : fmt(v, d));
  */
 export function PlantSheet({ table, model, focus, run, stale, onClose }: { table: { id: string; name: string }; model: TableModelView | null; focus?: string; run: ReactNode; stale: boolean; onClose: () => void }) {
   const { summary } = useWorkspace();
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   const plants = usePlants(table.id);
   const node = useSyncExternalStore(onLook, () => lookOf(table.id).node);
   const [wanted, setWanted] = useState(focus);

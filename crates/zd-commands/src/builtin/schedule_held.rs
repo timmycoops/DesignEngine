@@ -420,6 +420,14 @@ struct Held {
     stacks: Option<(u64, ObjectId, KeptStacks)>,
     /// How many bases have been made.
     made: usize,
+    /// The solids last measured, as the survey had them.
+    measured: Option<(Arc<Vec<Seen>>, Arc<Measured>)>,
+}
+
+/// What each of a project's solids is, in its order: coal, waste or neither, and its volume of record.
+pub struct Measured {
+    pub material: Vec<Option<zd_core::Material>>,
+    pub volume: Vec<f64>,
 }
 
 /// What checks of a project's schedules made, kept until what they read changes. A session holds one, shared with the
@@ -743,6 +751,19 @@ impl SetupCache {
         held.leaves.insert(0, kept);
         held.leaves.truncate(LEAVES_KEPT);
         leaves
+    }
+
+    /// What every solid is, in the project's order: its volume added up over its triangles once, till a solid changes. On a
+    /// large mine that's most of a recolour.
+    pub fn measured(&self, project: &Project) -> Arc<Measured> {
+        let solids = self.survey(project).solids;
+        if let Some((_, measured)) = lock(&self.held).measured.as_ref().filter(|(of, _)| Arc::ptr_eq(of, &solids)) {
+            return measured.clone();
+        }
+        let of: Vec<&Arc<Object>> = project.objects().filter(|o| matches!(o.body, Body::Solid(_))).collect();
+        let measured = Arc::new(Measured { material: of.iter().map(|o| super::solid_values::material_of(o)).collect(), volume: super::solid_values::volumes(&of) });
+        lock(&self.held).measured = Some((solids, measured.clone()));
+        measured
     }
 
     /// The table with every calculated column worked out, kept for the table last asked about: on a large mine's rows it

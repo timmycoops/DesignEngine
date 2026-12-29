@@ -9,6 +9,7 @@ import { rangeWords } from './flowStages';
 import { stepLabel } from './columnSteps';
 import { SettingsBySeam } from './ReservesCaseParts';
 import { gridOf, scriptSettings, withCell } from './reservesCase';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * A case's row dataflow opened in the Reserves case tab (Reserves case plan, decisions 4 and 8, workstream 6): its rows
@@ -32,7 +33,7 @@ export function RowDataflowView({ table, dataflow }: { table: { id: string; name
   const [params, setParams] = useState<Record<string, ParameterTable>>({});
   const [said, setSaid] = useState<Said | null>(null);
   const [saving, setSaving] = useState(false);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
 
   useEffect(() => {
     setStep(1);

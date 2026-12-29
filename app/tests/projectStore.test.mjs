@@ -52,6 +52,17 @@ test('a create, a revision, a delete and an undo, taken in turn, give the whole 
   assert.equal(p.objects[1].hidden, true, 'hiding is a change to the row');
 });
 
+test('a reply that changes no object gives the same list, so nothing read from it is worked out again', () => {
+  const store = new ProjectStore();
+  const first = store.take(reply(null, 1, [row('a'), row('b')])).objects;
+  const recoloured = store.take({ ...reply(1, 2, []), display: { colours: { rules: [] } } });
+  assert.equal(recoloured.objects, first);
+  assert.deepEqual(recoloured.display, { colours: { rules: [] } }, 'what did change is taken');
+  assert.notEqual(store.take(reply(2, 3, [row('a', 2)])).objects, first, 'a revision');
+  assert.deepEqual(ids(store.take(reply(3, 4, [], ['a']))), ['b'], 'a delete');
+  assert.deepEqual(ids(store.take(reply(null, 1, [row('c')]))), ['c'], 'another project');
+});
+
 test("changes that don't follow on from what the app holds aren't taken: it asks for the whole project", () => {
   const store = new ProjectStore();
   assert.equal(store.take(reply(7, 8, [row('a')])), null, 'nothing held yet');

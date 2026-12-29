@@ -15,12 +15,14 @@ import { cn } from 'cn';
 import { PLAY_COLOURS, PLAY_LOOKS, PLAY_UNITS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '@/viewport/schedulePlay';
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
+import { onColourSide, pitInOwnColours, showOwnColours } from '@/workspace/colourSide';
 import { blendNow, casesNow, onBlend, onCases, onRun, onTrucks, runNow, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { casesLook, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { WhileShown } from '@/workspace/WhileShown';
+import { ColourLegends } from './ColourLegends';
 import { LayersPanel } from './LayersPanel';
 import { finishMoved } from './runAgain';
 import { MakeGroups, PeriodNames, ShowGroup, useLiveGround } from './ScheduleGround';
@@ -79,8 +81,8 @@ export function ScheduleSidePanel() {
   const side = useSyncExternalStore(onSideChange, sideNow);
   const shown = side === 'schedule';
   const asked = useSyncExternalStore(onPicked, pickedSchedule);
-  const { summary, viewportHost, playSchedule, played, setLayerVisible, viewportNow } = useWorkspace();
-  const objects = useMemo(() => summary?.objects ?? [], [summary]);
+  const { summary, viewportHost, playSchedule, played, setLayerVisible, viewportNow, colouring } = useWorkspace();
+  const objects = useMemo(() => summary?.objects ?? [], [summary?.objects]);
   const schedules = objects.filter((o) => o.kind === 'schedule');
   const schedule = schedules.find((s) => s.id === asked) ?? schedules[0] ?? null;
 
@@ -132,7 +134,9 @@ export function ScheduleSidePanel() {
   const drawnKey = `${layersKey}|${solidsKey}`;
   const release = useRelease(schedule?.id ?? null, releasing, drawnKey);
   // While the release logic has the solids the run is let go, once: what's drawn changing is the release logic's to follow.
-  const letGo = releasing || comparing;
+  // A planner's own colours on the pit in place of the run (decision 0140): the run is let go for them too.
+  const ownColours = useSyncExternalStore(onColourSide, pitInOwnColours) && !releasing && !comparing;
+  const letGo = releasing || comparing || ownColours;
   // A case is run from the setup as it stands, so it's readied again as any of that changes too.
   const caseKey = useMemo(
     () =>
@@ -227,6 +231,7 @@ export function ScheduleSidePanel() {
   const releaseHidden = releasing ? notShown(release.layers) : [];
   const hiddenLayers = releasing ? (releaseHidden.length === release.layers.length ? releaseHidden : []) : played && played.solids === 0 ? notShown(played.solidLayers) : [];
 
+  const hiddenByLegend = useMemo(() => objects.reduce((n, o) => n + (o.off_legend ? 1 : 0), 0), [objects]);
   const ran = !!schedule && !!ranOf(objects, schedule.name);
   // The tabs and the tree keep what the scenario's own run said while the release logic, Compare or a case has the solids.
   const lastResults = useRef<{ of: string; results: ScheduleResultsView } | null>(null);
@@ -272,8 +277,31 @@ export function ScheduleSidePanel() {
               {shown && <StageTools />}
               <div ref={setPinsInto} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-slot="schedule-pins" />
               {releasing && <ReleaseClock key={schedule?.id} release={release} />}
-              {playedCase !== null && schedule && <CaseNote name={playedCase} schedule={schedule.name} said={caseSaid} ready={results !== null} />}
-              <StageNote schedule={schedule} ran={ran || playedCase !== null} releasing={onRelease || comparing} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
+              {ownColours && shown && (
+                <>
+                  <div className="absolute bottom-3 left-3 z-10 flex max-h-[calc(100%-4rem)] w-72 flex-col gap-2 overflow-auto" data-slot="stage-legends">
+                    <ColourLegends />
+                  </div>
+                  <div className="absolute top-12 left-1/2 z-10 flex max-w-[80%] -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm" role="status" data-slot="stage-own-colours">
+                    <span>The pit is in your colours</span>
+                    <TextButton tone="primary" onClick={() => showOwnColours(false)} data-slot="stage-play-again">
+                      {ran ? 'Show the run again' : 'Put them away'}
+                    </TextButton>
+                  </div>
+                </>
+              )}
+              {!ownColours && shown && hiddenByLegend > 0 && (
+                <div className="absolute bottom-3 left-3 z-10 flex items-center gap-3 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm" role="status" data-slot="stage-hidden-rows">
+                  <span>
+                    {hiddenByLegend.toLocaleString()} solid{hiddenByLegend === 1 ? ' is' : 's are'} hidden by a colour legend
+                  </span>
+                  <TextButton tone="primary" onClick={() => void colouring.setHidden([])}>
+                    Show {hiddenByLegend === 1 ? 'it' : 'them'}
+                  </TextButton>
+                </div>
+              )}
+              {playedCase !== null && schedule && !ownColours && <CaseNote name={playedCase} schedule={schedule.name} said={caseSaid} ready={results !== null} />}
+              <StageNote schedule={schedule} ran={ran || playedCase !== null} releasing={onRelease || comparing || ownColours} results={results} hidden={hiddenLayers.map((id) => ({ id, name: layerName(id) }))} onShow={(id) => setLayerVisible(id, true)} />
             </div>
             {/* The reports follow the date beside the play (0123, point 9). */}
             {withReports && (results && played ? <ScheduleReports key={`${results.id}|${playedCase ?? ''}`} view={results} of={playedCase} /> : shown && <PickedAside />)}

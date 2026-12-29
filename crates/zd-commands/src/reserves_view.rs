@@ -493,44 +493,6 @@ pub fn children_sum(b: &Breakdown, field: &str) -> Option<(f64, f64)> {
     Some((total, children))
 }
 
-/// A field's value for each solid of a reserves table's case (decision 0075, point 7: blocks coloured by any reserves
-/// field): the leaf the solid is on, matched by its levels' words as Select its solids matches it; or with `by_block`, the
-/// block it's in (the levels above the seam), the field added up by its own rule over the block's leaves. A solid on no
-/// leaf of the table, or whose leaf or block has no value, is left out.
-pub fn values_by_solid<'a>(table: &Table, attributes: &Attributes, column: &str, by_block: bool, solids: impl IntoIterator<Item = (zd_core::ObjectId, &'a Attributes)>) -> Vec<(zd_core::ObjectId, f64)> {
-    let levels = levels(table);
-    let defaults = level_defaults(table);
-    let case = case_of(attributes);
-    let depth = if by_block { zd_core::table_model::levels_above_seam(&levels) } else { levels.len() };
-    // Each row's words for the levels, cut to the depth: the leaves under each key.
-    let words: Vec<&Vec<Option<String>>> = levels
-        .iter()
-        .filter_map(|l| match table.column(l).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => Some(v),
-            _ => None,
-        })
-        .collect();
-    let mut under: std::collections::HashMap<Vec<String>, Vec<usize>> = std::collections::HashMap::new();
-    for row in 0..table.rows() {
-        let key: Vec<String> = words.iter().take(depth).map(|v| v[row].clone().unwrap_or_default()).collect();
-        under.entry(key).or_default().push(row);
-    }
-    let mut value: std::collections::HashMap<Vec<String>, Option<f64>> = std::collections::HashMap::new();
-    let mut out = Vec::new();
-    for (id, a) in solids {
-        if case_of(a) != case {
-            continue;
-        }
-        let mut key = leaf_of(&levels, &defaults, a);
-        key.truncate(depth);
-        let found = *value.entry(key.clone()).or_insert_with(|| under.get(&key).and_then(|rows| add_up_column(table, column, rows)));
-        if let Some(x) = found.filter(|x| x.is_finite()) {
-            out.push((id, x));
-        }
-    }
-    out
-}
-
 /// The column a block's own measure is weighed by, row by row (decision 0086): a thickness stacked down a block, and a
 /// width or a dip averaged by area, by the `area` beside them; none for an area or a length, which a chart counts.
 pub(crate) fn geometry_weight<'a>(table: &'a Table, name: &str) -> Option<&'a str> {
@@ -782,58 +744,5 @@ mod tests {
         assert_eq!((at("width", &[0, 1, 2]), at("dip", &[0, 1, 2])), (50.0, 4.0), "B10 its own");
         assert!((at("width", &[0, 1, 2, 3]) - (50.0 * 1_200.0 + 30.0 * 3_000.0) / 4_200.0).abs() < 1e-12);
         assert!((at("dip", &[0, 1, 2, 3]) - (4.0 * 1_200.0 + 8.0 * 3_000.0) / 4_200.0).abs() < 1e-12);
-    }
-
-    /// Blocks coloured by a reserves field (decision 0075, point 7): each solid its leaf's ROM coal volume (B10's U bench
-    /// 100 1,000 m³, bench 110 3,000 m³, its L 2,000 m³), or by block B10's 6,000 m³ for every solid of B10; a solid of
-    /// another case, or on no leaf of the table, left out.
-    #[test]
-    fn a_field_s_value_for_each_solid_by_leaf_or_by_block() {
-        let t = table();
-        let attrs = |block: &str, seam: &str, bench: &str, case: &str| -> Attributes {
-            let mut a: Attributes = [("strip".to_string(), AttrValue::Number(1.0)), ("block".to_string(), AttrValue::Text(block.into())), ("seam".to_string(), AttrValue::Text(seam.into()))].into_iter().collect();
-            if !bench.is_empty() {
-                a.insert("bench".into(), AttrValue::Text(bench.into()));
-            }
-            if !case.is_empty() {
-                a.insert("case".into(), AttrValue::Text(case.into()));
-            }
-            a
-        };
-        let ids: Vec<zd_core::ObjectId> = (0..6).map(|_| zd_core::ObjectId::new()).collect();
-        let solids = [
-            attrs("B10", "U", "100", ""),
-            attrs("B10", "U", "110", ""),
-            attrs("B10", "L", "", ""),
-            attrs("B2", "U", "", ""),
-            attrs("B10", "U", "100", "Pit shell"),
-            attrs("B99", "U", "", ""),
-        ];
-        let table_attrs = Attributes::new();
-        let given = || ids.iter().copied().zip(solids.iter());
-        let by_leaf = values_by_solid(&t, &table_attrs, "ROM\\Coal\\volume", false, given());
-        assert_eq!(by_leaf, [(ids[0], 1_000.0), (ids[1], 3_000.0), (ids[2], 2_000.0), (ids[3], 4_000.0)]);
-        let by_block = values_by_solid(&t, &table_attrs, "ROM\\Coal\\volume", true, given());
-        assert_eq!(by_block, [(ids[0], 6_000.0), (ids[1], 6_000.0), (ids[2], 6_000.0), (ids[3], 4_000.0)]);
-
-        // One seam test (decision 0129, workstream 3): the level named Horizon is the seam, so a block is still the
-        // levels above it, B10's 6,000 m³ for each of its solids. Read as all levels but the last, B10's U would be a
-        // block of its own, 4,000 m³.
-        let mut h = table();
-        h.columns[3].name = "Horizon".into();
-        h.levels[2].name = "Horizon".into();
-        let tagged: Vec<Attributes> = solids
-            .iter()
-            .map(|a| a.iter().map(|(k, v)| (if k == "seam" { "Horizon".to_string() } else { k.to_string() }, v.clone())).collect())
-            .collect();
-        let by_block = values_by_solid(&h, &table_attrs, "ROM\\Coal\\volume", true, ids.iter().copied().zip(tagged.iter()));
-        assert_eq!(by_block, [(ids[0], 6_000.0), (ids[1], 6_000.0), (ids[2], 6_000.0), (ids[3], 4_000.0)]);
-        // And a solid with no word for a level is placed in the level's default word, kept on the level.
-        let mut west = table();
-        west.columns.insert(1, TableColumn::text("pit", vec![Some("West".to_string()); 4]));
-        west.levels.insert(0, zd_core::TableLevel::new("pit").with_default(Some("West")));
-        assert_eq!(values_by_solid(&west, &table_attrs, "ROM\\Coal\\volume", false, given()), by_leaf, "no solid names a pit: each is in West");
-        west.levels[0].default = None;
-        assert!(values_by_solid(&west, &table_attrs, "ROM\\Coal\\volume", false, given()).is_empty(), "with no default word a solid with no pit is on no leaf");
     }
 }

@@ -10,6 +10,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/design-system/ui/dropdown-menu';
+import { openColourCard } from '@/workspace/colourSide';
 import { useWorkspace } from '@/workspace/context';
 import { canColour, canSeeThrough, fmt } from './format';
 import { IN_TREE } from './layerTree';
@@ -69,6 +70,7 @@ export function ViewMenu() {
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
             )}
+            {objects.some((o) => o.kind === 'solid') && <DropdownMenuItem onSelect={() => openColourCard(true)}>Colour solids by…</DropdownMenuItem>}
             {looking.length > 0 && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>Opacity</DropdownMenuSubTrigger>

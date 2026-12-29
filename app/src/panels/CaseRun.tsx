@@ -7,6 +7,7 @@ import { caseOpen, onItem } from '@/workspace/tablesSide';
 import { useCases } from './CasesBar';
 import { CaseSwitcher } from './CaseSwitcher';
 import { toRun } from './flowStages';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * Runs a table (decision 0115, 5c-2: one Run): its reserves dataflow again, then its row steps after final, in one run
@@ -38,7 +39,7 @@ export function CaseRun({ of, compact = false }: { of?: string; compact?: boolea
   const picked = of ?? front;
   const table = cases.heads.find((h) => h.table === picked) ?? null;
   const other = picked && !table ? summary?.objects.find((o) => o.id === picked) : undefined;
-  const changed = useMemo(() => (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(','), [summary]);
+  const changed = useMemo(() => revisionsOf(summary?.objects), [summary]);
   const [state, setState] = useState<CaseState | null>(null);
   const [running, setRunning] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);

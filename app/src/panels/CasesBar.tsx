@@ -7,6 +7,7 @@ import { cn } from 'cn';
 import type { When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
 import { againstBase, EMPTY_ROW_DATAFLOW, freeName, HEADLINES, headlineWords } from './newCase';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * The cases (Reserves case plan, decision 13, workstream 7; laid out by the Case tab layout plan, decisions 1 and 2):
@@ -27,7 +28,7 @@ export function useCases() {
   const [form, setForm] = useState<Form>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let current = true;
     void caseHeadlines()

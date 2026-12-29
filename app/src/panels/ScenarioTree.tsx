@@ -29,7 +29,7 @@ const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
 function useTree(): ScheduleTreeView | null {
   const { summary } = useWorkspace();
   const [tree, setTree] = useState<ScheduleTreeView | null>(null);
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}:${o.name}`).join(',');
+  const changed = useMemo(() => (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}:${o.name}`).join(','), [summary?.objects]);
   useEffect(() => {
     let live = true;
     scheduleTree()

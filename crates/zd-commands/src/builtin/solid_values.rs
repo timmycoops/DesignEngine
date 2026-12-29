@@ -23,7 +23,7 @@ use super::schedule_costs::Costing;
 use super::schedule_dumps::{block_rows, filled_of};
 use super::schedule_fields::leaf_rows;
 use super::schedule_groups::schedule_groups;
-use super::schedule_held::SetupCache;
+use super::schedule_held::{Measured, SetupCache};
 use super::schedule_report::schedule_run_state;
 use super::schedule_results::{RunRead, numbers, reporting_rows, run_read, words};
 use super::schedule_setup::ran_on;
@@ -162,19 +162,18 @@ pub(crate) struct Solids<'a> {
     held: &'a SetupCache,
     project: &'a Project,
     pub of: Vec<&'a Arc<Object>>,
-    pub material: Vec<Option<Material>>,
-    pub volume: Vec<f64>,
+    pub is: Arc<Measured>,
     rows: RefCell<HashMap<ObjectId, Rc<Vec<u32>>>>,
 }
 
 /// What a solid's `material` says it is, as the seam cut writes it: waste, or else coal; none where it says nothing.
-fn material_of(o: &Object) -> Option<Material> {
+pub(super) fn material_of(o: &Object) -> Option<Material> {
     let said = attribute_ci(&o.attributes, "material").map(attribute_word).is_some_and(|m| !m.is_empty());
     said.then(|| if is_waste(&o.attributes) { Material::Waste } else { Material::Coal })
 }
 
 /// Every solid's volume of record, across the machine's cores: each is added up over its triangles.
-fn volumes(of: &[&Arc<Object>]) -> Vec<f64> {
+pub(super) fn volumes(of: &[&Arc<Object>]) -> Vec<f64> {
     let volume = |o: &&Arc<Object>| if let Body::Solid(s) = &o.body { s.volume() } else { 0.0 };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|scope| {
@@ -216,8 +215,7 @@ fn schedule_of(project: &Project, id: ObjectId) -> Result<(&Object, &Schedule), 
 impl<'a> Solids<'a> {
     pub fn new(held: &'a SetupCache, project: &'a Project) -> Solids<'a> {
         let of: Vec<&Arc<Object>> = project.objects().filter(|o| matches!(o.body, Body::Solid(_))).collect();
-        let (material, volume) = (of.iter().map(|o| material_of(o)).collect(), volumes(&of));
-        Solids { held, project, of, material, volume, rows: RefCell::default() }
+        Solids { held, project, of, is: held.measured(project), rows: RefCell::default() }
     }
 
     /// Each solid's value of a field. Refused, in a planner's words, where what it's read from has gone.
@@ -234,7 +232,7 @@ impl<'a> Solids<'a> {
         let each: Vec<Option<&AttrValue>> = self.of.iter().map(|o| attribute_ci(&o.attributes, name)).collect();
         let on_any = each.iter().any(Option::is_some);
         if !on_any && MEASURES.iter().any(|m| m.eq_ignore_ascii_case(name)) {
-            let v = if name.eq_ignore_ascii_case("volume") { self.volume.clone() } else { self.of.iter().map(|o| measure(o, name).unwrap_or(f64::NAN)).collect() };
+            let v = if name.eq_ignore_ascii_case("volume") { self.is.volume.clone() } else { self.of.iter().map(|o| measure(o, name).unwrap_or(f64::NAN)).collect() };
             let unit = if name.eq_ignore_ascii_case("volume") { "BCM" } else { "m" };
             return SolidValues::new(name, unit, Values::Numbers(v));
         }
@@ -270,7 +268,7 @@ impl<'a> Solids<'a> {
         let c = t.columns.iter().find(|c| c.name == column).or_else(|| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(column))).ok_or_else(|| format!("{} has no {column} now", o.name))?;
         // A bench's coal and waste are on one row: its coal's ash isn't its waste's.
         let holds = (!block).then(|| c.name.split('\\').rev().skip(1).find_map(|p| [("coal", Material::Coal), ("waste", Material::Waste)].into_iter().find(|(w, _)| p.eq_ignore_ascii_case(w)).map(|(_, m)| m))).flatten();
-        let row = |k: usize| Some(rows[k] as usize).filter(|r| *r != NONE as usize && holds.zip(self.material[k]).is_none_or(|(a, b)| a == b));
+        let row = |k: usize| Some(rows[k] as usize).filter(|r| *r != NONE as usize && holds.zip(self.is.material[k]).is_none_or(|(a, b)| a == b));
         let level = t.level_names().iter().any(|l| l.eq_ignore_ascii_case(&c.name));
         let values = match &c.values {
             ColumnValues::Text(v) => {
@@ -309,8 +307,8 @@ impl<'a> Solids<'a> {
     /// Each row's amount shared among its solids by their volume.
     fn shared(&self, v: &[Option<f64>], rows: usize, row: &dyn Fn(usize) -> Option<usize>) -> Vec<f64> {
         let mut volume = vec![0.0; rows];
-        (0..self.of.len()).filter_map(|k| Some((k, row(k)?))).for_each(|(k, r)| volume[r] += self.volume[k]);
-        (0..self.of.len()).map(|k| row(k).and_then(|r| Some(v[r]? * if volume[r] > 0.0 { self.volume[k] / volume[r] } else { 0.0 })).unwrap_or(f64::NAN)).collect()
+        (0..self.of.len()).filter_map(|k| Some((k, row(k)?))).for_each(|(k, r)| volume[r] += self.is.volume[k]);
+        (0..self.of.len()).map(|k| row(k).and_then(|r| Some(v[r]? * if volume[r] > 0.0 { self.is.volume[k] / volume[r] } else { 0.0 })).unwrap_or(f64::NAN)).collect()
     }
 
     fn in_a_group(&self, id: ObjectId, name: &str) -> Result<SolidValues, String> {
@@ -466,7 +464,7 @@ impl<'a> Moved<'a> {
                     let leaf = leaf_on[row as usize];
                     // Coal whose waste is off and that isn't dug yet has no date: only a run with no process for coal at all
                     // says of it what it says of its row.
-                    let own = solids.material[k].filter(|m| holds.contains(&Some(*m)));
+                    let own = solids.is.material[k].filter(|m| holds.contains(&Some(*m)));
                     3 * leaf + match own { None => 0, Some(Material::Coal) => 1, Some(Material::Waste) => 2 }
                 }
             })
@@ -737,7 +735,7 @@ impl<'a> Moved<'a> {
                 return NONE;
             }
             let there = |p: &usize| has[*p].and_then(|v| v[row as usize]).is_some_and(|x| x > 0.0);
-            let own = self.solids.material[k].filter(|m| self.holds.contains(&Some(*m)));
+            let own = self.solids.is.material[k].filter(|m| self.holds.contains(&Some(*m)));
             let mine: Vec<usize> = (0..has.len()).filter(there).filter(|p| own.is_none() || self.holds[*p] == own).collect();
             if mine.is_empty() {
                 return NONE;

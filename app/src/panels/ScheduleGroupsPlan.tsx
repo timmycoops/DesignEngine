@@ -1,11 +1,13 @@
 import { Eraser, FolderInput } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type ScheduleGroupsView, scheduleGroups } from '@/bridge';
+import { type ColourBy, type ScheduleGroupsView, scheduleGroups } from '@/bridge';
 import { Check, ok, PanelButton, refused, type Said, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
+import { css } from '@/viewport/ramp';
 import { rlColour } from '@/viewport/rlColour';
 import { useWorkspace } from '@/workspace/context';
 import { cssColour } from './AnalyseView';
+import { legendFor, placesBy } from './colourSums';
 import { blockSaid, blocksIn, colouring, pickSaid, planBoxes, shownLeaves } from './scheduleGroups';
 
 /** The Groups card's plan, worked out again whenever an object changes (`changed`, the objects' revisions). */
@@ -39,7 +41,7 @@ const swatch = (k: number, count: number) => {
  * setup changes (`useGroupsPlan`).
  */
 export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; plan: ScheduleGroupsView | null; error: string | null; say: (said: Said) => void }) {
-  const { runRecord, colourBlocksByGroup, groupColoured } = useWorkspace();
+  const { runRecord, colouring: solids } = useWorkspace();
   const [by, setBy] = useState('');
   const [horizon, setHorizon] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -73,16 +75,12 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
     return { at: (x: number, y: number): [number, number] => [ox + (x - x0) * k, oy + (y1 - y) * k], back: (px: number, py: number): [number, number] => [x0 + (px - ox) / k, y1 - (py - oy) / k], k, said: JSON.stringify({ ox, oy, k, x0, y1 }) };
   }, [boxes, width]);
 
-  const colouredHere = !!groupColoured && groupColoured.schedule === schedule && !!groupingNow && groupColoured.grouping === groupingNow.name;
-  const colourView = (on: boolean) => {
-    if (!on || !groupingNow || !colours) return colourBlocksByGroup(null);
-    colourBlocksByGroup({ schedule, grouping: groupingNow.name, leaf: colours.leaf, count: colours.count, legend: colours.legend, said: colours.said });
-  };
-  // The view keeps up with the setup: worked out again, the blocks take their new groups.
-  useEffect(() => {
-    if (colouredHere) colourView(true);
-    // Only a new plan recolours; the grouping picked changing is the switch's to say.
-  }, [plan]);
+  // The solids in the view by this grouping (decision 0140); while they are, the plan here takes the legend's colours, so a
+  // group is one colour on both.
+  const by3d: ColourBy = { from: 'grouping', schedule, name: groupingNow?.name ?? '' };
+  const colouredHere = !!groupingNow && placesBy(solids.held.rules ?? [], by3d).length > 0;
+  const words = colouredHere ? legendFor(solids.held, groupingNow.name).words : undefined;
+  const legendColour = (name: string | undefined) => (words && name !== undefined && words[name] ? css(words[name]) : null);
 
   useEffect(() => {
     const c = canvas.current;
@@ -105,7 +103,7 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
       const [bx, by2] = fit.at(b[2], b[1]);
       const leaf = leaves[k];
       const colour = colours && leaf >= 0 ? colours.leaf[leaf] : -1;
-      ctx.fillStyle = colour >= 0 ? fills[colour] : none;
+      ctx.fillStyle = colour >= 0 ? (legendColour(groupingNow?.groups[groupingNow.leaf_group[leaf]]) ?? fills[colour]) : none;
       ctx.fillRect(ax, ay, bx - ax, by2 - ay);
       if (bx - ax > 5 && by2 - ay > 5) {
         ctx.strokeStyle = line;
@@ -147,7 +145,7 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x, y, w, h);
     }
-  }, [plan, boxes, fit, colours, leaves, picked, drag, width]);
+  }, [plan, boxes, fit, colours, leaves, picked, drag, width, words]);
 
   if (error) return <div className="mt-2 text-destructive">{error}</div>;
   if (!plan || !boxes || !fit) return <div className="mt-2 text-muted-foreground">Working out the groups…</div>;
@@ -206,7 +204,7 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
         )}
         {groupingNow && (
           <span className="ml-auto">
-            <Check checked={colouredHere} onChange={colourView} label="Colour the table's block solids in the view by this grouping, a colour a group; the legend over the view stops it" slot="groups-colour-view">
+            <Check checked={colouredHere} onChange={() => void solids.toggle(by3d)} label="Colour the table's block solids in the view by this grouping, a colour a group; the legend over the view changes or stops it" slot="groups-colour-view">
               Colour the blocks in the view
             </Check>
           </span>
@@ -246,7 +244,7 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="groups-legend" data-groups={groupingNow.counts[0]} data-left={groupingNow.counts[2]}>
           {colours.legend.slice(0, 16).map((g) => (
             <span key={g.name} className="inline-flex items-center gap-1">
-              <i className="inline-block size-2.5 rounded-sm" style={{ background: swatch(g.colour, colours.count) }} />
+              <i className="inline-block size-2.5 rounded-sm" style={{ background: legendColour(g.name) ?? swatch(g.colour, colours.count) }} />
               <span className="text-foreground">{g.name}</span> {g.leaves} leaves
             </span>
           ))}

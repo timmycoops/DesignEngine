@@ -93,4 +93,36 @@ the app used before didn't.
   result 0.45 s. The target was half a second. These boxes have 12 triangles each, and a solid's volume takes longer with more.
 
   Known limits: past 200 names a field's new ones keep no colour, so block names may change colours as blocks are added; with a row hidden, each run
-  takes a recolour longer; the app still shows the old legends until CO2.
+  takes a recolour longer.
+
+- **CO2, the button and the legend in the view** (branch `colour/button-and-legend`). Colour by on the bar over the view, on Design and on
+  the Schedule side's pit (`ColourBy.tsx`), and a legend a field (`ColourLegends.tsx`); `useSolidColours.ts` is the one hook that asks and
+  paints, `colourSums.ts` the sums behind both. The three old colourings, their legends and their readers are gone.
+  - The card lists everything the engine offers (`colour_choices`), found by typing. A line for all solids, or for coal and for waste, and one
+    for each layer given its own; looks along the top.
+  - A legend row lights its solids when pointed at, picks them when clicked (Ctrl adds), hides them, and takes a colour of the planner's
+    own. Cut-offs are typed or dragged on a chart of the tonnes.
+  - A solid's colour is a texel of its tile's table (`solidFlags.ts`), so a recolour uploads that small table and no geometry.
+  - A table's field, a scenario's groupings, Results' periods and a seam grid's legend all colour through the same rules. Results' tick colours
+    by the day dug, in the month, quarter or year picked, for the whole run: up to a date is Play's.
+  - The seam legend's tick colours all the coal (or waste) with that quality, not that seam's alone, on the grid's own bands unless
+    cut-offs are typed.
+  - While a run is on the pit the solids are painted plain under it, so its colours are the only ones in sight. On the Schedule side Colour by
+    puts the planner's colours in its place, and Show the run again brings it back.
+  - A legend draws 200 rows at most and says how many more there are.
+  - Waste solids that share a row with coal have no value under a coal field, where the old colouring gave them the coal's. On the 16
+    November demo ROM coal volume colours 459 coal solids, and leaves out 363 waste ones on their rows. After the dataflow check's rerun
+    it's 453 coal, where 0075's 810 was those and 357 waste, matched by hand.
+  - What a large mine makes slow is worked out once: every solid's volume and material till a solid changes
+    (`SetupCache::measured`), and what panels read off the whole list of objects till an object does (`objectsOnce.ts`; the project store
+    gives the same list back while none has). A colouring alone no longer has the meshes, strings and section looked over again.
+
+  Tests: a volume kept and let go when its solid changes; the same list of objects given back and read once; the legends' sums, cut-offs and
+  wording. On screen (`--bench --colours`), a made pit whose every legend count and BCM is worked out by hand: the card, coal and waste apart,
+  cut-offs, a row lit, picked and hidden, a layer its own way, and the run and the planner's colours on the Schedule side.
+
+  Timing on screen, from the change to the frame drawn (`--colours-on`): 141,829 solids 0.59 to 0.66 s, from 1.1 to 1.2 s before the above, at
+  28 frames a second plain and coloured; 282,049 solids 0.8 to 1.5 s, and 1.6 to 2.0 s the first time by a table's field or a run. **Over the
+  half second aimed for**: what's left is the engine's 0.2 s, the trip there and back, and drawing the frames. The larger mine drew 20 to 22
+  frames a second when first opened and 10 to 11 once coloured, and still 11 with the colours off again, so that isn't the colours; why it falls
+  isn't known.

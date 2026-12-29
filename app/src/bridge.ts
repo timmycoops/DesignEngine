@@ -318,6 +318,8 @@ export interface ObjectSummary {
   hidden: boolean;
   /** Left out by a layer's filter (decision 0088): drawn, snapped to and cut as hidden, but not hidden on its own. */
   filtered: boolean;
+  /** On a row the colours' legend hides (decision 0140): not drawn, snapped to or cut, but not hidden on its own. */
+  off_legend?: boolean;
   /** Changes only when the geometry does. */
   geometry_key: string;
   /** String vertices, offset from the scene origin. Strings only: other rows leave it out. */
@@ -395,6 +397,62 @@ export interface Display {
   reserves?: ReservesFilter;
   /** The side whose list of what's on show is live (0123, SS5); `design` when left out. */
   front?: string;
+  /** What the solids are coloured by, their legends and the saved looks (decision 0140). */
+  colours?: Colours;
+}
+
+/** A colour as sRGB bytes. */
+export type Rgb = [number, number, number];
+export type Material = 'coal' | 'waste';
+export type RunField = 'digger' | 'truck_fleet' | 'date_dug' | 'date_started' | 'period' | 'process' | 'state' | 'went_to' | 'came_from' | 'rate' | 'rate_share' | 'cycle_time' | 'cycle_from' | 'trucks_wanted' | 'truck_wait' | 'tip_wait' | 'cost_bcm' | 'cost_tonne';
+
+/** Where a colouring reads each solid's value (`colours.rs`): on the solid, a table's field, a run, or a grouping. */
+export type ColourBy =
+  | { from: 'solid'; name: string }
+  | { from: 'field'; table: string; column: string; block?: boolean }
+  | { from: 'run'; schedule: string; what: RunField; level?: string }
+  | { from: 'grouping'; schedule: string; name: string };
+
+/** One line of what's coloured by what; the nearest a solid counts. No `on`, every solid; no `by`, its layer's colour. */
+export interface ColourRule {
+  on?: string | null;
+  material?: Material | null;
+  by?: ColourBy | null;
+}
+
+export type ColourRamp = 'spectral' | 'batlow' | 'turbo' | 'terrain';
+export type DateStep = 'month' | 'quarter' | 'half_year' | 'year';
+
+/** A field's legend, one for the whole project: what a planner chose, and the colour each word was first given. */
+export interface FieldLegend {
+  field: string;
+  read_as?: 'words' | 'numbers' | null;
+  words?: Record<string, Rgb>;
+  cuts?: number[];
+  /** A band's own colour, by its place from the lowest. */
+  bands?: Record<string, Rgb>;
+  ramp?: ColourRamp;
+  reversed?: boolean;
+  dates?: DateStep | null;
+  no_value?: Rgb | null;
+}
+
+export type RowKey = { word: string } | { from: number } | 'under' | 'no_value';
+/** A legend's row hidden; a blank field is the solids in their layer's colour. */
+export interface HiddenRow {
+  field: string;
+  row: RowKey;
+}
+export interface ColourLook {
+  name: string;
+  rules?: ColourRule[];
+  hidden?: HiddenRow[];
+}
+export interface Colours {
+  rules?: ColourRule[];
+  hidden?: HiddenRow[];
+  legends?: FieldLegend[];
+  looks?: ColourLook[];
 }
 
 /** A reserves table's filter in the view (decision 0090): the solids on its leaves `when` leaves out, and with `coal_only` its waste, aren't drawn. */
@@ -404,8 +462,8 @@ export interface ReservesFilter {
   coal_only?: boolean;
 }
 
-/** Not drawn, snapped to or cut by a section: hidden on its own, or left out by a layer's filter. */
-export const concealed = (o: { hidden: boolean; filtered?: boolean }) => o.hidden || !!o.filtered;
+/** Not drawn, snapped to or cut by a section: hidden on its own, left out by a layer's filter, or on a legend's hidden row. */
+export const concealed = (o: { hidden: boolean; filtered?: boolean; off_legend?: boolean }) => o.hidden || !!o.filtered || !!o.off_legend;
 
 export const DEFAULT_LOOK: Look = { colouring: 'by_rl', opacity: 1 };
 export const lookOf = (display: Display | undefined, id: string): Look => display?.objects?.[id] ?? DEFAULT_LOOK;
@@ -2539,8 +2597,6 @@ export const reservesSolids = (object: string, node: string[], when?: Record<str
 export const tableMoves = (object: string, node: string[], limit: number) => invoke<MovesUnder>('table_moves', { object, node, limit });
 /** Where a table's material ended under a node of its tree (decision 0115, 5d). */
 export const tableBalance = (object: string, node: string[]) => invoke<TableBalance>('table_balance', { object, node });
-/** A reserves field's value for each block solid of the table's case, its leaf's or its block's (decision 0075, point 7). */
-export const reservesFieldValues = (object: string, column: string, byBlock: boolean) => invoke<[string, number][]>('reserves_field_values', { object, column, byBlock });
 /** Where a solid sits in a reserves table, or null if it isn't in it. */
 export const reservesNodeOf = (object: string, solid: string) => invoke<string[] | null>('reserves_node_of', { object, solid });
 
@@ -3234,6 +3290,88 @@ export const layerAttributes = (layer: string) => invoke<Record<string, boolean 
 /** What one input of a workflow step finds before its filter, as the case sees it, an object a row with its measures. */
 export const workflowInputRows = (workflow: string, step: number, input: string, caseName?: string) =>
   invoke<Record<string, boolean | number | string>[]>('workflow_input_rows', { workflow, step, input, case: caseName });
+
+/** A legend's row (decision 0140): its solids and amounts are what's on show on it, or would be were it not hidden. */
+export interface LegendRow {
+  key: RowKey;
+  label: string;
+  /** None, the layer's own. */
+  colour: Rgb | null;
+  solids: number;
+  bcm: number;
+  tonnes: number | null;
+  hidden: boolean;
+}
+/** A field's legend over what's coloured by it. */
+export interface LegendView {
+  field: string;
+  unit: string;
+  kind: 'words' | 'numbers' | 'dates' | 'own';
+  /** A number's cut-offs, and whether a planner typed them. */
+  cuts: number[];
+  typed: boolean;
+  dates: DateStep | null;
+  /** Whole numbers that read as names or numbers, whichever a planner says. */
+  either: boolean;
+  /** Its rows run along its ramp. */
+  along: boolean;
+  /** Added up over each block, or could be; null where it can't. */
+  by_block: boolean | null;
+  rows: LegendRow[];
+  /** The places of the colouring's lines it's for. */
+  rules: number[];
+  /** How much is at each value, for its cut-offs to be dragged on. */
+  chart: { low: number; high: number; bars: number[]; tonnes: boolean } | null;
+}
+/** Every solid's colour and the legends that say why. */
+export interface SolidColours {
+  ids: readonly string[];
+  /** Each solid's row, counted through every legend in turn. */
+  row: Uint32Array;
+  legends: LegendView[];
+  /** What to know of them: a field gone, a run that's old. */
+  said: string[];
+  /** The colouring as it stands, each word met given its colour: an edited legend goes back from here, whole. */
+  colours: Colours;
+  ms: number;
+}
+let solidIds: { words: Uint32Array; ids: string[] } = { words: new Uint32Array(), ids: [] };
+/** Each solid's id from its 16 bytes, those of the last reply again where they're the same: making 140,000 takes longer than reading the rest. */
+function solidIdsIn(buffer: ArrayBuffer, solids: number): string[] {
+  const words = new Uint32Array(buffer, 0, 4 * solids);
+  if (words.length === solidIds.words.length && words.every((w, k) => w === solidIds.words[k])) return solidIds.ids;
+  const view = new DataView(buffer);
+  const hex = (at: number) => view.getUint32(at).toString(16).padStart(8, '0');
+  const ids = Array.from({ length: solids }, (_, k) => hex(16 * k) + hex(16 * k + 4) + hex(16 * k + 8) + hex(16 * k + 12));
+  solidIds = { words: words.slice(), ids };
+  return ids;
+}
+export async function solidColours(): Promise<SolidColours> {
+  const buffer = await invoke<ArrayBuffer>('solid_colours');
+  const { header } = headerOf<Omit<SolidColours, 'ids' | 'row'> & { solids: number }>(buffer);
+  return { ...header, ids: solidIdsIn(buffer, header.solids), row: new Uint32Array(buffer, 16 * header.solids, header.solids) };
+}
+export interface ColourChoice {
+  by: ColourBy;
+  label: string;
+  /** Its range or how many it has. */
+  note: string;
+  /** A table's number, that can be added up over the block a solid is in. */
+  adds_up: boolean;
+}
+/** Everything the solids can be coloured by, a group a place it's from. */
+export interface ColourChoices {
+  groups: { title: string; choices: ColourChoice[] }[];
+  coal_and_waste: boolean;
+}
+export const colourChoices = () => invoke<ColourChoices>('colour_choices');
+/** What solids are coloured by, a line a layer and material. Display state, as every one of these is: not a run, not undone. */
+export const setColouring = async (rules: ColourRule[]) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_colouring', { rules })));
+export const setLegend = async (legend: FieldLegend) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_legend', { legend })));
+export const setHiddenRows = async (rows: HiddenRow[]) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_hidden_rows', { rows })));
+export const setColourLooks = async (looks: ColourLook[]) => (idle(), summaryAfter(await invoke<ProjectChanges>('set_colour_looks', { looks })));
+export const showColourLook = async (name: string) => (idle(), summaryAfter(await invoke<ProjectChanges>('show_colour_look', { name })));
+
 /** Colours objects by RL or their layer, sets their opacity, or both (null leaves it). Display state, not a run. */
 export const setLooks = async (objects: string[], colouring: Colouring | null, opacity: number | null) =>
   (idle(), invoke<Display>('set_looks', { objects, colouring, opacity }));
@@ -3905,10 +4043,6 @@ export interface StagedHorizon {
 export const stageSeamHorizon = (id: string, horizon: string | null, variable: string | null = null) =>
   invoke<StagedHorizon>('stage_seam_horizon', { id, horizon, variable });
 
-/** Each block of one seam of a model with its value of an attribute: `[id, value]`. */
-export const blockValues = (model: string, horizon: string, seamAttribute: string, attribute: string) =>
-  invoke<[string, number][]>('block_values', { model, horizon, seamAttribute, attribute });
-
 export interface SnapIndex {
   ms: number;
   surfaces: number;
@@ -4040,6 +4174,8 @@ export interface BenchConfig {
   /** The Hauls page driven on a made-up strip mine with a haul road (0139, DH4). */
   hauls: boolean;
   /** The Costs page driven on a made-up pit with dumps (0139, DH5). */
+  colours: boolean;
+  colours_on: string | null;
   costs: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;

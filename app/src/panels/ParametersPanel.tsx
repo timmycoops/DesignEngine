@@ -46,6 +46,7 @@ import { FormulaEditor } from './FormulaEditor';
 import { TABLE_STEP_TEMPLATE, TableStepEditor } from './TableStepEditor';
 import { ALLOCATION_STEP_TEMPLATE, AllocationStepEditor } from './AllocationStepEditor';
 import { FORMULA_TEMPLATE } from './formulaText';
+import { idsOf, revisionsOf } from './objectsOnce';
 
 /** The built-in steps a formula step may follow (decision 0077): as the engine's FORMULA_STAGES. */
 const FORMULA_STAGES = ['initialise', 'join_benches', 'working_sections', 'rom'];
@@ -579,7 +580,7 @@ function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMa
 function ReadByList({ table, revision }: { table: string; revision: number }) {
   const { summary } = useWorkspace();
   const [readBy, setReadBy] = useState<ReadBy | null>(null);
-  const changed = summary?.objects.map((o) => `${o.id}:${o.revision}`).join(',') ?? '';
+  const changed = revisionsOf(summary?.objects);
   useEffect(() => {
     let live = true;
     void parametersReadBy(table)
@@ -675,7 +676,7 @@ function DataflowEditor({ object, tables, openStep }: { object: ObjectSummary; t
   }, [flow, saved]);
   useEffect(() => () => setDraft(object.id, null), [object.id]);
   // What it reads that has been deleted, by the name it had last.
-  const held = new Set((summary?.objects ?? []).map((o) => o.id));
+  const held = idsOf(summary?.objects);
   const goneNames = useGoneNames([...(flow?.parameters ?? []), ...(flow?.add_ons ?? [])].filter((id) => !held.has(id)));
 
   if (!flow || !saved) return <div className="p-3 text-muted-foreground">Opening {object.name}…</div>;

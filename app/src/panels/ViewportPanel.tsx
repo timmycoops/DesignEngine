@@ -8,6 +8,9 @@ import { type Bands, INTERVALS, rlColour, rlRampCss } from '@/viewport/rlColour'
 import { DEFAULT_CONTOURS, type SeamShown } from '@/viewport/sceneSync';
 import { valueBands } from '@/viewport/bands';
 import { useWorkspace } from '@/workspace/context';
+import type { ColourBy, Material } from '@/bridge';
+import { ColourLegends } from './ColourLegends';
+import { letGo, onContours, placesBy, sameBy } from './colourSums';
 import { fmt } from './format';
 import { ViewBar } from './ViewBar';
 import { WorksOnBar } from './WorksOnBar';
@@ -23,15 +26,14 @@ function Swatch({ colour, label }: { colour: string; label: string }) {
   );
 }
 
-/** Colour by RL on show, then every seam model on show, nearest the top the first in the project. */
+/** What the solids are coloured by, then colour by RL, then every seam model on show, the first in the project nearest the top. */
 function Legends() {
-  const { seamViews, rlShown, sectionOpen, fieldColoured, groupColoured } = useWorkspace();
-  if (seamViews.length === 0 && rlShown.objects.length === 0 && !fieldColoured && !groupColoured) return null;
+  const { seamViews, rlShown, sectionOpen, colouring } = useWorkspace();
+  if (seamViews.length === 0 && rlShown.objects.length === 0 && !colouring.now) return null;
   return (
     // Under the view bar at the top, and over the section's overview at the foot while one is open.
-    <div className={`absolute left-3 z-10 flex w-64 flex-col gap-2 overflow-auto ${sectionOpen ? 'bottom-[264px] max-h-[calc(100%-264px-3.25rem)]' : 'bottom-3 max-h-[calc(100%-4rem)]'}`}>
-      {fieldColoured && <FieldLegend />}
-      {groupColoured && <GroupLegend />}
+    <div className={`absolute left-3 z-10 flex w-72 flex-col gap-2 overflow-auto ${sectionOpen ? 'bottom-[264px] max-h-[calc(100%-264px-3.25rem)]' : 'bottom-3 max-h-[calc(100%-4rem)]'}`}>
+      <ColourLegends />
       {rlShown.objects.length > 0 && <RlLegend />}
       {seamViews.map((view) => (
         <SeamLegend key={view.id} seamView={view} />
@@ -51,84 +53,6 @@ function bandsCss(bands: Bands): string {
 }
 
 const MOST_LISTED = 6;
-
-/**
- * The blocks coloured by a reserves field (decision 0075, point 7): which field of which table, its bands, how many
- * blocks took a colour, each solid its own leaf's value or its block's, and Stop.
- */
-function FieldLegend() {
-  const { fieldColoured, colourBlocksByField, summary } = useWorkspace();
-  if (!fieldColoured) return null;
-  const { bands, column, byBlock, count, table, upTo } = fieldColoured;
-  const tableName = summary?.objects.find((o) => o.id === table)?.name ?? 'a reserves table';
-  return (
-    <div className="shrink-0 rounded-md border bg-card/90 p-2 text-xs shadow-md backdrop-blur-sm" data-slot="field-legend">
-      <div className="flex items-center gap-1">
-        <span className="min-w-0 flex-1 truncate font-medium" title={`${column}, from ${tableName}`}>
-          Blocks by {column.split('\\').join(' › ')}
-          {upTo !== undefined && ` up to ${fmt(upTo)}`}
-        </span>
-        <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => colourBlocksByField(null)} title="Colour the blocks by their layers again">
-          Stop
-        </Button>
-      </div>
-      <div className="mt-1 h-2.5 rounded-sm" style={{ background: bandsCss(bands) }} />
-      <div className="flex justify-between text-muted-foreground tabular-nums">
-        <span>{fmt(bands.low)}</span>
-        <span>{fmt(bands.high)}</span>
-      </div>
-      <div className="mt-1 flex items-center gap-2">
-        <label className="flex items-center gap-1.5" title="Each solid takes its block's value, the field added up over the block's seams and benches, not its own leaf's">
-          <Check checked={byBlock} onChange={(c) => colourBlocksByField({ table, column, byBlock: c, upTo })} label="By block" />
-          By block
-        </label>
-        <span className="ml-auto text-muted-foreground">
-          {fmt(count)} solid{count === 1 ? '' : 's'}, {tableName}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** The blocks coloured by a schedule's grouping (0122, D2c): a colour a named group, or how many made groups, and Stop. */
-function GroupLegend() {
-  const { groupColoured, colourBlocksByGroup } = useWorkspace();
-  if (!groupColoured) return null;
-  const { grouping, legend, count, said, solids } = groupColoured;
-  const shown = legend.slice(0, MOST_LISTED * 2);
-  const swatch = (k: number) => css(rlColour((k + 0.5) / count).map(Math.round) as [number, number, number]);
-  return (
-    <div className="shrink-0 rounded-md border bg-card/90 p-2 text-xs shadow-md backdrop-blur-sm" data-slot="group-legend" data-grouping={grouping}>
-      <div className="flex items-center gap-1">
-        <span className="min-w-0 flex-1 truncate font-medium">Blocks by {grouping}</span>
-        <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => colourBlocksByGroup(null)} title="Colour the blocks by their layers again">
-          Stop
-        </Button>
-      </div>
-      {shown.length > 0 ? (
-        <div className="mt-1 flex flex-col gap-0.5">
-          {shown.map((g) => (
-            <span key={g.name} className="flex items-center gap-1.5">
-              <i className="inline-block size-2.5 rounded-sm" style={{ background: swatch(g.colour) }} />
-              <span className="min-w-0 flex-1 truncate">{g.name}</span>
-              <span className="text-muted-foreground tabular-nums">{fmt(g.leaves)}</span>
-            </span>
-          ))}
-          {legend.length > shown.length && <span className="text-muted-foreground">and {legend.length - shown.length} more</span>}
-        </div>
-      ) : (
-        <div className="mt-1 flex h-2.5 overflow-hidden rounded-sm">
-          {Array.from({ length: count }, (_, k) => (
-            <div key={k} className="flex-1" style={{ background: swatch(k) }} />
-          ))}
-        </div>
-      )}
-      <div className="mt-1 text-muted-foreground">
-        {said}; {fmt(solids)} solid{solids === 1 ? '' : 's'}
-      </div>
-    </div>
-  );
-}
 
 /**
  * What's coloured by RL: the interval (picked from the range, or set), the ramp, the RLs it spans, and
@@ -211,13 +135,24 @@ function RlLegend() {
  * same bands, to check them by eye against the contours (decision 0061, workstream 6).
  */
 function SeamLegend({ seamView }: { seamView: SeamShown }) {
-  const { showSeamHorizon, select, colourSeamBlocks, blocksColouredBy } = useWorkspace();
+  const { showSeamHorizon, select, colouring } = useWorkspace();
   const r = seamView.result;
   const here = r.horizons.find((h) => h.code === r.horizon);
   const material = (here?.material ?? 'coal').toLowerCase();
   const variables = here?.variables ?? [];
   const bands = r.variable ? valueBands(r.value_range[0], r.value_range[1]) : null;
-  const blocksOn = blocksColouredBy === `${seamView.id}#${r.horizon}#${r.variable}`;
+  // The coal (or waste) by its own interrogated value, cut and coloured as this grid's contours (decision 0061).
+  const colours = colouring.held;
+  const by: ColourBy = { from: 'solid', name: r.variable ?? '' };
+  const half: Material = material === 'waste' ? 'waste' : 'coal';
+  const blocksOn = r.variable !== null && (colours.rules ?? []).some((x) => !x.on && (!x.material || x.material === half) && sameBy(x.by, by));
+  const colourBlocks = async (on: boolean) => {
+    if (!on) return colouring.setRules(letGo(colours.rules ?? [], placesBy(colours.rules ?? [], by)));
+    if (!bands || !r.variable) return;
+    const next = onContours(colours, half, r.variable, bands, (k) => rlColour((k + 0.5) / bands.count).map(Math.round) as [number, number, number]);
+    if (next.legend) await colouring.setLegend(next.legend);
+    await colouring.setRules(next.rules);
+  };
   return (
     <div className="shrink-0 rounded-md border bg-card/90 p-2 text-xs shadow-md backdrop-blur-sm">
       <div className="flex items-center gap-1">
@@ -270,9 +205,9 @@ function SeamLegend({ seamView }: { seamView: SeamShown }) {
             <span>every {fmt(bands.interval, 3)}</span>
             <span>{fmt(bands.high, 3)}</span>
           </div>
-          <label className="mt-1 flex items-center gap-1.5" title="Each block whose seam is this horizon, coloured by its own interrogated value on these bands: a block that doesn't match the contours round it stands out">
-            <Check checked={blocksOn} onChange={(on) => colourSeamBlocks(on ? seamView : null)} label="Colour this seam's blocks by their value" />
-            Colour {r.horizon}'s blocks by their {r.variable}
+          <label className="mt-1 flex items-center gap-1.5" title={`Every solid with a ${r.variable}, coloured by its own interrogated value on these bands (or on the cut-offs you've typed for ${r.variable}): one that doesn't match the contours round it stands out`}>
+            <Check checked={blocksOn} onChange={(on) => void colourBlocks(on)} label="Colour the blocks by their value" slot="colour-seam-blocks" />
+            Colour the {half} by its {r.variable}
           </label>
         </>
       ) : (

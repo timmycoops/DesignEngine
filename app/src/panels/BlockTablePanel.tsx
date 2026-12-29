@@ -80,9 +80,9 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
   /** An object script (decision 10), being written, run on the solids shown. */
   const [scripting, setScripting] = useState<string | null>(null);
 
-  const solids = useMemo(() => (summary?.objects ?? []).filter((o) => IN_TREE(o) && (kind === 'all' || o.kind === kind)), [summary, kind]);
+  const solids = useMemo(() => (summary?.objects ?? []).filter((o) => IN_TREE(o) && (kind === 'all' || o.kind === kind)), [summary?.objects, kind]);
   const [one, many] = KIND_WORDS[kind];
-  const kinds = useMemo(() => new Map((summary?.objects ?? []).map((o) => [o.id, o.kind as ObjectKind])), [summary]);
+  const kinds = useMemo(() => new Map((summary?.objects ?? []).map((o) => [o.id, o.kind as ObjectKind])), [summary?.objects]);
   const layerName = useMemo(() => new Map((summary?.layers ?? []).map((l) => [l.id, l.name])), [summary]);
   // Layers holding solids, those with blocks first: a cut into blocks is what the table is mostly for.
   const solidLayers = useMemo(() => {

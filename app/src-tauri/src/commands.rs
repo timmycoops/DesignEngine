@@ -33,34 +33,105 @@ pub async fn project_summary(state: State<'_, AppState>) -> Result<ProjectChange
     Ok(changes(&mut state.app.lock(), true))
 }
 
-/// Each block of one seam with its value of an attribute, to colour it by against the seam's grid (decision 0061,
-/// workstream 6): the solids whose `seam_attribute` names `horizon` of `model`, as the interrogation matches them, and
-/// their `attribute` where it's a number.
+/// Every solid's colour and the legends (decision 0140), worked out with the session let go: each solid's id (16 bytes, the
+/// way it's written), its row counted through every legend in turn (`u32`), then a JSON header and its length. The header
+/// carries the colouring as it stands once the words met are given their colours, for a legend edited to go back whole.
 #[tauri::command]
-pub async fn block_values(model: ObjectId, horizon: String, seam_attribute: String, attribute: String, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
+pub async fn solid_colours(state: State<'_, AppState>) -> Result<Response, String> {
     let app = state.app.clone();
     blocking(move || {
-        let app = app.lock();
-        let project = app.session.project();
-        let object = project.object(model).ok_or("no such seam model")?;
-        let Body::SeamModel(m) = &object.body else { return Err(format!("'{}' is not a seam model", object.name)) };
-        let h = m.horizon(&horizon).ok_or_else(|| format!("no horizon '{horizon}' in '{}'", object.name))?;
-        let text = |v: &zd_core::AttrValue| match v {
-            zd_core::AttrValue::Text(t) => t.trim().to_string(),
-            zd_core::AttrValue::Number(n) => format!("{n}"),
-            zd_core::AttrValue::Bool(b) => b.to_string(),
+        let (setups, project) = {
+            let app = app.lock();
+            (app.session.shared_setups(), app.session.shared())
         };
-        Ok(project
-            .objects()
-            .filter(|o| matches!(o.body, Body::Solid(_)))
-            .filter(|o| o.attributes.get(&seam_attribute).is_some_and(|v| zd_commands::builtin::names_seam(h, &text(v))))
-            .filter_map(|o| match o.attributes.get(&attribute) {
-                Some(zd_core::AttrValue::Number(n)) if n.is_finite() => Some((o.id, *n)),
-                _ => None,
-            })
-            .collect())
+        let started = Instant::now();
+        let worked = zd_commands::builtin::solid_colours(&setups, &project);
+        // Let go of first: a project still being read is copied whole to keep a word's colour in it.
+        drop(project);
+        let mut app = app.lock();
+        // Words met while a command runs are kept the next time they're asked for: the run's project takes this one's place.
+        if app.idle().is_ok() {
+            app.session.settle_colours(&worked);
+        }
+        Ok(Response::new(encode_colours(&worked, &app.session.project().display().colours, started.elapsed().as_millis())))
     })
     .await?
+}
+
+fn encode_colours(c: &zd_commands::builtin::SolidColours, colours: &zd_core::Colours, ms: u128) -> Vec<u8> {
+    let first: Vec<u32> = c
+        .legends
+        .iter()
+        .scan(0, |at, l| {
+            let from = *at;
+            *at += l.rows.len() as u32;
+            Some(from)
+        })
+        .collect();
+    let mut out: Vec<u8> = Vec::with_capacity(20 * c.ids.len() + 16_384);
+    out.extend(c.ids.iter().flat_map(|id| id.as_u128().to_be_bytes()));
+    out.extend(c.legend.iter().zip(&c.row).flat_map(|(l, r)| (first[*l as usize] + r).to_le_bytes()));
+    end_with_header(out, &serde_json::json!({ "solids": c.ids.len(), "legends": c.legends, "said": c.said, "colours": colours, "ms": ms as u64 }))
+}
+
+/// Everything the solids can be coloured by, for the Colour by list (decision 0140).
+#[tauri::command]
+pub async fn colour_choices(state: State<'_, AppState>) -> Result<zd_commands::builtin::ColourChoices, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let (setups, project) = {
+            let app = app.lock();
+            (app.session.shared_setups(), app.session.shared())
+        };
+        let choices = zd_commands::builtin::colour_choices(&setups, &project);
+        // Whatever's picked from the list counts its BCM: added up while the planner looks for it.
+        std::thread::spawn(move || setups.measured(&project));
+        Ok(choices)
+    })
+    .await?
+}
+
+/// Sets something of the colours and sends back what it hides or shows: display state, as hiding is, but off the main
+/// thread, as a hidden row's solids are found again.
+async fn set_colours(state: State<'_, AppState>, set: impl FnOnce(&mut zd_commands::Session) -> Result<bool, String> + Send + 'static) -> Result<ProjectChanges, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let mut app = app.lock();
+        app.idle()?;
+        set(&mut app.session)?;
+        Ok(changes_after_hiding(&mut app))
+    })
+    .await?
+}
+
+/// What the solids are coloured by, a line a layer and material (decision 0140); none is each layer's own colour.
+#[tauri::command]
+pub async fn set_colouring(rules: Vec<zd_core::ColourRule>, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    set_colours(state, move |s| s.set_colouring(rules)).await
+}
+
+/// A field's legend: its colours, cut-offs and date step.
+#[tauri::command]
+pub async fn set_legend(legend: zd_core::FieldLegend, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    set_colours(state, move |s| s.set_legend(legend)).await
+}
+
+/// The legends' rows whose solids are hidden.
+#[tauri::command]
+pub async fn set_hidden_rows(rows: Vec<zd_core::HiddenRow>, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    set_colours(state, move |s| Ok(s.set_hidden_rows(rows))).await
+}
+
+/// The looks saved with the project.
+#[tauri::command]
+pub async fn set_colour_looks(looks: Vec<zd_core::ColourLook>, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    set_colours(state, move |s| s.set_colour_looks(looks)).await
+}
+
+/// Colours the solids by a saved look.
+#[tauri::command]
+pub async fn show_colour_look(name: String, state: State<'_, AppState>) -> Result<ProjectChanges, String> {
+    set_colours(state, move |s| s.show_colour_look(&name)).await
 }
 
 /// One revision of an object and the run that wrote it.
@@ -2796,22 +2867,6 @@ pub async fn table_balance(object: ObjectId, node: Vec<String>, state: State<'_,
     .await?
 }
 
-/// A reserves field's value for each block solid of the table's case (decision 0075, point 7): its leaf's, or with
-/// `by_block` its block's, added up by the field's rule. For colouring the blocks in the view.
-#[tauri::command]
-pub async fn reserves_field_values(object: ObjectId, column: String, by_block: bool, state: State<'_, AppState>) -> Result<Vec<(ObjectId, f64)>, String> {
-    let app = state.app.clone();
-    blocking(move || {
-        let app = app.lock();
-        let project = app.session.project();
-        let table = live(&app.session, object)?;
-        let zd_core::Body::Table(t) = &table.body else { return Err("not a table".to_string()) };
-        let solids = project.objects().filter(|o| matches!(o.body, zd_core::Body::Solid(_))).map(|o| (o.id, &o.attributes));
-        Ok(zd_commands::reserves_view::values_by_solid(t, &table.attributes, &column, by_block, solids))
-    })
-    .await?
-}
-
 /// Where a solid sits in a reserves table (decision 0075): its levels' words as the run placed it, if it's of the table's
 /// case and the table holds that leaf.
 #[tauri::command]
@@ -3582,6 +3637,9 @@ pub struct BenchConfig {
     blend: bool,
     /// With `--dumps`, the Dumps page driven and its dumps played on a made-up strip mine (0139, DH2).
     dumps: bool,
+    /// With `--colours`, colouring solids driven on a made-up pit; `--colours-on <project.zdp>` times it on a big one (0140).
+    colours: bool,
+    colours_on: Option<String>,
     /// With `--costs`, the Costs page driven on a made-up pit with dumps (0139, DH5).
     costs: bool,
     /// With `--hauls`, the Hauls page driven on a made-up strip mine with a haul road (0139, DH4).
@@ -3676,6 +3734,8 @@ pub fn bench_config() -> Option<BenchConfig> {
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
         dumps: args.iter().any(|a| a == "--dumps"),
+        colours: args.iter().any(|a| a == "--colours"),
+        colours_on: args.iter().position(|a| a == "--colours-on").and_then(|i| args.get(i + 1)).cloned(),
         costs: args.iter().any(|a| a == "--costs"),
         hauls: args.iter().any(|a| a == "--hauls"),
         trucks: args.iter().any(|a| a == "--trucks"),

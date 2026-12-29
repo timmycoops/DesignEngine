@@ -19,6 +19,7 @@ import { BlockMap, SettingsBySeam, StripLog, WholeCase } from './ReservesCasePar
 import { RowDataflowView } from './RowDataflowView';
 import { UnitsTable } from './UnitsTable';
 import { type CaseFold, caseFold, mapMeasure, settingsGrid, shadeOf, stagesOf, stepSettings, suppliedFor, withCell } from './reservesCase';
+import { revisionsOf } from './objectsOnce';
 
 /**
  * The Reserves case tab (the Build Plan's "Reserves case plan", decisions 8, 9 and 11, workstream 4; laid out by the
@@ -70,7 +71,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
   const pick = caseTable ?? picked;
   const table = tables.find((t) => t.id === pick) ?? (caseTable ? null : (tables[tables.length - 1] ?? null));
   // Anything the case reads may move it: its blocks, dataflow and tables, saved; the table run again.
-  const changed = (summary?.objects ?? []).map((o) => `${o.id}:${o.revision}`).join(',');
+  const changed = revisionsOf(summary?.objects);
 
   const [step, setStep] = useState<number | null>(null);
   const [block, setBlock] = useState<string[] | null>(null);
