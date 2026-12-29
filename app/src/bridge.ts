@@ -1409,6 +1409,69 @@ export interface DumpChoicesView {
 }
 export const scheduleDumpsPage = (schedule: string) => invoke<DumpsPageView>('schedule_dumps_page', { schedule });
 export const scheduleDumpChoices = (schedule: string, unit: string, hour: number, most: number) => invoke<DumpChoicesView>('schedule_dump_choices', { schedule, unit, hour, most });
+/** What the Hauls page shows beside its tables (0139, DH4). */
+export interface HaulsPageView {
+  /** Whether its roads and truck speeds read; the check says why not. */
+  read: boolean;
+  /** Each row of the roads table: metres in plan, its steepest grade in per cent, and the roads it meets. */
+  roads: { metres: number; steepest: number; meets: string[] }[];
+  run: HaulsRunView | null;
+  /** What has changed since the run. */
+  stale: string | null;
+}
+/** What the last run hauled to its dumps. */
+export interface HaulsRunView {
+  units: string[];
+  start: string;
+  end: string;
+  end_hour: number;
+  /** Loads by the roads, and by a typed cycle time. */
+  worked: number;
+  typed: number;
+  periods: HaulPeriodsView[];
+}
+/** Each `[unit][period]`: truck loads, their hours, their loads by the metres lifted, and the loads that's known of. */
+export interface HaulPeriodsView {
+  what: 'month' | 'quarter' | 'year';
+  labels: string[];
+  loads: number[][];
+  hours: number[][];
+  climb: number[][];
+  climbed: number[][];
+}
+/** The way the load a unit was on at an hour of the last run went; `at` empty where it hauls nothing more. */
+export interface HaulRouteView {
+  unit: string;
+  at: string;
+  task: string;
+  dump: string;
+  fleet: string;
+  /** The minutes the run used, the row they were typed in (from 1), and the trucks that keep the unit busy. */
+  cycle: number;
+  typed: number | null;
+  trucks: number;
+  /** There, each with its empty minutes too where it comes back the way it went; else the way back. */
+  legs: HaulLegView[];
+  back: HaulLegView[];
+  fixed: number;
+  factor: number;
+  /** The cycle the legs come to. */
+  worked: number | null;
+  /** Why there are no legs. */
+  why: string | null;
+}
+export interface HaulLegView {
+  on: 'bench' | 'road' | 'dump';
+  road: string | null;
+  metres: number;
+  rise: number;
+  /** Minutes over it, before the site factor. */
+  loaded: number | null;
+  empty: number | null;
+  points: Vec3[];
+}
+export const scheduleHaulsPage = (schedule: string) => invoke<HaulsPageView>('schedule_hauls_page', { schedule });
+export const scheduleHaulRoute = (schedule: string, unit: string, hour: number) => invoke<HaulRouteView>('schedule_haul_route', { schedule, unit, hour });
 /** What the Trucks page shows beside its tables and its run (0136, TH2). */
 export interface TrucksPageView {
   /** Whether its trucks and cycle times read as tables; the check says why not. */
@@ -3898,6 +3961,8 @@ export interface BenchConfig {
   blend: boolean;
   /** The Dumps page driven and its dumps played on a made-up strip mine (0139, DH2). */
   dumps: boolean;
+  /** The Hauls page driven on a made-up strip mine with a haul road (0139, DH4). */
+  hauls: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */

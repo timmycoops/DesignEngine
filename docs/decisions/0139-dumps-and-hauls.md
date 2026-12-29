@@ -128,4 +128,25 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
   Known limits: coal's cycle times are still typed, as nothing says yet where coal goes; a block or dump solid moved is worked out again
   on the next run but isn't said as a change; a join is taken as level; a truck's gathering and
   losing speed, bunching and queueing are left to the fixed minutes and the site factor; one task keeps the way that's open the day a piece
-  of it starts; the page to set it up and see the route is DH4, so until then the two tables are made in Settings.
+  of it starts.
+
+- **DH4, the Hauls page** (branch `schedule/hauls-page`). A Hauls tab between Dumps and Trucks, with three sheets. No new command, table
+  column or file version: it reads the run and writes the tables DH3 made.
+  - **Result.** A digger and a day of the run give the way that load went: its legs, metres, climb and minutes loaded and empty, the way from
+    the side, and the way drawn on the pit beside, framed as the pit opens. The day is the Schedule side's own date, so the pit is dug and
+    its dumps tipped as they were by then. It ends with the fixed minutes, the site factor and the cycle
+    the run used. A typed time says its row, and what the roads would make it. Below, minutes a cycle, climb and truck hours by month,
+    or by quarter or year past 60 months, for one digger or all, as bars or a table.
+  - **Roads.** A row a road, by its string's name or from the strings picked, with its dates, limit and rolling resistance, and how the
+    road is drawn: its length, its steepest grade and the roads it meets. One that meets no other says so.
+  - **Truck speeds.** Speed by grade, and each fleet's fixed minutes and site factor. A scenario with no roads is set up on a press, as one
+    undo, with made-up speeds and times that it says are to be changed.
+  - `Hauls::route` gives a way as legs, `schedule_hauls_page` the page's figures and `schedule_haul_route` one load's way. The way is asked of
+    the scenario as it's set up now, so it's refused once the run is old or a solid it went between has moved.
+
+  Tests: the haul worked out by hand under DH3, leg by leg; the legs of thousands of made-up hauls, some coming back another way, adding up
+  to the cycle within a billionth of a minute; and the page's sums and words by hand. `--hauls` drives the page on a made-up mine of 18
+  blocks with a floor road, an endwall ramp and a dump road, and holds what's shown against the engine's.
+
+  Known limits: metres hauled by month aren't shown, only those of the load picked; the climb is worked out from the
+  scenario as it is now, so it's left out once the run is old; haul cost by dump is DH5.

@@ -119,9 +119,9 @@ export async function checkDumps(viewport: Viewport, log: (line: string) => void
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 13);
+  await until(() => all('[data-slot="scenario-tab"]').length === 14);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Dumps is a tab between Rates and Trucks', tabs.includes('rates,dumps,trucks'), tabs);
+  expect('Dumps is a tab between Rates and Hauls', tabs.includes('rates,dumps,hauls'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="dumps"]')?.click();
   expect('no dumps yet: set up offered', await until(() => !!q('[data-slot="dumps-none"]')));
   await picture('dumps-0-none');

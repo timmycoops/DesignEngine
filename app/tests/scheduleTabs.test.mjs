@@ -9,7 +9,7 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
   );
 });
 
@@ -64,6 +64,17 @@ test('Dumps carries where waste goes and what opens each dump, and says when its
   assert.equal(mark(['Dumps has changed since'], false).mark, 'ok');
   // The dumps are the page's; the calendars stay with the scenario.
   assert.equal(tabMark('scenario', ok, null, true).mark, '');
+});
+
+test('Hauls carries the roads and the truck speeds, and says when its run is old', () => {
+  assert.equal(tabOfPart('hauls'), 'hauls');
+  assert.equal(tabMark('hauls', [line('roads', true), line('speeds', false)], null, true).mark, 'fix');
+  const ok = [line('roads', true)];
+  assert.equal(tabMark('hauls', ok, null, true, null, null, null, { id: 'a', changed: [] }).mark, 'ok');
+  assert.equal(tabMark('hauls', ok, null, true, null, null, null, { id: 'a', changed: ['Haul road has changed since'] }).words, 'old');
+  assert.equal(tabMark('scenario', ok, null, true).mark, '');
+  // With no roads the check says nothing of them, and nor does the tab.
+  assert.equal(tabMark('hauls', [line('trucks', true)], null, true).mark, '');
 });
 
 test('Cases says how many are to run, else how many there are', () => {

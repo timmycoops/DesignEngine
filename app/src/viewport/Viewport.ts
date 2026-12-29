@@ -57,6 +57,15 @@ const MOST_FRAMES_IN_FLIGHT = 2;
 /** How thick a period's outline is drawn (px). */
 const OUTLINE_PX = 2.5;
 
+/** A line through points, `width` pixels wide at any zoom. */
+function wideLine(points: readonly THREE.Vector3[], color: number, width: number): LineSegments2 {
+  const geometry = new LineSegmentsGeometry();
+  geometry.setPositions(new Float32Array(points.slice(1).flatMap((p, k) => [...points[k].toArray(), ...p.toArray()])));
+  const line = new LineSegments2(geometry, new THREE.Line2NodeMaterial({ color, linewidth: width, worldUnits: false, depthTest: false }));
+  line.frustumCulled = false;
+  return line;
+}
+
 /**
  * The 3D view's field of view, top to bottom of the screen, in degrees. Narrow by default (0044): a narrow lens
  * from further back draws the far side of a pit near the size of the near side, so walls read at their height
@@ -1412,9 +1421,10 @@ export class Viewport {
 
   /**
    * A route through points in the view's coordinates (0131, S6c): a line from block to block in the path's order, a dot
-   * on each and a bigger one where it starts, over the solids; none takes it away.
+   * on each and a bigger one where it starts, over the solids; none takes it away. `width` in pixels, to stand out from the
+   * strings it lies along.
    */
-  showRoute(points: readonly THREE.Vector3[] | null, colour = 0x111827): void {
+  showRoute(points: readonly THREE.Vector3[] | null, colour = 0x111827, width = 1): void {
     if (this.route) {
       this.overlay.remove(this.route);
       this.route.traverse((o) => {
@@ -1427,7 +1437,7 @@ export class Viewport {
     if (!points || points.length === 0) return;
     const group = new THREE.Group();
     group.name = 'route';
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points as THREE.Vector3[]), new THREE.LineBasicNodeMaterial({ color: colour, depthTest: false, transparent: true, opacity: 0.85 }));
+    const line = width > 1 ? wideLine(points, colour, width) : new THREE.Line(new THREE.BufferGeometry().setFromPoints(points as THREE.Vector3[]), new THREE.LineBasicNodeMaterial({ color: colour, depthTest: false, transparent: true, opacity: 0.85 }));
     const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points as THREE.Vector3[]), new THREE.PointsNodeMaterial({ color: colour, size: 5, sizeAttenuation: false, depthTest: false }));
     const start = new THREE.Points(new THREE.BufferGeometry().setFromPoints([points[0]]), new THREE.PointsNodeMaterial({ color: colour, size: 11, sizeAttenuation: false, depthTest: false }));
     for (const o of [line, dots, start]) {
@@ -1440,8 +1450,16 @@ export class Viewport {
 
   /** How many points the route on show has; 0 for none. */
   get routePoints(): number {
-    const line = this.route?.children[0] as THREE.Line | undefined;
-    return line ? line.geometry.getAttribute('position').count : 0;
+    const dots = this.route?.children[1] as THREE.Points | undefined;
+    return dots ? dots.geometry.getAttribute('position').count : 0;
+  }
+
+  /** Whether every point of the route on show is inside the view. */
+  get routeInView(): boolean {
+    const at = (this.route?.children[1] as THREE.Points | undefined)?.geometry.getAttribute('position');
+    if (!at) return false;
+    const p = new THREE.Vector3();
+    return Array.from({ length: at.count }, (_, k) => p.fromBufferAttribute(at, k).project(this.camera)).every((q) => Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1);
   }
 
   /**
