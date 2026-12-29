@@ -387,6 +387,19 @@ pub async fn schedule_dump_choices(schedule: ObjectId, unit: String, hour: f64, 
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_dump_choices(setups, project, schedule, &unit, hour, most)).await
 }
 
+/// What the Hauls page shows beside its tables (0139, DH4): each road as it's drawn, and what the last run hauled by period;
+/// worked out on the project as it is, the app not held.
+#[tauri::command]
+pub async fn schedule_hauls_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::HaulsPageView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_hauls_page(setups, project, schedule)).await
+}
+
+/// The way the load a digger was on at a clock hour of the last run went, leg by leg (0139, DH4).
+#[tauri::command]
+pub async fn schedule_haul_route(schedule: ObjectId, unit: String, hour: f64, state: State<'_, AppState>) -> Result<zd_commands::builtin::HaulRouteView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_haul_route(setups, project, schedule, &unit, hour)).await
+}
+
 /// A scenario's schedule with no truck limit by month, to hold its run against; nothing is written (0136, TH2).
 #[tauri::command]
 pub async fn schedule_no_limit(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::NoLimitView, String> {
@@ -3557,6 +3570,8 @@ pub struct BenchConfig {
     blend: bool,
     /// With `--dumps`, the Dumps page driven and its dumps played on a made-up strip mine (0139, DH2).
     dumps: bool,
+    /// With `--hauls`, the Hauls page driven on a made-up strip mine with a haul road (0139, DH4).
+    hauls: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
     /// With `--compare <project.zdp>`, Compare, Play it and Make a scenario driven on it (0137, CL3). Counts and timings only.
@@ -3647,6 +3662,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         path_pad: args.iter().position(|a| a == "--path-pad").and_then(|i| args.get(i + 1)).cloned(),
         blend: args.iter().any(|a| a == "--blend"),
         dumps: args.iter().any(|a| a == "--dumps"),
+        hauls: args.iter().any(|a| a == "--hauls"),
         trucks: args.iter().any(|a| a == "--trucks"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),

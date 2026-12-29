@@ -78,6 +78,25 @@ fn the_nearest_by_road_is_first_and_a_typed_time_wins() {
     took(&c.run(), &[(2.0, Some(1), 1.0 / 3.0), (8.0, None, 4.0 / 3.0)]);
 }
 
+/// The way a load went is the minutes it took: 3 km and back at 30 and 60 km/h, whole and before the fleet's 3 minutes; shut
+/// the road and there's none.
+#[test]
+fn the_way_a_load_went_is_what_it_took() {
+    let mut c = hauled(&[12_000.0], &[("1", 3000.0), ("2", 1000.0)]);
+    c.roads = vec![["Main", "", "2027-03-31", "", ""]];
+    c.fixed = vec![["3", "0.75"]];
+    let r = c.run();
+    let h = r.at.haulage.as_ref().unwrap().hauls.as_ref().unwrap();
+    let day = |m, d| chrono::NaiveDate::from_ymd_opt(2027, m, d).unwrap();
+    let way = h.route(0, day(1, 5), 0, 0).unwrap();
+    assert!(way.there.len() == 1 && way.back.is_empty() && (way.minutes() - 9.0).abs() < NEAR, "{way:?}");
+    let (fixed, factor) = h.set_to(0).unwrap();
+    assert!((crate::hauls::cycle(way.minutes(), fixed, factor) - h.minutes(0, day(1, 5), 0, 0).unwrap()).abs() < NEAR);
+    assert_eq!((h.route(0, day(4, 1), 0, 0), h.climb(0, 0)), (None, Some(0.0)));
+    let main = &h.roads()[0];
+    assert_eq!((main.metres, main.steepest, main.meets.len(), h.road_name(0)), (10_000.0, 0.0, 0, "Main"));
+}
+
 /// One truck: all it needs to the near dump, half of what it needs to the far one, so the last 4,000 BCM take 8 h.
 #[test]
 fn a_longer_haul_slows_a_digger_short_of_trucks() {

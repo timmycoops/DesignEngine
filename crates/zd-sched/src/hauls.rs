@@ -78,6 +78,63 @@ struct Piece {
     joins: Option<usize>,
 }
 
+/// Grades within this of level, in per cent, are level.
+const LEVEL_GRADE: f64 = 1.0;
+
+/// What a length of a haul is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    /// Along the bench, from the block to the road.
+    Bench,
+    /// A road, by its place in the network's.
+    Road(usize),
+    /// Along the lift, from the road to the tip.
+    Lift,
+}
+
+/// A length of a haul on one road, all of it climbing, level or falling; or along a bench or a lift.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leg {
+    pub on: On,
+    /// The way it's gone, in the order it's gone.
+    pub points: Vec<[f64; 3]>,
+    pub metres: f64,
+    /// Minutes loaded, on the way there; and empty, on the way back.
+    pub loaded: Option<f64>,
+    pub empty: Option<f64>,
+}
+
+impl Leg {
+    /// How far it climbs, from its first point to its last.
+    pub fn rise(&self) -> f64 {
+        self.points.last().map_or(0.0, |z| z[2]) - self.points.first().map_or(0.0, |a| a[2])
+    }
+}
+
+/// The way a haul goes: there loaded, and back empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    /// From the block to the tip. Each has its empty minutes too where the truck comes back the way it went.
+    pub there: Vec<Leg>,
+    /// From the tip to the block, where that's another way.
+    pub back: Vec<Leg>,
+}
+
+impl Route {
+    /// Travelling minutes there and back.
+    pub fn minutes(&self) -> f64 {
+        self.there.iter().chain(&self.back).flat_map(|l| [l.loaded, l.empty]).flatten().sum()
+    }
+}
+
+/// Part of a piece of road gone over, from how far along it to how far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Part {
+    piece: usize,
+    from: f64,
+    to: f64,
+}
+
 /// The roads joined into one network, whatever days they're open.
 #[derive(Debug, Clone)]
 pub struct Network {
@@ -196,6 +253,28 @@ impl Network {
         Ok(Network { roads, nodes, pieces })
     }
 
+    /// How long each road is in plan, its steepest grade in per cent, and the roads it meets, whichever are open.
+    pub fn road_facts(&self) -> Vec<(f64, f64, Vec<usize>)> {
+        let mut out = vec![(0.0, 0.0f64, Vec::new()); self.roads.len()];
+        for p in &self.pieces {
+            match p.joins {
+                None => {
+                    out[p.road].0 += p.metres;
+                    out[p.road].1 = out[p.road].1.max(p.grade.abs());
+                }
+                Some(to) if to != p.road => {
+                    for (a, b) in [(p.road, to), (to, p.road)] {
+                        if !out[a].2.contains(&b) {
+                            out[a].2.push(b);
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        out
+    }
+
     /// How many places the roads turn or meet.
     pub fn places(&self) -> usize {
         self.nodes.len()
@@ -278,6 +357,109 @@ pub struct Access {
 }
 
 impl Open<'_> {
+    /// From each place, the places a piece of open road goes to, with the piece and which way over it that is.
+    fn next(&self) -> Vec<Vec<(usize, usize, usize)>> {
+        let mut next = vec![Vec::new(); self.network.nodes.len()];
+        for &p in &self.pieces {
+            let [a, b] = self.network.pieces[p].ends;
+            next[a].push((b, p, 0));
+            next[b].push((a, p, 1));
+        }
+        next
+    }
+
+    /// The way [`Times::there_and_back`] is the minutes of, from a block at `block` to a tip at `tip` that meet the roads at
+    /// `from` and `to`. None where no roads open take it there. `times` are these roads' own.
+    pub fn route(&self, times: &Times, (block, from): ([f64; 3], &[Access]), (tip, to): ([f64; 3], &[Access])) -> Option<Route> {
+        let (a, b) = times.ends_of(from, to)?;
+        let next = self.next();
+        let there = self.trace(times, &next, a, b, 0);
+        let back = self.trace(times, &next, b, a, 1);
+        let same = there.len() == back.len() && there.iter().zip(back.iter().rev()).all(|(x, y)| x.piece == y.piece && x.from == y.to && x.to == y.from);
+        let [on, off] = [a, b].map(|x| self.at(x));
+        let bench = |on: On, points: [[f64; 3]; 2], metres: f64, k: usize| Leg { on, points: points.to_vec(), metres, loaded: (k == 0 || same).then(|| metres * times.flat[0]), empty: (k == 1 || same).then(|| metres * times.flat[1]) };
+        let whole = |k: usize, mut legs: Vec<Leg>| {
+            let (first, last) = (bench(On::Bench, [block, on], a.metres, k), bench(On::Lift, [off, tip], b.metres, k));
+            if k == 0 {
+                legs.insert(0, first);
+                legs.push(last);
+            } else {
+                legs.insert(0, Leg { points: vec![tip, off], ..last });
+                legs.push(Leg { points: vec![on, block], ..first });
+            }
+            legs.retain(|l| l.metres > 0.0);
+            legs
+        };
+        Some(Route { there: whole(0, self.legs(times, &there, 0, same)), back: if same { Vec::new() } else { whole(1, self.legs(times, &back, 1, false)) } })
+    }
+
+    /// Where a place meets the roads.
+    fn at(&self, x: &Access) -> [f64; 3] {
+        let [a, b] = self.network.pieces[x.piece as usize].ends.map(|n| self.network.nodes[n]);
+        along(a, b, x.t)
+    }
+
+    /// The pieces the quickest way goes over from one place on the roads to another, loaded (`k` 0) or empty.
+    fn trace(&self, times: &Times, next: &[Vec<(usize, usize, usize)>], from: &Access, to: &Access, k: usize) -> Vec<Part> {
+        let (p, q) = (from.piece as usize, to.piece as usize);
+        let (_, by) = times.best_way(from, to, k);
+        let mut out = Vec::new();
+        match by {
+            None => out.push(Part { piece: p, from: from.t, to: to.t }),
+            Some([i, j]) => {
+                let (u, v) = (self.network.pieces[p].ends[i], self.network.pieces[q].ends[j]);
+                // How each place was come to on the quickest way to it from the first.
+                let mut came: Vec<Option<(usize, usize, usize)>> = vec![None; next.len()];
+                quickest(u, next, |p, way| times.over[p][k][way], |from, to, (piece, way)| came[to] = Some((from, piece, way)));
+                out.push(Part { piece: q, from: j as f64, to: to.t });
+                let mut at = v;
+                while at != u {
+                    let (from, piece, way) = came[at].expect("the way there was found");
+                    out.push(Part { piece, from: way as f64, to: 1.0 - way as f64 });
+                    at = from;
+                }
+                out.push(Part { piece: p, from: from.t, to: i as f64 });
+                out.reverse();
+            }
+        }
+        out.retain(|p| p.from != p.to);
+        out
+    }
+
+    /// Pieces gone over one after another as legs: a new one on another road, or where it starts to climb, level or fall. A
+    /// join is of the leg it's come to from.
+    fn legs(&self, times: &Times, parts: &[Part], k: usize, both: bool) -> Vec<Leg> {
+        let mut out: Vec<(i8, Leg)> = Vec::new();
+        for part in parts {
+            let piece = self.network.pieces[part.piece];
+            let ends = piece.ends.map(|n| self.network.nodes[n]);
+            let share = (part.to - part.from).abs();
+            let way = usize::from(part.to < part.from);
+            let mins = |k: usize, way: usize| share * times.over[part.piece][k][way];
+            let climbs = if way == 0 { piece.grade } else { -piece.grade };
+            let climbs = if climbs.abs() < LEVEL_GRADE { 0 } else { climbs.signum() as i8 };
+            let end = along(ends[0], ends[1], part.to);
+            let (own, other) = (mins(k, way), if both { mins(1 - k, 1 - way) } else { 0.0 });
+            let last = out.last_mut().filter(|(c, l)| piece.joins.is_some() || *c == climbs && l.on == On::Road(piece.road));
+            match last {
+                Some((_, l)) => {
+                    l.points.push(end);
+                    l.metres += share * piece.metres;
+                    for (held, more) in [(k, own), (1 - k, other)] {
+                        if let Some(m) = if held == 0 { &mut l.loaded } else { &mut l.empty } {
+                            *m += more;
+                        }
+                    }
+                }
+                None => {
+                    let of = |x: usize| if x == k { Some(own) } else { both.then_some(other) };
+                    out.push((climbs, Leg { on: On::Road(piece.road), points: vec![along(ends[0], ends[1], part.from), end], metres: share * piece.metres, loaded: of(0), empty: of(1) }));
+                }
+            }
+        }
+        out.into_iter().map(|x| x.1).collect()
+    }
+
     /// The times of a truck of these speeds over them.
     pub fn times(&self, speeds: &Speeds) -> Times {
         let n = self.network.nodes.len();
@@ -290,21 +472,17 @@ impl Open<'_> {
                 [true, false].map(|loaded| [p.grade, -p.grade].map(|g| speeds.minutes(p.metres, g + road.resistance, road.limit, loaded)))
             })
             .collect();
-        let mut next: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); n];
-        for &p in &self.pieces {
-            let [a, b] = self.network.pieces[p].ends;
-            next[a].push((b, p, 0));
-            next[b].push((a, p, 1));
-        }
-        let [loaded, empty]: [Vec<f64>; 2] = [0, 1].map(|k| (0..n).flat_map(|from| quickest(from, &next, |p, way| over[p][k][way])).collect());
+        let next = self.next();
+        let [loaded, empty]: [Vec<f64>; 2] = [0, 1].map(|k| (0..n).flat_map(|from| quickest(from, &next, |p, way| over[p][k][way], |_, _, _| ())).collect());
         // Turned over, so that all a block's haul needs, there and back, is beside its own end of the road.
         let back = (0..n * n).map(|k| empty[k % n * n + k / n]).collect();
         Times { n, lot: self.lot.clone(), ends: self.network.pieces.iter().map(|p| p.ends).collect(), over, loaded, back, flat: [true, false].map(|l| speeds.minutes(1.0, 0.0, None, l)) }
     }
 }
 
-/// Minutes from one place to every other.
-fn quickest(from: usize, next: &[Vec<(usize, usize, usize)>], over: impl Fn(usize, usize) -> f64) -> Vec<f64> {
+/// Minutes from one place to every other. `came` is told each place come to sooner than before: from where, and over which
+/// piece which way.
+fn quickest(from: usize, next: &[Vec<(usize, usize, usize)>], over: impl Fn(usize, usize) -> f64, mut came: impl FnMut(usize, usize, (usize, usize))) -> Vec<f64> {
     #[derive(PartialEq)]
     struct Far(f64);
     impl Eq for Far {}
@@ -329,6 +507,7 @@ fn quickest(from: usize, next: &[Vec<(usize, usize, usize)>], over: impl Fn(usiz
             let there = d + over(piece, way);
             if there < far[to] {
                 far[to] = there;
+                came(n, to, (piece, way));
                 heap.push(Reverse((Far(there), to)));
             }
         }
@@ -354,6 +533,13 @@ pub struct Times {
 impl Times {
     /// The minutes from one place on the roads to another, one way.
     fn way(&self, from: &Access, to: &Access, k: usize) -> f64 {
+        self.best_way(from, to, k).0
+    }
+
+    /// As [`Times::way`], and which end of the first's piece it goes by and which of the other's; none where they're on one
+    /// piece and it goes straight along it.
+    #[inline]
+    fn best_way(&self, from: &Access, to: &Access, k: usize) -> (f64, Option<[usize; 2]>) {
         let far = |u: usize, v: usize| if k == 0 { self.loaded[u * self.n + v] } else { self.back[v * self.n + u] };
         let (p, q) = (from.piece as usize, to.piece as usize);
         let ([a, b], [c, d]) = (self.ends[p], self.ends[q]);
@@ -361,13 +547,16 @@ impl Times {
         // Off its piece by either end, and on to the other's by either.
         let off = [(a, from.t * f[1]), (b, (1.0 - from.t) * f[0])];
         let on = [(c, to.t * t[0]), (d, (1.0 - to.t) * t[1])];
-        let mut best = f64::INFINITY;
+        let mut best = (f64::INFINITY, None);
         if p == q {
-            best = if to.t >= from.t { (to.t - from.t) * f[0] } else { (from.t - to.t) * f[1] };
+            best.0 = if to.t >= from.t { (to.t - from.t) * f[0] } else { (from.t - to.t) * f[1] };
         }
-        for (u, x) in off {
-            for (v, y) in on {
-                best = best.min(x + far(u, v) + y);
+        for (i, (u, x)) in off.into_iter().enumerate() {
+            for (j, (v, y)) in on.into_iter().enumerate() {
+                let m = x + far(u, v) + y;
+                if m < best.0 {
+                    best = (m, Some([i, j]));
+                }
             }
         }
         best
@@ -392,10 +581,19 @@ impl Times {
     /// Travelling minutes there loaded and back empty, from where a block meets the roads to where a dump does
     /// ([`Network::access`]). None where no roads open take it there.
     pub fn there_and_back(&self, from: &[Access], to: &[Access]) -> Option<f64> {
+        self.each_way(from, to).map(|(_, _, m)| m).min_by(f64::total_cmp)
+    }
+
+    /// Where a haul meets the roads, by each lot of roads that takes it there, and its minutes there and back.
+    fn each_way<'a>(&'a self, from: &'a [Access], to: &'a [Access]) -> impl Iterator<Item = (&'a Access, &'a Access, f64)> {
         self.meets(from)
             .filter_map(|(l, a)| to.iter().find(|b| self.lot(b) == Some(l)).map(|b| (a, b)))
-            .map(|(a, b)| (a.metres + b.metres) * self.bench() + self.way(a, b, 0) + self.way(b, a, 1))
-            .min_by(f64::total_cmp)
+            .map(|(a, b)| (a, b, (a.metres + b.metres) * self.bench() + self.way(a, b, 0) + self.way(b, a, 1)))
+    }
+
+    /// Where the quickest haul from a block to a dump meets the roads at each end.
+    fn ends_of<'a>(&'a self, from: &'a [Access], to: &'a [Access]) -> Option<(&'a Access, &'a Access)> {
+        self.each_way(from, to).min_by(|a, b| a.2.total_cmp(&b.2)).filter(|x| x.2.is_finite()).map(|x| (x.0, x.1))
     }
 
     /// Minutes a metre along a bench or a lift, there and back.

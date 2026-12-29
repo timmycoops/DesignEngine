@@ -9,7 +9,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, schedule_case_output, schedule_dumps_page, schedule_setup, schedule_tree};
+use zd_commands::builtin::{CaseChange, HaulLegView, schedule_case_output, schedule_dumps_page, schedule_haul_route, schedule_hauls_page, schedule_setup, schedule_tree};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const WASTE: &str = "Scheduled\\Waste\\volume";
@@ -151,6 +151,73 @@ fn a_cycle_time_is_worked_out_from_the_road_drawn() {
     let tree = schedule_tree(s.setups(), s.project());
     let part = |p: &str| tree.scenarios.iter().find(|x| x.name == "Copy").unwrap().parts.iter().find(|x| x.part == p).unwrap().clone();
     assert_eq!((part("roads").name.as_deref(), part("speeds").name.as_deref(), part("roads").owned), (Some("Copy roads"), Some("Copy speeds"), true));
+}
+
+/// The Hauls page: the road 500 m long and 8 % at its steepest; 2,000 loads of 90 BCM, each lifted 24 m; and the way one went, bench,
+/// ramp, road and lift, whose minutes are the cycle the run used.
+#[test]
+fn the_page_has_the_run_s_loads_and_the_way_each_went() {
+    let (mut s, id) = mine();
+    let page = schedule_hauls_page(s.setups(), s.project(), id).unwrap();
+    assert!(page.read && page.run.is_none() && page.stale.is_none());
+    assert_eq!((page.roads.len(), page.roads[0].metres, page.roads[0].steepest, page.roads[0].meets.len()), (1, 500.0, 8.0, 0));
+    assert!(schedule_haul_route(s.setups(), s.project(), id, "EX1", 12.0).unwrap_err().contains("hasn't been run"));
+    run(&mut s, id);
+    let ran = schedule_hauls_page(s.setups(), s.project(), id).unwrap().run.unwrap();
+    let month = &ran.periods[0];
+    assert_eq!((ran.units.as_slice(), month.what, month.labels.len()), (&["EX1".to_string()][..], "month", 1));
+    near(&[ran.worked, ran.typed, month.loads[0][0], month.climbed[0][0]], &[2000.0, 0.0, 2000.0, 2000.0], 1e-6);
+    near(&[month.hours[0][0], month.climb[0][0]], &[2000.0 * HAND / 60.0, 48_000.0], 1e-6);
+
+    let way = |s: &Session, hour: f64| schedule_haul_route(s.setups(), s.project(), id, "ex1", hour);
+    let r = way(&s, 12.0).unwrap();
+    assert_eq!((r.unit.as_str(), r.fleet.as_str(), r.at.as_str(), r.typed, r.why.as_deref()), ("EX1", "793F", "2027-01-01 00:00", None, None));
+    near(&[r.cycle, r.worked.unwrap(), r.fixed, r.factor, r.trucks], &[HAND, HAND, 4.5, 0.85, 1000.0 * HAND / 5400.0], 1e-9);
+    let leg = |l: &HaulLegView| (l.on, l.road.clone(), [l.metres, l.rise, l.loaded.unwrap(), l.empty.unwrap()]);
+    let hand = [("bench", [660.0, 0.0, 39.6 / 32.0, 39.6 / 40.0]), ("road", [300.0, 24.0, 18.0 / 14.0, 18.0 / 34.0]), ("road", [200.0, 0.0, 12.0 / 32.0, 12.0 / 40.0]), ("dump", [360.0, 0.0, 21.6 / 32.0, 21.6 / 40.0])];
+    assert!(r.legs.len() == 4 && r.back.is_empty(), "{:?}", r.legs);
+    for (got, (on, numbers)) in r.legs.iter().map(leg).zip(hand) {
+        assert_eq!((got.0, got.1.as_deref()), (on, (on == "road").then_some("Haul road")));
+        near(&got.2, &numbers, 1e-9);
+    }
+    assert_eq!((r.legs[0].points[0], *r.legs[3].points.last().unwrap()), ([-660.0, 0.0, 0.0], [860.0, 0.0, 24.0]));
+    // After its last load it hauls nothing more.
+    assert_eq!(way(&s, 1e4).unwrap().at, "");
+
+    // A dump moved up the road since isn't what it ran by, though its setup is the same: 24 m of it is still the lift's level.
+    let dumps: Vec<ObjectId> = ["Dumps S1", "Dumps S2"].iter().map(|n| named(&s, n)).collect();
+    s.run("object.transform", json!({ "objects": dumps, "transform": { "kind": "move", "by": [100.0, 0.0, 0.0] } })).unwrap();
+    assert!(way(&s, 12.0).unwrap_err().contains("has moved since the run"));
+    s.undo().unwrap();
+    // Nor is one whose road has: the climb of each load isn't known of it either.
+    let haul = named(&s, "Haul road");
+    s.run("object.transform", json!({ "objects": [haul], "transform": { "kind": "move", "by": [0.0, 100.0, 0.0] } })).unwrap();
+    assert!(way(&s, 12.0).unwrap_err().starts_with("Haul road has changed since: run it again"));
+    let old = schedule_hauls_page(s.setups(), s.project(), id).unwrap();
+    assert!(old.stale.is_some() && old.run.unwrap().periods[0].climbed[0][0] == 0.0);
+}
+
+/// A typed time is said with the row it's from, beside what the road would make it; with no roads there's no way to draw.
+#[test]
+fn a_typed_time_is_said_beside_the_way() {
+    let (mut s, id) = mine();
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "cycles" })).unwrap();
+    let cycles = named(&s, "Base cycle times");
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "strip: S2", "", "", "10"]]);
+    run(&mut s, id);
+    let ran = schedule_hauls_page(s.setups(), s.project(), id).unwrap().run.unwrap();
+    near(&[ran.worked, ran.typed, ran.periods[0].hours[0][0]], &[1000.0, 1000.0, 1000.0 * (HAND + 10.0) / 60.0], 1e-6);
+    let r = schedule_haul_route(s.setups(), s.project(), id, "EX1", 100.0).unwrap();
+    assert_eq!((r.typed, r.legs.len()), (Some(1), 4));
+    near(&[r.cycle, r.worked.unwrap()], &[10.0, HAND], 1e-9);
+
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "", "", "", "", "10"]]);
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "roads": null, "speeds": null } })).unwrap();
+    run(&mut s, id);
+    let page = schedule_hauls_page(s.setups(), s.project(), id).unwrap();
+    assert!(!page.read && page.roads.is_empty() && page.run.unwrap().typed > 1999.0);
+    let r = schedule_haul_route(s.setups(), s.project(), id, "EX1", 0.0).unwrap();
+    assert!(r.legs.is_empty() && r.worked.is_none() && r.why.unwrap().contains("no roads"));
 }
 
 /// The road moved is another haul: the page says so, and the next run works it out. 100 m further on, the bench is 100 m longer and
