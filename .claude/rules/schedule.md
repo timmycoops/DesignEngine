@@ -61,7 +61,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **Hauls** (`hauls.rs`, `roads.rs`, 0139). Roads and Truck speeds are the scenario's own (`HAUL_PARTS`), made when asked for. A road is a
   project string by name; where blocks, dumps and roads are is `Ground`, kept by the setup cache and compared by pointer, so take it from
   there. Every way through the roads is worked out once for each lot of roads open together. A typed cycle time wins. In a run, ask
-  `Haulage::minutes_from` once a choice, then of each dump: a large mine asks it hundreds of times a load.
+  `Haulage::minutes_from` once a choice, then of each dump: a large mine asks it hundreds of times a load. `Hauls::route` is the way one
+  haul goes, as legs whose minutes add up to that same cycle; it works the way out afresh, so ask it of a load picked, never of a run's.
 - **Dumps** (`dumps.rs`, 0139). A dumps table is an input any scenario may read; Where waste goes (`tips`) and Dump releases (`releases`)
   are the scenario's own (`DUMP_PARTS`), made when asked for. With no dumps picked the schedule is to the bit what it was. A dig, a rate
   and a truck are in BCM: swell counts only in the dump, as cubes. A waste task is dug in pieces, one a dump block, so an output row is a

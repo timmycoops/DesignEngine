@@ -114,6 +114,8 @@ fn main() {
             commands::schedule_try_prices,
             commands::schedule_dumps_page,
             commands::schedule_dump_choices,
+            commands::schedule_hauls_page,
+            commands::schedule_haul_route,
             commands::schedule_trucks_page,
             commands::schedule_no_limit,
             commands::schedule_steady_trucks,

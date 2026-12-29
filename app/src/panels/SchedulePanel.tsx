@@ -11,12 +11,14 @@ import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, publishRun, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showDumpsSheet } from '@/workspace/dumpsSheet';
+import { showHaulsSheet } from '@/workspace/haulsSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { setCasesLook } from '@/workspace/casesSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
 import { besideRun, ranOf } from './scheduleRan';
 import { DumpsPage, useDumps } from './ScheduleDumps';
+import { HaulsPage, useHauls } from './ScheduleHauls';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
@@ -99,7 +101,7 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'hauls', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
 
 /** Reporting's sheets (0132, decision 6), and the reports made of a run (0138, RP4). */
 type ReportingSheet = 'periods' | 'fields' | 'reports';
@@ -286,6 +288,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const ran = !!ranOf(summary?.objects ?? [], schedule.name);
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
   const dumps = useDumps(view, tab === 'setup' && show === 'dumps' && !quiet);
+  const hauls = useHauls(view, tab === 'setup' && show === 'hauls' && !quiet);
+  /** The way a load went is on the pit (0139, DH4). */
+  const [haulOn, setHaulOn] = useState(false);
   const trucks = useTrucks(view);
   useRunState(view);
   // Its cases and levers (0137, CL2), and the number being picked for one: from any page, so kept here.
@@ -299,7 +304,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   }, [quiet]);
   useEffect(() => setReach(null), [tab, show]);
   // A page without the view opens the pit beside it while a reach is shown (0132, decision 4).
-  useEffect(() => onReach?.(reach !== null), [reach, onReach]);
+  useEffect(() => onReach?.(reach !== null || haulOn), [reach, haulOn, onReach]);
   // A row or a unit shown on the pit: asked again as the setup changes, put back as it's let go or the dock goes.
   // The pit's paint on Equipment (S6c) is its own: only a reach shown here is put back here.
   const reachWas = useRef(false);
@@ -433,9 +438,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited, from Dumps what they took and from a report the report made
+    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited, from Dumps what they took, from Hauls how long it took and from a report the report made
     // of it; from a setup page, its output schedule.
-    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && !(tab === 'setup' && show === 'dumps') && show !== 'reports') setTab('results');
+    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && !(tab === 'setup' && (show === 'dumps' || show === 'hauls')) && show !== 'reports') setTab('results');
   };
 
   const runCases = async () => {
@@ -685,6 +690,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'dumps' && <DumpsPage view={view} held={blend} dumps={dumps} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
+            {show === 'hauls' && <HaulsPage view={view} held={blend} hauls={hauls} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} onPit={setHaulOn} />}
             {show === 'trucks' && <TrucksPage view={view} units={units} held={blend} trucks={trucks} edit={edit} run={{ results, ran, running, run }} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -2783,6 +2789,17 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                         focusPart(view.id, 'dumps');
                       }}
                       title="Its rows, on the Dumps page"
+                    >
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && (p.part === 'roads' || p.part === 'speeds') && (
+                    <TextButton
+                      onClick={() => {
+                        showHaulsSheet(p.part as 'roads' | 'speeds');
+                        focusPart(view.id, 'hauls');
+                      }}
+                      title="Its rows, on the Hauls page"
                     >
                       Show
                     </TextButton>

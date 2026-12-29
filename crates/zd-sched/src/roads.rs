@@ -19,7 +19,7 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDate};
 use zd_core::Table;
 
-use crate::hauls::{Access, Network, Road, Speeds, Times, cycle};
+use crate::hauls::{Access, Network, Road, Route, Speeds, Times, cycle};
 use crate::inputs::{column, maybe_date, numbers, optional, words, words_or_empty};
 use crate::setup::Part;
 
@@ -192,6 +192,14 @@ pub struct Hauls {
     fleets: Vec<Option<(usize, f64, f64)>>,
 }
 
+/// A road as it's drawn: its length in plan, its steepest grade in per cent, and the roads it meets.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoadFacts {
+    pub metres: f64,
+    pub steepest: f64,
+    pub meets: Vec<String>,
+}
+
 /// What a fleet's rows say of its cycles.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct FleetCycle {
@@ -284,6 +292,43 @@ impl Hauls {
         let (speeds, fixed, factor) = self.fleets[fleet]?;
         let (times, at) = (&self.times_on(day)[speeds], self.laid.blocks.of(block));
         Some(move |dump: usize| times.there_and_back(at, self.laid.dumps.of(dump)).map(|t| cycle(t, fixed, factor)))
+    }
+
+    /// The way a truck of a fleet goes from a block to a dump block on a day, whose minutes are [`Hauls::minutes`] before the
+    /// fleet's own; none where that's none.
+    pub fn route(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize) -> Option<Route> {
+        let (speeds, ..) = self.fleets[fleet]?;
+        let laid = &*self.laid;
+        let open: Vec<bool> = self.rows.iter().map(|r| r.on(day)).collect();
+        laid.network.open(&open).route(&self.times_on(day)[speeds], (laid.ground.blocks[block]?, laid.blocks.of(block)), (laid.ground.dumps[dump]?, laid.dumps.of(dump)))
+    }
+
+    /// A fleet's fixed minutes and the factor that sets its cycles to the site; none where its cycles aren't worked out.
+    pub fn set_to(&self, fleet: usize) -> Option<(f64, f64)> {
+        self.fleets[fleet].map(|(_, fixed, factor)| (fixed, factor))
+    }
+
+    /// How far a dump block's top is above a block's floor; none where either has no solid.
+    pub fn climb(&self, block: usize, dump: usize) -> Option<f64> {
+        Some(self.laid.ground.dumps.get(dump).copied()??[2] - self.laid.ground.blocks.get(block).copied()??[2])
+    }
+
+    /// What each row of the roads table is.
+    pub fn roads(&self) -> Vec<RoadFacts> {
+        let facts = self.laid.network.road_facts();
+        let mut out: Vec<RoadFacts> = facts.into_iter().map(|(metres, steepest, meets)| RoadFacts { metres, steepest, meets: meets.into_iter().map(|r| self.rows[r].name.clone()).collect() }).collect();
+        for (r, f) in out.iter_mut().enumerate() {
+            // A road with a row for each time it's open meets itself at every turn.
+            f.meets.retain(|m| !m.eq_ignore_ascii_case(&self.rows[r].name));
+            f.meets.sort_unstable();
+            f.meets.dedup();
+        }
+        out
+    }
+
+    /// The name of a road, as its row has it.
+    pub fn road_name(&self, road: usize) -> &str {
+        &self.rows[road].name
     }
 
     /// The cycle to the quickest of some dump blocks from anywhere, on a day.

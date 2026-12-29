@@ -94,6 +94,11 @@ changes the map here first, in its own decision.
   its reason. In Play a dump block isn't there until its first load, then rises (`viewport/risingDumps.ts`, its curve `riseOf` in
   `playMotion.ts`): a stretch of it at a time is on the GPU, stepped from the view's own frame, so the clock, the slider and a
   report's picture all move it; a snap, a click or a box passes over one not begun (`tipped` beside `now`).
+  **Hauls** (0139, DH4; `ScheduleHauls.tsx`, its sums, words and table rows `haulSums.ts`, pure and tested) has three sheets
+  (`workspace/haulsSheet.ts`): Result, Roads, Truck speeds. The way a load went is asked of the engine at an hour of the run, refused once
+  the run is old, and drawn with `Viewport.showRoute`; the pit opens beside the page while it is (`onPit`), and the way comes off as the
+  page, the sheet or the run goes. A fleet's fixed minutes and site factor are typed here only, though they're columns of the Trucks
+  table: write them with `setFleet`, on every row of the fleet.
   **Trucks** (0136, TH2; `ScheduleTrucks.tsx`, its sums, words and table rows `truckSums.ts`, pure and tested, drawn with
   Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
   check line open one). `useTrucks` is held by the panel, so its tab says `old` from any page; Run stays on it. No limit is

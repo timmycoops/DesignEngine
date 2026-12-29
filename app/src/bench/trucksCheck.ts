@@ -115,9 +115,9 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   showPanel(api, 'schedule');
   pickSchedule(id);
   focusPart(id, 'settings');
-  await until(() => all('[data-slot="scenario-tab"]').length === 13);
+  await until(() => all('[data-slot="scenario-tab"]').length === 14);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Trucks is a tab after Dumps', tabs.includes('rates,dumps,trucks,dependencies'), tabs);
+  expect('Trucks is a tab after Hauls', tabs.includes('rates,dumps,hauls,trucks,dependencies'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="trucks"]')?.click();
   expect('no trucks yet: set up offered', await until(() => !!q('[data-slot="trucks-none"]')));
   await picture('trucks-0-none');
