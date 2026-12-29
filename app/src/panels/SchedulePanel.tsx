@@ -10,11 +10,13 @@ import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, publishRun, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
+import { showDumpsSheet } from '@/workspace/dumpsSheet';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { setCasesLook } from '@/workspace/casesSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
 import { besideRun, ranOf } from './scheduleRan';
+import { DumpsPage, useDumps } from './ScheduleDumps';
 import { TrucksPage, useTrucks } from './ScheduleTrucks';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
@@ -97,7 +99,7 @@ type UnitTab = 'path' | 'processes' | 'specifications';
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'trucks', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
 
 /** Reporting's sheets (0132, decision 6), and the reports made of a run (0138, RP4). */
 type ReportingSheet = 'periods' | 'fields' | 'reports';
@@ -283,6 +285,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   // The blend (0135, CB2): kept here, not on its tab, so a run from any page is blended with it.
   const ran = !!ranOf(summary?.objects ?? [], schedule.name);
   const blend = useBlend(view, tab === 'blend' && !quiet, ran, inTurn, setSaid);
+  const dumps = useDumps(view, tab === 'setup' && show === 'dumps' && !quiet);
   const trucks = useTrucks(view);
   useRunState(view);
   // Its cases and levers (0137, CL2), and the number being picked for one: from any page, so kept here.
@@ -430,9 +433,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
     if (outcome.error) return setSaid(refused(outcome.error));
     onRan?.();
     setSaid(ok(outcome.record?.messages?.[0] ?? 'Scheduled'));
-    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited and from a report the report made
+    // Run from Play keeps playing, from Blend shows it blended again, from Trucks who waited, from Dumps what they took and from a report the report made
     // of it; from a setup page, its output schedule.
-    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && show !== 'reports') setTab('results');
+    if (tab !== 'play' && tab !== 'blend' && !onTrucksPage && !(tab === 'setup' && show === 'dumps') && show !== 'reports') setTab('results');
   };
 
   const runCases = async () => {
@@ -681,6 +684,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               ))}
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'dumps' && <DumpsPage view={view} held={blend} dumps={dumps} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
             {show === 'trucks' && <TrucksPage view={view} units={units} held={blend} trucks={trucks} edit={edit} run={{ results, ran, running, run }} ribbonSlot={pageSlot} />}
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
@@ -2766,6 +2770,17 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                         focusPart(view.id, 'trucks');
                       }}
                       title="Its rows, on the Trucks page"
+                    >
+                      Show
+                    </TextButton>
+                  )}
+                  {p.id && !p.gone && (p.part === 'tips' || p.part === 'releases') && (
+                    <TextButton
+                      onClick={() => {
+                        showDumpsSheet(p.part === 'tips' ? 'lines' : 'releases');
+                        focusPart(view.id, 'dumps');
+                      }}
+                      title="Its rows, on the Dumps page"
                     >
                       Show
                     </TextButton>

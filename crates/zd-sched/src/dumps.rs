@@ -22,6 +22,8 @@
 //! Swell only counts in a dump: a dig, a rate and a truck are in BCM. A task is dug in pieces, one a dump block it goes
 //! to, and a unit with nowhere to tip stands until there is ([`crate::sequence`]).
 
+mod page;
+
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 
@@ -36,6 +38,8 @@ use crate::inputs::{column, maybe_date, numbers, words, words_or_empty};
 use crate::sequence::Event;
 use crate::setup::{Part, amount};
 use crate::tasks::Plan;
+
+pub use page::{Choice, LineFits, RanDumps, ReleaseOpens, Sent, Shut, Unsent};
 
 /// The columns of a table of where waste goes and of a releases table, in order.
 pub const TIP_COLUMNS: [&str; 8] = ["process", "where", "dumps", "from", "to", "pick", "swell#", "note"];

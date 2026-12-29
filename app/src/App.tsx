@@ -27,6 +27,7 @@ import { concealed,
   reservesFieldValues,
   scheduleLeafValues,
   scheduleResults,
+  scheduleDumpRise,
   scheduleSolidLeaves,
   type RunRecord,
   type WorkflowRecord,
@@ -85,6 +86,7 @@ import { planPoint, SectionView } from './viewport/section';
 import { RoadLayer } from './viewport/roads';
 import { type Mode, StringLayer } from './viewport/strings';
 import { typing } from './viewport/camera';
+import { dumpsRising } from './viewport/playMotion';
 import { play, PLAY_COLOURS } from './viewport/schedulePlay';
 import { DETAIL_DEFAULT, FIELD_OF_VIEW_DEFAULT, type FrameStats, triangleWords, Viewport } from './viewport/Viewport';
 import { type AddingTo, type Draft, type FieldColour, type GroupColour, type NotebookEdit, type Played, type ViewMenuAt, type Workspace as WorkspaceState, WorkspaceContext } from './workspace/context';
@@ -295,8 +297,8 @@ export default function App() {
     const asked = performance.now();
     // The run read, and the view drawn as the project is: a play readied while the solids' tiles were still loading
     // (a project opened on the Schedule side, a side's own list just put in front) would find none of them.
-    return Promise.all([scheduleResults(schedule, of), scheduleSolidLeaves(schedule, of), syncRef.current?.settled()])
-      .then(([r, s]) => {
+    return Promise.all([scheduleResults(schedule, of), scheduleSolidLeaves(schedule, of), scheduleDumpRise(schedule, of), syncRef.current?.settled()])
+      .then(([r, s, d]) => {
         if (ask !== playAsked.current) return;
         // Not run yet: nothing to play, the side says so.
         if (!r) {
@@ -314,7 +316,7 @@ export default function App() {
         const got = viewport.startPlay((id) => {
           const l = leafOf.get(id);
           return l === undefined ? undefined : { tasks: byLeaf[l] };
-        }, PLAY_COLOURS);
+        }, PLAY_COLOURS, false, dumpsRising(d, r.units));
         if (got.solids === 0) {
           viewport.stopPlay();
           setPlayed({ schedule, of, results: r, solids: 0, layers: 0, ms: 0, tasksOf: () => [], solidLayers: s.layers });
@@ -325,7 +327,7 @@ export default function App() {
           return l === undefined ? [] : (indexes[l] ?? []);
         };
         setPlayed({ schedule, of, results: r, solids: got.solids, layers: got.layers, ms: performance.now() - fetched, tasksOf, solidLayers: s.layers });
-        setStatus({ text: `${of ? `${of}, a case of ${r.name}` : r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
+        setStatus({ text: `${of ? `${of}, a case of ${r.name}` : r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}${got.dumps ? ` and ${got.dumps.toLocaleString()} dump solid${got.dumps === 1 ? '' : 's'}` : ''}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
       })
       .then(() => null)
       .catch((e) => {

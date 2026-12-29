@@ -98,13 +98,15 @@ pub struct TriedOrder {
 }
 
 /// The tasks the last run dug, by process and place, as its output has them.
-struct Dug<'a> {
+pub(super) struct Dug<'a> {
     units: &'a [Option<String>],
     starts: &'a [Option<String>],
     finishes: &'a [Option<String>],
     hours: [&'a [Option<f64>]; 2],
     /// Each task's rows: a waste task has one for every dump block it went to (0139).
     row_of: HashMap<u64, [usize; 2]>,
+    /// Each row's task, as `row_of` has it.
+    keys: Vec<u64>,
 }
 
 fn key_of<'w>(process: &str, words: impl Iterator<Item = &'w str>) -> u64 {
@@ -115,7 +117,7 @@ fn key_of<'w>(process: &str, words: impl Iterator<Item = &'w str>) -> u64 {
 }
 
 impl<'a> Dug<'a> {
-    fn read(output: &'a Table, plan: &Plan) -> Option<Dug<'a>> {
+    pub(super) fn read(output: &'a Table, plan: &Plan) -> Option<Dug<'a>> {
         let words = |name: &str| match output.column(name).map(|c| &c.values) {
             Some(ColumnValues::Text(v)) => Some(v.as_slice()),
             _ => None,
@@ -129,8 +131,11 @@ impl<'a> Dug<'a> {
         let said = |w: &'a Option<String>| w.as_deref().unwrap_or_default();
         let hours = [numbers("Start hour")?, numbers("Finish hour")?];
         let mut row_of: HashMap<u64, [usize; 2]> = HashMap::with_capacity(output.rows());
+        let mut keys = Vec::with_capacity(output.rows());
         for r in 0..output.rows() {
-            let ends = row_of.entry(key_of(said(&processes[r]), levels.iter().map(|l| said(&l[r])))).or_insert([r, r]);
+            let key = key_of(said(&processes[r]), levels.iter().map(|l| said(&l[r])));
+            keys.push(key);
+            let ends = row_of.entry(key).or_insert([r, r]);
             if hours[0][r] < hours[0][ends[0]] {
                 ends[0] = r;
             }
@@ -138,11 +143,11 @@ impl<'a> Dug<'a> {
                 ends[1] = r;
             }
         }
-        Some(Dug { units: words("Unit")?, starts: words("Start")?, finishes: words("Finish")?, hours, row_of })
+        Some(Dug { units: words("Unit")?, starts: words("Start")?, finishes: words("Finish")?, hours, row_of, keys })
     }
 
     /// The rows a task was started and finished on.
-    fn rows(&self, plan: &Plan, task: usize) -> Option<[usize; 2]> {
+    pub(super) fn rows(&self, plan: &Plan, task: usize) -> Option<[usize; 2]> {
         let tk = &plan.tasks[task];
         let process = &plan.processes[tk.process].name;
         let key = match tk.parts.as_slice() {
@@ -153,6 +158,11 @@ impl<'a> Dug<'a> {
             }
         };
         self.row_of.get(&key).copied()
+    }
+
+    /// The same of the task a row is a piece of.
+    pub(super) fn of_row(&self, row: usize) -> [usize; 2] {
+        self.row_of[&self.keys[row]]
     }
 
     fn said(&self, [first, last]: [usize; 2]) -> TaskDugView {

@@ -62,7 +62,7 @@ changes the map here first, in its own decision.
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
   Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
-  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Trucks, Dependencies, Groups, Reporting, Output, Blend,
+  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dumps, Trucks, Dependencies, Groups, Reporting, Output, Blend,
   Play,
   each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
   the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
@@ -87,6 +87,13 @@ changes the map here first, in its own decision.
   by `NameStacks.tsx`; a name's colour is `nameLook.ts`'s, the same on its line, in the stacks and on the pit, red kept for
   what wants a name); what the pads share of keeping text and table together is
   `padText.ts` (`usePadText`), and a fix to one's saving, following or asking goes there.
+  **Dumps** (0139, DH2; `ScheduleDumps.tsx`, its sums, words and table rows `dumpSums.ts`, pure and tested) has three sheets
+  (`workspace/dumpsSheet.ts`, kept so a check line or Settings can open one): Result, Where waste goes, Releases. BCM in the ground
+  and m³ in a dump are never added together or drawn on one axis. `useDumps` reads the page only while it's shown; the tab's `old`
+  comes from the run's own mark. Where a digger could tip is asked of the engine at an hour of the run, and every dump it couldn't use has
+  its reason. In Play a dump block isn't there until its first load, then rises (`viewport/risingDumps.ts`, its curve `riseOf` in
+  `playMotion.ts`): a stretch of it at a time is on the GPU, stepped from the view's own frame, so the clock, the slider and a
+  report's picture all move it; a snap, a click or a box passes over one not begun (`tipped` beside `now`).
   **Trucks** (0136, TH2; `ScheduleTrucks.tsx`, its sums, words and table rows `truckSums.ts`, pure and tested, drawn with
   Blend's parts): the limit's switch and Result, Fleets or Cycle times on the ribbon (`trucksSheet.ts`, so Settings and a
   check line open one). `useTrucks` is held by the panel, so its tab says `old` from any page; Run stays on it. No limit is

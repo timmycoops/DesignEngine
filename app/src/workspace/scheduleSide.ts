@@ -35,13 +35,14 @@ const tell = () => {
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
  * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
  */
-export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'reports' | 'results' | 'cases' | 'blend' | 'play';
-export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'results', 'cases', 'blend', 'play'];
+export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'trucks' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'reports' | 'results' | 'cases' | 'blend' | 'play';
+export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dumps', 'trucks', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'results', 'cases', 'blend', 'play'];
 export const PART_WORDS: Record<ScenarioPart, string> = {
   settings: 'Scenario',
   processes: 'Processes',
   equipment: 'Equipment',
   rates: 'Rates',
+  dumps: 'Dumps',
   trucks: 'Trucks',
   paths: 'Paths',
   dependencies: 'Dependencies',
@@ -59,12 +60,13 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
  * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
  * Reporting holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths.
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'trucks' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
   { id: 'equipment', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
   { id: 'rates', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'dumps', words: 'Dumps', parts: ['dumps'], tip: 'Where the waste goes, what opens each dump, the room there was month by month, and why a dump wasn\'t used' },
   { id: 'trucks', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
   { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
   { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
@@ -207,6 +209,7 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
   const note = mine.filter((l) => !l.ok && !l.refuses);
   if (fix.length) return { mark: 'fix', words: String(fix.length), tip: fix.map((l) => `${l.title}: ${l.said}`).join('\n') };
   if (note.length) return { mark: 'note', words: '!', tip: note.map((l) => `${l.title}: ${l.said}`).join('\n') };
+  if (tab === 'dumps' && ran && run?.changed.length) return { mark: 'note', words: 'old', tip: `${run.changed.join('\n')}\nRun it again` };
   if (tab === 'trucks' && ran && trucks?.old) return { mark: 'note', words: 'old', tip: `${trucks.old}: Run it again` };
   return { mark: 'ok', words: '✓', tip: mine.map((l) => l.title).join('\n') };
 }
@@ -263,13 +266,15 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
   for (const listener of checkListeners) listener();
 }
 
-/** The part a check line marks: the setup's inputs, the table and where its waste goes (0139) under Settings, the rest under their own part. */
+/** The part a check line marks: the setup's inputs, the table and its calendars, under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
-  if (['schedule', 'table', 'dumps', 'tips', 'releases', 'calendars', 'downtime'].includes(line.part)) return 'settings';
+  if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
   // The sorts are a sheet of the Groups page (0133).
   if (line.part === 'sorts') return 'groups';
   // The sets and the shared names are what the dependencies are written with (0134).
   if (line.part === 'sets' || line.part === 'names') return 'dependencies';
+  // Where waste goes and what opens a dump are sheets of the Dumps page (0139, DH2).
+  if (line.part === 'tips' || line.part === 'releases') return 'dumps';
   // The cycle times are a sheet of the Trucks page (0136, TH2).
   if (line.part === 'cycles') return 'trucks';
   // What it's blended with is the Blend page's (0135).

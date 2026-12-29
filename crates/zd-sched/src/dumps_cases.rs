@@ -6,7 +6,7 @@
 
 use zd_core::{Table, TableColumn, TableLevel};
 
-use crate::dumps::{Fill, Unused};
+use crate::dumps::{Choice, Fill, RanDumps, Sent, Shut, Unused};
 use crate::sequence::{Event, Why};
 use crate::trucks::TruckShare;
 use crate::trucks_cases::{Case, HOUR, Ran, case};
@@ -341,6 +341,95 @@ fn dumps_that_cannot_open_or_do_not_read_are_refused() {
     let line = none.check().lines.into_iter().find(|l| l.title.starts_with("Dumps")).unwrap();
     assert!(line.ok && line.said.contains("nothing is tipped"), "{}", line.said);
     assert!(none.run().s.fills == Vec::<Fill>::new());
+}
+
+/// A run as the Dumps page reads it back, and the cubes spoken for in each dump block by a clock hour, but by the piece
+/// sent at that hour.
+fn read_back(r: &Ran, at: f64) -> (RanDumps, Vec<f64>) {
+    let mut ran = RanDumps { finished: vec![None; r.at.plan.tasks.len()], full: r.s.fills.iter().map(|f| f.full).collect() };
+    let mut taken = vec![0.0; r.s.fills.len()];
+    for e in &r.s.events {
+        ran.finished[e.task] = Some(ran.finished[e.task].map_or(e.finish, |f: f64| f.max(e.finish)));
+        if let Some(t) = e.tip.filter(|_| e.start < at) {
+            taken[t.block] += t.loose;
+        }
+    }
+    r.s.undone.iter().for_each(|&t| ran.finished[t] = None);
+    (ran, taken)
+}
+
+fn choices(r: &Ran, task: usize, at: f64) -> Vec<Choice> {
+    let (ran, taken) = read_back(r, at);
+    r.at.dumps.as_ref().unwrap().choices(&r.at.plan, r.at.haulage.as_deref(), &ran, &taken, Sent { unit: 0, task, at })
+}
+
+/// The digger that stands 20 h: at the start strip 2's dump waits for strip 1's to be full, at 90 h it's settling, and at
+/// 100 h it's the one open.
+#[test]
+fn each_load_says_why_the_other_dumps_were_shut() {
+    let mut c = dumped(&[100_000.0], &[("1", "1", 100_000.0, 0.0), ("2", "1", 100_000.0, 0.0)]);
+    c.releases = vec![["strip: 2", "", "", "strip: -1", "20 h", ""]];
+    let r = c.run();
+    let d = r.at.dumps.as_ref().unwrap();
+    let shut = |at: f64| choices(&r, 0, at).into_iter().map(|c| c.shut).collect::<Vec<_>>();
+    assert_eq!(shut(0.0), [None, Some(Shut::Dump { row: Some(1), block: 0, until: Some(80.0) })]);
+    assert_eq!(shut(90.0), [Some(Shut::Full), Some(Shut::Settling { row: Some(1), until: 100.0 })]);
+    assert_eq!(shut(100.0), [Some(Shut::Full), None]);
+    let words = |at: f64, k: usize| d.shut_words(&r.at.plan, &shut(at)[k].unwrap());
+    assert_eq!(words(0.0, 1), "1 › 1 wasn't full until 2027-01-04 08:00 (releases row 1)");
+    assert_eq!(words(90.0, 1), "Settling until 2027-01-05 04:00 (releases row 1)");
+    let left: Vec<f64> = choices(&r, 0, 100.0).iter().map(|c| c.left).collect();
+    assert!(left[0].abs() < CUBE && (left[1] - 100_000.0).abs() < CUBE, "{left:?}");
+
+    // Of two things it waits for, the later is why; what was never done is said so.
+    c.releases = vec![["strip: 2", "", "", "", "", "2027-01-02"], ["strip: 2", "", "", "strip: 1", "", ""]];
+    let r = c.run();
+    assert_eq!(choices(&r, 0, 0.0)[1].shut, Some(Shut::Dump { row: Some(2), block: 0, until: Some(80.0) }));
+    let mut c = dumped(&[10_000.0], &[("1", "1", 50_000.0, 0.0), ("1", "2", 50_000.0, 0.0), ("2", "1", 0.0, 0.0), ("3", "1", 50_000.0, 0.0)]);
+    c.releases = vec![["strip: 3", "", "", "", "", "2027-02-01"]];
+    let r = c.run();
+    let got: Vec<Option<Shut>> = choices(&r, 0, 0.0).into_iter().map(|c| c.shut).collect();
+    assert_eq!(got, [None, Some(Shut::Dump { row: None, block: 0, until: None }), Some(Shut::NoRoom), Some(Shut::NotBefore { row: 1, until: 744.0 })]);
+    assert_eq!(r.at.dumps.as_ref().unwrap().shut_words(&r.at.plan, &got[1].unwrap()), "1 › 1 was never full, the one below it");
+}
+
+/// The two dumps on 15 and 30 minutes, a line above for strip 1 from 2 January only: on the 1st that line is off, and its
+/// dump is still had by the line below.
+#[test]
+fn a_load_s_dumps_have_their_minutes_and_the_line_that_lets_it() {
+    let mut c = dumped(&[12_000.0], &[("1", "1", 10_000.0, 0.0), ("2", "1", 10_000.0, 0.0)]);
+    c.cycles = vec![["", "Waste dig", "", "", "", "15"], ["", "", "", "", "", "30"]];
+    c.cycle_dumps = vec!["strip: 2", ""];
+    c.tips = vec![["", "", "strip: 1", "2027-01-02", "", "", ""], [""; 7]];
+    let r = c.run();
+    let got: Vec<(usize, usize, bool, Option<f64>)> = choices(&r, 0, 0.0).iter().map(|c| (c.block, c.row, c.on, c.minutes)).collect();
+    assert_eq!(got, [(0, 2, true, Some(30.0)), (1, 2, true, Some(15.0))]);
+    c.tips = vec![["", "", "strip: 1", "2027-01-02", "", "", ""], ["", "", "strip: 2", "", "", "", ""]];
+    let r = c.run();
+    let got: Vec<(usize, usize, bool)> = choices(&r, 0, 0.0).iter().map(|c| (c.block, c.row, c.on)).collect();
+    assert_eq!(got, [(1, 2, true), (0, 1, false)], "the line that's on first");
+}
+
+/// Strips of 10,000, 20,000 and 30,000 BCM: the first line has strip 1 at 1.5, the second strips 1 and 2 at 1.25, and
+/// nothing has strip 3.
+#[test]
+fn each_line_says_what_it_sends_and_each_release_what_it_opens() {
+    let mut c = dumped(&[10_000.0, 20_000.0, 30_000.0], &[("1", "1", 50_000.0, 0.0), ("2", "1", 40_000.0, 0.0), ("2", "2", 40_000.0, 0.0), ("3", "1", 9_000.0, 0.0)]);
+    c.tips = vec![["", "strip: 1", "strip: 1", "", "", "", "1.5"], ["", "strip: 1-2", "", "", "", "", ""]];
+    c.releases = vec![["strip: 2-3", "strip: same", "", "", "", ""], ["strip: 3", "", "", "strip: -1", "", ""]];
+    let r = c.run();
+    let d = r.at.dumps.as_ref().unwrap();
+    let f = d.line_fits(&r.at.plan);
+    assert_eq!(f.iter().map(|f| (f.row, f.tasks, f.first, f.blocks)).collect::<Vec<_>>(), [(1, 1, 1, 1), (2, 2, 1, 4)]);
+    let hand = [(10_000.0, 15_000.0, 50_000.0), (20_000.0, 25_000.0, 139_000.0)];
+    assert!(f.iter().zip(hand).all(|(f, h)| (f.bcm - h.0).abs() < CUBE && (f.loose - h.1).abs() < CUBE && (f.room - h.2).abs() < CUBE), "{f:?}");
+    let none = d.unsent(&r.at.plan);
+    assert!(none.len() == 1 && none[0].tasks.len() == 1 && (none[0].bcm - 30_000.0).abs() < CUBE, "{none:?}");
+    let o = d.release_opens(&r.at.plan, 3);
+    assert_eq!(o.iter().map(|o| (o.row, o.blocks, o.dumps, o.places)).collect::<Vec<_>>(), [(1, 3, 0, 2), (2, 1, 2, 1)]);
+    assert_eq!(o[0].said[0], ("2".into(), "Waste dig on 2 › B1 › U".into()));
+    assert_eq!(o[1].said, [("3 › 1".into(), "2 full".into())]);
+    assert_eq!(d.unheld(), 1);
 }
 
 /// A large mine's size: 100 strips of 700 blocks and two seams (280,000 tasks), ten diggers and five loaders short of

@@ -180,14 +180,14 @@ function useLook(): [(el: HTMLElement | null) => void, Colours] {
   const [dark, setDark] = useState(false);
   return [(el) => el && setDark(!!el.closest('.dark')), dark ? DARK : LIGHT];
 }
-const Words = ({ said }: { said: Said }) => (
+export const Words = ({ said }: { said: Said }) => (
   <>
     {said.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
   </>
 );
-const Line = ({ dashed, colour }: { dashed?: boolean; colour?: string }) => <i className={cn('mr-1.5 inline-block w-4 border-t-2 align-middle', dashed && 'border-dashed', !colour && (dashed ? 'border-muted-foreground' : 'border-foreground'))} style={colour ? { borderColor: colour } : undefined} />;
-const Key = ({ children }: { children: ReactNode }) => <span className="flex flex-wrap items-center gap-x-3">{children}</span>;
-function Banner({ slot, children, action }: { slot: string; children: ReactNode; action?: ReactNode }) {
+export const Line = ({ dashed, colour }: { dashed?: boolean; colour?: string }) => <i className={cn('mr-1.5 inline-block w-4 border-t-2 align-middle', dashed && 'border-dashed', !colour && (dashed ? 'border-muted-foreground' : 'border-foreground'))} style={colour ? { borderColor: colour } : undefined} />;
+export const Key = ({ children }: { children: ReactNode }) => <span className="flex flex-wrap items-center gap-x-3">{children}</span>;
+export function Banner({ slot, children, action }: { slot: string; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" role="status" data-slot={slot}>
       <span className="min-w-60 flex-1">{children}</span>
@@ -575,7 +575,7 @@ const firstCalendar = (view: ScheduleSetupView) => {
 };
 /** A cell of a setup table by its row (from 0), its column added where the table hasn't it. */
 const setCell = (edit: PathEdit, t: SetupTableView, row: number, column: string, value: string) => void edit.write(t, (rows) => setRow(wide({ ...t, rows }, [column]), row, { [column]: value }), [column]);
-const cellOf = (t: SetupTableView, row: number, name: string) => (t.rows[row]?.[t.columns.findIndex((c) => alike(c.name, name))] ?? '').trim();
+export const cellOf = (t: SetupTableView, row: number, name: string) => (t.rows[row]?.[t.columns.findIndex((c) => alike(c.name, name))] ?? '').trim();
 
 function Fleets({ view, page, held, edit, colours }: { view: ScheduleSetupView; page: TrucksPageView | null; held: BlendHeld; edit: PathEdit; colours: Colours }) {
   const t = partOf(view, 'trucks');

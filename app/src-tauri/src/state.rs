@@ -140,6 +140,8 @@ impl KeptPlay {
 #[derive(Default)]
 pub struct Played {
     pub dug: Arc<HashMap<ObjectId, f64>>,
+    /// The hour each of its dump solids takes its first load (0139, DH2): not there before it, nor ever where it's infinite.
+    pub filled: Arc<HashMap<ObjectId, f64>>,
     pub over: Option<ObjectId>,
     /// The latest ask for each, by the page's own count: one that arrives late, or is slow to work out, never replaces it.
     pub dug_turn: u64,
@@ -147,22 +149,25 @@ pub struct Played {
 }
 
 impl Played {
-    /// What's gone from the view at the play's hour; nothing with none, as when nothing plays or dug blocks stay on show.
-    pub fn at(&self, now: Option<f64>) -> GoneAt {
-        GoneAt { dug: self.dug.clone(), over: self.over.filter(|_| now.is_some()), now }
+    /// What's gone from the view at the play's hour; nothing with none, as when nothing plays. `now` is none too while dug
+    /// blocks stay on show; `tipped` is the hour whatever the look, as a dump not begun is never drawn.
+    pub fn at(&self, now: Option<f64>, tipped: Option<f64>) -> GoneAt {
+        GoneAt { dug: self.dug.clone(), filled: self.filled.clone(), over: self.over.filter(|_| now.is_some()), now, tipped }
     }
 }
 
 /// What a schedule playing has taken off show by an hour.
 pub struct GoneAt {
     dug: Arc<HashMap<ObjectId, f64>>,
+    filled: Arc<HashMap<ObjectId, f64>>,
     over: Option<ObjectId>,
     now: Option<f64>,
+    tipped: Option<f64>,
 }
 
 impl GoneAt {
     pub fn has(&self, id: &ObjectId) -> bool {
-        self.over == Some(*id) || self.now.is_some_and(|now| self.dug.get(id).is_some_and(|dug| *dug <= now))
+        self.over == Some(*id) || self.now.is_some_and(|now| self.dug.get(id).is_some_and(|dug| *dug <= now)) || self.tipped.is_some_and(|now| self.filled.get(id).is_some_and(|first| *first > now))
     }
 }
 
@@ -638,13 +643,18 @@ mod tests {
         // hour. The starting surface under the mined-out topography goes only while there's an hour.
         let play = Played { dug: Arc::new(HashMap::from([(upper, 10.0), (lower, 20.0)])), over: Some(lower), ..Default::default() };
         let at = |now| {
-            let gone = play.at(now);
+            let gone = play.at(now, None);
             caster.cast_past(from, down, |id| gone.has(id) && gone.over != Some(*id)).map(|(id, _)| id)
         };
         assert_eq!((at(Some(9.9)), at(Some(10.0)), at(None)), (Some(upper), Some(lower), Some(upper)));
-        assert!(play.at(Some(0.0)).has(&lower) && !play.at(None).has(&lower));
+        assert!(play.at(Some(0.0), None).has(&lower) && !play.at(None, None).has(&lower));
         let played = Played { over: None, ..play };
-        assert!(caster.cast_past(from, down, |id| played.at(Some(20.0)).has(id)).is_none());
+        assert!(caster.cast_past(from, down, |id| played.at(Some(20.0), None).has(id)).is_none());
+
+        // Dumps, the upper begun at hour 10 and the lower never: passed over until then, whatever the look.
+        let play = Played { filled: Arc::new(HashMap::from([(upper, 10.0), (lower, f64::INFINITY)])), ..Default::default() };
+        let at = |now, tipped| caster.cast_past(from, down, |id| play.at(now, tipped).has(id)).map(|(id, _)| id);
+        assert_eq!((at(None, Some(9.9)), at(None, Some(10.0)), at(Some(10.0), Some(10.0)), at(None, None)), (None, Some(upper), Some(upper), Some(upper)));
     }
 
     /// A layer's solids by plan tile: a change to one changes its tile's key alone, and a solid moved into another tile
